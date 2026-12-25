@@ -130,7 +130,8 @@ export interface Challenge {
   readonly params: Readonly<Record<string, string>>
 }
 
-const param = /\s*,?\s*([!#$%&'*+.^_`|~0-9A-Za-z-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]+))/y
+// (the spaces before a comma and those with none are two ways that never share a space: with `\s*,?\s*` a long run of them takes the square of its length)
+const param = /(?:\s*,\s*|\s*)([!#$%&'*+.^_`|~0-9A-Za-z-]+)\s*=\s*(?:"((?:[^"\\]|\\.)*)"|([^\s,]+))/y
 
 /** The first challenge of a `WWW-Authenticate` header: its scheme and its parameters, quoted strings unescaped. */
 export function parseChallenge(header: string | null): Challenge | undefined {

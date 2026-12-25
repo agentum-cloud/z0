@@ -46,9 +46,10 @@ func bodyType(b model.BodyKind) string {
 	return ""
 }
 
-// fields is docs for the request: the same list, except that the href of an edge's options has the root in it.
+// fields is docs for the request: the same list, except that the href of an edge's options has the root in it. It is never nil, which would be
+// written as null where the document says a list.
 func (h resourceHandler) fields(req *http.Request, docs []map[string]any) []map[string]any {
-	out := slices.Clone(docs)
+	out := append([]map[string]any{}, docs...)
 	for i, d := range out {
 		if o, ok := d["options"].(map[string]any); ok {
 			d, o = maps.Clone(d), maps.Clone(o)

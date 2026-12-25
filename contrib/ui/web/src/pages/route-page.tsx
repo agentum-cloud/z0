@@ -18,19 +18,21 @@ interface RoutePageProps {
   config: UIConfig
   menus: readonly MenuConfig[]
   listTitle: (plural: string) => string
+  /** What one record of a list is called in a sentence. */
+  oneOf: (plural: string) => string
 }
 
 /** The screen of a route. The pages an application declares have none yet, and nothing links to them: their address is one that does not exist. */
-export function RoutePage({ route, config, menus, listTitle }: RoutePageProps) {
+export function RoutePage({ route, config, menus, listTitle, oneOf }: RoutePageProps) {
   switch (route.kind) {
     case 'home':
       return <Home config={config} menus={menus} />
     case 'list':
-      return <List key={route.plural} plural={route.plural} title={listTitle(route.plural)} />
+      return <List key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} />
     case 'record':
       return <Record plural={route.plural} id={route.id} title={listTitle(route.plural)} />
     case 'new':
-      return <New key={route.plural} plural={route.plural} title={listTitle(route.plural)} />
+      return <New key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} />
     case 'edit':
       return <Edit key={route.id} plural={route.plural} id={route.id} title={listTitle(route.plural)} />
     default:

@@ -331,6 +331,24 @@ func TestAPendingKeyIsActivatedOnceByAPerson(t *testing.T) {
 	})
 }
 
+// The document of a pending key, alone and in its list, says of activate that it takes no field by an empty list, never by null, which a client that
+// reads a list there refuses with the whole page; and the control is run with no body.
+func TestTheControlOfAPendingKeyHasAListOfItsFields(t *testing.T) {
+	t.Parallel()
+	digestApp(t, func(t *testing.T, u string, _ model.Store) {
+		id, etag := pendingKey(t, u)
+		for _, path := range []string{"/keys", "/keys/" + id} {
+			c, body := send(t, "GET", u+path, "", "", append(person, "Accept", "application/vnd.z0+json")...)
+			if doc := strings.ReplaceAll(body, " ", ""); c != 200 || !strings.Contains(doc, `"activate":{"fields":[],`) || strings.Contains(doc, `"fields":null`) || strings.Contains(doc, `"_fields":null`) {
+				t.Errorf("GET %s: %d %s, want activate with an empty list of fields", path, c, body)
+			}
+		}
+		if c, body := send(t, "POST", u+"/keys/"+id+"/activate", "", "", append(person, "If-Match", etag)...); c != 200 {
+			t.Errorf("activate with no body: %d %s", c, body)
+		}
+	})
+}
+
 // A pending key expires 24 h after its create (core's clock): the activate at the window is refused and stores no digest.
 func TestAPendingKeyExpiresAfterTwentyFourHours(t *testing.T) {
 	t.Parallel()

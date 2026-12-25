@@ -23,12 +23,13 @@ reviewer. A change that needs an exception writes the reason next to the code an
 - **An action of a record runs in one place** (`src/logic/run.ts`), from a press of a person. A screen draws `RecordActions` or `RowActions` and adds no
   way of its own; what is asked and said is the one dialog of the page (`src/components/action-dialog.tsx`). Three rules hold for every control that writes,
   and no control has a guard of its own for them: a key that is held down presses once (`src/lib/held-keys.ts`, for the whole page), the second press of a
-  double click or a double tap is never one of what has come in the place of the first (`src/lib/second-press.ts`, for the whole page), and the button of
+  double click or a double tap is never one of what has come in the place of the first (`src/lib/second-press.ts`, for the whole page; a step back, a key or a
+  scroll between the two makes it a press of its own), and the button of
   a dialog that does something takes no press before the person can have read it (`useCanBeRead`).
 - **A form is one component** (`src/components/form.tsx`): a new record, an edit, an action that takes values. What it asks, what an input holds of a value,
-  what is wrong with it and the body that is sent are `src/logic/form.ts`, read from the document; it is sent by `write` of `src/logic/run.ts`. A type of
-  field is one more case of `form-field.tsx`. `react-hook-form` holds what is typed, and `zod` (`zod/mini`, `jitless`: the policy refuses the code it would
-  make from a text) is the check, built for each operation.
+  what is wrong with it and the body that is sent are `src/logic/form.ts`, read from the document; it is sent by `write` of `src/logic/run.ts`, which
+  alone makes, keeps and drops an `Idempotency-Key`. A type of field is one more case of `form-field.tsx`. `react-hook-form` holds what is typed; the check
+  is our `read`, with no library of schemas. What was typed never leaves the page without a word: what no field takes any more is `LostText`.
 - **A lint rule is turned off for one line** by `eslint-disable-next-line <rule> -- <reason>`. `z0/disable-needs-reason` checks that the rule and the
   reason are there; a directive with no rule name, and a rule config comment `/* eslint <rule>: off */`, are refused.
 - **Variants with `cva`, class merging with `cn()`** (`src/lib/cn.ts`). Behaviour comes from Radix primitives, never from a hand-made

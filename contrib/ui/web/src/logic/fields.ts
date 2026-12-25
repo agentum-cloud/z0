@@ -34,6 +34,9 @@ export function fieldLabel(field: FieldDoc): string {
   return words(field.type === 'ref' ? field.name.replace(/_id$/, '') : field.name)
 }
 
+/** The field of this name, or a text of the name alone when the documents do not have it any more. */
+export const fieldOf = (fields: readonly FieldDoc[], name: string): FieldDoc => fields.find((field) => field.name === name) ?? { name, type: 'string' }
+
 /** Whether a field is one of a fixed set of words, which a screen draws as a badge. */
 export function isEnum(field: FieldDoc): boolean {
   return field.type === 'string' && Array.isArray(field.options)

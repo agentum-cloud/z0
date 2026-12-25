@@ -10,8 +10,8 @@ import { PrefixContext } from '../router'
 import { cleanMenu, initials, isCurrent, letters } from './menu'
 import { Shell } from './shell'
 
-const OWN: MenuConfig = { group: '', system: false, links: [{ path: '/customers', label: 'Customers' }, { path: '/orders', label: 'Orders' }] }
-const SYSTEM: MenuConfig = { group: '', system: true, links: [{ path: '/decisions', label: 'Decisions' }] }
+const OWN: MenuConfig = { group: '', system: false, links: [{ path: '/customers', label: 'Customers', one: 'customer' }, { path: '/orders', label: 'Orders', one: 'order' }] }
+const SYSTEM: MenuConfig = { group: '', system: true, links: [{ path: '/decisions', label: 'Decisions', one: 'decision' }] }
 
 let width = 1200
 
@@ -103,7 +103,7 @@ describe('the shell on a desk', () => {
   })
 
   it('draws a hostile label as text', () => {
-    shell({ menus: [{ ...OWN, links: [{ path: '/x', label: '<img src=x onerror=alert(1)>' }] }] })
+    shell({ menus: [{ ...OWN, links: [{ path: '/x', label: '<img src=x onerror=alert(1)>', one: 'x' }] }] })
     expect(document.querySelector('img')).toBeNull()
     expect(screen.getByRole('link', { name: '<img src=x onerror=alert(1)>' })).toBeTruthy()
   })
@@ -192,14 +192,14 @@ describe('the person at the foot', () => {
 
 describe('the menu', () => {
   it('drops a link that leads out of the app and a group left empty, and keeps the order', () => {
-    const link = (path: string) => ({ path, label: path.slice(1) })
+    const link = (path: string) => ({ path, label: path.slice(1), one: 'x' })
     const hostile = { group: 'Hostile', system: false, links: [link('/../login'), link('/a\\b')] }
-    const mixed = { group: 'Lookup', system: false, links: [link('/customers'), link('//evil.example'), { path: 'javascript:alert(1)', label: 'x' }] }
+    const mixed = { group: 'Lookup', system: false, links: [link('/customers'), link('//evil.example'), { path: 'javascript:alert(1)', label: 'x', one: 'x' }] }
     expect(cleanMenu('/app', [mixed, hostile, SYSTEM])).toEqual([{ ...mixed, links: [link('/customers')] }, SYSTEM])
   })
 
   it('is not in a list whose name only begins the same way', () => {
-    expect(isCurrent({ path: '/orders', label: 'Orders' }, '/orders_archive')).toBeUndefined()
+    expect(isCurrent({ path: '/orders', label: 'Orders', one: 'order' }, '/orders_archive')).toBeUndefined()
   })
 
   it('shortens a name to its first and last letters, whole characters', () => {

@@ -50,18 +50,20 @@ function SignInAgain({ step }: { step: StepUp }) {
   return <SignIn href={step.href}>{t('problem.step-up.action')}</SignIn>
 }
 
-/** Why the sign-in of the person is not enough, and that nothing was done. */
-function Why({ step }: { step: StepUp }) {
+/** Why the sign-in of the person is not enough, and that nothing was done; not in `doubt`, when a try before this one may have been. */
+function Why({ step, doubt = false }: { step: StepUp; doubt?: boolean }) {
   return (
     <>
       <p>{step.factor ? t('problem.step-up.factor') : t('problem.step-up.fresh')}</p>
-      <p>{t('problem.step-up.after')}</p>
+      <p>
+        {!doubt && t('problem.step-up.nothing')} {t('problem.step-up.after')}
+      </p>
     </>
   )
 }
 
 /** What the API refused with beside what is already on screen (a next page that did not come), as it said it: its title and detail are the server's words. */
-export function ProblemPanel({ problem }: { problem: Problem }) {
+export function ProblemPanel({ problem, doubt = false }: { problem: Problem; doubt?: boolean }) {
   const step = useStepUp(problem)
   if (step !== undefined) {
     return (
@@ -69,7 +71,7 @@ export function ProblemPanel({ problem }: { problem: Problem }) {
         <LogIn aria-hidden="true" />
         <AlertTitle className="line-clamp-none">{t('problem.step-up.title')}</AlertTitle>
         <AlertDescription>
-          <Why step={step} />
+          <Why step={step} doubt={doubt} />
           <SignInAgain step={step} />
         </AlertDescription>
       </Alert>

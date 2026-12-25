@@ -2,7 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // One field of a form, drawn by its type: its label, its input, what it takes, and what is wrong with it, each joined to the input for a screen reader.
-import { type ComponentProps, type ReactNode, useId, useMemo, useRef } from 'react'
+import { Eye, EyeOff } from 'lucide-react'
+import { type ComponentProps, type ReactNode, useId, useMemo, useRef, useState } from 'react'
 import { type Control as FormControl, useController } from 'react-hook-form'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
@@ -15,6 +16,7 @@ import { Choices } from './choices'
 import { FieldValue } from './field-value'
 import { FilePicker } from './file-picker'
 import { RefPicker } from './ref-picker'
+import { Button } from './ui/button'
 import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet, FieldTitle } from './ui/field'
 import { Input } from './ui/input'
 import { NativeSelect, NativeSelectOption } from './ui/native-select'
@@ -34,12 +36,19 @@ interface FormFieldProps {
   doc: Doc | undefined
   /** The list of the records, which takes a file. */
   collection: string
+  /** What the field held at first. */
+  first: Held
   clash: Clash | undefined
   onSending: (sending: Promise<void>) => void
 }
 
 /** What was typed keeps its colour when there is a fault: the red of the field is too pale to read on the ground of an input in the dark. */
 const TYPED = 'text-foreground'
+
+/** A secret looks so until the person asks to see it, whatever its type. (An input of the type `password` would have the browser offer to keep it, and is one line.) */
+const HIDDEN = '[-webkit-text-security:disc]'
+/** What no browser and no phone does with a secret: keep it for the next form, send it to be checked, or change it. */
+const UNTOUCHED = { autoComplete: 'off', autoCorrect: 'off', autoCapitalize: 'none', spellCheck: false } as const
 
 /** The most words of which one is chosen that are all in sight. */
 const IN_SIGHT = 3
@@ -63,7 +72,7 @@ function Label({ slot }: { slot: Slot }): ReactNode {
 }
 
 /** A value beside another: what a person typed, or what somebody else has saved. */
-function Shown({ slot, held }: { slot: Slot; held: Held }) {
+export function Shown({ slot, held }: { slot: Slot; held: Held }) {
   const { field } = slot
   const value = typeof held === 'string' ? (read(slot, held).value ?? held) : held
   const doc = useMemo(() => ({ [field.name]: value }), [field.name, value])
@@ -133,9 +142,11 @@ export function FormField(props: FormFieldProps) {
 
 const oneOf = (field: FieldDoc): readonly string[] => (Array.isArray(field.options) ? (field.options as readonly unknown[]).map(String) : [])
 
-function Written({ slot, control, doc, collection, clash, onSending }: FormFieldProps) {
+function Written({ slot, control, doc, collection, first, clash, onSending }: FormFieldProps) {
   const { field, kind, empty } = slot
   const id = useId()
+  const secret = field.writeOnly === true && kind !== 'file'
+  const [asked, setAsked] = useState(false)
   const {
     field: { value, onChange, onBlur, ref },
     fieldState: { error },
@@ -153,8 +164,8 @@ function Written({ slot, control, doc, collection, clash, onSending }: FormField
   const [about, wrong] = [`${id}about`, `${id}wrong`]
   const { maxLength } = field
   const count = maxLength !== undefined && (kind === 'text' || kind === 'long') && text.length > maxLength * NEARLY ? Array.from(text).length : undefined
-  const falls = doc === undefined && value === '' && field.default !== undefined && kind !== 'bool' ?t('form.falls-to', { value: textOf(field, field.default) }) : undefined
-  const notes = [field.description, hintOf(slot, doc === undefined), kind === 'json' && error === undefined ? jsonSoFar(text) : undefined, slot.unseen === true && value === '' ? t('form.unseen') : undefined, falls, count === undefined ? undefined : t('form.count', { count, max: maxLength ?? 0 })].filter((note) => note !== undefined && note !== '')
+  const falls = doc === undefined && value === '' && field.default !== undefined && !secret && kind !== 'bool' ? t('form.falls-to', { value: textOf(field, field.default) }) : undefined
+  const notes = [field.description, hintOf(slot, doc === undefined, value), kind === 'json' && error === undefined ? jsonSoFar(text) : undefined, slot.unseen === true && value === '' ? t('form.unseen') : undefined, falls, count === undefined ? undefined : t('form.count', { count, max: maxLength ?? 0 })].filter((note) => note !== undefined && note !== '')
   const describedBy = [notes.length > 0 ? about : '', error === undefined ? '' : wrong].join(' ').trim()
   const joined = { 'aria-invalid': error !== undefined, ...(describedBy === '' ? {} : { 'aria-describedby': describedBy }) }
   const needed = field.required === true
@@ -177,7 +188,7 @@ function Written({ slot, control, doc, collection, clash, onSending }: FormField
 
   const options = kind === 'bool' ? ['true', 'false'] : oneOf(field)
   const wordOf = (option: string): string => (option === '' ? t('form.nothing') : kind === 'bool' ? t(option === 'true' ? 'value.yes' : 'value.no') : words(option))
-  if ((kind === 'choice' || kind === 'bool') && options.length <= IN_SIGHT) {
+  if ((kind === 'choice' || kind === 'bool') && options.length <= IN_SIGHT && !secret) {
     return (
       <FieldSet className="min-w-0 gap-3">
         <FieldLegend variant="label" id={id} className="mb-0 flex gap-2">
@@ -198,7 +209,8 @@ function Written({ slot, control, doc, collection, clash, onSending }: FormField
     )
   }
 
-  const input = { id, ref, ...joined }
+  const input = { id, ref, ...joined, ...(secret ? UNTOUCHED : {}) }
+  const look = cn(TYPED, secret && !asked && HIDDEN)
   const day = {
     ...input,
     required: needed,
@@ -212,17 +224,18 @@ function Written({ slot, control, doc, collection, clash, onSending }: FormField
       if (held !== text) change(held)
     },
     onBlur: left,
-    className: cn(TYPED, 'sm:max-w-60'),
+    className: cn(look, 'sm:max-w-60'),
   }
   const drawn = () => {
     switch (kind) {
       case 'choice':
+      case 'bool':
         return (
-          <NativeSelect {...input} required={needed} value={text} onBlur={left} onChange={(event) => { change(event.currentTarget.value) }} className={cn(TYPED, 'text-base md:text-sm')}>
+          <NativeSelect {...input} required={needed} value={text} onBlur={left} onChange={(event) => { change(event.currentTarget.value) }} className={cn(look, 'text-base md:text-sm')}>
             {(empty || text === '') && <NativeSelectOption value="">{t(empty ? 'form.nothing' : 'form.choose')}</NativeSelectOption>}
             {[...options, ...(text !== '' && !options.includes(text) ? [text] : [])].map((option) => (
               <NativeSelectOption key={option} value={option}>
-                {words(option)}
+                {wordOf(option)}
               </NativeSelectOption>
             ))}
           </NativeSelect>
@@ -230,28 +243,28 @@ function Written({ slot, control, doc, collection, clash, onSending }: FormField
       case 'ref':
         return <RefPicker {...input} field={field} value={text} onChange={change} empty={empty} aria-required={needed} />
       case 'file':
-        return <FilePicker id={id} {...joined} inputRef={ref} slot={slot} collection={collection} value={value} onSending={onSending} onChange={(held) => { change(held); onBlur() }} required={needed} />
+        return <FilePicker id={id} {...joined} inputRef={ref} slot={slot} collection={collection} value={value} first={first} onSending={onSending} onChange={(held) => { change(held); onBlur() }} required={needed} />
       case 'date':
         return <Input {...day} type="date" max="9999-12-31" />
       case 'time':
         return <Input {...day} type="datetime-local" max="9999-12-31T23:59:59" step={text.length > 16 ? 1 : 60} />
       case 'long':
       case 'json':
-        return <Textarea {...input} required={needed} value={text} spellCheck={kind === 'long'} onBlur={left} onChange={(event) => { change(event.currentTarget.value) }} className={cn(TYPED, 'max-h-96 min-h-24', kind === 'json' && 'font-mono')} />
+        return <Textarea spellCheck={kind === 'long'} {...input} required={needed} value={text} onBlur={left} onChange={(event) => { change(event.currentTarget.value) }} className={cn(look, 'max-h-96 min-h-24', kind === 'json' && 'font-mono')} />
       default:
         return (
           <Input
-            {...input}
-            type={field.writeOnly === true ? 'password' : 'text'}
-            inputMode={keysOf(slot)}
-            autoComplete={field.writeOnly === true ? 'new-password' : 'off'}
+            autoComplete="off"
             autoCapitalize={field.type === 'string' ? undefined : 'none'}
             spellCheck={field.type === 'string' ? undefined : false}
+            {...input}
+            type="text"
+            inputMode={keysOf(slot)}
             required={needed}
             value={text}
             onBlur={left}
             onChange={(event) => { change(event.currentTarget.value) }}
-            className={cn(TYPED, (kind === 'int' || kind === 'decimal') && 'tabular-nums sm:max-w-60')}
+            className={cn(look, (kind === 'int' || kind === 'decimal') && 'tabular-nums sm:max-w-60')}
           />
         )
     }
@@ -261,7 +274,22 @@ function Written({ slot, control, doc, collection, clash, onSending }: FormField
       <FieldLabel htmlFor={id}>
         <Label slot={slot} />
       </FieldLabel>
-      {drawn()}
+      <div className="flex min-w-0 items-start gap-1 *:first:min-w-0 *:first:flex-1">
+        {drawn()}
+        {secret && (
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
+            aria-label={t(asked ? 'form.hide' : 'form.show', { field: fieldLabel(field) })}
+            onClick={() => {
+              setAsked(!asked)
+            }}
+          >
+            {asked ? <EyeOff aria-hidden="true" /> : <Eye aria-hidden="true" />}
+          </Button>
+        )}
+      </div>
       {below}
     </Field>
   )

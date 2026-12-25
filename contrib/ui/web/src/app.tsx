@@ -14,7 +14,7 @@ import { LoginContext } from './logic/step-up'
 import { type Said, TitleContext } from './logic/title'
 import { type Visit, visitOf } from './logic/visit'
 import { RoutePage } from './pages/route-page'
-import { PrefixContext, type Route, appPath, matchRoute, useLocation } from './router'
+import { PrefixContext, type Route, appPath, matchRoute, onPersonsStep, useLocation } from './router'
 import { type Transport, createHypermedia, createTransport } from './sdk'
 import type { Trail } from './shell/content'
 import { cleanMenu } from './shell/menu'
@@ -31,14 +31,16 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
   const path = appPath(address, config.prefix)
   const route = path === undefined ? ({ kind: 'missing' } as const) : matchRoute(path, config.pages.map((page) => page.path))
   const [said, setSaid] = useState<Said>()
+  const linkOf = (plural: string) => menus.flatMap((menu) => menu.links).find((link) => link.path === `/${plural}`)
   /** What the menu calls a list, else its plural in words. */
-  const listTitle = (plural: string): string => menus.flatMap((menu) => menu.links).find((link) => link.path === `/${plural}`)?.label ?? words(plural)
+  const listTitle = (plural: string): string => linkOf(plural)?.label ?? words(plural)
+  const oneOf = (plural: string): string => linkOf(plural)?.one ?? t('form.one')
   const trail = trailOf(route, listTitle, said?.at === address ? said.title : undefined, visitOf(hm).last)
   useEffect(() => {
     document.title = `${trail.title} · ${config.name}`
   }, [trail.title, config.name])
   useEffect(() => passHeldKeysOver(document), [])
-  useEffect(() => passSecondPressOver(document), [])
+  useEffect(() => passSecondPressOver(document, onPersonsStep), [])
   useEffect(() => {
     dropDraftOfOthers(config.user.mark)
   }, [config.user.mark])
@@ -50,7 +52,7 @@ export function App({ config, transport }: { config: UIConfig; transport?: Trans
           <LoginContext value={config.login}>
             <TitleContext value={setSaid}>
               <Shell config={config} menus={menus} path={path ?? ''} trail={trail}>
-                <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} />
+                <RoutePage route={route} config={config} menus={menus} listTitle={listTitle} oneOf={oneOf} />
                 <ActionOutcomes />
               </Shell>
             </TitleContext>

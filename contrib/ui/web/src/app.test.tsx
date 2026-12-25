@@ -115,7 +115,7 @@ describe('App', () => {
   })
 
   it('follows a click on the menu and the back button with no page load, and gives the focus to the new page', () => {
-    open('/app/orders', service, { ...config, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders' }, { path: '/customers', label: 'Customers' }] }] })
+    open('/app/orders', service, { ...config, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }, { path: '/customers', label: 'Customers', one: 'customer' }] }] })
     fireEvent.click(screen.getByRole('link', { name: 'Customers' }))
     expect(window.location.pathname).toBe('/app/customers')
     expect(title()).toBe('Customers')
@@ -128,7 +128,7 @@ describe('App', () => {
   })
 
   it('leads from a record back to its list with the filters it had, and the focus on the row that was opened; the menu leads to the whole list', async () => {
-    open('/app/orders?status_in=new', service, { ...config, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders' }] }] })
+    open('/app/orders?status_in=new', service, { ...config, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }] }] })
     fireEvent.click(await screen.findByRole('link', { name: 'SO-1' }))
     await screen.findByRole('article')
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Where you are' })).getByRole('link', { name: 'Orders' }))

@@ -463,6 +463,27 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: 'an edit of a field that may not be written any more',
+    part: FORM,
+    show: async (page, watch) => {
+      watch.forgive(/412/)
+      const order = await showEdit(page)
+      await field(page, 'Total').fill('50000')
+      await field(page, 'Website').fill('https://example.com/mine')
+      await field(page, 'Note').fill('Leave it at the gate.\nThe bell is broken.')
+      await act(page, order, 'PATCH', '', { total: 51_900 })
+      // (the table of the browser tests lets lan write every field, so the document says that she may not)
+      await page.route(`**/app/api${order.path}`, async (route) => {
+        if (route.request().method() !== 'GET') return route.continue()
+        const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+        const doc = (await response.json()) as { _controls: { patch: object } }
+        return route.fulfill({ response, json: { ...doc, _controls: { ...doc._controls, patch: { ...doc._controls.patch, writable: ['number', 'total', 'phone'] } } } })
+      })
+      await send(page, 'Save')
+      await expect(page.getByRole('alert')).toContainText('has changed since you last saw it')
+    },
+  },
+  {
     name: 'an edit of a record that cannot be changed',
     part: 'main',
     show: async (page) => {
@@ -537,6 +558,18 @@ export const SCREENS: readonly Screen[] = [
       await showMade(page, await shipped(page))
       await page.getByRole('button', { name: 'Return…' }).click()
       await expect(page.getByRole('dialog')).toBeVisible()
+      await expect(page.locator('[role="dialog"] [aria-disabled="true"]')).toHaveCount(0)
+    },
+  },
+  {
+    name: 'an action that has back what was typed, open',
+    show: async (page) => {
+      await showMade(page, await shipped(page))
+      await page.getByRole('button', { name: 'Return…' }).click()
+      await field(page, 'Return reason').fill('Too small.')
+      page.once('dialog', (dialog) => void dialog.accept())
+      await page.reload()
+      await expect(page.getByRole('dialog')).toContainText('What you typed is here again')
       await expect(page.locator('[role="dialog"] [aria-disabled="true"]')).toHaveCount(0)
     },
   },
@@ -729,6 +762,13 @@ export const SCREENS: readonly Screen[] = [
     },
   },
 ]
+
+/** The screen of this name. */
+export function screenOf(name: string): Screen {
+  const found = SCREENS.find((s) => s.name === name)
+  if (found === undefined) throw new Error(`no screen is called ${name}`)
+  return found
+}
 
 /** The controls of a screen, but for the inputs Radix hides behind its own. The links of the rows of a list are data, each the same as the others; any other control in a row (a week of the calendar is one) is taken from the first. */
 export const CONTROLS = ':is(a[href], button, input, select, textarea, [role^="menuitem"], [role="option"]):not([aria-hidden="true"], [data-row], tbody tr:not(:first-child) *, ul[aria-label^="Records of"] > li:not(:first-child) *)'

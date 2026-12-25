@@ -28,6 +28,8 @@ export interface ResourceConfig {
 export interface LinkConfig {
   path: string
   label: string
+  /** What one record of the list is called in a sentence: "purchase order". */
+  one: string
 }
 
 export interface MenuConfig {
@@ -166,7 +168,7 @@ function resource(value: unknown, at: string): ResourceConfig {
 
 function link(value: unknown, at: string): LinkConfig {
   const o = object(value, at)
-  return { path: text(o['path'], `${at}.path`), label: text(o['label'], `${at}.label`) }
+  return { path: text(o['path'], `${at}.path`), label: text(o['label'], `${at}.label`), one: text(o['one'], `${at}.one`) }
 }
 
 function menu(value: unknown, at: string): MenuConfig {

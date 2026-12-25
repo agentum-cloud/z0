@@ -62,6 +62,7 @@ type linesConfig struct {
 type linkConfig struct {
 	Path  string `json:"path"`
 	Label string `json:"label"`
+	One   string `json:"one"` // what one record of the list is called in a sentence, by the name of its resource: "purchase order"
 }
 
 // menuConfig is a group of the menu. System marks the group of what is not the application's own: the bundle draws it last, closed, under its

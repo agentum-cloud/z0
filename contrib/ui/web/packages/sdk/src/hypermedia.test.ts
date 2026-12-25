@@ -36,6 +36,21 @@ describe('get and list', () => {
     expect(seen.every((s) => s.headers.get('Accept') === 'application/vnd.z0+json')).toBe(true)
   })
 
+  it('reads the null that an older service writes for a list of no fields as an empty list, and a null of a record as it is', async () => {
+    const activate = { method: 'POST', href: '/keys/1/activate', type: 'application/json', fields: null }
+    const key = { _links: { self: { href: '/keys/1' } }, _controls: { activate }, fields: null, data: { fields: null } }
+    const page = { _links: { self: { href: '/keys' } }, _fields: null, _items: [{ ...key, _embedded: { twin: key } }], _controls: { create: { ...activate, href: '/keys' } } }
+    const fetch: typeof globalThis.fetch = (input) => Promise.resolve(new Response(JSON.stringify(urlOf(input).endsWith('/keys') ? page : key), { headers: { 'Content-Type': 'application/vnd.z0+json' } }))
+    const hm = createHypermedia(createTransport({ baseUrl: BASE, fetch }))
+    const list = await hm.list('/keys')
+    if (!list.ok) throw new Error('list failed')
+    const [item] = list.data.items
+    expect([list.data.fields, list.data.controls.create?.fields, item?._controls?.activate?.fields, item?._embedded?.twin?._controls?.activate?.fields]).toEqual([[], [], [], []])
+    expect(item).toMatchObject({ fields: null, data: { fields: null } })
+    const record = await hm.get('/keys/1')
+    expect(record.ok && record.data._controls?.activate?.fields).toEqual([])
+  })
+
   it('stops at the page cap and says where it would go on', async () => {
     const { hm, seen } = client('list-page-1', 'list-page-2')
     const r = await hm.list<Order>('/orders?limit=2&sort=created_at', { pages: 2 })

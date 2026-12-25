@@ -5,7 +5,8 @@
 <html lang="__Z0_LANG__" class="__Z0_MODE__">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <!-- The keys of a phone make the page shorter, so what stands at its foot (the button that sends a form) is over them. Safari does not know this. -->
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, interactive-widget=resizes-content" />
     <!-- The mode `system` (no class yet): the device's setting decides the class before the first paint, so that there is no flash. It runs by
          the nonce of the request. After this the one class `dark` or `light` drives the theme's values and Tailwind's `dark:` variant. -->
     <script nonce="__Z0_NONCE__">

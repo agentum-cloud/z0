@@ -58,7 +58,7 @@ export function RefPicker({ field, value, onChange, empty, ...button }: RefPicke
               event.preventDefault()
               setOpen({ typed: letter ? event.key : '' })
             }}
-            className="min-w-0 flex-1 justify-between text-base font-normal aria-invalid:border-destructive md:text-sm"
+            className="min-w-0 flex-1 justify-between border-input text-base font-normal aria-invalid:border-destructive md:text-sm"
           >
             <bdi className="truncate">{value === '' ? t('form.choose') : clip(nameOf(value))}</bdi>
             <ChevronsUpDown aria-hidden="true" className="opacity-50" />

@@ -34,6 +34,8 @@ interface FilePickerProps extends Pick<ComponentProps<'input'>, 'id' | 'aria-inv
   /** The list of the records, which takes the file. */
   collection: string
   value: Held
+  /** What the field held at first: a file that was not taken is put away for it. */
+  first: Held
   /** Told the file once the service has it, or why it was not taken, as a text. */
   onChange: (held: Held) => void
   /** Told of the file that is on its way, for the form that waits for it. */
@@ -42,32 +44,36 @@ interface FilePickerProps extends Pick<ComponentProps<'input'>, 'id' | 'aria-inv
 }
 
 /** A file: it is looked at before it is sent, and sent as soon as it is chosen, so that the form itself is quick and what is wrong is said at once. */
-export function FilePicker({ slot, collection, value, onChange, onSending, inputRef, ...input }: FilePickerProps) {
+export function FilePicker({ slot, collection, value, first, onChange, onSending, inputRef, ...input }: FilePickerProps) {
   const hm = useHypermedia()
   const [sending, setSending] = useState<string>()
   const turn = useRef(0) // another file may be chosen while one is on its way, or this one taken back
   const box = useRef<HTMLInputElement>(null)
 
+  /** The field holds this from now on, and the input nothing, but for the file the field has from it: a browser says nothing when the file it holds is chosen again. */
+  function hold(held: Held, ofInput = false) {
+    turn.current++
+    setSending(undefined)
+    if (!ofInput && box.current !== null) box.current.value = ''
+    onChange(held)
+  }
+
   async function send(file: File): Promise<void> {
     const mine = ++turn.current
     setSending(file.name)
     const held = await sent(hm, collection, slot.field.name, file)
-    if (mine !== turn.current) return
-    setSending(undefined)
-    onChange(held)
+    if (mine === turn.current) hold(held, typeof held !== 'string')
   }
 
   function choose(file: File | undefined) {
     if (file === undefined) return
     const wrong = fileFault(slot, file)
-    if (wrong === undefined) {
-      onSending(send(file))
-      return
-    }
-    turn.current++
-    setSending(undefined)
-    onChange(wrong)
+    if (wrong === undefined) onSending(send(file))
+    else hold(wrong)
   }
+
+  const stored = typeof value !== 'string'
+  const refused = !stored && value !== ''
 
   return (
     <div className="flex min-w-0 flex-col gap-2 text-foreground">
@@ -89,24 +95,24 @@ export function FilePicker({ slot, collection, value, onChange, onSending, input
           <bdi className="min-w-0 truncate">{t('form.file-sending', { name: sending })}</bdi>
         </output>
       )}
-      {sending === undefined && typeof value !== 'string' && (
+      {sending === undefined && (stored || refused) && (
         <div className="flex min-w-0 items-center gap-2 text-sm">
-          <Paperclip aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
-          <bdi className="min-w-0 truncate">{formatValue(slot.field, value)}</bdi>
-          {slot.empty && (
-            <Button
-              type="button"
-              variant="outline"
-              size="sm"
-              aria-label={t('form.take-away', { field: fieldLabel(slot.field) })}
-              onClick={() => {
-                turn.current++
-                if (box.current !== null) box.current.value = ''
-                onChange('')
-              }}
-            >
-              {t('form.remove')}
+          {stored && (
+            <>
+              <Paperclip aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <bdi className="min-w-0 truncate">{formatValue(slot.field, value)}</bdi>
+            </>
+          )}
+          {refused && typeof first !== 'string' ? (
+            <Button type="button" variant="outline" size="sm" className="max-w-full min-w-0 shrink" onClick={() => { hold(first) }}>
+              <bdi className="truncate">{t('form.file-keep', { name: first.name })}</bdi>
             </Button>
+          ) : (
+            (refused || slot.empty) && (
+              <Button type="button" variant="outline" size="sm" aria-label={t('form.take-away', { field: fieldLabel(slot.field) })} onClick={() => { hold('') }}>
+                {t('form.remove')}
+              </Button>
+            )
           )}
         </div>
       )}

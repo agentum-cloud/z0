@@ -183,7 +183,7 @@ rest, and how a rule is written, **works, but may change** before 1.0 ("Experime
 | [Closed until a table opens it](docs/policy.md#closed-by-default) | [no rule](app_test.go "TestAnAppWithNoRuleOpensNothing") | [Tables](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Tables.lean) |
 | [Tools for AI agents (MCP)](docs/mcp.md) | [tools](internal/mcp/server_test.go "TestTheToolsAndWhatTheyTellAHost") | none |
 | [A browser explorer](docs/hypermedia.md), not an admin panel; its page may change | [start page](cli_test.go "TestTheRootLinksTheExplorerAndOpenAPIAndSendsABrowserToTheExplorer") | none |
-| [An old copy never overwrites; a request sent twice counts once](docs/lifecycle.md) | [old copy](internal/rest/handler_test.go "TestETagAndIfMatch"), [sent twice](internal/rest/idem_test.go "TestIdempotentCreateReplays") | [Replay](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Replay.lean) |
+| [An old copy never overwrites; a request sent twice counts once](docs/lifecycle.md) | [old copy](internal/rest/handler_test.go "TestETagAndIfMatch"), [sent twice](internal/rest/idem_test.go "TestIdempotentCreateReplays") | [Actions: the old copy](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Actions.lean) |
 | [Who made and last changed a record](docs/hypermedia.md#4-system-fields) | [fields](internal/rest/handler_test.go "TestSystemFields") | none |
 | [Secrets in no answer](docs/schema.md#secret) | [answers](secret_test.go "TestSecretNeverLeaves") | [Secret](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Secret.lean) |
 | [Migrations planned from your types](docs/operating.md#migrations) | [plan, check](cli_test.go "TestMigrateDiffThenCheckThenLint") | none |

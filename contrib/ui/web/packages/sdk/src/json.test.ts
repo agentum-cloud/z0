@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { type Control, type WriteMethod, NullMemberError, createHypermedia, createTransport, keepsNumbers, mergePatch, newDraft, parseJson } from './index.ts'
 
 describe('a number of a JSON text', () => {
@@ -27,6 +27,30 @@ describe('a number of a JSON text', () => {
     expect(sent).toEqual(['{"data":{"id":9007199254740993}}'])
     await hm.run(put, { data: parseJson('{"id":9007199254740993}') }, draft) // the same request
     await expect(hm.run(put, { data: parseJson('{"id":9007199254740995}') }, draft)).rejects.toThrow('a changed request needs a new draft')
+  })
+})
+
+describe('in a browser that gives a reviver no source of a number (Safari before 18.4, Firefox before 135)', () => {
+  const { parse } = JSON
+  beforeEach(() => {
+    vi.resetModules()
+    vi.stubGlobal('JSON', {
+      parse: (text: string, reviver?: (key: string, value: unknown) => unknown): unknown => parse(text, reviver === undefined ? undefined : (key, value: unknown) => reviver(key, value)),
+      stringify: JSON.stringify.bind(JSON),
+    })
+  })
+  afterEach(() => {
+    vi.unstubAllGlobals()
+  })
+
+  it('every answer is read, and such a number is what JavaScript makes of it', async () => {
+    const sdk = await import('./index.ts')
+    expect(sdk.keepsNumbers).toBe(false)
+    expect(sdk.parseJson('{"a":[1,"x",null],"big":9007199254740993}')).toEqual({ a: [1, 'x', null], big: 9007199254740992 })
+    const fetch: typeof globalThis.fetch = () => Promise.resolve(new Response('{"_links":{},"_items":[{"_links":{},"total":10}]}', { headers: { 'Content-Type': 'application/vnd.z0+json' } }))
+    const list = await sdk.createHypermedia(sdk.createTransport({ baseUrl: 'http://app.test', fetch })).list('/orders')
+    expect(list.ok && list.data.items).toEqual([{ _links: {}, total: 10 }])
+    expect(sdk.mergePatch({ a: 1 }, { a: 2 })).toEqual({ a: 2 })
   })
 })
 

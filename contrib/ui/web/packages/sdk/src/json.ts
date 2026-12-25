@@ -6,7 +6,8 @@
 
 // The two parts of the language the types of this TypeScript do not have yet (ECMAScript 2026: Node 22, and the browsers of 2025).
 const native = JSON as unknown as {
-  readonly parse: (text: string, reviver: (this: unknown, key: string, value: unknown, context: { readonly source?: string }) => unknown) => unknown
+  /** The context is not there before Safari 18.4 and Firefox 135. */
+  readonly parse: (text: string, reviver: (this: unknown, key: string, value: unknown, context?: { readonly source?: string }) => unknown) => unknown
   readonly rawJSON?: (text: string) => object
   readonly isRawJSON?: (value: unknown) => boolean
 }
@@ -27,7 +28,10 @@ function digits(source: string): string {
  * `JSON.stringify` writes back as it was. Such a number is an object and not a `number`; every other value is what `JSON.parse` gives.
  */
 export function parseJson(text: string): unknown {
-  return native.parse(text, (_key, value, { source }) => (typeof value === 'number' && source !== undefined && native.rawJSON !== undefined && digits(source) !== digits(String(value)) ? native.rawJSON(source) : value))
+  return native.parse(text, (_key, value, context) => {
+    const source = context?.source
+    return typeof value === 'number' && source !== undefined && native.rawJSON !== undefined && digits(source) !== digits(String(value)) ? native.rawJSON(source) : value
+  })
 }
 
 /** A JSON object: not null, not an array, not a number that was kept as its text. */

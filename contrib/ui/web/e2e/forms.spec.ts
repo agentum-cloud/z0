@@ -5,7 +5,7 @@
 // service has. Every test works with a customer and records it has made.
 import { randomUUID } from 'node:crypto'
 import type { Page } from '@playwright/test'
-import { act, call, expect, field, make, onPhone, open, pick, send, shipped, showEdit, showMade, showNew, test, truth } from './page'
+import { act, call, expect, field, make, onPhone, open, pick, screenOf, send, shipped, showEdit, showMade, showNew, test, truth } from './page'
 
 const toast = (page: Page, text: string | RegExp) => page.getByRole('listitem').filter({ hasText: text })
 const question = (page: Page) => page.getByRole('alertdialog')
@@ -61,7 +61,7 @@ test('the way back from a new order is to the list it was begun from, which has 
   const { customer, order } = await make(page)
   await open(page, 'lan', `/orders?customer_id_in=${customer.path.replace('/customers/', '')}`)
   await expect(page.locator('a[data-row]')).toHaveText([order.name])
-  await page.getByRole('link', { name: 'New in Orders' }).click()
+  await page.getByRole('link', { name: 'New order' }).click()
   const number = `NEXT-${mark()}`
   await field(page, 'Number').fill(number)
   await pick(page, 'Customer', customer.name.slice(-8), customer.name)
@@ -281,6 +281,83 @@ test('an order is made once by a double click, by keys that are held, and by a s
   expect(await having(page, '/orders', lost)).toHaveLength(1)
 })
 
+test('an order whose answer was lost is made once, though the page is loaded again and the session ends before the next try', async ({ page, watch }) => {
+  watch.forgive(/401|failed|could not|cannot|blocked|error|lost|network/i)
+  const { customer } = await showNew(page)
+  asks(page)
+  const number = `ONCE-${mark()}`
+  await field(page, 'Number').fill(number)
+  await pick(page, 'Customer', customer.name.slice(-8), customer.name)
+  await page.route('**/app/api/orders', async (route) => {
+    if (route.request().method() !== 'POST') return route.continue()
+    await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } }) // (it is written)
+    return route.abort('connectionreset')
+  })
+  await send(page, 'Create')
+  await expect(page.getByRole('alert')).toContainText('We do not know whether it was done')
+  await page.unrouteAll({ behavior: 'wait' })
+  await page.reload()
+  await expect(page.getByRole('note')).toContainText('It is safe to send again as it is')
+  await page.context().clearCookies({ name: '__Host-z0_session' })
+  await send(page, 'Create')
+  await expect(page.getByRole('main')).toContainText('We do not know whether it was done')
+  await expect(page.getByRole('main')).not.toContainText('Nothing was done')
+  await page.getByRole('link', { name: 'Sign in' }).click()
+  await open(page, 'lan', '/orders/new')
+  await expect(page.getByRole('note')).toContainText('It is safe to send again as it is')
+  await send(page, 'Create')
+  await expect(toast(page, `${number} is created`)).toBeVisible()
+  expect(await having(page, '/orders', number)).toHaveLength(1)
+})
+
+test('a secret is hidden until it is asked for, is no password to the browser, and is in no storage', async ({ page }) => {
+  await open(page, 'lan', '/claims/new')
+  const pin = field(page, 'Pin')
+  const look = () => pin.evaluate((input) => getComputedStyle(input).getPropertyValue('-webkit-text-security'))
+  await pin.fill('hoa sen')
+  expect([await look(), await pin.getAttribute('type'), await pin.getAttribute('autocomplete')]).toEqual(['disc', 'text', 'off'])
+  await page.getByRole('button', { name: 'Show: Pin' }).click()
+  expect(await look()).toBe('none')
+  await page.getByRole('button', { name: 'Hide: Pin' }).click()
+  expect(await look()).toBe('disc')
+  await field(page, 'Number').fill('CL-1')
+  asks(page)
+  await page.reload()
+  await expect(page.getByRole('note')).toContainText('Not kept, to be given again: Pin')
+  await expect(field(page, 'Number')).toHaveValue('CL-1')
+  await expect(pin).toHaveValue('')
+})
+
+test('what was typed in a field that may not be written any more stays in sight, to be copied', async ({ page, watch }) => {
+  await screenOf('an edit of a field that may not be written any more').show(page, watch)
+  const lost = page.getByRole('note').filter({ hasText: 'This can no longer be written here' })
+  await expect(lost).toContainText('https://example.com/mine')
+  await expect(field(page, 'Total')).toHaveValue('50000')
+  await page.getByRole('main').getByRole('alert').getByRole('button', { name: 'Total' }).click()
+  await expect(field(page, 'Total')).toBeFocused()
+  await expect(field(page, 'Total')).toBeInViewport()
+  await page.getByRole('button', { name: 'Cancel' }).click()
+  await expect(question(page)).toContainText('What you typed here is lost if you leave.')
+})
+
+test('a file that is not taken is put away, and the form goes without it', async ({ page }) => {
+  const number = `CL-${mark()}`
+  await open(page, 'lan', '/claims/new')
+  await field(page, 'Number').fill(number)
+  await field(page, 'Reason').selectOption({ label: 'Late' })
+  await field(page, 'Amount claimed').fill('1')
+  await field(page, 'Shop').fill('Huế')
+  const photo = field(page, 'Photo')
+  const large = { name: 'a.png', mimeType: 'image/png', buffer: Buffer.alloc(1024 * 1024 + 1) }
+  await photo.setInputFiles(large)
+  await expect(photo).toHaveAccessibleDescription(/this takes 1 MB at most/)
+  await expect(photo).toHaveValue('')
+  await page.getByRole('button', { name: 'Take away: Photo' }).click()
+  await expect(photo).not.toHaveAccessibleDescription(/at most/)
+  await send(page, 'Create')
+  await expect(toast(page, `${number} is created`)).toBeVisible()
+})
+
 test('a session that ends in the middle of a form leads to the login, and what was typed is there for the same person and for nobody else', async ({ page, watch }) => {
   watch.forgive(/401/)
   const { customer } = await showNew(page)
@@ -371,6 +448,29 @@ test('an action that takes a value asks for it, and nothing else writes that fie
   expect(await having(page, '/orders', order.name)).toMatchObject([{ status: 'returned', return_reason: 'Too small.\nThe customer wants the next size.' }])
 })
 
+test('what was typed for an action is there again after the login, in the dialog it was typed in, and nothing is sent by itself', async ({ page, watch }) => {
+  watch.forgive(/401/)
+  const order = await shipped(page)
+  await showMade(page, order)
+  await page.getByRole('button', { name: 'Return…' }).click()
+  await field(page, 'Return reason').fill('Too small.')
+  await page.context().clearCookies({ name: '__Host-z0_session' })
+  await send(page, `Return ${order.name}`)
+  await page.getByRole('link', { name: 'Sign in' }).click()
+  await expect(page).toHaveURL(/\/login\?return=/)
+  await open(page, 'lan', order.path)
+  await expect(page.getByRole('dialog')).toContainText('What you typed is here again')
+  await expect(field(page, 'Return reason')).toHaveValue('Too small.')
+  await page.waitForTimeout(300)
+  expect((await truth(page, order))?.status).toBe('shipped')
+  await send(page, `Return ${order.name}`)
+  await expect(toast(page, `Done: Return ${order.name}`)).toBeVisible()
+  await page.reload()
+  await expect(page.getByRole('heading', { level: 1, name: order.name })).toBeVisible()
+  await page.waitForTimeout(300)
+  await expect(page.getByRole('dialog')).toHaveCount(0)
+})
+
 test('a hostile text is text in a form, in its choices, and in what is said', async ({ page, watch }) => {
   watch.forgive(/412/)
   const hostile = `<img src=x onerror=alert(1)>${mark()}`
@@ -400,8 +500,9 @@ test.describe('with a finger', () => {
     const { customer } = await make(page)
     await open(page, 'lan', '/orders?number_contains=LAN-')
     await onPhone(page)
-    await page.getByRole('link', { name: 'New in Orders' }).tap()
-    await expect(page.getByRole('heading', { level: 1, name: 'New in Orders' })).toBeVisible()
+    await expect(page.getByRole('link', { name: 'New order' })).toHaveText('New') // (there is no room for more)
+    await page.getByRole('link', { name: 'New order' }).tap()
+    await expect(page.getByRole('heading', { level: 1, name: 'New order' })).toBeVisible()
     await expect(field(page, 'Number')).not.toBeFocused() // the keys would cover the page before it was read
     const keys = async (name: string) => field(page, name).getAttribute('inputmode')
     expect([await keys('Total'), await keys('Contact'), await keys('Phone'), await keys('Website')]).toEqual(['numeric', 'email', 'tel', 'url'])

@@ -51,8 +51,8 @@ function latestRows(changes: Changes, rows: readonly Row[]): readonly Row[] {
   })
 }
 
-/** The list of a resource. What it shows is what its address says, and nothing else says it. `title` is what the menu calls the list. */
-export function List({ plural, title }: { plural: string; title: string }) {
+/** The list of a resource. What it shows is what its address says, and nothing else says it. `title` is what the menu calls the list, and `one` a record of it. */
+export function List({ plural, title, one }: { plural: string; title: string; one: string }) {
   const hm = useHypermedia()
   const visit = visitOf(hm)
   const prefix = use(PrefixContext)
@@ -162,7 +162,7 @@ export function List({ plural, title }: { plural: string; title: string }) {
               {rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} />}
             </>
           )}
-          {basis?.create === true && <NewLink plural={plural} title={title} />}
+          {basis?.create === true && <NewLink plural={plural} one={one} short={narrow} />}
         </div>
       </div>
       {basis !== undefined && (basis.first.size > 0 || filtered) && <ListToolbar basis={basis} query={query} change={change} onReset={reset} resets={resets} narrow={narrow} />}
@@ -223,13 +223,13 @@ function useMemory(visit: ReturnType<typeof visitOf>, step: Step, path: string, 
   }, [visit, step, path, address, listed, failed])
 }
 
-/** The way to the form of a new record. */
-function NewLink({ plural, title }: { plural: string; title: string }) {
+/** The way to the form of a new record; `short` where there is no room for what it is. */
+function NewLink({ plural, one, short }: { plural: string; one: string; short: boolean }) {
   return (
     <Button asChild size="sm">
-      <Link to={`/${plural}/new`} aria-label={t('form.new', { list: title })}>
+      <Link to={`/${plural}/new`} aria-label={t('form.new', { one })}>
         <Plus aria-hidden="true" />
-        {t('form.new-short')}
+        {short ? t('form.new-short') : t('form.new', { one: clip(one, 24) })}
       </Link>
     </Button>
   )

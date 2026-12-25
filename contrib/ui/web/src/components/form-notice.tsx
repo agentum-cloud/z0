@@ -6,9 +6,8 @@ import { CircleAlert, History } from 'lucide-react'
 import type { ReactNode } from 'react'
 import { t } from '../i18n'
 import { ANOTHER_PERSON } from '../logic/client'
-import type { Draft } from '../logic/drafts'
 import { clip } from '../logic/fields'
-import type { Trouble } from '../logic/run'
+import { type Trouble, isRefusal } from '../logic/run'
 import type { Doc } from '../sdk'
 import { ProblemPanel, SignInHere } from './problem'
 import { Refused } from './refused'
@@ -16,10 +15,13 @@ import { Alert, AlertDescription, AlertTitle } from './ui/alert'
 import { Button } from './ui/button'
 
 export type FormNotice =
-  /** What was typed before the page went away is here again. */
-  | { readonly kind: 'draft'; readonly kept: Draft }
-  /** Somebody else has changed the record: what of it is in the form now (`taken`), whether both changed a field, and whether the form is not offered any more. */
-  | { readonly kind: 'joined'; readonly taken: readonly string[]; readonly clashes: boolean; readonly over: boolean }
+  /**
+   * What was typed before the page went away is here again, but for the fields that are `left` out. `lost`: it was sent, and no answer came; the same
+   * request can be sent again safely (`safe`), or it would be another one, and the person has to `look` first.
+   */
+  | { readonly kind: 'draft'; readonly left: readonly string[]; readonly lost?: 'safe' | 'look' | undefined }
+  /** Somebody else has changed the record: what of it is in the form now (`taken`), the fields that both have changed, and whether the form is not offered any more. */
+  | { readonly kind: 'joined'; readonly taken: readonly string[]; readonly clashes: readonly string[]; readonly over: boolean }
   | { readonly kind: 'nothing' }
   /** It was not done, or nobody knows; `rest` is what is wrong and belongs to no field that is drawn. */
   | { readonly kind: 'trouble'; readonly trouble: Trouble; readonly rest: readonly string[] }
@@ -37,6 +39,8 @@ interface NoticeOfFormProps {
   /** The label of a field, by its name. */
   labelOf: (field: string) => string
   onStartOver: () => void
+  /** Leads to a field. */
+  onField: (field: string) => void
 }
 
 export function NoticeOfForm(props: NoticeOfFormProps) {
@@ -55,19 +59,18 @@ export function NoticeOfForm(props: NoticeOfFormProps) {
   )
 }
 
-function saying({ notice, name, word, isNew, doc, labelOf, onStartOver }: NoticeOfFormProps): { readonly title: string; readonly body?: ReactNode } {
+function saying({ notice, name, word, isNew, doc, labelOf, onStartOver, onField }: NoticeOfFormProps): { readonly title: string; readonly body?: ReactNode } {
   switch (notice.kind) {
     case 'nothing':
       return { title: t('form.unchanged') }
     case 'draft': {
-      const { left, sent, doubt } = notice.kept
+      const { left, lost } = notice
       return {
         title: t('form.draft'),
         body: (
           <>
             {left.length > 0 && <p>{t('form.draft-left', { names: left.map(labelOf).join(', ') })}</p>}
-            {sent !== undefined && <p>{t('form.draft-sent')}</p>}
-            {doubt && <p>{t('form.draft-doubt')}</p>}
+            {lost !== undefined && <p>{t(lost === 'safe' ? 'form.draft-sent' : 'form.draft-doubt')}</p>}
             <Button type="button" variant="outline" size="sm" onClick={onStartOver}>
               {t('form.start-over')}
             </Button>
@@ -81,7 +84,17 @@ function saying({ notice, name, word, isNew, doc, labelOf, onStartOver }: Notice
         body: (
           <>
             {notice.taken.length > 0 && <p>{t('form.joined-taken', { names: notice.taken.join(', ') })}</p>}
-            {notice.clashes && <p>{t('form.joined-both')}</p>}
+            {notice.clashes.length > 0 && (
+              <div className="flex flex-wrap items-center gap-x-3">
+                <p>{t('form.joined-both')}</p>
+                {/* (on a phone they are below, out of sight) */}
+                {notice.clashes.map((field) => (
+                  <Button key={field} type="button" variant="link" size="sm" className="px-0 underline" onClick={() => { onField(field) }}>
+                    <bdi>{labelOf(field)}</bdi>
+                  </Button>
+                ))}
+              </div>
+            )}
             <p>{notice.over ? t('trouble.changed-over', { action: word }) : t('form.joined-send', { action: word })}</p>
           </>
         ),
@@ -94,7 +107,7 @@ function saying({ notice, name, word, isNew, doc, labelOf, onStartOver }: Notice
           body: (
             <>
               <p>{t('form.unknown-why')}</p>
-              {problem.status === 401 && <ProblemPanel problem={problem} />}
+              {isRefusal(problem) && <ProblemPanel problem={problem} doubt />}
               <p>{t('form.unknown-again', { action: word })}</p>
               {isNew && <p>{t('form.unknown-changed')}</p>}
             </>

@@ -143,6 +143,22 @@ export function layerOf({ note }: Step): Layer | undefined {
   return typeof layer === 'object' && layer !== null && 'step' in layer && typeof layer.step === 'string' && 'href' in layer && typeof layer.href === 'string' ? { step: layer.step, href: layer.href } : undefined
 }
 
+/** The step that is on its way was made by the app: a save leads back to where the edit was opened, a panel that closes takes its step away. */
+let own = false
+const go = (far: number): void => {
+  own = true
+  window.history.go(far)
+}
+const heard = new Set<() => void>()
+
+/** Tells of each step the person makes with the back and the forward button, and of none that the app makes. Gives the function that stops it. */
+export function onPersonsStep(listener: () => void): () => void {
+  heard.add(listener)
+  return () => {
+    heard.delete(listener)
+  }
+}
+
 let steps = 0
 let back = false
 /** Where the page is, for the moment after it has left. */
@@ -151,6 +167,8 @@ let closing = false
 // The first listener there is, so no screen has drawn the address of before when a panel is left by the back button: what was changed in the panel
 // stays, as a step after the one under it. (A listener of the panel itself would be too late: Chromium calls those of a window in the order they came.)
 window.addEventListener('popstate', (event) => {
+  if (!own) for (const listener of heard) listener()
+  own = false
   if (undoing !== undefined) {
     const { then } = undoing
     undoing = undefined
@@ -167,11 +185,11 @@ window.addEventListener('popstate', (event) => {
       href,
       then: () => {
         ask(() => {
-          window.history.go(far)
+          go(far)
         })
       },
     }
-    window.history.go(-far)
+    go(-far)
     return
   }
   back = true
@@ -206,7 +224,7 @@ export function navigate(href: string, going: Going = {}): void {
 
 /** Goes back to the screen this one was opened from, as it was left there; with none in this tab, to `href`, in place of this one. */
 export function goBack(href: string): void {
-  if (placeOf(window.history.state) > 0) window.history.back()
+  if (placeOf(window.history.state) > 0) go(-1)
   else navigate(href, { replace: true })
 }
 
@@ -232,6 +250,6 @@ export function setLayer(open: boolean): void {
   else if (layer !== undefined && here() !== layer.href) navigate(here(), { replace: true })
   else if (layer !== undefined && !closing) {
     closing = true // the way back takes a moment, and a second press must not go one further
-    window.history.back()
+    go(-1)
   }
 }

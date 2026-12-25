@@ -97,7 +97,7 @@ func TestTheSystemGroupIsWhatTheAppServesAndNewWasNotGiven(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(u.entries) != 1 || u.entries[0].system || u.entries[0].link != (linkConfig{Path: "/own_rows", Label: "Own rows"}) {
+	if len(u.entries) != 1 || u.entries[0].system || u.entries[0].link != (linkConfig{Path: "/own_rows", Label: "Own rows", One: "own row"}) {
 		t.Fatalf("the application's own entries are %+v; want the own rows alone", u.entries)
 	}
 	asked, answer := 0, `<html>`
@@ -114,8 +114,8 @@ func TestTheSystemGroupIsWhatTheAppServesAndNewWasNotGiven(t *testing.T) {
 	}
 	answer = `{"_links":{"item":[{"name":"own_row","href":"/base/own_rows"},{"name":"ui_theme","href":"/base/ui_themes"},{"name":"decision_version","href":"/base/decision_versions"}]}}`
 	want := []menuEntry{
-		{resource: "decision_version", system: true, link: linkConfig{Path: "/decision_versions", Label: "Decision versions"}},
-		{resource: "ui_theme", system: true, link: linkConfig{Path: "/ui_themes", Label: "Themes"}},
+		{resource: "decision_version", system: true, link: linkConfig{Path: "/decision_versions", Label: "Decision versions", One: "decision version"}},
+		{resource: "ui_theme", system: true, link: linkConfig{Path: "/ui_themes", Label: "Themes", One: "theme"}},
 	}
 	for range 3 {
 		if got := system(r); !reflect.DeepEqual(got, want) {

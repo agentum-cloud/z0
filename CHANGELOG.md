@@ -38,6 +38,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The menu of `contrib/ui` holds the resources given to `ui.New` first. Give it the application's own list (`schema.All`), not a list with the resources of modules in it.
 - The policy of the page (`Content-Security-Policy`) admits a `<style>` element that carries the nonce of the request, and a font of the app itself. An inline style without the nonce is refused as before.
 
+### Fixed
+
+- A control that takes no field (`activate` of a pending [Digest](docs/schema.md#digest) record, `regenerate`) had `"fields": null` in the hypermedia document, where [docs/hypermedia.md](docs/hypermedia.md) says a list: it is `[]` now. `@agentum-cloud/z0-sdk` refused the whole list of records for it, and reads the null of an older service as an empty list.
+- `@agentum-cloud/z0-sdk` took the square of the number of spaces in a `WWW-Authenticate` header to read it.
+
 ### Database
 
 - The next `migrate diff` makes the extension `pg_trgm` and replaces the index of each searched field; the role that applies it needs `CREATE` on the database. The new index is built `CONCURRENTLY`. An app with no `Search()` has nothing to do.

@@ -7,7 +7,7 @@
 import { toast } from 'sonner'
 import { t } from '../i18n'
 import { giveBack } from '../lib/focus'
-import { type Control, type Doc, type Draft, type Failure, type FieldDoc, type Hypermedia, type Problem, type Result, type WriteMethod, link, newDraft } from '../sdk'
+import { type Control, type Doc, type Failure, type FieldDoc, type Hypermedia, type Problem, type Result, type WriteMethod, link, newDraft } from '../sdk'
 import { type Action, actionsOf, isOwn, valueText } from './actions'
 import { changesOf, note, versionOf } from './changes'
 import { clip, fieldLabel, hasMember, isStamp, member, recordName } from './fields'
@@ -39,17 +39,35 @@ export interface Trouble {
   readonly now?: Doc | 'gone'
 }
 
+/** The request that was sent last, for as long as it is not done. */
+export interface Sent {
+  /** Its Idempotency-Key. */
+  readonly key: string
+  /** The request as a text. */
+  readonly request: string
+  /** It may have been done: no answer has said how it ended. */
+  readonly doubt: boolean
+  /** It holds a secret or a file, which no storage may keep. */
+  readonly hidden: boolean
+}
+
+const requestOf = (control: Control<WriteMethod>, body: unknown): string => JSON.stringify([control.method, control.href, control.headers ?? {}, body])
+
+/** Whether a request was one of this control as it is now: for another version of the record it would be another request. */
+export const isOf = ({ request }: Sent, control: Control<WriteMethod>): boolean => request.startsWith(requestOf(control, 0).slice(0, -2))
+
 /** One write, and what is known of it. */
 interface Sending {
   readonly control: Control<WriteMethod>
   readonly body: unknown
-  readonly draft: Draft
+  /** What this form or this press has sent before; `write` alone puts something in it. */
+  readonly sent: { current?: Sent | undefined }
+  /** The body holds a secret or a file. */
+  readonly hidden?: boolean
   /** The person was asked, or had the form of it before them. */
   readonly confirmed: boolean
   /** The record it changes; a create has none. */
   readonly doc?: Doc | undefined
-  /** How the try before ended, of the same draft. */
-  readonly before?: Trouble | undefined
 }
 
 type Ending = { readonly done: true; readonly now: Doc | undefined } | { readonly done: false; readonly trouble: Trouble }
@@ -68,13 +86,16 @@ export interface Job {
   readonly action: Action
   /** What the record is called. */
   readonly name: string
-  /** Its Idempotency-Key: one for a press, and the same when a press whose answer was lost is tried again. */
-  readonly draft: Draft
+  /** What was sent for this press: a "try again" is the same request. */
+  readonly sent: Sending['sent']
   readonly phase: 'ask' | 'run' | 'said'
   readonly trouble?: Trouble
   /** The button it was asked with. */
   readonly from: HTMLElement | undefined
 }
+
+/** Whether a problem is a refusal, whoever made it: of a try whose outcome nobody knows it says what is in the way of the next one. */
+export const isRefusal = ({ status }: Problem): boolean => status >= 400 && status < 500
 
 function troubleKind(failure: Failure | undefined): TroubleKind {
   if (failure === undefined) return 'unknown'
@@ -88,6 +109,15 @@ function troubleKind(failure: Failure | undefined): TroubleKind {
 
 /** The service says of a record that it is not there; a 404 with no such code is of something in front of it, and says nothing of the record. */
 const GONE = 'not_found'
+
+/**
+ * Whether a refusal says of the try before that it was not done either. The service looks for the key first, and answers one it knows with what was done
+ * (docs/hypermedia.md section 6); what it judges after that, the version, the fields and the rules, it has judged because nothing was done. A sign-in, a
+ * scope, a limit of something in front of it and a lack of time are refused before that, and say nothing.
+ */
+function knowsTheKey({ status, problem: { code } }: Failure): boolean {
+  return ([400, 409, 412, 422].includes(status) && !['unreadable', 'contention', 'timeout', 'key_reused'].includes(code)) || [GONE, 'forbidden', 'undetermined'].includes(code)
+}
 
 /** How long a toast stays: longer with "Restore" in it, which has to be read and reached. */
 const TOAST_MS = 5_000
@@ -162,8 +192,17 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     return now ?? 'gone'
   }
 
-  /** The one place a write leaves this page, an action's and a form's, and where its answer becomes words. */
-  async function write({ control, body, draft, confirmed, doc, before }: Sending): Promise<Ending> {
+  /**
+   * The one place a write leaves this page, an action's and a form's, and where its answer becomes words. It is also the one that knows the key: the same
+   * request has the same one until the service says that it was done, however the tries before ended (a refusal is not kept under a key), and another body
+   * has another.
+   */
+  async function write({ control, body, sent, hidden = false, confirmed, doc }: Sending): Promise<Ending> {
+    const request = requestOf(control, body)
+    const before = sent.current?.request === request ? sent.current : undefined
+    const draft = newDraft(before?.key)
+    const now = (doubt: boolean): Sent => ({ key: draft.key, request, doubt, hidden })
+    sent.current = now(true)
     let result: Result<Doc | undefined> | undefined
     try {
       result = await hm.run(control, body, draft, { confirmed })
@@ -171,15 +210,16 @@ export const runnerOf = perClient((hm: Hypermedia) => {
       // no answer: the write may have been done before the connection was cut
     }
     if (result?.ok === true) {
+      sent.current = undefined
       if (doc !== undefined) note(changes, doc, result.data)
       return { done: true, now: result.data }
     }
-    // a "try again" that finds the session gone says nothing of the press whose answer was lost
-    const kind = before?.kind === 'unknown' && troubleKind(result) === 'sign-in' ? 'unknown' : troubleKind(result)
+    const kind = before?.doubt === true && !(result !== undefined && knowsTheKey(result)) ? 'unknown' : troubleKind(result)
+    sent.current = now(kind === 'unknown')
     const problem = result?.problem ?? unreachable()
     if (doc !== undefined && problem.code === GONE) note(changes, doc, undefined)
-    const now = doc !== undefined && (kind === 'changed' || kind === 'unknown') ? await readAgain(doc) : undefined
-    return { done: false, trouble: { kind, problem, fields: result?.fields ?? new Map<string, never>(), ...(now === undefined ? {} : { now }) } }
+    const read = doc !== undefined && (kind === 'changed' || kind === 'unknown') ? await readAgain(doc) : undefined
+    return { done: false, trouble: { kind, problem, fields: result?.fields ?? new Map<string, never>(), ...(read === undefined ? {} : { now: read }) } }
   }
 
   /** What was made with a record and is in this one answer alone (the key of an API key): the members the record has not when it is read again. */
@@ -207,7 +247,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   async function run(job: Job): Promise<void> {
     put({ ...job, phase: 'run' })
     // `confirmed` only when the person was asked: the SDK refuses a high-impact control without it
-    const ending = await write({ control: job.action.control, body: undefined, draft: job.draft, confirmed: job.action.asks, doc: job.target.doc, before: job.trouble })
+    const ending = await write({ control: job.action.control, body: undefined, sent: job.sent, confirmed: job.action.asks, doc: job.target.doc })
     if (ending.done) finish(job, ending.now)
     else put({ ...job, phase: 'said', trouble: ending.trouble })
   }
@@ -216,15 +256,36 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   function press(target: Target, action: Action, from: HTMLElement | undefined): void {
     const key = link(target.doc, 'self')
     if (key === undefined || jobs.get().get(key)?.phase === 'run') return
-    const job: Job = { key, target, action, name: recordName(target.fields, target.doc).text, draft: newDraft(), phase: 'ask', from }
+    const job: Job = { key, target, action, name: recordName(target.fields, target.doc).text, sent: {}, phase: 'ask', from }
     if (action.asks) put(job)
     else void run(job)
+  }
+
+  /**
+   * Opens again the dialog of an action whose form went with the page, when the page is there again: it asks, and sends nothing. Gives the fields of the
+   * record when the action is not offered any more, or none when the record is not there; undefined when it is open, or when nobody could say.
+   */
+  async function resume(self: string, name: string): Promise<readonly FieldDoc[] | undefined> {
+    let read: Result<Doc>
+    try {
+      read = await hm.get(self)
+    } catch {
+      return undefined
+    }
+    if (!read.ok) return [GONE, 'forbidden'].includes(read.problem.code) ? [] : undefined
+    const { data: doc } = read
+    const fields = doc._fields ?? []
+    const action = actionsOf(doc).find((one) => one.name === name && one.fields.length > 0)
+    if (action === undefined) return fields
+    if (jobs.get().size === 0) press({ doc, fields }, action, undefined)
+    return undefined
   }
 
   return {
     jobs,
     once,
     press,
+    resume,
     write,
     finish,
     showOnce,

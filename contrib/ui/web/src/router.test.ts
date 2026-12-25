@@ -4,7 +4,7 @@
 // @vitest-environment jsdom
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { describe, expect, it, vi } from 'vitest'
-import { type Route, appPath, cameBack, goBack, guardLeaving, matchRoute, navigate, stepNow, toHref, useLocation, useStep } from './router'
+import { type Route, appPath, cameBack, goBack, guardLeaving, matchRoute, navigate, onPersonsStep, stepNow, toHref, useLocation, useStep } from './router'
 
 const PAGES = ['/reports', '/deployments/rollout']
 
@@ -240,6 +240,22 @@ describe('the steps of the history', () => {
     window.history.replaceState(null, '', '/app/orders/1/edit') // an address that was typed
     goBack('/app/orders/1')
     expect(window.location.pathname).toBe('/app/orders/1')
+  })
+
+  it('tells of the steps the person makes by the back button, and of none the app makes by itself: after a save the page goes back too', async () => {
+    const told = vi.fn()
+    const stop = onPersonsStep(told)
+    window.history.replaceState(null, '', '/app/orders')
+    navigate('/app/orders/1/edit')
+    goBack('/app/orders/1')
+    await waitFor(() => { expect(window.location.pathname).toBe('/app/orders') })
+    expect(told).not.toHaveBeenCalled()
+    navigate('/app/orders/1')
+    window.history.back()
+    await waitFor(() => { expect(told).toHaveBeenCalledOnce() })
+    stop()
+    window.dispatchEvent(new PopStateEvent('popstate'))
+    expect(told).toHaveBeenCalledOnce()
   })
 
   it('knows a page the back button led to from one a link did', () => {

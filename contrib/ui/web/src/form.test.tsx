@@ -14,7 +14,7 @@ import { App } from './app'
 import type { UIConfig } from './config'
 import { navigate } from './router'
 
-const config: UIConfig = { ...golden, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders' }, { path: '/customers', label: 'Customers' }] }] }
+const config: UIConfig = { ...golden, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }, { path: '/customers', label: 'Customers', one: 'customer' }] }] }
 
 type Members = Record<string, unknown>
 const order = exchanges.record.response.body // SO-1, new, version 1, of a customer
@@ -93,6 +93,21 @@ const press = async (name: string) => {
   await waitFor(() => { expect(found.getAttribute('aria-disabled')).toBe('false') }, { timeout: 3000 })
   fireEvent.click(found, { detail: 1 })
 }
+/** Agrees to what the page asks, once its button takes a press. */
+const agree = async (name: string) => {
+  const yes = within(await screen.findByRole('alertdialog')).getByRole('button', { name })
+  await waitFor(() => { expect(yes.getAttribute('aria-disabled')).toBe('false') }, { timeout: 3000 })
+  fireEvent.click(yes)
+}
+/** The page goes, as when it is loaded again: nothing of it is left but the storage of the tab. */
+const pageGoes = () => {
+  fireEvent(window, new Event('pagehide'))
+  const kept = window.sessionStorage.getItem('z0.draft')
+  cleanup()
+  if (kept !== null) window.sessionStorage.setItem('z0.draft', kept)
+}
+/** The answer of a request whose own answer was lost on the way. */
+const cut = (): Answer => { throw new TypeError('Failed to fetch') }
 const settled = (ms = 30) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
 /** What is said to be wrong with a field, by the text its input is joined to. */
 const faultOf = (input: HTMLElement) => [input.getAttribute('aria-invalid'), ...(input.getAttribute('aria-describedby') ?? '').split(' ').filter((one) => one.endsWith('wrong')).map((one) => document.getElementById(one)?.textContent)]
@@ -102,7 +117,8 @@ const value = (input: HTMLElement) => (input instanceof HTMLInputElement || inpu
 describe('a form is there', () => {
   it('as “New” on a list and “Edit” on a record and in the menu of its row, where the document has the control', async () => {
     open('/orders')
-    expect((await screen.findByRole('link', { name: 'New in Orders' })).getAttribute('href')).toBe('/app/orders/new')
+    const add = await screen.findByRole('link', { name: 'New order' })
+    expect([add.getAttribute('href'), add.textContent]).toEqual(['/app/orders/new', 'New order'])
     const [menu] = await screen.findAllByRole('button', { name: /^Actions: / })
     if (menu !== undefined) fireEvent.keyDown(menu, { key: 'Enter' })
     expect((await screen.findByRole('menuitem', { name: 'Edit' })).getAttribute('href')).toMatch(/^\/app\/orders\/[\da-f-]{36}\/edit$/)
@@ -128,7 +144,7 @@ describe('a form is there', () => {
 describe('a new record', () => {
   it('takes each field by its type, calls what may be left out optional, and asks for nothing an action sets', async () => {
     open(NEW, { fields: [...list._fields, { name: 'due', type: 'date' },{ name: 'paid', type: 'bool' }, { name: 'size', type: 'string', options: ['s', 'm', 'l', 'xl'], required: true }, { name: 'pin', type: 'string', writeOnly: true }, { name: 'extra', type: 'json' }, { name: 'price', type: 'decimal', precision: 10, scale: 2, minimum: 0 }] })
-    expect(await screen.findByRole('heading', { level: 1, name: 'New in Orders' })).toBeTruthy()
+    expect(await screen.findByRole('heading', { level: 1, name: 'New order' })).toBeTruthy()
     const about = async (name: string | RegExp) => {
       const input = await field(name)
       return [input.tagName, input.getAttribute('type'), input.getAttribute('inputmode'), input.hasAttribute('required')]
@@ -141,7 +157,7 @@ describe('a new record', () => {
     expect(await about(/^Contact/)).toEqual(['INPUT', 'text', 'email', false])
     expect(await about(/^Phone/)).toEqual(['INPUT', 'text', 'tel', false])
     expect(await about(/^Note/)).toEqual(['TEXTAREA', null, null, false])
-    expect(await about(/^Pin/)).toEqual(['INPUT', 'password', null, false])
+    expect(await about(/^Pin/)).toEqual(['INPUT', 'text', null, false]) // (hidden by its look: a browser offers to keep what is typed in a `password`)
     expect(await about('Size')).toEqual(['SELECT', null, null, true])
     const paid = screen.getByRole('radiogroup', { name: /^Paid/ })
     expect(within(paid).getAllByRole('radio').map((one) => one.getAttribute('aria-checked'))).toEqual(['false', 'false', 'true']) // yes, no, and nothing
@@ -271,7 +287,7 @@ describe('a new record', () => {
     await press('Create')
     expect((await screen.findByText('The month is closed.')).closest('[role="alert"]')).toBeTruthy()
     expect(faultOf(number)).toEqual(['false'])
-    expect(new Set(keys()).size).toBe(2) // nothing was done, so each is another try
+    expect(new Set(keys()).size).toBe(1) // it is the same request, and the service keeps no refusal under a key
     expect(value(number)).toBe('SO-1')
   })
 
@@ -300,6 +316,109 @@ describe('a new record', () => {
     await waitFor(() => { expect(keys()).toHaveLength(3) })
     expect(keys()[0]).toBe(keys()[1])
     expect(keys()[2]).not.toBe(keys()[1])
+  })
+
+  it('that nobody knows the end of keeps its key until it is done, through a load of the page, a session that ended and a service that is too busy', async () => {
+    const seen: (string | null)[] = []
+    let service = open(NEW, { write: cut })
+    await type('Number', 'SO-9')
+    await customer('ad', 'Ada')
+    await press('Create')
+    await screen.findByRole('alert')
+    const again = async (write: () => Answer) => {
+      seen.push(...service.keys())
+      pageGoes()
+      service = open(NEW, { write })
+      expect((await screen.findByRole('note')).textContent).toContain('It is safe to send again as it is')
+      await press('Create')
+      await waitFor(() => { expect(service.sent()).toHaveLength(1) })
+    }
+    await again(() => problemOf(401, 'Unauthorized', 'x', 'unauthorized'))
+    const said = await screen.findByRole('link', { name: 'Sign in' })
+    expect(document.body.textContent).toContain('We do not know whether it was done')
+    expect(document.body.textContent).not.toContain('Nothing was done')
+    said.addEventListener('click', (event) => { event.preventDefault() })
+    fireEvent.click(said)
+    await again(() => problemOf(429, 'Too Many Requests', 'x', 'unreadable'))
+    await waitFor(() => { expect(document.body.textContent).toContain('We do not know whether it was done') })
+    expect(document.body.textContent).not.toContain('It was not done')
+    await again(() => problemOf(422, 'Unprocessable Entity', 'The month is closed.', 'hook_refused'))
+    expect(await screen.findByText('The month is closed.')).toBeTruthy() // the service has looked for the key, and says so in its own words
+    expect(document.body.textContent).toContain('It was not done')
+    seen.push(...service.keys())
+    expect(seen).toHaveLength(4)
+    expect(new Set(seen).size).toBe(1)
+  })
+
+  it('is one record when the keys that send it are held, also from a text of several lines, where the focus is again after each', async () => {
+    const { sent } = open(NEW, { fields: [{ name: 'note', type: 'text' }], write: () => ({ status: 201, body: order }) })
+    const note = await type(/^Note/, 'Ring twice.')
+    await waitFor(async () => { expect((await button('Create')).getAttribute('aria-disabled')).toBe('false') })
+    const keys = { key: 'Enter', ctrlKey: true, shiftKey: true }
+    note.focus()
+    fireEvent.keyDown(note, keys)
+    for (let i = 0; i < 5; i++) {
+      await settled()
+      fireEvent.keyDown(document.activeElement ?? document.body, { ...keys, repeat: true })
+    }
+    expect(sent()).toHaveLength(1)
+  })
+})
+
+describe('a secret', () => {
+  const secrets = [{ name: 'pin', type: 'string' }, { name: 'story', type: 'text' }, { name: 'data', type: 'json' }, { name: 'born', type: 'date' }, { name: 'rate', type: 'int' }, { name: 'ill', type: 'bool' }].map((one) => ({ ...one, writeOnly: true }))
+  const fields = [...list._fields, ...secrets]
+
+  it('of any type is hidden until the person asks to see it, and the browser neither keeps it nor sends it to be checked', async () => {
+    open(NEW, { fields })
+    for (const { name } of secrets) {
+      const label = name.charAt(0).toUpperCase() + name.slice(1)
+      const input = await field(new RegExp(`^${label}`))
+      const hidden = () => input.className.includes('[-webkit-text-security:disc]')
+      expect([hidden(), input.getAttribute('autocomplete'), input.getAttribute('spellcheck'), input.getAttribute('autocorrect'), input.getAttribute('autocapitalize')], name).toEqual([true, 'off', 'false', 'off', 'none'])
+      fireEvent.click(await button(`Show: ${label}`))
+      expect(hidden(), name).toBe(false)
+      fireEvent.click(await button(`Hide: ${label}`))
+      expect(hidden(), name).toBe(true)
+    }
+    const data = document.getElementById((await field(/^Data/)).getAttribute('aria-describedby')?.split(' ')[0] ?? '')
+    expect(data?.textContent).not.toContain('stays as it is')
+  })
+
+  it('of JSON says that what is typed is merged into what nobody can see, and sends it as it was typed', async () => {
+    const { bodies } = open(EDIT, { read: () => ({ ...order, _fields: fields }), write: () => ({ body: later(2, {}) }) })
+    const data = await type(/^Data/, '{"a": 1, "old": null}')
+    expect(document.getElementById(data.getAttribute('aria-describedby')?.split(' ')[0] ?? '')?.textContent).toContain('a name you do not write stays as it is')
+    await press('Save')
+    await waitFor(() => { expect(bodies()).toEqual([{ data: { a: 1, old: null } }]) })
+  })
+
+  it('that was sent, and whose answer was lost, is in no storage though its field is empty now; that it was sent is said', async () => {
+    const service = open(NEW, { fields, write: cut })
+    await type('Number', 'SO-9')
+    await customer('ad', 'Ada')
+    await type(/^Pin/, 'hunter2')
+    await press('Create')
+    await screen.findByRole('alert')
+    await type(/^Pin/, '')
+    fireEvent(window, new Event('pagehide'))
+    expect(window.sessionStorage.getItem('z0.draft')).toContain('SO-9')
+    expect(JSON.stringify(Object.values(window.sessionStorage))).not.toContain('hunter2')
+    pageGoes()
+    open(NEW, { fields })
+    expect((await screen.findByRole('note')).textContent).toContain('Look whether it was done before you send it again')
+    expect(service.sent()).toHaveLength(1)
+  })
+
+  it('that was sent, and whose answer was lost, is said though nothing else is left of the form', async () => {
+    open(NEW, { fields: [{ name: 'pin', type: 'string', writeOnly: true }], write: cut })
+    await type(/^Pin/, 'hunter2')
+    await press('Create')
+    await screen.findByRole('alert')
+    await type(/^Pin/, '')
+    pageGoes()
+    open(NEW, { fields: [{ name: 'pin', type: 'string', writeOnly: true }] })
+    expect((await screen.findByRole('note')).textContent).toContain('Look whether it was done before you send it again')
   })
 })
 
@@ -389,6 +508,91 @@ describe('an edit', () => {
     expect(sent()).toHaveLength(1)
   })
 
+  describe('of a field that may not be written any more', () => {
+    const only = (version: number, writable: readonly string[], members: Members = {}) => {
+      const now = later(version, members)
+      const { patch } = now['_controls'] as typeof order._controls
+      return { ...now, _controls: { patch: { ...patch, writable } } }
+    }
+    const lost = async () => (await screen.findByText('This can no longer be written here. It is what you typed, to be copied:')).closest('[role="note"]')
+
+    it('keeps what was typed in sight, to be copied, when somebody else has changed the record, until the page is left, and through a load of it', async () => {
+      const copied: string[] = []
+      Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: (text: string) => { copied.push(text); return Promise.resolve() } } })
+      let now: Members = order
+      const { sent } = open(EDIT, { read: () => now, write: (_, n) => { if (n > 0) return { status: 503, body: {} }; now = only(2, ['total', 'number']); return changed() } })
+      await type(/^Website/, 'https://example.com/mine')
+      await type(/^Contact/, 'me@example.com') // (which has a value, and is shown with why it is not written)
+      await type(/^Total/, '12')
+      await press('Save')
+      await screen.findByRole('alert')
+      const text = async () => (await lost())?.textContent
+      expect(await text()).toContain('Websitehttps://example.com/mine')
+      expect(await text()).toContain('Contactme@example.com')
+      expect(await text()).not.toContain('Total')
+      expect(screen.queryByLabelText(/^Website/)).toBeNull()
+      fireEvent.click(within((await lost()) as HTMLElement).getAllByRole('button', { name: 'Copy' })[0] ?? document.body)
+      await waitFor(() => { expect(copied).toHaveLength(1) })
+      expect(['https://example.com/mine', 'me@example.com']).toContain(copied[0])
+      await press('Save') // which takes the notice away, and not this
+      await waitFor(() => { expect(sent()).toHaveLength(2) })
+      expect(await text()).toContain('https://example.com/mine')
+      pageGoes()
+      open(EDIT, { read: () => now })
+      expect(await text()).toContain('https://example.com/mine')
+      expect(await text()).toContain('me@example.com')
+      expect(value(await field(/^Total/))).toBe('12')
+    })
+
+    it('gives it back to the form when it may be written again', async () => {
+      let now: Members = order
+      const { bodies } = open(EDIT, { read: () => now, write: (_, n) => { if (n > 1) return { body: later(4, {}) }; now = n === 0 ? only(2, ['total']) : later(3, {}); return changed() } })
+      await type(/^Website/, 'https://example.com/mine')
+      await type(/^Total/, '12')
+      await press('Save')
+      await lost()
+      await press('Save')
+      await waitFor(async () => { expect(value(await field(/^Website/))).toBe('https://example.com/mine') })
+      expect(screen.queryByText(/^This can no longer be written here/)).toBeNull()
+      await press('Save')
+      await waitFor(() => { expect(bodies()).toHaveLength(3) })
+      expect(bodies()[2]).toEqual({ total: 12, website: 'https://example.com/mine' })
+    })
+
+    it('says so on the page of a form that is not there any more: of a record that takes no change, is gone, or of a list that takes no new one', async () => {
+      open(EDIT)
+      await type(/^Website/, 'https://example.com/mine')
+      pageGoes()
+      const kept = window.sessionStorage.getItem('z0.draft') ?? ''
+      open(EDIT, { read: () => ({ ...order, _controls: {} }) })
+      expect((await lost())?.textContent).toContain('Websitehttps://example.com/mine')
+      cleanup()
+
+      window.sessionStorage.setItem('z0.draft', kept)
+      window.history.replaceState(null, '', `/app${EDIT}`)
+      const { transport } = serve(() => problemOf(404, 'Not Found', 'x', 'not_found'))
+      render(<App config={config} transport={transport} />)
+      expect((await lost())?.textContent).toContain('Websitehttps://example.com/mine')
+      cleanup()
+
+      open(NEW)
+      await type('Number', 'SO-9')
+      pageGoes()
+      open(NEW, { controls: { create: undefined } })
+      expect((await lost())?.textContent).toContain('NumberSO-9')
+    })
+  })
+
+  it('leads from the notice to each field that both have changed: on a phone they are out of sight', async () => {
+    let now: Members = order
+    open(EDIT, { read: () => now, write: () => { now = later(2, { total: 99 }); return changed() } })
+    await type(/^Total/, '12')
+    await press('Save')
+    const said = await screen.findByRole('alert')
+    fireEvent.click(within(said).getByRole('button', { name: 'Total' }))
+    await waitFor(async () => { expect(document.activeElement).toBe(await field(/^Total/)) })
+  })
+
   it('whose answer was lost is done when the record holds what was sent', async () => {
     let now: Members = order
     open(EDIT, { read: () => now, write: () => { now = later(2, { total: 12 }); throw new TypeError('Failed to fetch') } })
@@ -452,27 +656,46 @@ describe('what was typed', () => {
     link.addEventListener('click', (event) => { event.preventDefault() })
     fireEvent.click(link)
     expect(fireEvent(window, new Event('beforeunload', { cancelable: true }))).toBe(true) // nothing is lost, so nothing is asked
-    fireEvent(window, new Event('pagehide'))
+    pageGoes()
     const kept = window.sessionStorage.getItem('z0.draft')
     expect(kept).toContain('SO-9')
     expect(kept).not.toContain('hunter2')
-    cleanup()
 
     open(NEW, { fields })
     expect(value(await field('Number'))).toBe('SO-9')
     expect(value(await field(/^Pin/))).toBe('')
     expect(screen.getByRole('note').textContent).toContain('What you typed is here again')
     expect(screen.getByRole('note').textContent).toContain('Not kept, to be given again: Pin')
+    expect(screen.getByRole('note').textContent).not.toContain('no answer came') // a 401 says that it was not done
+    fireEvent.click(await button('Start over')) // which asks, for it takes what was typed since too
+    fireEvent.click(await button('Keep it'))
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull() })
+    expect(value(await field('Number'))).toBe('SO-9')
     fireEvent.click(await button('Start over'))
+    await agree('Start over')
     await waitFor(async () => { expect(value(await field('Number'))).toBe('') })
     expect(window.sessionStorage.length).toBe(0)
+  })
+
+  it('and taken back by the person is not there again, though the page was out of sight in between', async () => {
+    open('/orders')
+    await screen.findByRole('table')
+    act(() => { navigate('/app/orders/new') })
+    await type('Number', 'SO-9')
+    fireEvent(document, new Event('visibilitychange')) // another tab, and back
+    expect(window.sessionStorage.length).toBe(1)
+    await type('Number', '')
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main menu' })).getByRole('link', { name: 'Customers' }))
+    await screen.findByRole('heading', { level: 1, name: 'Customers' })
+    expect(window.sessionStorage.length).toBe(0)
+    act(() => { navigate('/app/orders/new') })
+    expect(value(await field('Number'))).toBe('')
   })
 
   it('is taken away when somebody else signs in, and when the person signs out', async () => {
     open(NEW)
     await type('Number', 'SO-9')
-    fireEvent(window, new Event('pagehide'))
-    cleanup()
+    pageGoes()
     expect(window.sessionStorage.length).toBe(1)
     open('/customers', { mark: 'fedcba9876543210' })
     await screen.findByRole('heading', { level: 1, name: 'Customers' })
@@ -489,14 +712,28 @@ describe('what was typed', () => {
     expect(window.sessionStorage.length).toBe(0)
   })
 
+  it('and sent is not called undone when the form was left and the answer was lost', async () => {
+    let lose: () => void = () => undefined
+    open(NEW, { write: () => new Promise((_, reject) => { lose = () => { reject(new TypeError('Failed to fetch')) } }) })
+    await type('Number', 'SO-9')
+    await customer('ad', 'Ada')
+    await press('Create')
+    await button('Working…')
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main menu' })).getByRole('link', { name: 'Customers' }))
+    await agree('Leave')
+    await screen.findByRole('heading', { level: 1, name: 'Customers' })
+    lose()
+    expect(await screen.findByText(/^We do not know whether it was done: Create/)).toBeTruthy()
+    expect(screen.queryByText(/^Not done/)).toBeNull()
+  })
+
   it('and sent before the page was loaded again is the same request, with the same key', async () => {
     const first = open(NEW, { write: () => { throw new TypeError('Failed to fetch') } })
     await type('Number', 'SO-9')
     await customer('ad', 'Ada')
     await press('Create')
     await screen.findByRole('alert')
-    fireEvent(window, new Event('pagehide'))
-    cleanup()
+    pageGoes()
     const again = open(NEW, { write: () => ({ status: 201, body: order }) })
     expect((await screen.findByRole('note')).textContent).toContain('It is safe to send again as it is')
     await press('Create')
@@ -507,8 +744,7 @@ describe('what was typed', () => {
   it('meets the record as it is when the page comes back, as two people meet', async () => {
     open(EDIT)
     await type(/^Total/, '12')
-    fireEvent(window, new Event('pagehide'))
-    cleanup()
+    pageGoes()
     open(EDIT, { read: () => later(2, { total: 99, contact: 'bob@example.com' }) })
     expect([value(await field(/^Total/)), value(await field(/^Contact/))]).toEqual(['12', 'bob@example.com'])
     expect(screen.getAllByRole('definition').map((one) => one.textContent)).toEqual(['12', '99'])
@@ -550,6 +786,44 @@ describe('an action that takes values', () => {
     expect(value(await field(/^Return reason/))).toBe('Broken')
     expect(sent()).toEqual([])
   })
+
+  it('is open again, with what was typed, when the person comes back from the login, and says so when it is not offered any more', async () => {
+    const leave = async () => {
+      open(`/orders/${id}`, { read: () => shipped, write: () => problemOf(401, 'Unauthorized', 'x', 'unauthorized') })
+      fireEvent.click(await button('Return…'))
+      await type(/^Return reason/, 'Broken\nat the edge')
+      await press('Return SO-1')
+      const link = await screen.findByRole('link', { name: 'Sign in' })
+      link.addEventListener('click', (event) => { event.preventDefault() })
+      fireEvent.click(link)
+      pageGoes()
+    }
+    await leave()
+    const back = open(`/orders/${id}`, { read: () => shipped })
+    const dialog = await screen.findByRole('dialog', { name: 'Return SO-1?' })
+    expect(within(dialog).getByRole('note').textContent).toContain('What you typed is here again')
+    expect(value(await field(/^Return reason/))).toBe('Broken\nat the edge')
+    expect(document.activeElement).toBe(await field(/^Return reason/)) // and not on "Start over", the first button there
+    await settled(50)
+    expect(back.sent()).toEqual([])
+    cleanup()
+
+    await leave()
+    open('/customers') // another page than the one it was left on
+    await screen.findByRole('heading', { level: 1, name: 'Customers' })
+    await settled(50)
+    expect(screen.queryByRole('dialog')).toBeNull()
+    cleanup()
+
+    window.sessionStorage.clear() // (it waited there)
+    await leave()
+    open(`/orders/${id}`, { read: () => ({ ...shipped, _controls: {} }) })
+    const over = await screen.findByRole('alertdialog', { name: '“Return” is not offered any more' })
+    expect(over.textContent).toContain('Return reasonBroken\nat the edge')
+    fireEvent.click(within(over).getByRole('button', { name: 'Close' }))
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull() })
+    expect(window.sessionStorage.length).toBe(0)
+  })
 })
 
 describe('a file', () => {
@@ -578,6 +852,30 @@ describe('a file', () => {
     expect(bodies()[1]).toEqual({ photo: 'f1' })
   })
 
+  it('that is not taken is put away by a button: a new record goes without it, and an edit has the file it had; the same one can be chosen again', async () => {
+    const { bodies } = open(NEW, { fields: [...fields, { name: 'number', type: 'string' }], controls, write: () => ({ status: 201, body: order }) })
+    await type(/^Number/, 'SO-1')
+    await choose('a.png', 'more than ten')
+    const photo = await field(/^Photo/)
+    await waitFor(() => { expect(faultOf(photo)[0]).toBe('true') })
+    expect(value(photo)).toBe('')
+    fireEvent.click(await button('Take away: Photo'))
+    await waitFor(() => { expect(faultOf(photo)).toEqual(['false']) })
+    await press('Create')
+    await waitFor(() => { expect(bodies()).toEqual([{ number: 'SO-1' }]) })
+    cleanup()
+
+    const has = { ...order, photo: { id: 'f0', name: 'old.png', size: 5, content_type: 'image/png' }, _fields: [...fields, { name: 'number', type: 'string' }] }
+    const edit = open(EDIT, { read: () => has, write: () => ({ body: has }) })
+    await choose('a.html', 'x', 'text/html')
+    fireEvent.click(await button('Keep old.png'))
+    await waitFor(async () => { expect(faultOf(await field(/^Photo/))).toEqual(['false']) })
+    expect(screen.getByText('old.png (5 bytes)')).toBeTruthy()
+    await type(/^Number/, 'SO-2')
+    await press('Save')
+    await waitFor(() => { expect(edit.bodies()).toEqual([{ number: 'SO-2' }]) })
+  })
+
   it('that the service does not take says so at its field, and the form is not sent without it', async () => {
     const { sent } = open(NEW, { fields, controls, write: () => problemOf(415, 'Unsupported Media Type', 'the body is HTML or XML, which this file’s media type does not say', 'unsupported_media') })
     await choose('a.png', 'small')
@@ -597,6 +895,9 @@ describe('what a service shows once', () => {
     await press('Create')
     const dialog = await screen.findByRole('alertdialog', { name: 'Keep this now: SO-1' })
     expect(value(within(dialog).getByLabelText('Key'))).toBe('z0k_secret-value')
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('no')) } })
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy' }))
+    expect(await within(dialog).findByRole('button', { name: 'Copy it by hand' })).toBeTruthy() // a button that did nothing would be taken for one that did
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(screen.getByRole('alertdialog')).toBeTruthy()
     fireEvent.click(await button('I have kept it'))

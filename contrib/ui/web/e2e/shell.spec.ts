@@ -227,7 +227,8 @@ const seen = (page: Page) =>
         if (e.getAttribute('data-state')?.endsWith('-open') === true) e.setAttribute('data-state', 'closed')
       }
       const typed = [...document.querySelectorAll<HTMLInputElement | HTMLSelectElement | HTMLTextAreaElement>('input, select, textarea')].map((e) => e.value) // (which is not in the markup)
-      return [location.href, document.documentElement.className, document.activeElement?.id === 'content', ...typed, body.innerHTML].join('\n')
+      const led = document.activeElement?.matches('#content, input, select, textarea') === true ? document.activeElement.id : '' // (a click on a button that does nothing puts the focus on the button)
+      return [location.href, document.documentElement.className, led, ...typed, body.innerHTML].join('\n')
     })
     .catch(() => 'on its way to another page')
 

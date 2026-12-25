@@ -21,8 +21,8 @@
     }
   },
   "menus": [
-    { "group": "Operations", "system": false, "links": [{ "path": "/purchase_orders", "label": "Purchase orders" }] },
-    { "group": "", "system": true, "links": [{ "path": "/decisions", "label": "Decisions" }] }
+    { "group": "Operations", "system": false, "links": [{ "path": "/purchase_orders", "label": "Purchase orders", "one": "purchase order" }] },
+    { "group": "", "system": true, "links": [{ "path": "/decisions", "label": "Decisions", "one": "decision" }] }
   ],
   "pages": [{ "path": "/reports", "title": "Reports", "need": { "resource": "purchase_order", "action": "list" }, "component": "reports" }],
   "slots": [{ "name": "shell.header.end", "components": ["clock"] }],

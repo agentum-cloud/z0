@@ -97,5 +97,12 @@ describe('a challenge', () => {
     expect(c?.params).toEqual({ error: 'insufficient_user_authentication', acr_values: 'a"b\\c', max_age: '600', resource_metadata: 'https://x/.well-known/y' })
     expect(parseChallenge(null)).toBeUndefined()
     expect(parseChallenge('')).toBeUndefined()
+    expect(parseChallenge('Bearer a=1 b=2 ,c=3,  d=4')?.params).toEqual({ a: '1', b: '2', c: '3', d: '4' })
+  })
+
+  it('is read in one pass, however many spaces are in it', () => {
+    const since = performance.now()
+    expect(parseChallenge(`Bearer${' '.repeat(64_000)}`)?.params).toEqual({})
+    expect(performance.now() - since).toBeLessThan(300) // (with a pass for each space it is seconds)
   })
 })

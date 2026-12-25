@@ -26,9 +26,9 @@ type menuEntry struct {
 	link     linkConfig
 }
 
-// ownTitles are the titles of this module's two resources, which it knows by name because they are its own. They are the system's wherever the
-// application lists them: [New] reads the base theme from its list.
-var ownTitles = map[string]string{"ui_theme": "Themes", "ui_appearance": "Theme in force"}
+// ownTitles are the titles of this module's two resources, and what one record of each is called, which it knows by name because they are its own.
+// They are the system's wherever the application lists them: [New] reads the base theme from its list.
+var ownTitles = map[string][2]string{"ui_theme": {"Themes", "theme"}, "ui_appearance": {"Theme in force", "theme in force"}}
 
 // menuEntries is every entry of the application's own resources, those named in own, one for each that has a list route, in the order of the
 // paths; ops holds core's too, which are the system's. The link is the path of the list under the prefix and the title is the Comment of the
@@ -36,14 +36,14 @@ var ownTitles = map[string]string{"ui_theme": "Themes", "ui_appearance": "Theme 
 func menuEntries(ops []z0.Operation, own []string) []menuEntry {
 	var entries []menuEntry
 	for _, op := range ops {
-		if op.Op != z0.OpList || !slices.Contains(own, op.Resource) || strings.Count(op.Path, "/") != 1 || strings.ContainsAny(op.Path, "{}") || ownTitles[op.Resource] != "" {
+		if _, ours := ownTitles[op.Resource]; ours || op.Op != z0.OpList || !slices.Contains(own, op.Resource) || strings.Count(op.Path, "/") != 1 || strings.ContainsAny(op.Path, "{}") {
 			continue // a list of a part of a record is not a place of its own
 		}
 		title := op.Description
 		if title == "" {
 			title = readable(strings.TrimPrefix(op.Path, "/"))
 		}
-		entries = append(entries, menuEntry{resource: op.Resource, link: linkConfig{Path: op.Path, Label: title}})
+		entries = append(entries, menuEntry{resource: op.Resource, link: linkConfig{Path: op.Path, Label: title, One: spaced(op.Resource)}})
 	}
 	return entries
 }
@@ -72,14 +72,14 @@ func (u *UI) systemOf(api http.Handler) func(*http.Request) []menuEntry {
 		found := []menuEntry{}
 		for _, item := range entry.Links.Item {
 			plural := path.Base(item.Href) // the href may carry the base path of the service, which the paths of the pages do not
-			title := ownTitles[item.Name]
-			if title == "" {
+			words, ours := ownTitles[item.Name]
+			if !ours {
 				if _, own := u.config.Resources[item.Name]; own {
 					continue
 				}
-				title = readable(plural)
+				words = [2]string{readable(plural), spaced(item.Name)}
 			}
-			found = append(found, menuEntry{resource: item.Name, system: true, link: linkConfig{Path: "/" + plural, Label: title}})
+			found = append(found, menuEntry{resource: item.Name, system: true, link: linkConfig{Path: "/" + plural, Label: words[0], One: words[1]}})
 		}
 		slices.SortFunc(found, func(a, b menuEntry) int { return strings.Compare(a.link.Label, b.link.Label) })
 		kept = found
@@ -87,9 +87,12 @@ func (u *UI) systemOf(api http.Handler) func(*http.Request) []menuEntry {
 	}
 }
 
+// spaced is a name as words in a sentence: "purchase_order" is "purchase order".
+func spaced(name string) string { return strings.ReplaceAll(name, "_", " ") }
+
 // readable makes a plural a person can read in a menu: "purchase_orders" is "Purchase orders".
 func readable(plural string) string {
-	s := strings.ReplaceAll(plural, "_", " ")
+	s := spaced(plural)
 	r, n := utf8.DecodeRuneInString(s)
 	if n == 0 {
 		return s

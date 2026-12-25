@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
 import exchanges from '../../packages/sdk/src/__fixtures__/exchanges.json'
 import { type Doc, type FieldDoc, parseJson } from '../sdk'
 import { HALF, type Held, type Operation, bodyOf, changedIn, fileFault, hintOf, join, placed, read, resolverOf, slotsOf, valuesOf } from './form'
@@ -175,7 +175,9 @@ describe('what is wrong with a value', () => {
     expect(hintOf(slot, true)).toBe('PNG, JPEG, up to 1 MB.')
     expect(fileFault(slot, { type: 'text/html', size: 1 })).toBe('This takes PNG, JPEG, and no other kind of file.')
     expect(fileFault(slot, { type: 'image/png', size: 1024 * 1536 })).toBe('The file has 1.5 MB, and this takes 1 MB at most.')
+    expect(fileFault(slot, { type: 'image/png', size: 1024 * 1024 + 1 })).toBe('The file has a little more than 1 MB, and this takes 1 MB at most.')
     expect(fileFault(slot, { type: 'image/png', size: 1024 * 1024 })).toBeUndefined()
+    expect(fileFault(slot, { type: '', size: 1 })).toBe('This browser cannot say what kind of file this is, so it is not sent. This takes PNG, JPEG.') // it may be the right one
   })
 
   it('is found by the check of the form, for the fields it writes and for no other', async () => {
@@ -236,6 +238,22 @@ describe('the body that is sent', () => {
   })
 })
 
+describe('the zone beside a time', () => {
+  afterEach(() => {
+    vi.unstubAllEnvs()
+  })
+
+  it('is that of the time in the field, and of now where there is none', () => {
+    vi.stubEnv('TZ', 'Europe/London')
+    const slot = slotOf({ type: 'time' })
+    const zoneOf = (date: Date) => new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(date).find(({ type }) => type === 'timeZoneName')?.value ?? ''
+    expect(zoneOf(new Date('2026-07-01T12:00:00Z'))).not.toBe(zoneOf(new Date('2026-12-01T12:00:00Z')))
+    expect(hintOf(slot, true, '2026-07-01T12:00')).toBe(`By your own clock (${zoneOf(new Date('2026-07-01T12:00:00Z'))}).`)
+    expect(hintOf(slot, true, '2026-12-01T12:00')).toBe(`By your own clock (${zoneOf(new Date('2026-12-01T12:00:00Z'))}).`)
+    for (const none of ['', HALF]) expect(hintOf(slot, true, none)).toBe(`By your own clock (${zoneOf(new Date())}).`)
+  })
+})
+
 describe('two people at one record', () => {
   const slots = slotsOf('patch', ['a', 'b', 'c', 'd'].map((name) => ({ name, type: 'string' })))
   const first = { a: '1', b: '1', c: '1', d: '1' }
@@ -244,7 +262,18 @@ describe('two people at one record', () => {
     expect(join(slots, first, { a: 'mine', b: '1', c: 'mine', d: 'same' }, { a: '1', b: 'theirs', c: 'theirs', d: 'same' })).toEqual({
       values: { a: 'mine', b: 'theirs', c: 'mine', d: 'same' },
       theirs: { c: 'theirs' },
+      lost: {},
+      first: { a: '1', b: 'theirs', c: 'theirs', d: 'same' },
     })
+  })
+
+  it('lose nothing that was typed in a field that is not written any more, shown or not; what was not touched there is no loss', () => {
+    const now = slotsOf('patch', ['a', 'b', 'c'].map((name) => ({ name, type: 'string' })), doc({ b: 'theirs', c: '1' }), ['a'])
+    expect(now.map(({ field, why }) => [field.name, why])).toEqual([['a', undefined], ['b', 'may-not'], ['c', 'may-not']])
+    const joined = join(now, first, { a: 'mine', b: 'mine', c: '1', d: 'mine' }, { a: '', b: 'theirs', c: '1' })
+    expect(joined).toEqual({ values: { a: 'mine', b: 'theirs', c: '1' }, theirs: { a: '' }, lost: { b: 'mine', d: 'mine' }, first: { a: '', b: '1', c: '1', d: '1' } })
+    // and when it may be written again, what is lost comes back to the form
+    expect(join(slots, joined.first, { ...joined.values, ...joined.lost }, { a: '', b: 'theirs', c: '1', d: '1' }).values).toEqual({ a: 'mine', b: 'mine', c: '1', d: 'mine' })
   })
 
   it('leave nothing to send when both have made it the same', () => {

@@ -3,7 +3,7 @@
 
 // The pictures of the screens, for a person to look at: `sh scripts/pictures.sh <folder>`. They are no test: nothing compares them.
 import type { Page } from '@playwright/test'
-import { SCREENS, type Screen, expect, field, make, open, restoreOf, send, showEdit, showList, showOrder, test } from './page'
+import { type Screen, expect, field, make, open, restoreOf, screenOf, send, showEdit, showList, showOrder, test } from './page'
 
 const folder = process.env['Z0_UI_PICTURES'] ?? ''
 
@@ -13,11 +13,7 @@ const WINDOWS = [
   { width: 1440, height: 900 },
 ]
 
-const screen = (name: string) => {
-  const found = SCREENS.find((s) => s.name === name)
-  if (found === undefined) throw new Error(`no screen is called ${name}`)
-  return found.show
-}
+const screen = (name: string) => screenOf(name).show
 
 /** Opens the filter of a field: its panel on a desk, its part of the sheet where the list is narrow. */
 const filter = (name: string) => async (page: Page) => {
@@ -125,12 +121,25 @@ const PICTURES = {
     await screen('an edit of a record that somebody changed first')(page, watch)
     await page.getByText('Somebody else has changed this too').last().scrollIntoViewIfNeeded()
   },
+  'form-lost-text': screen('an edit of a field that may not be written any more'),
+  'form-secret-and-file': async (page: Page, watch: Parameters<Screen['show']>[1]) => {
+    await screen('a new claim, which has every kind of field')(page, watch)
+    await field(page, 'Photo').setInputFiles({ name: 'a.png', mimeType: 'image/png', buffer: Buffer.alloc(1024 * 1024 + 1) })
+    await field(page, 'Pin').fill('hoa sen')
+    await page.getByRole('button', { name: 'Show: Pin' }).scrollIntoViewIfNeeded()
+  },
+  'form-start-over': async (page: Page, watch: Parameters<Screen['show']>[1]) => {
+    await screen('a form that has back what was typed')(page, watch)
+    await page.getByRole('button', { name: 'Start over' }).click()
+    await expect(page.locator('[role="alertdialog"] [aria-disabled="true"]')).toHaveCount(0)
+  },
   'form-unknown': screen('a form nobody knows the end of'),
   'form-signed-out': screen('a form whose session has ended'),
   'form-draft': screen('a form that has back what was typed'),
   'form-leave': screen('the question before what was typed is left, open'),
   'form-choices': screen('the choices of a record for a form, open'),
   'form-action': screen('an action that takes a value, open'),
+  'form-action-again': screen('an action that has back what was typed, open'),
   'form-not-offered': screen('an edit of a record that cannot be changed'),
   'form-refused': async (page: Page, watch: Parameters<Screen['show']>[1]) => {
     watch.forgive(/403/)

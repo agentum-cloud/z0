@@ -40,7 +40,7 @@ function open(answer: (asked: Asked) => Answer | Promise<Answer>, address = '/or
   render(
     <PrefixContext value="/app">
       <HypermediaContext value={createHypermedia(transport)}>
-        <List plural={plural} title={words(plural)} />
+        <List plural={plural} title={words(plural)} one="record" />
       </HypermediaContext>
     </PrefixContext>,
   )
@@ -637,7 +637,7 @@ describe('the way back', () => {
     const list = () => (
       <PrefixContext value="/app">
         <HypermediaContext value={hm}>
-          <List plural="orders" title="Orders" />
+          <List plural="orders" title="Orders" one="order" />
         </HypermediaContext>
       </PrefixContext>
     )

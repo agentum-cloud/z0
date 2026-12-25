@@ -13,14 +13,15 @@ import { cn } from '../lib/cn'
 import { useIsMobile } from '../lib/use-mobile'
 import { differences } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
-import { type Draft, PersonContext, type Sent, draftOf, dropDraft, keepDraft } from '../logic/drafts'
-import { clip, fieldLabel } from '../logic/fields'
-import { type Held, type Operation, type Values, bodyOf, changedIn, join, placed, resolverOf, slotsOf, valuesOf } from '../logic/form'
-import { runnerOf } from '../logic/run'
+import { PersonContext, draftOf, dropDraft, isHidden, keepDraft } from '../logic/drafts'
+import { clip, fieldLabel, fieldOf } from '../logic/fields'
+import { type Held, type Operation, type Values, bodyOf, changedIn, join, placed, resolverOf, slotOf, slotsOf, valuesOf } from '../logic/form'
+import { type Sent, isOf, runnerOf } from '../logic/run'
 import { guardLeaving } from '../router'
-import { type Control, type Doc, type FieldDoc, type WriteMethod, link, newDraft } from '../sdk'
+import { type Control, type Doc, type FieldDoc, type WriteMethod, link } from '../sdk'
 import { type Clash, FormField } from './form-field'
 import { type FormNotice, NoticeOfForm, keepsWhatWasTyped } from './form-notice'
+import { LostText } from './lost-text'
 import { Question, UNREAD, useCanBeRead } from './question'
 import { Button } from './ui/button'
 import { FieldGroup } from './ui/field'
@@ -79,7 +80,17 @@ function SendButton({ waits, onSend, className, ...rest }: SendButtonProps) {
   )
 }
 
-const clashesOf =(theirs: Values, mine: Values): Readonly<Record<string, Clash>> => Object.fromEntries(Object.entries(theirs).map(([name, held]) => [name, { theirs: held, mine: mine[name] ?? '' }]))
+/** What the form begins with: the record, or what was typed in it before the page went, joined with the record as it is now. */
+interface Start {
+  readonly first: Values
+  readonly values: Values
+  readonly theirs: Values
+  readonly lost: Values
+  readonly notice?: FormNotice
+  readonly sent?: Sent | undefined
+}
+
+const clashesOf = (theirs: Values, mine: Values): Readonly<Record<string, Clash>> => Object.fromEntries(Object.entries(theirs).map(([name, held]) => [name, { theirs: held, mine: mine[name] ?? '' }]))
 
 export function Form({ draft, operation, name = '', fields, doc, shown = fields, control, again, word, another, away, inDialog = false, onDone, onAway, children }: FormProps) {
   const runner = runnerOf(useHypermedia())
@@ -91,19 +102,27 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
   /** The record and the control the form is of now: another version after somebody else has changed it, and no control once it is not offered. */
   const [at, setAt] = useState<{ readonly doc: Doc | undefined; readonly control: Control<WriteMethod> | undefined }>({ doc, control })
   const slots = useMemo(() => slotsOf(operation, fields, at.doc, at.control?.writable), [operation, fields, at])
-  const [start] = useState((): { readonly first: Values; readonly values: Values; readonly theirs: Values; readonly kept?: Draft } => {
+  const [start] = useState((): Start => {
     const first = valuesOf(slots, doc)
     const kept = draftOf(person, draft)
-    const joined = kept === undefined ? undefined : join(slots, { ...first, ...kept.first }, { ...first, ...kept.now }, first)
+    if (kept === undefined) return { first, values: first, theirs: {}, lost: {} }
+    const joined = join(slots, { ...first, ...kept.first }, { ...first, ...kept.now }, first)
+    const { left, sent } = kept
+    const typed = Object.keys(joined.lost).length > 0 || changedIn(slots, first, joined.values).length > 0
+    // an edit that nobody knew the end of, and that leaves nothing to change, was done, or somebody has made it so; of a secret nobody can see that
+    const doubt = sent?.doubt === true && (typed || sent.hidden || operation === 'create' || operation === 'action')
     // (a draft that says nothing which the record does not hold is none)
-    if (kept === undefined || joined === undefined || (changedIn(slots, first, joined.values).length === 0 && kept.left.length === 0)) return { first, values: first, theirs: {} }
-    return { first, ...joined, kept }
+    if (!typed && left.length === 0 && !doubt) return { first, values: first, theirs: {}, lost: {} }
+    return { ...joined, sent, notice: { kind: 'draft', left, lost: !doubt ? undefined : isOf(sent, control) ? 'safe' : 'look' } }
   })
   const [first, setFirst] = useState<Values>(start.first)
   const [clashes, setClashes] = useState(() => clashesOf(start.theirs, start.values))
-  const [notice, setNotice] = useState<FormNotice | undefined>(start.kept === undefined ? undefined : { kind: 'draft', kept: start.kept })
+  /** What was typed where nothing can be written any more: it stays in sight for as long as the form does. */
+  const [lost, setLost] = useState<Values>(start.lost)
+  const [notice, setNotice] = useState<FormNotice | undefined>(start.notice)
   const [running, setRunning] = useState(false)
-  const [leaving, setLeaving] = useState<() => void>()
+  /** What the person is asked before what they typed is taken away: by leaving the form, or by starting over. */
+  const [asking, setAsking] = useState<{ readonly what: 'leave' | 'start-over'; readonly go: () => void }>()
   /** How many times the fields have begun anew. */
   const [round, setRound] = useState(0)
 
@@ -111,8 +130,8 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
   const form = useForm<Record<string, Held>>({ defaultValues: start.values, resolver: useMemo(() => resolverOf(slots), [slots]), mode: 'onTouched', shouldFocusError: false })
   const { getValues, setValue, setError, setFocus, clearErrors, handleSubmit, reset } = form
 
-  /** The request that was sent last, for as long as it may have been done: sent again, it is the same one. */
-  const sent = useRef<Sent | undefined>(start.kept?.sent)
+  /** The request that was sent last, which `write` (logic/run.ts) keeps until it is done: sent again, it is the same one. */
+  const sent = useRef<Sent | undefined>(start.sent)
   const busy = useRef(false)
   /** The form is over: it was done, or the person has said that it may go. */
   const over = useRef(false)
@@ -123,9 +142,12 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
   /** Where the focus goes once the form can take it again. */
   const aim = useRef<() => void>(undefined)
 
-  const holds = useEffectEvent(() => !over.current && (busy.current || files.current.size > 0 || changedIn(slots, first, getValues()).length > 0))
-  const keep = () => keepDraft(person, draft, slots, first, getValues(), sent.current)
-  const keepNow = useEffectEvent(keep)
+  const holds = useEffectEvent(() => !over.current && (busy.current || files.current.size > 0 || Object.keys(lost).length > 0 || changedIn(slots, first, getValues()).length > 0))
+  const keep = () => keepDraft(person, draft, [...slots, ...Object.keys(lost).map((one) => slotOf(fieldOf(fields, one)))], first, { ...getValues(), ...lost }, sent.current)
+  // (that a request was sent and may have been done is kept too, when nothing else is left of the form)
+  const keepNow = useEffectEvent(() => {
+    if (holds() || (!over.current && sent.current?.doubt === true)) keep()
+  })
   const letGo = () => {
     over.current = true
     dropDraft()
@@ -138,9 +160,12 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
     const release = guardLeaving({
       holds: () => holds(),
       ask: (go) => {
-        setLeaving(() => () => {
-          letGoNow()
-          go()
+        setAsking({
+          what: 'leave',
+          go: () => {
+            letGoNow()
+            go()
+          },
         })
       },
     })
@@ -148,7 +173,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
       if (holds() && !calm.current) event.preventDefault()
     }
     const hide = () => {
-      if (holds()) keepNow()
+      keepNow()
     }
     window.addEventListener('beforeunload', unload)
     window.addEventListener('pagehide', hide)
@@ -167,13 +192,14 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
     dropDraft() // it is in the form now, or is of another one that was left: the page writes it again when it goes
     return () => {
       gone.current = true
+      dropDraft() // the form is left and the page is not: a draft written while the page was out of sight is of nothing any more
     }
   }, [])
 
   const begin = slots.find(({ why }) => why === undefined)?.field.name
   const focusFirst = useEffectEvent(() => {
-    // a person at a desk goes on typing; on a phone the keys would cover the page before it was read, and a dialog puts the focus itself
-    if (begin !== undefined && !phone && !inDialog) setFocus(begin)
+    // a person at a desk goes on typing; on a phone the keys would cover the page before it was read. A dialog takes the focus at once, and it is not for "Start over"
+    if (begin !== undefined && (!phone || inDialog)) setFocus(begin)
   })
   useEffect(() => {
     focusFirst()
@@ -196,6 +222,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
   function beginAnew() {
     over.current = false
     sent.current = undefined
+    setLost({})
     setClashes({})
     setNotice(undefined)
     reset(first)
@@ -207,15 +234,15 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
   function rebase(now: Doc) {
     const next = again?.(now)
     const slotsNow = slotsOf(operation, fields, now, next?.writable)
-    const firstNow = valuesOf(slotsNow, now)
-    const { values, theirs } = join(slotsNow, first, getValues(), firstNow)
+    const { values, theirs, ...joined } = join(slotsNow, first, { ...getValues(), ...lost }, valuesOf(slotsNow, now))
     const taken = at.doc === undefined ? [] : differences(shown, at.doc, now).filter((field) => !Object.hasOwn(theirs, field.name))
     setAt({ doc: now, control: next })
-    setFirst(firstNow)
+    setFirst(joined.first)
+    setLost(joined.lost)
     setClashes(clashesOf(theirs, values))
     for (const { field } of slotsNow) setValue(field.name, values[field.name] ?? '')
     clearErrors()
-    say({ kind: 'joined', taken: taken.map(fieldLabel), clashes: Object.keys(theirs).length > 0, over: next === undefined })
+    say({ kind: 'joined', taken: taken.map(fieldLabel), clashes: Object.keys(theirs), over: next === undefined })
   }
 
   function done(now: Doc | undefined, more: boolean) {
@@ -237,20 +264,15 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
       return
     }
     const body = bodyOf(operation, slots, first, values, at.doc)
-    const request = JSON.stringify([at.control.href, at.control.headers ?? {}, body])
-    const before = sent.current?.request === request ? sent.current : undefined
-    const one = newDraft(before?.key)
-    sent.current = { key: one.key, request }
     setNotice(undefined)
-    const ending = await runner.write({ control: at.control, body, draft: one, confirmed: true, doc: at.doc, before: before !== undefined && notice?.kind === 'trouble' ? notice.trouble : undefined })
+    const ending = await runner.write({ control: at.control, body, sent, hidden: changed.some(isHidden), confirmed: true, doc: at.doc })
     if (ending.done) {
       done(ending.now, more)
       return
     }
     const { trouble } = ending
-    if (trouble.kind !== 'unknown' && trouble.kind !== 'busy') sent.current = undefined // it was not done, so what is sent next is another try
     if (gone.current) {
-      toast.error(t('form.not-done-away', { name: clip(name === '' ? word : name, 60) }))
+      toast.error(t(trouble.kind === 'unknown' ? 'form.unknown-away' : 'form.not-done-away', { name: clip(name === '' ? word : name, 60) }))
       return
     }
     if (typeof trouble.now === 'object' && trouble.kind === 'changed') {
@@ -326,27 +348,38 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
         }}
       >
         {children}
-        {notice !== undefined && (
+        {(notice !== undefined || Object.keys(lost).length > 0) && (
           <div
             ref={top}
             tabIndex={-1}
-            className="rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            className="flex flex-col gap-3 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring"
             onClickCapture={(event) => {
-              if (event.target instanceof Element && event.target.closest('a[href]') !== null && keepsWhatWasTyped(notice)) calm.current = keep()
+              if (event.target instanceof Element && event.target.closest('a[href]') !== null && notice !== undefined && keepsWhatWasTyped(notice)) calm.current = keep()
             }}
           >
-            <NoticeOfForm
-              notice={notice}
-              name={name}
-              word={word}
-              isNew={operation === 'create'}
-              doc={at.doc}
-              labelOf={(one) => fieldLabel(fields.find((field) => field.name === one) ?? { name: one, type: '' })}
-              onStartOver={() => {
-                letGo()
-                beginAnew()
-              }}
-            />
+            {notice !== undefined && (
+              <NoticeOfForm
+                notice={notice}
+                name={name}
+                word={word}
+                isNew={operation === 'create'}
+                doc={at.doc}
+                labelOf={(one) => fieldLabel(fieldOf(fields, one))}
+                onStartOver={() => {
+                  setAsking({
+                    what: 'start-over',
+                    go: () => {
+                      letGo()
+                      beginAnew()
+                    },
+                  })
+                }}
+                onField={(one) => {
+                  setFocus(one)
+                }}
+              />
+            )}
+            <LostText fields={fields} lost={lost} />
           </div>
         )}
         {operation === 'update' && <p className="text-sm text-muted-foreground">{t('form.whole')}</p>}
@@ -359,6 +392,7 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
                 control={form.control}
                 doc={at.doc}
                 collection={(at.doc === undefined ? undefined : link(at.doc, 'collection')) ?? control.href}
+                first={first[slot.field.name] ?? ''}
                 clash={clashes[slot.field.name]}
                 onSending={(sending) => {
                   files.current.add(sending)
@@ -401,16 +435,15 @@ export function Form({ draft, operation, name = '', fields, doc, shown = fields,
         </div>
         <output className="sr-only">{running ? t('action.running') : ''}</output>
       </form>
-      {leaving !== undefined && (
+      {asking !== undefined && (
         <Question
-          saying={{
-            title: t('form.leave'),
-            body: <p>{t('form.leave-why')}</p>,
-            away: t('form.stay'),
-            next: { label: t('form.leave-yes'), removes: true, run: leaving },
-          }}
+          saying={
+            asking.what === 'leave'
+              ? { title: t('form.leave'), body: <p>{t('form.leave-why')}</p>, away: t('form.stay'), next: { label: t('form.leave-yes'), removes: true, run: asking.go } }
+              : { title: t('form.start-over-ask'), body: <p>{t('form.start-over-why')}</p>, away: t('form.start-over-no'), next: { label: t('form.start-over'), removes: true, run: asking.go } }
+          }
           onAway={() => {
-            setLeaving(undefined)
+            setAsking(undefined)
           }}
         />
       )}

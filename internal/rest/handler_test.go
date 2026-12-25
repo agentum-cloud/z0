@@ -223,6 +223,7 @@ func send(h http.Handler, method, path, body, key, value string) *httptest.Respo
 	return w
 }
 
+// Law: Actions.order_of_checks. A write that names another version than the record has is refused before anything of it is done.
 func TestETagAndIfMatch(t *testing.T) {
 	t.Parallel()
 	h := newServer(t)

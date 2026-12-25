@@ -4,16 +4,11 @@
 // What a form is, read from the documents of the service and from nothing else (docs/hypermedia.md section 5): which fields a person may write and why not
 // the others, what an input holds of a value, whether that is one the service takes, and the body that is sent. The service is the authority; what is said
 // here is said earlier, and in words.
-import { zodResolver } from '@hookform/resolvers/zod'
 import type { Resolver } from 'react-hook-form'
-import * as z from 'zod/mini'
 import { t } from '../i18n'
 import { type Doc, type FieldDoc, type FieldProblem, type Problem, type StoredFile, NullMemberError, keepsNumbers, mergePatch, parseJson, pointer } from '../sdk'
 import { dayOf, instant, startOf } from './days'
 import { bytes, isEnum, member } from './fields'
-
-// Zod would try whether it may make code from a text, which the policy of the page refuses and reports.
-z.config({ jitless: true })
 
 /** What is sent: a new record, the fields that were changed, the whole record (where the service offers no `patch`), or what an action takes. */
 export type Operation = 'create' | 'patch' | 'update' | 'action'
@@ -35,7 +30,12 @@ export interface Slot {
   readonly unseen?: true
   /** What the record holds, of a `json` field that is changed by a merge patch: there, and undefined, when the record has none. */
   readonly before?: unknown
+  /** It is a secret `json` field that is changed by a merge patch: nobody can say what it is merged into, so what is typed is the patch. */
+  readonly merged?: true
 }
+
+/** A field with nothing known of a form it is in. */
+export const slotOf = (field: FieldDoc): Slot => ({ field, kind: kindOf(field, undefined), empty: true })
 
 /** What the input of a field holds: the text as it was typed, or the file the service has taken (or, as a text, why it has not). The empty text is no value. */
 export type Held = string | StoredFile
@@ -79,10 +79,11 @@ export function slotsOf(operation: Operation, fields: readonly FieldDoc[], doc?:
   return fields.toSorted((a, b) => place(a) - place(b)).flatMap((field): Slot[] => {
     const value = doc === undefined ? undefined : member(doc, field.name)
     const kind = kindOf(field, value)
-    const why = whyNot(operation, field, told) ??(kind === 'json' && value !== undefined && !keepsNumbers ? 'browser' : undefined)
+    const why = whyNot(operation, field, told) ?? (kind === 'json' && value !== undefined && !keepsNumbers ? 'browser' : undefined)
     if (operation === 'create' ? why !== undefined || field.strict === true : why !== undefined && value === undefined) return []
     const empty = field.required !== true && field.default === undefined
-    return [{ field, kind, empty, ...(why === undefined ? {} : { why }), ...(unsure && value === undefined && field.writeOnly !== true ? { unseen: true } : {}),...((operation === 'patch' || operation === 'action') && kind === 'json' ? { before: value } : {}) }]
+    const merges = (operation === 'patch' || operation === 'action') && kind === 'json'
+    return [{ field, kind, empty, ...(why === undefined ? {} : { why }), ...(unsure && value === undefined && field.writeOnly !== true ? { unseen: true } : {}), ...(!merges ? {} : field.writeOnly === true ? { merged: true } : { before: value }) }]
   })
 }
 
@@ -123,23 +124,34 @@ interface Joined {
   readonly values: Values
   /** What somebody else has made of a field that both have changed, by its name. */
   readonly theirs: Values
+  /** What this person has typed in a field that the form does not write any more, by its name. */
+  readonly lost: Values
+  /** What all of it begins from now: the record, and of what is lost what it was before it was typed. */
+  readonly first: Values
 }
 
 /**
  * Three ways into one: `first` is what both began from, `mine` what this person has typed, and `now` what the record has become. Whoever changed a field
- * alone has it; where both did, what was typed stays and the other is told.
+ * alone has it; where both did, what was typed stays and the other is told. What was typed where nothing can be written any more is told too.
  */
 export function join(slots: readonly Slot[], first: Values, mine: Values, now: Values): Joined {
   const values: Record<string, Held> = { ...now }
   const theirs: Record<string, Held> = {}
-  for (const { field, why } of slots) {
-    const { name } = field
-    const [a, b, c] = [first[name], mine[name], now[name]]
-    if (why !== undefined || b === undefined || isSame(a, b) || isSame(b, c)) continue
-    values[name] = b
-    if (c !== undefined && a !== undefined && !isSame(a, c)) theirs[name] = c
+  const lost: Record<string, Held> = {}
+  const from: Record<string, Held> = { ...first, ...now }
+  const written = new Set(slots.filter(({ why }) => why === undefined).map(({ field }) => field.name))
+  for (const [name, b] of Object.entries(mine)) {
+    const [a, c] = [first[name], now[name]]
+    if (isSame(a, b) || isSame(b, c)) continue
+    if (written.has(name)) {
+      values[name] = b
+      if (c !== undefined && a !== undefined && !isSame(a, c)) theirs[name] = c
+    } else if (b !== HALF) { // (of half a day there is no text)
+      lost[name] = b
+      from[name] = a ?? ''
+    }
   }
-  return { values, theirs }
+  return { values, theirs, lost, first: from }
 }
 
 // ---- What is wrong with a value, in words
@@ -274,16 +286,13 @@ export function read(slot: Slot, held: Held | undefined): Read {
 
 /** The check of a form, one for each operation: the rule of every field it writes. */
 export function resolverOf(slots: readonly Slot[]): Resolver<Record<string, Held>> {
-  const shape = slots
-    .filter(({ why }) => why === undefined)
-    .map((slot) => [
-      slot.field.name,
-      z.custom<Held>().check((check) => {
-        const wrong = read(slot, check.value).fault
-        if (wrong !== undefined) check.issues.push({ code: 'custom', message: wrong, input: check.value })
-      }),
-    ] as const)
-  return zodResolver(z.object(Object.fromEntries(shape)))
+  return (values) => {
+    const errors = slots.flatMap((slot) => {
+      const message = slot.why === undefined ? read(slot, values[slot.field.name]).fault : undefined
+      return message === undefined ? [] : [[slot.field.name, { type: 'custom', message }] as const]
+    })
+    return errors.length === 0 ? { values, errors: {} } : { values: {}, errors: Object.fromEntries(errors) }
+  }
 }
 
 /** The body that is sent. Of a change it holds what was changed and nothing else; null takes a value away. */
@@ -307,7 +316,7 @@ export function bodyOf(operation: Operation, slots: readonly Slot[], first: Valu
           .filter((slot) => changed.has(slot) || (operation === 'action' && slot.field.required === true))
           .map((slot) => {
             const value = valueOf(slot)
-            return [slot.field.name, value === undefined ? null : slot.kind === 'json' ? mergePatch(slot.before, value) : value]
+            return [slot.field.name, value === undefined ? null : 'before' in slot ? mergePatch(slot.before, value) : value]
           }),
       )
   }
@@ -369,15 +378,18 @@ export function placed(slots: readonly Slot[], problem: Problem): Placed {
 /** `image/jpeg` as "JPEG"; a type with a longer name as it is. */
 const mediaOf = (type: string): string => /\/([a-z\d]{2,5})$/.exec(type)?.[1]?.toUpperCase() ?? type
 
-/** The clock of this person, as the name of a time says it (`GMT+7`). */
-const zone = new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(new Date()).find((part) => part.type === 'timeZoneName')?.value ?? ''
+/** The clock of this person at a time, as the name of a time says it (`GMT+7`): in summer it may be another than now. */
+function zoneAt(held: Held): string {
+  const date = new Date(typeof held === 'string' ? held : '')
+  return new Intl.DateTimeFormat(undefined, { timeZoneName: 'short' }).formatToParts(Number.isNaN(date.getTime()) ? new Date() : date).find((part) => part.type === 'timeZoneName')?.value ?? ''
+}
 
 const SAFE = Number.MAX_SAFE_INTEGER
 
-/** What a field takes, for a person who does not know it; undefined where its input says it. `isNew`: the record is not made yet. */
-export function hintOf({ field, kind }: Slot, isNew: boolean): string | undefined {
+/** What a field takes, for a person who does not know it; undefined where its input says it. `isNew`: the record is not made yet; `held` is what the input holds. */
+export function hintOf({ field, kind, merged }: Slot, isNew: boolean, held: Held = ''): string | undefined {
   const { minimum: min = -SAFE, maximum: max = SAFE, scale = 0, accept = [], maxSize = 0 } = field
-  if (field.writeOnly === true) return t(isNew ? 'form.hint-secret-new' : 'form.hint-secret')
+  if (field.writeOnly === true) return t(isNew ? 'form.hint-secret-new' : merged === true ? 'form.hint-secret-json' : 'form.hint-secret')
   switch (kind) {
     case 'int':
     case 'decimal': {
@@ -385,7 +397,7 @@ export function hintOf({ field, kind }: Slot, isNew: boolean): string | undefine
       return [range, kind === 'decimal' && scale > 0 ? t('form.hint-decimal', { count: scale }) : undefined].filter((part) => part !== undefined).join(' ') || undefined
     }
     case 'time':
-      return t('form.hint-time', { zone })
+      return t('form.hint-time', { zone: zoneAt(held) })
     case 'file':
       return t('form.hint-file', { types: accept.map(mediaOf).join(', '), size: bytes(maxSize) })
     default:
@@ -396,6 +408,7 @@ export function hintOf({ field, kind }: Slot, isNew: boolean): string | undefine
 /** What is wrong with a file before it is sent: its type, its size. */
 export function fileFault({ field }: Slot, file: { readonly type: string; readonly size: number }): string | undefined {
   const { accept = [], maxSize = Number.POSITIVE_INFINITY } = field
-  if (!accept.includes(file.type)) return t('check.file-type', { types: accept.map(mediaOf).join(', ') })
-  return file.size > maxSize ? t('check.file-size', { size: bytes(file.size), max: bytes(maxSize) }) : undefined
+  if (!accept.includes(file.type)) return t(file.type === '' ? 'check.file-unknown' : 'check.file-type', { types: accept.map(mediaOf).join(', ') })
+  const [size, max] = [bytes(file.size), bytes(maxSize)]
+  return file.size > maxSize ? t(size === max ? 'check.file-size-near' : 'check.file-size', { size, max }) : undefined
 }

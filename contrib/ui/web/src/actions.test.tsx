@@ -14,7 +14,7 @@ import { App } from './app'
 import type { UIConfig } from './config'
 import { navigate } from './router'
 
-const config: UIConfig = { ...golden, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders' }, { path: '/customers', label: 'Customers' }] }] }
+const config: UIConfig = { ...golden, menus: [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders', one: 'order' }, { path: '/customers', label: 'Customers', one: 'customer' }] }] }
 
 const id = exchanges.record.response.body.id
 type Doc = Record<string, unknown> & { _controls: Record<string, object> }
@@ -154,6 +154,17 @@ describe('an action that runs at once', () => {
     await waitFor(() => { expect(document.activeElement).toBe(screen.getByRole('article')) }) // and not on the action that has come in the place of the one before
   })
 
+  it('is one too when it takes a body and no field, which the service says by an empty list, or by null as one of before did', async () => {
+    for (const fields of [[], null]) {
+      const { sent } = open(() => ({ body: { ...order, version: 2 } }), { read: () => ({ ...order, _controls: { activate: { method: 'POST', href: `/orders/${id}/activate`, type: 'application/json', fields } } }) })
+      await press('Activate')
+      expect(await screen.findByText('Done: Activate SO-1')).toBeTruthy()
+      expect(sent().map((a) => [a.path, a.init.body, headers(a).get('Content-Type')])).toEqual([[`/orders/${id}/activate`, undefined, null]])
+      cleanup()
+      toast.dismiss()
+    }
+  })
+
   it('is not run by the second click of a double click, nor by a key that is held down', async () => {
     const { writes } = open(() => ({ body: paid }))
     const pay = await button('Pay')
@@ -171,6 +182,7 @@ describe('an action that runs at once', () => {
     document.body.append(text)
     const goes = (at: Element, key: string) => fireEvent.keyDown(at, { key, repeat: true })
     expect([goes(box, 'Enter'), goes(await button('Status'), ' '), goes(await button('Status'), 'Enter'), goes(text, 'Escape')]).toEqual([false, false, false, false]) // (a held Enter sends a form again and again too)
+    for (const beside of [{ ctrlKey: true }, { metaKey: true }]) expect(fireEvent.keyDown(text, { key: 'Enter', repeat: true, ...beside })).toBe(false) // (which make no line, and send a form)
     expect([goes(text, 'Enter'), goes(text, ' '), goes(box, ' '), goes(document.body, ' '), goes(await button('Status'), 'ArrowDown')]).toEqual([true, true, true, true, true])
     text.remove()
   })
@@ -394,6 +406,28 @@ describe('when nobody knows whether it was done', () => {
     expect(text).not.toContain('Not done')
   })
 
+  it('still says so, and keeps the key, for every refusal that was made before the service looked for the key; one it made afterwards is told in its words', async () => {
+    const answers = [
+      () => { throw new TypeError('Failed to fetch') },
+      () => problemOf(429, 'Too Many Requests', 'x', 'unreadable'),
+      () => problemOf(403, 'Forbidden', 'x', 'insufficient_scope'),
+      () => problemOf(409, 'Conflict', 'x', 'contention'),
+      () => problemOf(422, 'Unprocessable Entity', 'the month is closed', 'hook_refused'),
+    ]
+    const { sent } = open((_, n) => answers[n]?.() ?? { body: paid })
+    await press('Pay')
+    for (const n of [1, 2, 3]) {
+      expect(await said(), String(n)).toContain('We do not know whether it was done')
+      await agree('Try again')
+      await waitFor(() => { expect(sent()).toHaveLength(n + 1) })
+    }
+    expect(await said()).toContain('We do not know whether it was done')
+    await agree('Try again')
+    expect(await screen.findByText('the month is closed')).toBeTruthy()
+    expect(await said()).toContain('Not done: Pay SO-1')
+    expect(new Set(sent().map((a) => headers(a).get('Idempotency-Key'))).size).toBe(1)
+  })
+
   it('leads to the login when "try again" asks for a newer sign-in, though the record could be read', async () => {
     let now: Doc = order
     open((_, n) => {
@@ -405,6 +439,7 @@ describe('when nobody knows whether it was done', () => {
     await agree('Try again')
     expect(await screen.findByRole('link', { name: 'Sign in again' })).toBeTruthy()
     expect(await said()).toContain('We do not know whether it was done')
+    expect(await said()).not.toContain('Nothing has been done')
   })
 })
 

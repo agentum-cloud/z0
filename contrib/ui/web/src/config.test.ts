@@ -36,6 +36,7 @@ describe('parseConfig', () => {
       ['resources.purchase_order.hidden', (c) => (c['resources'] = { purchase_order: { ...typed.resources.purchase_order, hidden: 'no' } })],
       ['menus', (c) => (c['menus'] = {})],
       ['menus[0].system', (c) => (c['menus'] = [{ group: '', links: [] }])],
+      ['menus[0].links[0].one', (c) => (c['menus'] = [{ group: '', system: false, links: [{ path: '/orders', label: 'Orders' }] }])],
       ['name', (c) => delete c['name']],
       ['user.name', (c) => (c['user'] = {})],
       ['user.mark', (c) => (c['user'] = { name: 'Ada' })],

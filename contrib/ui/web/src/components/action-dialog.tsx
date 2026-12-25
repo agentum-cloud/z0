@@ -3,25 +3,28 @@
 
 // The one dialog of the actions, for a record and for a row of a list alike: it asks before an action that cannot be taken back by a press, or for what the
 // action takes, and it says why one was not done, or that nobody knows, with what to do next. What was done is said by a toast (logic/run.ts).
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { use, useEffect, useEffectEvent, useId, useMemo, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { giveBack } from '../lib/focus'
 import { type Action, actionsOf, consequences, differences } from '../logic/actions'
 import { versionOf } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
+import { PersonContext, draftOfAction, dropDraft, formOf } from '../logic/drafts'
 import { clip, fieldLabel, hasMember, words } from '../logic/fields'
+import type { Values } from '../logic/form'
 import { useRefLabels } from '../logic/refs'
-import { type Job, type Trouble, inDialog, runnerOf } from '../logic/run'
+import { type Job, type Trouble, inDialog, isRefusal, runnerOf } from '../logic/run'
 import { leave, useLocation } from '../router'
 import type { Doc, FieldDoc } from '../sdk'
+import { CopyButton } from './copy-button'
 import { FieldValue } from './field-value'
 import { Form } from './form'
+import { LostText } from './lost-text'
 import { ProblemPanel } from './problem'
 import { Question, type Saying } from './question'
 import { Refused } from './refused'
 import { Toasts } from './toasts'
 import { AlertDialog, AlertDialogAction, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog'
-import { Button } from './ui/button'
 import { Dialog, DialogContent, DialogHeader, DialogTitle } from './ui/dialog'
 import { Input } from './ui/input'
 import { Label } from './ui/label'
@@ -44,8 +47,39 @@ export function ActionOutcomes() {
       <output className="sr-only">{[...all.values()].some(({ phase }) => phase === 'run') ? t('action.running') : ''}</output>
       {job !== undefined && (job.phase === 'ask' && job.action.fields.length > 0 ? <ActionFormDialog key={job.key} job={job} /> : <ActionDialog key={`${job.key} ${job.phase}`} job={job} />)}
       {job === undefined && <ShownOnce />}
+      <LeftOpen />
       <Toasts />
     </>
+  )
+}
+
+/**
+ * What was typed in the dialog of an action when the page went (to the login, or to be loaded again). The page that comes back opens the dialog again, with
+ * the text in it, and sends nothing; when the action is not offered any more it says so, and gives the text.
+ */
+function LeftOpen() {
+  const { resume } = runnerOf(useHypermedia())
+  const person = use(PersonContext)
+  const [over, setOver] = useState<{ readonly action: string; readonly fields: readonly FieldDoc[]; readonly typed: Values }>()
+  const open = useEffectEvent(() => {
+    const kept = draftOfAction(person)
+    if (kept === undefined) return
+    void resume(kept.self, kept.action).then((fields) => {
+      if (fields !== undefined && Object.keys(kept.typed).length > 0) setOver({ ...kept, fields })
+    })
+  })
+  useEffect(() => {
+    open()
+  }, [])
+  if (over === undefined) return null
+  return (
+    <Question
+      saying={{ title: t('form.lost-action', { action: words(over.action) }), body: <LostText fields={over.fields} lost={over.typed} />, away: t('action.close') }}
+      onAway={() => {
+        dropDraft()
+        setOver(undefined)
+      }}
+    />
   )
 }
 
@@ -93,7 +127,7 @@ function ActionFormDialog({ job }: { job: Job }) {
           </DialogTitle>
         </DialogHeader>
         <Form
-          draft={`${job.key} ${action.name}`}
+          draft={formOf(job.key, action.name)}
           operation="action"
           name={name}
           fields={action.fields}
@@ -127,7 +161,6 @@ function ShownOnce() {
   const { once } = runnerOf(useHypermedia())
   const shown = useSyncExternalStore(once.subscribe, once.get)
   const id = useId()
-  const [copied, setCopied] = useState<string>()
   if (shown === undefined) return null
   return (
     <AlertDialog open>
@@ -147,26 +180,13 @@ function ShownOnce() {
             <Label htmlFor={`${id} ${name}`}>{words(name)}</Label>
             <div className="flex gap-2">
               <Input id={`${id} ${name}`} readOnly value={value} className="font-mono" />
-              <Button
-                variant="outline"
-                onClick={() => {
-                  navigator.clipboard.writeText(value).then(
-                    () => {
-                      setCopied(name)
-                    },
-                    () => undefined, // the browser refused it: the value is there to be copied by hand
-                  )
-                }}
-              >
-                {t(copied === name ? 'once.copied' : 'once.copy')}
-              </Button>
+              <CopyButton text={value} />
             </div>
           </div>
         ))}
         <AlertDialogFooter>
           <AlertDialogAction
             onClick={() => {
-              setCopied(undefined)
               once.set(undefined)
             }}
           >
@@ -241,7 +261,7 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
     }
     case 'unknown': {
       const same = now !== undefined && differences(target.fields, target.doc, now).length === 0
-      const login = trouble.problem.status === 401 // the way to it, whatever the record says: without it each "try again" ends the same
+      const refused = isRefusal(trouble.problem) // why, and the way to the login, whatever the record says: without it each "try again" ends the same
       return {
         title: t('trouble.unknown'),
         away,
@@ -249,8 +269,8 @@ function telling(job: Job, trouble: Trouble, { go, press }: ReturnType<typeof ru
         body: (
           <>
             <p>{t('trouble.unknown-why', said)}</p>
-            {same ? <p>{t(versionOf(now) === versionOf(target.doc) ? 'trouble.unknown-same' : 'trouble.unknown-unseen')}</p> : (different ?? (login ? null : <p>{t('trouble.unknown-unread')}</p>))}
-            {login && <ProblemPanel problem={trouble.problem} />}
+            {same ? <p>{t(versionOf(now) === versionOf(target.doc) ? 'trouble.unknown-same' : 'trouble.unknown-unseen')}</p> : (different ?? (refused ? null : <p>{t('trouble.unknown-unread')}</p>))}
+            {refused && <ProblemPanel problem={trouble.problem} doubt />}
             <p>{t('trouble.unknown-again')}</p>
           </>
         ),

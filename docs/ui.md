@@ -86,14 +86,14 @@ An action begins with a press and with nothing else: no address, no `#` and no s
 | `String`, `Email`, `Phone`, `URL`, `Domain`, `IP`, `CIDR` | a line; on a phone, with the keys for it. A phone number may be typed with spaces |
 | `Text`, `JSON` | several lines. A JSON text is read as it is typed, and its numbers stay exact however long they are |
 | `Int`, `Decimal` | a number with no marks between the thousands. A decimal is a text from the key to the database, never a float; a person whose numbers have a comma for the point may type one |
-| `Bool`, `Enum` | all the words in sight when there are three at most, else a select. "Nothing" is one of them for an `Optional()` field |
+| `Bool`, `Enum` | all the words in sight when there are three at most, else a select. "Not given" is one of them for an `Optional()` field |
 | `Date`, `Time` | the date input of the browser; a time is by the person's own clock, whose zone is said |
 | an edge (`z0.To`) | the record, found by a part of its name as in the filter of a list. A record the person may not read is "Unavailable"; no id is shown |
 | `File` | what it takes and how large is said, and looked at, before it is sent; it is sent as soon as it is chosen |
-| `Secret()` | a line that hides what is typed. What is stored is never shown: left empty, it stays |
+| `Secret()` | the input of its type, which hides what is typed until the person asks to see it. The browser is told to keep nothing of it and to check no spelling. What is stored is never shown: left empty, it stays. What is typed in a secret `JSON` is merged into what is there, and the form says so |
 | `Label`, `Comment` | the label, and the sentence under the field. Write one where a person would ask |
 
-The field that names the record comes first, then the records it names, then the others in the order you declared them. A field that may be left out is called "optional"; one with a `Default` begins with it and is not called required, nor is one that a Hook fills in.
+A form is called by the name of the resource: "New purchase order" for the type `PurchaseOrder`. The field that names the record comes first, then the records it names, then the others in the order you declared them. A field that may be left out is called "optional"; one with a `Default` begins with it and is not called required, nor is one that a Hook fills in.
 
 **What is not written here is shown with the reason**, or is not there. A new record is not asked for what an action sets (`Strict()`) or the application fills in (`HookSet()`, `Generated()`). An edit shows both as text, with the actions that do change it, and an `Immutable()` field too; a field that the `writable` of the document leaves out is shown when it has a value, and is absent otherwise, because it may have one that this person cannot see.
 
@@ -104,13 +104,14 @@ The field that names the record comes first, then the records it names, then the
 | What happened | What the person finds |
 |---|---|
 | somebody else changed the record first (412) | what they changed is in the form now, and what was typed stays. A field that both have changed shows the two side by side, to choose from. Nothing is sent before the person sends it |
-| the session has ended | the way to the login, and after it the same form with what was typed |
-| the answer was lost, or there is no connection | that nobody knows whether it was done, and the same button, which sends the same request with the same `Idempotency-Key`: it is done once at most, after a load of the page too |
+| a field may not be written any more, or the form is not offered | what was typed in it, with a button to copy it, for as long as the page is open |
+| the session has ended | the way to the login, and after it the same form with what was typed; the dialog of an action opens again |
+| the answer was lost, or there is no connection | that nobody knows whether it was done, and the same button, which sends the same request with the same `Idempotency-Key`: it is done once at most, after a load of the page, a new sign-in or a refusal by something in front of the service too |
 | Back, a link, "Cancel" or Escape by mistake, the tab closed | a question, only when something was typed |
 
-A draft is kept while the page is away, in the storage of that one tab of the browser (`sessionStorage`): the texts of the form, never a secret and never a file, which have to be given again. It is read by the person who typed it and by nobody else: it goes when they sign out, and when another person opens the page.
+A draft is kept while the page is away, in the storage of that one tab of the browser (`sessionStorage`): the texts of the form, never a secret and never a file, which have to be given again. It is read by the person who typed it and by nobody else: it goes when they sign out, and when another person opens the page. It ends with the tab, but a browser that opens a closed tab again ("Reopen closed tab") gives the storage of the tab back, and the draft with it. On a shared computer, sign out.
 
-**One send makes one record.** A form has one `Idempotency-Key` until its content changes, a double press sends once, and Enter in a field sends nothing, because a code that is scanned ends with one: Ctrl or Cmd and Enter sends the form from anywhere in it. A new record then opens; "Create and add another" (with Shift, by the keys) begins the next at once, for who enters many. An edit goes back to where it was opened, and sends what was changed and nothing else, with the version that was read.
+**One send makes one record.** A form has one `Idempotency-Key` until it is done or its content changes, a double press and keys that are held send once, and Enter in a field sends nothing, because a code that is scanned ends with one: Ctrl or Cmd and Enter sends the form from anywhere in it. A new record then opens; "Create and add another" (with Shift, by the keys) begins the next at once, for who enters many. An edit goes back to where it was opened, and sends what was changed and nothing else, with the version that was read.
 
 Where the service has `update` and no `patch`, an edit sends the whole record, and says so: a field with a value that this person may not see would lose it ([policy-reference.md](policy-reference.md#the-fields-a-read-shows)). Prefer a rule that allows `patch`.
 

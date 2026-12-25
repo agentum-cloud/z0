@@ -107,12 +107,27 @@ function isCollection<R extends object>(value: unknown): value is CollectionDoc<
   return isDoc(value) && '_items' in value && Array.isArray(value._items) && value._items.every((item) => isDoc(item))
 }
 
+const each = (members: Readonly<Record<string, unknown>>, change: (member: unknown) => unknown) => Object.fromEntries(Object.entries(members).map(([name, member]) => [name, change(member)]))
+const listed = (name: string) => (value: unknown): unknown => (isRecord(value) && value[name] === null ? { ...value, [name]: [] } : value)
+
+/** A service up to v0.6 writes null for a list of no fields: it is an empty list, in every document of the answer. A member of a record stays as it is. */
+function listsOf(value: unknown): unknown {
+  const doc = listed('_fields')(value)
+  if (!isRecord(doc)) return doc
+  return {
+    ...doc,
+    ...(isRecord(doc._controls) ? { _controls: each(doc._controls, listed('fields')) } : {}),
+    ...(isRecord(doc._embedded) ? { _embedded: each(doc._embedded, listsOf) } : {}),
+    ...(Array.isArray(doc._items) ? { _items: doc._items.map(listsOf) } : {}),
+  }
+}
+
 /** The answer of a call as a result: a refusal, a document the guard accepts, or `unreadable`. */
 function settle<T>(response: Response, text: string, isT: (value: unknown) => value is T): Result<T> {
   if (!response.ok) return failure(response, text) // an opaque redirect has no body: it ends in `unreadable`, which sees it
   let value: unknown
   try {
-    value = parseJson(text)
+    value = listsOf(parseJson(text))
   } catch {
     return unreadable(response)
   }
