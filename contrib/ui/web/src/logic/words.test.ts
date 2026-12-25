@@ -6,13 +6,11 @@
 import { readFileSync, readdirSync } from 'node:fs'
 import { join } from 'node:path'
 import { describe, expect, it } from 'vitest'
+import { FLIP, INPUTS, type Json, atomsIn, generator, isObject, put } from '../__fixtures__/grammar'
 import en from '../locales/en.json'
 import { parseJson } from '../sdk'
 import { spaced } from './fields'
 import { type RowWords, type Terms, plain, tableWords } from './words'
-
-type Json = Readonly<Record<string, unknown>>
-const isObject = (value: unknown): value is Json => typeof value === 'object' && value !== null && !Array.isArray(value)
 
 const ROOT = new URL('../../../../../', import.meta.url).pathname
 /** Every file of JSON of the repository that is written, not made. */
@@ -45,15 +43,18 @@ const shipped = ['internal', 'examples', 'contrib', 'docs'].flatMap(files).flatM
 
 const FIELDS = {
   quote: [{ name: 'status', type: 'string', options: ['draft', 'submitted', 'approved'] }, { name: 'discount_pct', type: 'int', label: 'Discount in %' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'text', type: 'string' }, { name: 'hold', type: 'bool' }],
+  approval: [],
 }
 const terms = (resource: string | undefined): Terms => ({
   one: resource === undefined ? undefined : spaced(resource),
   fieldsOf: (name) => (name === 'quote' ? FIELDS.quote : []),
   many: (name) => `${spaced(name)}s`,
+  listOf: (name) => `/${name}s`,
+  acts: (name) => name === 'user',
 })
 
 const said = (table: unknown, resource: string | undefined) => tableWords(table, resource, terms(resource))
-const whole = (row: RowWords): string => [plain(row.words), ...row.notes.map((note) => `${note.name}: ${plain(note.words)}`)].join('\n')
+const whole = (row: RowWords): string => [plain(row.words), ...row.notes.map((note) => `${note.said}: ${plain(note.words)}`)].join('\n')
 const raws = (row: RowWords) => [...row.words, ...row.notes.flatMap((note) => note.words)].filter((part) => typeof part !== 'string' && part.kind === 'raw')
 
 /** Every value a condition is compared with, as a person would look for it. */
@@ -99,28 +100,104 @@ describe('the rules this repository ships', () => {
   }
 })
 
+const count = (name: string, resource: string, ...parts: readonly unknown[]) => ({ name, value: { count: { resource, ...(parts.length === 0 ? {} : { where: parts.length === 1 ? parts[0] : { all: parts } }) } } })
+const ofMe = (field: string) => ({ field, eq: { ref: '$actor.id' } })
+const asks = (...names: string[]) => ({ field: '$request.action', in: names })
+const notesOf = ({ notes }: RowWords) => notes.map(({ said: name, words }) => `${name}: ${plain(words)}`)
+/** What a row says of a quote that is approved, with one more condition. */
+const approve = (when: unknown, inputs?: readonly object[]) => says({ all: [asks('approve'), when] }, inputs).replace(/^somebody asks to approve a quote/, '')
+
 describe('a row of a permission', () => {
+  const inPerson = [{ field: '$request.kind', eq: 'person' }, { not: { field: '$actor.via', intersects: { ref: '$actor.via' } } }, { field: '$request.token', in: ['session', 'access', 'key', 'oauth'] }]
+
   it('says who asks to do what with which record, and when', () => {
-    const inputs = [{ name: 'staff', value: { count: { resource: 'staff_member', where: { field: 'user_id', eq: { ref: '$actor.id' } } } } }]
-    const approves = one({ all: [{ field: '$request.action', in: ['approve', 'reject'] }, { field: '$request.kind', eq: 'person' }, { not: { field: '$actor.via', intersects: { ref: '$actor.via' } } }, { field: '$input.staff', gte: 1 }] }, inputs)
-    expect(plain(approves.words)).toBe('a person who acts in person, asks to approve or reject a quote, with at least 1 staff')
-    expect(approves.notes.map(({ name, words }) => `${name}: ${plain(words)}`)).toEqual(['staff: how many staff members whose user is the one who asks'])
-    expect(says({ all: [{ field: '$request.action', in: ['update', 'patch'] }, { field: '$old.status', ne: 'draft' }] })).toBe('somebody asks to change a quote whose status was not Draft')
-    expect(says({ all: [{ field: '$request.action', in: ['get', 'list'] }, { field: '$actor.owner', eq: true }] })).toBe('somebody who is an owner of the app, asks to read a quote')
-    expect(says({ all: [{ field: '$request.action', eq: 'approve' }, { field: '$request.writers', intersects: { set: [{ ref: '$actor.id' }, { ref: '$actor.via' }] } }] })).toBe('somebody who wrote it (or acts through an agent that did), asks to approve a quote')
-    expect(says({ all: [{ field: '$request.handler', eq: 'identity' }, { field: '$request.kind', eq: 'person' }, { field: '$request.action', eq: 'get' }, { field: 'id', eq: { ref: '$actor.id' } }] })).toBe('a person who asks through the module “identity”, asks to open a quote that is their own record')
-    expect(says(undefined)).toBe('somebody asks for anything with a quote')
-    expect(says({ field: '$request.action', eq: 'get' }, [], { anonymous: true, then: { effect: 'allow', fields: ['status', 'discount_pct'] } })).toBe('somebody asks to open a quote, and so may a visitor who has not signed in, with these fields alone: status and discount in %')
+    expect(says({ all: [asks('update', 'patch'), { field: '$old.status', ne: 'draft' }] })).toBe('somebody asks to change a quote whose status was not Draft')
+    expect(says({ all: [asks('get', 'list'), { field: '$actor.owner', eq: true }] })).toBe('an owner of the app asks to read a quote')
+    expect(says({ all: [asks('approve'), { field: '$request.writers', intersects: { set: [{ ref: '$actor.id' }, { ref: '$actor.via' }] } }, { field: '$request.token', ne: 'run' }] })).toBe('somebody asks to approve a quote that they wrote, or had an agent write, unless a flow does it')
+    expect(says({ all: [{ field: '$request.handler', eq: 'identity' }, { field: '$request.kind', eq: 'person' }, asks('get'), { field: 'id', eq: { ref: '$actor.id' } }] })).toBe('a person who asks through the module “identity” asks to open a quote that is their own record')
+    expect(says({ all: [asks('get'), { field: 'created_by', eq: { ref: '$actor.id' } }, { field: 'customer_id', eq: { ref: '$actor.id' } }] })).toBe('somebody asks to open a quote that they made, whose customer they are')
+    expect(says(undefined)).toBe('somebody asks to do anything with a quote')
+    expect(says({ field: '$request.action', eq: 'get' }, [], { anonymous: true, then: { effect: 'allow', fields: ['status', 'discount_pct'] } })).toBe('somebody asks to open a quote, and so may a visitor who has not signed in, and only its status and discount in %')
   })
 
-  it('says of the votes how many it wants, once, though a request with none is written apart', () => {
-    const inputs = [{ name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }, { not: { field: 'created_by', intersects: { ref: '$request.writers' } } }] } } } }]
-    const lacks = (n: number) => ({ all: [{ field: '$request.action', eq: 'approve' }, { field: 'discount_pct', gt: 10 }, { any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: n }] }] })
-    const needs = one(lacks(1), inputs)
-    expect(plain(needs.words)).toBe('somebody asks to approve a quote whose discount in % is above 10, with fewer than 1 votes')
-    expect(plain(needs.notes[0]?.words ?? [])).toBe('how many votes on the request for it, that approve, by somebody who neither asked for it nor wrote what it names, by somebody who did not write the record')
-    expect(says(lacks(0), inputs)).toContain('either the one who asks has asked nobody to approve it or with fewer than 0 votes') // (fewer than none is never so: the two are not one)
-    expect(says({ any: [{ field: '$request.approval_request', eq: null }, { field: '$input.staff', lt: 1 }] }, [{ name: 'staff', value: { count: { resource: 'staff_member' } } }])).toContain('has asked nobody to approve it')
+  it('says of a person who is there themselves nothing of the ways to sign in, and says any other way', () => {
+    expect(says({ all: [...inPerson, asks('approve')] })).toBe('a person, themselves, asks to approve a quote')
+    expect(says({ all: [...inPerson, asks('approve'), { field: '$input.staff', gte: 1 }] }, [count('staff', 'staff_member', ofMe('user_id'))])).toBe('a person who is one of the staff members, themselves, asks to approve a quote')
+    const [person, direct] = inPerson
+    expect(says({ all: [person, direct, asks('approve')] })).toBe('a person who acts through no agent or app asks to approve a quote')
+    expect(says({ all: [person, direct, { field: '$request.token', in: ['session', 'access', 'key'] }, asks('approve')] })).toContain('signed in with a session of the app, an access token or an API key')
+    expect(says({ all: [direct, inPerson[2], asks('approve')] })).toContain('or a connected app')
+  })
+
+  it('says a count of records of who asks as what they are, or are of them', () => {
+    const staff = [count('staff', 'staff_member', ofMe('user_id'))]
+    for (const some of [{ gte: 1 }, { gt: 0 }, { ne: 0 }]) expect(says({ all: [asks('approve'), { field: '$input.staff', ...some }] }, staff)).toBe('somebody who is one of the staff members asks to approve a quote')
+    for (const none of [{ lt: 1 }, { eq: 0 }, { lte: 0 }]) expect(says({ all: [asks('approve'), { field: '$input.staff', ...none }] }, staff)).toBe('somebody who is not one of the staff members asks to approve a quote')
+    const all = (field: string, some = true) => says({ all: [asks('approve'), { field: '$input.x', ...(some ? { gte: 1 } : { lt: 1 }) }] }, [count('x', 'team', ofMe(field), { field: 'level', gt: 3 })])
+    expect(all('lead_id')).toBe('somebody who is the lead of one of the teams whose level is above 3 asks to approve a quote')
+    expect(all('lead_id', false)).toBe('somebody who is the lead of none of the teams whose level is above 3 asks to approve a quote')
+    expect(all('created_by')).toBe('somebody who made one of the teams whose level is above 3 asks to approve a quote')
+    expect(one({ all: [asks('approve'), { field: '$input.staff', gte: 1 }] }, staff).notes).toEqual([])
+    expect(says({ all: [{ field: '$request.kind', in: ['person', 'agent'] }, asks('approve'), { field: '$input.staff', gte: 1 }] }, staff)).toBe('a person or an AI, who is one of the staff members, asks to approve a quote') // (each of the two)
+  })
+
+  it('says a count of other records as what there is, and of one record as what it is', () => {
+    const of = (op: object, resource: string, ...parts: readonly unknown[]) => approve({ field: '$input.x', ...op }, [count('x', resource, ...parts)])
+    const line = { field: 'quote_id', eq: { ref: '$record.id' } }
+    expect(of({ lt: 1 }, 'quote_line', line)).toBe(', with no quote line of its own')
+    expect(of({ gte: 1 }, 'quote_line', line, { field: 'qty', gt: 5 })).toBe(', with at least one quote line of its own whose qty is above 5')
+    expect(of({ gt: 4 }, 'quote_line', line)).toBe(', with more than 4 quote lines of its own')
+    expect(of({ lt: 1 }, 'holiday')).toBe(', while there is no holiday')
+    expect(of({ gte: 3 }, 'holiday', { field: 'region', eq: { ref: '$record.region' } })).toBe(', while there are at least 3 holidays whose region is the region of the quote')
+    const customer = { field: 'id', eq: { ref: '$record.customer_id' } }
+    expect(of({ gte: 1 }, 'customer', customer, { field: 'tier', eq: 'vip' })).toBe(', and the tier of its customer is “vip”')
+    expect(of({ lt: 1 }, 'customer', customer, { field: 'tier', eq: 'vip' })).toBe(', unless the tier of its customer is “vip”')
+    expect(of({ eq: 0 }, 'customer', customer)).toBe(', unless its customer is there')
+  })
+
+  it('says of the votes how many it wants and whose, once, though a request with none is written apart', () => {
+    const cited = { field: 'approval_request_id', eq: { ref: '$request.approval_request' } }
+    const votes = (...more: readonly unknown[]) => [count('votes', 'approval', cited, { field: 'verdict', eq: 'approve' }, ...more)]
+    const inputs = votes({ field: 'by_author', eq: false }, { not: { field: 'created_by', intersects: { ref: '$request.writers' } } })
+    const lacks = (n: number) => ({ any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: n }] })
+    const needs = one({ all: [asks('approve'), { field: 'discount_pct', gt: 10 }, lacks(1)] }, inputs)
+    expect(plain(needs.words)).toBe('somebody asks to approve a quote whose discount in % is above 10, with fewer than 1 vote')
+    expect(notesOf(needs)).toEqual(['votes: approvals by people who neither asked for it nor wrote the quote'])
+    expect(approve(lacks(2), inputs)).toBe(', with fewer than 2 votes')
+    expect(approve(lacks(0), inputs)).toBe(', and either the one who asks has asked nobody to approve it or there are fewer than 0 votes') // (fewer than none is never so: the two are not one)
+    const noted = (...more: readonly unknown[]) => notesOf(one({ all: [asks('approve'), lacks(1)] }, votes(...more)))
+    expect(noted({ field: 'by_author', eq: false })).toEqual(['votes: approvals by people who did not ask for it'])
+    expect(noted({ field: 'created_kind', eq: 'person' })).toEqual(['votes: approvals by a person, not by an AI'])
+    expect(noted({ field: 'by_author', eq: false }, { field: 'reason', ne: null })).toEqual(['votes: approvals by people who did not ask for it, whose reason is not empty'])
+    // a count is none when nobody was asked only when it is of the votes on that request
+    for (const input of [count('votes', 'staff_member'), count('votes', 'approval', { field: 'verdict', eq: 'approve' }), count('votes', 'approval', { any: [cited, { field: 'created_by', eq: 'x' }] })]) expect(approve(lacks(1), [input])).toContain('has asked nobody to approve it')
+  })
+
+  it('marks an action of the application that has the word of one of z0’s', () => {
+    expect(says(asks('update', 'patch'))).toBe('somebody asks to change a quote')
+    expect(says(asks('change'))).toBe('somebody asks to “change” a quote')
+    expect(says(asks('open', 'get'))).toBe('somebody asks to open or “open” a quote')
+  })
+})
+
+describe('a set', () => {
+  const amr = (op: string, ...members: string[]) => says({ field: '$request.amr', [op]: { set: members } })
+  it('is any of its members, or all of them, as the comparison has it', () => {
+    expect(['intersects', 'superset', 'subset', 'eq', 'ne'].map((op) => amr(op, 'pwd', 'otp').replace('somebody asks to do anything with a quote, and the ways they proved who they are ', ''))).toEqual([
+      'includes at least one of “pwd” or “otp”',
+      'includes all of “pwd” and “otp”',
+      'includes nothing but “pwd” and “otp”',
+      'is exactly “pwd” and “otp”',
+      'is not exactly “pwd” and “otp”',
+    ])
+  })
+
+  it('has brackets inside another operation, so that each reads as what it is', () => {
+    const [a, b, c] = [{ set: ['a'] }, { set: ['a', 'b'] }, { set: ['c'] }]
+    const read = [{ difference: [b, c] }, { union: [a, { difference: [{ set: ['b'] }, c] }] }, { intersection: [b, c] }, { difference: [{ union: [a, { set: ['b'] }] }, c] }].map((value) => says({ field: '$request.scopes', superset: value }))
+    expect(read[0]).toContain('all of (“a” and “b”) without “c”')
+    expect(read[1]).toContain('all of “a” and (“b” without “c”) together')
+    expect(new Set(read).size).toBe(read.length)
   })
 })
 
@@ -131,21 +208,38 @@ describe('a comparison', () => {
     expect(says(parseJson('{"field":"discount_pct","gt":12345678901234567890.123}'))).toContain('above 12345678901234567890.123')
   })
 
-  it('says an instant, an empty field, a yes and a length of time', () => {
-    expect(about({ field: 'due_at', lte: { now: '-72h' } })).toBe(' whose due at is at or before 3 days of 24 hours ago')
-    expect(about({ field: 'due_at', lte: { now: '30h' } })).toBe(' whose due at is at or before 30 hours from now')
-    expect(about({ field: 'due_at', gt: { now: '0s' } })).toBe(' whose due at is after now')
+  it('says an instant to the second, an empty field, a yes and a length of time', () => {
+    expect(about({ field: 'due_at', lte: { now: '-72h' } })).toBe(' whose due at is no later than 3 days ago')
+    expect(about({ field: 'due_at', lte: { now: '30h' } })).toBe(' whose due at is no later than 30 hours from now')
+    expect(about({ field: 'due_at', gt: { now: '0s' } })).toBe(' whose due at is later than now')
     expect(about({ field: 'due_at', eq: null })).toBe(' whose due at is empty')
-    expect(about({ field: 'hold', eq: true })).toBe(' whose hold is yes')
-    expect(says({ field: '$request.auth_age', lte: 300 })).toBe('somebody who signed in at most 5 minutes ago, asks for anything with a quote')
+    expect(about({ field: 'hold', eq: true })).toBe(' that is marked “hold”')
+    expect(about({ field: '$new.hold', eq: false })).toBe(' that will not be marked “hold”')
+    expect(says({ field: '$request.auth_age', lte: 300 })).toBe('somebody who signed in at most 5 minutes ago asks to do anything with a quote')
     expect(says({ field: '$request.auth_age', gt: 5400 })).toContain('signed in more than 1 hour 30 minutes ago')
+    const instants = ['2026-12-25T07:00:00Z', '2026-12-25T07:00:59Z', '2026-12-25T07:00:59.5Z', '2026-12-25T07:00:59.75Z'].map((lt) => about({ field: 'due_at', lt }))
+    expect(new Set(instants).size).toBe(instants.length)
+    expect(instants[1]).toMatch(/00:59/)
   })
 
   it('takes a not into the comparison, which says the same, and says any other as one', () => {
     expect(about({ not: { field: 'discount_pct', gt: 10 } })).toBe(' whose discount in % is 10 or less')
     expect(about({ not: { not: { field: 'discount_pct', gt: 10 } } })).toBe(' whose discount in % is above 10')
-    expect(about({ not: { any: [{ field: 'hold', eq: true }, { field: 'discount_pct', gt: 10 }] } })).toBe(', and it is not so that (either its hold is yes or its discount in % is above 10)')
-    expect(about({ any: [{ field: 'hold', eq: true }, { all: [{ field: 'discount_pct', gt: 10 }, { field: 'text', eq: 'x' }] }] })).toBe(', and either its hold is yes or (its discount in % is above 10 and its text is “x”)')
+    expect(about({ not: { any: [{ field: 'hold', eq: true }, { field: 'discount_pct', gt: 10 }] } })).toBe(', and it is not so that (either it is marked “hold” or its discount in % is above 10)')
+    expect(about({ any: [{ field: 'hold', eq: true }, { all: [{ field: 'discount_pct', gt: 10 }, { field: 'text', eq: 'x' }] }] })).toBe(', and either it is marked “hold” or (its discount in % is above 10 and its text is “x”)')
+    expect(about({ all: [{ field: 'discount_pct', gt: 10 }, { all: [{ field: 'text', eq: 'x' }] }] })).toBe(' whose discount in % is above 10 and whose text is “x”') // (an all in an all is one)
+  })
+
+  it('has an id for the page to call by its name, as somebody or as a record of its list, and two fields of one label by their names', () => {
+    const id = '1a2b3c4d-0000-4000-8000-000000000000'
+    const ids = (when: unknown) => one(when).words.filter((part) => typeof part !== 'string' && (part.kind === 'who' || part.kind === 'record'))
+    expect(ids({ field: 'customer_id', eq: id })).toEqual([{ kind: 'record', text: id, list: '/customers' }])
+    expect(ids({ field: 'id', eq: id })).toEqual([{ kind: 'record', text: id, list: '/quotes' }])
+    expect(ids({ field: 'created_by', ne: id })).toEqual([{ kind: 'who', text: id }])
+    expect(ids({ field: '$actor.id', in: [id] })).toEqual([{ kind: 'who', text: id }])
+    expect(says({ field: '$actor.via', has: 'erp-assistant' })).toBe('somebody who acts through “erp-assistant” asks to do anything with a quote')
+    const twice = { ...terms('quote'), fieldsOf: () => [{ name: 'from', type: 'int', label: 'Day' }, { name: 'to', type: 'int', label: 'Day' }] }
+    expect(['from', 'to'].map((field) => plain(tableWords(permission({ field, gt: 1 }), 'quote', twice).rows[0]?.words ?? []))).toEqual(['from', 'to'].map((name) => `somebody asks to do anything with a quote whose day (${name}) is above 1`))
   })
 })
 
@@ -181,45 +275,6 @@ describe('a table of values', () => {
     expect(plain(said({ ...table, hit: 'PRIORITY', outputs: [{ name: 'risk', values: ['high', 'mid', 'low'] }], default: undefined }, undefined).pick ?? [])).toBe('Of the lines that fit, the one whose value comes first here decides: high, mid and low.')
   })
 })
-
-// A generated table of the grammar: conditions of every shape, by a seed, so that a failure can be made again.
-function generator(seed: number) {
-  let state = seed
-  const next = (n: number): number => {
-    state = (state * 1_103_515_245 + 12_345) % 2_147_483_648
-    return state % n
-  }
-  const pick = <T>(from: readonly T[]): T => from[next(from.length)] as T
-  let count = 0
-  /** Another number and another text each time, so that each can be looked for. */
-  const number = () => 1000 + ++count
-  const text = () => `word${String(++count)}`
-  const scalar = (): unknown => pick([number, text, () => ({ now: `-${String(1 + next(90))}h` }), () => ({ ref: '$record.text' }), () => ({ '+': [number(), { ref: '$input.n' }] }), () => ({ round: [{ ref: '$input.n' }, 2] }), () => ({ max: [number(), number()] })])()
-  const set = (): unknown => pick([() => ({ set: [text(), text()] }), () => ({ union: [{ set: [text()] }, { ref: '$actor.via' }] }), () => ({ ref: '$request.writers' })])()
-  const atom = (): Json => {
-    const field = pick(['id', 'verdict', 'discount_pct', 'text', '$old.text', '$new.text', '$record.text', '$input.n', '$input.sum', '$request.at', 'created_by', '$request.handler', '$actor.id'])
-    return pick([() => ({ field, [pick(['eq', 'ne', 'gt', 'gte', 'lt', 'lte'])]: scalar() }), () => ({ field, [pick(['in', 'not_in'])]: [text(), text(), number()] }), () => ({ field, [pick(['eq', 'ne'])]: null }), () => ({ field: pick(['$request.writers', '$actor.via', 'created_via']), [pick(['intersects', 'subset', 'superset'])]: set() }), () => ({ field: '$request.scopes', [pick(['has', 'lacks'])]: text() })])()
-  }
-  const condition = (depth: number): Json => (depth === 0 || next(3) === 0 ? atom() : pick([() => ({ all: Array.from({ length: 1 + next(3) }, () => condition(depth - 1)) }), () => ({ any: Array.from({ length: 1 + next(3) }, () => condition(depth - 1)) }), () => ({ not: condition(depth - 1) })])())
-  return { condition, next }
-}
-
-const INPUTS = [{ name: 'n', value: { count: { resource: 'staff_member' } } }, { name: 'sum', value: { sum: { resource: 'invoice_line', field: 'amount', where: { field: 'quote_id', eq: { ref: '$record.id' } } } } }]
-
-/** The comparisons of a condition, each with the way to it. */
-function atomsIn(node: unknown, path: readonly (string | number)[] = []): { readonly path: readonly (string | number)[]; readonly atom: Json }[] {
-  if (Array.isArray(node)) return node.flatMap((item, i) => atomsIn(item, [...path, i]))
-  if (!isObject(node)) return []
-  if ('field' in node) return [{ path, atom: node }]
-  return Object.entries(node).flatMap(([name, value]) => atomsIn(value, [...path, name]))
-}
-function put(node: unknown, [step, ...more]: readonly (string | number)[], value: unknown): unknown {
-  if (step === undefined) return value
-  if (Array.isArray(node)) return node.map((item, i) => (i === step ? put(item, more, value) : item) as unknown)
-  return isObject(node) ? { ...node, [step]: put(node[step], more, value) } : node
-}
-
-const FLIP: Readonly<Record<string, readonly string[]>> = { eq: ['ne'], ne: ['eq'], gt: ['gte', 'lt', 'lte'], gte: ['gt', 'lt', 'lte'], lt: ['gt', 'gte', 'lte'], lte: ['gt', 'gte', 'lt'], in: ['not_in'], not_in: ['in'], has: ['lacks'], lacks: ['has'], intersects: ['subset', 'superset'], subset: ['intersects', 'superset'], superset: ['intersects', 'subset'] }
 
 describe('any table of the grammar', () => {
   it('loses no condition: each value that is written out is in the words, and none of it is raw', () => {

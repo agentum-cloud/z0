@@ -8,19 +8,22 @@ import { Fragment, type ReactNode, createElement, useMemo, useSyncExternalStore 
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import type { RuleChange } from '../logic/actions'
-import { manyOf, useCatalogue, useResource } from '../logic/catalogue'
+import { type Names, useNames } from '../logic/actors'
+import { manyOf, useCatalogue, useFieldsOf } from '../logic/catalogue'
 import { spaced } from '../logic/fields'
-import { changeOf, idsIn } from '../logic/rule'
-import { type Part, type Phrase, type RowWords, type TableWords, type Terms, plain, tableWords } from '../logic/words'
-import { Actors, Who } from './actor'
+import { type TableChange, changeOf, idsOfChange, idsOfTable, notesOfChange, once, pairsOf } from '../logic/rule'
+import { type Shown, shownOf } from '../logic/shown'
+import { type IdPart, type Note, type Part, type Phrase, type RowWords, type TableWords, type Terms, plain, tableWords } from '../logic/words'
+import { Actors, Id, Named } from './actor'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Skeleton } from './ui/skeleton'
 
 function pieceOf(part: Part): ReactNode {
   if (typeof part === 'string') return part
   switch (part.kind) {
-    case 'id':
-      return <Who id={part.text} />
+    case 'who':
+    case 'record':
+      return <Id part={part} />
     case 'input':
       return (
         <i>
@@ -43,23 +46,35 @@ function pieceOf(part: Part): ReactNode {
 }
 
 /** A sentence, with what is compared in bold and whoever it names by name. */
-const Sentence =({ of }: { of: Phrase }) => createElement(Fragment, null, ...of.map(pieceOf))
+const Sentence = ({ of }: { of: Phrase }) => createElement(Fragment, null, ...of.map(pieceOf))
+
+const NONE: readonly never[] = []
 
 /**
- * What the documents say of what a rule speaks of; undefined while they are on their way. A catalogue that cannot be read leaves the names as the rule has
- * them, and nothing out.
+ * What the documents say of what a rule speaks of; undefined while they are on their way, and when there is no rule yet. A catalogue that cannot be read leaves
+ * the names as the rule has them, and nothing out.
  */
-function useTerms(resource: string | undefined): Terms | undefined {
-  const catalogue = useCatalogue()
-  const own = useResource(resource)
+function useTerms(resource: string | undefined, tables: readonly unknown[]): Terms | undefined {
+  const wanted = tables.length > 0
+  const catalogue = useCatalogue(wanted)
+  // (the resources that it counts have labels too)
+  const named = useMemo(() => {
+    if (catalogue === undefined || catalogue === 'failed') return NONE
+    const all = new Set([...(resource === undefined ? [] : [resource]), ...[...JSON.stringify(tables).matchAll(/"resource":"(\w+)"/g)].map(([, name = '']) => name)])
+    return [...all].filter((name) => catalogue.resources.has(name))
+  }, [catalogue, resource, tables])
+  const fields = useFieldsOf(named)
   return useMemo(() => {
-    if (catalogue === undefined || (resource !== undefined && own === undefined)) return undefined
+    if (!wanted || catalogue === undefined || fields === undefined) return undefined
+    const of = (name: string) => (catalogue === 'failed' ? undefined : catalogue.resources.get(name))
     return {
       one: resource === undefined ? undefined : spaced(resource),
-      fieldsOf: (name) => (name === resource && own !== undefined && own !== 'failed' ? own.fields : []),
+      fieldsOf: (name) => fields.get(name) ?? NONE,
       many: (name) => manyOf(catalogue, name),
+      listOf: (name) => of(name)?.path,
+      acts: (name) => of(name)?.actor === true,
     }
-  }, [catalogue, own, resource])
+  }, [catalogue, fields, resource, wanted])
 }
 
 const Bars = () => (
@@ -70,25 +85,23 @@ const Bars = () => (
   </div>
 )
 
-/** The words of a row, and under them what each input it reads is. */
-function Row({ row }: { row: RowWords }) {
-  return (
-    <>
-      <p className="first-letter:uppercase">
-        <Sentence of={row.words} />
-      </p>
-      {row.notes.map((note) => (
-        <p key={note.name} className="text-xs text-muted-foreground">
-          <i>
-            <bdi>{note.name}</bdi>
-          </i>
-          {': '}
-          <Sentence of={note.words} />
-        </p>
-      ))}
-    </>
-  )
-}
+/** What inputs are that a sentence calls by their names. */
+const Notes = ({ of }: { of: readonly Note[] }) =>
+  of.map((note) => (
+    <p key={note.name} className="text-xs text-muted-foreground">
+      <i>
+        <bdi>{note.said}</bdi>
+      </i>
+      {': '}
+      <Sentence of={note.words} />
+    </p>
+  ))
+
+const Words = ({ row }: { row: RowWords }) => (
+  <p className="first-letter:uppercase">
+    <Sentence of={row.words} />
+  </p>
+)
 
 const ICONS = { deny: Ban, allow: Check, gives: ListChecks }
 
@@ -113,7 +126,7 @@ const intoSight = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: 'center' })
 }
 
-function Rows({ rows, effect }: { rows: readonly RowWords[]; effect: RowWords['effect'] }) {
+function Rows({ rows, effect, notes }: { rows: readonly RowWords[]; effect: RowWords['effect']; notes: ReadonlyMap<string, readonly Note[]> }) {
   const some = rows.filter((row) => row.effect === effect)
   const Icon = ICONS[effect]
   const here = useSyncExternalStore(onHash, hashNow)
@@ -139,7 +152,8 @@ function Rows({ rows, effect }: { rows: readonly RowWords[]; effect: RowWords['e
                 <bdi>{row.name}</bdi>
               </dt>
               <dd className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-                <Row row={row} />
+                <Words row={row} />
+                <Notes of={notes.get(row.key) ?? NONE} />
               </dd>
             </div>
           ))}
@@ -149,7 +163,21 @@ function Rows({ rows, effect }: { rows: readonly RowWords[]; effect: RowWords['e
   )
 }
 
+/** Where no line fits, and where one cannot be answered: the half of a permission that its lines do not say. */
+const Otherwise = () => (
+  <p className="text-sm text-muted-foreground">
+    {t('rule.otherwise')} {t('rule.empty')}
+  </p>
+)
+
+const EFFECTS = ['deny', 'allow', 'gives'] as const
+const SIDES = ['before', 'after'] as const
+
 function Whole({ words }: { words: TableWords }) {
+  // each input is said once, under the first line of the page that calls it by its name
+  const drawn = EFFECTS.flatMap((effect) => words.rows.filter((row) => row.effect === effect))
+  const said = once(drawn.map(({ notes }) => notes))
+  const notes = new Map(drawn.map((row, i) => [row.key, said[i] ?? NONE]))
   return (
     <>
       {words.pick !== undefined && (
@@ -157,26 +185,30 @@ function Whole({ words }: { words: TableWords }) {
           <Sentence of={words.pick} />
         </p>
       )}
-      <Rows rows={words.rows} effect="deny" />
-      <Rows rows={words.rows} effect="allow" />
-      <Rows rows={words.rows} effect="gives" />
+      {EFFECTS.map((effect) => (
+        <Rows key={effect} rows={words.rows} effect={effect} notes={notes} />
+      ))}
       {words.rest.map((one) => (
         <p key={plain(one)} className="text-sm">
           <Sentence of={one} />
         </p>
       ))}
-      <p className="text-sm text-muted-foreground">
-        {words.otherwise === undefined ? t(words.rows.some((row) => row.effect === 'deny') ? 'rule.otherwise-unknown' : 'rule.otherwise') : <Sentence of={words.otherwise} />}
-      </p>
+      {words.otherwise === undefined ? (
+        <Otherwise />
+      ) : (
+        <p className="text-sm text-muted-foreground">
+          <Sentence of={words.otherwise} />
+        </p>
+      )}
     </>
   )
 }
 
 /** A whole rule: what it refuses, what it allows, and that everything else is refused. */
 export function Rule({ table, resource }: { table: unknown; resource: string | undefined }) {
-  const terms = useTerms(resource)
+  const terms = useTerms(resource, useMemo(() => [table], [table]))
   const words = useMemo(() => (terms === undefined ? undefined : tableWords(table, resource, terms)), [table, resource, terms])
-  const ids = useMemo(() => idsIn(words?.rows ?? []), [words])
+  const ids = useMemo(() => (words === undefined ? NONE : idsOfTable(words)), [words])
   if (words === undefined) return <Bars />
   return (
     <Actors ids={ids}>
@@ -185,11 +217,36 @@ export function Rule({ table, resource }: { table: unknown; resource: string | u
   )
 }
 
+/** The difference of two tables as a page draws it. */
+export interface Difference {
+  readonly resource: string | undefined
+  readonly change: TableChange
+  readonly names: Names
+  /** Whether a person who has it before them has been shown what would change. */
+  readonly shown: Shown
+}
+
+/** What a rule would become; undefined while the names in it are on their way, and when there is nothing to compare. `beside` are the ids the page says besides. */
+export function useDifference(of: RuleChange | undefined, beside: readonly IdPart[] = NONE): Difference | undefined {
+  const { resource, before, after } = of ?? {}
+  const none = of === undefined
+  const terms = useTerms(resource, useMemo(() => (none ? NONE : [before, after]), [none, before, after]))
+  const change = useMemo(() => (terms === undefined ? undefined : changeOf(before, after, resource, terms)), [terms, resource, before, after])
+  const names = useNames(useMemo(() => [...beside, ...(change === undefined ? [] : idsOfChange(change))], [beside, change]))
+  return useMemo(() => (change === undefined ? undefined : { resource, change, names, shown: shownOf(pairsOf(change, names)) }), [change, names, resource])
+}
+
+/** The heading of a difference, which says how much there is to read: on a phone it goes on under the buttons. */
+export const headingOf = (of: Difference | undefined): string => {
+  const count = of === undefined ? 0 : of.change.rows.length + of.change.rest.length
+  return count === 0 ? t('rule.difference') : t('rule.difference-count', { count })
+}
+
 /** One side of a row that is another: as it is now, or as it would be. It says whether the row refuses or allows, which its words do not. */
-function Side({ row, when }: { row: RowWords | undefined; when: 'now' | 'after' }) {
+function Side({ row, when, notes, place }: { row: RowWords | undefined; when: 'now' | 'after'; notes: readonly Note[]; place?: string | undefined }) {
   const Icon = row === undefined ? undefined : ICONS[row.effect]
   return (
-    <div className={when === 'now' ? 'flex min-w-0 flex-col gap-1 border-l-3 border-warning pl-3' : 'flex min-w-0 flex-col gap-1 border-l-3 border-success pl-3'}>
+    <div data-side={when} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'now' ? 'border-warning' : 'border-success')}>
       <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
         <span>{t(when === 'now' ? 'rule.now' : 'rule.after')}</span>
         {row !== undefined && Icon !== undefined && (
@@ -199,51 +256,65 @@ function Side({ row, when }: { row: RowWords | undefined; when: 'now' | 'after' 
           </span>
         )}
       </p>
-      {row === undefined ? <p>{t(when === 'now' ? 'rule.not-yet' : 'rule.no-more')}</p> : <Row row={row} />}
+      {row === undefined ? <p>{t(when === 'now' ? 'rule.not-yet' : 'rule.no-more')}</p> : <Words row={row} />}
+      {place !== undefined && <p>{place}</p>}
+      <Notes of={notes} />
     </div>
   )
 }
 
-const textOfRow = (row: RowWords | undefined): string => (row === undefined ? '' : [row.effect, plain(row.words), ...row.notes.map((note) => `${note.name} ${plain(note.words)}`)].join('\n'))
-
 /** What is another when one table takes the place of the other, each row by its name, now and after; what stays is counted. */
-export function RuleDifference({ resource, before, after }: RuleChange) {
-  const terms = useTerms(resource)
-  const change = useMemo(() => (terms === undefined ? undefined : changeOf(before, after, resource, terms)), [terms, resource, before, after])
-  const ids = useMemo(() => idsIn(change?.rows.flatMap((row) => [row.before, row.after]) ?? []), [change])
-  if (change === undefined) return <Bars />
+export function DifferenceOf({ of: { resource, change, names } }: { of: Difference }) {
   const { rows, rest, same } = change
   if (rows.length === 0 && rest.length === 0) return <p>{t('rule.no-difference')}</p>
+  const notes = rows.map(notesOfChange)
+  const common = once(notes.map(({ both }) => both))
   return (
-    <Actors ids={ids}>
+    <Named by={names}>
       <dl aria-label={t('rule.difference')} className="flex w-full flex-col gap-5 text-sm text-foreground">
-        {rows.map((row) => (
+        {rows.map((row, i) => (
           <div key={row.key} className="flex min-w-0 flex-col gap-2">
             <dt className="font-medium wrap-anywhere">
               <bdi>{(row.after ?? row.before)?.name}</bdi>
               <span className="ml-2 font-normal text-muted-foreground">{t(row.before === undefined ? 'rule.row-new' : row.after === undefined ? 'rule.row-gone' : 'rule.row-changed')}</span>
             </dt>
             <dd className="grid gap-3 wrap-anywhere sm:grid-cols-2">
-              <Side row={row.before} when="now" />
-              <Side row={row.after} when="after" />
-              {textOfRow(row.before) === textOfRow(row.after) && <p className="text-muted-foreground sm:col-span-2">{t('rule.same-words')}</p>}
+              <Side row={row.before} when="now" notes={notes[i]?.before ?? NONE} />
+              <Side row={row.after} when="after" notes={notes[i]?.after ?? NONE} place={row.place} />
+              {(common[i]?.length ?? 0) > 0 && (
+                <div className="flex flex-col gap-1 sm:col-span-2">
+                  <Notes of={common[i] ?? NONE} />
+                </div>
+              )}
+              {isAlike(row, names) && <p className="text-muted-foreground sm:col-span-2">{t('rule.same-words')}</p>}
             </dd>
           </div>
         ))}
         {rest.map((one) => (
           <div key={one.what} className="flex min-w-0 flex-col gap-2">
             <dt className="font-medium">{t(`rule.rest-${one.what}`)}</dt>
-            <dd className="grid gap-3 sm:grid-cols-2">
-              {[one.before, one.after].map((value, i) => (
-                <code key={i === 0 ? 'now' : 'after'} className="border-l-3 pl-3 font-mono text-xs break-all">
-                  <bdi>{JSON.stringify(value ?? null)}</bdi>
-                </code>
+            <dd className="grid gap-3 wrap-anywhere sm:grid-cols-2">
+              {SIDES.map((when) => (
+                <div key={when} data-side={when === 'before' ? 'now' : 'after'} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'before' ? 'border-warning' : 'border-success')}>
+                  <p className="text-xs text-muted-foreground">{t(when === 'before' ? 'rule.now' : 'rule.after')}</p>
+                  <p className="first-letter:uppercase">{one[when].length === 0 ? t('rule.nothing') : <Sentence of={one[when]} />}</p>
+                </div>
               ))}
             </dd>
           </div>
         ))}
       </dl>
       {same > 0 && <p className="text-sm text-muted-foreground">{t('rule.same', { count: same })}</p>}
-    </Actors>
+      {resource !== undefined && <p className="text-sm text-muted-foreground">{t('rule.empty')}</p>}
+    </Named>
   )
+}
+
+/** A line that is not the same and reads the same, for this person. */
+const isAlike = (row: TableChange['rows'][number], names: Names): boolean => pairsOf({ rows: [row], rest: [], same: 0 }, names).some(({ now, after }) => now?.text === after?.text)
+
+/** The same, of a question that is asked before one table takes the place of the other. */
+export function RuleDifference(change: RuleChange) {
+  const of = useDifference(change)
+  return of === undefined ? <Bars /> : <DifferenceOf of={of} />
 }

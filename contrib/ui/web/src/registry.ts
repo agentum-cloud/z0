@@ -12,11 +12,13 @@ interface Views {
   readonly record?: ComponentType<{ plural: string; id: string; title: string }>
   /** The list a person comes to its records from, when it is not its own: the versions of a rule stand on the page of the rule. */
   readonly under?: string
+  /** Its list and the form of a new one are that other list: a vote is given on the page of the request, which shows what it is about, and by no form of its own. */
+  readonly only?: true
 }
 
 const VIEWS: Readonly<Record<string, Views>> = {
   approval_requests: { list: ApprovalsView, record: ApprovalView },
-  approvals: { under: 'approval_requests' },
+  approvals: { under: 'approval_requests', only: true },
   decisions: { list: RulesView, record: RuleView },
   decision_versions: { record: RuleVersionView, under: 'decisions' },
 }

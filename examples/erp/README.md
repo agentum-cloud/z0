@@ -78,7 +78,7 @@ Z0_WEB_E2E=1 Z0_WEB_SERVE=1 go test -count=1 -timeout 8h -run TestTheRulesInABro
 ```
 
 The certificate is one of the tests, so the browser warns. Everybody has the password `correct horse battery staple`. Sign in as kim@example.com, open the
-quote of 15 and ask for its approval; then as lee@example.com, on a phone or in a private window, open Approvals and give it. The owners owner@example.com
+quote "Two tables for the hall" and ask for its approval; then as lee@example.com, on a phone or in a private window, open Approvals and give it. The owners owner@example.com
 and bob@example.com do the same with a new version of a rule: there a rule is put in force by two of them (`web_test.go`).
 
 The tests need a PostgreSQL 18 (127.0.0.1:5464, or `Z0_TEST_PG`): `go test ./...`.

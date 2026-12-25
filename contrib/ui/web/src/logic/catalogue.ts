@@ -105,16 +105,29 @@ function usePage(name: string | undefined): Read<Catalogue> {
 /** Every resource and operation of the service, with no form; undefined until it is there. With `wanted` false it is not asked for. */
 export const useCatalogue = (wanted = true): Read<Catalogue> => usePage(wanted ? '' : undefined)
 
+/** The fields of a resource, each once, as the form of a new record or of an edit has it, before what an action takes. */
+function fieldsOf(page: Catalogue): readonly FieldDoc[] {
+  const forms = [...page.operations.values()].toSorted((a, b) => Number(b.name === 'create') - Number(a.name === 'create'))
+  return [...new Map(forms.toReversed().flatMap((one) => one.fields.map((field) => [field.name, field] as const))).values()]
+}
+
 /** What is said of one resource, with the forms of its operations. */
 export function useResource(name: string | undefined): Read<{ readonly fields: readonly FieldDoc[]; readonly operations: Catalogue['operations'] }> {
   const page = usePage(name)
+  return useMemo(() => (page === undefined || page === 'failed' ? page : { fields: fieldsOf(page), operations: page.operations }), [page])
+}
+
+/** The fields of each of these resources; undefined until all of them have been read. One that could not be read has none. */
+export function useFieldsOf(names: readonly string[]): ReadonlyMap<string, readonly FieldDoc[]> | undefined {
+  const pages = pagesOf(useHypermedia())
+  useEffect(() => {
+    for (const name of names) pages.ask(name)
+  }, [pages, names])
+  const all = useSyncExternalStore(pages.subscribe, pages.get)
   return useMemo(() => {
-    if (page === undefined || page === 'failed') return page
-    // each field once, as the form of a new record or of an edit has it, before what an action takes
-    const forms = [...page.operations.values()].toSorted((a, b) => Number(b.name === 'create') - Number(a.name === 'create'))
-    const fields = new Map(forms.toReversed().flatMap((one) => one.fields.map((field) => [field.name, field] as const)))
-    return { fields: [...fields.values()], operations: page.operations }
-  }, [page])
+    const read = names.map((name) => [name, all.get(name)] as const)
+    return read.some(([, page]) => page === undefined) ? undefined : new Map(read.map(([name, page]) => [name, page === undefined || page === 'failed' ? [] : fieldsOf(page)]))
+  }, [names, all])
 }
 
 /** What the records of a resource are called together: "purchase orders". Its name, while the catalogue is not there. */

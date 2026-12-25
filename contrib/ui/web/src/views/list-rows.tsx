@@ -15,9 +15,10 @@ import { Value } from '../components/value'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { isDeleted } from '../logic/actions'
+import { useHypermedia } from '../logic/client'
 import type { Column } from '../logic/columns'
-import { clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, recordName } from '../logic/fields'
-import type { Labels } from '../logic/names'
+import { clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, textOfName } from '../logic/fields'
+import { type Labels, nameOfRecord } from '../logic/names'
 import { labelOf, refOf, useRefLabels } from '../logic/refs'
 import type { Row } from '../logic/rows'
 import type { FieldDoc } from '../sdk'
@@ -82,8 +83,8 @@ function Name({ field, row, plural, onOpen }: { field: FieldDoc | undefined; row
 
 /** What can be done to the record of a row. It is called by the name of the record, whatever columns are drawn. */
 function Menu({ row, fields, plural }: { row: Row; fields: readonly FieldDoc[]; plural: string }) {
-  const name = recordName(fields, row.item)
-  return <RowActions target={{ doc: row.item, fields }} name={name.short === undefined ? clip(name.text) : `${name.text} ${name.short}`} path={`/${plural}/${idOf(row.item) ?? ''}`} />
+  const name = textOfName(nameOfRecord(useHypermedia(), fields, row.item))
+  return <RowActions target={{ doc: row.item, fields }} name={clip(name)} path={`/${plural}/${idOf(row.item) ?? ''}`} />
 }
 
 const NO_FIELDS: readonly FieldDoc[] = []

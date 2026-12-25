@@ -41,6 +41,9 @@ function ToRule({ decision, row }: { decision: string; row: string }) {
   )
 }
 
+/** Why a vote was refused, by the code of the fault: another tab, or somebody else, was first. */
+const ON_A_VOTE: Readonly<Record<string, string>> = { one_vote: 'trouble.one-vote', request_closed: 'trouble.request-closed' }
+
 /** Why the service refused a write, in words for the person who asked; a refusal this page has no words for is said in the service's own (the text of a Hook is one). */
 export function Refused({ problem, doc }: { problem: Problem; doc?: Doc | undefined }) {
   switch (problem.code) {
@@ -70,7 +73,9 @@ export function Refused({ problem, doc }: { problem: Problem; doc?: Doc | undefi
         </>
       )
     }
-    default:
-      return <ProblemPanel problem={problem} />
+    default: {
+      const said = problem.errors?.map(({ code }) => ON_A_VOTE[code]).find((key) => key !== undefined)
+      return said === undefined ? <ProblemPanel problem={problem} /> : <p>{t(said)}</p>
+    }
   }
 }

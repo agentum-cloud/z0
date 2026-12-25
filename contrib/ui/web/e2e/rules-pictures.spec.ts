@@ -3,7 +3,7 @@
 
 // The pictures of the rules and the approvals, for a person to look at: `sh scripts/pictures.sh <folder> erp`. They are no test: nothing compares them.
 import type { Page } from '@playwright/test'
-import { SCREENS, ask, newVersion, open, quoteOf, settled, vote } from './erp'
+import { SCREENS, ask, call, newVersion, open, quoteOf, settled, vote } from './erp'
 import { type Screen, expect, test } from './page'
 
 const folder = process.env['Z0_UI_PICTURES'] ?? ''
@@ -19,6 +19,13 @@ const smallDiscounts = (page: Page) => newVersion(page, 'quote', { was: '10}', w
 const asked = async (page: Page) => {
   const version = await smallDiscounts(page)
   return { version, request: await ask(page, 'owner', 'activate_decision', version.rule, { active_version_id: version.id }) }
+}
+
+/** The rule of a resource as the application ships it. */
+async function ruleOf(page: Page, resource: string): Promise<void> {
+  const { items } = await call(page, 'owner', 'GET', `/decisions?resource=${resource}`)
+  await open(page, 'owner', `/decisions/${String((items as readonly { id: string }[])[0]?.id)}`)
+  await expect(page.getByRole('heading', { name: 'Allowed when' })).toBeVisible()
 }
 
 const PICTURES: Readonly<Record<string, Screen['show']>> = {
@@ -60,6 +67,10 @@ const PICTURES: Readonly<Record<string, Screen['show']>> = {
     await open(page, 'lee', await ask(page, 'kim', 'approve_quote', await quoteOf(page, 25)))
     await expect(page.getByText('It sets “Status” to “Approved”.')).toBeVisible()
   },
+  'approval-unseen': screen('a request that names somebody who may not be seen'),
+  'rule-vendor-bill': (page) => ruleOf(page, 'vendor_bill'),
+  'rule-payment-run': (page) => ruleOf(page, 'payment_run'),
+  'rule-outbound-message': (page) => ruleOf(page, 'outbound_message'),
   'approval-reject': screen('the question why a request is rejected, open'),
   'approval-own': screen('a request of one’s own'),
   'approval-author': async (page) => {

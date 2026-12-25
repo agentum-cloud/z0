@@ -17,7 +17,7 @@ type VendorBill struct{ z0.Schema }
 // Fields of a bill.
 func (VendorBill) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("reference").MaxLen(60).Comment("The vendor's number of the bill."),
+		z0.String("reference").MaxLen(60).Title().Comment("The vendor's number of the bill."),
 		z0.Decimal("amount", 14, 2).Min(0),
 		z0.Time("due_at").Filter().Comment("When the vendor must be paid."),
 		z0.Enum("status").Values("new", "approved", "scheduled", "paid").Default("new").Strict().Filter(),

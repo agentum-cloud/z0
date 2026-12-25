@@ -17,8 +17,9 @@ import { cn } from '../lib/cn'
 import { editOf } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOf, typedIn } from '../logic/drafts'
-import { clip, idOf, recordName } from '../logic/fields'
+import { clip, idOf, textOfName } from '../logic/fields'
 import { type Loaded, useLoad } from '../logic/load'
+import { nameOfRecord } from '../logic/names'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
 import { PrefixContext, goBack, leave, navigate, toHref } from '../router'
@@ -99,7 +100,8 @@ function NotOffered({ title, hint, to, back, draft, fields }: { title: string; h
 export function New({ plural, title, one }: { plural: string; title: string; one: string }) {
   const draft = `/${plural}/new`
   const loaded = useLoad<Listing>(`/${plural}?limit=1`, readList) // the document of the list says what a new record takes; its rows are not asked for
-  const runner = runnerOf(useHypermedia())
+  const hm = useHypermedia()
+  const runner = runnerOf(hm)
   const prefix = use(PrefixContext)
   if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} />
   const { fields, controls } = loaded.data
@@ -121,7 +123,7 @@ export function New({ plural, title, one }: { plural: string; title: string; one
         another={t('form.another')}
         away={t('action.dismiss')}
         onDone={(now, more) => {
-          const name = now === undefined ? '' : recordName(fields, now).text
+          const name = now === undefined ? '' : textOfName(nameOfRecord(hm, fields, now))
           toast.success(t('form.created', { name: clip(name, 60) }), more ? { action: { label: t('list.open'), onClick: () => { navigate(pathOf(now)) } } } : {})
           void runner.showOnce(now, fields)
           if (!more) navigate(pathOf(now), { replace: true }) // the way back is to the list, not to the empty form
@@ -148,8 +150,7 @@ export function Edit({ plural, id, title }: { plural: string; id: string; title:
 function EditOf({ doc, path, title }: { doc: Doc; path: string; title: string }) {
   const prefix = use(PrefixContext)
   const fields = doc._fields ?? []
-  const name = recordName(fields, doc)
-  const called = name.short === undefined ? name.text : `${name.text} ${name.short}`
+  const called = textOfName(nameOfRecord(useHypermedia(), fields, doc))
   const control = editOf(doc)
   if (control === undefined) return <NotOffered draft={editDraft(path)} fields={fields} title={t('form.no-edit', { name: clip(called, 80) })} hint={t('form.no-edit-hint', { plural: title })} to={path} back={t('form.no-edit-back')} />
   const back = () => {

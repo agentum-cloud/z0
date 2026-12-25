@@ -25,6 +25,8 @@ interface RoutePageProps {
 
 /** The screen of a route. The pages an application declares have none yet, and nothing links to them: their address is one that does not exist. */
 export function RoutePage({ route, config, menus, listTitle, oneOf }: RoutePageProps) {
+  const { under: instead = '', only } = route.kind === 'list' || route.kind === 'new' ? viewsOf(route.plural) : {}
+  if (only === true) return <RoutePage route={{ kind: 'list', plural: instead }} config={config} menus={menus} listTitle={listTitle} oneOf={oneOf} />
   switch (route.kind) {
     case 'home':
       return <Home config={config} menus={menus} />

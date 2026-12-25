@@ -15,7 +15,8 @@ type Quote struct{ z0.Schema }
 // Fields of a quote. discount_pct is the percent off the lines; the approval levels of seed/ops.json read it.
 func (Quote) Fields() []z0.Field {
 	return []z0.Field{
-		z0.Int("discount_pct").Min(0).Max(100).Default(0),
+		z0.String("subject").MaxLen(200).Optional().Title().Comment("What is offered, in a few words: the quote is called by it."),
+		z0.Int("discount_pct").Label("Discount").Min(0).Max(100).Default(0).Comment("In percent of the lines."),
 		z0.Enum("status").Values("draft", "submitted", "approved", "rejected").Default("draft").Strict().Filter(),
 	}
 }

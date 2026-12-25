@@ -9,14 +9,17 @@ import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import golden from '../../testdata/config.golden.json'
 import { standInForABrowser } from './__fixtures__/browser'
+import { INPUTS, generator, isObject, neighbours } from './__fixtures__/grammar'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
 import { App } from './app'
 import type { UIConfig } from './config'
 
 type Json = Readonly<Record<string, unknown>>
 
-const uuid = (n: number) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`
+const uuid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
 const [ME, BOB, RULE, QUOTE, REQUEST] = [uuid(1), uuid(2), uuid(3), uuid(4), uuid(5)]
+/** Two customers of one name, and one that nobody here may see; two people of one name, and two more that nobody here may see. */
+const [ACME, ACME_TOO, HIDDEN, HIDDEN_TOO, BOB_TOO, STRANGER, STRANGER_TOO] = [uuid(41), uuid(42), uuid(43), uuid(44), uuid(45), uuid(46), uuid(47)]
 const [FIRST, SECOND, THIRD] = [uuid(11), uuid(12), uuid(13)]
 const [NOW, LATER, BEFORE] = [new Date().toISOString(), new Date(Date.now() + 86_400_000).toISOString(), new Date(Date.now() - 1000).toISOString()]
 
@@ -24,7 +27,7 @@ const config: UIConfig = {
   ...golden,
   user: { ...golden.user, id: ME },
   menus: [
-    { group: '', system: false, links: [{ path: '/quotes', label: 'Quotes', one: 'quote' }] },
+    { group: '', system: false, links: [{ path: '/quotes', label: 'Quotes', one: 'quote' }, { path: '/customers', label: 'Customers', one: 'customer' }] },
     { group: '', system: true, links: [{ path: '/approval_requests', label: 'Approvals', one: 'request for approval' }, { path: '/decisions', label: 'Rules', one: 'rule' }, { path: '/users', label: 'Users', one: 'user' }] },
   ],
 }
@@ -54,17 +57,20 @@ const VERSIONS = [version(THIRD, '2026-12-03T10:00:00Z', NEXT_TABLE, { reason: '
 const post = (href: string, more: object = {}) => ({ method: 'POST', href, type: 'application/json', headers: { 'If-Match': '"7"' }, ...more })
 const activate = post(`/decisions/${RULE}/activate`)
 const rule = (more: object = {}) => ({ id: RULE, version: 7, name: 'quote', resource: 'quote', active_version_id: SECOND, created_at: NOW, created_by: BOB, _controls: {}, ...more })
-const QUOTE_FIELDS = [{ name: 'number', type: 'string', title: true }, { name: 'status', type: 'string', options: ['submitted', 'approved'] }, { name: 'discount_pct', type: 'int' }, { name: 'code', type: 'string', writeOnly: true }]
+const QUOTE_FIELDS = [{ name: 'number', type: 'string', title: true }, { name: 'status', type: 'string', options: ['submitted', 'approved'] }, { name: 'discount_pct', type: 'int' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'code', type: 'string', writeOnly: true }]
 const quote = (more: object = {}) => ({ id: QUOTE, version: 7, number: 'Q-15', status: 'submitted', discount_pct: 15, created_at: NOW, created_by: BOB, _fields: QUOTE_FIELDS, _controls: {}, ...more })
 const request = (more: object = {}) => ({ id: REQUEST, version: 1, operation: 'approve_quote', resource: 'quote', record_id: QUOTE, record_version: 7, input: {}, authors: [BOB], expires_at: LATER, status: 'open', created_at: NOW, created_by: BOB, _controls: {}, ...more })
 const ofRule = (more: object = {}) => request({ operation: 'activate_decision', resource: 'decision', record_id: RULE, input: { active_version_id: THIRD }, ...more })
 
 const CATALOGUE = {
-  resources: [{ name: 'quote' }, { name: 'decision' }, { name: 'user', actor: true }],
+  resources: [{ name: 'quote' }, { name: 'customer' }, { name: 'decision' }, { name: 'user', actor: true }],
   operations: [
     { id: 'list_quotes', name: 'list', resource: 'quote', path: '/quotes' },
     { id: 'create_quote', name: 'create', resource: 'quote', path: '/quotes', fields: QUOTE_FIELDS },
     { id: 'approve_quote', name: 'approve', resource: 'quote', path: '/quotes/{id}/approve', sets: 'status', to: 'approved', fields: [{ name: 'code', type: 'string', writeOnly: true }, { name: 'discount_pct', type: 'int' }] },
+    { id: 'patch_quote', name: 'patch', resource: 'quote', path: '/quotes/{id}', fields: QUOTE_FIELDS },
+    { id: 'update_quote', name: 'update', resource: 'quote', path: '/quotes/{id}', fields: QUOTE_FIELDS },
+    { id: 'list_customers', name: 'list', resource: 'customer', path: '/customers' },
     { id: 'list_decisions', name: 'list', resource: 'decision', path: '/decisions' },
     { id: 'list_users', name: 'list', resource: 'user', path: '/users' },
   ],
@@ -82,7 +88,7 @@ interface Service {
   readonly vote?: object
   readonly ask?: object
   /** What is answered for a path before anything else is looked up. */
-  readonly answers?: (asked: Asked) => Answer | undefined
+  readonly answers?: (asked: Asked) => Answer | Promise<Answer> | undefined
   readonly write?: (asked: Asked) => Answer
 }
 
@@ -104,7 +110,9 @@ function open(path: string, { rule: aRule, versions = [], quote: aQuote, request
       case '/catalogue.json':
         return { body: { ...CATALOGUE, operations: CATALOGUE.operations.filter(({ resource }) => [null, resource].includes(a.query.get('resource'))) } }
       case '/users':
-        return collectionOf('/users', [{ name: 'name', type: 'string', title: true }], [{ id: BOB, name: 'Bob' }])
+        return collectionOf('/users', [{ name: 'name', type: 'string', title: true }], [{ id: BOB, name: 'Bob' }, { id: BOB_TOO, name: 'Bob' }])
+      case '/customers':
+        return collectionOf('/customers', [{ name: 'name', type: 'string', title: true }], [{ id: ACME, name: 'Acme' }, { id: ACME_TOO, name: 'Acme' }])
       case '/quotes':
         return collectionOf('/quotes', QUOTE_FIELDS, aQuote === undefined ? [] : [{ id: QUOTE, number: aQuote['number'] }])
       case '/decisions':
@@ -126,7 +134,7 @@ function open(path: string, { rule: aRule, versions = [], quote: aQuote, request
 }
 
 const heading = (name: string | RegExp) => screen.findByRole('heading', { level: 1, name })
-const part = async (title: string) => (await screen.findByRole('heading', { level: 2, name: title })).closest<HTMLElement>('[data-slot="card"], section') ?? document.body
+const part = async (title: string | RegExp) => (await screen.findByRole('heading', { level: 2, name: title })).closest<HTMLElement>('[data-slot="card"], section') ?? document.body
 const names = (within_: HTMLElement) => within(within_).getAllByRole('term').map((term) => term.textContent)
 const main = () => document.querySelector('[data-home]')?.textContent ?? ''
 const agree = async (name: string | RegExp, role = 'alertdialog') => {
@@ -155,8 +163,22 @@ describe('a rule', () => {
     expect(refused.textContent).toContain('somebody asks to approve a quote whose discount pct is above 10')
     expect(names(allowed)).toEqual(['Staff reads', 'Staff approves'])
     expect(refused.compareDocumentPosition(allowed) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
-    expect(main()).toContain('Everything else is refused.')
+    expect(main()).toContain('Everything else is refused. A line may ask for a value that is empty, missing or hidden. It has no answer then: under “Refused when” it refuses, and under “Allowed when” it allows nothing.')
     await waitFor(() => { expect(main()).toContain('the version in force was written by Bob') })
+  })
+
+  it('says once what an input is, and keeps the warnings of the save for whoever writes the rule', async () => {
+    const votes = { name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }] } } } }
+    const lacks = (key: string, pct: number, n: number) => deny(key, { all: [asks('approve'), { field: 'discount_pct', gt: pct }, { field: '$input.votes', lt: n }] })
+    open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, { ...tableOf(lacks('over-20', 20, 2), lacks('over-10', 10, 1), reads), inputs: [votes] }, { warnings: [{ field: '/rows/0/when', detail: 'null_unguarded: look' }] })] })
+    const refused = await part('Refused when')
+    expect(refused.textContent).toContain('is above 20, with fewer than 2 votes')
+    expect(refused.textContent).toContain('is above 10, with fewer than 1 vote')
+    expect(main().split('votes: approvals by people who did not ask for it')).toHaveLength(2)
+    expect(main()).toContain('A warning was kept when this was saved.')
+    expect(main()).not.toContain('null_unguarded')
+    fireEvent.click(screen.getByRole('button', { name: 'Details for the one who writes it' }))
+    await waitFor(() => { expect(main()).toContain('Over 20null_unguarded: look') })
   })
 
   it('shows a part it has no words for as it is written, beside the words of the rest', async () => {
@@ -194,8 +216,8 @@ describe('a version', () => {
   it('says what it would change, row by row: what is changed, new and gone, and how many stay', async () => {
     open(`/decision_versions/${THIRD}`, { rule: rule(), versions: VERSIONS })
     await heading('Quote, version 3')
-    const change = await part('What changes')
-    await waitFor(() => { expect(names(change)).toEqual(['Discount overchanged', 'Staff readstaken away', 'No botsnew']) })
+    const change = await part('What changes: 3 lines')
+    expect(names(change)).toEqual(['Discount overchanged', 'Staff readstaken away', 'No botsnew'])
     const [changed, gone, added] = within(change).getAllByRole('definition').map((one) => one.textContent)
     expect(changed).toMatch(/^NowRefused when.*is above 10.*AfterRefused when.*is above 15/)
     expect(gone).toMatch(/^NowAllowed when.*AfterThere is no such line any more\.$/)
@@ -245,7 +267,7 @@ describe('what waits for a second person', () => {
   it('is said on the record, and asked for with one press: this change of this record, for a week', async () => {
     const { writes } = open(`/quotes/${QUOTE}`, { quote: quote({ _approvable: waiting }), ask: mayAsk })
     expect(await screen.findByText('“Approve” needs the approval of others first')).toBeTruthy()
-    fireEvent.click(await screen.findByRole('button', { name: 'Ask for approval: Approve' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask for approval' }))
     expect(await screen.findByText('You have asked for approval')).toBeTruthy()
     const [sent] = writes()
     expect(sent?.path).toBe('/approval_requests')
@@ -255,11 +277,33 @@ describe('what waits for a second person', () => {
     expect(days).toBeLessThanOrEqual(7)
   })
 
+  it('is the one thing to press: what else can be done to the record is no main button', async () => {
+    const reject = { reject: { method: 'POST', href: `/quotes/${QUOTE}/reject`, headers: { 'If-Match': '"7"' } } }
+    open(`/quotes/${QUOTE}`, { quote: quote({ _approvable: waiting, _controls: reject }), ask: mayAsk })
+    const main_ = async (name: string) => (await screen.findByRole('button', { name })).getAttribute('data-variant')
+    expect([await main_('Ask for approval'), await main_('Reject')]).toEqual(['default', 'outline'])
+    cleanup()
+    open(`/quotes/${QUOTE}`, { quote: quote({ _controls: reject }) })
+    expect(await main_('Reject')).toBe('default')
+  })
+
+  it('has the focus on the page, not at the top of it, once the button that asked is gone', async () => {
+    const requests: Json[] = []
+    // (the page is read again a while after the press, when the button has had the focus back)
+    const answers = (a: Asked) => (a.path === '/approval_requests' && a.init.method === 'GET' && requests.length > 0 ? new Promise<Answer>((settle) => { setTimeout(() => { settle(collectionOf('/approval_requests', [], requests, undefined, mayAsk)) }, 50) }) : undefined)
+    open(`/quotes/${QUOTE}`, { quote: quote({ _approvable: waiting }), ask: mayAsk, answers, requests, write: () => { requests.push(mine()); return { status: 201, body: { id: REQUEST, _links: {} } } } })
+    const button = await screen.findByRole('button', { name: 'Ask for approval' })
+    button.focus()
+    fireEvent.click(button)
+    expect(await screen.findByText(/It waits for approval, until/)).toBeTruthy()
+    await waitFor(() => { expect(document.activeElement?.hasAttribute('data-home')).toBe(true) })
+  })
+
   it('asks for what the action takes, and sends it inside the request; a fault in it is at its field', async () => {
     const fields = [{ name: 'note', type: 'string', required: true }]
     const fault = { status: 422, body: { status: 422, title: 'Unprocessable', code: 'validation_failed', errors: [{ field: '/input/note', code: 'too_long', detail: 'too long' }] } }
     const { writes } = open(`/quotes/${QUOTE}`, { quote: quote({ _approvable: [{ ...waiting[0], fields }] }), ask: mayAsk, write: () => fault })
-    fireEvent.click(await screen.findByRole('button', { name: 'Ask for approval: Approve…' }))
+    fireEvent.click(await screen.findByRole('button', { name: 'Ask for approval…' }))
     const box = await screen.findByRole('dialog')
     const note = within(box).getByLabelText(/Note/)
     fireEvent.change(note, { target: { value: 'as we said' } })
@@ -303,7 +347,7 @@ describe('what waits for a second person', () => {
 describe('a request', () => {
   it('says what will be done, to which record, with which values, who asked and until when; a hidden value is a new one, not shown', async () => {
     open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ input: { discount_pct: 20, code: true } })] })
-    await heading('Approve quote Q-15?')
+    await heading('Approve quote “Q-15”?')
     const what = await part('What is asked for')
     await waitFor(() => { expect(what.textContent).toContain('It sets “Status” to “Approved”.') })
     expect(what.textContent).toContain('Discount pct20 instead of 15')
@@ -317,10 +361,10 @@ describe('a request', () => {
     window.innerWidth = 390
     const { writes } = open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request()] })
     const yes = await screen.findByRole('button', { name: 'Approve' })
-    expect(yes.parentElement?.className).toContain('sticky')
+    expect(yes.closest('[data-over]')?.className).toContain('sticky')
     expect(within(yes.parentElement ?? document.body).getAllByRole('button').map((one) => one.textContent)).toEqual(['Approve', 'Reject…'])
     fireEvent.click(yes)
-    expect(await screen.findByText('You approved it: Approve quote Q-15')).toBeTruthy()
+    expect(await screen.findByText('You approved it: Approve quote “Q-15”')).toBeTruthy()
     fireEvent.click(screen.getByRole('button', { name: 'Reject…' }))
     const box = await screen.findByRole('dialog')
     fireEvent.change(within(box).getByLabelText(/Reason/), { target: { value: 'too much' } })
@@ -343,7 +387,7 @@ describe('a request', () => {
     open(`/approval_requests/${REQUEST}`, { rule: rule(), versions: VERSIONS, requests: [ofRule()] })
     await heading('Put “Quote, version 3” in force?')
     expect(main()).toContain('“Small discounts”')
-    const change = await part('What changes')
+    const change = await part(/^What changes/)
     await waitFor(() => { expect(change.textContent).toContain('is above 15') })
     expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy()
   })
@@ -370,8 +414,8 @@ describe('a request', () => {
 
   it('says to whoever wrote the record that their yes may not count, which is the rule’s to say', async () => {
     open(`/approval_requests/${REQUEST}`, { quote: quote({ created_by: ME }), requests: [request()] })
-    expect(await screen.findByText('You made or changed this quote. Where the rule wants the yes of somebody who did not, your vote does not count.')).toBeTruthy()
-    expect(screen.getByRole('button', { name: 'Approve' })).toBeTruthy()
+    expect(await screen.findByText('You made or changed this quote. Where the rule wants the yes of somebody who did not, yours does not count.')).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Approve' }).closest('[data-over]')?.textContent).toContain('yours does not count') // (they read it where they press)
   })
 
   it('can be taken back by whoever asked, and leads them to where it is done', async () => {
@@ -383,17 +427,193 @@ describe('a request', () => {
   })
 })
 
+describe('an agent that did it for somebody', () => {
+  const HELPER = uuid(48)
+  const through = { created_via: `${BOB_TOO}\u001e${HELPER}`, created_kind: 'agent' }
+  it('is named with whoever asked, voted and wrote, and is an agent where its name may not be read', async () => {
+    open(`/approval_requests/${REQUEST}`, { rule: rule(), versions: VERSIONS, requests: [ofRule(through)], votes: [{ id: uuid(50), approval_request_id: REQUEST, verdict: 'reject', by_author: false, created_at: NOW, created_by: BOB, ...through }] })
+    await heading(/^Put/)
+    await waitFor(() => { expect(main()).toContain(`Asked by Bob (${BOB.slice(0, 8)}), through the agent Bob (${BOB_TOO.slice(0, 8)}), through an agent, `) })
+    expect((await part('Votes')).textContent).toMatch(/Bob \(.*\), through the agent Bob \(.*\), through an agent rejected it/)
+    cleanup()
+    open(`/decision_versions/${THIRD}`, { rule: rule(), versions: [{ ...VERSIONS[0], created_kind: 'agent' }, ...VERSIONS.slice(1)] })
+    await waitFor(() => { expect(main()).toContain('Written by Bob, an AI, ') })
+  })
+})
+
+describe('the vote of a second tab', () => {
+  it('is told that they have voted, in the words of the request and not of the API', async () => {
+    const write = () => ({ status: 422, body: { status: 422, title: 'Unprocessable', code: 'validation_failed', errors: [{ field: '/approval_request_id', code: 'one_vote', detail: 'this account has a live vote' }] } })
+    open(`/approval_requests/${REQUEST}`, { rule: rule(), versions: VERSIONS, requests: [ofRule()], write })
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+    const box = await screen.findByRole('alertdialog')
+    expect(box.textContent).toContain('Not done: Approve “Quote, version 3”You have voted on this already.')
+    expect(box.textContent).not.toMatch(/activate_decision|422/)
+  })
+})
+
+/** The yes of the page that is open, once everything on it has come: whether it is there, what the page says when it is not, and the two sides of what changes. */
+async function drawn(): Promise<{ readonly approve: boolean; readonly why: string; readonly now: string; readonly after: string }> {
+  await waitFor(() => {
+    expect(screen.queryAllByRole('button', { name: 'Reject…' })).toHaveLength(1)
+    expect(main()).not.toMatch(/…,|Loading/)
+  }, { timeout: 5000, interval: 5 })
+  const side = (when: string) => [...document.querySelectorAll(`[data-side=${when}]`)].map((one) => one.textContent.replace(/^(Now|After)/, '')).join('|')
+  return { approve: screen.queryByRole('button', { name: 'Approve' }) !== null, why: screen.queryByRole('note')?.textContent ?? '', now: side('now'), after: side('after') }
+}
+/** What bob’s request to put a table in the place of another shows to somebody else. */
+async function shows(before: object, after: object, more: object = {}) {
+  cleanup()
+  open(`/approval_requests/${REQUEST}`, { rule: rule(more), versions: [version(THIRD, '2026-12-03T10:00:00Z', after), version(SECOND, '2026-12-02T10:00:00Z', before)], requests: [ofRule()] })
+  return drawn()
+}
+
+describe('nobody approves what they were not shown', () => {
+  const UNSEEN = 'This names somebody or something you may not see, so the page cannot show you what would change, and you cannot approve it here.'
+  const ALIKE = 'Something changes that reads the same before and after, so the page cannot show you what, and you cannot approve it here.'
+  const RAW = 'A part of this is written in a way the page has no words for, so you cannot approve it here.'
+  const of = (...when: object[]) => tableOf(deny('line', { all: [asks('approve'), ...when] }), reads)
+  const customer = (id: string) => ({ field: 'customer_id', eq: id })
+
+  it('a customer in a rule is that customer, and two of one name are told apart', async () => {
+    const one = await shows(of(customer(ACME)), of(customer(ACME_TOO)))
+    expect([one.now, one.after]).toEqual([ACME, ACME_TOO].map((id) => `Refused whensomebody asks to approve a quote whose customer is Acme (${id.slice(0, 8)})`))
+    expect(one.approve).toBe(true)
+  })
+
+  it.each<[string, object, object, string]>([
+    ['another customer they may not see', of(customer(HIDDEN)), of(customer(HIDDEN_TOO)), UNSEEN],
+    ['a customer they may not see in place of one they may', of(customer(ACME)), of(customer(HIDDEN)), UNSEEN],
+    ['another person they may not see', of({ field: '$actor.id', eq: STRANGER }), of({ field: '$actor.id', eq: STRANGER_TOO }), UNSEEN],
+    ['such a person and, beside them, something they see', of({ field: '$actor.id', eq: STRANGER }, { field: 'discount_pct', gt: 1 }), of({ field: '$actor.id', eq: STRANGER_TOO }, { field: 'discount_pct', gt: 2 }), UNSEEN],
+    ['a line for somebody they may not see', tableOf(reads), of({ field: '$actor.id', eq: STRANGER }), UNSEEN],
+    ['a shape with no words', of({ field: 'discount_pct', gt: 1 }), of({ field: 'discount_pct', sounds_like: 'ten' }), RAW],
+    ['something written in another way that reads the same', of({ field: 'discount_pct', gt: 1 }), of({ not: { field: 'discount_pct', lte: 1 } }), ALIKE],
+  ])('has no yes for %s, and says why; a no can be given', async (_, before, after, why) => {
+    const page = await shows(before, after)
+    expect([page.approve, page.why]).toEqual([false, why])
+  })
+
+  it('two people they may not see are not one', async () => {
+    const page = await shows(of({ field: '$actor.id', eq: STRANGER }), of({ field: '$actor.id', eq: STRANGER_TOO }))
+    expect([page.now, page.after].map((side) => side.replace('Refused when', ''))).toEqual(['somebody you may not see asks to approve a quote', 'another person you may not see asks to approve a quote'])
+  })
+
+  it('has a yes where somebody they may not see is on both sides and what changes is not them', async () => {
+    const [before, after] = [1, 2].map((gt) => of({ field: '$actor.id', eq: STRANGER }, { field: 'discount_pct', gt }))
+    expect((await shows(before ?? {}, after ?? {})).approve).toBe(true)
+  })
+
+  it('a flow has none yet', async () => {
+    open(`/approval_requests/${REQUEST}`, { requests: [request({ operation: 'activate_flow', resource: 'flow', record_id: QUOTE, input: { active_version_id: THIRD } })], answers: (a) => (a.path === `/flows/${QUOTE}` ? { body: { _links: { self: { href: a.path } }, _fields: [], id: QUOTE, version: 7, name: 'refund' } } : a.path === '/' ? { body: { _links: { item: [{ name: 'flow', href: '/flows' }] } } } : undefined) })
+    const page = await drawn()
+    expect([page.approve, page.why]).toEqual([false, 'The page cannot show yet what a version of a flow changes, so you cannot approve it here.'])
+  })
+
+  it('a line that comes first in a table where the first decides does not read as one that comes last', async () => {
+    const values = (...rows: object[]) => ({ hit: 'FIRST', inputs: [{ name: 'amount', type: 'decimal' }], outputs: [{ name: 'fee', type: 'decimal' }], rows })
+    const line = (key: string, gte: number, fee: number) => ({ key, when: { field: '$input.amount', gte }, then: { fee } })
+    const [large, rest, free] = [line('large', 100, 5), line('rest', 1, 9), line('free', 0, 0)]
+    const pages = [await shows(values(large, rest), values(free, large, rest), { resource: undefined }), await shows(values(large, rest), values(large, rest, free), { resource: undefined })]
+    expect(pages.map(({ approve }) => approve)).toEqual([true, true])
+    expect(pages[0]?.after).toContain('It is the first line.')
+    expect(pages[1]?.after).toContain('It is the last line.')
+    expect(pages[0]?.after).not.toBe(pages[1]?.after)
+  })
+
+  it.each<[string, object, Json, string]>([
+    ['a customer they may not see', { customer_id: HIDDEN }, { customer_id: HIDDEN_TOO }, UNSEEN],
+    ['two of one name', { customer_id: ACME }, { customer_id: ACME_TOO }, ALIKE],
+    ['an instant that is not another one to the second', { due_at: '2026-12-25T07:00:00Z' }, { due_at: '2026-12-25T08:00:00+01:00' }, ALIKE],
+  ])('nor has a request about a record with %s in the place of another', async (_, more, input, why) => {
+    open(`/approval_requests/${REQUEST}`, { quote: quote(more), requests: [request({ operation: 'patch_quote', input })] })
+    const page = await drawn()
+    expect([page.approve, page.why]).toEqual([false, why])
+  })
+
+  it('shows what a replace takes away, which its input does not say', async () => {
+    open(`/approval_requests/${REQUEST}`, { quote: quote({ customer_id: ACME }), requests: [request({ operation: 'update_quote', input: { number: 'Q-15', status: 'submitted', discount_pct: 15 } })] })
+    expect((await drawn()).approve).toBe(true)
+    expect((await part('What is asked for')).textContent).toContain('Customernothing instead of Acme')
+  })
+
+  it('has a yes for an instant that is another one by a second, which it says', async () => {
+    open(`/approval_requests/${REQUEST}`, { quote: quote({ due_at: '2026-12-25T07:00:00Z' }), requests: [request({ operation: 'patch_quote', input: { due_at: '2026-12-25T07:00:59Z' } })] })
+    expect((await drawn()).approve).toBe(true)
+    expect((await part('What is asked for')).textContent).toMatch(/00:59.*instead of/)
+  })
+
+  it('nor one whose operation the page cannot look up', async () => {
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ operation: 'approve_quot' })] })
+    expect((await drawn()).approve).toBe(false)
+    cleanup()
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request()], answers: (a) => (a.path === '/catalogue.json' ? { status: 500, body: {} } : undefined) })
+    expect((await drawn()).why).toContain('The page cannot find out what this does')
+  })
+
+  // Tables made by a seed: whatever one place of a condition is changed to, the two sides are not the same to a person, or there is no yes. And of two
+  // places the second is not hidden behind the first.
+  const IDS = [ACME, ACME_TOO, HIDDEN, HIDDEN_TOO, BOB, BOB_TOO, STRANGER, STRANGER_TOO, ME]
+  const TIMES = ['2026-12-25T07:00:00Z', '2026-12-25T07:00:59Z', '2026-12-25T07:00:59.5Z']
+  const more = [
+    (pick: <T>(from: readonly T[]) => T) => ({ field: pick(['customer_id', 'created_by', '$actor.id', 'id', '$old.customer_id']), [pick(['eq', 'ne'])]: pick(IDS) }),
+    (pick: <T>(from: readonly T[]) => T) => ({ field: '$actor.via', [pick(['has', 'lacks'])]: pick(IDS) }),
+    (pick: <T>(from: readonly T[]) => T) => ({ field: 'due_at', [pick(['lt', 'gte'])]: pick(TIMES) }),
+    (pick: <T>(from: readonly T[]) => T) => ({ field: '$request.amr', [pick(['intersects', 'superset', 'subset', 'eq'])]: { [pick(['union', 'difference'])]: [{ set: ['pwd', 'otp'] }, { set: ['mfa'] }] } }),
+  ]
+  const others = (atom: Json): readonly Json[] => {
+    const [op = '', right] = Object.entries(atom).find(([name]) => name !== 'field') ?? []
+    const among = IDS.includes(String(right)) ? IDS : TIMES.includes(String(right)) ? TIMES : []
+    return among.filter((one) => one !== right).map((one) => ({ ...atom, [op]: one }))
+  }
+  const table = (when: object) => ({ ...tableOf(deny('line', when), reads), inputs: INPUTS })
+
+  it('holds for any two versions', { timeout: 60_000 }, async () => {
+    const yes = { given: 0, taken: 0 }
+    for (let seed = 1; seed <= 60; seed++) {
+      const made = generator(seed, more)
+      const when = made.condition(2)
+      const near = neighbours(when, made, others)
+      const [a, b] = [made.pick(near), made.pick(near)]
+      if (!isObject(a) || !isObject(b)) continue
+      const page = await shows(table(when), table(a))
+      const said = `${JSON.stringify(when)} and ${JSON.stringify(a)}`
+      if (page.approve) expect(page.after, said).not.toBe(page.now)
+      else expect(page.why, said).toMatch(/you cannot approve it here/)
+      yes[page.approve ? 'given' : 'taken']++
+      // one more place, in another part of the row
+      const [first, second] = [table({ all: [when, { field: 'number', eq: 'x' }] }), table({ all: [a, { field: 'number', eq: 'y' }] })]
+      const both = await shows(first, second)
+      if (both.approve) expect(both.after.replaceAll('“y”', '“x”'), said).not.toBe(both.now)
+    }
+    expect(yes.given).toBeGreaterThan(15)
+    expect(yes.taken).toBeGreaterThan(5)
+  })
+})
+
 describe('the approvals', () => {
   it('are in three lists: what waits for the person, what they asked, and what is over or has their vote', async () => {
     const at = (n: number, more: object) => request({ id: uuid(20 + n), ...more })
     const requests = [at(1, {}), at(2, { created_by: ME, authors: [ME] }), at(3, { status: 'used' }), at(4, { expires_at: BEFORE }), at(5, {}), at(6, { authors: [BOB, ME] }), at(7, { operation: 'create_quote', record_id: undefined })]
     open('/approval_requests', { quote: quote(), requests, votes: [{ id: uuid(60), approval_request_id: uuid(25), verdict: 'approve', created_by: ME, created_at: NOW }] })
-    const listed = async (name: string) => within(await screen.findByRole('list', { name })).getAllByRole('link').map((link) => Number(link.getAttribute('href')?.slice(-2)) - 20)
+    const listed = async (name: string) => within(await screen.findByRole('list', { name })).getAllByRole('link').map((link) => Number(link.getAttribute('href')?.slice(-36, -28)) - 20)
     expect(await listed('Waiting for you')).toEqual([1, 7])
-    expect(await listed('You asked')).toEqual([2, 6])
+    expect(await listed('You asked')).toEqual([2])
+    expect(await listed('Others asked, and you cannot approve it')).toEqual([6]) // (they wrote what it is about, and somebody else asked)
     expect(await listed('Done')).toEqual([4, 5, 3])
-    await waitFor(() => { expect(main()).toContain('Approve quote Q-15?') })
+    await waitFor(() => { expect(main()).toContain('Approve quote “Q-15”?') })
     expect(main()).toContain('Create a new quote?')
+  })
+
+  it('say of a version of a rule which one it is and why it was made, and of a record what it is called', async () => {
+    const requests = [ofRule({ id: uuid(21) }), ofRule({ id: uuid(22), input: { active_version_id: FIRST } }), request({ id: uuid(23) })]
+    open('/approval_requests', { rule: rule({ name: 'quote' }), versions: VERSIONS, quote: quote(), requests })
+    const items = within(await screen.findByRole('list', { name: 'Waiting for you' })).getAllByRole('listitem')
+    await waitFor(() => { expect(items.map((item) => within(item).getByRole('link').textContent)).toEqual(['Put “Quote, version 3” in force?', 'Put “Quote, version 1” in force?', 'Approve quote “Q-15”?']) })
+    expect(items[0]?.textContent).toContain('“Small discounts”')
+    cleanup()
+    open('/approval_requests', { quote: quote({ number: undefined }), requests: [request()] })
+    expect(await screen.findByText(`Approve quote ${QUOTE.slice(0, 8)}?`)).toBeTruthy()
   })
 
   it.each<[string, Service]>([
@@ -403,6 +623,15 @@ describe('the approvals', () => {
     open('/approval_requests', service)
     expect(within(await screen.findByRole('list', { name: 'Others asked, and you cannot approve it' })).getAllByRole('link')).toHaveLength(1)
     expect(main()).toContain('Nothing waits for you.')
+  })
+
+  it('are where a vote is given, and no form of a vote stands beside them: it would show nothing of what it is about', async () => {
+    for (const path of ['/approvals', '/approvals/new']) {
+      open(path, { quote: quote(), requests: [request()] })
+      expect(await screen.findByRole('list', { name: 'Waiting for you' })).toBeTruthy()
+      expect(document.querySelectorAll('form')).toHaveLength(0)
+      cleanup()
+    }
   })
 
   it('say so when there are none', async () => {

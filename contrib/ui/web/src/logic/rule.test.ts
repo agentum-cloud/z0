@@ -5,9 +5,9 @@
 import { describe, expect, it } from 'vitest'
 import type { Doc } from '../sdk'
 import { changeOf, versionsOf, warningsOf } from './rule'
-import type { Terms } from './words'
+import { type Terms, plain } from './words'
 
-const TERMS: Terms = { one: 'quote', fieldsOf: () => [], many: (name) => `${name}s` }
+const TERMS: Terms = { one: 'quote', fieldsOf: () => [], many: (name) => `${name}s`, listOf: () => undefined, acts: () => false }
 const row = (key: string, value: unknown, field = 'amount') => ({ key, when: { field, gt: value }, then: { effect: 'deny' } })
 const table = (rows: readonly object[], more: object = {}) => ({ hit: 'PRIORITY', inputs: [], outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows, ...more })
 const change = (before: unknown, after: unknown, resource: string | undefined = 'quote') => changeOf(before, after, resource, TERMS)
@@ -32,16 +32,42 @@ describe('the difference of two versions', () => {
     expect(keys(change(table(rows, { inputs: inputs(1) }), table(rows, { inputs: inputs(2) })))).toEqual(['reads changed'])
   })
 
-  it('has the order of the rows of a table of values that takes the first, and not that of a permission', () => {
-    const [a, b] = [{ key: 'a', then: { rate: 1 } }, { key: 'b', then: { rate: 2 } }]
-    const first = (rows: readonly object[]) => ({ hit: 'FIRST', inputs: [], outputs: [{ name: 'rate' }], rows })
-    expect(changeOf(first([a, b]), first([b, a]), undefined, TERMS).rest).toEqual([{ what: 'order', before: ['a', 'b'], after: ['b', 'a'] }])
-    expect(change(table([row('a', 1), row('b', 2)]), table([row('b', 2), row('a', 1)])).rest).toEqual([])
+  const says = ({ rest }: ReturnType<typeof changeOf>) => rest.map(({ what, before, after }) => [what, plain(before), plain(after)])
+  const first = (rows: readonly object[], more: object = {}) => ({ hit: 'FIRST', inputs: [], outputs: [{ name: 'rate', type: 'int' }], rows, ...more })
+  const [a, b, c] = [{ key: 'large', when: { field: 'amount', gt: 9 }, then: { rate: 1 } }, { key: 'rest', then: { rate: 2 } }, { key: 'free', when: { field: 'amount', gte: 0 }, then: { rate: 0 } }]
+
+  it('has the order of the rows of a table of values, where the first that fits decides, and not that of a permission', () => {
+    expect(says(changeOf(first([a, b]), first([b, a]), undefined, TERMS))).toEqual([['order', '1. Large, 2. Rest', '1. Rest, 2. Large']])
+    const [x, y] = [row('a', 1), row('b', 2)]
+    expect(change(table([x, y]), table([y, x]))).toMatchObject({ rows: [], rest: [], same: 2 })
+    const alike = (rows: readonly object[]) => first(rows, { hit: 'PRIORITY', outputs: [{ name: 'rate', values: ['a', 'b'] }] }) // (of two that rank alike the first is taken)
+    expect(says(changeOf(alike([a, b]), alike([b, a]), undefined, TERMS))).toHaveLength(1)
   })
 
-  it('has what else of a table is another: how a row is chosen, what it can give, and what it gives when none fits', () => {
-    const before = table([], { hit: 'FIRST' })
-    expect(change(before, table([], { outputs: [], default: { effect: 'allow' } })).rest.map(({ what }) => what)).toEqual(['hit', 'outputs', 'default'])
+  it('says where a new row stands among those that stay, so that a line put first and one put last do not read alike', () => {
+    const [before, before1, last] = [[c, a, b], [a, c, b], [a, b, c]].map((rows) => changeOf(first([a, b]), first(rows), undefined, TERMS))
+    expect([before, before1, last].map((one) => one?.rows.map(({ key, place }) => [key, place]))).toEqual([
+      [['free', 'It is the first line.']],
+      [['free', 'It stands after “Large” and before “Rest”.']],
+      [['free', 'It is the last line.']],
+    ])
+    expect([before, before1, last].map((one) => (one === undefined ? [] : says(one)))).toEqual([[['order', '1. Large, 2. Rest', '1. Free, 2. Large, 3. Rest']], [['order', '1. Large, 2. Rest', '1. Large, 2. Free, 3. Rest']], []])
+  })
+
+  it('has what else of a table is another, in words: how a row is chosen, what it can give, and what it gives when none fits', () => {
+    const [before, after] = [first([a], { default: { rate: 3 } }), first([a], { hit: 'PRIORITY', outputs: [{ name: 'rate', values: ['1', '2'] }], default: undefined })]
+    expect(says(changeOf(before, after, undefined, TERMS))).toEqual([
+      ['hit', 'The first line that fits decides.', 'Of the lines that fit, the one whose value comes first here decides: 1 and 2.'],
+      ['outputs', 'rate, of the type int', 'rate, one of “1” or “2”'],
+      ['default', 'When no line fits: rate is 3.', 'When no line fits, there is no answer.'],
+    ])
+  })
+
+  it('has an input that no row reads, and what it does not know as it is written', () => {
+    const spare = (n: number) => table([row('a', 1)], { inputs: [{ name: 'spare', value: n }] })
+    expect(says(change(spare(1), spare(2)))).toEqual([['unread', 'spare: 1', 'spare: 2']])
+    expect(says(change(table([row('a', 1)]), table([row('a', 1), row('a', 1)])))[0]?.[0]).toBe('other')
+    expect(says(change(table([row('a', 1)]), table([row('a', 1)], { note: 'x' })))).toEqual([['other', '', '[{"note":"x"},null]']])
   })
 })
 

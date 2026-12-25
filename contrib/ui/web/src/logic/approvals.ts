@@ -8,7 +8,8 @@ import { t } from '../i18n'
 import { type Approvable, type Control, type Doc, type FieldDoc, type WriteMethod, canonicalJson, isWrite } from '../sdk'
 import type { Action } from './actions'
 import { versionOf } from './changes'
-import { member, spaced, textOf, words } from './fields'
+import { type Name, member, spaced, textOf, textOfName, words } from './fields'
+import { HOLDS_VERSIONS } from './words'
 
 /** The lists of the service that hold them: core's own, the same in every app. */
 export const REQUESTS = '/approval_requests'
@@ -77,22 +78,34 @@ export const voteOf = (doc: Doc): Vote => ({ doc, by: textOf(doc, 'created_by'),
 
 /** The versions of a rule or of a flow are put in force by the action every such resource has, which has words of its own. */
 export const ACTIVATE = 'activate'
-const HOLDS_VERSIONS: ReadonlySet<string> = new Set(['decision', 'flow'])
 export const isActivate = (resource: string, name: string): boolean => name === ACTIVATE && HOLDS_VERSIONS.has(resource)
 
-const OWN: ReadonlySet<string> = new Set(['create', 'update', 'patch', 'delete', 'restore', 'erase'])
-
-/** What a request asks for, as a question: "Approve quote 15?", "Put a version of “Quotes” in force?". `called` is the name of the record, empty while nobody can say it. */
-export function questionOf({ resource, operation }: Pick<Asked, 'resource' | 'operation'>, name: string, called: string): string {
-  const one = spaced(resource)
-  if (isActivate(resource, name)) return t('approval.question-version', { name: called !== '' ? `“${called}”` : resource === 'decision' ? t('rule.one') : t('words.a', { one }) })
-  if (name === 'create') return t('approval.question-create', { one })
-  const action = OWN.has(name) ? t(`approval.do-${name}`) : words(name === '' ? operation : name)
-  return called === '' ? t('approval.question-unnamed', { action, one }) : t('approval.question', { action, one, name: called })
+const OWN = ['create', 'update', 'patch', 'delete', 'restore', 'erase'] as const
+/** What an action is called: z0's own by its word, and one of the application by its name, which is marked as a name when it is one of those words. */
+function calledAction(name: string): string {
+  if (OWN.some((own) => own === name)) return t(`approval.do-${name}`)
+  const said = words(name)
+  return OWN.some((own) => t(`approval.do-${own}`) === said) ? `“${said}”` : said
 }
 
+/** What a request asks for, as a question: "Approve quote “Two tables”?", "Put a version of “Quotes” in force?". `called` is the name of the record; undefined while nobody can say it. */
+export function questionOf({ resource, operation }: Pick<Asked, 'resource' | 'operation'>, name: string, called: Name | undefined): string {
+  const one = spaced(resource)
+  if (isActivate(resource, name)) return t('approval.question-version', { name: called !== undefined ? `“${textOfName(called)}”` : resource === 'decision' ? t('rule.one') : t('words.a', { one }) })
+  if (name === 'create') return t('approval.question-create', { one })
+  const action = calledAction(name === '' ? operation : name)
+  return called === undefined ? t('approval.question-unnamed', { action, one }) : t('approval.question', { action, record: thingOf(resource, called) })
+}
+/** A record inside a sentence: "quote “Two tables”", and "quote 1a2b3c4d" for one with no name. */
+export const thingOf = (resource: string, { text, short }: Name): string => `${spaced(resource)} ${short ?? `“${text}”`}`
+
+/** An edit is asked for by no screen yet, so that it waits is not said: nothing could be done about it here. */
+const EDITS: ReadonlySet<string> = new Set(['patch', 'update'])
+/** What of a record waits for the approval of others, and can be asked for here. */
+export const waitsOf = (doc: Doc): readonly Approvable[] => (doc._approvable ?? []).filter(({ name }) => !EDITS.has(name))
+
 /** What a change that others have to approve is called where it is asked for. Its operation is its name and the name of its resource. */
-export const labelOfWaiting = ({ name, operation }: Approvable): string => (isActivate(operation.slice(name.length + 1), name) ? t('rule.activate') : OWN.has(name) ? t(`approval.do-${name}`) : words(name))
+export const labelOfWaiting = ({ name, operation }: Approvable): string => (isActivate(operation.slice(name.length + 1), name) ? t('rule.activate') : calledAction(name))
 
 /** The control that makes a record of a list, of the documents of that list. */
 export function createOf(controls: Readonly<Record<string, Control>>): Control<WriteMethod> | undefined {
@@ -107,13 +120,13 @@ export function askAction(waits: Approvable, { create, doc, body, then, now }: {
   const fields: readonly FieldDoc[] = body === undefined ? (waits.fields ?? []).filter((field) => field.readOnly !== true) : []
   return {
     name: `ask-${waits.name}`,
-    label: t('approval.ask', { action: label }),
+    label: t('approval.ask'),
     control: create,
     fields,
     asks: fields.length > 0,
     removes: false,
     ...(fields.length > 0 ? {} : { body: wrap(body) }),
-    says: { title: t('approval.ask', { action: label }), yes: t('approval.ask-yes'), done: t('approval.asked'), lines: [t('approval.ask-what')] },
+    says: { title: t('approval.ask'), yes: t('approval.ask'), done: t('approval.asked'), lines: [t('approval.ask-for', { action: label }), t('approval.ask-what')] },
     makes: { wrap, within: '/input' },
     then,
   }

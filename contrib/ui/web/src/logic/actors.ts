@@ -1,12 +1,17 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Who an id is. `created_by`, the authors of a request and the ids in a rule are ids of people, of flows, of keys: of the resources whose records act, which the
-// catalogue names. Their names are read from the lists this person may open, as those of any record that is named (refs.ts); an id that none of them gives is
-// somebody they may not see, and is never shown.
+// Who an id is, and which record. `created_by`, the authors of a request and the ids in a rule are ids of people, of flows, of keys: of the resources whose
+// records act, which the catalogue names. A field that names a record has its list. The names are read from the lists this person may open, as those of any
+// record that is named (refs.ts). An id that none of them gives is somebody, or a record, they may not see, and is said to be one; two of them on one screen
+// never read the same, so nobody takes one for the other.
 import { createContext, use, useMemo } from 'react'
+import { t } from '../i18n'
+import type { Doc } from '../sdk'
 import { useCatalogue } from './catalogue'
-import { type Label, UUID, labelOf, pathOf, useLabels } from './refs'
+import { SHORT, member, textOf } from './fields'
+import { UUID, labelOf, pathOf, useLabels } from './refs'
+import type { IdPart } from './words'
 
 /** The person of this page: their id, and the paths of the lists they may open, which are those of the menu. */
 export interface Me {
@@ -15,26 +20,76 @@ export interface Me {
 }
 export const MeContext = createContext<Me>({ id: '', lists: new Set() })
 
-/** Who somebody is, as far as this person may know. */
-export type Actor = { readonly state: 'me' } | (Label & { /** The page of their record. */ readonly to?: string })
+/** What an id is called on this screen. */
+export interface Called {
+  /** `unseen`: this person may not know who or what it is. */
+  readonly state: 'known' | 'pending' | 'unseen'
+  readonly text: string
+  /** The same at the beginning of a sentence. */
+  readonly start: string
+  /** It is the name of somebody or something, and not a word such as "you". */
+  readonly isName?: boolean
+}
+export type Names = (part: IdPart) => Called
 
-const NOBODY: ReadonlySet<string> = new Set()
+export const who = (id: string): IdPart => ({ kind: 'who', text: id })
+
+/** The ids of a chain that something was done through are kept in one text, with the record separator of ASCII between them. */
+const SEPARATOR = '\u001e'
+export const throughOf = (doc: Doc): readonly string[] => textOf(doc, 'created_via').split(SEPARATOR).filter((id) => id !== '')
+/** Whoever made these records, and what they acted through. */
+export const makersOf = (docs: readonly Doc[]): readonly IdPart[] => docs.flatMap((doc) => [textOf(doc, 'created_by'), ...throughOf(doc)]).map(who)
+export const isAgent = (doc: Doc): boolean => member(doc, 'created_kind') === 'agent'
+
+const same = (text: string): Pick<Called, 'text' | 'start'> => ({ text, start: text })
+const both = (key: string, places?: Readonly<Record<string, string | number>>): Pick<Called, 'text' | 'start'> => ({ text: t(key, places), start: t(`${key}-start`, places) })
+
+/** The list that the name of a record is read from, when this person may open it: by its place in the app, whatever root the service puts in front of it. */
+const listFor = ({ kind, list }: IdPart, { lists }: Me): string | undefined => {
+  const path = kind === 'record' && list !== undefined ? list.slice(list.lastIndexOf('/')) : ''
+  return lists.has(path) ? path : undefined
+}
 
 /** The names of these ids, all asked for together. */
-export function useActors(ids: ReadonlySet<string>): (id: string) => Actor {
+export function useNames(parts: readonly IdPart[]): Names {
   const me = use(MeContext)
-  const others = useMemo(() => new Set([...ids].filter((id) => id !== me.id && UUID.test(id))), [ids, me.id])
+  const others = useMemo(() => new Set(parts.filter(({ kind, text }) => kind === 'who' && text !== me.id && UUID.test(text)).map(({ text }) => text)), [parts, me.id])
   const catalogue = useCatalogue(others.size > 0)
-  const paths = useMemo(() => (catalogue === undefined || catalogue === 'failed' ? [] : [...catalogue.resources.values()].filter(({ actor, path }) => actor && me.lists.has(path)).map(({ path }) => path)), [catalogue, me.lists])
-  const labels = useLabels(useMemo(() => new Map(paths.map((path) => [path, others.size === 0 ? NOBODY : others])), [paths, others]))
-  return useMemo(
-    () => (id) => {
-      if (id === me.id) return { state: 'me' }
-      const found = paths.map((path) => ({ path, label: labelOf(labels, path, id) }))
+  const actors = useMemo(() => (catalogue === undefined || catalogue === 'failed' ? [] : [...catalogue.resources.values()].filter(({ actor, path }) => actor && me.lists.has(path)).map(({ path }) => path)), [catalogue, me.lists])
+  const wanted = useMemo(() => {
+    const ids = new Map<string, Set<string>>(others.size === 0 ? [] : actors.map((path) => [path, new Set(others)]))
+    for (const part of parts) {
+      const list = listFor(part, me)
+      if (list !== undefined && part.text !== me.id) ids.set(list, (ids.get(list) ?? new Set()).add(part.text))
+    }
+    return ids
+  }, [parts, others, actors, me])
+  const labels = useLabels(wanted)
+  return useMemo(() => {
+    const waits = catalogue === undefined
+    const seen = (part: IdPart): Called => {
+      const { kind, text: id } = part
+      const list = listFor(part, me)
+      if (kind === 'who' && id === '') return { state: 'known', ...both('actor.app') }
+      if (id === me.id) return { state: 'known', ...both('actor.me') }
+      const from = kind === 'who' ? (others.has(id) ? actors : []) : list !== undefined ? [list] : []
+      const found = from.map((path) => ({ path, label: labelOf(labels, path, id) }))
       const known = found.find(({ label }) => label.state === 'known')
-      if (known !== undefined) return { ...known.label, to: pathOf({ href: known.path, id }) }
-      return { state: others.has(id) && (catalogue === undefined || found.some(({ label }) => label.state === 'pending')) ? 'pending' : 'unavailable' }
-    },
-    [me.id, others, paths, labels, catalogue],
-  )
+      if (known?.label.state === 'known') return { state: 'known', isName: true, ...(kind === 'who' && pathOf({ href: known.path, id }).startsWith('/flows/') ? both('actor.flow', { name: known.label.text }) : same(known.label.text)) }
+      if ((kind === 'who' && others.has(id) && waits) || found.some(({ label }) => label.state === 'pending')) return { state: 'pending', ...same(t('actor.pending')) }
+      return { state: 'unseen', ...(kind === 'who' ? both('actor.unseen') : same(t('actor.record', { id: id.slice(0, SHORT) }))) }
+    }
+    const strangers = [...new Set(parts.filter((part) => part.kind === 'who' && seen(part).state === 'unseen').map(({ text }) => text))]
+    /** The ids that have each name. */
+    const named = new Map<string, Set<string>>()
+    for (const part of parts) named.set(seen(part).text, (named.get(seen(part).text) ?? new Set()).add(part.text))
+    return (part) => {
+      const one = seen(part)
+      const nth = part.kind === 'who' ? strangers.indexOf(part.text) : 0
+      if (nth > 0) return { state: 'unseen', ...(nth === 1 ? both('actor.unseen-other') : both('actor.unseen-more', { n: nth + 1 })) }
+      if (one.state !== 'known' || (named.get(one.text)?.size ?? 0) < 2) return one
+      const id = part.text.slice(0, SHORT)
+      return { state: 'known', isName: true, text: t('actor.twice', { name: one.text, id }), start: t('actor.twice', { name: one.start, id }) }
+    }
+  }, [me, others, actors, labels, catalogue, parts])
 }

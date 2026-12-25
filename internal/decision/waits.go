@@ -85,10 +85,11 @@ func (j *Judge) Waits(resource string) model.WaitsFunc {
 		if err := w.approved(); err != nil {
 			return false, err
 		}
-		if in, err := w.run.passes(w.runs, cr, holds); err != nil || !in {
+		// (first what may be told: [Plan.passes] asks the hidden facts too, and the time of a refusal would tell what they are)
+		if told, err := w.tells(row); err != nil || !told {
 			return false, err
 		}
-		return w.tells(row)
+		return w.run.passes(w.runs, cr, holds)
 	}
 }
 

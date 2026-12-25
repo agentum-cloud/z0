@@ -3,7 +3,7 @@
 
 import { describe, expect, it } from 'vitest'
 import type { FieldDoc } from '../sdk'
-import { canName, isBlank, nameText, recordName, words } from './fields'
+import { canLead, canName, isBlank, nameText, recordName, textOfName, words } from './fields'
 
 const ID = 'c51e9a7a-98ee-4cc8-b8d4-db0839f0ef9b'
 const field = (name: string, type: string, more: Partial<FieldDoc> = {}): FieldDoc => ({ name, type, ...more })
@@ -18,13 +18,19 @@ describe('recordName', () => {
     { why: 'a time first is skipped', fields: [field('placed_at', 'time'), field('code', 'string')], doc: { placed_at: '2026-01-02T03:04:05Z', code: 'A1' }, want: { text: 'A1' } },
     { why: 'a write-only field is skipped', fields: [field('secret', 'string', { writeOnly: true }), field('code', 'string')], doc: { secret: 'x', code: 'A1' }, want: { text: 'A1' } },
     { why: 'a blank value is skipped', fields: [field('a', 'string'), field('b', 'string')], doc: { a: ' ​', b: 'B' }, want: { text: 'B' } },
-    { why: 'a number names a record', fields: [customer, field('total', 'int')], doc: { customer_id: ID, total: 12 }, want: { text: '12' } },
+    { why: 'a number names no record', fields: [customer, field('total', 'int')], doc: { id: ID, customer_id: ID, total: 12 }, want: { text: 'Record', short: 'c51e9a7a' } },
+    { why: 'nor does a word of a closed list', fields: [field('status', 'string', { options: ['draft', 'sent'] })], doc: { id: ID, status: 'draft' }, want: { text: 'Record', short: 'c51e9a7a' } },
+    { why: 'a number that the schema marked as the title does', fields: [field('total', 'int', { title: true })], doc: { total: 12 }, want: { text: '12' } },
     { why: 'a field called id is no name', fields: [field('id', 'string'), customer], doc: { id: ID, customer_id: ID }, want: { text: 'Record', short: 'c51e9a7a' } },
     { why: 'nothing can name it: the word for a record and the short id, never the id', fields: [customer, field('paid', 'bool')], doc: { id: ID, customer_id: ID, paid: true }, want: { text: 'Record', short: 'c51e9a7a' } },
     { why: 'nothing can name it and it has no id', fields: [customer], doc: { customer_id: ID }, want: { text: 'Record' } },
   ]
   it.each(table)('$why', ({ fields, doc, want }) => {
     expect(recordName(fields, doc)).toEqual(want)
+  })
+
+  it('is one of its list where that has a word for one', () => {
+    expect(textOfName(recordName([customer], { id: ID }, 'purchase order'))).toBe('Purchase order c51e9a7a')
   })
 })
 
@@ -42,8 +48,11 @@ describe('nameText', () => {
 })
 
 describe('canName', () => {
-  it('is true of a text, an address and a number, and false of a Ref, a time, a stamp and a write-only field', () => {
-    expect(['string', 'text', 'email', 'int', 'decimal'].map((type) => canName(field('x', type)))).toEqual([true, true, true, true, true])
+  it('is true of a text and an address, of a number that is marked as the title, and false of a Ref, a time, a stamp and a write-only field', () => {
+    const kinds = ['string', 'text', 'email', 'int', 'decimal']
+    expect(kinds.map((type) => canName(field('x', type)))).toEqual([true, true, true, false, false])
+    expect(kinds.map((type) => canName(field('x', type, { title: true })))).toEqual([true, true, true, true, true])
+    expect(kinds.map((type) => canLead(field('x', type)))).toEqual([true, true, true, true, true])
     expect([customer, field('x', 'time'), field('x', 'bool'), field('x', 'file'), field('x', 'json'), field('id', 'string'), field('version', 'int'), field('x', 'string', { writeOnly: true })].map(canName)).toEqual(
       [false, false, false, false, false, false, false, false],
     )

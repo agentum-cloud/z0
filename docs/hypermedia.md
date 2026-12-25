@@ -202,10 +202,9 @@ A write control is left out when the table would deny it now; a table that fails
 `_approvable`, on one record read by itself, lists the writes that others can approve ([policy.md](policy.md#approvals)): `name`, `operation` and `fields`. A read that cites
 the request (`Approval-Request: <id>`) has the control once the votes allow it, with that header in its `headers`.
 
-`headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write made on a record
-that changed is refused with 412 and the client reads it again and runs the control it finds. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
-(`precondition_required`) and writes nothing. A batch operation
-that changes a record names its version in `if_match`. `Idempotency-Key` is not in `headers`: a write sent again with the same key and `If-Match` within a day gets the first answer and writes nothing.
+`headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write on a record
+that changed is refused with 412: the client reads it again and runs the control it finds. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
+(`precondition_required`) and writes nothing. `Idempotency-Key` is not in `headers`: a write sent again with the same key and `If-Match` within a day gets the first answer and writes nothing.
 
 ### 6.1 Search
 
@@ -256,7 +255,8 @@ a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON P
 ## 8. Security
 
 The document comes from the server the client asked. A client MUST NOT
-follow a link to another origin with credentials. A client learns that a service needs a token from the `WWW-Authenticate` of a 401.
+follow a link to another origin with credentials. A control absent for lack of rights is not an authorization: the
+server checks every request. A client learns that a service needs a token from the `WWW-Authenticate` of a 401.
 ## 9. Versioning
 
 Members and control names MAY be added to this type. Nothing is removed and no meaning changes within

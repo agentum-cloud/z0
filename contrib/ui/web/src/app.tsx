@@ -11,6 +11,7 @@ import { MeContext } from './logic/actors'
 import { HypermediaContext, markedAs } from './logic/client'
 import { PersonContext, dropDraftOfOthers } from './logic/drafts'
 import { words } from './logic/fields'
+import { onesOf } from './logic/names'
 import { LoginContext } from './logic/step-up'
 import { type Said, TitleContext } from './logic/title'
 import { type Visit, visitOf } from './logic/visit'
@@ -27,8 +28,12 @@ import { Shell } from './shell/shell'
  * is made here, once, from `config.api`; a test gives the `transport` it wants.
  */
 export function App({ config, transport }: { config: UIConfig; transport?: Transport | undefined }) {
-  const hm = useMemo(() => createHypermedia(markedAs(config.user.mark, transport ?? createTransport({ baseUrl: config.api }))), [config.api, config.user.mark, transport])
   const menus = useMemo(() => cleanMenu(config.prefix, config.menus), [config.prefix, config.menus])
+  const hm = useMemo(() => {
+    const client = createHypermedia(markedAs(config.user.mark, transport ?? createTransport({ baseUrl: config.api })))
+    for (const { path, one } of menus.flatMap((menu) => menu.links)) onesOf(client).set(path, one)
+    return client
+  }, [config.api, config.user.mark, transport, menus])
   const me = useMemo(() => ({ id: config.user.id, lists: new Set(menus.flatMap((menu) => menu.links.map((link) => link.path))) }), [config.user.id, menus])
   const address = useLocation().split('?', 1)[0] ?? ''
   const path = appPath(address, config.prefix)

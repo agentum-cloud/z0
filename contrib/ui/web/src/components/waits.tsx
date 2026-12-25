@@ -8,7 +8,7 @@ import { type ReactNode, use, useMemo, useState } from 'react'
 import { t } from '../i18n'
 import { type Action, type RuleChange, actionsOf } from '../logic/actions'
 import { MeContext } from '../logic/actors'
-import { type Asked, REQUESTS, askAction, askedOf, createOf, isFor, isOpen, labelOfWaiting } from '../logic/approvals'
+import { type Asked, REQUESTS, askAction, askedOf, createOf, isFor, isOpen, labelOfWaiting, waitsOf } from '../logic/approvals'
 import { useHypermedia } from '../logic/client'
 import { formatValue, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
@@ -63,7 +63,7 @@ const Said = ({ title, children }: { title: string; children: ReactNode }) => (
   </Alert>
 )
 
-/** A request that is open:that it waits, or the button that does it, once the record offers it to whoever cites the request. */
+/** A request that is open: that it waits, or the button that does it, once the record offers it to whoever cites the request. */
 function Requested({ target, waits, act, asked }: OneProps & { asked: Asked }) {
   const { press } = runnerOf(useHypermedia())
   const cited = useLoad(`${link(target.doc, 'self') ?? ''}#${asked.id}`, readCited)
@@ -141,12 +141,9 @@ export function WaitsFor({ all }: { all: readonly OneProps[] }) {
   return lists.has(REQUESTS) ? <Some all={all} /> : <MayNot all={all} />
 }
 
-/** An edit is asked for by no screen yet, so that it waits is not said: nothing could be done about it here. */
-const EDITS: ReadonlySet<string> = new Set(['patch', 'update'])
-
 /** What of a record of any resource waits for a second person. */
-export function RecordWaits({ target, but = [] }: { target: Target; but?: readonly string[] }) {
-  return <WaitsFor all={(target.doc._approvable ?? []).filter(({ name }) => !EDITS.has(name) && !but.includes(name)).map((waits) => ({ target, waits }))} />
+export function RecordWaits({ target }: { target: Target }) {
+  return <WaitsFor all={waitsOf(target.doc).map((waits) => ({ target, waits }))} />
 }
 
 /** The action that puts a version of a rule in force, or goes back to one, as it is asked. */

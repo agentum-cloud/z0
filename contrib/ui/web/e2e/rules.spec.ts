@@ -4,7 +4,7 @@
 // The rules and the approvals of examples/erp, which two owners change together: one asks, the other reads what would change and says yes on a phone, and the
 // first puts it in force. Every screen of it is looked at (looks.ts) and every control on it pressed.
 import type { Browser, Locator, Page } from '@playwright/test'
-import { SCREENS, ask, call, newVersion, open, quoteOf, settled, showRefused, title } from './erp'
+import { SCREENS, ask, call, newVersion, open, quoteOf, settled, showRefused, title, vote } from './erp'
 import { lookAtAll } from './looks'
 import { expect, pressEveryControl, test } from './page'
 
@@ -29,12 +29,13 @@ async function yes(page: Page, name: string): Promise<void> {
 
 /** The owner asks on the page of the version, and bob, on his phone, finds the request, reads what would change and approves it. */
 async function askAndApprove(owner: Page, bob: Page, name: string, reads: readonly RegExp[]): Promise<void> {
-  await button(owner, 'Ask for approval: Put in force').click()
+  await button(owner, 'Ask for approval').click()
   await expect(owner.getByText(/It waits for approval, until/)).toBeVisible()
+  await expect(owner.locator('[data-home]')).toBeFocused() // (the button is gone, and whoever uses the keyboard goes on from here)
   await expect(button(owner, /^(Put in force|Go back to this)…$/)).toHaveCount(0)
 
   await bob.goto('/app/approval_requests')
-  await bob.getByRole('list', { name: 'Waiting for you' }).getByRole('link', { name: 'Put a version of “Contract” in force?' }).first().click()
+  await bob.getByRole('list', { name: 'Waiting for you' }).getByRole('link', { name: `Put “${name}” in force?` }).first().click()
   await title(bob, `Put “${name}” in force?`)
   await expect(bob.getByText(/^Asked by owner@example\.com/)).toBeVisible()
   await settled(bob)
@@ -44,6 +45,7 @@ async function askAndApprove(owner: Page, bob: Page, name: string, reads: readon
   await approve.click()
   await expect(bob.getByText('You approved it.')).toBeVisible()
   await expect(button(bob, 'Approve')).toHaveCount(0)
+  await expect(bob.locator('[data-home]')).toBeFocused()
 }
 
 test('a version is put in force by two owners, and the one before it again the same way', async ({ page, browser }) => {
@@ -103,13 +105,14 @@ test('a person of the staff asks for the approval of a quote, and who wrote it i
   await expect(page.getByRole('heading', { level: 2, name: 'Details' })).toBeVisible()
   await expect(page.getByText(/needs the approval of others/)).toHaveCount(0) // (four eyes: no approval of others would let its writer do it)
   await open(page, 'kim', `/quotes/${quote}`)
-  await button(page, 'Ask for approval: Approve').click()
+  await expect(button(page, 'Reject')).toHaveAttribute('data-variant', 'outline') // (what waits is the one thing to press)
+  await button(page, 'Ask for approval').click()
   await page.getByRole('link', { name: 'Open the request' }).click()
-  await title(page, 'Approve quote 15?')
+  await title(page, 'Approve quote “Two tables for the hall”?')
   const request = new URL(page.url()).pathname.replace(/^\/app/, '')
   await expect(page.getByText('You asked for this, so somebody else has to approve it.')).toBeVisible()
   await open(page, 'sam', request)
-  await expect(page.getByText(/^You made or changed this quote/)).toBeVisible()
+  await expect(page.locator('[data-over]').filter({ has: button(page, 'Approve') })).toContainText('You made or changed this quote')
   await open(page, 'lee', request)
   await button(page, 'Reject…').click()
   const reason = page.getByRole('dialog').getByLabel(/^Reason/)
@@ -118,6 +121,17 @@ test('a person of the staff asks for the approval of a quote, and who wrote it i
   await button(page, 'Reject').click()
   await expect(page.getByText('You rejected it.')).toBeVisible()
   await expect(page.getByText('“Fifteen is too much”')).toBeVisible()
+})
+
+test('who votes in a second tab is told that they have voted', async ({ page, watch }) => {
+  watch.forgive(/422/)
+  const version = await newVersion(page, 'vendor', { row: { key: 'programs-read', when: { all: [{ field: '$request.action', eq: 'get' }, { field: '$request.kind', eq: 'service' }] }, then: { effect: 'allow' } } }, 'The programs read the vendors')
+  const request = await ask(page, 'owner', 'activate_decision', version.rule, { active_version_id: version.id })
+  await open(page, 'bob', request)
+  await vote(page, 'bob', request, 'approve') // (in the other tab)
+  await button(page, 'Approve').click()
+  await expect(page.getByRole('alertdialog')).toContainText('Not done: Approve “Vendor, version 2”')
+  await expect(page.getByRole('alertdialog')).toContainText('You have voted on this already.')
 })
 
 test('a refusal leads to the row that made it', async ({ page, watch }) => {

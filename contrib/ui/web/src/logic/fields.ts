@@ -90,14 +90,15 @@ const STAMPS = ['id', 'created_at', 'updated_at', 'deleted_at', 'version'] as co
 /** Whether the service stamps a member on every record (docs/hypermedia.md section 4), those no screen draws among them. */
 export const isStamp = (name: string): boolean => STAMPS.some((stamp) => stamp === name) || ['created_by', 'updated_by', 'deleted_by', 'created_kind', 'created_via'].includes(name)
 
-// The kinds whose value reads as the name of a record: a text (an enum is a string with options), an address, a whole or an exact number.
-// Not a Ref (an id is never a name), a time, a file, a JSON value or a Bool.
-const NAMING: ReadonlySet<string> = new Set(['string', 'text', 'email', 'int', 'decimal'])
+// The kinds whose value reads as the name of a record: a text and an address, and, only when the schema marked it as the title, a number or a word of a
+// closed list: a record is not called "15" after its discount, or "Draft". Not a Ref (an id is never a name), a time, a file, a JSON value or a Bool.
+const NAMING: ReadonlySet<string> = new Set(['string', 'text', 'email'])
+const NAMING_AS_TITLE: ReadonlySet<string> = new Set(['int', 'decimal'])
 
-/** Whether a field can name a record on a screen: of a naming kind, not a stamp and not write-only. (Whether the viewer is masked from it is in the rows.) */
-export function canName(field: FieldDoc): boolean {
-  return field.writeOnly !== true && NAMING.has(field.type) && !STAMPS.some((name) => name === field.name)
-}
+/** Whether a field reads as a value that a row can begin with: of a kind that can name a record, marked or not, no stamp and not write-only. */
+export const canLead = (field: FieldDoc): boolean => field.writeOnly !== true && (NAMING.has(field.type) || NAMING_AS_TITLE.has(field.type)) && !STAMPS.some((name) => name === field.name)
+/** Whether a field can name a record on a screen. (Whether the viewer is masked from it is in the rows.) */
+export const canName = (field: FieldDoc): boolean => canLead(field) && (field.title === true || (NAMING.has(field.type) && !isEnum(field)))
 
 /** A text with nothing to read: empty, or only white space and format characters (zero-width and direction marks), which draw as nothing. */
 export function isBlank(text: string): boolean {
@@ -127,21 +128,34 @@ export function nameText(fields: readonly FieldDoc[], doc: object): string | und
 /** How many characters of its id tell a record with no name from another. */
 export const SHORT = 8
 
-/** What a screen calls a record: its name, or the word for a record with the first characters of its id (`short`, to be drawn as an id), never the whole id. */
+/** What a screen calls a record: its name, or the word for one with the first characters of its id (`short`, to be drawn as an id), never the whole id. */
 export interface Name {
   readonly text: string
   readonly short?: string
 }
 
-export function recordName(fields: readonly FieldDoc[], doc: object): Name {
+/** `one` is the word for a record of its list: "quote"; "record" where nobody has said it. */
+export function recordName(fields: readonly FieldDoc[], doc: object, one?: string): Name {
   const text = nameText(fields, doc)
   if (text !== undefined) return { text }
   const id = idOf(doc)
-  return id === undefined ? { text: t('record.untitled') } : { text: t('record.untitled'), short: id.slice(0, SHORT) }
+  const what = one === undefined ? t('record.untitled') : one.charAt(0).toLocaleUpperCase() + one.slice(1)
+  return id === undefined ? { text: what } : { text: what, short: id.slice(0, SHORT) }
 }
+/** The same as one text: "Quote 1a2b3c4d". */
+export const textOfName = ({ text, short }: Name): string => (short === undefined ? text : `${text} ${short}`)
 
 const TIME = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'short' })
 const DAY = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' })
+
+const TIME_EXACT = new Intl.DateTimeFormat(undefined, { dateStyle: 'medium', timeStyle: 'medium' })
+
+/** A value as text, where another that is not the same must not read the same: an instant with its seconds when it has any, and as it is written when it has a part of one. */
+export function exactValue(field: FieldDoc, value: unknown): string {
+  const date = field.type === 'time' && typeof value === 'string' ? new Date(value) : undefined
+  if (date === undefined || Number.isNaN(date.getTime()) || date.getTime() % 60_000 === 0) return formatValue(field, value)
+  return date.getTime() % 1000 === 0 && !/\.\d*[1-9]/.test(String(value)) ? TIME_EXACT.format(date) : String(value)
+}
 
 /** A value as text: Yes or No for a Bool, a time and a day in the language of the browser, a file as its name and size, another object as its JSON. */
 export function formatValue(field: FieldDoc, value: unknown): string {

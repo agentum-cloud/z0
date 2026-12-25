@@ -106,6 +106,13 @@ export async function readApproval(hm: Hypermedia, path: string, signal: AbortSi
 /** The name of the action a request is for: an operation is its name and the name of its resource. */
 export const nameOf = ({ operation, resource }: Pick<Asked, 'operation' | 'resource'>): string => (operation.endsWith(`_${resource}`) ? operation.slice(0, -resource.length - 1) : '')
 
+/** What a list says of a version that a request would put in force. */
+export interface VersionLine {
+  /** Undefined when there are more versions than were read. */
+  readonly number?: number
+  readonly reason: string
+}
+
 /** The requests a person may see: those that are open, those that are over (the newest), and the votes on the open ones. */
 export interface ApprovalsRead {
   readonly open: readonly Asked[]
@@ -114,6 +121,8 @@ export interface ApprovalsRead {
   /** The rules let this person vote; whether a vote counts is said by the page of each. */
   readonly mayVote: boolean
   readonly paths: ReadonlyMap<string, string>
+  /** The versions of the rules they are about, by their ids, as far as this person may read them. */
+  readonly versions: ReadonlyMap<string, VersionLine>
   /** There are more of each than were read. */
   readonly more: { readonly open: boolean; readonly over: boolean }
 }
@@ -121,18 +130,38 @@ export interface ApprovalsRead {
 /** How many that are over are shown: they are looked up, not worked through. */
 const LAST = 50
 
-export async function readApprovals(hm: Hypermedia, path: string, signal: AbortSignal): Promise<Result<ApprovalsRead>> {
+/** The versions of the rules that these requests are about, all read together. */
+async function versionsIn(hm: Hypermedia, all: readonly Asked[], signal: AbortSignal): Promise<ReadonlyMap<string, VersionLine>> {
+  const rules = [...new Set(all.flatMap((asked) => (asked.resource === 'decision' && asked.record !== undefined && isActivate(asked.resource, nameOf(asked)) ? [asked.record] : [])))]
+  if (rules.length === 0) return new Map()
+  const read = await hm.list(`${VERSIONS}?${new URLSearchParams({ decision_id_in: rules.join(','), sort: '-created_at', limit: String(MOST) }).toString()}`, { pages: 3, signal })
+  if (!read.ok) return new Map()
+  return new Map(
+    rules.flatMap((rule) =>
+      versionsOf(
+        read.data.items.filter((doc) => textOf(doc, 'decision_id') === rule),
+        read.data.more !== undefined,
+      ).map(({ id, doc, number }) => [id, { reason: textOf(doc, 'reason'), ...(number === undefined ? {} : { number }) }] as const),
+    ),
+  )
+}
+
+/** `path` is the list, and `#rules` behind it says that this person may read the rules. */
+export async function readApprovals(hm: Hypermedia, address: string, signal: AbortSignal): Promise<Result<ApprovalsRead>> {
+  const [path = '', rules] = address.split('#')
   const listed = (more: Readonly<Record<string, string>>) => hm.list(`${path}?${new URLSearchParams({ sort: '-created_at', ...more }).toString()}`, { pages: 1, signal })
   const [open, over, paths] = await Promise.all([listed({ status: 'open', limit: String(MOST) }), listed({ status_in: 'used,cancelled', limit: String(LAST) }), pathsOf(hm).get()])
   if (!open.ok) return open
   if (!over.ok) return over
   const ids = open.data.items.map((doc) => textOf(doc, 'id'))
   const votes = ids.length === 0 ? undefined : await hm.list(`${VOTES}?${new URLSearchParams({ approval_request_id_in: ids.join(','), limit: String(MOST) }).toString()}`, { pages: 5, signal })
+  const [waiting, ended] = [open.data.items.map(askedOf), over.data.items.map(askedOf)]
   return {
     ...open,
     data: {
-      open: open.data.items.map(askedOf),
-      over: over.data.items.map(askedOf),
+      open: waiting,
+      over: ended,
+      versions: rules === undefined ? new Map() : await versionsIn(hm, [...waiting, ...ended], signal),
       votes: votes?.ok === true ? votes.data.items : [],
       mayVote: votes?.ok === true && createOf(votes.data.controls) !== undefined,
       paths,

@@ -3,22 +3,24 @@
 
 // A rule and its versions, in place of the records they are kept as (`decision`, `decision_version`): what the rule in force says, in sentences; the
 // versions there have been; and of one version what it would change, before it is put in force.
-import { Pencil, TriangleAlert } from 'lucide-react'
+import { ChevronRight, Pencil } from 'lucide-react'
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react'
 import { RecordActions } from '../components/actions'
-import { Actors, Who } from '../components/actor'
+import { Actors, Maker } from '../components/actor'
 import { Link } from '../components/link'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { Rows } from '../components/rows'
-import { Rule, RuleDifference, rowId } from '../components/rule'
+import { DifferenceOf, Rule, headingOf, rowId, useDifference } from '../components/rule'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
 import { Skeleton } from '../components/ui/skeleton'
 import { WaitsFor, activateAction, timeText } from '../components/waits'
 import { t } from '../i18n'
 import { useIsMobile } from '../lib/use-mobile'
-import { editOf } from '../logic/actions'
+import { type RuleChange, editOf } from '../logic/actions'
+import { makersOf } from '../logic/actors'
 import { ACTIVATE } from '../logic/approvals'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
@@ -59,13 +61,11 @@ const ruled = (rule: Doc): string | undefined => {
   return resource === '' ? undefined : resource
 }
 
-const writtenBy = (docs: readonly Doc[]): ReadonlySet<string> => new Set(docs.map((doc) => textOf(doc, 'created_by')))
-
 const madeOn = (doc: Doc): string => timeText(textOf(doc, 'created_at'))
 /** Why a version was made, as whoever made it says. */
-export const reasonOf =(version: Doc): string => clip(textOf(version, 'reason'))
+export const reasonOf = (version: Doc): string => clip(textOf(version, 'reason'))
 
-/** The frame of both:a name, what it is, what can be done with it, and the parts. */
+/** The frame of both: a name, what it is, what can be done with it, and the parts. */
 function Page({ name, about, buttons, foot, children }: { name: string; about: ReactNode; buttons?: ReactNode; foot?: ReactNode; children: ReactNode }) {
   useTitle(name)
   return (
@@ -156,30 +156,30 @@ function Versions({ versions, active }: { versions: readonly Version[]; active: 
 /** Who wrote a version, and when: "you, 25 Dec 2026, 10:12". */
 const Written = ({ version }: { version: Doc }) => (
   <>
-    <Who id={textOf(version, 'created_by')} />
+    <Maker of={version} />
     {`, ${madeOn(version)}`}
   </>
 )
 
-/** What the save found in the table, which it kept all the same. */
+/** What the save found in the table, which it kept all the same: it is for whoever writes the rule, in the service's own words, and closed until they open it. */
 function Warnings({ version }: { version: Doc }) {
   const all = warningsOf(version)
   if (all.length === 0) return null
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <TriangleAlert aria-hidden="true" className="size-4 text-warning" />
-          <h2>{t('rule.warnings')}</h2>
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="flex flex-col gap-3 text-sm">
-        <p className="text-muted-foreground">{t('rule.warnings-why')}</p>
+    <Collapsible className="flex flex-col items-start gap-2 text-sm">
+      <p className="text-muted-foreground">{t('rule.warnings', { count: all.length })}</p>
+      <CollapsibleTrigger asChild>
+        <Button variant="outline" size="sm" className="group/warnings">
+          {t('rule.warnings-for')}
+          <ChevronRight aria-hidden="true" className="transition-transform group-data-[state=open]/warnings:rotate-90" />
+        </Button>
+      </CollapsibleTrigger>
+      <CollapsibleContent>
         <ul className="flex flex-col gap-2">
           {all.map(({ row, detail }) => (
             <li key={`${row ?? ''} ${detail}`} className="wrap-anywhere">
               {row !== undefined && (
-                <a href={`#${encodeURIComponent(rowId(row))}`}className="mr-2 inline-block py-0.5 font-medium underline underline-offset-4">
+                <a href={`#${encodeURIComponent(rowId(row))}`} className="mr-2 inline-block py-0.5 font-medium underline underline-offset-4">
                   <bdi>{words(row.replaceAll('-', '_'))}</bdi>
                 </a>
               )}
@@ -187,15 +187,15 @@ function Warnings({ version }: { version: Doc }) {
             </li>
           ))}
         </ul>
-      </CardContent>
-    </Card>
+      </CollapsibleContent>
+    </Collapsible>
   )
 }
 
 function WholeRule({ read: { rule: first, versions, active }, id, title }: { read: RuleRead } & Omit<ViewProps, 'plural'>) {
   const known = useKnown(first)
   const phone = useIsMobile()
-  const ids = useMemo(() => writtenBy(versions?.map(({ doc }) => doc) ?? (active === undefined ? [] : [active.doc])), [versions, active])
+  const ids = useMemo(() => makersOf(versions?.map(({ doc }) => doc) ?? (active === undefined ? [] : [active.doc])), [versions, active])
   if (known === undefined) return <Gone plural="decisions" title={title} />
   const resource = ruled(known)
   const [name, description] = [titleOfRule(known), textOf(known, 'description')]
@@ -309,10 +309,25 @@ function Activation({ version, of, name, again }: { version: Doc; of: RuleRead; 
   return <p className="text-sm text-muted-foreground">{t('rule.may-not')}</p>
 }
 
+/** What the version would change, under how much that is. */
+function Changes(change: RuleChange) {
+  const of = useDifference(change)
+  return (
+    <Card>
+      <CardHeader>
+        <CardTitle>
+          <h2>{headingOf(of)}</h2>
+        </CardTitle>
+      </CardHeader>
+      <CardContent className="flex flex-col gap-5">{of === undefined ? <Loading /> : <DifferenceOf of={of} />}</CardContent>
+    </Card>
+  )
+}
+
 function WholeVersion({ version: first, of, title, again }: { version: Doc; of: RuleRead | undefined; title: string; again: () => void }) {
   const version = useKnown(first)
   const phone = useIsMobile()
-  const ids = useMemo(() => writtenBy([first]), [first])
+  const ids = useMemo(() => makersOf([first]), [first])
   if (version === undefined) return <Gone plural="decisions" title={title} />
   const id = textOf(version, 'id')
   const name = titleOfVersion(of === undefined ? t('rule.one') : titleOfRule(of.rule), of?.versions?.find((one) => one.id === id))
@@ -341,18 +356,7 @@ function WholeVersion({ version: first, of, title, again }: { version: Doc; of: 
         foot={phone && <RecordActions target={target} bar />}
       >
         {of !== undefined && <Activation version={version} of={of} name={name} again={again} />}
-        {active !== undefined && active.id !== id && (
-          <Card>
-            <CardHeader>
-              <CardTitle>
-                <h2>{t('rule.difference')}</h2>
-              </CardTitle>
-            </CardHeader>
-            <CardContent className="flex flex-col gap-5">
-              <RuleDifference resource={resource} before={member(active.doc, 'table')} after={table} />
-            </CardContent>
-          </Card>
-        )}
+        {active !== undefined && active.id !== id && <Changes resource={resource} before={member(active.doc, 'table')} after={table} />}
         <Warnings version={version} />
         <h2 className="mt-2 text-lg font-semibold">{t('rule.whole')}</h2>
         <Rule table={table} resource={resource} />

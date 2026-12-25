@@ -3,7 +3,7 @@
 
 // The columns of a list, chosen from the `_fields` of its document: nothing here knows a resource by name.
 import type { FieldDoc } from '../sdk'
-import { canName, systemField, titleField } from './fields'
+import { canLead, canName, systemField, titleField } from './fields'
 
 /** The most columns of the resource's own fields a list draws before the person chooses; the title field is always one of them. */
 export const MAX_COLUMNS = 6
@@ -30,7 +30,7 @@ export interface Column {
 export function listColumns(fields: readonly FieldDoc[], first: ReadonlySet<string>, seen: ReadonlySet<string> = first, most = MAX_COLUMNS): readonly Column[] {
   const can = fields.filter((field) => field.writeOnly !== true && (field.title === true || !NOT_FOR_A_TABLE.has(field.type)) && (first.has(field.name) || seen.has(field.name)))
   const early = can.filter((field) => first.has(field.name))
-  const lead = early.find((field) => field === titleField(fields) && canName(field)) ?? early.find(canName) ?? early[0] ?? can[0]
+  const lead = early.find((field) => field === titleField(fields) && canName(field)) ?? early.find(canName) ?? early.find(canLead) ?? early[0] ?? can[0]
   const rest = can.filter((field) => field !== lead)
   const own = lead === undefined ? [] : [lead, ...rest.filter((field) => field.type === 'ref'), ...rest.filter((field) => field.type !== 'ref')]
   const drawn = new Set(own.filter((field) => field === lead || first.has(field.name)).slice(0, most))

@@ -10,8 +10,9 @@ import { giveBack } from '../lib/focus'
 import { type Control, type Doc, type Failure, type FieldDoc, type Hypermedia, type Problem, type Result, type WriteMethod, link, newDraft, wasNotDone } from '../sdk'
 import { type Action, actionsOf, isOwn, valueText } from './actions'
 import { changesOf, note, versionOf } from './changes'
-import { clip, fieldLabel, hasMember, isStamp, member, recordName } from './fields'
+import { clip, fieldLabel, hasMember, isStamp, member, textOfName } from './fields'
 import { unreachable } from './load'
+import { nameOfRecord } from './names'
 import { createStore, perClient } from './store'
 
 /** A record as it is on screen; a row of a list has its fields in the document of the list. */
@@ -263,7 +264,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     if (more.length === 0) return
     const now = await readAgain(doc)
     const values = more.filter(([name]) => typeof now !== 'object' || !hasMember(now, name))
-    if (values.length > 0) once.set({ name: recordName(fields, doc).text, values })
+    if (values.length > 0) once.set({ name: textOfName(nameOfRecord(hm, fields, doc)), values })
   }
 
   /** An action was done: the screens draw what the record is now, and the person is told. */
@@ -288,7 +289,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   function press(target: Target, action: Action, from: HTMLElement | undefined): void {
     const key = link(target.doc, 'self')
     if (key === undefined || jobs.get().get(key)?.phase === 'run') return
-    const job: Job = { key, target, action, name: recordName(target.fields, target.doc).text, sent: {}, phase: 'ask', from }
+    const job: Job = { key, target, action, name: action.says?.of ?? textOfName(nameOfRecord(hm, target.fields, target.doc)), sent: {}, phase: 'ask', from }
     if (action.asks) put(job)
     else void run(job)
   }

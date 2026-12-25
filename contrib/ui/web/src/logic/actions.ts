@@ -30,6 +30,8 @@ export interface Action {
 
 interface Says {
   readonly title: string
+  /** What the record is called, when its own fields do not say it for a person. */
+  readonly of?: string
   /** The button that does it. */
   readonly yes: string
   readonly done: string

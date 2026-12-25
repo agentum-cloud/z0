@@ -20,15 +20,15 @@ import { useIsMobile } from '../lib/use-mobile'
 import { actionsOf, editOf, isDeleted } from '../logic/actions'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
-import { type Entry, fieldLabel, isJSON, recordName, recordSections } from '../logic/fields'
+import { type Entry, fieldLabel, isJSON, recordSections, textOfName } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import type { Labels } from '../logic/names'
+import { type Labels, nameOfRecord } from '../logic/names'
 import { useRefLabels } from '../logic/refs'
 import { relatedOf } from '../logic/related'
 import { useTitle } from '../logic/title'
 import type { Doc, FieldDoc, Hypermedia } from '../sdk'
 
-export const NO_FIELDS:readonly FieldDoc[] = []
+export const NO_FIELDS: readonly FieldDoc[] = []
 
 // `async`: a path the SDK refuses rejects, and the screen says the service could not be reached, instead of throwing in an effect.
 async function readRecord(hm: Hypermedia, path: string, signal: AbortSignal) {
@@ -74,8 +74,8 @@ function Details({ doc, path }: { doc: Doc; path: string }) {
   const docs = useMemo(() => [doc], [doc])
   const labels = useRefLabels(fields, docs)
   const { key, system } = recordSections(fields, doc)
-  const name = recordName(fields, doc)
-  useTitle(name.short === undefined ? name.text : `${name.text} ${name.short}`)
+  const name = nameOfRecord(useHypermedia(), fields, doc)
+  useTitle(textOfName(name))
   const phone = useIsMobile()
   const target = { doc, fields }
   return (

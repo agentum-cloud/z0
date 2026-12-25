@@ -1707,8 +1707,11 @@ func TestMCPRunCitesTheRequest(t *testing.T) {
 		return a
 	}
 	text, isErr := tool(t, cs, "run", args(r))
-	if !isErr || !strings.Contains(text, "not offered now") {
+	if !isErr || !strings.Contains(text, "not offered now") || !strings.Contains(text, "does not have their votes yet") {
 		t.Fatalf("a run on an unvoted request: %v %s", isErr, text)
+	}
+	if text, isErr = tool(t, cs, "run", args("")); !isErr || !strings.Contains(text, "waits for the approval of others") || !strings.Contains(text, "with operation activate_decision") {
+		t.Errorf("a run that cites nothing, of an action that waits: %v %s; want what to do", isErr, text)
 	}
 	if code, b := f.vote(apAlice, r); code != 201 {
 		t.Fatalf("Alice's vote: %d %s", code, b)

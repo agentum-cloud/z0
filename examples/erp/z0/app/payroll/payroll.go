@@ -28,7 +28,7 @@ type PayrollRun struct{ z0.Schema }
 // Fields of a run.
 func (PayrollRun) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("period").MaxLen(7).Unique().Filter().Comment("The month paid, 2026-12."),
+		z0.String("period").MaxLen(7).Unique().Filter().Title().Comment("The month paid, 2026-12."),
 		z0.Enum("status").Values("draft", "computed", "approved", "released", "sent").Default("draft").Strict().Filter(),
 		z0.String("bank_ref").MaxLen(64).Optional().Comment("The bank's reference of the transfer, given by mark_sent."),
 	}

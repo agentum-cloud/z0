@@ -288,6 +288,35 @@ func entityTag(v any) string {
 	return `"` + strings.Trim(strings.TrimSpace(str), `"`) + `"`
 }
 
+// notOffered is the answer to the run of a control that the document d does not have: which it has, and, of a write that waits for the approval of
+// others, how to ask for it.
+func notOffered(d, controls map[string]any, in RunIn) *mcp.CallToolResult {
+	names := slices.AppendSeq([]string{}, maps.Keys(controls)) // (a list, with nothing in it too)
+	slices.Sort(names)
+	op := waitsFor(d, in.Control)
+	if op == "" {
+		return fail("not offered now: this document has no control "+in.Control, map[string]any{"controls": names})
+	}
+	how := " Make an approval_request (run create of the approval_requests that the entry lists) with operation " + op + ", the record_id, the input and an expires_at. Once they have voted for it, run " + in.Control + " again with approval_request."
+	if in.ApprovalRequest != "" {
+		how = " The approval_request you gave does not have their votes yet, or is not for this: open it and look."
+	}
+	return fail("not offered now: "+in.Control+" waits for the approval of others."+how, map[string]any{"controls": names, "operation": op})
+}
+
+// waitsFor is the operation that an approval_request names for control, when the document says that it waits for the approval of others
+// (`_approvable`); "" when it does not.
+func waitsFor(doc map[string]any, control string) string {
+	waits, _ := doc["_approvable"].([]any)
+	for _, w := range waits {
+		if w, _ := w.(map[string]any); w["name"] == control {
+			op, _ := w["operation"].(string)
+			return op
+		}
+	}
+	return ""
+}
+
 func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mcp.CallToolResult, any, error) {
 	u0, err := s.base.Resolve(in.Href)
 	if err != nil {
@@ -304,12 +333,7 @@ func (s *Server) run(ctx context.Context, _ *mcp.CallToolRequest, in RunIn) (*mc
 	controls, _ := d["_controls"].(map[string]any)
 	ctl, ok := controls[in.Control].(map[string]any)
 	if !ok {
-		names := make([]string, 0, len(controls))
-		for n := range controls {
-			names = append(names, n)
-		}
-		sort.Strings(names)
-		return fail("not offered now: this document has no control "+in.Control, map[string]any{"controls": names}), nil, nil
+		return notOffered(d, controls, in), nil, nil
 	}
 	method, _ := ctl["method"].(string)
 	if !slices.Contains([]string{"GET", "POST", "PUT", "PATCH", "DELETE"}, method) {

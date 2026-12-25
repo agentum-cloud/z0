@@ -59,8 +59,8 @@ func webApp(t *testing.T) string {
 
 	customer := w.Make(sam, "/customers", `{"code":"C-100","name":"Bến Thành Trading","email":"orders@benthanh.example"}`)
 	product := w.Make(sam, "/products", `{"sku":"P-1","name":"Oak table","price":"480.00"}`)
-	for _, discount := range []int{5, 15, 25} {
-		quote := w.Make(sam, "/quotes", fmt.Sprintf(`{"customer_id":%q,"discount_pct":%d}`, customer, discount))
+	for discount, subject := range map[int]string{5: "One table", 15: "Two tables for the hall", 25: "Forty tables for the hotel"} {
+		quote := w.Make(sam, "/quotes", fmt.Sprintf(`{"customer_id":%q,"subject":%q,"discount_pct":%d}`, customer, subject, discount))
 		w.Make(sam, "/quote_lines", fmt.Sprintf(`{"quote_id":%q,"product_id":%q,"qty":2}`, quote, product))
 		if c := w.Move(sam, "/quotes/"+quote, "submit", ""); c != 200 {
 			t.Fatalf("submit the quote of %d%%: %d", discount, c)

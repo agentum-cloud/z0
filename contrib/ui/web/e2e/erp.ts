@@ -17,6 +17,7 @@ const mailOf = (who: Who) => `${who}@example.com`
 
 /** Signs in, whoever was signed in before, and opens `path` of the app. */
 export async function open(page: Page, who: Who, path: string): Promise<void> {
+  await page.waitForLoadState('networkidle') // (what a page still asks for would be asked by nobody)
   await page.context().clearCookies()
   await page.goto(`/app${path}`)
   await password(page, { id: '', email: mailOf(who) }, PASSWORD)
@@ -70,8 +71,8 @@ export async function newVersion(page: Page, resource: string, change: { readonl
   return { rule: of, id, rulePath: `/decisions/${of}`, path: `/decision_versions/${id}` }
 }
 
-/** A row that changes nothing anybody does: whoever it names is nobody. */
-const NOBODY = { row: { key: 'auditors-read', when: { all: [{ field: '$request.action', in: ['get', 'list'] }, { field: '$actor.id', eq: '00000000-0000-4000-8000-000000000000' }] }, then: { effect: 'allow' } } }
+/** A row that changes nothing anybody does: no program signs in here. (One that names an id nobody has could be approved by nobody.) */
+const NOBODY = { row: { key: 'auditors-read', when: { all: [{ field: '$request.action', in: ['get', 'list'] }, { field: '$request.kind', eq: 'service' }] }, then: { effect: 'allow' } } }
 
 const in_a_day = () => new Date(Date.now() + 86_400_000).toISOString()
 
@@ -119,7 +120,7 @@ export const SCREENS: readonly Screen[] = [
     part: 'main',
     show: async (page) => {
       await open(page, 'owner', (await newVersion(page, RULE, NOBODY, 'The auditors read the products')).path)
-      await expect(page.getByRole('button', { name: 'Ask for approval: Put in force' })).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Ask for approval' })).toBeVisible()
     },
   },
   {
@@ -168,6 +169,15 @@ export const SCREENS: readonly Screen[] = [
       await open(page, 'bob', await askFor(page, await newVersion(page, RULE, NOBODY, 'The auditors read the products')))
       await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible()
       await expect(page.getByText('Auditors read', { exact: true })).toBeVisible()
+    },
+  },
+  {
+    name: 'a request that names somebody who may not be seen',
+    part: 'main',
+    show: async (page) => {
+      await open(page, 'bob', await askFor(page, await newVersion(page, RULE, { row: { key: 'one-customer', when: { all: [{ field: '$request.action', eq: 'get' }, { field: '$actor.id', eq: '1a2b3c4d-0000-4000-8000-000000000000' }] }, then: { effect: 'allow' } } }, 'For one customer')))
+      await expect(page.getByText(/^This names somebody or something you may not see/)).toBeVisible()
+      await expect(page.getByRole('button', { name: 'Approve' })).toHaveCount(0)
     },
   },
   {

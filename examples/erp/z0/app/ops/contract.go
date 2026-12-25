@@ -16,6 +16,7 @@ type Contract struct{ z0.Schema }
 // Fields of a contract.
 func (Contract) Fields() []z0.Field {
 	return []z0.Field{
+		z0.String("subject").MaxLen(200).Optional().Title().Comment("What is agreed, in a few words: the contract is called by it."),
 		z0.Decimal("value", 14, 2).Check(`{"field":"value","gte":0}`),
 		z0.Bool("non_standard").Default(false).Comment("Terms off the company's template: the approval needs a legal review."),
 		z0.Time("ends_at").Filter(),

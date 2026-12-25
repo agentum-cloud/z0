@@ -8,6 +8,7 @@ import { Fragment, useRef, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { type Action, actionsOf, editOf } from '../logic/actions'
+import { waitsOf } from '../logic/approvals'
 import { useHypermedia } from '../logic/client'
 import { type Job, type Target, runnerOf } from '../logic/run'
 import { type Doc, link } from '../sdk'
@@ -98,6 +99,7 @@ export function RecordActions({ target, bar }: { target: Target; bar: boolean })
   if (actions.length === 0) return null
   const first = actions.filter((action) => !action.removes).slice(0, BUTTONS)
   const rest = actions.filter((action) => !first.includes(action))
+  const waits = waitsOf(target.doc).length > 0 // (what the record is there for is to be asked for first: no other action takes its place)
   return (
     <div data-over={bar} className={cn('flex items-center gap-2', bar && [FOOT, 'mt-auto'])}>
       {first.map((action, i) => {
@@ -105,7 +107,7 @@ export function RecordActions({ target, bar }: { target: Target; bar: boolean })
         return (
           <Button
             key={action.name}
-            variant={i === 0 && !action.asks ? 'default' : 'outline'}
+            variant={i === 0 && !action.asks && !waits ? 'default' : 'outline'}
             size={bar ? 'lg' : 'default'}
             aria-disabled={running !== undefined}
             className={cn(WAITING, 'min-w-24', bar && 'min-w-0 flex-1')}
