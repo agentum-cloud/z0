@@ -3765,14 +3765,17 @@ func TestEveryStartSaysThatASeedFlowIsNotInForce(t *testing.T) {
 			}
 		}
 	}
-	version := func(u string) string {
-		return oneText(t, u, `SELECT id::text FROM flow_versions ORDER BY created_at DESC LIMIT 1`)
+	version := func(u, flow string) string {
+		return oneText(t, u, `SELECT v.id::text FROM flow_versions v JOIN flows f ON f.id = v.flow_id WHERE f.name = '`+flow+`' ORDER BY v.created_at DESC LIMIT 1`)
 	}
 
 	u := seedFlowDB(t)
-	for range 2 {
-		said := start(u, "ann", 1, alphaTableEntry(), flowEntry("reads_lobby", "lobby"))
-		holds(said, "flow=reads_lobby", "version="+version(u), "a flow does not run", "no table in force (lobby)", "an owner activates the version")
+	for range 2 { // and the flow behind the one that waits is in force: one that waits ends nothing
+		said := start(u, "ann", 1, alphaTableEntry(), flowEntry("reads_lobby", "lobby"), flowEntry("reads_alpha", "alpha"))
+		if n := countOf(t, u, `SELECT count(*) FROM flows WHERE name = 'reads_alpha' AND active_version_id IS NOT NULL`); n != 1 {
+			t.Errorf("the flow behind the one that waits is in force %d times, want 1", n)
+		}
+		holds(said, "flow=reads_lobby", "version="+version(u, "reads_lobby"), "a flow does not run", "no table in force (lobby)", "an owner activates the version")
 		if strings.Contains(said, "make the database again") || strings.Contains(said, "init --owner") {
 			t.Errorf("the line advises what does not help: %s", said)
 		}
@@ -3783,7 +3786,7 @@ func TestEveryStartSaysThatASeedFlowIsNotInForce(t *testing.T) {
 	start(u, "ann", 0, alphaTableEntry(), flowEntry("reads_alpha", "alpha"))
 	later := strings.Replace(flowEntry("reads_alpha", "alpha"), `"stepId":"a"`, `"stepId":"b"`, 1)
 	for _, owners := range []string{"ann", "ann", "bob"} {
-		holds(start(u, owners, 1, alphaTableEntry(), later), "flow=reads_alpha", "version="+version(u), "the older version in force still holds", "make the database again")
+		holds(start(u, owners, 1, alphaTableEntry(), later), "flow=reads_alpha", "version="+version(u, "reads_alpha"), "the older version in force still holds", "make the database again")
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM flow_versions`); n != 2 {
 		t.Errorf("%d versions of the flow, want the first and the later one", n)
