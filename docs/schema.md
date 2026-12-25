@@ -657,7 +657,7 @@ The contract:
   - *In code.* A module's own code (a cookie page, a CLI, a job) writes the same way with `z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { ... })` (`As` drops `p`'s `token_kind`, `auth_time` and `amr`, so the write never passes the direct row of [policy-reference.md](policy-reference.md#the-direct-row): only a verifier sets them)
     (Experimental, PostgreSQL only): `tx.Create`, `Update`, `Patch`, `Delete`, `Restore` and `Action` run at once through the same code, as
     `p`, in one SERIALIZABLE transaction that also holds the module's own SQL (`tx.SQL()`), with these caps; see
-    [outbox.md](outbox.md#a-modules-own-writes-zdo).
+    [outbox.md](outbox.md#a-modules-own-writes-z0do).
   - *Caps (tuning, not promised).* The writes nest at most 4 deep below the client's write, a client's write asks for at most 1,000 in all (a `POST /batch` is one client write for this count: all its operations together and their Hook writes; the children of a cascade count against no cap), and a
     write to a record (resource, id) that the write already made, or an inner write already made, is refused. Each is a 422
     `hook_refused` with a fixed text, logged once at error level.

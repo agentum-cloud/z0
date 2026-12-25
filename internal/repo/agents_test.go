@@ -9,6 +9,7 @@ import (
 	"go/token"
 	"os"
 	"path"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -181,5 +182,40 @@ func TestAStaleAgentsMDIsFound(t *testing.T) {
 		if f := staleIn(t, bad); len(f) != 1 || !strings.Contains(f[0], want) {
 			t.Errorf("%.40s: %q, want one fault %q", bad, f, want)
 		}
+	}
+}
+
+// TestTheLinksOfThePagesAreThere: each link of a Markdown page of the tree to a file or a heading of the tree finds it.
+func TestTheLinksOfThePagesAreThere(t *testing.T) {
+	t.Parallel()
+	seen := 0
+	for _, glob := range []string{"*.md", "docs/*.md", "contrib/*/*.md", "examples/*/*.md"} {
+		pages, err := filepath.Glob("../../" + glob)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, page := range pages {
+			doc, err := os.ReadFile(page)
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, m := range regexp.MustCompile(`\]\(([^)#: ]*)(?:#([^) ]*))?\)`).FindAllStringSubmatch(string(doc), -1) {
+				target := page
+				if m[1] != "" {
+					target = filepath.Join(filepath.Dir(page), m[1])
+				}
+				seen++
+				if _, err := os.Stat(target); err != nil {
+					t.Errorf("%s: a link to no file: %s", page, m[0])
+				} else if m[2] != "" && strings.HasSuffix(target, ".md") {
+					if b, err := os.ReadFile(target); err != nil || !slices.Contains(anchors(string(b)), m[2]) {
+						t.Errorf("%s: a link to no heading: %s", page, m[0])
+					}
+				}
+			}
+		}
+	}
+	if seen < 100 {
+		t.Errorf("%d links read, want the hundreds the pages have", seen)
 	}
 }
