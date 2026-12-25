@@ -42,10 +42,12 @@ type Action struct {
 }
 
 // Served is what a client is told of the route of an action: the fields of its JSON body, none when it reads none, and that no document offers a
-// control for it (NoControl).
+// control for it (NoControl). AsksRows says the handler asks the rows this action, on this record, as the caller: core asks them the same before
+// it calls the handler, and a document offers the control as they answer.
 type Served struct {
 	Body      []Field
 	NoControl bool
+	AsksRows  bool
 }
 
 // ID is the operationId of the action on r: "approve_order".

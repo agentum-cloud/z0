@@ -89,6 +89,16 @@ func TestEnableIsOfferedOnADisabledAccountAlone(t *testing.T) {
 	if got := offered(); got != "disable end_sessions reset_factors" {
 		t.Errorf("an account that is enabled offers %q", got)
 	}
+	// the rows let ann read her own record and no more: she is offered none of the four, reset_factors, which the module serves, among them
+	own := o.r.controlsOf(t, o.annTok, o.ann)
+	for _, action := range []string{"disable", "enable", "end_sessions", "reset_factors"} {
+		if own[action] != nil {
+			t.Errorf("her own record offers her %s", action)
+		}
+		if c := o.act(t, o.annTok, o.ann, action); c != 403 {
+			t.Errorf("%s of her own record by herself: %d, want 403", action, c)
+		}
+	}
 	if c := o.act(t, o.bobTok, o.ann, "enable"); c != 403 {
 		t.Errorf("enable of an account that is enabled: %d, want 403", c)
 	}

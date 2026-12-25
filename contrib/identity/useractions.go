@@ -50,10 +50,10 @@ func (m *Identity) collect(ctx context.Context, _ http.Handler, e z0.Event) erro
 }
 
 // resetFactors is the override of the action reset_factors of the user, POST /users/{id}/reset_factors: an administrator's (the request's principal, its
-// login claims included). One SERIALIZABLE Do of the module acting for the administrator (so the event and updated_by name them) asks the rows
-// first, as the administrator, the action itself (z0.Allowed in the module's own Do passes the claim: the rows judge the action as if no module
-// claimed it, as the principal the request's verifier gave, with its login: ModuleWrite.only_owner_asks). A refusal answers 404 when the rows do not let the administrator get the user either (as an unknown one,
-// as core's route does), else 403, or the 401 of a step-up (a login too old, of too few methods) or the 403 insufficient_scope the API gives.
+// login claims included). Core has asked the rows this action as the administrator before it calls this (z0.Route.AsksRows): an unknown user, and one
+// the rows let them neither reset nor get, was its 404, and a no its 403 or the 401 of a step-up. One SERIALIZABLE Do of the module acting for the administrator (so the event and updated_by name them) asks the rows
+// the same first (z0.Allowed in the module's own Do passes the claim: the rows judge the action as if no module
+// claimed it, as the principal the request's verifier gave, with its login: ModuleWrite.only_owner_asks), for what changed in between.
 // Allowed, the If-Match of the request must name the version of the record that this transaction reads ([versionFault]), as the control and the OpenAPI
 // operation say: a press on an old page, or a second one after an answer that was lost, does not remove what the person has set up since. It takes no
 // body: one that names a member is 400.
@@ -67,10 +67,8 @@ func (m *Identity) resetFactors(w http.ResponseWriter, r *http.Request) {
 		problem(w, http.StatusUnauthorized, "unauthorized", "a token is needed", 0)
 		return
 	}
-	if r.ContentLength != 0 { // an empty object is no value either, as for an action of core's with no Input
-		if _, ok := (z0.Body{}).Read(w, r); !ok {
-			return
-		}
+	if _, ok := (z0.Body{}).Read(w, r); !ok { // nothing, or an empty object, as for an action of core's with no Input
+		return
 	}
 	ctx := r.Context()
 	var refused error
@@ -90,13 +88,7 @@ func (m *Identity) resetFactors(w http.ResponseWriter, r *http.Request) {
 			}
 		case !errors.Is(refused, z0.ErrForbidden):
 			return refused
-		default: // refused, nothing written: a user the administrator may not read is not found, as an unknown one
-			switch e := m.allowed(dtx.Context(), z0.Request{Resource: "user", Op: z0.OpGet, Old: rec}, p); {
-			case errors.Is(e, z0.ErrForbidden):
-				found = false
-			case e != nil:
-				return e
-			}
+		default: // refused since core asked, nothing written
 			return nil
 		}
 		had, err := m.resetFactorsOf(dtx, asString(rec["id"]))

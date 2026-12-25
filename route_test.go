@@ -283,8 +283,12 @@ func ovVerify(ctx context.Context, tok string) (Principal, error) {
 		}
 		return Principal{Actor: "n-ann", Kind: KindPerson, Audience: bothAud, Scopes: strings.Fields(string(scopes)), CheckScopes: true}, nil
 	}
-	p, err := apVerify(ctx, tok)
+	of, old := strings.CutPrefix(tok, "old.") // a sign-in of an hour ago, with a password
+	p, err := apVerify(ctx, of)
 	p.Audience = bothAud
+	if old {
+		p.Claims = map[string]any{"token_kind": "access", "amr": []string{"pwd"}, "auth_time": time.Now().Add(-time.Hour).Unix()}
+	}
 	return p, err
 }
 
@@ -316,10 +320,15 @@ func ovApp(t *testing.T, rows map[string]string) *obFix {
 // ovAppWith is ovApp over a pool whose configuration tune changes.
 func ovAppWith(t *testing.T, tune func(*pgxpool.Config), rows map[string]string) *obFix {
 	t.Helper()
+	return ovAppOf(t, tune, rows, false, ovServe)
+}
+
+// ovAppOf is ovAppWith whose dispatch is served by serve and marked AsksRows, or not.
+func ovAppOf(t *testing.T, tune func(*pgxpool.Config), rows map[string]string, asks bool, serve func(*Handler) http.Handler) *obFix {
+	t.Helper()
 	var h Handler
-	serve := ovServe(&h)
 	h, plug := WithPlugin(Plugin{Name: "post", Handler: Handler{Only: dispatchOnly}, Routes: []Route{
-		{Method: "POST", Path: "/carriers/{id}/dispatch", ID: "dispatch_carrier", Handler: serve},
+		{Method: "POST", Path: "/carriers/{id}/dispatch", ID: "dispatch_carrier", AsksRows: asks, Handler: serve(&h)},
 	}})
 	var tables []map[string]any
 	for _, x := range append(openTables(), table{outboxMessage{}, ""}, table{Carrier{}, ""}, table{Packet{}, ""}) {
@@ -452,6 +461,175 @@ func TestAnOverrideIsAlikeOnEveryPath(t *testing.T) {
 	mustHave(t, "the override after a plain item", code, b, 400, "invalid_batch", `"index":1`)
 	if f.packets() != before || f.version(id) != v {
 		t.Errorf("the refused batch left %d packets (want %d) and the carrier at version %d (want %d)", f.packets(), before, f.version(id), v)
+	}
+}
+
+// askingServe is a handler that keeps the promise of AsksRows: it asks the rows the dispatch as the caller, in its Do, then makes it. It counts its
+// calls, and answers its own refusal 418, so that a test tells it from core's.
+func askingServe(calls *atomic.Int32) func(h *Handler) http.Handler {
+	return func(h *Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			calls.Add(1)
+			p, _ := PrincipalFrom(r.Context())
+			var refused error
+			err := Do(r.Context(), AsHandlerFor(*h, p), func(tx Tx) error {
+				rec, _, err := tx.Get("carrier", r.PathValue("id"))
+				if err != nil {
+					return err
+				}
+				if refused = Allowed(tx.Context(), Request{Resource: "carrier", Op: OpPatch, Action: "dispatch", Old: rec, New: map[string]any{}}, p); refused != nil {
+					return refused
+				}
+				_, err = tx.Action("carrier", r.PathValue("id"), "dispatch", map[string]any{})
+				return err
+			})
+			switch {
+			case refused != nil:
+				w.WriteHeader(http.StatusTeapot)
+			case err != nil:
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+			default:
+				w.WriteHeader(http.StatusCreated)
+			}
+		})
+	}
+}
+
+// OverridePaths, marked_as_rest and hidden_is_refused: the control of a marked route (AsksRows) is offered where the rows let the caller do the action,
+// or would after a stronger login, and nowhere else; where it is absent the route answers core's refusal, with the row, before the handler is called,
+// on REST and on MCP. The same rows and the same handler with no mark: offered by the scope, and it is the handler that refuses.
+func TestAMarkedRouteIsOfferedAsTheRowsSay(t *testing.T) {
+	t.Parallel()
+	dispatch := func(when string) string {
+		return `{"key":"why","when":{"all":[{"field":"$request.action","eq":"dispatch"},` + when + `]},"then":{"effect":"deny"}}`
+	}
+	notBob := dispatch(`{"field":"$actor.id","eq":"n-bob"},{"field":"$request.handler","ne":"post"}`) // what the handler writes for him would pass
+	const old = `{"field":"$request.auth_age","gt":600}`
+	const bobReadsNone = `,{"key":"unread","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$actor.id","eq":"n-bob"}]},"then":{"effect":"deny"}}`
+	var calls [2]atomic.Int32
+	apps := map[string][2]*obFix{}
+	app := func(rows string, marked int) *obFix {
+		pair := apps[rows]
+		if pair[marked] == nil {
+			pair[marked] = ovAppOf(t, nil, map[string]string{"carrier": rows}, marked == 1, askingServe(&calls[marked]))
+			apps[rows] = pair
+		}
+		return pair[marked]
+	}
+	for _, c := range []struct {
+		name, rows, tok   string
+		offered, unmarked bool   // by the marked route, by the same one with no mark
+		code              int    // of the marked route
+		says              string // in its answer
+		plain             int    // of the route with no mark
+	}{
+		{"a yes", notBob, "n-ann.person", true, true, 201, "", 201},
+		{"a no", notBob, "n-bob.person", false, true, 403, `"row":"why"`, 418},
+		{"her agent", notBob, "n-ann.agent.n-bot", true, true, 201, "", 201},
+		{"a no that a new login lifts", dispatch(old), "old.n-ann.person", true, true, 401, "insufficient_user_authentication", 418},
+		{"rows that cannot decide", dispatch(`{"field":"$request.amr","has":"mfa"}`), "n-ann.person", false, true, 403, "undetermined", 418},
+		{"a token with no scope of it", notBob, ovTok("carriers:read"), false, false, 403, "insufficient_scope", 403},
+		{"a token with the scope", notBob, ovTok("carriers:read carriers:dispatch"), true, true, 201, "", 201},
+	} {
+		for marked, want := range []struct {
+			offered bool
+			code    int
+			says    string
+		}{{c.unmarked, c.plain, ""}, {c.offered, c.code, c.says}} {
+			what := fmt.Sprintf("%s, marked %v", c.name, marked == 1)
+			f := app(c.rows, marked)
+			id, before := f.carrier(""), calls[marked].Load()
+			version := f.version(id)
+			_, doc := f.do(c.tok, "GET", ovCarrierPath+id, "", "Accept", "application/vnd.z0+json")
+			var got struct {
+				Controls map[string]any `json:"_controls"`
+			}
+			if err := json.Unmarshal([]byte(doc), &got); err != nil {
+				t.Fatal(err)
+			}
+			if _, offered := got.Controls["dispatch"]; offered != want.offered || calls[marked].Load() != before || f.version(id) != version {
+				t.Errorf("%s: offered %v, want %v (the handler ran %d times, the carrier is at %d)", what, offered, want.offered, calls[marked].Load()-before, f.version(id))
+			}
+			code, b := f.dispatch(c.tok, id, "")
+			mustHave(t, what, code, b, want.code, want.says)
+			if ran := calls[marked].Load() - before; (ran == 1) != (code == 201 || code == 418) {
+				t.Errorf("%s: the handler ran %d times for a %d", what, ran, code)
+			}
+			if written := f.version(id) != version; written != (code == 201) {
+				t.Errorf("%s: written %v for a %d", what, written, code)
+			}
+		}
+	}
+
+	// MCP runs what the document offers and nothing else
+	f := app(notBob, 1)
+	ts := httptest.NewServer(f.a)
+	t.Cleanup(ts.Close)
+	for tok, want := range map[string]string{"n-ann.person": `"status":201`, "n-bob.person": "not offered now"} {
+		id := f.carrier("")
+		cs := mcpAs(t, ts.URL, tok)
+		if text, _ := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/carriers") + "/" + id, "control": "dispatch", "version": fmt.Sprintf(`"%d.z0"`, f.version(id))}); !strings.Contains(text, want) {
+			t.Errorf("MCP run as %s: %s, want %s", tok, text, want)
+		}
+	}
+
+	// an id that is not there, one that is no id and a record he may neither dispatch nor read are answered alike; what he may do and not read is done
+	g := app(notBob+bobReadsNone, 1)
+	id, before := g.carrier(""), calls[1].Load()
+	code, unread := g.dispatch("n-bob.person", id, "")
+	mustHave(t, "a carrier he may not read", code, unread, 404, "not_found")
+	for _, other := range []string{"00000000-0000-4000-8000-000000000404", "x"} {
+		if code, b := g.dispatch("n-bob.person", other, ""); code != 404 || b != unread {
+			t.Errorf("the id %s: %d %s, want the answer of the one he may not read: %s", other, code, b, unread)
+		}
+	}
+	if n := calls[1].Load(); n != before {
+		t.Errorf("the handler ran %d times for a 404", n-before)
+	}
+	only := app(strings.TrimPrefix(bobReadsNone, ","), 1)
+	code, b := only.dispatch("n-bob.person", only.carrier(""), "")
+	mustHave(t, "a carrier he may dispatch and not read", code, b, 201)
+}
+
+// OverridePaths, override_used_once on a marked route: four eyes on the dispatch. With no request nothing is offered, and core refuses before the
+// handler; the request with its vote is read as a get reads one, by the document, by core's question and by the handler's, and used by the write
+// alone, once.
+func TestAMarkedRouteReadsTheRequestItIsCited(t *testing.T) {
+	t.Parallel()
+	var calls atomic.Int32
+	f := ovAppOf(t, nil, map[string]string{"carrier": fourEyes("dispatch")}, true, askingServe(&calls))
+	id := f.carrier("")
+	offered := func(r string) bool {
+		t.Helper()
+		_, doc := f.do(apBob, "GET", ovCarrierPath+id, "", "Accept", "application/vnd.z0+json", "Approval-Request", r)
+		return strings.Contains(doc, "/dispatch")
+	}
+	code, b := f.dispatch(apBob, id, "")
+	mustHave(t, "with no request", code, b, 403, `"row":"four-eyes"`)
+	r := f.request(apBob, "dispatch_carrier", id)
+	if offered(r) {
+		t.Error("offered before the vote")
+	}
+	code, b = f.dispatch(apBob, id, r)
+	mustHave(t, "before the vote", code, b, 403, `"row":"four-eyes"`)
+	if code, b := f.vote(apAlice, r); code != 201 {
+		t.Fatalf("the vote: %d %s", code, b)
+	}
+	if !offered(r) || calls.Load() != 0 || f.status(r) != "open" {
+		t.Errorf("after the vote: offered %v, the handler ran %d times, the request is %v", offered(r), calls.Load(), f.status(r))
+	}
+	other := f.carrier("")
+	code, b = f.dispatch(apBob, other, r)
+	mustHave(t, "the request on another carrier", code, b, 403, `"row":"four-eyes"`)
+	code, b = f.dispatch(apBob, id, r)
+	mustHave(t, "the run", code, b, 201)
+	if f.status(r) != "used" || calls.Load() != 1 {
+		t.Errorf("after the run the request is %v and the handler ran %d times", f.status(r), calls.Load())
+	}
+	code, b = f.dispatch(apBob, id, r)
+	mustHave(t, "a second run", code, b, 403, `"row":"four-eyes"`)
+	if calls.Load() != 1 {
+		t.Errorf("the handler ran %d times", calls.Load())
 	}
 }
 
@@ -1157,6 +1335,33 @@ func TestAFlowCallsNoRouteOfAnAction(t *testing.T) {
 	}
 }
 
+// A Body of no fields takes no body at all, whatever its framing, and an empty object, as an action of core's with no Input does; it holds a body that
+// has a member, or is no object, to its fields.
+func TestABodyOfNoFieldsTakesNoBody(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		body   string
+		length int64
+		kind   string
+		code   int // 0: read
+	}{
+		"none":                 {"", 0, "", 0},
+		"an empty chunked one": {"", -1, "", 0},
+		"an empty object":      {"{}", 2, "application/json", 0},
+		"a member":             {`{"x":1}`, -1, "application/json", 400},
+		"a list":               {`[]`, 2, "application/json", 400},
+		"a text":               {"x", -1, "text/plain", 415},
+	} {
+		r := httptest.NewRequest("POST", "/", io.NopCloser(strings.NewReader(c.body)))
+		r.ContentLength = c.length
+		r.Header.Set("Content-Type", c.kind)
+		w := httptest.NewRecorder()
+		if rec, ok := (Body{}).Read(w, r); ok != (c.code == 0) || !ok && w.Code != c.code || ok && len(rec) != 0 {
+			t.Errorf("%s: read %v %v, answered %d, want %d", name, ok, rec, w.Code, c.code)
+		}
+	}
+}
+
 // CrossOrigin is the operation's, method and path: a GET marked CrossOrigin opens the GET of its path, never the POST of the same path
 // (a cross-origin POST is a 403, and the preflight of a POST is a 405), and the preflight of the GET is core's (204), never the handler's.
 func TestCrossOriginIsKeyedByMethodAndPath(t *testing.T) {
@@ -1215,6 +1420,9 @@ func TestStartRefusesABadRoute(t *testing.T) {
 		"bad body":               {[]Route{{Method: "POST", Path: "/a", ID: "a", Handler: ok, Body: Body{JSON("x")}}}, "a value of a bounded type"},
 		"bad answer":             {[]Route{{Method: "POST", Path: "/a", ID: "a", Handler: ok, Answer: Body{String("x"), String("x")}}}, "Answer:"},
 		"ID of batch":            {[]Route{pub("batch", "/a")}, "is another operation's"},
+		"a mark on no action":    {[]Route{{Method: "POST", Path: "/a", ID: "a", Public: true, AsksRows: true, Handler: ok}}, "AsksRows is for the route of an action"},
+		"a mark with no control": {[]Route{{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", AsksRows: true, NoControl: true, Handler: ok}}, "AsksRows is for a route with a control and no Body"},
+		"a mark with a body":     {[]Route{{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", AsksRows: true, Body: Body{String("x")}, Handler: ok}}, "AsksRows is for a route with a control and no Body"},
 		"override ID wrong path": {[]Route{{Method: "POST", Path: "/mailbags/{id}/shut", ID: "seal_mailbag", Handler: ok}}, "an override has the method and the path of its row"},
 		"override wrong method":  {[]Route{{Method: "PUT", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Handler: ok}}, "an override has the method and the path of its row"},
 		"override public":        {[]Route{{Method: "POST", Path: "/mailbags/{id}/seal", ID: "seal_mailbag", Public: true, Handler: ok}}, "an override is behind the token"},

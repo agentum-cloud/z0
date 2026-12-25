@@ -24,6 +24,49 @@ func AllowedOn(ctx context.Context, tx model.Tx, peers map[string]model.Resource
 	return judge(ctx, &reader{tx: tx, peers: peers}, peers, req, true)
 }
 
+// AskAction asks, in tx, whether the rows let the caller of ctx make the action m of r on the live record id, with nothing in its body: the
+// question a handler that owns m asks in its own Do ([AsOnlyOwner]), asked by core before it calls that handler. found is false for a record that is
+// not there, and for one the rows refuse the action and a get: the two are answered alike, as an action of core's own is. A refusal is as the
+// rows made it, with its row. It writes nothing.
+// Law: OverridePaths.core_first_needs_no_promise
+func AskAction(ctx context.Context, tx model.Tx, r model.Resource, m model.Action, id string) (found bool, err error) {
+	id = model.CanonicalID(id)
+	if _, ok, err := GetLive(tx, r.Name, id); err != nil || !ok {
+		return false, err
+	}
+	next := map[string]any{}
+	if !m.Any && m.Field != "" {
+		next[m.Field] = m.To
+	}
+	var said model.Judged
+	err = AllowedIn(model.WithAsked(asOwnerOf(ctx, r, m), &said), tx, r.Peers,
+		model.Request{Resource: r.Name, Op: model.OpPatch, Action: m.Name, Old: map[string]any{"id": id}, New: next})
+	if _, refused := errors.AsType[*model.Refusal](err); !refused {
+		return err == nil, err
+	}
+	if said.Refusal != nil {
+		err = said.Refusal
+	}
+	switch _, can, gerr := get(ctx, tx, r, id, false); {
+	case gerr == nil && !can:
+		return false, nil
+	case gerr != nil:
+		if _, refused := errors.AsType[*model.Refusal](gerr); refused {
+			return false, nil
+		}
+		return false, gerr
+	}
+	return true, err
+}
+
+// asOwnerOf is ctx for core's own question of the action m of r, which a handler's Only may claim: the question passes the claim as that handler's
+// own would, and the rows judge it unmarked. The context is the question's alone.
+// Law: OverridePaths.owner_asks_what_core_asks
+func asOwnerOf(ctx context.Context, r model.Resource, m model.Action) context.Context {
+	h, _ := r.ActionOwner(m.Name)
+	return AsOnlyOwner(model.WithQuestion(ctx), h)
+}
+
 // allowed is judge of a record read through rd: the question every caller but AllowedOn asks, a question a rule asks inside included.
 func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request) error {
 	return judge(ctx, rd, peers, req, false)

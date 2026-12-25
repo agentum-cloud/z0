@@ -145,8 +145,13 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 // distinct limiting-row or mask condition that reads data, per record; the empty list, never none, when the control
 // stays and no verdict came (an error of the rule, a missing scope, a step-up, a row no row decided); nil for every other operation, when
 // the rule says nothing of fields, and when nothing limits a field and the mask hides nothing on the record.
+//
+// The action of a module's route that asks the rows itself (model.Served.AsksRows) is asked as its handler's own question is, and offered on a yes and on
+// the step-up alone.
+// Law: OverridePaths.marked_as_rest
 func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (denied bool, writable []string, err error) {
 	var rec model.Record
+	asked := false             // the action is a route's
 	ctx = model.WithProbe(ctx) // the refusal hides the control and is sent to no one: no row nearest is named
 	if op == model.OpPatch {
 		ctx = model.WithWritesAsked(ctx)
@@ -172,6 +177,9 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 		}
 	}
 	if m, ok := r.ActionByName(string(op)); ok && old != nil { // an action is asked as the write would: a patch that makes it, its input left out
+		if asked = m.Served != nil; asked { // (only a route that asks the rows is probed: rest.controlOps)
+			ctx = asOwnerOf(ctx, r, m)
+		}
 		req.Op, req.Action = model.OpPatch, m.Name
 		rec = maps.Clone(old)
 		if !m.Any && m.Field != "" {
@@ -184,7 +192,7 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	in, err := admits(ctx, rd, r, req, old, rec)
 	if ref, refused := errors.AsType[*model.Refusal](err); refused {
 		// a denial; a rule that failed has a cause, a token that lacks a scope its scopes, a refusal a stronger login lifts its step-up
-		denied = ref.Cause == nil && len(ref.Scopes) == 0 && (ref.Why == nil || !ref.Why.StepUp)
+		denied = (asked || ref.Cause == nil && len(ref.Scopes) == 0) && (ref.Why == nil || !ref.Why.StepUp) // of a route, a rule that fails refuses before the handler: nothing is offered
 		if op == model.OpPatch && denied && ref.Why != nil && ref.Why.Code == model.CodeUndetermined {
 			denied = false // a row no row decided (a deny or an allow row the record cannot be judged by): no verdict, so the control of a patch stays
 		}

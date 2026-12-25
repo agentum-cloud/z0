@@ -127,12 +127,16 @@ func (b Body) formFaults() (out []string) {
 // Read reads the request body as one JSON object and checks it; in a Form route (a [Route] with Form) as one application/x-www-form-urlencoded
 // form, each member once, and checks that the same way. It answers 415 when the Content-Type is not the one the route takes, 413 above
 // the size the fields bound (twelve bytes for each character of a text field's longest value: a character may be a JSON escape pair),
-// and 400 for anything else wrong, none of it echoing a value, and reports false then: the handler returns. Values are as sent.
+// and 400 for anything else wrong, none of it echoing a value, and reports false then: the handler returns. Values are as sent. A Body of no
+// fields takes no body at all too, however it is framed, as an action of core's with no Input does.
 func (b Body) Read(w http.ResponseWriter, r *http.Request) (map[string]any, bool) {
 	fs, err := b.fields()
 	if err != nil {
 		http.Error(w, "the body of this route is declared wrongly", http.StatusInternalServerError)
 		return nil, false
+	}
+	if len(fs) == 0 && rest.EmptyBody(r) {
+		return map[string]any{}, true
 	}
 	rec, ok := rest.ReadBody(w, r, bodyLimit(fs), func(rec model.Record) error { return checkFields(fs, rec) })
 	return rec, ok

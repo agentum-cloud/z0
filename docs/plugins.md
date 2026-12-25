@@ -13,7 +13,7 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   one of another name is refused at the start, exit 2, naming both types.
 - `Routes`: the routes the plugin serves itself, each a `z0.Route{Method, Path, ID, Summary, Public, Authorization, CrossOrigin, CrossSite, Form,
   Body,
-  Answer, Status, NoControl, Calls, Handler}`. It is the one way to mount an `http.Handler`: the route has its operationId, its way of authenticating and
+  Answer, Status, NoControl, AsksRows, Calls, Handler}`. It is the one way to mount an `http.Handler`: the route has its operationId, its way of authenticating and
   its OpenAPI entry, declared once. A path is exact and served by its method (another method is 405 with `Allow`, HEAD is served by GET); one
   public GET route may end in `{name...}` and serve every clean path below its prefix (a bundle of files). A route whose ID, method and path are
   those of an action of the plugin's `Handler.Only` is that action's *override*: core authenticates, refuses a token without the action's scope
@@ -38,7 +38,7 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   action of `Only` stays refused to every question (z0-laws `ModuleWrite.only_owner_asks`; identity's `reset_factors` is the example).
   **REST and MCP reach the override alike.** The
   document of the record offers the action's control to a token that holds the action's scope (and to one z0 does not check), never to a
-  visitor, and never by the question of the rows (the `Only` claim refuses a client's own question): MCP's `run` runs the route in process, with
+  visitor, and by the question of the rows only when the route says `AsksRows` (below; the `Only` claim refuses a client's own question): MCP's `run` runs the route in process, with
   the caller's `RemoteAddr` and `X-Forwarded-For` (stdio: `127.0.0.1`), so it gets what REST gets, the module's limits by address included. A
   module's override runs on its route and on MCP, not in `/batch`: a batch item of the action is refused 400 `invalid_batch`, since its handler may
   commit a refusal of its own (a count of failed codes) that a batch would roll back (core's actions on the outbox are the exception, see
@@ -48,7 +48,15 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   again as a safe try, and no flow calls it (the save of a definition that does is refused, `not_supported`). The control also carries the
   `If-Match` of the record, and the OpenAPI operation asks for it: compare it with the `version` of the record inside the handler's `Do`, after the
   rows have answered, and answer 428 for none or `*` and 412 for another version. Core cannot do it for the handler, whose transaction reads the
-  record. An override reads JSON (no `Form`) and answers a control with 204, or with a z0 Hypermedia document: another JSON answer is one z0 UI cannot read.
+  record.
+  **`AsksRows` is for a handler that asks the rows this very action, on the record of the path, as the caller** (`z0.Allowed` with
+  `z0.PrincipalFrom`, inside its `Do`, before it writes), as `reset_factors` of `contrib/identity` does. Core then asks them the same question. The
+  document offers the control where they say yes, or a no that a stronger login would lift, so nobody sees a button that always answers 403; and the
+  route is refused before the handler is called: 404 for a record that is not there or that the caller may not read, then the 403, or the 401 that
+  asks for the stronger login. The handler still asks in its `Do`, for what changed in between. Both questions read a cited `Approval-Request` as a get
+  reads one, and the first write alone uses it. The start refuses the mark on a route with a `Body` or with `NoControl`. Without the mark the
+  control stands on the scope alone: a handler whose rows name it (`$request.handler`) may work where the caller's own question would be refused.
+  An override reads JSON (no `Form`) and answers a control with 204, or with a z0 Hypermedia document: another JSON answer is one z0 UI cannot read.
   **`NoControl` is for a step of a page or a program**, such as a mailed code or the answer of an authenticator: no document offers it, for a
   person or an agent, so MCP does not run it. Its route, its scope and its rows stay as they are, and the catalogue lists it, with
   `if_match` false: no document gives its caller a version.

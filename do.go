@@ -170,6 +170,9 @@ func inTx(actx context.Context, peers map[string]model.Resource, raw pgx.Tx, mtx
 	c := context.WithValue(actx, doKey{}, state)
 	d := engine.NewHandle(c, mtx, peers, model.StampOf(c))
 	c = model.WithAsker(c, d.Allowed) // z0.Allowed(tx.Context(), ...) reads this transaction
+	if bind != nil {                  // a question of the handler's reads the citation; its writes, made with d's context, bind it once or not at all
+		c = appr.Reading(c, mtx, peers)
+	}
 	err := fn(Tx{state: state, ctx: c, d: d, raw: raw, mtx: mtx, peers: peers})
 	if f := state.failed(); f != nil {
 		return f

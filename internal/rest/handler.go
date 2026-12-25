@@ -329,7 +329,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		var named engine.Names // a PUT's: the members the client sent, before the Defaults
 		var shown any          // what the request asked for, with its Secret values cut, to tell the same request from another under one Idempotency-Key
 		if op.Body != model.BodyNone {
-			if op.Body == model.BodyAction && req.Header.Get("Content-Type") == "" && emptyBody(req) { // an action with nothing to input is posted with no body, of any framing
+			if op.Body == model.BodyAction && req.Header.Get("Content-Type") == "" && EmptyBody(req) { // an action with nothing to input is posted with no body, of any framing
 				body = model.Record{}
 			} else if b, ok := readObject(w, req, maxBody); !ok {
 				return
@@ -346,7 +346,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 				return
 			}
 			shown = hideSecrets(h.r, body) // the members of an action are inputs, which are fields of the resource
-		} else if op.Action != nil && !emptyBody(req) { // an action with no Input takes no member: a body that names one is refused, not ignored
+		} else if op.Action != nil && !EmptyBody(req) { // an action with no Input takes no member: a body that names one is refused, not ignored
 			extra, ok := readObject(w, req, maxBody)
 			if !ok {
 				return
@@ -570,9 +570,9 @@ func jsonBody(req *http.Request) bool {
 	return err == nil && (mt == "application/json" || req.Method == http.MethodPatch && mt == "application/merge-patch+json")
 }
 
-// emptyBody says the request carries no body, whatever the framing: no Content-Length, a length of 0, or a chunked body that ends at once.
+// EmptyBody says the request carries no body, whatever the framing: no Content-Length, a length of 0, or a chunked body that ends at once.
 // A body of unknown length is read one byte ahead, and that byte is put back for the read that follows.
-func emptyBody(req *http.Request) bool {
+func EmptyBody(req *http.Request) bool {
 	if req.Body == nil || req.Body == http.NoBody || req.ContentLength == 0 {
 		return true
 	}

@@ -32,7 +32,7 @@ import (
 // handler is then that action's single server. Core authenticates, refuses a token that lacks the action's scope (403 insufficient_scope)
 // and an Idempotency-Key (400), and then calls the handler, which does its work with [Do] so that the rows of the permission table judge it.
 // Both paths reach the handler through those same checks: the route, and MCP's run, which runs the route in process (the document offers the
-// action's control to a token that holds its scope, never to a visitor) with the caller's address. /batch refuses the action (400): the handler
+// action's control to a token that holds its scope, never to a visitor, and with AsksRows only where the rows allow it) with the caller's address. /batch refuses the action (400): the handler
 // may commit a refusal of its own (a count of failures), which a batch would roll back. A citation of an approval_request (the header
 // Approval-Request, MCP's approval_request) binds the first write of the handler's first Do, which must be the action itself on its record
 // ([Tx.Action]). A citation the request does not allow fails that Do with an error that matches [ErrForbidden] (z0 has no public name for
@@ -67,6 +67,15 @@ type Route struct {
 	// mailed, the answer of an authenticator) and that nobody runs from the record. The route, its scope and its rows stay as they are; a client
 	// that knows the action sends it by its path, and one that runs controls alone (z0 UI, MCP) does not have it.
 	NoControl bool
+	// AsksRows says that the handler of an override asks the rows this very action, on the record of the path, as the caller: [Allowed] with
+	// [PrincipalFrom] of the request, in its own [Do], before it writes. Core then asks them too. A document offers the control where they say yes, or
+	// a no that a stronger login would lift, as it offers core's own actions, and not by the scope alone; and the route is refused before the handler
+	// is called: 404 for a record that is not there or that the caller may not read, else the 403, or the 401 that asks for the stronger login. So the
+	// mark cannot be false. The handler still asks in its Do: that answer is the one its writes stand on. A citation of an approval_request is read by
+	// both questions as a get reads it, and is used by the first write alone. Not for a route with a Body, which the question would need, nor with
+	// NoControl. Without it the control stands on the scope: a handler whose rows name it ($request.handler) works where the caller's own question is
+	// refused.
+	AsksRows bool
 	// Calls are the operationIds of the operations the handler calls inside: of resources, or of other routes.
 	Calls   []string
 	Handler http.Handler
@@ -159,7 +168,7 @@ func (c config) overrides(rs []model.Resource) []routeDecl {
 func (c config) mounted(rs []model.Resource) []model.Resource {
 	rs = slices.Clone(rs)
 	for _, d := range c.overrides(rs) {
-		served := &model.Served{NoControl: d.NoControl}
+		served := &model.Served{NoControl: d.NoControl, AsksRows: d.AsksRows}
 		served.Body, _ = d.Body.fields()
 		for i, r := range rs {
 			if j := slices.IndexFunc(r.Actions, func(m model.Action) bool { return m.ID(r) == d.ID }); j >= 0 && d.Handler != nil {
@@ -562,6 +571,9 @@ func (c config) oneRoute(d routeDecl, rows map[string]catalogueRow, known, taken
 	if d.NoControl {
 		fault("NoControl is for the route of an action: any other has no control")
 	}
+	if d.AsksRows {
+		fault("AsksRows is for the route of an action: the rows are asked of nothing else")
+	}
 	if len(d.Calls) > 0 && !d.Public {
 		fault("a route behind the token that overrides no action makes no Calls: it only reads")
 	}
@@ -600,6 +612,9 @@ func (c config) overrideFault(d routeDecl, row catalogueRow) (out []string) {
 	}
 	if d.Form {
 		fault("an override reads JSON, as the control of every action does: it is no Form")
+	}
+	if d.AsksRows && (d.NoControl || len(d.Body) > 0) {
+		fault("AsksRows is for a route with a control and no Body: core asks the rows before it reads a body, and offers the control as they answer")
 	}
 	return out
 }

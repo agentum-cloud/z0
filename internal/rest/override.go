@@ -5,8 +5,10 @@ package rest
 
 import (
 	"context"
+	"errors"
 	"net/http"
 
+	"github.com/agentum-cloud/z0/internal/approval"
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -29,8 +31,40 @@ func (h resourceHandler) override(op operation) http.HandlerFunc {
 			h.forbidden(w, req, err)
 			return
 		}
+		req = req.WithContext(ctx)
+		if op.Action.Served.AsksRows && !h.asked(w, req, op) {
+			return
+		}
 		op.override.ServeHTTP(w, req.WithContext(model.WithAnswered(ctx, nil))) // the handler's own writes are no judgement of this request: its refusal is handed to no caller
 	}
+}
+
+// asked puts the question of the marked row op (z0.Route.AsksRows) to the rows before its handler is called, in a snapshot of its own, and says whether
+// they allow it; else it has answered: 404 for a record that is not there or that the caller may not read, the 403 or the 401 of a stronger login for
+// a no. The context of req is the handler's own (overridden: the caller, the scope asked already, the citation pending), which is read here and
+// not used up.
+// Law: OverridePaths.hidden_is_refused
+func (h resourceHandler) asked(w http.ResponseWriter, req *http.Request, op operation) bool {
+	var found bool
+	var no error // the rows' no: an answer of the View, not a failure of it
+	err := h.store.View(req.Context(), func(tx model.Tx) (err error) {
+		found, err = engine.AskAction(approval.Reading(req.Context(), tx, h.r.Peers), tx, h.r, *op.Action, h.id(req))
+		if no = nil; errors.Is(err, model.ErrForbidden) {
+			no, err = err, nil
+		}
+		return err
+	})
+	switch {
+	case err != nil:
+		h.fail(w, req, err)
+	case !found:
+		problem(w, http.StatusNotFound, model.CodeNotFound, model.TextNotFound)
+	case no != nil:
+		h.forbidden(w, req, no)
+	default:
+		return true
+	}
+	return false
 }
 
 // overridden is the context the handler of the override row op of r runs with, on every path (the route, and an MCP run through the route):
@@ -58,9 +92,9 @@ func overridden(ctx context.Context, r model.Resource, op operation, id, rid str
 	return model.WithCovered(ctx, a.ID, a.Via), nil
 }
 
-// offered says the control of op, a row a module serves (WithOverride), is offered to the request: on the row's scope for its token alone
-// (AsOperation), never on the question of the row's rules (the rows judge the writes of the Do, which no question about the row foresees; an
-// action that a module's Only claims refuses a client's own question); a visitor and a request with no actor get none. The law is of the routes
+// offered says the control of op, a row a module serves (WithOverride), is offered to the request by the row's scope for its token
+// (AsOperation). With no mark (z0.Route.AsksRows) that is all: the rows judge the writes of the Do, which no question about the row foresees, and an
+// action that a module's Only claims refuses a client's own question. A visitor and a request with no actor get none. The law is of the routes
 // that are controls: one with NoControl (shows) has none for any token, so MCP, which runs controls alone, does not run it and REST does.
 // Law: OverridePaths.mcp_as_rest
 func offered(req *http.Request, r model.Resource, op operation) bool {

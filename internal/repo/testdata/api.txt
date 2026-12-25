@@ -543,6 +543,8 @@ type Route struct {
 
 	NoControl bool
 
+	AsksRows bool
+
 	Calls   []string
 	Handler http.Handler
 }

@@ -25,12 +25,13 @@ var userinfoScopes = []string{"routes:" + idUserinfo, "routes:" + idUserinfoPost
 // (P) at the root of the host, with the public documents. The start checks each against its row.
 func (m *Identity) routes() []z0.Route {
 	rs := slices.Concat([]z0.Route{{
-		Method:  http.MethodPost,
-		Path:    "/users/{id}/reset_factors",
-		ID:      "reset_factors_user",
-		Summary: "An administrator removes the user's second factor and recovery codes: the user's keys, consents and links of before are deleted with them",
-		Status:  http.StatusNoContent,
-		Handler: http.HandlerFunc(m.resetFactors),
+		Method:   http.MethodPost,
+		Path:     "/users/{id}/reset_factors",
+		ID:       "reset_factors_user",
+		Summary:  "An administrator removes the user's second factor and recovery codes: the user's keys, consents and links of before are deleted with them",
+		Status:   http.StatusNoContent,
+		AsksRows: true,
+		Handler:  http.HandlerFunc(m.resetFactors),
 	}}, m.ownRoutes(), m.signInRoutes(), m.tokenRoutes())
 	if m.provider() {
 		rs = slices.Concat(rs, m.pageRoutes(), m.protocolRoutes())

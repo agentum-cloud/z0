@@ -486,6 +486,19 @@ func Readable(ctx context.Context, tx model.Tx, resource, id, rid string, a mode
 	return err == nil && found && a.ID != "" && holds(ctx, req, resource, id, a.ID, a.Via, a.Kind)
 }
 
+// Reading is ctx, of an override whose handler asks the rows itself (model.Served.AsksRows), with the request it cites (model.Pending) bound as a get
+// binds one: when it is [Readable] in tx for the record of the row. A question asked with it counts the votes; the citation stays pending, and the
+// first write of the handler's first Do alone uses it. Any other ctx comes back as it is.
+// Law: OverridePaths.owner_asks_what_core_asks
+func Reading(ctx context.Context, tx model.Tx, peers map[string]model.Resource) context.Context {
+	p := model.PendingFrom(ctx)
+	_, kept := peers[model.ResApprovalRequest]
+	if p == nil || !kept || p.Op.Action == nil || p.Op.Action.Served == nil || !p.Op.Action.Served.AsksRows || !Readable(ctx, tx, p.Resource, p.Record, p.ID, model.ActorFrom(ctx)) {
+		return ctx
+	}
+	return model.Verified(ctx, model.CitationFor(ctx, p.ID, p.Resource, p.Record))
+}
+
 // holds says the request req is live, open and not past its end, and was made by the principal (actor, via, kind) for this resource and
 // record: the test a read and a run both put to the request they cite.
 func holds(ctx context.Context, req model.Record, resource, id, actor, via string, kind model.Kind) bool {

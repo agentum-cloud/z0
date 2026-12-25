@@ -356,21 +356,21 @@ func offerKind(rec model.Record) int {
 	return forDeleted
 }
 
-// shows says the document of the record id ("" the collection) offers the control of op: a row a module serves by its scope alone (offered),
-// and never when its route is no control (a step of a page or a program: z0.Route.NoControl); any other by the probe (denied).
+// shows says the document of the record id ("" the collection) offers the control of op: any row by the probe (denied), and a row a module serves by its
+// scope besides (offered), and never when its route is no control (a step of a page or a program: z0.Route.NoControl).
 func (h resourceHandler) shows(req *http.Request, op operation, denied engine.Denied, id string) bool {
-	if op.override != nil {
-		return !op.Action.Served.NoControl && offered(req, h.r, op)
+	if op.override != nil && (op.Action.Served.NoControl || !offered(req, h.r, op)) {
+		return false
 	}
 	return !denied.Has(h.r.Name, id, model.Op(op.Name))
 }
 
 // controlOps reads the table of operations: the write operations of r that a live record, a deleted one and the collection
-// offer. The probe asks the rule about exactly these, so a new row of the table is probed with no other change. A row a module serves is not
-// probed: its control is offered on its scope (offered).
+// offer. The probe asks the rule about exactly these, so a new row of the table is probed with no other change. A row a module serves is
+// probed only when its handler asks the rows itself (z0.Route.AsksRows); of any other the scope alone decides (offered).
 func controlOps(ops []operation) (out [3][]model.Op) {
 	for _, op := range ops {
-		if !op.Writes || op.override != nil {
+		if !op.Writes || op.override != nil && !op.Action.Served.AsksRows {
 			continue
 		}
 		a := model.Op(op.Name)
