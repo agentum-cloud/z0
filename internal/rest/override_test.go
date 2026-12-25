@@ -298,6 +298,9 @@ func TestTheNodesHoldTheBatchBody(t *testing.T) {
 				} `json:"operations"`
 			} `json:"properties"`
 		}
+		if len(nodes["create_job"].Fields) != 2 || nodes["go_job"].Fields != nil { // the fields of the job, and none for a route that reads nothing
+			t.Errorf("%s: the form of a create is %v and the one of go %v", name, nodes["create_job"].Fields, nodes["go_job"].Fields)
+		}
 		unmarshal(t, nodes["batch"].Input, &in)
 		variant, required, takes := false, false, false
 		for _, v := range in.Properties.Operations.Items.OneOf {
