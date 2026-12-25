@@ -76,7 +76,7 @@ func TestAnIndexIsMadeBeforeTheOneItReplacesGoes(t *testing.T) {
 	}
 }
 
-// TestATupleAddedToATableWithRows:the diff of an app that adds a unique tuple writes one partial CREATE UNIQUE INDEX over its
+// TestATupleAddedToATableWithRows: the diff of an app that adds a unique tuple writes one partial CREATE UNIQUE INDEX over its
 // columns; Lint flags it as it flags any new unique index over existing rows (MF101), and the file fails (23505) while two live
 // rows hold the pair, so the duplicates have to be removed first. A pair with a null member, and a deleted row, are no duplicate.
 func TestATupleAddedToATableWithRows(t *testing.T) {

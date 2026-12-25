@@ -2258,8 +2258,12 @@ func TestAWriteRacingAHandOverComesFirst(t *testing.T) {
 	}
 	ownedNotes(t, u, "n-ann,n-bob", rows, handler()) // ann is back: a set never declared before
 	ask := `{"operation":"create_decision","input":{"name":"d2"},"expires_at":"` + inAnHour() + `"}`
-	if code, n := race("/approval_requests", ask, "n-carol"); code != 403 || n != 1 {
+	// (503: the start of the other instance, within the request, took all the time a write has, so it is not run again. It is not made either.)
+	if code, n := race("/approval_requests", ask, "n-carol"); code != 403 && code != 503 || n != 1 {
 		t.Errorf("ann's request held across the hand-over: %d after %d judgements that let it, want 403 after one", code, n)
+	}
+	if code, b := f.do("n-ann.person", "POST", "/approval_requests", ask); code != 403 {
+		t.Errorf("the same request begun after it: %d %s, want 403", code, b)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM approval_requests WHERE status = 'open'`); n != 0 {
 		t.Errorf("%d requests are open after the hand-over, want none", n)

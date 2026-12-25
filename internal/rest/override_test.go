@@ -218,7 +218,7 @@ func TestAMarkedRowIsAskedBeforeItsHandler(t *testing.T) {
 	}
 }
 
-// A handler and the mark of its row (model.Action.Served) come together:with one and not the other the control and the catalogue would say that the
+// A handler and the mark of its row (model.Action.Served) come together: with one and not the other the control and the catalogue would say that the
 // route takes a key, or that the engine's action takes none.
 func TestAnOverrideIsAnActionMarkedServed(t *testing.T) {
 	t.Parallel()
@@ -467,7 +467,7 @@ func TestNoBodyIsAnActionAndNoOtherWrite(t *testing.T) {
 	}
 }
 
-// TestAHookStepUpIsA401WithNoRow:a Hook's z0.StepUp answers 401 step_up with the max_age, and names no table: the problem has no
+// TestAHookStepUpIsA401WithNoRow: a Hook's z0.StepUp answers 401 step_up with the max_age, and names no table: the problem has no
 // "decision" and no "row" member.
 func TestAHookStepUpIsA401WithNoRow(t *testing.T) {
 	t.Parallel()
