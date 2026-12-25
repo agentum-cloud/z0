@@ -1766,7 +1766,7 @@ func (Waiver) Actions() []Action {
 type Clerk struct{ Schema }
 
 func (Clerk) Fields() []Field {
-	return []Field{String("who").MaxLen(40).Filter(), Bool("lead").Default(false)}
+	return []Field{String("who").MaxLen(40).Filter(), Bool("lead").Default(false), Int("rank").Default(0)}
 }
 
 // waitsVerify is apVerify with a sign-in by password for n-eve, and a checked token with no scope to approve for n-fay.
@@ -1935,6 +1935,11 @@ func TestWhatWaitsForASecondPerson(t *testing.T) {
 		{name: "the writers against somebody else's id", inputs: votes, rows: []string{waMasked, needs, waDeny("not-alice", `{"field":"$request.writers","has":"n-alice"}`)}},
 
 		{name: "a count of who asks, which no list shows", inputs: votes + "," + waCount("mine", "clerk", mine), rows: []string{waEveryone, needs, waDeny("clerks-only", `{"field":"$input.mine","lt":1}`)}, clerks: none, word: true},
+		{name: "a count of who asks by another field of theirs, which no list shows, that holds", inputs: votes + "," + waCount("lead", "clerk", `{"all":[`+mine+`,{"field":"lead","eq":true}]}`), rows: []string{waEveryone, needs, waDeny("no-lead", `{"field":"$input.lead","gte":1}`)}, who: apDave, clerks: none},
+		{name: "a count of who asks by another field of theirs, which no list shows, that does not hold", inputs: votes + "," + waCount("lead", "clerk", `{"all":[`+mine+`,{"field":"lead","eq":true}]}`), rows: []string{waEveryone, needs, waDeny("no-lead", `{"field":"$input.lead","gte":1}`)}, clerks: none},
+		{name: "a count of who asks by another field of theirs, in a group", inputs: votes + "," + waCount("lead", "clerk", `{"all":[`+mine+`,{"any":[{"field":"lead","eq":true},{"field":"who","eq":"n-nobody"}]}]}`), rows: []string{waEveryone, needs, waDeny("no-lead", `{"field":"$input.lead","gte":1}`)}, clerks: none},
+		{name: "a count of who asks by another field of theirs, which the list shows", inputs: votes + "," + waCount("lead", "clerk", `{"all":[`+mine+`,{"field":"lead","eq":true}]}`), rows: []string{waEveryone, needs, waDeny("no-lead", `{"field":"$input.lead","gte":1}`)}, clerks: all, word: true},
+		{name: "a field of the record of who asks, which no list shows", inputs: votes + `,{"name":"rank","value":{"max":{"resource":"clerk","field":"rank","where":` + mine + `}}}`, rows: []string{waEveryone, needs, waDeny("high", `{"field":"$input.rank","gt":5}`)}, clerks: none},
 		{name: "a count of who asks by a hidden field of the record", inputs: votes + "," + waCount("mine", "clerk", `{"all":[`+mine+`,{"field":"lead","eq":{"ref":"$record.hold"}}]}`), rows: []string{waMasked, needs, waDeny("clerks-only", `{"field":"$input.mine","lt":1}`)}, clerks: all},
 		{name: "a count of others, which no list shows", inputs: votes + "," + waCount("leads", "clerk", `{"field":"lead","eq":true}`), rows: []string{waEveryone, needs, waDeny("no-lead", `{"field":"$input.leads","lt":1}`)}, clerks: none},
 		{name: "a count of others, whom the list shows", inputs: votes + "," + waCount("leads", "clerk", `{"field":"lead","eq":true}`), rows: []string{waEveryone, needs, waDeny("no-lead", `{"field":"$input.leads","lt":1}`)}, clerks: all, word: true},
@@ -1981,6 +1986,35 @@ func TestWhatWaitsForASecondPerson(t *testing.T) {
 		if code, b := f.do(who, "POST", "/waivers/"+id+"/approve", "", "If-Match", `"1.z0"`, "Approval-Request", r); code != 200 {
 			t.Errorf("%s: it was said to wait, and with the votes of the others it is %d %s", c.name, code, b)
 		}
+	}
+}
+
+// A record about the caller may hold what they may not read (that they are under review, say). What the rows ask of it changes no byte of what the
+// caller is told: not of the 403, not of the document, whether the flag is set or not.
+// Law: Controls.word_tells_nothing_new
+func TestAFlagOnTheRecordOfWhoAsksIsNotTold(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	f.rules("waiver", "", waEveryone)
+	id := f.make(apBob, "/waivers", `{"amount":5}`)
+	clerk := f.make(apDave, "/clerks", `{"who":"n-carol"}`)
+	f.rules("clerk", "", `{"key":"dave","when":{"field":"$actor.id","eq":"n-dave"},"then":{"effect":"allow"}}`)
+	f.rules("waiver", waCounted("")+","+waCount("review", "clerk", `{"all":[{"field":"who","eq":{"ref":"$actor.id"}},{"field":"lead","eq":true}]}`),
+		waEveryone, waDeny("needs-a-vote", waLacks(1)), waDeny("under-review", `{"field":"$input.review","gte":1}`))
+	told := func() string {
+		_, _, _, refusal := f.approve(apCarol, id)
+		code, doc := f.do(apCarol, "GET", "/waivers/"+id, "", "Accept", "application/vnd.z0+json")
+		if code != 200 || !strings.Contains(refusal, "needs-a-vote") || strings.Contains(refusal+doc, "approvable") {
+			t.Fatalf("the refusal %s and the document %d %s: want the row that asks for a vote, and no word", refusal, code, doc)
+		}
+		return refusal + doc
+	}
+	before := told()
+	if code, b := f.do(apDave, "PATCH", "/clerks/"+clerk, `{"lead":true}`, "If-Match", `"1.z0"`); code != 200 {
+		t.Fatalf("the flag: %d %s", code, b)
+	}
+	if after := told(); after != before {
+		t.Errorf("the flag changes what they are told:\n%s\n%s", before, after)
 	}
 }
 

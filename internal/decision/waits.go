@@ -406,8 +406,8 @@ func (w *word) values(vs []condition.Value) (bool, error) {
 	return true, nil
 }
 
-// value is told of a value. A read of records is when the caller may list them all with every field, or when it is pinned to records about the
-// caller; what it compares them with is told in either case.
+// value is told of a value. A read of records is when the caller may list them all with every field (no condition reads a Secret one), or when it
+// says no more than how many of them are about the caller ([pinned]); what it compares them with is told in either case.
 func (w *word) value(v condition.Value) (bool, error) {
 	if v.Kind == condition.Ref {
 		return w.ref(v.Slot, v.Field)
@@ -431,22 +431,34 @@ func (w *word) value(v condition.Value) (bool, error) {
 				}
 			}
 		})
-		if err != nil || !ok || pinned(*v.Where) {
+		if err != nil || !ok || pinned(v) {
 			return ok && err == nil, err
 		}
 	}
 	return w.whole(v.Resource)
 }
 
-// pinned says the where n keeps records about the caller alone: one of its top-level tests is that a field is their id.
-func pinned(n condition.Node) bool {
-	conj := []condition.Node{n}
-	if n.Op == model.All {
-		conj = n.Subs
+// pinned says v, a read with a where, counts the records about the caller and says nothing else of them: one of the top-level tests of its where is
+// that a field is their id, and none is of another field. A record about the caller may hold what they may not read (that they are under review).
+func pinned(v condition.Value) bool {
+	if v.Kind != condition.Aggregate || model.Agg(v.Fn) != model.AggCount {
+		return false
 	}
-	return slices.ContainsFunc(conj, func(a condition.Node) bool {
+	conj := []condition.Node{*v.Where}
+	if v.Where.Op == model.All {
+		conj = v.Where.Subs
+	}
+	i := slices.IndexFunc(conj, func(a condition.Node) bool {
 		return a.Op == model.Eq && !strings.HasPrefix(a.Field, "$") && len(a.Vals) == 1 && a.Vals[0].Kind == condition.Ref && a.Vals[0].RefText() == "$actor.id"
 	})
+	if i < 0 {
+		return false
+	}
+	alone := true
+	v.Where.Atoms(func(a *condition.Node) {
+		alone = alone && (strings.HasPrefix(a.Field, "$") || a.Field == conj[i].Field)
+	})
+	return alone
 }
 
 // sure says the condition n reads no citation and is TRUE or FALSE whatever the record holds, and the same of the stored record and of the one
