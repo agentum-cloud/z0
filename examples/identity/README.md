@@ -7,7 +7,7 @@ the module's sign-in. `main.go` is the whole app, about 120 lines and the mail:
 - `Note`: a resource whose rows (`seed.json`) read the actor (you see and change your own notes only: `e2e_test.go` checks that a second user sees none).
   Each operation has its own scope (`notes:read`, `notes:list`, `notes:create`, `notes:update`, `notes:patch`, `notes:delete`), `z0.Scopes(resources())` lists
   them and `identity.WithScopes` takes that list; z0 holds a key or a client's token to the scope of the operation, so no row asks for it.
-- `ui.New([]z0.Interface{Note{}}, ui.WithSession(id.Session()), ui.WithLogout("/end_session"))`: the screens, the sign-in in front of them and the sign-out. `Config.Issuer`
+- `ui.New([]z0.Interface{Note{}}, ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"))`: the screens, the sign-in in front of them, the sign-out and the person's own account. `Config.Issuer`
   turns the pages of the sign-in on and makes the app an authorization server; who may sign up is then a client's mode, so a sign-up names one, `notes`, a record of `seed.json`.
 - `identity.New`, then `z0.Run` with the module's `Plugin()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
   `/auth/otp`, `/auth/otp/verify`, `/token` and `/revoke` are the module's routes, `POST /users/{id}/change_password` and `/users/{id}/request_email_change` its overrides of two actions of `user`; a key is core's `POST /api_keys`.
@@ -27,6 +27,7 @@ for f in z0/migrations/*.sql; do                          # apply the migrations
   docker compose -p z0-identity-example exec -T db psql -U z0 -d z0 -v ON_ERROR_STOP=1 -q < "$f"
 done
 export APP_KEK=$(openssl rand -hex 32)                     # the key encryption key: keep it (an .env file out of git); a new one opens nothing sealed before
+export Z0_OWNER=owner@example.com                          # who may invite people and disable an account, declared by the deploy
 DATABASE_URL=postgres://z0:z0@127.0.0.1:5480/z0 go run .   # serves on http://localhost:8080; the mail goes to Mailpit
 ```
 
@@ -69,7 +70,13 @@ curl -s -o /dev/null -w '%{http_code}\n' $B/notes -H "Authorization: Bearer $KEY
 ```
 
 Now open http://localhost:8080/app in Chrome or Firefox (Safari keeps no `Secure` cookie from `http://localhost`) and sign in as ann@example.com with the last password: the
-note made in step 3 is there. The screens read; they do not write yet. An example has no page to sign up: steps 1 and 2 are how a person comes in.
+note made in step 3 is there, and she can change it and write another. "Your account", in the menu of her name, is where she changes the password and sets up a second factor.
+
+**The owner invites the others.** The app was started with `Z0_OWNER=owner@example.com`, so the first start made that account, with no password. On the sign-in page press "Forgot your password?", type
+that address, take the code from the inbox and choose a password. Signed in, the owner has "Users" and "Invitations" in the group "System" of the menu. A new invitation sends a mail with a link; whoever opens it
+chooses a password and signs in. What ends or opens somebody's way in wants a sign-in of the last five minutes, so the page may ask for the password again. The rows that say so are `owners-…` in `seed.json`.
+
+There is no page to sign up without an invitation: steps 1 and 2 are how.
 
 A login is limited to 5 attempts per 15 minutes for one email from one address, a good login too: a sixth one is a 429 with `Retry-After`.
 

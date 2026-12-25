@@ -72,6 +72,8 @@ export interface UIConfig {
   login?: string
   /** A path of the application that a plain GET opens to sign out; absent when the application gave none. */
   logout?: string
+  /** A path of the application with the person's own account; absent when the application gave none. */
+  account?: string
   assets: string[]
   resources: Record<string, ResourceConfig>
   menus: MenuConfig[]
@@ -216,6 +218,7 @@ export function parseConfig(source: string): UIConfig {
   if (version !== PROTOCOL) throw new ConfigError('version', String(PROTOCOL), typeof version === 'string' || typeof version === 'number' ? String(version) : undefined)
   const login = appPath(o['login'], 'login')
   const logout = appPath(o['logout'], 'logout')
+  const account = appPath(o['account'], 'account')
   const prefix = text(o['prefix'], 'prefix')
   if (!isAppPath(prefix)) throw new ConfigError('prefix', 'a clean path of the application')
   return {
@@ -227,6 +230,7 @@ export function parseConfig(source: string): UIConfig {
     api: text(o['api'], 'api'),
     ...(login === undefined ? {} : { login }),
     ...(logout === undefined ? {} : { logout }),
+    ...(account === undefined ? {} : { account }),
     assets: texts(o['assets'], 'assets'),
     resources: table(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)] as const)),
     menus: list(o['menus'], 'menus', menu),

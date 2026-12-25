@@ -171,21 +171,25 @@ describe('the person at the foot', () => {
     jar.mockRestore()
   })
 
-  it('signs out by a plain link of the application, and has none when the application gave none or one that is no path of it', () => {
+  it('leads to the account and signs out by plain links of the application, and has none when the application gave none or one that is no path of it', () => {
     shell()
-    expect(within(menu()).getByRole('menuitem', { name: 'Sign out' }).getAttribute('href')).toBe('/end_session')
-    for (const logout of [undefined, 'javascript:alert(1)', '//evil.example/x']) {
+    expect(within(menu()).getAllByRole('menuitem').map((item) => [item.textContent, item.getAttribute('href')])).toEqual([
+      ['Your account', '/account'],
+      ['Sign out', '/end_session'],
+    ])
+    for (const href of [undefined, 'javascript:alert(1)', '//evil.example/x']) {
       cleanup()
       const config: UIConfig = { ...golden }
       delete config.logout
+      delete config.account
       render(
         <PrefixContext value="/app">
-          <Shell config={logout === undefined ? config : { ...config, logout }} menus={[OWN]} path="/orders" trail={{ title: 'Orders' }}>
+          <Shell config={href === undefined ? config : { ...config, logout: href, account: href }} menus={[OWN]} path="/orders" trail={{ title: 'Orders' }}>
             x
           </Shell>
         </PrefixContext>,
       )
-      expect(within(menu()).queryByRole('menuitem', { name: 'Sign out' })).toBeNull()
+      expect(within(menu()).queryByRole('menuitem')).toBeNull()
     }
   })
 })

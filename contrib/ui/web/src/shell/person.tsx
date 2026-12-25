@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { ChevronsUpDown, LogOut, type LucideIcon, Monitor, Moon, Sun } from 'lucide-react'
+import { ChevronsUpDown, CircleUser, LogOut, type LucideIcon, Monitor, Moon, Sun } from 'lucide-react'
 import { use, useEffect, useState } from 'react'
 import { Avatar, AvatarFallback } from '../components/ui/avatar'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
@@ -16,8 +16,11 @@ import { initials } from './menu'
 const LABELS: Readonly<Record<Mode, string>> = { light: 'mode.light', dark: 'mode.dark', system: 'mode.system' }
 const ICONS: Readonly<Record<Mode, LucideIcon>> = { light: Sun, dark: Moon, system: Monitor }
 
-/** Who is signed in, and what is theirs to set: light, dark or the device's colours, and the way out when the application gave one. Always in the sidebar, whatever the menu holds. */
-export function Person({ user, logout }: { user: UserConfig; logout: string | undefined }) {
+/**
+ * Who is signed in, and what is theirs: the page of their account and the way out, each when the application gave one, and light, dark or the device's
+ * colours. Always in the sidebar, whatever the menu holds.
+ */
+export function Person({ user, account, logout }: { user: UserConfig; account: string | undefined; logout: string | undefined }) {
   const { isMobile } = useSidebar()
   const prefix = use(PrefixContext)
   const [mode, setChosen] = useState<Mode>(readMode)
@@ -51,6 +54,18 @@ export function Person({ user, logout }: { user: UserConfig; logout: string | un
           <DropdownMenuContent className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg" side={isMobile ? 'top' : 'right'} align="end" sideOffset={4}>
             <DropdownMenuLabel className="font-normal">{who}</DropdownMenuLabel>
             <DropdownMenuSeparator />
+            {account !== undefined && (
+              <>
+                <DropdownMenuItem asChild>
+                  {/* a plain anchor, as the one below: the page is the application's, and not one of the router's */}
+                  <a href={account}>
+                    <CircleUser aria-hidden="true" />
+                    {t('shell.account')}
+                  </a>
+                </DropdownMenuItem>
+                <DropdownMenuSeparator />
+              </>
+            )}
             <DropdownMenuLabel className="text-xs text-muted-foreground">{t('mode.label')}</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={mode} onValueChange={choose} aria-label={t('mode.label')}>
               {MODES.map((m) => {

@@ -12,9 +12,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
-	"path/filepath"
-	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -22,8 +21,8 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
-	"github.com/agentum-cloud/z0/pgtest"
 )
 
 // webSeed is the example's seed with the rows the browser tests need: a note opens, and is made, after a sign-in of the last ten minutes only, the list
@@ -78,21 +77,7 @@ func webSeed(t *testing.T) []byte {
 // webApp serves this app as main wires it over TLS on https://localhost, on a database of its own, with one route of the tests', and gives its address.
 func webApp(t *testing.T) string {
 	t.Helper()
-	files, _ := filepath.Glob("z0/migrations/*.sql")
-	slices.Sort(files)
-	var ddl []string
-	for _, f := range files {
-		b, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ddl = append(ddl, string(b))
-	}
-	pool, err := pgxpool.New(t.Context(), pgtest.FromDDL(t, ddl...))
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := migrated(t)
 	srv := httptest.NewUnstartedServer(nil)
 	base := "https://localhost" + srv.Listener.Addr().String()[strings.LastIndex(srv.Listener.Addr().String(), ":"):]
 	id, err := users(t.Context(), pool, base)
@@ -104,13 +89,22 @@ func webApp(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, mailPlugin := mail.New(func(context.Context, mail.Message) error { return nil })
-	app, err := z0.New(resources(), id.Plugin(), pages, mailPlugin, people(t, pool), z0.WithSeed(webSeed(t)), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
+	var sent sync.Map // "<address> <purpose>": the code of the newest mail
+	_, mailPlugin := mail.New(func(_ context.Context, m mail.Message) error {
+		sent.Store(m.To+" "+m.Purpose, m.Code)
+		return nil
+	})
+	app, err := z0.New(resources(), id.Plugin(), pages, mailPlugin, people(t, pool, base, &sent), z0.WithSeed(webSeed(t)), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	// the owner has proved the address and chosen the password of these tests
+	if _, err := pool.Exec(t.Context(), `WITH o AS (UPDATE users SET email_verified_at = now() WHERE email = $1 RETURNING id)
+		INSERT INTO password (user_id, hash, changed_at) SELECT id, $2, now() FROM o`, ownerMail, userHash); err != nil {
+		t.Fatal(err)
+	}
 	srv.Config.Handler = app
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
@@ -135,8 +129,10 @@ func webApp(t *testing.T) string {
 
 // people is a plugin of the tests alone. POST /test/person makes a person with a verified address, the password of these tests and one note, and answers
 // their id; POST /test/older makes the sign-ins of the person ?id= eleven minutes old; POST /test/run makes a run of
-// a flow that a rule has stopped, started by them, and answers its id. Whoever asks is answered: it is never an application's.
-func people(t *testing.T, pool *pgxpool.Pool) z0.Option {
+// a flow that a rule has stopped, started by them, and answers its id. POST /test/mail answers what the newest mail to ?to= for ?purpose= is about, its
+// code or the link of an invitation, and 404 while there is none; POST /test/end ends the time of the invitation of ?email=. Whoever asks is answered:
+// it is never an application's.
+func people(t *testing.T, pool *pgxpool.Pool, base string, sent *sync.Map) z0.Option {
 	t.Helper()
 	answer := func(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context) (string, error)) {
 		out, err := fn(r.Context())
@@ -177,7 +173,28 @@ func people(t *testing.T, pool *pgxpool.Pool) z0.Option {
 			return id, err
 		})
 	}
+	mailed := func(w http.ResponseWriter, r *http.Request) {
+		q := r.URL.Query()
+		code, ok := sent.Load(q.Get("to") + " " + q.Get("purpose"))
+		if !ok {
+			http.NotFound(w, r)
+			return
+		}
+		about := code.(string)
+		if q.Get("purpose") == identity.PurposeInvite {
+			about = invitationLink(base, about)
+		}
+		_, _ = fmt.Fprint(w, about)
+	}
+	end := func(w http.ResponseWriter, r *http.Request) {
+		answer(w, r, func(ctx context.Context) (string, error) {
+			_, err := pool.Exec(ctx, `UPDATE invitations SET expires_at = now() - interval '1 minute' WHERE email = $1`, r.URL.Query().Get("email"))
+			return "over", err
+		})
+	}
 	_, o := z0.WithPlugin(z0.Plugin{Name: "test_people", Routes: []z0.Route{
+		{Method: http.MethodPost, Path: "/test/mail", ID: "test_mail", Public: true, Handler: http.HandlerFunc(mailed)},
+		{Method: http.MethodPost, Path: "/test/end", ID: "test_end", Public: true, Handler: http.HandlerFunc(end)},
 		{Method: http.MethodPost, Path: "/test/run", ID: "test_run", Public: true, Handler: http.HandlerFunc(run)},
 		{Method: http.MethodPost, Path: "/test/person", ID: "test_person", Public: true, Handler: http.HandlerFunc(person)},
 		{Method: http.MethodPost, Path: "/test/older", ID: "test_older", Public: true, Handler: http.HandlerFunc(older)},

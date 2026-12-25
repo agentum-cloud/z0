@@ -38,6 +38,7 @@ type UI struct {
 	page    pageTemplate
 	config  config // the page config every request starts from; a request adds the menu of its person to a copy
 	logout  string
+	account string
 	name    string      // what the application is called, at the top of the menu and in the title of the tab
 	narrow  int         // the breakpoint: narrower than this many CSS pixels the menu is a sheet
 	entries []menuEntry // the application's own places in the menu; the rules say which of them a person sees
@@ -63,6 +64,10 @@ func WithPrefix(prefix string) Option { return func(u *UI) { u.prefix = prefix }
 // scheme and no host) that a plain GET opens, such as the end-session page of an identity module, which asks the person before it ends the
 // session. There is none by default and the shell then shows no link; the shell never sends a request of its own to sign out.
 func WithLogout(href string) Option { return func(u *UI) { u.logout = href } }
+
+// WithAccount gives the menu of the person the link "Your account": href is a path of this application, as [WithLogout] takes one, that a plain GET
+// opens, such as /account of contrib/identity, where a person changes their password and sees where they are signed in. There is none by default.
+func WithAccount(href string) Option { return func(u *UI) { u.account = href } }
 
 // WithName sets what the application is called: the shell shows it at the top of the menu and in the title of the tab. Without it the name is
 // the last word of the path of the Go module of the program, made readable ("github.com/acme/purchase-orders" is "Purchase orders"), and "z0"
@@ -100,8 +105,10 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	} else if u.prefix == assetsPrefix || strings.HasPrefix(u.prefix, assetsPrefix+"/") || strings.HasPrefix(assetsPrefix, u.prefix+"/") {
 		errs = append(errs, fmt.Errorf("ui.New: the prefix %q is equal to, under or over %q, where the files of the bundle are served", u.prefix, assetsPrefix))
 	}
-	if u.logout != "" && !cleanPrefix(u.logout) {
-		errs = append(errs, fmt.Errorf("ui.New: the logout %q must be a clean path of segments of letters, digits and -._~!$&'()*+,;=:@ (no escape), start with / and not end with one, and not be /", u.logout))
+	for _, way := range [][2]string{{"logout", u.logout}, {"account", u.account}} {
+		if way[1] != "" && !cleanPrefix(way[1]) {
+			errs = append(errs, fmt.Errorf("ui.New: the %s %q must be a clean path of segments of letters, digits and -._~!$&'()*+,;=:@ (no escape), start with / and not end with one, and not be /", way[0], way[1]))
+		}
 	}
 	if strings.TrimSpace(u.name) == "" {
 		errs = append(errs, errors.New("ui.New: the name of the application is empty"))
@@ -154,7 +161,7 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	// the config names the scripts and styles the page loads; a font is served (public) and read by the stylesheet, not named by the page
 	pageFiles := slices.DeleteFunc(slices.Sorted(maps.Keys(u.bundle.paths)), func(p string) bool { return !strings.HasSuffix(p, ".js") && !strings.HasSuffix(p, ".css") })
 	u.config = newConfig(u.prefix, pageFiles, own)
-	u.config.Name, u.config.Breakpoint, u.config.Logout = u.name, u.narrow, u.logout
+	u.config.Name, u.config.Breakpoint, u.config.Logout, u.config.Account = u.name, u.narrow, u.logout, u.account
 	if cleanPrefix(u.session.Login) {
 		u.config.Login = u.session.Login
 	}

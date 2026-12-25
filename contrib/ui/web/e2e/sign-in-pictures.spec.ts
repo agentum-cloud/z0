@@ -17,6 +17,16 @@ const SHOTS: readonly SignInPage[] = [
     },
   },
   {
+    name: 'app-your-account',
+    show: async (page) => {
+      const who = await person(page)
+      await signIn(page, who)
+      if ((page.viewportSize()?.width ?? 0) < 768) await page.getByRole('button', { name: 'Open or close the menu' }).click()
+      await page.getByRole('button', { name: who.email }).click()
+      await expect(page.getByRole('menuitem', { name: 'Your account' })).toBeVisible()
+    },
+  },
+  {
     name: 'step-up-new-sign-in',
     show: async (page, watch) => {
       watch.forgive(/401/)
@@ -81,6 +91,7 @@ const SHOTS: readonly SignInPage[] = [
 
 for (const { name, show } of SHOTS) {
   for (const viewport of [
+    { width: 320, height: 640 },
     { width: 390, height: 844 },
     { width: 1440, height: 900 },
   ]) {

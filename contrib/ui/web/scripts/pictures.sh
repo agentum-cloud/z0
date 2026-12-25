@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 
 # scripts/pictures.sh <folder> [identity]: takes the pictures of the screens (e2e/pictures.spec.ts), at 390, 768 and 1440 pixels, light and dark, into the
-# folder; with identity, those of the pages of the sign-in (e2e/sign-in-pictures.spec.ts), at 390 and 1440.
+# folder; with identity, those of the pages of the sign-in (e2e/sign-in-pictures.spec.ts), at 320, 390 and 1440.
 # The app is the one of the browser gate, so it needs the same things: PostgreSQL (docker compose up -d) and the browsers of Playwright
 # (docs/contributing.md). A look at them is a person's: nothing compares them.
 set -eu

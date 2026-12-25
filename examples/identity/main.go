@@ -12,6 +12,7 @@ import (
 	"log"
 	"net"
 	"net/smtp"
+	"net/url"
 	"os"
 	"time"
 
@@ -53,8 +54,9 @@ func resources() []z0.Interface {
 
 // seed is who may do what, as permission tables (seed.json; the module has no rule of its own, so without its tables the users and the
 // keys are closed): a note is only your own (a login has every scope and a key the ones it was made with; z0 itself holds a key to the
-// scope of each operation, so a row need not ask for it); a user reads their own record and nothing else; a user reads and lists their own
-// keys and, with the scope api_keys:patch or api_keys:delete, renames or deletes one; a key is core's create (POST /api_keys), judged by the
+// scope of each operation, so a row need not ask for it); a user reads their own record and nothing else; an owner (Z0_OWNER) reads the
+// users and the invitations and, in person and within five minutes of a sign-in, invites somebody and disables an account; a user reads and lists
+// their own keys and, with the scope api_keys:patch or api_keys:delete, renames or deletes one; a key is core's create (POST /api_keys), judged by the
 // table of api_key (a person's own access token may make a key) and by the Hook of identity.APIKey.
 //
 //go:embed seed.json
@@ -105,9 +107,10 @@ func users(ctx context.Context, pool *pgxpool.Pool, resource string) (*identity.
 	}, identity.WithScopes(scopes...), identity.WithAppName(appName))
 }
 
-// screens is z0 UI at /app: the notes of whoever is signed in, with the session of the sign-in and its sign-out.
+// screens is z0 UI at /app: the notes of whoever is signed in, with the session of the sign-in, its sign-out and the page of the account. The owner
+// finds Users and Invitations there too, in the group "System": the rows of seed.json open them, no line here.
 func screens(id *identity.Identity) (z0.Option, error) {
-	u, err := ui.New([]z0.Interface{Note{}}, ui.WithName(appName), ui.WithSession(id.Session()), ui.WithLogout("/end_session"))
+	u, err := ui.New([]z0.Interface{Note{}}, ui.WithName(appName), ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"))
 	if err != nil {
 		return nil, err
 	}
@@ -131,33 +134,44 @@ func kek() []z0.Option {
 // http://127.0.0.1:8025), or, when Z0_SMTP_ADDR is "print", the terminal of the app. Never print with a real server: a code is a password
 // for ten minutes. Mailpit accepts any sender and any login, so there is no credential here. A real server needs smtp.PlainAuth and TLS
 // (send uses STARTTLS when the server offers it), both from your own configuration, never from a file of the repository.
-// A verify, a reset or a change mail must say what the code is for and end with that last line (docs/identity.md).
+// A verify, a reset or a change mail must say what the code is for and to ignore a mail nobody asked for (docs/identity.md); a warning must not say that.
 func sender(ctx context.Context, m mail.Message) error {
 	addr := env("Z0_SMTP_ADDR", "127.0.0.1:1025")
 	if addr == "print" {
 		_, err := fmt.Printf("mail to=%s purpose=%s code=%s\n", m.To, m.Purpose, m.Code)
 		return err
 	}
-	subject, what := m.Purpose, "This is a message about your account."
+	const ignore = "If you did not ask for this, ignore this message.\r\n"
+	code := func(what string) string {
+		return fmt.Sprintf("%s: %s\r\nIt is valid for %d minutes.\r\n%s", what, m.Code, int(m.ExpiresIn.Minutes()), ignore)
+	}
+	subject, body := m.Purpose, "This is a message about your account.\r\n"
 	switch m.Purpose {
+	case "invite":
+		subject = "You are invited to " + appName
+		body = fmt.Sprintf("Open this link, choose a password, and sign in with it:\r\n%s\r\nThe link is good until %s. If you do not know who invited you, ignore this message.\r\n",
+			invitationLink(env("Z0_RESOURCE", "http://localhost:8080"), m.Code), z0.At(ctx).Add(m.ExpiresIn).UTC().Format("2 January 2006"))
 	case "verify":
-		subject, what = "Verify your email address", "Your code to verify your email address"
+		subject, body = "Verify your email address", code("Your code to verify your email address")
 	case "change":
-		subject, what = "Confirm your new email address", "Your code to change the email address of your account to this one"
+		subject, body = "Confirm your new email address", code("Your code to change the email address of your account to this one")
 	case "reset":
-		subject, what = "Reset your password", "Your code to reset your password"
+		subject, body = "Reset your password", code("Your code to reset your password")
+	case "account_exists":
+		subject, body = "You have an account already", "Somebody asked for a new account with your address. You have one: sign in with it.\r\n"+ignore
+	case "password_changed":
+		subject, body = "Your password is changed", "If it was not you, choose a new one now: \"Forgot your password?\" on the sign-in page.\r\n"
 	case "authenticator_locked":
-		subject, what = "Your authenticator is locked", "Too many wrong codes: sign in with a recovery code. If it was not you, change your password"
-	}
-	body := what + "\r\n"
-	if m.Code != "" {
-		body = fmt.Sprintf("%s: %s\r\nIt is valid for %d minutes.\r\n", what, m.Code, int(m.ExpiresIn.Minutes()))
-	}
-	if m.Purpose != "authenticator_locked" { // that one is a warning, not something to ignore
-		body += "If you did not ask for this, ignore this message.\r\n"
+		subject, body = "Your authenticator is locked", "Too many wrong codes: sign in with a recovery code. If it was not you, change your password.\r\n"
 	}
 	msg := "From: noreply@example.test\r\nTo: " + m.To + "\r\nSubject: " + subject + "\r\nContent-Type: text/plain; charset=utf-8\r\n\r\n" + body
 	return send(ctx, addr, "noreply@example.test", m.To, []byte(msg))
+}
+
+// invitationLink is the page of the module where the person who holds the token of an invitation chooses a password. client_id is the client of
+// seed.json they come through: an invitation is accepted through one whose sign-up mode is invitation_only or open.
+func invitationLink(resource, token string) string {
+	return resource + "/invitation?" + url.Values{"client_id": {"notes"}, "token": {token}}.Encode()
 }
 
 // send is smtp.SendMail with a deadline on the whole exchange: SendMail has none, so a server that never answers would hold

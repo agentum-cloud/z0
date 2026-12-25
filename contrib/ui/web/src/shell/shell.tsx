@@ -28,7 +28,7 @@ const WIDE = 944
  * nothing about who may open what: the menu is what the config offers, a page that is not in it still draws, and the API answers for it.
  */
 export function Shell({ config, menus, path, trail, children }: ShellProps) {
-  const logout = config.logout !== undefined && isAppPath(config.logout) ? config.logout : undefined
+  const way = (href: string | undefined) => (href !== undefined && isAppPath(href) ? href : undefined)
   return (
     <BreakpointContext value={config.breakpoint}>
       <SidebarProvider defaultOpen={(readCookie('sidebar_state') ?? String(window.innerWidth >= WIDE)) !== 'false'}>
@@ -37,7 +37,7 @@ export function Shell({ config, menus, path, trail, children }: ShellProps) {
         </a>
         {/* the landmark alone: `contents` leaves the layout to the parts in it */}
         <aside aria-label={t('shell.sidebar')} className="contents">
-          <AppSidebar name={config.name} user={config.user} logout={logout} menus={menus} path={path} />
+          <AppSidebar name={config.name} user={config.user} account={way(config.account)} logout={way(config.logout)} menus={menus} path={path} />
         </aside>
         <Content path={path} trail={trail}>
           {children}

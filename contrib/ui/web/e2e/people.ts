@@ -6,7 +6,9 @@ import { createHash, createHmac, randomUUID } from 'node:crypto'
 import type { Locator, Page } from '@playwright/test'
 import { type Screen, choose, expect } from './page'
 
-const PASSWORD = 'correct horse battery'
+export const PASSWORD = 'correct horse battery'
+/** Another password than the one everybody begins with. */
+export const ANOTHER = 'nine green bicycles'
 
 export interface Person {
   readonly id: string
@@ -19,6 +21,80 @@ export async function person(page: Page): Promise<Person> {
   const made = await page.request.post(`/test/person?email=${encodeURIComponent(email)}`)
   expect(made.status()).toBe(200)
   return { id: await made.text(), email }
+}
+
+/** The owner the app is started with, who has the password of these tests. */
+export const OWNER: Person = { id: '', email: 'owner@example.com' }
+
+export const address = () => `minh.${randomUUID().slice(0, 8)}@example.com`
+
+/** Does something to the app that no page does, by a route of the tests' own (examples/identity/web_test.go). */
+export async function arrange(page: Page, what: 'mail' | 'end', about: Readonly<Record<string, string>>): Promise<string> {
+  let said = ''
+  await expect(async () => {
+    const answer = await page.request.post(`/test/${what}?${new URLSearchParams(about).toString()}`)
+    expect(answer.status()).toBe(200) // (a mail goes out after the answer that asked for it)
+    said = await answer.text()
+  }).toPass({ timeout: 20_000 })
+  return said
+}
+
+/** What the newest mail to the address is about: a code, or the link of an invitation. */
+export const mailed = (page: Page, to: string, purpose: 'invite' | 'reset') => arrange(page, 'mail', { to, purpose })
+
+/** The owner does something through the API, as a program of theirs does with a login of this minute. */
+export async function byOwner(page: Page, path: string, data: object = {}): Promise<void> {
+  const login = await page.request.post('/auth/login', { data: { email: OWNER.email, password: PASSWORD } })
+  const { access_token: token } = (await login.json()) as { readonly access_token: string }
+  const headers = { Authorization: `Bearer ${token}` }
+  const record = path.startsWith('/users/') ? await page.request.get(path.replace(/\/[^/]*$/, ''), { headers }) : undefined
+  const done = await page.request.post(path, { data, headers: { ...headers, ...(record === undefined ? {} : { 'If-Match': record.headers()['etag'] ?? '' }) } })
+  expect(done.status(), await done.text()).toBeLessThan(300)
+}
+
+/** Invites the address, and gives the link in the mail. */
+export async function invite(page: Page, email: string): Promise<string> {
+  await byOwner(page, '/invitations', { email })
+  return mailed(page, email, 'invite')
+}
+
+/** Chooses a password on the page of an invitation, and sends it. */
+export async function accept(page: Page, word: string): Promise<void> {
+  await heading(page, 'Accept your invitation')
+  await fill([page.getByLabel('Password', { exact: true }), word])
+  await page.getByRole('button', { name: 'Accept the invitation' }).click()
+}
+
+/** Goes from the login to the page that sends a code, and asks for one. */
+export async function forgot(page: Page, email: string): Promise<void> {
+  await page.goto('/app/notes')
+  await page.getByRole('link', { name: 'Forgot your password?' }).click()
+  await heading(page, 'Forgot your password?')
+  await fill([page.getByLabel('Email'), email])
+  await page.getByRole('button', { name: 'Send the code' }).click()
+}
+
+/** Types the code of the mail and a new password, and sends them. */
+export async function reset(page: Page, mail: string, word: string): Promise<void> {
+  await heading(page, 'Choose a new password')
+  await fill([page.getByLabel('Code from the mail'), mail], [page.getByLabel('New password'), word])
+  await page.getByRole('button', { name: 'Set the new password' }).click()
+}
+
+/** Opens the page that changes the password of somebody who has signed in. */
+async function showChange(page: Page): Promise<Person> {
+  const who = await person(page)
+  await signIn(page, who)
+  await page.goto('/account')
+  await page.getByRole('link', { name: 'Change' }).click()
+  await heading(page, 'Change your password')
+  return who
+}
+
+/** Types the password of now and a new one, and sends them. */
+export async function change(page: Page, now: string, next: string): Promise<void> {
+  await fill([page.getByLabel('Password you have now'), now], [page.getByLabel('New password'), next])
+  await page.getByRole('button', { name: 'Change the password' }).click()
 }
 
 /** Makes the sign-ins of the person eleven minutes old. */
@@ -268,6 +344,142 @@ export const PAGES: readonly SignInPage[] = [
       await secondFactor(page)
       await page.goto('/account')
       await heading(page, 'Your account')
+    },
+  },
+  {
+    name: 'account-with-an-app',
+    show: async (page) => {
+      await page.route('http://localhost:3000/**', (route) => route.fulfill({ body: 'the application' }))
+      await signIn(page, await person(page))
+      await secondFactor(page)
+      await page.goto(application())
+      await page.getByRole('button', { name: 'Allow' }).click()
+      await page.waitForURL('http://localhost:3000/**')
+      await page.goto('/account')
+      await expect(page.getByRole('button', { name: 'Disconnect Notes' })).toBeVisible()
+    },
+  },
+  {
+    name: 'account-signed-out',
+    show: async (page, watch) => {
+      watch.forgive(/401/)
+      await page.goto('/account')
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'password',
+    show: async (page) => {
+      await showChange(page)
+    },
+  },
+  {
+    name: 'password-wrong',
+    show: async (page, watch) => {
+      watch.forgive(/403/)
+      await showChange(page)
+      await change(page, 'not the password', ANOTHER)
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'password-weak',
+    show: async (page, watch) => {
+      watch.forgive(/400/)
+      const who = await showChange(page)
+      await change(page, PASSWORD, who.email.replace(/@.*/, ''))
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'password-changed',
+    show: async (page) => {
+      await showChange(page)
+      await change(page, PASSWORD, ANOTHER)
+      await expect(page.getByRole('status')).toBeVisible()
+    },
+  },
+  {
+    name: 'forgot',
+    show: async (page) => {
+      await page.goto('/forgot')
+      await heading(page, 'Forgot your password?')
+    },
+  },
+  {
+    name: 'forgot-no-address',
+    show: async (page, watch) => {
+      watch.forgive(/400/)
+      await forgot(page, 'minh@example') // (a browser takes it for an address)
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'reset',
+    show: async (page) => {
+      await forgot(page, address())
+      await heading(page, 'Choose a new password')
+    },
+  },
+  {
+    name: 'reset-wrong-code',
+    show: async (page, watch) => {
+      watch.forgive(/401/)
+      await forgot(page, address())
+      await reset(page, '00000000', ANOTHER)
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'reset-weak',
+    show: async (page, watch) => {
+      watch.forgive(/400/)
+      const email = address()
+      await forgot(page, email)
+      await reset(page, '00000000', email.replace(/@.*/, ''))
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'reset-done',
+    show: async (page) => {
+      const { email } = await person(page)
+      await forgot(page, email)
+      await reset(page, await mailed(page, email, 'reset'), ANOTHER)
+      await expect(page.getByRole('status')).toBeVisible()
+    },
+  },
+  {
+    name: 'invitation',
+    show: async (page) => {
+      await page.goto(await invite(page, address()))
+      await heading(page, 'Accept your invitation')
+    },
+  },
+  {
+    name: 'invitation-weak',
+    show: async (page, watch) => {
+      watch.forgive(/400/)
+      const email = address()
+      await page.goto(await invite(page, email))
+      await accept(page, email.replace(/@.*/, ''))
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'invitation-accepted',
+    show: async (page) => {
+      await page.goto(await invite(page, address()))
+      await accept(page, ANOTHER)
+      await expect(page.getByRole('status')).toBeVisible()
+    },
+  },
+  {
+    name: 'invitation-over',
+    show: async (page, watch) => {
+      watch.forgive(/401/)
+      await page.goto('/invitation?token=used&client_id=notes')
+      await expect(page.getByRole('alert')).toBeVisible()
     },
   },
   {

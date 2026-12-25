@@ -33,6 +33,7 @@ import { Person } from './person'
 interface AppSidebarProps {
   name: string
   user: UserConfig
+  account: string | undefined
   logout: string | undefined
   /** Already cleaned (`cleanMenu`): every path is a path of the app. */
   menus: readonly MenuConfig[]
@@ -40,7 +41,7 @@ interface AppSidebarProps {
   path: string
 }
 
-export function AppSidebar({ name, user, logout, menus, path }: AppSidebarProps) {
+export function AppSidebar({ name, user, account, logout, menus, path }: AppSidebarProps) {
   const { isMobile, setOpenMobile } = useSidebar()
   const close = () => {
     setOpenMobile(false)
@@ -76,7 +77,7 @@ export function AppSidebar({ name, user, logout, menus, path }: AppSidebarProps)
         </nav>
       </SidebarContent>
       <SidebarFooter>
-        <Person user={user} logout={logout} />
+        <Person user={user} account={account} logout={logout} />
       </SidebarFooter>
       <SidebarRail aria-label={t('shell.toggle')} title={t('shell.toggle')} />
       {isMobile && <ReturnFocus />}

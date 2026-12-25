@@ -188,32 +188,34 @@ func TestAHostileOrVeryLongTitleStaysDataInTheConfig(t *testing.T) {
 	}
 }
 
-func TestWithLogoutTakesAPathOfTheApplicationOnly(t *testing.T) {
+func TestTheLinksOfThePersonArePathsOfTheApplicationOnly(t *testing.T) {
 	t.Parallel()
 	session := ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: verify, Login: "/login"})
-	for _, href := range []string{
-		"end_session", "//evil.example/x", "https://evil.example/x", "javascript:alert(1)", "/a b", "/a?b=1", "/a#b", "/a/../b", "/end_session/", "/",
-		`/\evil`, "/%2e%2e/x", "/a\x00b", "/a\nb", `/a"b`, "/a<b", "/ứng",
-	} {
-		u, err := ui.New([]z0.Interface{ui.UITheme{}}, session, ui.WithLogout(href))
-		if err == nil || u != nil || !strings.Contains(err.Error(), "the logout") {
-			t.Errorf("WithLogout(%q): New gave a page (%t) and the error %v; want no page and an error naming the logout", href, u != nil, err)
+	for name, with := range map[string]func(string) ui.Option{"logout": ui.WithLogout, "account": ui.WithAccount} {
+		for _, href := range []string{
+			"end_session", "//evil.example/x", "https://evil.example/x", "javascript:alert(1)", "/a b", "/a?b=1", "/a#b", "/a/../b", "/end_session/", "/",
+			`/\evil`, "/%2e%2e/x", "/a\x00b", "/a\nb", `/a"b`, "/a<b", "/ứng",
+		} {
+			u, err := ui.New([]z0.Interface{ui.UITheme{}}, session, with(href))
+			if err == nil || u != nil || !strings.Contains(err.Error(), "the "+name) {
+				t.Errorf("the %s %q: New gave a page (%t) and the error %v; want no page and an error naming it", name, href, u != nil, err)
+			}
 		}
-	}
-	for _, href := range []string{"/end_session", "/oauth/end_session", "/a:b@c"} {
-		if _, err := ui.New([]z0.Interface{ui.UITheme{}}, session, ui.WithLogout(href)); err != nil {
-			t.Errorf("WithLogout(%q): %v", href, err)
+		for _, href := range []string{"/end_session", "/oauth/end_session", "/a:b@c"} {
+			if _, err := ui.New([]z0.Interface{ui.UITheme{}}, session, with(href)); err != nil {
+				t.Errorf("the %s %q: %v", name, href, err)
+			}
 		}
 	}
 }
 
 //testhygiene:serial t.Setenv: the environment is the process's
-func TestTheConfigCarriesTheLogoutOnlyWhenTheApplicationGaveOne(t *testing.T) {
-	_, doc := newMenuSite(t, ui.WithLogout("/end_session")).page("clerk")
-	if string(doc["logout"]) != `"/end_session"` {
-		t.Errorf("logout = %s; want \"/end_session\"", doc["logout"])
+func TestTheConfigCarriesTheLinksOfThePersonOnlyWhenTheApplicationGaveThem(t *testing.T) {
+	_, doc := newMenuSite(t, ui.WithLogout("/end_session"), ui.WithAccount("/account")).page("clerk")
+	if string(doc["logout"]) != `"/end_session"` || string(doc["account"]) != `"/account"` {
+		t.Errorf("logout = %s and account = %s; want \"/end_session\" and \"/account\"", doc["logout"], doc["account"])
 	}
-	if _, doc := newMenuSite(t).page("clerk"); doc["logout"] != nil || string(doc["login"]) != `"/login"` {
-		t.Errorf("the config has a logout nobody gave: %s, or not the login of the session: %s", doc["logout"], doc["login"])
+	if _, doc := newMenuSite(t).page("clerk"); doc["logout"] != nil || doc["account"] != nil || string(doc["login"]) != `"/login"` {
+		t.Errorf("the config has a link nobody gave: %s %s, or not the login of the session: %s", doc["logout"], doc["account"], doc["login"])
 	}
 }

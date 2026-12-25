@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 
 const screens = /(screens|shell|actions|forms|\/list)\.spec\.ts$/
-const signIn = /(sign-in|system)\.spec\.ts$/
+const signIn = /(sign-in|account|system)\.spec\.ts$/
 
 export default defineConfig({
   testDir: 'e2e',

@@ -7,6 +7,7 @@
   "api": "/app/api",
   "login": "/login",
   "logout": "/end_session",
+  "account": "/account",
   "assets": ["/app-assets/index-0123abcd.js", "/app-assets/index-4567ef01.css"],
   "resources": {
     "purchase_order": {
