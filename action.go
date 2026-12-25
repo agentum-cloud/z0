@@ -71,8 +71,9 @@ func (m Action) HighImpact() Action { m.m.HighImpact = true; return m }
 // served marks an action of core's own that a route of core's serves (outboxOverrides), as the Route of a plugin marks the one it serves (mounted).
 func (m Action) served() Action { m.m.Served = &model.Served{}; return m }
 
-// Comment describes the action in words, for people and agents: it is the description of its operation in OpenAPI and in the catalogue. It is
-// 1 to 500 characters.
+// Comment says what the action does, in words, for people and agents. It is the description of its operation in OpenAPI and in the catalogue, and of
+// its control in the hypermedia document: with [Action.HighImpact], z0 UI, the explorer and an agent show it to a person before they say yes. So write
+// what happens to whom, in their words ("They are signed out everywhere"), and name no field, handler or flow. It is 1 to 500 characters.
 func (m Action) Comment(text string) Action {
 	if p := commentProblem(text); p != "" {
 		m.bad = p
