@@ -1200,7 +1200,7 @@ func TestTheChainOfARunIsInTheWriters(t *testing.T) {
 }
 
 // The statement of docs/policy-reference.md seeds the set of a row written before the resource kept writers, from created_by and
-// updated_by: the creator first, the editor next, once each, and no set for a row that has neither.
+// updated_by: the creator first, the editor next, once each, and no set for a row that has neither. It is the text z0 stores itself.
 func TestTheBackfillOfTheDocsSeedsTheWritersOfOldRows(t *testing.T) {
 	t.Parallel()
 	doc, err := os.ReadFile("docs/policy-reference.md")
@@ -1231,6 +1231,28 @@ func TestTheBackfillOfTheDocsSeedsTheWritersOfOldRows(t *testing.T) {
 	if c, b = asUser(a, "alice", "PATCH", "/folios/"+f, `{"title":"u"}`, "If-Match", etag(1), "Content-Type", "application/merge-patch+json"); c != 200 {
 		t.Fatal(c, b)
 	}
+	// what z0 itself stores, byte for byte: the statement below writes the same form, and via is there only for a write through an agent
+	const own = `[{"actor": "carol"}, {"actor": "alice"}]`
+	stored := func() (set string) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT coalesce(z0_writers::text, 'NULL') FROM folios WHERE id = $1`, f).Scan(&set); err != nil {
+			t.Fatal(err)
+		}
+		return set
+	}
+	if set := stored(); set != own {
+		t.Errorf("z0 stores the writers %s, want %s", set, own)
+	}
+	req := httptest.NewRequest("PATCH", "/folios/"+f, strings.NewReader(`{"title":"v"}`))
+	for k, v := range map[string]string{"If-Match": etag(2), "Content-Type": "application/merge-patch+json", "X-Actor": "alice", "X-Via": "bot"} {
+		req.Header.Set(k, v)
+	}
+	req.Host = "localhost"
+	w := httptest.NewRecorder()
+	asActor(a).ServeHTTP(w, req)
+	if set, want := stored(), strings.TrimSuffix(own, "]")+`, {"via": "bot", "actor": "alice"}]`; w.Code != 200 || set != want {
+		t.Errorf("a write through an agent: %d %s stores %s, want %s", w.Code, w.Body, set, want)
+	}
 	c, b = asUser(a, "", "POST", "/folios", `{"title":"anonymous"}`)
 	if c != 201 {
 		t.Fatal(c, b)
@@ -1241,15 +1263,13 @@ func TestTheBackfillOfTheDocsSeedsTheWritersOfOldRows(t *testing.T) {
 	if _, err := pool.Exec(t.Context(), stmt); err != nil {
 		t.Fatalf("%v\n%s", err, stmt)
 	}
-	var set, none *string
-	if err := pool.QueryRow(t.Context(), `SELECT z0_writers::text FROM folios WHERE id = $1`, f).Scan(&set); err != nil {
-		t.Fatal(err)
-	}
+	var none *string
+	set := stored()
 	if err := pool.QueryRow(t.Context(), `SELECT z0_writers::text FROM folios WHERE created_by IS NULL`).Scan(&none); err != nil {
 		t.Fatal(err)
 	}
-	if set == nil || *set != `[{"actor": "carol"}, {"actor": "alice"}]` || none != nil {
-		t.Fatalf("seeded %v, and %v for a row with no writer", set, none)
+	if set != own || none != nil {
+		t.Fatalf("seeded %s, and %v for a row with no writer", set, none)
 	}
 }
 

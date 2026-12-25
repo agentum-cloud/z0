@@ -14,8 +14,8 @@ import (
 	"testing"
 )
 
-// docs/stability.md promises that an Experimental row is promoted or deleted within two minor releases. The test reads the tags of
-// git history, finds for every Experimental row the first tag at which the row was Experimental (a row that no tag has is as old as
+// docs/stability.md promises that an Experimental row is promoted or deleted within two minor releases (a name the code still has is
+// deleted by the tier Not promised). The version in the making is the first of CHANGELOG.md, "Unreleased, for v0.7.0" too. The test reads the tags of git history, finds for every Experimental row the first tag at which the row was Experimental (a row that no tag has is as old as
 // the version in the making), and fails when the version in the making is two minors or more after it, unless the row is listed in
 // clockExceptions with its reason and the release that must close it. An exception that is not needed, or that is due, fails too.
 // A row renamed keeps the clock of its name at the tag (renamed), and a row Experimental at the newest tag that has no row now is
@@ -29,57 +29,23 @@ type clockException struct {
 	Close  int
 }
 
-// The resets of v0.5.0: each row changed in the making of v0.5.0 (the CHANGELOG line its row names) and closes at v0.7.0. The resets of v0.6.0,
-// after them, are the rows of v0.4.0 that v0.5.0 changed and no reset of v0.5.0 named; they close at v0.8.0.
+// The resets of v0.6.0 are the rows of v0.4.0 that v0.5.0 changed; they close at v0.8.0. The resets of v0.7.0 are the rows of v0.5.0 that v0.7.0
+// changes (the CHANGELOG line its row names); they close at v0.9.0.
 var clockExceptions = map[string]clockException{
-	"`Z0_TOKEN`": {"a verifier's run claims are dropped; the token follows the principal", 7},
-	"WithAuth Verifier Principal PrincipalFrom ErrInvalidToken": {"WithActor drops the old token's principal; the run claims are dropped", 7},
-	"InsufficientScope":                     {"offline_access and openid are a plain 403; one 403 names every scope lacking", 7},
-	"Event members":                         {"the move became Action and the JSON is CloudEvents", 7},
-	"Control presence":                      {"the Rule it asked is gone: the permission table decides", 7},
-	"Generated, the method of FieldBuilder": {"GeneratedAs and Check changed what a table may read of it", 7},
-	"ReaderFrom":                            {"it is also the Reader of Handler.Match, which takes a context now", 7},
-	"Request.At":                            {"the Rule that read it is gone; unsure what the table and the Hook keep", 7},
-	"Request.ID, Event.RequestID, WithRequestIDHeader": {"the Event's JSON is CloudEvents; unsure: one id per batch has no test", 7},
-	"Request.Outer":                                         {"the Writer of a delete's Hook writes, with the delete as Outer", 7},
-	"Request.Writers, Author":                               {"Allowed judges the stored writers, not the given ones", 7},
-	"Secret, the method of FieldBuilder":                    {"sealed at rest under the key encryption key", 7},
-	"The bounds of a scope's tree":                          {"the scope of a Rule is gone; the bounds hold on a table's conditions", 7},
-	"The retry budget of a write":                           {"a first try past the budget is 503 timeout", 7},
-	"Writer, WriterFrom, ErrNoWriter":                       {"the Writer of a delete's Hook writes (it answered ErrNoWriter)", 7},
-	"`database_refused`":                                    {"a RAISE of class Z0 keeps its code", 7},
-	"`z0_writers`":                                          {"decision_versions drops its column z0_writers", 7},
-	"Any, All":                                              {"z0.Exists is gone: another resource is read by an aggregate", 7},
-	"Action, Act, Action.Sets, Actions()":                   {"the move became Action", 7},
-	"Request.Action":                                        {"Request.Move became Request.Action", 7},
-	"Event.Action":                                          {"Event.Move became Event.Action", 7},
-	"Scopes, Principal.CheckScopes":                         {"z0.HoldsScope is gone with the Go rules", 7},
-	"Strict, the method of FieldBuilder and of EdgeBuilder": {"Strict on any field and on an edge", 7},
-	"WithAnonymous, Request.Anonymous":                      {"the schema method Public() is gone; a row admits a visitor", 7},
-	"A PUT that omits a Secret keeps it":                    {"follows Secret, whose clock was reset", 7},
-	"Writers, the optional method of a schema":              {"follows z0_writers and Request.Writers, whose clocks were reset", 7},
-	"The authentication in OpenAPI and the explorer":        {"follows the authentication API, whose clock was reset", 7},
-	"WithPlugin":                                            {"WithHandler is the field Handler of Plugin; Handler.Match takes a context", 7},
-
 	"Comment of an action and of a schema":                                  {"Move became Action, whose own clock was reset", 8},
-	"FieldError":                                                            {"a Hook may name a declared field the body left out", 8},
-	"File, MaxSize, Accept, Storage, Plugin.Storage":                        {"WithStorage is the field Storage of Plugin", 8},
-	"Handler.Match, Event.Tags":                                             {"Match takes a context and reads in the transaction", 8},
-	"Kind, Principal.Kind, Request.Kind, Request.Via":                       {"KindSystem is gone, z0's own work is unknown", 8},
 	"Operations, Operation, Effect":                                         {"Op, Result and Sets are new; EffectExternal and EffectPure are gone", 8},
-	"ParseKind, NarrowKind":                                                 {"KindSystem is gone, NarrowKind is new", 8},
 	"Plugin.SettingsResource, LookupSetting, SettingInfo":                   {"SettingInfo lost Scope and HighImpact; DeclaredSettings is gone", 8},
-	"RetryAt, Event.Attempt":                                                {"follows Handler and Event, whose clocks were reset at v0.5.0", 8},
 	"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting": {"Setting lost Scope and HighImpact; WithSettings is the field Settings of Plugin", 8},
-	"The download and open controls and catalogue rows of a File field":     {"follows the two routes and Operations", 8},
-	"The download and open routes of a File field (GET and HEAD, under the record's id and the field)": {"each route has a scope of its own; a row admits a visitor", 8},
-	"The fault codes of a condition":                  {"four codes are gone", 8},
-	"The schema method HighImpact() []z0.Op":          {"it marks the erase too", 8},
-	"The settings member of the OpenAPI document":     {"a declaration lost scope and high_impact", 8},
-	"The upload route, POST /{plural}/{field}/upload": {"the upload has a scope of its own", 8},
-	"`GET /catalogue.json`":                           {"the compact view and the link of the entry are new", 8},
+	"The fault codes of a condition":                                        {"four codes are gone", 8},
+	"The settings member of the OpenAPI document":                           {"a declaration lost scope and high_impact", 8},
+	"`GET /catalogue.json`":                                                 {"the compact view and the link of the entry are new", 8},
 	"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`":                                                                                                        {"the column state is status", 8},
 	"FormField (with its members Strict, Precision, Scale, Accept, MaxSize, Label, Title, List, MinItems, MaxItems), and the Operation members Label, Description, Group, Fields, Query, InputSchema, OutputSchema, Outputs": {"Query, List, MinItems and MaxItems are new", 8},
+
+	"Route, Plugin.Routes": {"a control and a row of the catalogue say what a route that overrides an action takes, an override that is a Form is refused, and NoControl and AsksRows are new", 9},
+	"Search, WithSearchFold, RefoldSearch, the `_contains` parameter and the folded column":                                  {"Search() finds any part of a text by _contains, where it found its first letters by _prefix, its index needs pg_trgm, and a fold must keep the parts of a text", 9},
+	"The options and the search of a Ref filter in the search control, and the OpenAPI member x-z0-options of its parameter": {"search names the _contains parameter, where it named the prefix one", 9},
+	"The action settle of a run": {"what the claim of a settlement has to say of the outputs is changing", 9},
 }
 
 // renamed maps the name of a row now to its name at a tag, so that the row keeps that name's clock.
@@ -95,6 +61,7 @@ var renamed = map[string]string{
 	"Strict, the method of FieldBuilder and of EdgeBuilder":                 "Strict, the method of FieldBuilder",
 	"WithAnonymous, Request.Anonymous":                                      "WithAnonymous, the schema method Public() []Op, Request.Anonymous",
 	"WithPlugin":                                                            "WithHandler",
+	"The package pgtest (FromDDL, Run)":                                     "The package pgtest (DSN, NoPostgres, Scratch, FromDDL, Own, Run, Patience)",
 	"ParseKind, NarrowKind":                                                 "KindSystem, ParseKind",
 	"Comment of an action and of a schema":                                  "Comment of a move and of a schema",
 	"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting": "Setting, AnySetting, WithSettings, CheckSetting",
@@ -115,7 +82,7 @@ var deleted = []string{
 
 var (
 	tagVersion       = regexp.MustCompile(`^v(\d+)\.(\d+)\.\d+$`)
-	changelogVersion = regexp.MustCompile(`(?m)^## v(\d+)\.(\d+)\.\d+`)
+	changelogVersion = regexp.MustCompile(`(?m)^## (?:Unreleased, for )?v(\d+)\.(\d+)\.\d+`)
 )
 
 // experimentalRows returns the first cell of every Experimental row of a stability.md.
@@ -252,54 +219,20 @@ func rowOf(doc, name string) string {
 func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
 	t.Parallel()
 	want := map[string]int{
-		"`Z0_TOKEN`": 7,
-		"WithAuth Verifier Principal PrincipalFrom ErrInvalidToken": 7,
-		"InsufficientScope":                     7,
-		"Event members":                         7,
-		"Control presence":                      7,
-		"Generated, the method of FieldBuilder": 7,
-		"ReaderFrom":                            7,
-		"Request.At":                            7,
-		"Request.ID, Event.RequestID, WithRequestIDHeader": 7,
-		"Request.Outer":                                         7,
-		"Request.Writers, Author":                               7,
-		"Secret, the method of FieldBuilder":                    7,
-		"The bounds of a scope's tree":                          7,
-		"The retry budget of a write":                           7,
-		"Writer, WriterFrom, ErrNoWriter":                       7,
-		"`database_refused`":                                    7,
-		"`z0_writers`":                                          7,
-		"Any, All":                                              7,
-		"Action, Act, Action.Sets, Actions()":                   7,
-		"Request.Action":                                        7,
-		"Event.Action":                                          7,
-		"Scopes, Principal.CheckScopes":                         7,
-		"Strict, the method of FieldBuilder and of EdgeBuilder": 7,
-		"WithAnonymous, Request.Anonymous":                      7,
-		"A PUT that omits a Secret keeps it":                    7,
-		"Writers, the optional method of a schema":              7,
-		"The authentication in OpenAPI and the explorer":        7,
-		"WithPlugin":                                            7,
-
 		"Comment of an action and of a schema":                                  8,
-		"FieldError":                                                            8,
-		"File, MaxSize, Accept, Storage, Plugin.Storage":                        8,
-		"Handler.Match, Event.Tags":                                             8,
-		"Kind, Principal.Kind, Request.Kind, Request.Via":                       8,
 		"Operations, Operation, Effect":                                         8,
-		"ParseKind, NarrowKind":                                                 8,
 		"Plugin.SettingsResource, LookupSetting, SettingInfo":                   8,
-		"RetryAt, Event.Attempt":                                                8,
 		"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting": 8,
-		"The download and open controls and catalogue rows of a File field":     8,
-		"The download and open routes of a File field (GET and HEAD, under the record's id and the field)": 8,
-		"The fault codes of a condition":                  8,
-		"The schema method HighImpact() []z0.Op":          8,
-		"The settings member of the OpenAPI document":     8,
-		"The upload route, POST /{plural}/{field}/upload": 8,
-		"`GET /catalogue.json`":                           8,
+		"The fault codes of a condition":                                        8,
+		"The settings member of the OpenAPI document":                           8,
+		"`GET /catalogue.json`":                                                 8,
 		"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`":                                                                                                        8,
 		"FormField (with its members Strict, Precision, Scale, Accept, MaxSize, Label, Title, List, MinItems, MaxItems), and the Operation members Label, Description, Group, Fields, Query, InputSchema, OutputSchema, Outputs": 8,
+
+		"Route, Plugin.Routes": 9,
+		"Search, WithSearchFold, RefoldSearch, the `_contains` parameter and the folded column":                                  9,
+		"The options and the search of a Ref filter in the search control, and the OpenAPI member x-z0-options of its parameter": 9,
+		"The action settle of a run": 9,
 	}
 	got := map[string]int{}
 	for r, ex := range clockExceptions {
@@ -352,6 +285,12 @@ func TestTheClockOfTheRowsIsKept(t *testing.T) {
 	}
 	if got := oldRows(tagged, renamedNow, 3, ex, moved, nil); len(got) != 1 || got[0] != "a row gone with no rename or delete: Dropped" {
 		t.Errorf("a row gone with no delete must fail: %v", got)
+	}
+	// the version in the making is read before its release, where the heading names it
+	for head, want := range map[string]string{"## Unreleased, for v0.7.0\n\n## v0.6.2 - 2026-12-24\n": "7", "## Unreleased\n\n## v0.6.2 - 2026-12-24\n": "6", "## v0.7.0 - 2027-01-02\n": "7"} {
+		if m := changelogVersion.FindStringSubmatch(head); m == nil || m[2] != want {
+			t.Errorf("%q: the version %v, want the minor %s", head, m, want)
+		}
 	}
 	// a renamed row renamed again leaves its key with no row
 	if got := oldRows(tagged, renamedNow, 3, ex, map[string]string{"New": "Moved", "Newer": "Moved"}, []string{"Dropped"}); len(got) != 1 || got[0] != "a rename to a row that is not there: Newer" {

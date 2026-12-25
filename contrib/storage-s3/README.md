@@ -6,6 +6,8 @@ if err != nil { log.Fatal(err) }
 z0.Run(schema.All, s.Plugin())
 ```
 
+Tagged with each release of z0 and tested by its gate; "Experimental" in [stability](../../docs/stability.md): a name may change in a minor release, with a line in the CHANGELOG.
+
 Without the plugin the bytes of a file live in PostgreSQL. With this adapter they live in a bucket; the name, the type, the
 claim and the sweep stay in `z0_files`, and the core's file semantics do not change.
 

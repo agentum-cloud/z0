@@ -1,6 +1,6 @@
 # contrib/ui: the interface of a z0 application
 
-A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core gains no dependency. Experimental until a tag. The guide is [docs/ui.md](../../docs/ui.md); this file holds the details.
+A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core gains no dependency. Tagged with each release of z0 and tested by its gate; "Experimental" in [stability](../../docs/stability.md): a name may change in a minor release, with a line in the CHANGELOG. The guide is [docs/ui.md](../../docs/ui.md); this file holds the details.
 
 | Name | What it is |
 |---|---|

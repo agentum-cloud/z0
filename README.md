@@ -162,8 +162,8 @@ A hole in z0 is a hole in every app on it. It is also fixed once, and your app g
 ## What is missing
 
 - No outside security audit yet, and no 1.0: [stability](docs/stability.md) says what may change.
-- No admin UI: a page to explore the API, not an admin panel, and [a TypeScript client](contrib/ui/web/packages/sdk/README.md)
-  to build your own screens.
+- [z0 UI](docs/ui.md), the screens of your application, is new and not finished. For your own there is
+  [a TypeScript client](contrib/ui/web/packages/sdk/README.md).
 - z0 enforces the rules you write. It cannot know that you wrote the right ones, or tell a person from an AI that holds that person's
   own token.
 
@@ -171,8 +171,8 @@ A hole in z0 is a hole in every app on it. It is also fixed once, and your app g
 
 ## What works today
 
-All but the admin UI is built and tested. The API and agent tools are **Stable**: changed only with a warning. The
-rest, and how a rule is written, **works, but may change** before 1.0 ("Experimental" in [stability](docs/stability.md)).
+The API, the agent tools, actions, approvals and flows are **Stable**: changed only with a warning. The modules, and how a rule is
+written, **work, but may change** before 1.0 ("Experimental" in [stability](docs/stability.md)).
 
 <details><summary>Every feature, with its tests in the code and its laws in the model</summary>
 
@@ -187,9 +187,6 @@ rest, and how a rule is written, **works, but may change** before 1.0 ("Experime
 | [Who made and last changed a record](docs/hypermedia.md#4-system-fields) | [fields](internal/rest/handler_test.go "TestSystemFields") | none |
 | [Secrets in no answer](docs/schema.md#secret) | [answers](secret_test.go "TestSecretNeverLeaves") | [Secret](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Secret.lean) |
 | [Migrations planned from your types](docs/operating.md#migrations) | [plan, check](cli_test.go "TestMigrateDiffThenCheckThenLint") | none |
-
-| Works, may change | Tests | Laws |
-|---|---|---|
 | [Secrets encrypted in the database](docs/schema.md#secret) | [at rest](secret_test.go "TestSecretIsSealedAtRest") | [Sealed](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Sealed.lean) |
 | [Answers list the actions you may take](docs/hypermedia.md) | [a denied action](actions_test.go "TestARuleThatDeniesAMoveRefusesItAndHidesItsControl") | [Controls](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Controls.lean) |
 | [A status changes by named steps](docs/lifecycle.md) | [steps](actions_test.go "TestAStrictFieldOverREST"), [a race](actions_test.go "TestTwoRacingMovesHaveOneWinner") | [Actions](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Actions.lean) |
@@ -198,14 +195,17 @@ rest, and how a rule is written, **works, but may change** before 1.0 ("Experime
 | [High-impact actions are marked](docs/mcp.md) | [marks](actions_test.go "TestAHighImpactRowIsMarkedOnEverySurface") | none |
 | [Your code after a save, again if it fails](docs/outbox.md) | [once a write](outbox_test.go "TestAHandlerGetsOneEventPerWriteAndNoActor"), [again](outbox_test.go "TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot") | [Outbox](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Outbox.lean), [OutboxRows](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/OutboxRows.lean) |
 | [Flows that wait, undo and run on schedule](docs/flow.md) | [wait](flow_wait_test.go "TestWaitSurvivesRestart"), [undo](flow_undo_test.go "TestCompensateReverseOrder"), [schedule](flow_schedule_test.go "TestMissedWindowRunsOnce") | [FlowWait](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/FlowWait.lean), [FlowMoves](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/FlowMoves.lean), [Schedule](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Schedule.lean) |
+
+| Works, may change | Tests | Laws |
+|---|---|---|
 | [A history of changes](docs/audit.md) | [one row a write](contrib/audit/audit_test.go "TestEveryOperationLeavesOneRow") | [Audit](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Audit.lean) |
 | [Settings within limits](docs/settings.md) | [limits](contrib/settings/highimpact_test.go "TestAWriteIsHeldToTheBoundsAndInForceAtOnce") | [Settings](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Settings.lean) |
 | [A list of every operation](docs/schema.md#the-catalogue) | [list](catalogue_test.go "TestTheCatalogueRouteServesTheOperationsInOrder") | none |
 | [Files in PostgreSQL or S3](docs/schema.md#files) | [PostgreSQL](internal/postgres/files_test.go "TestFilesContract"), [S3](contrib/storage-s3/s3_test.go "TestAppFilesInTheBucket") | [Files](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Files.lean) |
 | [Sign-in by your identity provider](docs/auth.md) | [a failure](auth_test.go "TestAuthTheVerifierCannotLetARequestThroughByFailing"), [discovery](contrib/identity/oidc/verify_test.go "TestDiscovery") | [OidcScope](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/OidcScope.lean) |
 | [Or by z0](docs/identity.md): passwords, passkeys, codes, API keys, OAuth provider | [password](contrib/identity/login_test.go "TestLoginRequiresAVerifiedEmail"), [passkey](contrib/identity/passkey_z0_test.go "TestEveryPasskeyCeremonyRequiresUserVerification"), [code](contrib/identity/mfa_z0_test.go "TestMFAStepOnce"), [key](contrib/identity/keys_core_z0_test.go "TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope"), [OAuth](contrib/identity/provider_fix_test.go "TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone") | [Tokens](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Tokens.lean), [Passkey](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Passkey.lean), [Otp](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Otp.lean) |
+| [z0 UI](docs/ui.md): lists, records, forms, actions and rules on a screen | [the menu](contrib/ui/menu_test.go "TestTheMenuHoldsWhatThePersonMayListAndNothingElse"), [in a browser](examples/orders/webui_test.go "TestTheAppInABrowser") | none |
 | [A page of your own in z0 UI](docs/ui.md#a-page-of-your-own), in React, for whoever the rules allow | [who has it](contrib/ui/page_test.go "TestAPageIsForWhoeverHasItsNeed"), [in an app](examples/ui-page/main_test.go "TestTheRowsDecideTheBoard") | none |
-| [Admin UI](docs/roadmap.md), not built yet | none | none |
 
 </details>
 

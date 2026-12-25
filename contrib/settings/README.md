@@ -1,7 +1,7 @@
 # contrib/settings: the overrides of the settings an administrator edits
 
 A module of its own (`github.com/agentum-cloud/z0/contrib/settings`): z0 core declares and reads settings (`z0.Setting[T]`, `Get`), this module
-stores the overrides. Experimental until a tag. [docs/settings.md](../../docs/settings.md) is the guide; this file holds the details.
+stores the overrides. Tagged with each release of z0 and tested by its gate; "Experimental" in [stability](../../docs/stability.md): a name may change in a minor release, with a line in the CHANGELOG. [docs/settings.md](../../docs/settings.md) is the guide; this file holds the details.
 
 ```go
 _, mine := z0.WithPlugin(z0.Plugin{Name: "shop", Settings: mySettings}) // every key begins "shop."

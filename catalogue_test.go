@@ -1141,6 +1141,10 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 	if _, has := members[1]["op"]; has || members[0]["op"] != "get" || members[0]["result"] != "record" || members[1]["result"] != "batch" {
 		t.Errorf("the members op and result: %s", b)
 	}
+	// the words themselves, which a reader of the catalogue compares with
+	if got := []Result{ResultNone, ResultRecord, ResultPage, ResultFile, ResultBatch}; !slices.Equal(got, []Result{"none", "record", "page", "file", "batch"}) {
+		t.Errorf("the words of a result: %q", got)
+	}
 }
 
 // TestResourceNameIsTheCatalogueName: ResourceName is the name the rows of the schema carry.

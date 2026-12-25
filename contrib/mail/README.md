@@ -1,6 +1,6 @@
 # contrib/mail
 
-The mail plugin of z0 (Experimental until a tag). z0 renders no mail and keeps no template: a module or a flow writes a record of the resource `mail`, and the handler named `mail` gives it to your `Transport`, which renders and sends it. The row ends `sent`, `dropped` or `failed` with its code wiped.
+The mail plugin of z0. Tagged with each release of z0 and tested by its gate; "Experimental" in [stability](../../docs/stability.md): a name may change in a minor release, with a line in the CHANGELOG. z0 renders no mail and keeps no template: a module or a flow writes a record of the resource `mail`, and the handler named `mail` gives it to your `Transport`, which renders and sends it. The row ends `sent`, `dropped` or `failed` with its code wiped.
 
 ```go
 send := func(ctx context.Context, m mail.Message) error { /* SMTP, an API of a provider; render by m.Purpose */ return nil }

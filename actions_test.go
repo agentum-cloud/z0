@@ -1060,7 +1060,7 @@ func TestARuleThatDeniesAMoveRefusesItAndHidesItsControl(t *testing.T) {
 }
 
 // TestTheRequestIDIsOneForTheRequest: the header of the answer, an id taken from a proxy only when the option is on and it is a UUID
-// v4, and a replay that answers with the id of the first request.
+// v4, a replay that answers with the id of the first request, and a batch whose events all have the id of its answer.
 func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
 	t.Parallel()
 	good := "0b9c8f6e-1d2a-4c3b-8a4d-5e6f70819a2b"
@@ -1084,6 +1084,21 @@ func TestTheRequestIDIsOneForTheRequest(t *testing.T) {
 	_, h2, b2 := hdo(t, "POST", ts.URL+"/purchases", `{}`, "Idempotency-Key", "k1")
 	if h2.Get("Idempotent-Replayed") != "true" || b != b2 || h1.Get("X-Request-Id") == "" || h1.Get("X-Request-Id") != h2.Get("X-Request-Id") {
 		t.Errorf("a replay: %q then %q, replayed %q", h1.Get("X-Request-Id"), h2.Get("X-Request-Id"), h2.Get("Idempotent-Replayed"))
+	}
+	// a batch is one request: the Request of each of its writes and every event has the id of its answer
+	s := &sink{}
+	tagged := th("h1", s.handle)
+	tagged.Match = func(_ context.Context, r Request) []string { return []string{r.ID} }
+	_, ts = postgresApp(t, []Interface{Purchase{}}, withHandler(tagged), quick)
+	c, h, b := hdo(t, "POST", ts.URL+"/batch", `{"operations":[{"resource":"purchases","op":"create","body":{}},{"resource":"purchases","op":"create","body":{}}]}`)
+	id := h.Get("X-Request-Id")
+	if c != 200 || id == "" {
+		t.Fatalf("a batch: %d %q %s", c, id, b)
+	}
+	for _, e := range waitEvents(t, s, 2) {
+		if e.RequestID != id || !slices.Equal(e.Tags, []string{id}) {
+			t.Errorf("an event of the batch %s has the request id %q, its Request had %q", id, e.RequestID, e.Tags)
+		}
 	}
 }
 

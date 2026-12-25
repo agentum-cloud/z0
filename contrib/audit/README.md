@@ -1,6 +1,6 @@
 # contrib/audit: the trail of every committed write
 
-A module of its own (`github.com/agentum-cloud/z0/contrib/audit`), Experimental until a tag. Every committed write of a resource leaves one row
+A module of its own (`github.com/agentum-cloud/z0/contrib/audit`). Tagged with each release of z0 and tested by its gate; "Experimental" in [stability](../../docs/stability.md): a name may change in a minor release, with a line in the CHANGELOG. Every committed write of a resource leaves one row
 of `audits` in its own transaction, written by a trigger this module prints; the guide is `docs/audit.md`.
 
 ```go
