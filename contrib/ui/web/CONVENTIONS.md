@@ -37,7 +37,7 @@ reviewer. A change that needs an exception writes the reason next to the code an
 - **Composition over props.** A part that varies is a child (`<Card><CardHeader/></Card>`), not a ten-prop switch. A prop that is a
   flag for one caller is a sign the caller wants its own component.
 - **What is drawn works.** A button or a link that leads nowhere yet is not drawn. A control of the API that no screen can run is not drawn either.
-- **An icon is never guessed from a name.** A resource has the one neutral icon, and in a group of the menu none; a group has the one the application names (`src/shell/icons.ts`, a closed list that Go reads too: `src/locales/icons.json`).
+- **An icon is never guessed from a name.** An entry of the menu has the one the application names in Go, whose drawing comes with the config as the text of one path (`src/shell/picture.tsx`), or none. The set is `../lucide`, written by `scripts/icons.mjs` from `lucide-react`; `pnpm run icons` fails when that has another.
 - **Accessibility by role and name first**, ARIA attributes only where no element says it. Every control has a name; focus returns to the
   trigger when a dialog closes; motion respects `prefers-reduced-motion`.
 
@@ -55,6 +55,7 @@ reviewer. A change that needs an exception writes the reason next to the code an
 | a rule in words | `src/logic/words.ts`: a shape of the grammar it does not know is shown as it is written, so a new one is a case there and a sentence of the catalogue |
 | a flow in words, and what is different between two | `src/logic/flow-words.ts` on the words of a rule, and `src/logic/flow-change.ts`, whose rows are drawn and judged as those of a rule |
 | how a run of a flow stands, why it stopped and what is next | `src/logic/flow-run.ts`; a code of the engine has a sentence `run.why-<code>` and a shorter one `run.brief-<code>` (`TestEveryIncidentHasASentence`) |
+| what waits for this person, in the menu and on the page of the approvals | `standingOf` of `src/logic/approvals.ts`, counted by `src/logic/waiting.ts`; `placeOf` of `src/views/approval.tsx` is the same rule, still written there, and `src/rules.test.tsx` holds the two numbers together |
 | colours, radii, fonts, spacing | the theme: CSS variables (tokens) and Tailwind's names for them |
 | text the person reads | the i18n catalogue (`t(key)`); English is the default; no language is written in code |
 | routing, layout, menus | one router, one shell, menus from the page config |
@@ -86,7 +87,7 @@ its own `tsconfig.json`, which has no DOM types.
   adds the header `Z0-Person` to each call of the SDK and hands the answer back to it as it came;
 - `localStorage`, `sessionStorage`, `indexedDB`, `document.cookie`, `cookieStore`, `caches` and `navigator.storage`: a token or a record is
   never stored in the browser. Three files are exempt: `src/logic/reload.ts` (the time of the last page load to the sign-in, so that a service that
-  keeps answering 401 cannot loop), `src/logic/mode.ts` (the cookies of the colour mode, which the server reads, and of the groups of the menu left open, by their places and no name) and `src/logic/drafts.ts` (what was typed
+  keeps answering 401 cannot loop), `src/logic/mode.ts` (the cookies of the colour mode, which the server reads, and of the groups of the menu opened and closed, by their places and no name) and `src/logic/drafts.ts` (what was typed
   in the one form of the tab while the page is away, with no secret and no file in it, for the person who typed it alone);
 - reading a field the API can mask without handling `undefined`.
 

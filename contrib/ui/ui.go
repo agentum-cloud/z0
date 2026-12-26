@@ -49,9 +49,11 @@ type UI struct {
 	added   []page // the pages the application adds, in the order given
 	files   fs.FS  // the application's own build, when built
 	built   bool
-	said    declared // what the application says of its screens, before it is checked
-	own     []string // the application's own resources: those of the schemas that are not the system's
-	hidden  []string // the resources that are left out of the menu
+	said    declared          // what the application says of its screens, before it is checked
+	own     []string          // the application's own resources: those of the schemas that are not the system's
+	hidden  []string          // the resources that are left out of the menu
+	icons   map[string]string // the icon of each resource that has one, by its name
+	drawn   map[string]string // the drawing of each icon that is named
 
 	styled atomic.Pointer[text] // the last stylesheet of a theme that went out in gzip: nearly everybody has the same, so it is packed once
 
@@ -100,10 +102,10 @@ func WithSystem(schemas ...z0.Interface) Option {
 // reads the bundle, the embedded one or that of [Bundle], and does nothing else: nothing is opened, no request is made. It fails, naming
 // each fault, for a missing session, a prefix that is not a clean path, a prefix that meets the place of the files of the bundle, an empty
 // name, a breakpoint that is not positive, a nil schema, two schemas of one name, a schema of WithSystem that is not one of schemas, a [Page] or a [Bundle]
-// that cannot work, and a name in a [Resource], a [Menu] or a [MenuIcon] that is none, with the nearest one there is. Whether the prefix meets a resource
+// that cannot work, and a name in a [Resource], a [Menu], a [Submenu] or an icon that is none, with the nearest one there is. Whether the prefix meets a resource
 // or a path of z0 is for z0.New to refuse, as it does for the PagesPrefix of any [z0.Plugin].
 func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
-	u := &UI{prefix: defaultPrefix, name: defaultName(), narrow: defaultBreakpoint}
+	u := &UI{prefix: defaultPrefix, name: defaultName(), narrow: defaultBreakpoint, icons: map[string]string{}}
 	u.setLanguages(defaultLanguage)
 	for _, o := range opts {
 		o(u)
@@ -174,6 +176,7 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 			errs = append(errs, err)
 		} else {
 			errs = append(errs, u.declare(ops, names)...)
+			errs = append(errs, u.draw()...)
 			errs = append(errs, u.checkPages(ops)...)
 		}
 	}

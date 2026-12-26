@@ -12,6 +12,11 @@ import { type Step, cameBack } from '../router'
 /** The id of the content of the page: where the skip link leads, and where the focus goes when the page changes. */
 export const CONTENT = 'content'
 
+/** Puts the focus on the content when what led to it from over the page has gone, and nothing else has taken the focus since: the page, or what was opened next. */
+export const focusContent = (): void => {
+  if (document.activeElement === null || document.activeElement === document.body) document.getElementById(CONTENT)?.focus({ preventScroll: true })
+}
+
 /** Where the person is: the list of the page, and the record when the page is one. */
 export interface Trail {
   readonly title: string

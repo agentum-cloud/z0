@@ -157,6 +157,8 @@ export function inDialog(jobs: ReadonlyMap<string, Job>): Job | undefined {
 export const runnerOf = perClient((hm: Hypermedia) => {
   const jobs = createStore<ReadonlyMap<string, Job>>(new Map())
   const once = createStore<Once | undefined>(undefined)
+  /** The record of the action that was done last. */
+  const done = createStore<Doc | undefined>(undefined)
   const changes = changesOf(hm)
   /** The last toast about each record, by its `self`. */
   const told = new Map<string, string | number>()
@@ -283,6 +285,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     giveBack(job.from, job.key)
     if (job.action.makes === undefined) void showOnce(now, job.target.fields)
     job.action.then?.()
+    done.set(job.target.doc)
   }
 
   async function run(job: Job): Promise<void> {
@@ -340,6 +343,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   return {
     jobs,
     once,
+    done,
     press,
     resume,
     write,

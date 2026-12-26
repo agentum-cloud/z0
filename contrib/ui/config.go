@@ -29,6 +29,7 @@ type config struct {
 	Empty      bool                      `json:"empty"`     // the application gave no resource of its own
 	Resources  map[string]resourceConfig `json:"resources"` // by name, those the person may list (see [UI.resourcesFor])
 	Menus      []menuConfig              `json:"menus"`
+	Icons      map[string]string         `json:"icons"` // the drawing of each icon that the menus name, the `d` of one path (see drawings)
 	Pages      []pageConfig              `json:"pages"`
 	Refused    bool                      `json:"refused,omitempty"` // the address that was asked for is a page this person does not have (see Page): it is answered 403, and not named
 	Slots      []slotConfig              `json:"slots"`
@@ -46,13 +47,14 @@ type userConfig struct {
 }
 
 type resourceConfig struct {
-	Link    linkConfig        `json:"link"` // its list, which the menu may not have (Hidden)
-	Columns []string          `json:"columns"`
-	Groups  []groupConfig     `json:"groups"`
-	Lines   []linesConfig     `json:"lines"`
-	Widgets map[string]string `json:"widgets"`
-	Hidden  bool              `json:"hidden"`
-	System  bool              `json:"system"` // it is not one of the application's own (WithSystem)
+	Link    linkConfig                   `json:"link"` // its list, which the menu may not have (Hidden)
+	Columns []string                     `json:"columns"`
+	Groups  []groupConfig                `json:"groups"`
+	Lines   []linesConfig                `json:"lines"`
+	Widgets map[string]string            `json:"widgets"`
+	Hidden  bool                         `json:"hidden"`
+	System  bool                         `json:"system"`          // it is not one of the application's own (WithSystem)
+	Tones   map[string]map[string]string `json:"tones,omitempty"` // of the values of an Enum, by the field and the value (see [Tones])
 }
 
 type groupConfig struct {
@@ -69,10 +71,15 @@ type linkConfig struct {
 	Path  string `json:"path"`
 	Label string `json:"label"`
 	One   string `json:"one"` // what one record of the list is called in a sentence, by the name of its resource: "purchase order"; "" for a page, which is no list
+	// The next three are of a link of the menu alone, and absent where there is none. The links of a [Submenu] stand one after the other among those of their
+	// group, so that a bundle that knows no submenu still has them all.
+	Icon        string `json:"icon,omitempty"`
+	Submenu     string `json:"submenu,omitempty"` // the label of the submenu it stands in
+	SubmenuIcon string `json:"submenuIcon,omitempty"`
 }
 
-// menuConfig is a group of the menu. System marks the group of what is not the application's own: the bundle draws it last, closed, under its
-// own word for it. Icon is one of the names of web/src/locales/icons.json, or empty.
+// menuConfig is a group of the menu: with an icon an entry that opens, and with none a section under a heading, or, with no label either, links that stand by
+// themselves. System marks the group of what is not the application's own: the bundle draws it last, closed, under its own word for it.
 type menuConfig struct {
 	Group  string       `json:"group"`
 	Icon   string       `json:"icon"`
@@ -104,6 +111,7 @@ func newConfig(prefix string) config {
 		Assets:    []string{},
 		Resources: map[string]resourceConfig{},
 		Menus:     []menuConfig{},
+		Icons:     map[string]string{},
 		Pages:     []pageConfig{},
 		Slots:     []slotConfig{},
 		Labels:    map[string]string{},

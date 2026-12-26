@@ -189,3 +189,21 @@ html:has([data-sonner-toast]) [data-list] {
     break-inside: avoid;
   }
 }
+
+/* A row of the menu is as high as a finger is wide, where a finger presses it. */
+@media (pointer: coarse) {
+  :is([data-sidebar='menu-button'], [data-sidebar='menu-sub-button'], [data-sidebar='section'], [data-sidebar='trigger']) {
+    min-height: 2.75rem;
+  }
+  [data-sidebar='trigger'] {
+    min-width: 2.75rem;
+  }
+}
+
+/* In a contrast theme the shadcn sidebar draws the outline of the focus around every entry. Only the one that has the focus keeps it, so that it and the bar of
+   the page are seen. */
+@media (forced-colors: active) {
+  [data-sidebar]:not(:focus-visible) {
+    outline: none;
+  }
+}

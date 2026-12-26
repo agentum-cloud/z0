@@ -216,9 +216,10 @@ export function navigate(href: string, going: Going = {}): void {
   back = false
   steps++
   // the time the page was loaded is in the name: the steps of the page before a reload are still in the history
+  const instead = replace || isOver() // (the page that is gone to takes the place of what lay over this one)
   const now: Step = step ?? { name: `${String(performance.timeOrigin)} ${String(steps)}`, ...(note === undefined ? {} : { note }) }
   const place = placeOf(window.history.state)
-  if (replace) window.history.replaceState({ ...now, place }, '', href)
+  if (instead) window.history.replaceState({ ...now, place }, '', href)
   else window.history.pushState({ ...now, place: place + 1 }, '', href)
   at = { step: now, href: here() }
   for (const listener of listeners) listener()
@@ -254,4 +255,24 @@ export function setLayer(open: boolean): void {
     closing = true // the way back takes a moment, and a second press must not go one further
     go(-1)
   }
+}
+
+/** Whether the step is that of something that lies over the page, whatever the page is: the menu of a phone. */
+export function isOver(): boolean {
+  const state = stateHere()
+  return typeof state === 'object' && state !== null && 'over' in state && state.over === true
+}
+
+/** Makes a step for what lies over the page, so that the back button closes it first. It is the step under it once more: no screen sees that there is another. */
+export function goOver(): void {
+  if (isOver()) return
+  const state: unknown = window.history.state
+  window.history.pushState({ ...(typeof state === 'object' ? state : {}), place: placeOf(state) + 1, over: true }, '')
+}
+
+/** Takes that step away again, when it was closed in another way. */
+export function leaveOver(): void {
+  if (!isOver() || closing) return
+  closing = true
+  go(-1)
 }

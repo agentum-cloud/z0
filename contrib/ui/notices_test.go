@@ -136,6 +136,22 @@ func TestTheNoticesListEveryProductionPackageOfTheLockfile(t *testing.T) {
 	}
 }
 
+// The drawings of the icons lie in this module, and reach a page with whatever bundle it has: their licence lies beside them, and is in the notices that are served.
+func TestTheLicenceOfTheIconsIsInTheNotices(t *testing.T) {
+	t.Parallel()
+	licence, err := os.ReadFile("lucide/LICENSE")
+	if err != nil {
+		t.Fatal(err)
+	}
+	notices, err := os.ReadFile("dist/" + noticesName)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := strings.TrimSpace(string(licence)); !strings.HasPrefix(text, "ISC License") || !strings.Contains(string(notices), text) {
+		t.Error("the notices do not hold the licence of the icons: run `node scripts/icons.mjs` and `pnpm run build` in contrib/ui/web")
+	}
+}
+
 func minus(a, b []string) []string {
 	var out []string
 	for _, s := range a {

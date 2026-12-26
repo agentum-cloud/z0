@@ -5,13 +5,13 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../../testdata/config.golden.json'
-import icons from '../locales/icons.json'
+import oldConfig from '../../../testdata/config.v0.7.0.json'
 import type { MenuConfig, UIConfig } from '../config'
 import { PrefixContext } from '../router'
-import { ICONS } from './icons'
-import { cleanMenu, initials, isCurrent, letters } from './menu'
+import { cleanMenu, findPlaces, initials, isCurrent, letters, menuOf, placesOf } from './menu'
 import { Shell } from './shell'
 
+const old: UIConfig = oldConfig
 const OWN: MenuConfig = { group: '', icon: '', system: false, links: [{ path: '/customers', label: 'Customers', one: 'customer' }, { path: '/orders', label: 'Orders', one: 'order' }] }
 const SYSTEM: MenuConfig = { group: '', icon: '', system: true, links: [{ path: '/decisions', label: 'Decisions', one: 'decision' }] }
 
@@ -22,6 +22,7 @@ beforeEach(() => {
   width = 1200
   vi.stubGlobal('matchMedia', (query: string) => ({ matches: width < Number(/width < (\d+)px/.exec(query)?.[1] ?? 0), addEventListener: () => undefined, removeEventListener: () => undefined }))
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} })
+  Element.prototype.scrollIntoView = () => undefined
   document.documentElement.className = ''
 })
 
@@ -79,7 +80,7 @@ describe('the shell on a desk', () => {
     expect(screen.queryByRole('button', { name: 'System' })).toBeNull()
   })
 
-  it('folds to its icons and back, and the group of the system opens the sidebar when it is folded', () => {
+  it('folds to its icons and back', () => {
     shell()
     const sidebar = () => document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state')
     const toggle = document.querySelector<HTMLElement>('[data-sidebar="trigger"]')
@@ -89,8 +90,24 @@ describe('the shell on a desk', () => {
     // three icons that are the same say nothing: the letters are for the eye, the name of the link is as it was
     const menu = within(screen.getByRole('navigation', { name: 'Main menu' }))
     expect(['Customers', 'Orders'].map((name) => menu.getByRole('link', { name }).firstElementChild?.textContent)).toEqual(['Cu', 'Or'])
-    fireEvent.click(system())
-    expect([sidebar(), system().getAttribute('aria-expanded')]).toEqual(['expanded', 'true'])
+    fireEvent.click(toggle)
+    expect(sidebar()).toBe('expanded')
+  })
+
+  it('opens what is under an entry beside its icon when it is folded, gives the icon the focus again, and gives it to the page a link of it leads to', async () => {
+    document.cookie = 'sidebar_state=false; path=/'
+    shell()
+    system().focus()
+    fireEvent.keyDown(system(), { key: 'Enter' })
+    const panel = await screen.findByRole('menu')
+    expect(document.querySelector('[data-slot="sidebar"]')?.getAttribute('data-state')).toBe('collapsed')
+    expect(within(panel).getByRole('menuitem', { name: 'Decisions' }).getAttribute('href')).toBe('/app/decisions')
+    fireEvent.keyDown(panel, { key: 'Escape' })
+    await waitFor(() => { expect(document.activeElement).toBe(system()) })
+    fireEvent.keyDown(system(), { key: 'Enter' })
+    fireEvent.click(await screen.findByRole('menuitem', { name: 'Decisions' }))
+    expect(window.location.pathname).toBe('/app/decisions')
+    await waitFor(() => { expect(document.activeElement?.id).toBe('content') })
   })
 
   it('begins folded where the page would have no room for a table beside it, and otherwise as the person left it', () => {
@@ -114,56 +131,143 @@ describe('the shell on a desk', () => {
 })
 
 describe('the groups an application has made of its menu', () => {
-  const SELL: MenuConfig = { group: 'Sell', icon: 'cart', system: false, links: [{ path: '/quotes', label: 'Quotes', one: 'quote' }, { path: '/orders', label: 'Orders', one: 'order' }] }
-  const STOCK: MenuConfig = { group: 'Stock and shelves', icon: '', system: false, links: [{ path: '/products', label: 'Products', one: 'product' }] }
-  const LEFT: MenuConfig = { group: '', icon: '', system: false, links: [{ path: '/customers', label: 'Customers', one: 'customer' }] }
-  const menus = [SELL, STOCK, LEFT, SYSTEM]
-  const group = (name: string) => screen.getByRole('button', { name })
-  const open = () => ['Sell', 'Stock and shelves', 'System'].filter((name) => group(name).getAttribute('aria-expanded') === 'true')
+  const link = (name: string, more: object = {}) => ({ path: `/${name}`, label: name.charAt(0).toUpperCase() + name.slice(1), one: name, ...more })
+  const paid = { submenu: 'Payments', submenuIcon: 'banknote' }
+  const SELL: MenuConfig = { group: 'Sell', icon: 'cart', system: false, links: [link('quotes'), link('orders')] }
+  const MONEY: MenuConfig = { group: 'Money', icon: '', system: false, links: [link('invoices', { icon: 'receipt-text' }), link('payments', paid), link('runs', paid), link('accounts')] }
+  const LEFT: MenuConfig = { group: '', icon: '', system: false, links: [link('customers')] }
+  const menus = [SELL, MONEY, LEFT, SYSTEM]
   const menu = () => within(screen.getByRole('navigation', { name: 'Main menu' }))
+  const button = (name: string) => menu().getByRole('button', { name })
+  const drawn = () => [...screen.getByRole('navigation', { name: 'Main menu' }).querySelectorAll('button, a')].map((e) => e.textContent)
+  const open = () => ['Sell', 'Money', 'Payments', 'System'].filter((name) => menu().queryByRole('button', { name })?.getAttribute('aria-expanded') === 'true')
 
-  it('stand before what is in none and before the system, and the one the page is in is open', () => {
-    shell({ menus })
-    expect([...screen.getByRole('navigation', { name: 'Main menu' }).querySelectorAll('button, a')].map((e) => e.textContent)).toEqual(['Sell', 'Quotes', 'Orders', 'Stock and shelves', 'Customers', 'System'])
-    expect(open()).toEqual(['Sell'])
+  it('are sections that are open and entries that open, in the order given, before what is in none and the system', () => {
+    shell({ menus, path: '/customers' })
+    expect(drawn()).toEqual(['Sell', 'Money', 'Invoices', 'Payments', 'Accounts', 'Customers', 'System'])
+    expect(open()).toEqual(['Money'])
+    fireEvent.click(button('Payments'))
+    expect(drawn()).toEqual(['Sell', 'Money', 'Invoices', 'Payments', 'All payments', 'Runs', 'Accounts', 'Customers', 'System'])
     cleanup()
-    const PAGES: MenuConfig = { group: '', icon: '', system: false, links: [{ path: '/board', label: 'Board', one: '' }] }
-    shell({ menus: [PAGES, ...menus], path: '/board' }) // the pages of the application stand before its groups
-    expect([...screen.getByRole('navigation', { name: 'Main menu' }).querySelectorAll('button, a')].map((e) => e.textContent)).toEqual(['Board', 'Sell', 'Stock and shelves', 'Customers', 'System'])
+    shell({ menus: [{ ...LEFT, links: [link('board', { one: '' })] }, ...menus], path: '/runs' })
+    expect(drawn()).toEqual(['Board', 'Sell', 'Money', 'Invoices', 'Payments', 'All payments', 'Runs', 'Accounts', 'Customers', 'System'])
+    expect(open()).toEqual(['Money', 'Payments']) // the page is in both
+  })
+
+  it('say where the page is when what it is in is closed', () => {
+    const marked = () => [...document.querySelectorAll('nav[aria-label="Main menu"] [aria-current]')].map((e) => [e.textContent, e.getAttribute('aria-current')])
+    shell({ menus, path: '/runs' })
+    expect(marked()).toEqual([['Runs', 'page']])
+    fireEvent.click(button('Payments'))
+    expect(marked()).toEqual([['Payments', 'true']])
+    fireEvent.click(button('Money'))
+    expect(marked()).toEqual([['Money', 'true']])
   })
 
   it('open and close, and are the next time as this person has left them, and as they were for another', () => {
     window.history.replaceState(null, '', '/app/customers') // (a cookie of the pages is read under their prefix alone)
     shell({ menus, path: '/customers' })
-    expect(open()).toEqual([])
-    fireEvent.click(group('Stock and shelves'))
-    fireEvent.click(group('System'))
-    fireEvent.click(group('Sell'))
-    fireEvent.click(group('Sell'))
-    expect(open()).toEqual(['Stock and shelves', 'System'])
-    expect(document.cookie).not.toContain('shelves') // no word of the menu stays in the browser
+    fireEvent.click(button('Payments'))
+    fireEvent.click(button('System'))
+    fireEvent.click(button('Money'))
+    fireEvent.click(button('Sell'))
+    fireEvent.click(button('Sell'))
+    expect(open()).toEqual(['System'])
+    expect(document.cookie).not.toMatch(/money|payments/i) // no word of the menu stays in the browser
     cleanup()
     shell({ menus, path: '/orders' })
-    expect(open()).toEqual(['Sell', 'Stock and shelves', 'System'])
+    expect(open()).toEqual(['Sell', 'System'])
+    fireEvent.click(button('Money'))
+    expect(open()).toEqual(['Sell', 'Money', 'Payments', 'System'])
     cleanup()
     shell({ menus, path: '/customers' }) // the page was in "Sell", which nobody opened
-    expect(open()).toEqual(['Stock and shelves', 'System'])
+    expect(open()).toEqual(['Money', 'Payments', 'System'])
     cleanup()
     shell({ menus, path: '/customers', user: { ...golden.user, mark: 'fedcba9876543210' } })
-    expect(open()).toEqual([])
+    expect(open()).toEqual(['Money'])
+    cleanup()
+    document.cookie = `z0_menu=${golden.user.mark}.0.x.-.9_9_9; path=/app` // (what v0.7.0 wrote, and what is none)
+    shell({ menus, path: '/customers' })
+    expect(open()).toEqual(['Sell', 'Money'])
   })
 
-  it('have their icon, or the letters of their name where the menu is folded, and each name of Go has a picture', () => {
+  it('have the icons of the config and never another, and the letters of a name that has none where the menu is folded, with nothing folded away', () => {
     shell({ menus, path: '/customers' })
-    expect(group('Sell').querySelectorAll('svg')).toHaveLength(2) // and the arrow
-    expect(group('Stock and shelves').querySelectorAll('svg')).toHaveLength(1)
+    const paths = (name: string, role = 'link') => [...menu().getByRole(role, { name }).querySelectorAll('path')].map((e) => e.getAttribute('d'))
+    expect(paths('Invoices')).toEqual([golden.icons['receipt-text']])
+    expect(paths('Sell', 'button')).toEqual([golden.icons.cart, 'm9 18 6-6-6-6']) // and the arrow
+    expect(paths('Customers')).toEqual([])
+    fireEvent.click(button('Money'))
     const toggle = document.querySelector<HTMLElement>('[data-sidebar="trigger"]')
     if (toggle === null) throw new Error('no button of the menu')
     fireEvent.click(toggle)
-    expect(group('Stock and shelves').firstElementChild?.textContent).toBe('SS')
-    fireEvent.click(group('Stock and shelves'))
-    expect(menu().getByRole('link', { name: 'Products' })).toBeTruthy()
-    expect(Object.keys(ICONS)).toEqual(icons)
+    expect(drawn()).toEqual(['Sell', 'Invoices', 'Payments', 'AcAccounts', 'CuCustomers', 'System'])
+  })
+
+  it('are read of a config of v0.7.0, which has the names of its icons and no drawing', () => {
+    render(
+      <PrefixContext value="/app">
+        <Shell config={old} menus={old.menus} path="/purchase_orders" trail={{ title: 'Purchase orders' }}>
+          x
+        </Shell>
+      </PrefixContext>,
+    )
+    expect(drawn()).toEqual(['Operations', 'Purchase orders', 'System'])
+  })
+})
+
+describe('the search', () => {
+  const press = (init: KeyboardEventInit, on: Element = document.body) => fireEvent.keyDown(on, { key: 'k', ...init })
+  const box = () => screen.queryByRole('dialog', { name: 'Go to a page' })
+
+  it('goes to a page by a part of its name, with the keys alone, and gives the focus to it', async () => {
+    shell()
+    press({ ctrlKey: true })
+    const typed = within(await screen.findByRole('dialog', { name: 'Go to a page' })).getByRole('combobox')
+    expect(document.activeElement).toBe(typed)
+    expect(screen.getAllByRole('option').map((e) => e.textContent)).toEqual(['Customers', 'Orders', 'DecisionsSystem'])
+    fireEvent.change(typed, { target: { value: 'DÉCI' } })
+    expect(screen.getAllByRole('option')).toHaveLength(1)
+    fireEvent.keyDown(typed, { key: 'Enter' })
+    expect(window.location.pathname).toBe('/app/decisions')
+    await waitFor(() => { expect(document.activeElement?.id).toBe('content') })
+    expect(box()).toBeNull()
+  })
+
+  it('is closed with Escape, and gives the focus back to the button that opened it', async () => {
+    shell()
+    const search = screen.getByRole('button', { name: 'Search' })
+    search.focus()
+    fireEvent.click(search)
+    fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'nothing' } })
+    expect(screen.getByText('No page of yours is called so.')).toBeTruthy()
+    fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
+    await waitFor(() => { expect(document.activeElement).toBe(search) })
+  })
+
+  it('takes no key from a field somebody types in, from another combination, or from what lies over the page', () => {
+    shell()
+    const field = document.createElement('textarea')
+    document.body.append(field)
+    expect(press({ ctrlKey: true }, field)).toBe(true) // (not prevented)
+    field.remove()
+    for (const init of [{}, { ctrlKey: true, shiftKey: true }, { metaKey: true, altKey: true }, { ctrlKey: true, metaKey: true }, { ctrlKey: true, repeat: true }]) expect(press(init)).toBe(true)
+    fireEvent.keyDown(screen.getByRole('button', { name: /Ada Lovelace/ }), { key: 'Enter' }) // the menu of the person
+    expect(press({ metaKey: true })).toBe(true)
+    expect(box()).toBeNull()
+  })
+
+  it('is not there where there is no page to go to', () => {
+    shell({ menus: [] })
+    expect(screen.queryByRole('button', { name: 'Search' })).toBeNull()
+    expect(press({ ctrlKey: true })).toBe(true)
+  })
+
+  it('finds every word that was typed, in any order, and says what a place stands under', () => {
+    const places = placesOf(menuOf(golden.menus, golden.icons))
+    expect(places.map(({ label, within: over }) => [label, ...over])).toEqual([['Purchase orders', 'Operations'], ['Invoices', 'Money'], ['All payments', 'Money', 'Payments'], ['Payment runs', 'Money', 'Payments'], ['Decisions', 'System']])
+    const find = (typed: string) => findPlaces(places, typed).map(({ label }) => label)
+    expect([find(''), find('  '), find('runs PAY'), find('ord'), find('x')]).toEqual([places.map(({ label }) => label), places.map(({ label }) => label), ['Payment runs'], ['Purchase orders'], []])
   })
 })
 
@@ -181,6 +285,35 @@ describe('the shell on a phone', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog')).toBeNull()
     })
+  })
+
+  it('has a button that closes it, and is one step of the history, which the back button takes', async () => {
+    width = 390
+    window.history.replaceState({ name: 'a list', note: { places: [] }, place: 4 }, '', '/app/orders')
+    shell()
+    const shut = () => waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    const before = window.history.length
+    open()
+    expect([window.history.length, window.history.state]).toEqual([before + 1, { name: 'a list', note: { places: [] }, place: 5, over: true }])
+    window.history.back()
+    await shut()
+    expect([window.location.pathname, window.history.state]).toEqual(['/app/orders', { name: 'a list', note: { places: [] }, place: 4 }])
+    fireEvent.click(within(open()).getByRole('button', { name: 'Close the menu' }))
+    await shut()
+    await waitFor(() => { expect(window.history.state).toMatchObject({ place: 4 }) })
+    // the page a link leads to takes the place of the menu: one step back is where the person was
+    fireEvent.click(within(open()).getByRole('link', { name: 'Customers' }))
+    await shut()
+    expect(window.history.state).toMatchObject({ place: 5 })
+    window.history.back()
+    await waitFor(() => { expect(window.location.pathname).toBe('/app/orders') })
+    expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('has no empty landmark while the sheet is closed', () => {
+    width = 390
+    shell()
+    expect(screen.queryByRole('complementary')).toBeNull()
   })
 
   it('gives the focus back to its button when the sheet is closed with Escape', async () => {
@@ -225,6 +358,7 @@ describe('the person at the foot', () => {
     const jar = vi.spyOn(document, 'cookie', 'set')
     fireEvent.click(screen.getByRole('menuitemradio', { name: 'Dark' }))
     expect(document.documentElement.className).toBe('dark')
+    expect(screen.getByRole('menu')).toBeTruthy() // it stays, for whoever compares two
     expect(jar).toHaveBeenCalledWith(expect.stringMatching(/^z0_mode=dark; Path=\/app; /))
     jar.mockRestore()
   })
@@ -261,7 +395,7 @@ describe('the menu', () => {
   })
 
   it('is not in a list whose name only begins the same way', () => {
-    expect(isCurrent({ path: '/orders', label: 'Orders', one: 'order' }, '/orders_archive')).toBeUndefined()
+    expect(isCurrent({ path: '/orders' }, '/orders_archive')).toBeUndefined()
   })
 
   it('shortens a name to its first and last letters, whole characters', () => {

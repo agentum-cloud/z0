@@ -17,11 +17,14 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core g
 | `WithName(name)`, `WithBreakpoint(px)` | what the application is called (default: the last word of the path of the program's Go module) and the width under which the menu is a sheet (default 768). |
 | `Page(path, title, Need(resource, op))` | a page of the application's own, for whoever the rules allow op on resource (`z0.OpList` or `z0.OpCreate`); no `Need` is an error. |
 | `Bundle(fsys)` | the application's own build, by the Vite preset of `@agentum-cloud/z0-ui`, in the place of the embedded one; checked by `New`. |
-| `Menu(label, resources...)`, `MenuIcon(label, icon)` | a group of the menu, and its icon by name. |
-| `Resource(name, opts...)` | how a resource is shown: `Columns(members...)` of its list, `Groups(Group(label, members...)...)` of its record and its form, `Hidden()` for no entry in the menu. `New` refuses a name that is none, with the nearest there is. |
+| `Menu(label, names...)`, `Submenu(label, resources...)` | a section of the menu, and an entry of one that opens. |
+| `MenuIcon(label, icon)`, `Icon(name)`, `PageIcon(name)` | the icon of a submenu, a resource and a page, by its name in Lucide. A `Menu` with a `MenuIcon` is an entry that opens. |
+| `Resource(name, opts...)` | how a resource is shown: `Columns(members...)` of its list, `Groups(Group(label, members...)...)` of its record and its form, `Icon(name)`, `Tones(field, tones)` for the colours of the words of an Enum, `Hidden()` for no entry in the menu. `New` refuses a name that is none, with the nearest there is. |
 | `(*UI).Plugin()` | what the application gives `z0.New`: `Plugin.Pages` at the prefix, and a public `Route` for the files of the bundle under `/app-assets/`. |
 
 The bundle is `dist/` (the build of `web/`, committed; `dist.hash` is the hash of its sources and `TestTheBundleIsTheBuildOfTheSources` fails when they moved on; `dist.sums` is the SHA-256 of each file, and `dist/THIRD-PARTY-NOTICES.txt`, written by the build from the lockfile, carries the licences of the code the bundle ships and is served at `/app-assets/THIRD-PARTY-NOTICES.txt`). The config of the page is `testdata/config.golden.json` on both sides. See [docs/ui.md](../../docs/ui.md), "The pages".
+
+`lucide/` holds the drawings of the icons of Lucide and their licence; `node scripts/icons.mjs` in `web/` writes them from the package of the lockfile, and `pnpm run web` checks them.
 
 | Package | What it holds |
 |---|---|

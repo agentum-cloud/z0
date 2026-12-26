@@ -34,6 +34,14 @@ export const saidOf = perClient(() => new Map<string, ResourceConfig>())
 /** The path of the list that a link to it, or to one of its records, is of, whatever root the service put in front: `/quotes`. */
 const listIn = (href: string): string => `/${href.split('/').findLast((part) => part !== '' && !/^[0-9a-f-]{36}$/.test(part)) ?? ''}`
 
+/** The tone the application gives the value of a field of this record; undefined where it gives none. */
+export function toneOf(hm: Hypermedia, doc: Doc, { name }: FieldDoc): string | undefined {
+  const tones = saidOf(hm).get(listIn(link(doc, 'self') ?? ''))?.tones
+  const of = tones !== undefined && Object.hasOwn(tones, name) ? tones[name] : undefined
+  const value = textOf(doc, name)
+  return of !== undefined && Object.hasOwn(of, value) ? of[value] : undefined
+}
+
 /** The lists of the versions of a rule and of a flow. Their one text is why they were made, which is a quotation beside a version and never its name. */
 const VERSIONS: ReadonlySet<string> = new Set(['/decision_versions', '/flow_versions'])
 

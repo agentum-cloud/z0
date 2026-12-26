@@ -146,3 +146,14 @@ export function askAction(waits: Approvable, { create, doc, body, then, now }: {
 /** Whether a request of this person is for this very change of the record as it is now. */
 export const isFor = (asked: Asked, waits: Approvable, doc: Doc, body?: unknown): boolean =>
   asked.operation === waits.operation && asked.record === textOf(doc, 'id') && asked.version === versionOf(doc) && (body === undefined || canonicalJson(asked.input) === canonicalJson(body))
+
+/** Where a request stands for a person, who is `me`: it waits for them, it is theirs, they can do nothing about it, or it is over for them. */
+export type Standing = 'forYou' | 'yours' | 'others' | 'done'
+
+/** `votes` are those on the request; `mayVote`, that the rules let this person vote; `isUnseen`, that they may not read the record it is about. */
+export function standingOf(asked: Asked, me: string, { votes, mayVote, isUnseen }: { readonly votes: readonly Vote[]; readonly mayVote: boolean; readonly isUnseen: boolean }): Standing {
+  if (!isOpen(asked)) return 'done'
+  if (asked.by === me) return 'yours'
+  if (votes.some((vote) => vote.by === me)) return 'done'
+  return mayVote && !asked.untold && !asked.authors.includes(me) && !isUnseen ? 'forYou' : 'others' // (what they wrote themselves, or may not read, is not theirs to approve: its page says so)
+}

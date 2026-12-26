@@ -1,18 +1,21 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// The menu of the app, in the shape of the shadcn block `sidebar-07`: the name of the application, its pages, the groups it has made of its resources, those that are in
-// none, the group "System", and the person at the foot. A group is closed until the page is in it or the person opens it, which is remembered (logic/mode.ts). On a desk it folds to its icons, each with a tooltip; on a phone it is a Sheet, and there a button has none: the
-// tooltip of the button that takes the focus as the sheet opens, though hidden, took the first Escape for itself.
-import { ChevronRight, PanelsTopLeft, Settings2, Table2 } from 'lucide-react'
-import { use, useEffect, useState } from 'react'
+// The menu of the app: its name, the search, the approvals, the sections the application has made, and at the foot "System" and the person. A section is open until
+// the person closes it, and an entry with others under it is closed until the page is in it or the person opens it; both are remembered (logic/mode.ts). On a desk
+// the menu folds to its icons, each with a tooltip, and an entry with others under it opens them in a panel beside it. On a phone it is a Sheet, and there a
+// button has no tooltip: that of the button that takes the focus as the sheet opens, though hidden, took the first Escape for itself.
+import { ChevronRight, Search, X } from 'lucide-react'
+import { use, useEffect, useId, useRef, useState } from 'react'
 import { Link } from '../components/link'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
+import { Button } from '../components/ui/button'
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
 import {
   Sidebar,
   SidebarContent,
   SidebarFooter,
   SidebarGroup,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarMenu,
   SidebarMenuButton,
@@ -21,191 +24,367 @@ import {
   SidebarMenuSubButton,
   SidebarMenuSubItem,
   SidebarRail,
+  SidebarSeparator,
   useSidebar,
 } from '../components/ui/sidebar'
-import type { MenuConfig, UserConfig } from '../config'
+import type { UserConfig } from '../config'
 import { t } from '../i18n'
-import { keepOpenGroup, readOpenGroups } from '../logic/mode'
+import { cn } from '../lib/cn'
+import { keepFold, readFolds } from '../logic/mode'
+import { MOST_WAITING, useWaiting } from '../logic/waiting'
 import { PrefixContext } from '../router'
-import { CONTENT } from './content'
-import { ICONS } from './icons'
-import { initials, isCurrent, letters } from './menu'
+import { CONTENT, focusContent } from './content'
+import { type Menu, type Opener, type Place, initials, isCurrent, isInside, isOpener, letters } from './menu'
 import { Person } from './person'
+import { Picture } from './picture'
+import { tip } from './tip'
 
 interface AppSidebarProps {
   name: string
   user: UserConfig
   account: string | undefined
   logout: string | undefined
-  /** Already cleaned (`cleanMenu`): every path is a path of the app. */
-  menus: readonly MenuConfig[]
+  menu: Menu
   /** The path of the page shown, under the prefix. */
   path: string
+  /** Opens the search; there is none where there is no page to go to. */
+  onFind: (() => void) | undefined
 }
 
-export function AppSidebar({ name, user, account, logout, menus, path }: AppSidebarProps) {
-  const { isMobile, setOpenMobile } = useSidebar()
+/** What every part of the menu asks: where the page is, whether only the icons are drawn, what is open, and what to do when a link was followed. */
+interface Around {
+  readonly path: string
+  readonly folded: boolean
+  readonly isOpen: (at: string, usual: boolean) => boolean
+  readonly setOpen: (at: string, open: boolean) => void
+  readonly onNavigate: () => void
+}
+
+/**
+ * The bar at what the page is in, a border because the browser keeps one in the colours of a person's own contrast theme, where it takes every ground away. It is in the
+ * colour of the text of the menu, which the theme holds apart from its ground.
+ */
+const BAR = 'before:pointer-events-none before:absolute before:inset-y-1.5 before:border-l-3 before:border-sidebar-foreground'
+/** An entry grows with its name, and is stronger where the page is than where the pointer is. */
+const ROW = 'h-auto min-h-8 hover:bg-sidebar-accent/60 data-[active=true]:font-semibold data-[active=true]:hover:bg-sidebar-accent [&>svg]:text-sidebar-foreground/70 data-[active=true]:[&>svg]:text-sidebar-foreground'
+
+/** Brings the entry that the page is at into sight, which may be under the edge of a long menu: the `ref` of it alone, so it is called as one becomes that. */
+const inSight = (entry: HTMLElement | null) => {
+  const show = () => entry?.scrollIntoView({ block: 'nearest' })
+  show()
+  if (document.readyState !== 'complete') window.addEventListener('load', show, { once: true }) // (WebKit may start the page before it has its stylesheet, when nothing scrolls yet)
+}
+
+export function AppSidebar({ name, user, account, logout, menu, path, onFind }: AppSidebarProps) {
+  const { isMobile, state, setOpenMobile } = useSidebar()
+  const folded = !isMobile && state === 'collapsed'
   const close = () => {
     setOpenMobile(false)
   }
-  const groups = useGroups(menus, path, user.mark)
-  const first = menus.findIndex(folds) // (before the groups stand the pages of the application, behind them its resources that are in none)
-  const places = (some: readonly MenuConfig[]) => some.map((menu) => !folds(menu) && <Places key={menu.links[0]?.path} menu={menu} path={path} onNavigate={close} />)
-  const folding = (which: (menu: MenuConfig) => boolean) => {
-    const drawn = menus.flatMap((menu, place) => (which(menu) ? [<Group key={menu.system ? 'system' : `of ${menu.group}`} menu={menu} path={path} open={groups.open.has(place)} onOpen={(open) => { groups.set(place, open) }} onNavigate={close} />] : []))
-    return drawn.length > 0 && (
-      <SidebarGroup>
-        <SidebarMenu>{drawn}</SidebarMenu>
-      </SidebarGroup>
-    )
-  }
-  return (
+  const around: Around = { path, folded, ...useFolds(menu, path, user.mark), onNavigate: close }
+  const { approvals, sections, system } = menu
+  const sidebar = (
     <Sidebar collapsible="icon">
       <SidebarHeader>
-        <SidebarMenu>
-          <SidebarMenuItem>
-            <SidebarMenuButton asChild size="lg" {...(isMobile ? {} : { tooltip: name })}>
-              <Link to="/" onNavigate={close}>
-                <span aria-hidden="true" className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sm font-semibold text-sidebar-primary-foreground">
-                  {initials(name)}
-                </span>
-                <span className="font-semibold">{name}</span>
-              </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        </SidebarMenu>
+        <div className="flex items-center gap-1">
+          <SidebarMenu>
+            <SidebarMenuItem>
+              <SidebarMenuButton asChild size="lg" className="h-auto min-h-12" {...(isMobile ? {} : { tooltip: tip(name) })}>
+                <Link to="/" onNavigate={close}>
+                  <span aria-hidden="true" className="flex aspect-square size-8 shrink-0 items-center justify-center rounded-lg bg-sidebar-primary text-sm font-semibold text-sidebar-primary-foreground">
+                    {initials(name)}
+                  </span>
+                  <Name className="font-semibold">{name}</Name>
+                </Link>
+              </SidebarMenuButton>
+            </SidebarMenuItem>
+          </SidebarMenu>
+          {isMobile && (
+            <Button variant="ghost" size="icon" className="pointer-coarse:size-11" aria-label={t('shell.close')} onClick={close}>
+              <X aria-hidden="true" />
+            </Button>
+          )}
+        </div>
+        {onFind !== undefined && <Find onFind={onFind} />}
       </SidebarHeader>
-      <SidebarContent>
-        <nav aria-label={t('shell.menu')} className="flex flex-col gap-2">
-          {places(menus.slice(0, first))}
-          {folding((menu) => folds(menu) && !menu.system)}
-          {places(menus.slice(first))}
-          {folding((menu) => menu.system)}
-        </nav>
-      </SidebarContent>
-      <SidebarFooter>
+      <nav aria-label={t('shell.menu')} className="flex min-h-0 flex-1 flex-col">
+        <SidebarContent className="gap-0 overscroll-contain group-data-[collapsible=icon]:overflow-x-hidden group-data-[collapsible=icon]:overflow-y-auto">
+          {approvals !== undefined && (
+            <SidebarGroup className="py-1">
+              <SidebarMenu>
+                <Approvals place={approvals} {...around} />
+              </SidebarMenu>
+            </SidebarGroup>
+          )}
+          {sections.map((section, i) => (
+            <Section key={section.at} {...section} first={i === 0 && approvals === undefined} around={around} />
+          ))}
+        </SidebarContent>
+        {system !== undefined && (
+          <SidebarMenu className="border-t border-sidebar-border p-2">
+            <Opens opener={system} {...around} atTheFoot />
+          </SidebarMenu>
+        )}
+      </nav>
+      <SidebarFooter className={cn(system !== undefined && 'pt-0')}>
         <Person user={user} account={account} logout={logout} />
       </SidebarFooter>
       <SidebarRail aria-label={t('shell.toggle')} title={t('shell.toggle')} />
       {isMobile && <ReturnFocus />}
     </Sidebar>
   )
+  // the landmark alone: `contents` leaves the layout to the parts in it. On a phone the sheet is the landmark, and there is none while it is closed.
+  return isMobile ? sidebar : (
+    <aside aria-label={t('shell.sidebar')} className="contents">
+      {sidebar}
+    </aside>
+  )
 }
 
-/** Whether a group of the menu is a heading that opens; the application's resources that it has put in none stand open. */
-const folds = (menu: MenuConfig): boolean => menu.system || menu.group !== ''
-
-/** Which groups are open, by their place in the menu: those this person has left open, and the one the page is in, which opens as the person comes to it. */
-function useGroups(menus: readonly MenuConfig[], path: string, mark: string): { readonly open: ReadonlySet<number>; readonly set: (place: number, open: boolean) => void } {
+/** What is open and what is not, by its place in the menu: as this person has left it, and what the page is in, which opens as the person comes to it. */
+function useFolds({ sections, system }: Menu, path: string, mark: string): Pick<Around, 'isOpen' | 'setOpen'> {
   const prefix = use(PrefixContext)
-  const inside = menus.findIndex((menu) => menu.links.some((link) => isCurrent(link, path) !== undefined))
-  const [open, setOpen] = useState(() => new Set([...readOpenGroups(mark), inside]))
-  const [was, setWas] = useState(inside)
-  if (inside !== was) {
-    setWas(inside)
-    setOpen(new Set(open).add(inside))
+  const over = [
+    ...sections.flatMap(({ at, entries }) => entries.filter((entry) => isInside(entry, path)).flatMap((entry) => [at, ...(isOpener(entry) ? [entry.at] : [])])),
+    ...(system !== undefined && isInside(system, path) ? [system.at] : []),
+  ]
+  const here = over.join(' ')
+  const opened = (folds: ReadonlyMap<string, boolean>) => new Map([...folds, ...over.map((at) => [at, true] as const)])
+  const [folds, setFolds] = useState(() => opened(readFolds(mark)))
+  const [was, setWas] = useState(here)
+  if (here !== was) {
+    setWas(here)
+    setFolds(opened(folds))
   }
   return {
-    open,
-    set(place, next) {
-      const now = new Set(open)
-      if (next) now.add(place)
-      else now.delete(place)
-      setOpen(now)
-      keepOpenGroup(mark, place, next, prefix) // (what the page has opened by itself is not kept)
+    isOpen: (at, usual) => folds.get(at) ?? usual,
+    setOpen(at, open) {
+      setFolds(new Map(folds).set(at, open))
+      keepFold(mark, at, open, prefix) // (what the page has opened by itself is not kept)
     },
   }
 }
 
-/**
- * The application's own pages, and its resources that stand in no group, one entry for each. The icon is the same for all pages, and for all resources: the server says of none what it is a picture of. Folded, the
- * menu would be that icon again and again, so there each has the first letters of its name.
- */
-function Places({ menu, path, onNavigate }: { menu: MenuConfig; path: string; onNavigate: () => void }) {
-  const { isMobile, state } = useSidebar()
-  const folded = !isMobile && state === 'collapsed'
+/** The name of an entry, on as many lines as it takes; where only the icons are drawn it is for a screen reader. (No `span`: the button of the shadcn sidebar cuts its last one.) */
+const Name = ({ className, children }: { className?: string; children: string }) => <bdi className={cn('min-w-0 flex-1 wrap-anywhere group-data-[collapsible=icon]:sr-only', className)}>{children}</bdi>
+
+/** What stands before the name: the icon, and where only the icons are drawn the first letters of a name that has none. */
+function Mark({ of: { icon, label }, folded }: { of: Place | Opener; folded: boolean }) {
+  if (icon !== undefined || !folded) return <Picture of={icon} />
   return (
-    <SidebarGroup>
-      <SidebarMenu>
-        {menu.links.map((link) => (
-          <SidebarMenuItem key={link.path}>
-            <SidebarMenuButton asChild isActive={isCurrent(link, path) !== undefined} {...(isMobile ? {} : { tooltip: link.label })}>
-              <Link to={link.path} aria-current={isCurrent(link, path)} onNavigate={onNavigate}>
-                {folded ? (
-                  <span aria-hidden="true" className="w-4 shrink-0 text-center text-xs font-medium tracking-tighter">
-                    {letters(link.label)}
-                  </span>
-                ) : link.one === '' ? (
-                  <PanelsTopLeft aria-hidden="true" />
-                ) : (
-                  <Table2 aria-hidden="true" />
-                )}
-                <span>{link.label}</span>
-              </Link>
-            </SidebarMenuButton>
-          </SidebarMenuItem>
-        ))}
-      </SidebarMenu>
-    </SidebarGroup>
+    <span aria-hidden="true" className="w-4 shrink-0 text-center text-xs font-medium tracking-tighter">
+      {letters(label)}
+    </span>
   )
 }
 
-interface GroupProps {
-  menu: MenuConfig
-  path: string
-  open: boolean
-  onOpen: (open: boolean) => void
-  onNavigate: () => void
+/** The search, as a box that opens the real one (finder.tsx). */
+function Find({ onFind }: { onFind: () => void }) {
+  const { isMobile } = useSidebar()
+  const isMac = /Mac|iPhone|iPad/.test(navigator.userAgent)
+  return (
+    <SidebarMenu>
+      <SidebarMenuItem>
+        <SidebarMenuButton
+          variant="outline"
+          aria-keyshortcuts="Meta+K Control+K"
+          onClick={onFind}
+          className="text-muted-foreground group-data-[collapsible=icon]:bg-transparent group-data-[collapsible=icon]:shadow-none"
+          {...(isMobile ? {} : { tooltip: tip(t('shell.search')) })}
+        >
+          <Search aria-hidden="true" />
+          <Name>{t('shell.search')}</Name>
+          {!isMobile && (
+            <kbd aria-hidden="true" className="rounded-sm border px-1 font-sans text-xs group-data-[collapsible=icon]:hidden pointer-coarse:hidden">
+              {t(isMac ? 'shell.search-key-mac' : 'shell.search-key')}
+            </kbd>
+          )}
+        </SidebarMenuButton>
+      </SidebarMenuItem>
+    </SidebarMenu>
+  )
 }
 
-/** A group of the menu, whose button opens it; where the menu is folded to icons it opens the sidebar too. A group with no icon has the first letters of its name there. */
-function Group({ menu, path, open, onOpen, onNavigate }: GroupProps) {
-  const { isMobile, state, setOpen: setSidebarOpen } = useSidebar()
-  const folded = !isMobile && state === 'collapsed'
-  const inside = menu.links.some((link) => isCurrent(link, path) !== undefined)
-  const label = menu.system ? t('shell.system') : menu.group
-  const Icon = menu.system ? Settings2 : ICONS[menu.icon]
+/** An entry that leads to a page; `more` stands behind its name, and `says` is that name with it, for whoever does not see it. */
+function Leads({ place, path, folded, onNavigate, more, says }: Around & { place: Place; more?: React.ReactNode; says?: string | undefined }) {
+  const { isMobile } = useSidebar()
+  const current = isCurrent(place, path)
   return (
-    <Collapsible
-      asChild
-      open={open}
-      onOpenChange={(next) => {
-        if (folded) setSidebarOpen(true)
-        onOpen(folded || next)
-      }}
-      className="group/collapsible"
-    >
-      <SidebarMenuItem>
-        <CollapsibleTrigger asChild>
-          <SidebarMenuButton {...(isMobile ? {} : { tooltip: label })} isActive={inside && (folded || !open)}>
-            {Icon !== undefined ? (
-              <Icon aria-hidden="true" />
-            ) : (
-              folded && (
-                <span aria-hidden="true" className="w-4 shrink-0 text-center text-xs font-medium tracking-tighter">
-                  {letters(label)}
-                </span>
-              )
-            )}
-            <span className="truncate">{label}</span>
-            <ChevronRight aria-hidden="true" className="ml-auto transition-transform duration-200 group-data-[state=open]/collapsible:rotate-90" />
-          </SidebarMenuButton>
-        </CollapsibleTrigger>
-        <CollapsibleContent>
-          <SidebarMenuSub>
-            {menu.links.map((link) => (
-              <SidebarMenuSubItem key={link.path}>
-                <SidebarMenuSubButton asChild isActive={isCurrent(link, path) !== undefined}>
-                  <Link to={link.path} aria-current={isCurrent(link, path)} onNavigate={onNavigate}>
-                    <span>{link.label}</span>
+    <SidebarMenuItem ref={current === undefined ? undefined : inSight} className={cn(current !== undefined && [BAR, 'before:-left-2'])}>
+      <SidebarMenuButton asChild isActive={current !== undefined} className={ROW} {...(isMobile ? {} : { tooltip: tip(place.label) })}>
+        <Link to={place.path} aria-label={says} aria-current={current} onNavigate={onNavigate}>
+          <Mark of={place} folded={folded} />
+          <Name>{place.label}</Name>
+          {/* (the space parts the two words, which stand in the name of the link as they are seen) */}
+          {more !== undefined && ' '}
+          {more}
+        </Link>
+      </SidebarMenuButton>
+    </SidebarMenuItem>
+  )
+}
+
+/** The approvals, with how many wait for this person; none is said when there is none, or when nobody can say. */
+function Approvals(around: Around & { place: Place }) {
+  const count = useWaiting(around.path) ?? 0
+  const isMany = count > MOST_WAITING
+  const name = around.place.label
+  return (
+    <Leads
+      {...around}
+      says={count === 0 ? undefined : isMany ? t('shell.waiting-more', { name, most: MOST_WAITING }) : t('shell.waiting', { name, count })}
+      // (each is drawn with a border, which a contrast theme keeps)
+      more={
+        count === 0 ? undefined : around.folded ? (
+          <span aria-hidden="true" className="absolute top-0.5 right-0.5 size-2 rounded-full border-4 border-sidebar-primary" />
+        ) : (
+          <span className="min-w-5 shrink-0 rounded-full border border-transparent bg-sidebar-primary px-1.5 text-center text-xs font-semibold text-sidebar-primary-foreground tabular-nums">
+            {isMany ? t('shell.more', { most: MOST_WAITING }) : count}
+          </span>
+        )
+      }
+    />
+  )
+}
+
+/** A part of the menu, under its heading when it has one. Where only the icons are drawn a line stands in place of the heading, and nothing of it is folded away. */
+function Section({ at, label, entries, first, around }: Menu['sections'][number] & { first: boolean; around: Around }) {
+  const id = useId()
+  const { path, folded, isOpen, setOpen } = around
+  const isTitled = label !== ''
+  const open = folded || !isTitled || isOpen(at, true)
+  const isHere = !open && entries.some((entry) => isInside(entry, path))
+  return (
+    <>
+      {folded && !first && <SidebarSeparator className="mx-auto data-[orientation=horizontal]:w-5" />}
+      <SidebarGroup className="py-1">
+        {isTitled && !folded && (
+          <div className={cn('relative', isHere && [BAR, 'before:-left-2'])}>
+            <SidebarGroupLabel asChild className={cn('group/heading h-auto min-h-8 w-full gap-1 py-1 text-left hover:bg-sidebar-accent/60', isHere && 'font-semibold text-sidebar-foreground')}>
+              <button
+                type="button"
+                id={id}
+                data-sidebar="section"
+                aria-expanded={open}
+                aria-current={isHere ? 'true' : undefined}
+                onClick={() => {
+                  setOpen(at, !open)
+                }}
+              >
+                <Name>{label}</Name>
+                {/* (an open one is a word over its entries, and folds for whoever goes to it) */}
+                <Chevron open={open} className={open && 'opacity-0 transition-opacity group-hover/heading:opacity-100 group-focus-visible/heading:opacity-100 pointer-coarse:opacity-100'} />
+              </button>
+            </SidebarGroupLabel>
+          </div>
+        )}
+        {open && (
+          <SidebarMenu className="gap-0.5" {...(isTitled ? (folded ? { 'aria-label': label } : { 'aria-labelledby': id }) : {})}>
+            {entries.map((entry) => (isOpener(entry) ? <Opens key={entry.at} opener={entry} {...around} /> : <Leads key={entry.path} place={entry} {...around} />))}
+          </SidebarMenu>
+        )}
+      </SidebarGroup>
+    </>
+  )
+}
+
+const Chevron = ({ open, className }: { open: boolean; className?: string | false }) => <ChevronRight aria-hidden="true" className={cn('ml-auto transition-transform duration-200 group-data-[collapsible=icon]:hidden', open && 'rotate-90', className)} />
+
+/** An entry with others under it: they open below it, or in a panel beside it where only the icons are drawn. At the foot they take a part of the height and scroll there. */
+function Opens({ opener, atTheFoot = false, ...around }: Around & { opener: Opener; atTheFoot?: boolean }) {
+  const id = useId()
+  const { at, label, places } = opener
+  const { path, folded, isOpen, setOpen } = around
+  if (folded) return <Panel opener={opener} {...around} />
+  const open = isOpen(at, false)
+  const isIn = isInside(opener, path)
+  const isHere = isIn && !open
+  const hasIcons = places.some(({ icon }) => icon !== undefined)
+  return (
+    <SidebarMenuItem className={cn(isHere && [BAR, 'before:top-1.5 before:-left-2'])}>
+      <SidebarMenuButton
+        aria-expanded={open}
+        aria-controls={open ? id : undefined}
+        aria-current={isHere ? 'true' : undefined}
+        isActive={isHere}
+        className={cn(ROW, isIn && 'font-semibold')}
+        onClick={() => {
+          setOpen(at, !open)
+        }}
+      >
+        <Mark of={opener} folded={false} />
+        <Name>{label}</Name>
+        <Chevron open={open} />
+      </SidebarMenuButton>
+      {open && (
+        <SidebarMenuSub id={id} aria-label={label} className={cn('mr-0 gap-0.5 pr-0', atTheFoot && 'max-h-[30svh] overflow-y-auto overscroll-contain')}>
+          {places.map((place) => {
+            const current = isCurrent(place, path)
+            return (
+              <SidebarMenuSubItem key={place.path} ref={current === undefined ? undefined : inSight} className={cn(current !== undefined && [BAR, 'before:-left-2.5'])}>
+                <SidebarMenuSubButton asChild isActive={current !== undefined} className={cn(ROW, 'min-h-7 py-1')}>
+                  <Link to={place.path} aria-current={current} onNavigate={around.onNavigate}>
+                    {hasIcons && <Picture of={place.icon} />}
+                    <Name>{place.label}</Name>
                   </Link>
                 </SidebarMenuSubButton>
               </SidebarMenuSubItem>
-            ))}
-          </SidebarMenuSub>
-        </CollapsibleContent>
-      </SidebarMenuItem>
-    </Collapsible>
+            )
+          })}
+        </SidebarMenuSub>
+      )}
+    </SidebarMenuItem>
+  )
+}
+
+/** What is under an entry of the folded menu: a menu beside its icon, with the arrows, Escape and the focus of one. */
+function Panel({ opener, path, onNavigate }: Around & { opener: Opener }) {
+  const gone = useRef(false)
+  const { label, places } = opener
+  const isHere = isInside(opener, path)
+  return (
+    <SidebarMenuItem className={cn(isHere && [BAR, 'before:-left-2'])}>
+      <DropdownMenu>
+        <DropdownMenuTrigger asChild>
+          <SidebarMenuButton tooltip={tip(label)} isActive={isHere} aria-current={isHere ? 'true' : undefined} className={ROW}>
+            <Mark of={opener} folded />
+            <Name>{label}</Name>
+          </SidebarMenuButton>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent
+          side="right"
+          align="start"
+          sideOffset={10}
+          collisionPadding={8}
+          className="max-w-72 min-w-44"
+          onCloseAutoFocus={(event) => {
+            if (!gone.current) return // the icon has the focus again
+            gone.current = false
+            event.preventDefault()
+            focusContent()
+          }}
+        >
+          <DropdownMenuLabel className="text-xs text-muted-foreground">{label}</DropdownMenuLabel>
+          {places.map((place) => {
+            const current = isCurrent(place, path)
+            return (
+              <DropdownMenuItem key={place.path} asChild className={cn(current !== undefined && [BAR, 'bg-accent font-semibold before:left-0 before:border-popover-foreground'])}>
+                <Link
+                  to={place.path}
+                  aria-current={current}
+                  onNavigate={() => {
+                    gone.current = true
+                    onNavigate()
+                  }}
+                >
+                  <bdi className="min-w-0 wrap-anywhere">{place.label}</bdi>
+                </Link>
+              </DropdownMenuItem>
+            )
+          })}
+        </DropdownMenuContent>
+      </DropdownMenu>
+    </SidebarMenuItem>
   )
 }
 

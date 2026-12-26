@@ -1,0 +1,107 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// How many requests for an approval wait for this person, which the menu says wherever they are. It costs one read of the open requests in a minute, and only
+// where there is one the votes on them and the records they are about: the same reads by which the page of the approvals puts them in order (`standingOf`).
+import { use, useEffect, useSyncExternalStore } from 'react'
+import { type Doc, type Hypermedia, type Listing, type Result, link } from '../sdk'
+import { type Me, MeContext } from './actors'
+import { REQUESTS, VOTES, type Vote, askedOf, createOf, standingOf, voteOf } from './approvals'
+import { useHypermedia } from './client'
+import { textOf } from './fields'
+import { namesOf } from './names'
+import { labelOf, readLabels } from './refs'
+import { pathsOf } from './rule-read'
+import { runnerOf } from './run'
+import { createStore, perClient } from './store'
+
+/** The most that are counted: behind it stands that there are more. */
+export const MOST_WAITING = 20
+/** How many requests are read at a time, and how often: as many in all as the page of the approvals reads. */
+const PAGE = 50
+const PAGES = 4
+const FRESH_MS = 60_000
+
+/** The number, one more than `MOST_WAITING` when there are more than that; undefined when it cannot be read. */
+async function count(hm: Hypermedia, me: Me): Promise<number | undefined> {
+  let found = 0
+  let next: string | undefined = `${REQUESTS}?${new URLSearchParams({ status: 'open', sort: '-created_at', limit: String(PAGE) }).toString()}`
+  for (let page = 0; page < PAGES && next !== undefined && found <= MOST_WAITING; page++) {
+    const read: Result<Listing> = await hm.list(next, { pages: 1 })
+    if (!read.ok) return undefined
+    next = read.data.more
+    const open = read.data.items.map(askedOf)
+    if (open.length === 0) break
+    const given = await hm.list(`${VOTES}?${new URLSearchParams({ approval_request_id_in: open.map(({ id }) => id).join(','), limit: '200' }).toString()}`, { pages: 5 })
+    if (!given.ok) return undefined
+    if (createOf(given.data.controls) === undefined) return 0
+    const votes = new Map<string, Vote[]>()
+    for (const doc of given.data.items) votes.set(textOf(doc, 'approval_request_id'), [...(votes.get(textOf(doc, 'approval_request_id')) ?? []), voteOf(doc)])
+    const waits = open.filter((asked) => standingOf(asked, me.id, { votes: votes.get(asked.id) ?? [], mayVote: true, isUnseen: false }) === 'forYou')
+    if (waits.length === 0) continue
+    // one about a record they may not read is not theirs to approve
+    const [paths, names, wanted] = [await pathsOf(hm).get(), namesOf(hm), new Map<string, Set<string>>()]
+    for (const { resource, record } of waits) {
+      const path = paths.get(resource)
+      if (path !== undefined && record !== undefined && me.lists.has(path)) wanted.set(path, (wanted.get(path) ?? new Set()).add(record))
+    }
+    names.add(await readLabels(hm, wanted, names.get(), new AbortController().signal))
+    found += waits.filter(({ resource, record }) => record === undefined || labelOf(names.get(), paths.get(resource) ?? '', record).state !== 'unavailable').length
+  }
+  return Math.min(found, MOST_WAITING + 1)
+}
+
+const waitingOf = perClient((hm) => {
+  const { get, set, subscribe } = createStore<number | undefined>(undefined)
+  let at = -Infinity
+  let last = 0
+  return {
+    get,
+    subscribe,
+    /** Reads it when what is known is old, or `now`. */
+    ask(me: Me, now: boolean) {
+      if (!now && Date.now() - at < FRESH_MS) return
+      at = Date.now()
+      const mine = ++last
+      count(hm, me).then(
+        (found) => {
+          if (mine === last) set(found)
+        },
+        () => {
+          if (mine === last) set(undefined) // the service could not be reached: the page itself says so
+        },
+      )
+    },
+  }
+})
+
+/** A vote, and a request, by the address of what was acted on. */
+const isAbout = (doc: Doc | undefined): boolean => /\/approval(?:_request)?s\//.test(link(doc ?? { _links: {} }, 'self') ?? '')
+
+/** The number of the requests that wait for this person; undefined while nobody can say. It is read as a page is opened, once in a minute at most, and at once on the page of the approvals, after a vote and when the person comes back to the tab. */
+export function useWaiting(path: string): number | undefined {
+  const hm = useHypermedia()
+  const me = use(MeContext)
+  const waiting = waitingOf(hm)
+  const { done } = runnerOf(hm)
+  useEffect(() => {
+    waiting.ask(me, path === REQUESTS)
+  }, [waiting, me, path])
+  useEffect(
+    () =>
+      done.subscribe(() => {
+        if (isAbout(done.get())) waiting.ask(me, true)
+      }),
+    [waiting, me, done],
+  )
+  useEffect(() => {
+    const back = () => {
+      if (document.visibilityState === 'visible') waiting.ask(me, false)
+    }
+    document.addEventListener('visibilitychange', back)
+    return () => {
+      document.removeEventListener('visibilitychange', back)
+    }
+  }, [waiting, me])
+  return useSyncExternalStore(waiting.subscribe, waiting.get)
+}

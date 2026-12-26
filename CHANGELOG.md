@@ -7,6 +7,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Breaking
 
 - The variables of `examples/identity` for its mail are `SMTP_URL` and `MAIL_FROM`; `Z0_SMTP_ADDR`, and its value `print`, are gone. `examples/saas` and `examples/erp` send their mail the same way and print none.
+- `ui.Menu` with no `ui.MenuIcon` is a section under a heading, open until the person closes it, where it was an entry that opens (Experimental, [docs/ui.md](docs/ui.md#what-you-say-in-go)). Give it a `MenuIcon` to have what it was. The icon `building` is Lucide's own of that name; the one it was is `building-2`.
+- A resource and a page have no icon in the menu of z0 UI until you name one, where all resources had the same.
 
 ### Added
 
@@ -26,6 +28,9 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - A password manager that can be told (`signalAllAcceptedCredentials`) forgets a passkey that was removed.
 - The tab of z0 UI has an icon, `GET /app/icon.svg`: the first letters of the application in the colours of its theme, for who is signed in ([docs/ui.md](docs/ui.md#the-pages)). A `ui.Page` cannot be at `/icon.svg`.
 - A list and a record of z0 UI print without the menu, the buttons and the filters, dark on light in either mode.
+- The menu of z0 UI has two levels under a heading and any icon of Lucide: `ui.Submenu` is an entry of a `ui.Menu` that opens, `ui.Icon` gives a resource its icon and `ui.PageIcon` a page of your own. `ui.Tones` gives the words of a status a colour of the theme. A name that is none stops the start, with the nearest there is; a person who may list nothing of a submenu has neither its label nor its icon in their page. `examples/erp` says all of it.
+- "Search" in the menu of z0 UI, ⌘K or Ctrl K, goes to a page by a part of its name.
+- "Approvals" stands first in the menu, with the number of the requests that wait for whoever looks.
 
 ### Changed
 
@@ -38,6 +43,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - z0 UI shows a number as the person writes one: a `Decimal` always with its thousands marked, an `Int` from five digits on, or in a list when another of its column is; an `Int` that is the `Title()` of its record is its digits. An input, the address and the exact list of an approval keep it as the API has it.
 - `GET /app/theme.css` has no `ETag` any more: every answer under the prefix is `no-store`, so no browser had a copy to ask about.
 - The pages of z0 UI send `Cross-Origin-Opener-Policy: same-origin-allow-popups`.
+- The entry of the menu a person is on has a bar and is bold, and so has what it is in while that is closed: it is seen in a contrast theme of the system too. The menu folded to its icons scrolls, and shows what is under an entry in a panel beside it. A long name takes a second line.
+- On a phone the menu of z0 UI has a button that closes it, the back button closes it before it leaves the page, and its rows are 44 pixels high for a finger.
 
 ### Fixed
 
@@ -46,6 +53,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - A filter of z0 UI that was opened a moment after another had closed could close by itself on a busy machine.
 - A decimal typed as "12.500" by a person whose numbers have a comma for the point is not taken for 12.5: the form and the filter ask which is meant.
 - A message that a form was left before its answer came, and one that offers "Restore", stay until they are put away.
+- A screen reader hears the name of an entry of the menu once, and finds no empty landmark on a phone. Choosing light or dark leaves the menu open.
 
 ## v0.7.0 - 2026-12-26
 

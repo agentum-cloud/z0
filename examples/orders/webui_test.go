@@ -132,6 +132,8 @@ func webApp(t *testing.T) string {
 	}
 	t.Cleanup(pool.Close)
 	u, err := ui.New(ownSchemas, ui.WithName("Northwind Orders"), ui.WithLogout("/end_session"),
+		ui.Resource("order", ui.Icon("shopping-cart"), ui.Tones("status", map[string]string{"new": "info", "paid": "success", "shipped": "success", "cancelled": "danger", "returned": "warning"})),
+		ui.Resource("customer", ui.Icon("users")), ui.Resource("product", ui.Icon("package")), ui.Resource("claim", ui.Icon("shield-alert")),
 		ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: webVerify, Login: "/login"}))
 	if err != nil {
 		t.Fatal(err)

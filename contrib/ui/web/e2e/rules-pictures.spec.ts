@@ -75,9 +75,8 @@ const inMenu = (path: string, presses: readonly string[] = []) => async (page: P
 
 const PICTURES: Readonly<Record<string, Screen['show']>> = {
   'declared-menu': inMenu('/contracts'),
-  'declared-menu-closed': inMenu('/contracts', ['Sell']),
-  'declared-menu-money': inMenu('/invoices'),
-  'declared-menu-two-open': inMenu('/products', ['Money', 'System']),
+  'declared-menu-closed': inMenu('/contracts', ['Sales', 'Stock', 'People']),
+  'declared-menu-two-open': inMenu('/products', ['Payments', 'System']),
   'declared-folded': async (page) => {
     await at('/contracts')(page)
     if ((page.viewportSize()?.width ?? 0) > 768) await page.getByRole('main').getByRole('button', { name: 'Open or close the menu' }).click()

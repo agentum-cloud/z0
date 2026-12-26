@@ -131,6 +131,7 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 		may := mayOf(r.Context(), p, z0.Allowed)
 		shown := shownTo(slices.Concat(pageEntries(pages), u.entries, others), may)
 		c.Menus, c.Pages, c.Resources = menusOf(shown), pagesOf(shown), u.resourcesFor(may)
+		c.Icons = u.iconsOf(c.Menus)
 		c.Refused = refused(strings.TrimPrefix(r.URL.Path, u.prefix), pages, c.Pages)
 	}
 	doc, err := marshalConfig(c)

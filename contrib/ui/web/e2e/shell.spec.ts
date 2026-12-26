@@ -59,7 +59,8 @@ test('the sidebar folds to its icons and back by its button and by its edge, and
   await page.reload()
   await expect.poll(() => sidebarWidth(page)).toBe(48)
   await menu(page).getByRole('link', { name: 'Products' }).hover()
-  await expect(page.getByRole('tooltip', { name: 'Products' })).toBeVisible()
+  await expect(page.locator('[data-slot="tooltip-content"]')).toHaveText('Products') // (for the eye alone: the link has the name)
+  await expect(menu(page).getByRole('link', { name: 'Products' })).toHaveAccessibleDescription('')
   await page.locator('[data-sidebar="rail"]').click()
   await expect.poll(() => sidebarWidth(page)).toBe(256)
 })
@@ -69,7 +70,7 @@ test('the group of the system is closed at first, opens by its button and by an 
   await expect(system(page)).toHaveAttribute('aria-expanded', 'false')
   await expect(menu(page).getByRole('link', { name: 'Rules' })).toHaveCount(0)
   await system(page).click()
-  await menu(page).getByRole('link', { name: 'Themes' }).click()
+  await menu(page).getByRole('link', { name: 'Themes' }).press('Enter') // (a click at once, near where the button was, is the second press of a double one)
   await title(page, 'Themes')
   await system(page).click()
   await expect(menu(page).getByRole('link', { name: 'Themes' })).toHaveCount(0)
@@ -78,10 +79,13 @@ test('the group of the system is closed at first, opens by its button and by an 
   await expect(system(page)).toHaveAttribute('aria-expanded', 'true')
   await expect(menu(page).getByRole('link', { name: 'Rules' })).toHaveAttribute('aria-current', 'page')
 
-  await toggle(page).click() // folded to its icons, the button of the group opens the sidebar with it
+  await toggle(page).click() // folded to its icons, the button of the group opens a panel beside it
   await expect(menu(page).getByRole('link', { name: 'Rules' })).toHaveCount(0)
   await system(page).click()
-  await expect(menu(page).getByRole('link', { name: 'Rules' })).toBeVisible()
+  await page.getByRole('menuitem', { name: 'Themes' }).click()
+  await title(page, 'Themes')
+  await expect(page.locator('#content')).toBeFocused()
+  expect(await sidebarWidth(page)).toBe(48)
 
   await page.waitForLoadState('networkidle') // what alice's page still asks would be asked as carol
   await open(page, 'carol', '/orders')
@@ -98,6 +102,8 @@ test('the theme is chosen at the foot of the sidebar, holds at once and after a 
   const choose = async (name: string) => {
     await person(page).click()
     await page.getByRole('menuitemradio', { name }).click()
+    await expect(page.getByRole('menu')).toBeVisible() // it stays, for whoever compares two
+    await page.keyboard.press('Escape')
     await expect(page.getByRole('menu')).toHaveCount(0)
   }
   await choose('Dark')
@@ -192,7 +198,7 @@ test('the focus is seen on everything the Tab key reaches, and the first is the 
   test.skip(browserName === 'webkit', 'Safari leaves links out of the Tab order unless the person asks for them in its settings')
   await showList(page)
   const reached: string[] = []
-  for (let i = 0; i < 16; i++) {
+  for (let i = 0; i < 18; i++) {
     await page.keyboard.press('Tab')
     const at = await page.evaluate(() => {
       const e = document.activeElement
@@ -208,7 +214,7 @@ test('the focus is seen on everything the Tab key reaches, and the first is the 
     reached.push(at?.name ?? '')
   }
   expect(reached[0]).toBe('Skip to the content')
-  expect(reached).toEqual(expect.arrayContaining(['Orders', 'System', 'Open or close the menu']))
+  expect(reached).toEqual(expect.arrayContaining([expect.stringMatching(/^Search/), 'Orders', 'System', 'Open or close the menu']))
   await page.reload()
   await title(page, 'Orders')
   await page.keyboard.press('Tab')

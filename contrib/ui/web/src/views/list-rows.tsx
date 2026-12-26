@@ -18,7 +18,7 @@ import { isDeleted } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import type { Column } from '../logic/columns'
 import { UUID, areMarked, canName, clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, textOfName } from '../logic/fields'
-import { type Labels, nameOfRecord } from '../logic/names'
+import { type Labels, nameOfRecord, toneOf } from '../logic/names'
 import { isNamed, labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import type { Row } from '../logic/rows'
 import type { FieldDoc } from '../sdk'
@@ -49,6 +49,7 @@ const IN_TABLE = 'min-w-32'
 
 /** The value of a field in a list. */
 function Cell({ field, row, labels, marked, className }: { field: FieldDoc; row: Row; labels: Labels; marked: ReadonlySet<string>; className?: string }): ReactNode {
+  const hm = useHypermedia()
   const ref = refOf(field, row.item)
   if (ref !== undefined) {
     return (
@@ -58,7 +59,7 @@ function Cell({ field, row, labels, marked, className }: { field: FieldDoc; row:
     )
   }
   const value = member(row.item, field.name)
-  if (value === undefined || isEnum(field)) return <Value field={field} value={value} />
+  if (value === undefined || isEnum(field)) return <Value field={field} value={value} tone={toneOf(hm, row.item, field)} />
   // digits of one width: a column of dates is as wide at 11:11 as at 20:00, so what fits, fits at any hour
   if (isNumber(field) || field.type === 'time' || field.type === 'date') return <span className="whitespace-nowrap tabular-nums">{formatValue(field, value, marked.has(field.name))}</span>
   return <Cut text={formatValue(field, value)} />

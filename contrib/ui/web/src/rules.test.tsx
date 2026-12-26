@@ -124,8 +124,10 @@ function open(path: string, { rule: aRule, versions = [], quote: aQuote, request
         return collectionOf('/decisions', [{ name: 'name', type: 'string', title: true }], aRule === undefined ? [] : [{ id: RULE, name: aRule['name'] }])
       case '/decision_versions':
         return collectionOf('/decision_versions', [], versions)
-      case '/approvals':
-        return collectionOf('/approvals', VOTE_FIELDS, votes, undefined, vote)
+      case '/approvals': {
+        const of = a.query.get('approval_request_id') ?? a.query.get('approval_request_id_in') ?? ''
+        return collectionOf('/approvals', VOTE_FIELDS, votes.filter(({ approval_request_id: id }) => typeof id !== 'string' || of.split(',').includes(id)), undefined, vote)
+      }
       case '/approval_requests': {
         const wanted = (a.query.get('status') ?? a.query.get('status_in') ?? '').split(',')
         return collectionOf('/approval_requests', [], requests.filter((one) => wanted.includes(String(one['status']))), undefined, ask)
@@ -359,7 +361,7 @@ describe('what waits for a second person', () => {
   it('is asked of the service only for a record that says that something waits', async () => {
     const { asked } = open(`/quotes/${QUOTE}`, { quote: quote(), ask: mayAsk })
     await heading('Q-15')
-    expect(asked.some(({ path }) => path === '/approval_requests')).toBe(false)
+    expect(asked.some(({ path, query }) => path === '/approval_requests' && query.has('record_id'))).toBe(false) // (the menu asks how many wait)
   })
 })
 
@@ -859,6 +861,59 @@ describe('the approvals', () => {
     }
   })
 
+  /** What the menu says beside "Approvals". */
+  const inMenu = () => within(screen.getByRole('navigation', { name: 'Main menu' })).getByRole('link', { name: /^Approvals/ })
+  const listed = (path: string) => (asked: readonly Asked[]) => asked.filter((a) => a.path === path && a.init.method === 'GET').length
+
+  it('have their number in the menu, by the rule by which they are put in order, and it goes down with a vote', async () => {
+    const [own, voted, wrote, gone, late, untold, unread] = [25, 26, 27, 28, 29, 30, 31].map(uuid)
+    const requests = [
+      request(),
+      request({ id: uuid(24), record_id: undefined, operation: 'create_quote' }),
+      request({ id: own, created_by: ME }),
+      request({ id: voted }),
+      request({ id: wrote, authors: [BOB, ME] }),
+      request({ id: gone, record_id: uuid(70) }), // (they may not read it)
+      request({ id: late, expires_at: BEFORE }),
+      request({ id: untold, input: undefined, _controls: seesAll(`/approval_requests/${untold ?? ''}`, { writable: ['status'] }) }),
+      request({ id: unread, status: 'used' }),
+    ]
+    const votes: Json[] = [{ id: uuid(60), approval_request_id: voted, verdict: 'approve', created_by: ME, created_at: NOW }]
+    const service: Service = { quote: quote(), requests, votes, write: () => { votes.push({ id: uuid(61), approval_request_id: REQUEST, verdict: 'approve', created_by: ME, created_at: NOW }); return { status: 201, body: { id: uuid(61), _links: {} } } } }
+    open('/approval_requests', service)
+    const list = await screen.findByRole('list', { name: 'Waiting for you' })
+    await waitFor(() => { expect(within(list).getAllByRole('listitem')).toHaveLength(2) })
+    await waitFor(() => { expect([inMenu().textContent, inMenu().getAttribute('aria-label')]).toEqual(['Approvals 2', 'Approvals 2 wait for you']) })
+    fireEvent.click(within(list).getAllByRole('link', { name: 'Approve quote “Q-15”?' })[0] ?? list)
+    fireEvent.click(await screen.findByRole('button', { name: 'Approve' }))
+    await waitFor(() => { expect([inMenu().textContent, inMenu().getAttribute('aria-label')]).toEqual(['Approvals 1', 'Approvals 1 waits for you']) })
+  })
+
+  it('are counted to twenty, by pages and no further, and once for the pages of a minute', async () => {
+    const all = Array.from({ length: 60 }, (_, i) => request({ id: uuid(200 + i) }))
+    const page = (from: number) => ({ answers: ({ path, query }: Asked) => (path === '/approval_requests' && query.get('limit') === '50' ? collectionOf('/approval_requests', [], all.slice(from, from + 50), '/approval_requests?cursor=2') : undefined) })
+    const { asked } = open('/quotes', { quote: quote(), ...page(0) })
+    await waitFor(() => { expect([inMenu().textContent, inMenu().getAttribute('aria-label')]).toEqual(['Approvals 20+', 'Approvals 20+ wait for you']) })
+    fireEvent.click(within(screen.getByRole('navigation', { name: 'Main menu' })).getByRole('link', { name: 'Customers' }))
+    await screen.findByRole('heading', { level: 1, name: 'Customers' })
+    expect([listed('/approval_requests')(asked), listed('/approvals')(asked)]).toEqual([1, 1])
+  })
+
+  it('have no number when none waits, when this person may not vote, and when it cannot be read', async () => {
+    for (const [service, ofVotes] of [
+      [{}, 0],
+      [{ quote: quote(), requests: [request()], vote: {} }, 1],
+      [{ quote: quote(), requests: [request()], answers: ({ path }: Asked) => (path === '/approvals' ? problemOf(403, 'Forbidden', 'no') : undefined) }, 1],
+      [{ answers: ({ path }: Asked) => (path === '/approval_requests' ? problemOf(503, 'Service Unavailable', 'no', 'unavailable') : undefined) }, 0],
+    ] as const satisfies readonly (readonly [Service, number])[]) {
+      const { asked } = open('/quotes', service)
+      await waitFor(() => { expect([listed('/approval_requests')(asked), listed('/approvals')(asked)]).toEqual([1, ofVotes]) })
+      await new Promise((settle) => { setTimeout(settle, 20) })
+      expect([inMenu().textContent, inMenu().getAttribute('aria-label')]).toEqual(['Approvals', null])
+      cleanup()
+    }
+  })
+
   it('say so when there are none', async () => {
     open('/approval_requests', {})
     expect(await screen.findByRole('heading', { name: 'Nobody has asked for an approval yet' })).toBeTruthy()
@@ -884,7 +939,7 @@ describe('a refusal', () => {
 
   it('has its row in sight on the page of the rule, once the rows have come', async () => {
     const seen: string[] = []
-    Element.prototype.scrollIntoView = function (this: Element) { seen.push(this.id) }
+    Element.prototype.scrollIntoView = function (this: Element) { if (this.id !== '') seen.push(this.id) } // (and the entry of the menu)
     open(`/decisions/${RULE}#row-staff-approves`, { rule: rule(), versions: VERSIONS })
     await part('Allowed when')
     expect(seen).toEqual(['row-staff-approves'])

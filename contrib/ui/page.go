@@ -16,6 +16,7 @@ import (
 type page struct {
 	path, title string
 	needs       []need
+	icon        *string
 }
 
 // need is a question the rules answer with no record in hand.
@@ -24,7 +25,7 @@ type need struct {
 	op       z0.Op
 }
 
-// PageOption says more of a [Page]: [Need].
+// PageOption says more of a [Page]: [Need], [PageIcon].
 type PageOption func(*page)
 
 // Page adds a page of the application's own at path under the prefix ("/board" is /app/board), called title. Its screen is a React component of the
@@ -53,6 +54,9 @@ func Page(path, title string, opts ...PageOption) Option {
 func Need(resource string, op z0.Op) PageOption {
 	return func(p *page) { p.needs = append(p.needs, need{resource, op}) }
 }
+
+// PageIcon gives a [Page] its icon in the menu, by its name in Lucide as [Icon] takes one.
+func PageIcon(name string) PageOption { return func(p *page) { p.icon = &name } }
 
 // Bundle gives the pages the application's own build in the place of the one this module embeds: fsys is the folder that the Vite preset of
 // @agentum-cloud/z0-ui wrote, with manifest.json at its top (fs.Sub of an embed.FS). The page itself, its policy and its nonce stay this module's: a
@@ -124,7 +128,11 @@ func (u *UI) checkPages(ops []z0.Operation) (errs []error) {
 func pageEntries(pages []page) []menuEntry {
 	var entries []menuEntry
 	for _, p := range pages {
-		entries = append(entries, menuEntry{needs: p.needs, link: linkConfig{Path: p.path, Label: p.title}})
+		e := menuEntry{needs: p.needs, link: linkConfig{Path: p.path, Label: p.title}}
+		if p.icon != nil {
+			e.link.Icon = *p.icon
+		}
+		entries = append(entries, e)
 	}
 	return entries
 }

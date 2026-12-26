@@ -4,6 +4,7 @@
 // @vitest-environment jsdom
 import { describe, expect, it } from 'vitest'
 import golden from '../../testdata/config.golden.json'
+import before from '../../testdata/config.v0.7.0.json'
 import paths from '../../testdata/paths.json'
 import { ConfigError, PROTOCOL, type UIConfig, isAppPath, parseConfig, readConfig } from './config'
 
@@ -22,6 +23,25 @@ describe('parseConfig', () => {
   it('reads the golden document whole', () => {
     expect(parseConfig(source)).toEqual(typed)
     expect(typed.version).toBe(PROTOCOL)
+  })
+
+  // An application may build with a release of the package that is not that of its Go module. The number did not go up since v0.7.0, so each reads the other's.
+  it('reads the config of v0.7.0, and says nothing that the bundle of v0.7.0 could not read', () => {
+    expect(parseConfig(JSON.stringify(before))).toEqual(before)
+    /** What `value` lacks of what `was` had, or has as another kind: that bundle reads each member by its name, and passes over the others. */
+    const lost = (was: unknown, value: unknown, at: string): string[] => {
+      if (Array.isArray(was)) return Array.isArray(value) ? value.flatMap((one, i) => (was.length === 0 ? [] : lost(was[0], one, `${at}[${String(i)}]`))) : [at]
+      if (typeof was === 'object' && was !== null) return typeof value === 'object' && value !== null && !Array.isArray(value) ? Object.entries(was).flatMap(([name, one]) => lost(one, (value as Record<string, unknown>)[name], `${at}.${name}`)) : [at]
+      return typeof was === typeof value ? [] : [at]
+    }
+    expect(lost(before, typed, 'config')).toEqual([])
+    expect(lost(before, { ...typed, menus: [{ group: 'Money', links: {} }] }, 'config')).toEqual(['config.menus[0].icon', 'config.menus[0].system', 'config.menus[0].links'])
+  })
+
+  it('takes a drawing that is a path, and nothing that could be more', () => {
+    for (const bad of ['url(https://evil.example/x)', 'M0 0"/><script>', '#a', 'var(--x)', 3]) {
+      expect(() => parseConfig(changed((c) => (c['icons'] = { cart: bad }))), String(bad)).toThrow(ConfigError)
+    }
   })
 
   it('refuses a version this bundle does not read', () => {

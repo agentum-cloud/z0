@@ -5,6 +5,7 @@ package ui_test
 
 import (
 	"encoding/json"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -60,6 +61,42 @@ func TestTheMenuHasOnlyWhatThisPersonMayList(t *testing.T) {
 	}
 	if !strings.Contains(body, "For everybody") {
 		t.Error("the clerk's page does not have the groups of what the clerk may list")
+	}
+}
+
+// Of a submenu a person may list nothing of they get neither the submenu nor its name nor its icon, and of the icons of the others the drawing: each is in the
+// page of whoever has what it stands for.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestAnIconIsInThePageOfWhoeverHasWhatItStandsFor(t *testing.T) {
+	s := newMenuSite(t,
+		ui.Menu("Money", "order_row", "Bills"), ui.Submenu("Bills", "invoice_row"), ui.MenuIcon("Bills", "receipt-text"),
+		ui.Resource("invoice_row", ui.Icon("banknote")), ui.Resource("order_row", ui.Icon("cart")), ui.Resource("ui_theme", ui.Icon("palette")),
+	)
+	icons := func(doc map[string]json.RawMessage) (names []string) {
+		var of map[string]string
+		if err := json.Unmarshal(doc["icons"], &of); err != nil {
+			t.Fatal(err)
+		}
+		for name, d := range of {
+			if !strings.HasPrefix(d, "M") {
+				t.Errorf("the icon %q has the drawing %q", name, d)
+			}
+		}
+		return slices.Sorted(maps.Keys(of))
+	}
+	body, doc := s.page("accountant")
+	if got, want := icons(doc), []string{"banknote", "cart", "palette", "receipt-text"}; !slices.Equal(got, want) || !strings.Contains(body, `"submenu":"Bills","submenuIcon":"receipt-text"`) {
+		t.Errorf("the accountant's icons are %q, want %q, with the submenu in the menu: %s", got, want, doc["menus"])
+	}
+	body, doc = s.page("clerk")
+	if got, want := icons(doc), []string{"cart", "palette"}; !slices.Equal(got, want) {
+		t.Errorf("the clerk's icons are %q; want %q", got, want)
+	}
+	for _, word := range []string{"Bills", "receipt-text", "banknote", "submenu"} {
+		if strings.Contains(body, word) {
+			t.Errorf("the clerk's page has the word %q, which is of what the clerk may not list", word)
+		}
 	}
 }
 

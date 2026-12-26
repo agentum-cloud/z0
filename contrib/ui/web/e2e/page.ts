@@ -801,6 +801,23 @@ export const SCREENS: readonly Screen[] = [
     },
   },
   {
+    name: 'the search of the pages, open',
+    show: async (page) => {
+      await showList(page)
+      await page.keyboard.press('Control+k')
+      await expect(page.getByRole('dialog', { name: 'Go to a page' }).getByRole('option').first()).toBeVisible()
+    },
+  },
+  {
+    name: 'the panel of the folded menu, open',
+    show: async (page) => {
+      await showList(page)
+      await page.getByRole('main').getByRole('button', { name: 'Open or close the menu' }).click()
+      await page.getByRole('navigation', { name: 'Main menu' }).getByRole('button', { name: 'System' }).click()
+      await expect(page.getByRole('menuitem', { name: 'Rules' })).toBeVisible()
+    },
+  },
+  {
     name: 'the menu of the person, open',
     show: async (page) => {
       await showList(page)
@@ -875,7 +892,7 @@ export async function pressEveryControl(page: Page, watch: Watch, screen: Screen
       typed: e.tagName === 'INPUT' ? ({ date: '2026-08-01', 'datetime-local': '2026-08-01T10:30', file: 'file' }[(e as HTMLInputElement).type] ?? 'SO-7') : e.tagName === 'TEXTAREA' ? 'SO-7' : e.tagName === 'SELECT' ? 'select' : undefined,
       skip: e.getAttribute('href') === '#content',
       // the link to the page one is on leads nowhere, rightly, and one of a few that is chosen is chosen
-      here: e.hasAttribute('aria-current') || (e.getAttribute('role') === 'radio' && e.getAttribute('aria-checked') === 'true') || (e.textContent === 'Keep mine' && e.getAttribute('aria-pressed') === 'true'),
+      here: e.hasAttribute('aria-current') || (/^(menuitem)?radio$/.test(e.getAttribute('role') ?? '') && e.getAttribute('aria-checked') === 'true') || (e.textContent === 'Keep mine' && e.getAttribute('aria-pressed') === 'true'),
     }))
     if (here) continue
     await (skip ? control.focus() : control.hover())

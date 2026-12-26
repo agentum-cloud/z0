@@ -28,6 +28,7 @@
     "typecheck": "tsc --noEmit && pnpm --filter @agentum-cloud/z0-sdk run typecheck",
     "lint": "eslint --max-warnings 0 .",
     "lint:fast": "oxlint --deny-warnings --report-unused-disable-directives src packages e2e",
+    "icons": "node scripts/icons.mjs --check",
     "deps": "depcruise src packages/sdk/src --config .dependency-cruiser.cjs",
     "knip": "knip",
     "dup": "jscpd",
@@ -37,7 +38,7 @@
     "headless": "sh scripts/headless.sh",
     "consumer": "node scripts/consumer.mjs",
     "licenses": "pnpm licenses list --prod --json | node scripts/licenses.mjs",
-    "web": "pnpm run typecheck && pnpm run lint:fast && pnpm run lint && pnpm run deps && pnpm run knip && pnpm run dup && pnpm run test",
+    "web": "pnpm run typecheck && pnpm run lint:fast && pnpm run lint && pnpm run deps && pnpm run knip && pnpm run dup && pnpm run icons && pnpm run test",
     "prepack": "node scripts/library.mjs",
     "postpack": "rm -rf lib"
   },

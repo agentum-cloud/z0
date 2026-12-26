@@ -8,13 +8,26 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '../components/ui/sidebar'
 import type { UserConfig } from '../config'
 import { t } from '../i18n'
+import { cn } from '../lib/cn'
 import { dropDraftForGood } from '../logic/drafts'
 import { MODES, type Mode, readMode, setMode, watchDevice } from '../logic/mode'
 import { PrefixContext } from '../router'
 import { initials } from './menu'
+import { tip } from './tip'
 
 const LABELS: Readonly<Record<Mode, string>> = { light: 'mode.light', dark: 'mode.dark', system: 'mode.system' }
 const ICONS: Readonly<Record<Mode, LucideIcon>> = { light: Sun, dark: Moon, system: Monitor }
+
+/** The name and the address: cut where there is one line for each, and whole in the menu, which is where a cut one can be read. */
+function Who({ name, detail, isWhole = false }: { name: string; detail: string | undefined; isWhole?: boolean }) {
+  const long = isWhole ? 'wrap-anywhere' : 'truncate'
+  return (
+    <span className="grid min-w-0 flex-1 text-left text-sm leading-tight">
+      <span className={cn('font-medium', long)}>{name}</span>
+      {detail !== undefined && <span className={cn('text-xs text-muted-foreground', long)}>{detail}</span>}
+    </span>
+  )
+}
 
 /**
  * Who is signed in, and what is theirs: the page of their account and the way out, each when the application gave one, and light, dark or the device's
@@ -32,27 +45,21 @@ export function Person({ user, account, logout }: { user: UserConfig; account: s
     setMode(next, prefix)
   }
   const name = user.name === '' ? t('shell.signed-in') : user.name
-  const who = (
-    <span className="grid min-w-0 flex-1 text-left text-sm leading-tight">
-      <span className="truncate font-medium">{name}</span>
-      {user.detail !== undefined && <span className="truncate text-xs text-muted-foreground">{user.detail}</span>}
-    </span>
-  )
   return (
     <SidebarMenu>
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <SidebarMenuButton size="lg" {...(isMobile ? {} : { tooltip: name })} className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground">
+            <SidebarMenuButton size="lg" {...(isMobile ? {} : { tooltip: tip(name) })} className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground">
               <Avatar className="rounded-lg" aria-hidden="true">
                 <AvatarFallback className="rounded-lg border border-sidebar-border bg-background font-medium text-foreground">{initials(name)}</AvatarFallback>
               </Avatar>
-              {who}
+              <Who name={name} detail={user.detail} />
               <ChevronsUpDown aria-hidden="true" className="ml-auto size-4" />
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg" side={isMobile ? 'top' : 'right'} align="end" sideOffset={4}>
-            <DropdownMenuLabel className="font-normal">{who}</DropdownMenuLabel>
+            <DropdownMenuLabel className="font-normal"><Who name={name} detail={user.detail} isWhole /></DropdownMenuLabel>
             <DropdownMenuSeparator />
             {account !== undefined && (
               <>
@@ -71,7 +78,13 @@ export function Person({ user, account, logout }: { user: UserConfig; account: s
               {MODES.map((m) => {
                 const Icon = ICONS[m]
                 return (
-                  <DropdownMenuRadioItem key={m} value={m}>
+                  <DropdownMenuRadioItem
+                    key={m}
+                    value={m}
+                    onSelect={(event) => {
+                      event.preventDefault() // the menu stays: whoever compares two looks at the page between them
+                    }}
+                  >
                     <Icon aria-hidden="true" className="text-muted-foreground" />
                     {t(LABELS[m])}
                   </DropdownMenuRadioItem>

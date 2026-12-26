@@ -30,6 +30,8 @@ export interface ResourceConfig {
   hidden: boolean
   /** It is not the application's own: it stands with the system's. */
   system: boolean
+  /** The tone of the values of an Enum, by the field and the value. */
+  tones?: Record<string, Record<string, string>>
 }
 
 export interface LinkConfig {
@@ -37,11 +39,16 @@ export interface LinkConfig {
   label: string
   /** What one record of the list is called in a sentence: "purchase order"; the empty text for a page, which is no list. */
   one: string
+  /** The name of its icon among those of the config. This and the next two are of a link of the menu alone. */
+  icon?: string
+  /** The label of the entry that opens and has it, among the links of its group; those of one stand one after the other. */
+  submenu?: string
+  submenuIcon?: string
 }
 
 export interface MenuConfig {
   group: string
-  /** The name of its icon (locales/icons.json), or the empty text. */
+  /** The name of its icon: it is then an entry that opens. With the empty text it is a section under a heading, or, with no label either, links by themselves. */
   icon: string
   /** The group of what is not the application's own (core's, a module's): the shell draws it last and closed. */
   system: boolean
@@ -90,6 +97,8 @@ export interface UIConfig {
   /** Those this person may list, by name. */
   resources: Record<string, ResourceConfig>
   menus: MenuConfig[]
+  /** The drawings of the icons the menus name, each the `d` of one path. */
+  icons?: Record<string, string>
   pages: PageConfig[]
   /** The address the page was asked for is a page of the application that this person does not have: which, is not said. */
   refused?: boolean
@@ -182,12 +191,23 @@ function resource(value: unknown, at: string): ResourceConfig {
     widgets: textMap(o['widgets'], `${at}.widgets`),
     hidden: flag(o['hidden'], `${at}.hidden`),
     system: flag(o['system'], `${at}.system`),
+    ...(o['tones'] === undefined ? {} : { tones: table(Object.entries(object(o['tones'], `${at}.tones`)).map(([name, entry]) => [name, textMap(entry, `${at}.tones.${name}`)] as const)) }),
   }
 }
 
 function link(value: unknown, at: string): LinkConfig {
   const o = object(value, at)
-  return { path: text(o['path'], `${at}.path`), label: text(o['label'], `${at}.label`), one: text(o['one'], `${at}.one`) }
+  const more = (['icon', 'submenu', 'submenuIcon'] as const).flatMap((name) => (o[name] === undefined ? [] : [[name, text(o[name], `${at}.${name}`)] as const]))
+  return { path: text(o['path'], `${at}.path`), label: text(o['label'], `${at}.label`), one: text(o['one'], `${at}.one`), ...Object.fromEntries(more) }
+}
+
+/** The commands and the numbers of a path: a drawing is no markup, and names no address. */
+const PATH = /^[MmLlHhVvCcSsQqTtAaZz\d\s.,-]*$/
+
+function drawings(value: unknown, at: string): Record<string, string> {
+  const all = textMap(value, at)
+  for (const [name, d] of Object.entries(all)) if (!PATH.test(d)) throw new ConfigError(`${at}.${name}`, 'a path')
+  return all
 }
 
 function menu(value: unknown, at: string): MenuConfig {
@@ -248,6 +268,7 @@ export function parseConfig(source: string): UIConfig {
     empty: flag(o['empty'], 'empty'),
     resources: table(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)] as const)),
     menus: list(o['menus'], 'menus', menu),
+    ...(o['icons'] === undefined ? {} : { icons: drawings(o['icons'], 'icons') }),
     pages: list(o['pages'], 'pages', page),
     ...(o['refused'] === undefined ? {} : { refused: flag(o['refused'], 'refused') }),
     slots: list(o['slots'], 'slots', slot),

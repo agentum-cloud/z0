@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What a person has set of the page itself, each in a cookie that this file writes. The colour mode, `light`, `dark` or `system` (the device decides), is in
-// `z0_mode`, which the server reads when it serves the page (the class of `<html>`); the groups of the menu that were left open are in `z0_menu`, which only the
+// `z0_mode`, which the server reads when it serves the page (the class of `<html>`); the groups of the menu that were opened and closed are in `z0_menu`, which only the
 // page reads. A cookie of these is a preference, never a credential: it is not HttpOnly so that the page can read it, it lives one year, and it is sent under
 // the prefix of the pages only. The second file of the page that touches `document.cookie` (eslint.config.js).
 export const MODES = ['light', 'dark', 'system'] as const
@@ -65,18 +65,22 @@ export function setMode(mode: Mode, prefix: string): void {
 
 const MENU = 'z0_menu'
 
+/** A place that folds: the number of a group in the menu, and of a submenu in it. */
+const PLACE = /^(-?)(\d+(?:_\d+)?)$/
+
 /**
- * The groups of the menu this person has left open, by their place in their menu. They are of the person whose mark (`user.mark`) is written with them, and
+ * What of the menu this person has opened (true) and closed (false), by its place in their menu. It is of the person whose mark (`user.mark`) is written with it, and
  * nobody else's: another menu has other groups at those places. No name of a group is written, for the browser keeps it after the person has gone.
  */
-export function readOpenGroups(mark: string): ReadonlySet<number> {
+export function readFolds(mark: string): ReadonlyMap<string, boolean> {
   const [of, ...places] = (readCookie(MENU) ?? '').split('.')
-  return new Set(of === mark ? places.filter((place) => /^\d+$/.test(place)).map(Number) : [])
+  return new Map(of !== mark ? [] : places.flatMap((place) => {
+    const [, closed, at] = PLACE.exec(place) ?? []
+    return at === undefined ? [] : [[at, closed === ''] as const]
+  }))
 }
 
-export function keepOpenGroup(mark: string, place: number, open: boolean, prefix: string): void {
-  const places = new Set(readOpenGroups(mark))
-  if (open) places.add(place)
-  else places.delete(place)
-  keepCookie(MENU, [mark, ...places].join('.'), prefix)
+export function keepFold(mark: string, place: string, open: boolean, prefix: string): void {
+  const folds = new Map(readFolds(mark)).set(place, open)
+  keepCookie(MENU, [mark, ...[...folds].map(([at, isOpen]) => (isOpen ? at : `-${at}`))].join('.'), prefix)
 }

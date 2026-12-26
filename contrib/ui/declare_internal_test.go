@@ -5,6 +5,7 @@ package ui
 
 import (
 	"reflect"
+	"regexp"
 	"strings"
 	"testing"
 
@@ -44,6 +45,7 @@ func TestEveryNameIsCheckedWhenTheInterfaceIsMade(t *testing.T) {
 		Resource("module_row", Hidden()),
 		Menu("Sell", "shoprow", "own_row", "module_row"), Menu("Sell", "own_row"), Menu("", "shop_row"), Menu("Nothing"),
 		MenuIcon("Sel", "cart"), MenuIcon("Sell", "card"), MenuIcon("Sell", "box"),
+		Page("/desk", "Desk", Need("own_row", z0.OpList), PageIcon("banknot")),
 	)
 	if err == nil {
 		t.Fatal("New took names that are none")
@@ -71,8 +73,10 @@ func TestEveryNameIsCheckedWhenTheInterfaceIsMade(t *testing.T) {
 		`Menu("Nothing"): it names no resource`,
 		`MenuIcon("Sel", "cart"): no group of the menu is called so; the nearest name is "Sell"`,
 		`MenuIcon("Sell", "box"): the group has an icon already`,
-		`MenuIcon("Sell", "card"): there is no such icon; the nearest name is "cart"`,
+		`MenuIcon("Sell", "card"): there is no such icon; the nearest name is "car"`,
+		`Page("/desk"): PageIcon("banknot"): there is no such icon; the nearest name is "banknote"`,
 	}
+	wants = append(wants, `the page "/desk" has no screen: the embedded bundle has those of z0 alone, so give your own with ui.Bundle`)
 	for _, want := range wants {
 		if !strings.Contains(err.Error(), "ui.New: "+want+"\n") && !strings.HasSuffix(err.Error(), "ui.New: "+want) {
 			t.Errorf("the error does not say %q", want)
@@ -86,13 +90,86 @@ func TestEveryNameIsCheckedWhenTheInterfaceIsMade(t *testing.T) {
 	}
 }
 
+// A Submenu stands in a section and in nothing else, and an icon and a tone are ones there are. Each fault is said at its place.
+func TestASubmenuAnIconAndAToneAreChecked(t *testing.T) {
+	t.Parallel()
+	said := func(opts ...Option) string {
+		_, err := New([]z0.Interface{shopRow{}, ownRow{}, ItRow{}, statusRow{}}, append([]Option{WithSession(session())}, opts...)...)
+		if err == nil {
+			return ""
+		}
+		return strings.ReplaceAll(err.Error(), "ui.New: ", "")
+	}
+	for want, opts := range map[string][]Option{
+		"": {Menu("Sell", "shop_row", "Papers"), Submenu("Papers", "own_row", "it_row"), MenuIcon("Papers", "receipt-text"), Menu("Work", "status_row"), MenuIcon("Work", "cart"),
+			Resource("shop_row", Icon("tool")), Resource("status_row", Tones("status", map[string]string{"open": "info", "done": "success"}), Tones("size", nil))},
+		`Submenu("Papers"): "Old" is a Submenu, and there is none in another: name it in a Menu`: {Menu("Sell", "Papers"), Submenu("Papers", "own_row", "Old"), Submenu("Old", "it_row")},
+		`Submenu("Papers"): no Menu names it, so it would stand nowhere`:                         {Submenu("Papers", "own_row")},
+		`Submenu("Papers"): it names no resource`:                                                {Menu("Sell", "Papers"), Submenu("Papers")},
+		`Submenu("Papers"): New was given no resource "own_rows"; the nearest name is "own_row"`: {Menu("Sell", "Papers"), Submenu("Papers", "own_rows")},
+		`Submenu("Papers"): "own_row" is named twice: it is in "Sell"`:                           {Menu("Sell", "own_row", "Papers"), Submenu("Papers", "own_row")},
+		`Submenu("Papers"): two submenus are called so`:                                          {Menu("Sell", "Papers"), Submenu("Papers", "own_row"), Submenu("Papers", "it_row")},
+		`Submenu("Sell"): a Menu is called so too`:                                               {Menu("Sell", "own_row", "Sell"), Submenu("Sell", "it_row")},
+		`Submenu("shop_row"): a resource is called so, and a Menu could not tell them apart`:     {Menu("Sell", "shop_row"), Submenu("shop_row", "own_row")},
+		`Submenu(" "): a submenu of ["own_row"] has no label`:                                    {Menu("Sell", " "), Submenu(" ", "own_row")},
+		`Menu("Buy"): "Papers" is named twice: it is in "Sell"`:                                  {Menu("Sell", "Papers"), Menu("Buy", "Papers"), Submenu("Papers", "own_row")},
+		`Menu("Sell"): it has a MenuIcon, so it is an entry that opens, and the Submenu "Papers" cannot stand in it: a Menu with none is a section, which holds both`: {Menu("Sell", "Papers"), MenuIcon("Sell", "cart"), Submenu("Papers", "own_row")},
+		`Resource("own_row"): Icon("reciept-text"): there is no such icon; the nearest name is "receipt-text"`:                                                        {Resource("own_row", Icon("reciept-text"))},
+		`Resource("status_row"): Tones("state"): it has no Enum of this name; the nearest name is "status"`:                                                           {Resource("status_row", Tones("state", nil))},
+		`Resource("shop_row"): Tones("name"): it has no Enum of this name`:                                                                                            {Resource("shop_row", Tones("name", nil))},
+		`Resource("status_row"): Tones("status"): it has no value "opened"; the nearest name is "open"`:                                                               {Resource("status_row", Tones("status", map[string]string{"opened": "info"}))},
+		`Resource("status_row"): Tones("status"): "sucess" is no tone; the nearest name is "success"`:                                                                 {Resource("status_row", Tones("status", map[string]string{"open": "sucess"}))},
+		`Resource("status_row"): Tones("status") is given twice`:                                                                                                      {Resource("status_row", Tones("status", nil), Tones("status", nil))},
+	} {
+		if got := said(opts...); got != want {
+			t.Errorf("New says\n%q\nwant\n%q", got, want)
+		}
+	}
+}
+
+// statusRow has two fields whose values are words of a closed list.
+type statusRow struct{ z0.Schema }
+
+func (statusRow) Fields() []z0.Field {
+	return []z0.Field{z0.String("name").MaxLen(10), z0.Enum("status").Values("open", "done").Default("open"), z0.Enum("size").Values("s", "m")}
+}
+
+// Every drawing of Lucide is a text of path commands and numbers, whatever a release of it brings: no element, script or address reaches a page with one. The
+// names of v0.7.0 are all there.
+func TestADrawingIsAPathAndNothingElse(t *testing.T) {
+	t.Parallel()
+	_, all := drawings([]string{"bot"})
+	found, _ := drawings(all)
+	if len(all) < 2000 || len(found) != len(all) {
+		t.Fatalf("%d names have %d drawings", len(all), len(found))
+	}
+	path := regexp.MustCompile(`^M[MmLlHhVvCcSsQqTtAaZz0-9 .,-]+$`)
+	for name, d := range found {
+		if !path.MatchString(d) || !regexp.MustCompile(`^[a-z0-9-]+$`).MatchString(name) {
+			t.Errorf("the icon %q is drawn by %q", name, d)
+		}
+	}
+	for _, name := range []string{"agent", "box", "building", "calendar", "cart", "chart", "document", "money", "people", "support", "tool", "truck"} {
+		if found[name] == "" {
+			t.Errorf("the icon %q is gone", name)
+		}
+	}
+	if found["cart"] != found["shopping-cart"] {
+		t.Error("the cart is not Lucide's shopping-cart")
+	}
+	if found, names := drawings(nil); len(found)+len(names) != 0 {
+		t.Error("an application that names no icon reads the set")
+	}
+}
+
 func TestWhatTheApplicationSaysOfAResourceIsInTheConfig(t *testing.T) {
 	t.Parallel()
 	who := []string{"customer_id", "name"}
 	u, err := declaration(
 		Resource("shop_row", Columns("customer_id", "updated_at", "name"), Groups(Group("Who", who...), Group("Secret", "pin")), Hidden()),
 		Resource("module_row", Columns("name")),
-		Menu("Sell", "own_row"), MenuIcon("Sell", "cart"),
+		Resource("own_row", Icon("bot")),
+		Menu("Sell", "Papers"), Submenu("Papers", "own_row"), MenuIcon("Papers", "cart"),
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +184,7 @@ func TestWhatTheApplicationSaysOfAResourceIsInTheConfig(t *testing.T) {
 	if want := map[string]resourceConfig{"shop_row": shop, "own_row": resourceConfigOf(own), "module_row": module}; !reflect.DeepEqual(u.config.Resources, want) {
 		t.Errorf("the resources are %+v; want %+v", u.config.Resources, want)
 	}
-	if want := []menuEntry{{resource: "own_row", group: "Sell", icon: "cart", link: own}}; !reflect.DeepEqual(u.entries, want) {
+	if want := []menuEntry{{resource: "own_row", group: "Sell", link: linkConfig{Path: own.Path, Label: own.Label, One: own.One, Icon: "bot", Submenu: "Papers", SubmenuIcon: "cart"}}}; !reflect.DeepEqual(u.entries, want) {
 		t.Errorf("the entries of the menu are %+v; want %+v", u.entries, want)
 	}
 }

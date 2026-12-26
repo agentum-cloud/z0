@@ -133,7 +133,7 @@ func (u *UI) systemOf(api http.Handler) func(*http.Request) ([]menuEntry, []page
 			if at := systemPlace(item.Name); at < len(systemFirst) {
 				words = [2]string{systemFirst[at].title, systemFirst[at].one}
 			}
-			found = append(found, menuEntry{resource: item.Name, system: true, link: linkConfig{Path: "/" + plural, Label: words[0], One: words[1]}})
+			found = append(found, menuEntry{resource: item.Name, system: true, link: linkConfig{Path: "/" + plural, Label: words[0], One: words[1], Icon: u.icons[item.Name]}})
 		}
 		slices.SortFunc(found, func(a, b menuEntry) int {
 			return cmp.Or(cmp.Compare(systemPlace(a.resource), systemPlace(b.resource)), strings.Compare(a.link.Label, b.link.Label))

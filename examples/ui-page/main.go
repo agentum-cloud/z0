@@ -60,7 +60,8 @@ func pages(board fs.FS) (z0.Option, error) {
 		ui.WithSession(z0.Session{Cookie: cookie, Verify: trialVerify, Login: "/login"}),
 		ui.WithLogout("/logout"),
 		ui.Bundle(board),
-		ui.Page("/board", "Board", ui.Need("repair", z0.OpList)))
+		ui.Page("/board", "Board", ui.Need("repair", z0.OpList), ui.PageIcon("square-kanban")),
+		ui.Resource("repair", ui.Icon("wrench"), ui.Tones("status", map[string]string{"in_progress": "info", "ready": "success"})))
 	if err != nil {
 		return nil, err
 	}

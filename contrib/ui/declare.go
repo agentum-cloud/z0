@@ -4,12 +4,10 @@
 package ui
 
 import (
-	_ "embed" // the names of the icons
-	"encoding/json"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
-	"sync"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -18,7 +16,8 @@ import (
 type declared struct {
 	resources []shownResource
 	menus     []menuGroup
-	icons     [][2]string // the label of a [Menu], and the name of its icon
+	submenus  []menuGroup
+	icons     [][2]string // the label of a [Menu] or a [Submenu], and the name of its icon
 }
 
 // shownResource is one [Resource].
@@ -27,15 +26,23 @@ type shownResource struct {
 	columns []string
 	groups  []FieldGroup
 	hidden  bool
+	icon    *string
+	tones   []fieldTones
 }
 
-// menuGroup is one [Menu].
+// fieldTones is one [Tones].
+type fieldTones struct {
+	field string
+	of    map[string]string
+}
+
+// menuGroup is one [Menu], whose names are of resources and of submenus, or one [Submenu], whose names are of resources.
 type menuGroup struct {
-	label     string
-	resources []string
+	label string
+	names []string
 }
 
-// ResourceOption says one thing of how the pages show a resource: [Columns], [Groups], [Hidden].
+// ResourceOption says one thing of how the pages show a resource: [Columns], [Groups], [Hidden], [Icon], [Tones].
 type ResourceOption func(*shownResource)
 
 // Resource says how the pages show one of the resources whose schemas [New] is given, by its name ("purchase_order"). What it does not say is as it is without
@@ -77,32 +84,38 @@ func Group(label string, members ...string) FieldGroup {
 // Hidden leaves a resource out of the menu. It is not forbidden: its pages open, links lead to them, and whoever the rules let read it does.
 func Hidden() ResourceOption { return func(r *shownResource) { r.hidden = true } }
 
-// Menu is a group of the menu: its label, and its resources by name, in this order. It is given once for each group. The groups stand in the order they are
-// given in, then the application's resources that are in none, then "System". A group is closed until the person opens it or the page is in it, and it is not
-// there for a person who may list nothing of it. "System" is z0's own: call none of yours so.
-func Menu(label string, resources ...string) Option {
-	return func(u *UI) {
-		u.said.menus = append(u.said.menus, menuGroup{label: label, resources: resources})
-	}
+// Icon gives a resource its icon in the menu, by its name in Lucide (https://lucide.dev/icons): "receipt-text". One with none has its name alone, and the first
+// letters of it where the menu is folded: an icon is never guessed.
+func Icon(name string) ResourceOption { return func(r *shownResource) { r.icon = &name } }
+
+// Tones gives the words of an Enum of the resource a colour of the theme, in its list and on its record: neutral, info, success, warning or danger, by the
+// value as the schema has it. A value that is not named is neutral. The word is always there, so a colour never says anything alone.
+func Tones(field string, tones map[string]string) ResourceOption {
+	return func(r *shownResource) { r.tones = append(r.tones, fieldTones{field, maps.Clone(tones)}) }
 }
 
-// MenuIcon gives the group of the menu of this label an icon: agent, box, building, calendar, cart, chart, document, money, people, support, tool or truck. A
-// group with none has none, and its first letters where the menu is folded.
+// toneNames are the tones there are, which the page has a colour for each (web/src/components/value.tsx).
+var toneNames = []string{"neutral", "info", "success", "warning", "danger"}
+
+// Menu is a group of the menu: its label, and what stands in it, in this order, each a resource by its name or a [Submenu] by its label. It is given once for
+// each group. It is a section: a heading that folds, open until the person closes it. With a [MenuIcon] it is an entry that opens instead, closed until the person
+// opens it, and holds resources alone. The groups stand in the order they are given in, then the application's resources that are in none, then "System". What
+// the page is in is open, and a group is not there for a person who may list nothing of it. "System" is z0's own: call none of yours so.
+func Menu(label string, names ...string) Option {
+	return func(u *UI) { u.said.menus = append(u.said.menus, menuGroup{label, names}) }
+}
+
+// Submenu is an entry of a [Menu] that opens: its label, by which the Menu names it, and its resources by name, in this order. It is closed until the person
+// opens it or the page is in it, and is not there for a person who may list nothing of it. There is none in another.
+func Submenu(label string, resources ...string) Option {
+	return func(u *UI) { u.said.submenus = append(u.said.submenus, menuGroup{label, resources}) }
+}
+
+// MenuIcon gives the [Submenu] or the [Menu] of this label an icon, by its name in Lucide as [Icon] takes one, or one of agent, cart, chart, document, money,
+// people, support and tool. A Menu that has one is an entry that opens, and no section.
 func MenuIcon(label, icon string) Option {
 	return func(u *UI) { u.said.icons = append(u.said.icons, [2]string{label, icon}) }
 }
-
-// iconsFile holds the names of the icons, which the page reads too: its test holds that it draws each (web/src/shell/shell.test.tsx).
-//
-//go:embed web/src/locales/icons.json
-var iconsFile []byte
-
-var iconNames = sync.OnceValue(func() (names []string) {
-	if err := json.Unmarshal(iconsFile, &names); err != nil {
-		panic(err) // a fault of the build: the file is in the module
-	}
-	return names
-})
 
 // stamped are the members that z0 stamps on every record. A list has the first two as columns (web/src/logic/columns.ts).
 var stamped = []string{"created_at", "updated_at", "id", "version", "created_by", "updated_by", "created_kind", "created_via", "deleted_at", "deleted_by"}
@@ -154,9 +167,13 @@ func (u *UI) declare(ops []z0.Operation, given []string) (errs faults) {
 		for _, g := range r.groups {
 			conf.Groups = append(conf.Groups, groupConfig{Label: g.label, Members: slices.Clone(g.members)})
 		}
-		u.config.Resources[r.name] = conf
 		r.checkColumns(&errs, where, fields[r.name])
 		r.checkGroups(&errs, where, fields[r.name])
+		conf.Tones = r.checkTones(&errs, where, fields[r.name])
+		u.config.Resources[r.name] = conf
+		if r.icon != nil {
+			u.icons[r.name] = *r.icon
+		}
 		if r.hidden {
 			u.hidden = append(u.hidden, r.name)
 		}
@@ -164,12 +181,24 @@ func (u *UI) declare(ops []z0.Operation, given []string) (errs faults) {
 
 	groups := u.checkMenus(&errs, given, links)
 	for _, m := range u.said.menus {
-		for _, name := range m.resources {
-			u.entries = append(u.entries, menuEntry{resource: name, group: m.label, icon: groups.icons[m.label], link: links[name]})
+		add := func(name, submenu string) {
+			link := links[name]
+			link.Icon, link.Submenu, link.SubmenuIcon = u.icons[name], submenu, groups.icons[submenu]
+			u.entries = append(u.entries, menuEntry{resource: name, group: m.label, icon: groups.icons[m.label], link: link})
+		}
+		for _, name := range m.names {
+			if sub, is := groups.submenus[name]; is {
+				for _, resource := range sub {
+					add(resource, name)
+				}
+				continue
+			}
+			add(name, "")
 		}
 	}
 	for _, e := range entries {
 		if _, in := groups.of[e.resource]; !in && slices.Contains(u.own, e.resource) && !slices.Contains(u.hidden, e.resource) {
+			e.link.Icon = u.icons[e.resource]
 			u.entries = append(u.entries, e)
 		}
 	}
@@ -228,53 +257,136 @@ func (r shownResource) checkGroups(errs *faults, where string, fields []z0.FormF
 	}
 }
 
-// menuGroups is what the groups of the menu come to: the one each resource stands in, and the icon of each.
-type menuGroups struct{ of, icons map[string]string }
+// checkTones gives the tones of the resource as the config has them; nil when it names none.
+func (r shownResource) checkTones(errs *faults, where string, fields []z0.FormField) map[string]map[string]string {
+	var tones map[string]map[string]string
+	words := map[string][]string{} // the values of each Enum
+	for _, f := range fields {
+		if values, is := f.Options.([]any); is {
+			for _, v := range values {
+				words[f.Name] = append(words[f.Name], fmt.Sprint(v))
+			}
+		}
+	}
+	for _, t := range r.tones {
+		in := fmt.Sprintf("Tones(%q)", t.field)
+		values, is := words[t.field]
+		if !is {
+			errs.add(where, "%s: it has no Enum of this name%s", in, nearest(t.field, slices.Sorted(maps.Keys(words))))
+			continue
+		}
+		if _, twice := tones[t.field]; twice {
+			errs.add(where, "%s is given twice", in)
+		}
+		for _, value := range slices.Sorted(maps.Keys(t.of)) {
+			if !slices.Contains(values, value) {
+				errs.add(where, "%s: it has no value %q%s", in, value, nearest(value, values))
+			}
+			if tone := t.of[value]; !slices.Contains(toneNames, tone) {
+				errs.add(where, "%s: %q is no tone%s", in, tone, nearest(tone, toneNames))
+			}
+		}
+		if tones == nil {
+			tones = map[string]map[string]string{}
+		}
+		tones[t.field] = t.of
+	}
+	return tones
+}
+
+// menuGroups is what the groups of the menu come to: the Menu or the Submenu each resource stands in, the icon of each, and the resources of each Submenu.
+type menuGroups struct {
+	of, icons map[string]string
+	submenus  map[string][]string
+}
 
 func (u *UI) checkMenus(errs *faults, given []string, links map[string]linkConfig) menuGroups {
-	groups := menuGroups{of: map[string]string{}, icons: map[string]string{}}
-	var labels []string
+	groups := menuGroups{of: map[string]string{}, icons: map[string]string{}, submenus: map[string][]string{}}
+	var menus, submenus []string
+	for _, m := range u.said.submenus {
+		groups.submenus[m.label] = m.names
+		submenus = append(submenus, m.label)
+	}
+	for _, i := range u.said.icons {
+		groups.icons[i[0]] = i[1]
+	}
+	place := func(where, label, name string) { // name is said to be a resource that stands in label
+		_, listed := links[name]
+		group, twice := groups.of[name]
+		switch {
+		case !slices.Contains(given, name):
+			errs.add(where, "New was given no resource %q%s", name, nearest(name, given))
+		case !slices.Contains(u.own, name):
+			errs.add(where, "%q stands in the group of the system", name)
+		case !listed:
+			errs.add(where, "%q has no list to open", name)
+		case twice:
+			errs.add(where, "%q is named twice: it is in %q", name, group)
+		case slices.Contains(u.hidden, name):
+			errs.add(where, "%q is Hidden, so it is in no group", name)
+		}
+		groups.of[name] = label
+	}
+	within := map[string]string{} // the Menu of each Submenu
 	for _, m := range u.said.menus {
 		where := fmt.Sprintf("Menu(%q)", m.label)
 		switch {
 		case strings.TrimSpace(m.label) == "":
-			errs.add(where, "a group of %q has no label", m.resources)
-		case slices.Contains(labels, m.label):
+			errs.add(where, "a group of %q has no label", m.names)
+		case slices.Contains(menus, m.label):
 			errs.add(where, "two groups are called so")
-		case len(m.resources) == 0:
+		case len(m.names) == 0:
 			errs.add(where, "it names no resource")
 		}
-		labels = append(labels, m.label)
-		for _, name := range m.resources {
-			_, listed := links[name]
-			group, twice := groups.of[name]
-			switch {
-			case !slices.Contains(given, name):
-				errs.add(where, "New was given no resource %q%s", name, nearest(name, given))
-			case !slices.Contains(u.own, name):
-				errs.add(where, "%q stands in the group of the system", name)
-			case !listed:
-				errs.add(where, "%q has no list to open", name)
-			case twice:
-				errs.add(where, "%q is named twice: it is in %q", name, group)
-			case slices.Contains(u.hidden, name):
-				errs.add(where, "%q is Hidden, so it is in no group", name)
+		menus = append(menus, m.label)
+		for _, name := range m.names {
+			if !slices.Contains(submenus, name) {
+				place(where, m.label, name)
+				continue
 			}
-			groups.of[name] = m.label
+			if menu, twice := within[name]; twice {
+				errs.add(where, "%q is named twice: it is in %q", name, menu)
+			}
+			if _, opens := groups.icons[m.label]; opens {
+				errs.add(where, "it has a MenuIcon, so it is an entry that opens, and the Submenu %q cannot stand in it: a Menu with none is a section, which holds both", name)
+			}
+			within[name] = m.label
 		}
 	}
-	for _, i := range u.said.icons {
-		where := fmt.Sprintf("MenuIcon(%q, %q)", i[0], i[1])
-		if !slices.Contains(labels, i[0]) {
-			errs.add(where, "no group of the menu is called so%s", nearest(i[0], labels))
+	for i, m := range u.said.submenus {
+		where := fmt.Sprintf("Submenu(%q)", m.label)
+		_, named := within[m.label]
+		switch {
+		case strings.TrimSpace(m.label) == "":
+			errs.add(where, "a submenu of %q has no label", m.names)
+		case slices.Contains(submenus[:i], m.label):
+			errs.add(where, "two submenus are called so")
+		case slices.Contains(menus, m.label):
+			errs.add(where, "a Menu is called so too")
+		case slices.Contains(given, m.label):
+			errs.add(where, "a resource is called so, and a Menu could not tell them apart")
+		case len(m.names) == 0:
+			errs.add(where, "it names no resource")
+		case !named && !slices.ContainsFunc(u.said.submenus, func(o menuGroup) bool { return slices.Contains(o.names, m.label) }):
+			errs.add(where, "no Menu names it, so it would stand nowhere")
 		}
-		if _, twice := groups.icons[i[0]]; twice {
+		for _, name := range m.names {
+			if slices.Contains(submenus, name) {
+				errs.add(where, "%q is a Submenu, and there is none in another: name it in a Menu", name)
+				continue
+			}
+			place(where, m.label, name)
+		}
+	}
+	labels := slices.Concat(menus, submenus)
+	for i, icon := range u.said.icons {
+		where := fmt.Sprintf("MenuIcon(%q, %q)", icon[0], icon[1])
+		if !slices.Contains(labels, icon[0]) {
+			errs.add(where, "no group of the menu is called so%s", nearest(icon[0], labels))
+		}
+		if slices.ContainsFunc(u.said.icons[:i], func(before [2]string) bool { return before[0] == icon[0] }) {
 			errs.add(where, "the group has an icon already")
 		}
-		if !slices.Contains(iconNames(), i[1]) {
-			errs.add(where, "there is no such icon%s", nearest(i[1], iconNames()))
-		}
-		groups.icons[i[0]] = i[1]
 	}
 	return groups
 }

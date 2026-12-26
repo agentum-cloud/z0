@@ -264,6 +264,13 @@ An agent can also write the app with you. `z0 init` left an `AGENTS.md` that lea
    [users, passkeys and API keys](identity.md) to the app, which mails its codes through [any SMTP server](identity.md#mail). Begin with a new database, whose owner is a real account
    (`go run . init --owner ID`): nobody is `ann` any more.
 2. **Rules.** `signed-in` now opens every invoice to every account that can sign in. Say who works with invoices ([policy](policy.md)).
+   With an account you have screens too, and write no front end: [z0 UI](ui.md) draws the lists, the forms and the approvals from `z0/schema`. You say what the
+   documents cannot, such as an icon and a colour:
+
+   ```go
+   ui.New(schema.All, ui.WithSession(id.Session()),
+   	ui.Resource("invoice", ui.Icon("receipt-text"), ui.Tones("status", map[string]string{"approved": "success"})))
+   ```
 3. **Migrations.** Do not drop a database that holds data. `go run . migrate diff NAME` writes the SQL of a change; it needs an empty scratch
    database in `Z0_DEV_DATABASE_URL`. You apply the file with the tool of your team. The [guide](../AGENTS.md#add-a-resource) says how to begin.
 4. **Tests.** Test the refusals too. The [guide](../AGENTS.md) has a whole test to copy.
@@ -278,5 +285,6 @@ Where to go next:
 | connect records: customers, lines, owners | [Relations](relations.md) |
 | ask a second person before a rule changes | [Approvals](policy.md#approvals) |
 | send mail or call a service after a save | [Outbox](outbox.md) |
+| have screens with no front end to write | [z0 UI](ui.md) |
 | build your own screens | [Your own front end](frontend.md) |
 | see a larger app | [The example ERP](../examples/erp/README.md) |

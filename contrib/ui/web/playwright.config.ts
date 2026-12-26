@@ -8,7 +8,7 @@ import { join } from 'node:path'
 import { defineConfig, devices } from '@playwright/test'
 
 const screens = /(screens|shell|actions|forms|reach|\/list)\.spec\.ts$/
-const rules = /\/(rules|flows|declared)\.spec\.ts$/
+const rules = /\/(rules|flows|declared|menu)\.spec\.ts$/
 const signIn = /(sign-in|account|system)\.spec\.ts$/
 
 export default defineConfig({
@@ -42,7 +42,7 @@ export default defineConfig({
     // The rules, the approvals, the flows and the settings, and the menu, the columns and the groups that an application says in Go: TestTheRulesInABrowser of examples/erp.
     { name: 'rules', testMatch: rules, use: devices['Desktop Chrome'] },
     { name: 'rules-webkit', testMatch: rules, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
-    { name: 'rules-pictures', testMatch: /(rules|flows)-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    { name: 'rules-pictures', testMatch: /(rules|flows|menu)-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
     // A page of an application's own: TestTheBoardInABrowser of examples/ui-page.
     { name: 'board', testMatch: /\/board\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'board-webkit', testMatch: /\/board\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },

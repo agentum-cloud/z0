@@ -1,0 +1,34 @@
+{
+  "version": 1,
+  "name": "Northwind Orders",
+  "user": { "id": "0e5e0a4c-6a0e-4c53-8d1b-2f1f5a7f9a10", "name": "Ada Lovelace", "detail": "ada@example.com", "mark": "0123456789abcdef" },
+  "breakpoint": 768,
+  "prefix": "/app",
+  "api": "/app/api",
+  "login": "/login",
+  "logout": "/end_session",
+  "account": "/account",
+  "assets": ["/app-assets/index-0123abcd.js", "/app-assets/index-4567ef01.css"],
+  "empty": false,
+  "resources": {
+    "purchase_order": {
+      "link": { "path": "/purchase_orders", "label": "Purchase orders", "one": "purchase order" },
+      "columns": ["number", "supplier_id", "total", "status"],
+      "groups": [
+        { "label": "Header", "members": ["supplier_id", "date", "currency"] },
+        { "label": "Notes", "members": ["note"] }
+      ],
+      "lines": [{ "edge": "lines", "columns": ["product", "quantity", "price"] }],
+      "widgets": { "note": "textarea" },
+      "hidden": false,
+      "system": false
+    }
+  },
+  "menus": [
+    { "group": "Operations", "icon": "cart", "system": false, "links": [{ "path": "/purchase_orders", "label": "Purchase orders", "one": "purchase order" }] },
+    { "group": "", "icon": "", "system": true, "links": [{ "path": "/decisions", "label": "Decisions", "one": "decision" }] }
+  ],
+  "pages": [{ "path": "/reports", "title": "Reports" }],
+  "slots": [{ "name": "shell.header.end", "components": ["clock"] }],
+  "labels": { "Header": "Header", "Notes": "Notes" }
+}
