@@ -1,0 +1,152 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package decision
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"maps"
+	"math"
+	"slices"
+	"strings"
+
+	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
+)
+
+// The first tables of a module that an application lists when it runs already, and of a resource a module gains in a later version. The start that
+// serves such a resource for the first time puts its table in force; anything else a start finds changed in the program is a draft. A resource
+// somebody closed on purpose looks, in the decisions, like one nobody ever served, so what is new is asked of [model.KnownTable].
+
+// meeting is what a start finds of the resources it serves before it writes anything, and the first tables it then puts in force.
+type meeting struct {
+	install bool                // no decision was ever made: the first install, which puts every table of the program in force
+	older   bool                // a decision and no known name: a release that kept none served this database last, and nothing is new in it
+	missing []string            // the resources of the program that are not known, sorted
+	open    map[string]bool     // the resources with a version in force before this start
+	beside  map[string][]string // by module, those of its resources that are not known and have a decision, live or deleted, sorted
+	opened  []openedTable
+}
+
+// openedTable is a first table this start put in force: its resource, the module that declares it, and whose table it is.
+type openedTable struct{ resource, module, entry string }
+
+// meet reads every known name and every decision, the deleted ones too and with no bound, in the transaction of the declaration and before its
+// first write: a start whose reads another one made old is run again from them, or it would put back what an owner has just taken out. A read
+// that fails is the start's failure and never an empty list, which would read as a first install or as an older one.
+// Law: FirstRules.stale_read_reopens
+func (j *Judge) meet(tx model.Tx) (meeting, error) {
+	m := meeting{open: map[string]bool{}, beside: map[string][]string{}}
+	names, err := tx.Known()
+	if err != nil {
+		return m, fmt.Errorf("policy: the table %s cannot be read, so this start cannot tell a resource that is new here from one that was closed (is the migration of this release applied?): %w", model.KnownTable.Name, err)
+	}
+	ds, err := tx.List(model.ResDecision, model.Query{IncludeDeleted: true, SortField: "created_at", SortType: model.Time, Limit: math.MaxInt32})
+	if err != nil {
+		return m, err
+	}
+	m.install, m.older = len(ds) == 0, len(ds) > 0 && len(names) == 0
+	known := make(map[string]bool, len(names))
+	for _, n := range names {
+		known[n] = true
+	}
+	for _, r := range slices.Sorted(maps.Keys(j.cat.Resources)) {
+		if !known[r] {
+			m.missing = append(m.missing, r)
+		}
+	}
+	for _, d := range ds {
+		r := versionlife.Str(d, "resource")
+		if d["deleted_at"] == nil && versionlife.Str(d, "active_version_id") != "" {
+			m.open[r] = true
+		}
+		if module := j.declares[r]; module != "" && !known[r] && !slices.Contains(m.beside[module], r) {
+			m.beside[module] = append(m.beside[module], r)
+		}
+	}
+	for _, rs := range m.beside {
+		slices.Sort(rs)
+	}
+	return m, nil
+}
+
+// isNew says this start is the first of a release that keeps the names to serve resource, of a module: the name is not known, and no resource of
+// the module that is not known either has a decision. Such a decision is the one trace a start of an older release leaves, so the module was
+// served by one, and a resource of it with no decision may have been closed there.
+// Law: FirstRules.first_rules_open
+func (j *Judge) isNew(resource string) bool {
+	module := j.declares[resource]
+	return !j.met.install && !j.met.older && module != "" && slices.Contains(j.met.missing, resource) && len(j.met.beside[module]) == 0
+}
+
+// openNew puts in force the table of each resource that is new here: the application's own, or that of the module that declares the resource. A
+// table another module gives for it stays a draft. A table that cannot be saved or put in force (it does not check, or it leaves a handler's Need
+// unmet) ends the start: the name of the resource would be kept, and no later start would open it.
+// Law: FirstRules.own_only
+func (j *Judge) openNew(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
+	for _, t := range j.seed {
+		module := j.declares[t.Resource]
+		if !t.isTable() || t.module != "" && t.module != module || !j.isNew(t.Resource) {
+			continue
+		}
+		if err := putInForce(ctx, tx, peers, t, by, seedReason+": the application serves the resource for the first time"); err != nil {
+			return fmt.Errorf("policy: the first table of %s, a resource of the module %q, cannot be put in force (the entry %q of the seed), so the start is refused and nothing of it is written: %w", t.Resource, module, t.Name, err)
+		}
+		j.met.opened = append(j.met.opened, openedTable{t.Resource, module, t.Name})
+		for i := range j.waiting { // a flow that was looked at before the tables no longer waits for this one
+			j.waiting[i].tableless = slices.DeleteFunc(j.waiting[i].tableless, func(r string) bool { return r == t.Resource })
+		}
+	}
+	return nil
+}
+
+// Asks says a Need on resource is asked before the declaration commits: this start is the first to serve it and it had no table in force, or the
+// start is a first install. It answers for the last [Judge.Declare].
+func (j *Judge) Asks(resource string) bool {
+	return j.met.install || slices.Contains(j.met.missing, resource) && !j.met.open[resource]
+}
+
+// Unmet is what the refusal of a start adds to the Needs it found unmet on resources ([Judge.Asks]): that nothing was written, and what to do,
+// which differs with why no table of this start meets them. It never says to open what may have been closed on purpose.
+func (j *Judge) Unmet(resources []string) error {
+	const page = " (docs/operating.md, "
+	out := []error{errors.New("the start is refused and nothing of it is written")}
+	say := func(format string, a ...any) {
+		if err := fmt.Errorf(format, a...); !slices.ContainsFunc(out, func(e error) bool { return e.Error() == err.Error() }) {
+			out = append(out, err)
+		}
+	}
+	for _, r := range resources {
+		module := j.declares[r]
+		beside := j.met.beside[module]
+		switch {
+		case j.met.install:
+			say("this is the first install, which puts every table of the program in force: give %s a table that has the row, in z0.WithSeed or in the Seed of its plugin (a table of core's goes in force with the first owner: Z0_OWNER)", r)
+		case module == "":
+			say("%s is a resource of no module, so its first table is a draft for an owner: deploy the resource before the handler that needs it"+page+`"Start and stop")`, r)
+		case len(beside) > 0:
+			say("the module %q has permission tables here (%s) and no start of this release has served them: it was tried under an older release, or served while this one was rolled back. "+
+				"What it has no table in force for may have been closed on purpose, so the start opens nothing of it"+page+`"A module that was tried under an older release")`, module, strings.Join(beside, ", "))
+		case j.met.older:
+			say("an older release of z0 served this database last, so this start cannot tell what is new in it and opens nothing: deploy this release with the modules that ran here before, no more and no fewer, "+
+				"and add the module %q in the next deploy"+page+`"Upgrades")`, module)
+		default:
+			say("%s, of the module %q, is new here, and this start puts its first table in force: give it one that has the row, in the Seed of the plugin or in z0.WithSeed", r, module)
+		}
+	}
+	return errors.Join(out...)
+}
+
+// say logs what the start opened, and, of an older installation, that it opened nothing: that start keeps the names, so the next one is not one.
+func (m meeting) say() {
+	for _, o := range m.opened {
+		slog.Info("policy: a resource that is new to this application starts with its first table in force", "resource", o.resource, "module", o.module, "entry", o.entry)
+	}
+	if m.older {
+		slog.Info("policy: an older release of z0 served this database last: this start puts no first table in force and keeps the names of the resources it serves. " +
+			"From the next start on, a module that is added begins with its own first tables in force; until then add none")
+	}
+}

@@ -416,6 +416,11 @@ CREATE TABLE "z0_owner" (
 
 CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
 
+CREATE TABLE "z0_known" (
+  "resource" text NOT NULL,
+  PRIMARY KEY ("resource")
+);
+
 CREATE TABLE "z0_files" (
   "id" uuid NOT NULL,
   "name" text NOT NULL,

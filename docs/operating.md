@@ -74,6 +74,8 @@ the message is delivered a second time ([outbox.md](outbox.md)).
 closes its resource on them, so put a policy with a new field in force only when no old instance is left. A release whose
 handler needs a row the table in force lacks does not start, and the release that runs refuses a row that names a handler it does not know. So it takes
 two releases: the first registers the handler with no `Needs`, an owner puts the table with its row in force, and the second lists the `Needs`.
+A plugin that is new to the application, or that gains a resource, needs one release: it brings the first table of its own resources
+([plugins.md](plugins.md#the-first-tables-of-a-plugin)).
 And keep one instance up: the timers of
 flows, the schedules, the mail and every other handler run inside the program, so nothing of it happens while none runs.
 
@@ -137,6 +139,37 @@ field that its index is missing, and answers a search by reading every row ([sch
 
 Renaming a type or a field is, to the migration, a drop and an add, which loses the data. Add the new field as `Optional()` first, copy the
 data, then remove the old one.
+
+## Upgrades
+
+z0 keeps the names of the resources an application has served, in the table `z0_known`. That is how a start tells a plugin that is new, whose
+first tables go in force, from a resource somebody closed, which stays closed ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). Releases up to v0.7.0 did not have the table. The
+first start after an upgrade from one of them therefore opens nothing: it keeps the names, says so in one line, and the next start knows.
+
+1. **Deploy the upgrade alone:** the migration, and the plugins that ran before, no more and no fewer. A plugin that is taken away in that deploy
+   and listed again later is new then, and what you had closed of it opens.
+2. **Add a plugin in the next deploy.** One that is added together with the upgrade, and needs a table, is refused at the start, and nothing is written.
+3. **While you are rolled back to the older release, add and upgrade no plugin.** The older release keeps no names, so what it served alone is new to the next start.
+
+Do not edit `z0_known`, but for a resource that is renamed. If it is emptied, the next start takes the database for an older one and opens nothing.
+
+### A module that was tried under an older release
+
+A plugin that was added under v0.7.0 or before, and refused there for a table it needs, left its tables as drafts. They look like those of a plugin
+whose resources were closed on purpose, so each start with it is refused, and says which resources have one. No owner can clear that through the API,
+for a deleted table counts as one. Whoever runs the database does it by SQL, while the plugin is **not** deployed, for the resources of that plugin
+alone (here `user` and `session`), and only if none of them has a version in force:
+
+```sql
+BEGIN;
+DELETE FROM decision_versions v USING decisions d
+ WHERE v.decision_id = d.id AND d.active_version_id IS NULL AND d.resource IN ('user', 'session');
+DELETE FROM decisions WHERE active_version_id IS NULL AND resource IN ('user', 'session');
+COMMIT;
+```
+
+Then deploy the upgrade alone, if it is not yet, and then the plugin. **That start puts the plugin's first tables in force.** If you left one of its resources
+closed on purpose, first write a table for it in your application that refuses everything (`z0.WithSeed`): it takes the place of the plugin's.
 
 ## The test databases of z0 itself
 

@@ -45,3 +45,22 @@ func (tx *pgTx) ResolveOwners(id, ids string) error {
 	_, err := tx.q.Exec(tx.ctx, `UPDATE "z0_owner" SET ids = $2 WHERE id = $1`, id, ids)
 	return err
 }
+
+func (tx *pgTx) Known() ([]string, error) {
+	rows, err := tx.q.Query(tx.ctx, `SELECT "resource" FROM "z0_known"`)
+	if err != nil {
+		return nil, err
+	}
+	return pgx.CollectRows(rows, pgx.RowTo[string])
+}
+
+func (tx *pgTx) Know(resources []string) error {
+	if !tx.write {
+		return model.ErrReadOnly
+	}
+	if len(resources) == 0 { // a start that serves nothing new writes nothing, so two of them never meet
+		return nil
+	}
+	_, err := tx.q.Exec(tx.ctx, `INSERT INTO "z0_known" ("resource") SELECT unnest($1::text[]) ON CONFLICT DO NOTHING`, resources)
+	return err
+}

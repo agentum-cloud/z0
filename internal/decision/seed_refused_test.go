@@ -29,7 +29,7 @@ func TestARefusedWriteOfTheDeclarationFailsIt(t *testing.T) {
 	if err := cancelRequests(ctx, tx, none, model.Stamp{}); err == nil || !strings.Contains(err.Error(), "cancel of an approval request") {
 		t.Errorf("a refused cancel: %v, want the declaration's error", err)
 	}
-	j := New(nil, nil, Options{Seed: [][]byte{[]byte(`[{"name":"f","definition":{"steps":[]}}]`)}})
+	j := New(nil, nil, Options{Seed: []SeedDoc{{JSON: []byte(`[{"name":"f","definition":{"steps":[]}}]`)}}})
 	if err := j.putFlows(ctx, nil, none, map[string]string{"f": "0f8fad5b-d9cb-469f-a165-70867728950e"}, nil, model.Stamp{}); err == nil || !strings.Contains(err.Error(), "the seed flow f") {
 		t.Errorf("a refused seed flow: %v, want the declaration's error naming it", err)
 	}

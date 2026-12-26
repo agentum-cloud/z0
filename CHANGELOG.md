@@ -6,6 +6,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Breaking
 
+- A start that is the first install, and `<app> init --owner`, is refused with nothing written when a handler's Need is met by no table of the program (Experimental). It wrote the tables and the owners before it refused, and the repaired program found an installed application, whose tables were drafts.
+- `<app> init --owner` exits 2 when the setup is wrong, as the start does; it was 1 for what it found in the declaration.
 - The variables of `examples/identity` for its mail are `SMTP_URL` and `MAIL_FROM`; `Z0_SMTP_ADDR`, and its value `print`, are gone. `examples/saas` and `examples/erp` send their mail the same way and print none.
 - `ui.Menu` with no `ui.MenuIcon` is a section under a heading, open until the person closes it, where it was an entry that opens (Experimental, [docs/ui.md](docs/ui.md#what-you-say-in-go)). Give it a `MenuIcon` to have what it was. The icon `building` is Lucide's own of that name; the one it was is `building-2`.
 - A resource and a page have no icon in the menu of z0 UI until you name one, where all resources had the same.
@@ -13,6 +15,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- A plugin that is added to an application that runs starts with its own first tables in force, and so does a resource that a later version of the plugin brings (Experimental; [docs/plugins.md](docs/plugins.md#the-first-tables-of-a-plugin)). Until now each was a draft, so a plugin that needed one was refused at the start, and no owner could put it in force from a release that did not have the plugin. Whatever the application served before stays as the owners left it, and what was closed on purpose stays closed: a start keeps the names of the resources it served, in the new table `z0_known`.
+- A table the application gives with `z0.WithSeed` for a resource of a plugin takes the place of the plugin's own (`Plugin.Seed`). It was refused, exit 2.
 - An application sends its sign-in mails through any SMTP server with an address and a sender, and writes neither a transport nor a text (Experimental):
 
   ```go
@@ -59,6 +63,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - A decimal typed as "12.500" by a person whose numbers have a comma for the point is not taken for 12.5: the form and the filter ask which is meant.
 - A message that a form was left before its answer came, and one that offers "Restore", stay until they are put away.
 - A screen reader hears the name of an entry of the menu once, and finds no empty landmark on a phone. Choosing light or dark leaves the menu open.
+
+### Database
+
+- The next `migrate diff` makes the table `z0_known`. The start refuses a database without it. The older release goes on running beside it.
+- **Deploy the upgrade alone, with the plugins that ran before, and add a plugin in the next deploy.** The first start of this release opens nothing. The order, and what to do with a plugin that was tried under an older release, are in [docs/operating.md](docs/operating.md#upgrades).
 
 ## v0.7.0 - 2026-12-26
 

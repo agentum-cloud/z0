@@ -18,6 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/jackc/pgx/v5"
 )
 
 // handlerMark is what a registered [Handler] is: its Name, which is $request.handler of its writes, and the writes it needs rows for. It
@@ -183,21 +184,68 @@ func (a *App) ready(ctx context.Context, c config, shut map[string]string) error
 // table is in force, this release cannot read it, or it has no such row; and the version of it that waits for an owner, when one does.
 func (a *App) checkRows(ctx context.Context, j *dec.Judge, m *handlerMark, shut map[string]string) error {
 	var missing []error
-	err := Do(ctx, AsHandler(Handler{mark: m}), func(tx Tx) error {
-		var err error
-		missing, err = unadmitted(m, "", tx.d.Admitted, func(resource string) (none string, newest string, err error) { // fn runs again after a serialization failure: missing is set anew
-			if why, is := shut[resource]; is {
-				none = "this release cannot read the table of " + resource + " in force"
-				if why == "" {
-					none = "no table of " + resource + " is in force"
-				}
-			}
-			newest, err = j.Newest(tx.mtx, resource)
-			return none, newest, err
-		})
+	err := Do(ctx, AsHandler(Handler{mark: m}), func(tx Tx) (err error) { // fn runs again after a serialization failure: missing is set anew
+		missing, err = lacking(tx, m, shut, func(string) bool { return true }, func(resource string) (string, error) { return j.Newest(tx.mtx, resource) })
 		return err
 	})
 	return errors.Join(append(missing, err)...)
+}
+
+// lacking is [unadmitted] of the Needs of m on the resources asks says, asked in tx, a Do of the handler, with what is wrong of each table and the
+// version of it that waits (newest).
+func lacking(tx Tx, m *handlerMark, shut map[string]string, asks func(resource string) bool, newest func(resource string) (string, error)) ([]error, error) {
+	return unadmitted(m, asks, tx.d.Admitted, func(resource string) (none, waits string, err error) {
+		if why, is := shut[resource]; is {
+			none = "this release cannot read the table of " + resource + " in force"
+			if why == "" {
+				none = "no table of " + resource + " is in force"
+			}
+		}
+		waits, err = newest(resource)
+		return none, waits, err
+	})
+}
+
+// meetNeeds is the part of the check of the Needs that is asked in the transaction of the declaration (raw, mtx), before it commits: those on a
+// resource that this start is the first to serve and that no table in force ruled, and every one at a first install (dec.Judge.Asks). Committed
+// with one unmet, the resource would be known with nothing in force, and no later start would open it, so the start is refused with nothing
+// written, and the repaired program finds the database as this one did. Every other Need is asked after the commit ([App.checkRows]), so
+// that the draft an owner has to put in force stays.
+// Law: FirstRules.unasked_need_locks
+func (a *App) meetNeeds(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx, shut map[string]string) error {
+	var missing []error
+	var on []string                                           // the resources of the Needs that are unmet
+	unsaid := func(string) (string, error) { return "", nil } // a draft of this start is gone with it, and one that was there is not this error's to advise
+	for _, m := range c.marks {
+		var asked []string
+		for _, n := range m.Needs {
+			if c.judge.Asks(n.Resource) && !slices.Contains(asked, n.Resource) {
+				asked = append(asked, n.Resource)
+			}
+		}
+		if len(asked) == 0 {
+			continue
+		}
+		actx, _ := AsHandler(Handler{mark: m}).ctx(ctx) // always the app's own mark
+		if err := inTx(actx, a.peers, raw, mtx, nil, func(tx Tx) error {
+			for _, resource := range asked {
+				got, err := lacking(tx, m, shut, func(r string) bool { return r == resource }, unsaid)
+				if err != nil {
+					return err
+				}
+				if len(got) > 0 {
+					missing, on = append(missing, got...), append(on, resource)
+				}
+			}
+			return nil
+		}); err != nil {
+			return err
+		}
+	}
+	if len(missing) == 0 {
+		return nil
+	}
+	return wrongSetup(errors.Join(append(missing, c.judge.Unmet(on))...))
 }
 
 // needsAt is the check of the start (unadmitted) asked as a table of resource is activated, in the transaction of the activation, of every
@@ -213,7 +261,7 @@ func (c *config) needsAt(ctx context.Context, resource string) error {
 		if !ok {
 			return errors.New("z0: the activation's context is not one of this app: the Needs of its handlers cannot be checked")
 		}
-		got, err := unadmitted(m, resource, func(res string, op model.Op) error { return engine.HookAdmitted(hctx, res, op) },
+		got, err := unadmitted(m, func(r string) bool { return r == resource }, func(res string, op model.Op) error { return engine.HookAdmitted(hctx, res, op) },
 			func(string) (string, string, error) { return "", "", nil }) // the table asked is the version being activated
 		if err != nil {
 			return err
@@ -223,13 +271,13 @@ func (c *config) needsAt(ctx context.Context, resource string) error {
 	return errors.Join(missing...)
 }
 
-// unadmitted asks admitted for each Need of m (those on resource; "" asks every one) whether any row admits the handler, and names each that
+// unadmitted asks admitted for each Need of m on a resource asks says whether any row admits the handler, and names each that
 // none does; an error that is no refusal (the database's) is returned as it is. state says of the table of a resource that has no such row why it
 // can have none ("": it is in force and was read), and the version of it that waits for an owner ("": none).
-func unadmitted(m *handlerMark, resource string, admitted func(string, model.Op) error, state func(resource string) (none, newest string, err error)) ([]error, error) {
+func unadmitted(m *handlerMark, asks func(resource string) bool, admitted func(string, model.Op) error, state func(resource string) (none, newest string, err error)) ([]error, error) {
 	var missing []error
 	for _, n := range m.Needs {
-		if resource != "" && n.Resource != resource {
+		if !asks(n.Resource) {
 			continue
 		}
 		err := admitted(n.Resource, n.Op)

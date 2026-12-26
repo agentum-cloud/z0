@@ -28,11 +28,11 @@ func NoPooler(t testing.TB, addr string, err error) {
 	t.Fatalf("no PgBouncer at %s: %v\nstart it with `docker compose up -d` (compose.yaml) or set Z0_TEST_PGBOUNCER", addr, err)
 }
 
-// NewDB makes a FromDDL database with the tables of rs, the outbox, the owner table and the files, and returns its pool (MaxConns
+// NewDB makes a FromDDL database with the tables of rs, the outbox, the tables of the owners and of the resources served, and the files, and returns its pool (MaxConns
 // connections). A table the app under test does not declare does no harm.
 func NewDB(t testing.TB, rs ...model.Resource) *pgxpool.Pool {
 	t.Helper()
-	ddl, err := migrate.DDL(rs, model.OutboxTable, model.OutboxInstancesTable, model.OwnerTable, model.FilesTable, model.FileChunksTable)
+	ddl, err := migrate.DDL(rs, model.OutboxTable, model.OutboxInstancesTable, model.OwnerTable, model.KnownTable, model.FilesTable, model.FileChunksTable)
 	if err != nil {
 		t.Fatal(err)
 	}

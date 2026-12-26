@@ -76,7 +76,7 @@ away, put tables in force that do not name it.
 ## The first policy
 
 z0 ships no policy templates. The deploy declares the owners (`Z0_OWNER`, or `<app> init --owner OWNER`). They may manage core's decision,
-flow and approval resources and nothing else; every other table is the app's.
+flow and approval resources alone; any other table is the app's or [a plugin's](plugins.md#the-first-tables-of-a-plugin).
 
 ## Scopes
 

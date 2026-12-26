@@ -540,6 +540,11 @@ CREATE TABLE "z0_owner" (
 
 CREATE UNIQUE INDEX "z0_owner_owners_key" ON "z0_owner" ("owners_key");
 
+CREATE TABLE "z0_known" (
+  "resource" text NOT NULL,
+  PRIMARY KEY ("resource")
+);
+
 ALTER TABLE "decisions" ADD
 CONSTRAINT "decisions_active_version_id_fkey" FOREIGN KEY ("active_version_id") REFERENCES "decision_versions" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 

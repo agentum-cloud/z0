@@ -119,14 +119,18 @@ func plugLoginMethods(names ...string) Option {
 // is first data: one added by a later release is never made (each later start logs the entry), and is made through the API.
 // A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
 // seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
-// entries named, but for a table entry marked "extend": true, whose inputs and rows are appended to the table another entry, or core, seeds for
+// entries named, but for a table of the app for a resource a plugin seeds, which takes the place of the plugin's, and for a table entry marked "extend": true, whose inputs and rows are appended to the table another entry, or core, seeds for
 // its resource (a module's rows on identity's `invitation`); a row key or an input name given twice, or an extend with no table to extend, is
-// refused (exit 2) naming both sources, and the reason of the merged version names the rows of each extend. A seed is a first table only: a table in force is never replaced by a later seed. A later start whose seed has changed saves
+// refused (exit 2) naming both sources, and the reason of the merged version names the rows of each extend. A seed is a first table only: a table in force is never replaced by a later seed. In an app that runs, the first table of a
+// plugin's resource is put in force by the first start that serves the resource (docs/plugins.md, "The first tables of a plugin"); any other later start whose seed has changed saves
 // the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or delete (docs/policy-reference.md, "The first policy").
-func WithSeed(data []byte) Option {
+func WithSeed(data []byte) Option { return plugSeed("", data) }
+
+// plugSeed: see Plugin.Seed; module is the plugin's name, "" for the application's own ([WithSeed]).
+func plugSeed(module string, data []byte) Option {
 	return func(c *config) {
 		if len(data) > 0 {
-			c.decisions.Seed = append(c.decisions.Seed, data)
+			c.decisions.Seed = append(c.decisions.Seed, dec.SeedDoc{Module: module, JSON: data})
 		}
 	}
 }
@@ -166,9 +170,10 @@ func ownerKeys(c config, ids []string) ([]string, error) {
 }
 
 // declare is the owner declaration of the start and of `init --owner`, in one SERIALIZABLE transaction of a's store, run again on 40001 (the
-// loser of two starts of one set then finds the winner's row and writes nothing): the set owners, written once (dec.Judge.Declare, which
-// resolves a new set through Plugin.OwnerResolve, as the plugin's handler, in the same transaction), then the compile of every table in force,
-// which names the resources that are closed and why (dec.Judge.Start). A set declared before that is not the last one is a warning.
+// loser of two starts of one set then finds the winner's row and writes nothing): the set owners, written once, and the first tables of a module
+// that is new here (dec.Judge.Declare, which resolves a new set through Plugin.OwnerResolve, as the plugin's handler, in the same transaction),
+// then the compile of every table in force, which names the resources that are closed and why (dec.Judge.Start), then the Needs that no later
+// start could repair ([App.meetNeeds]): one unmet rolls all of it back. A set declared before that is not the last one is a warning.
 func declare(ctx context.Context, a *App, c config, owners []string, stderr io.Writer) (inserted bool, closed map[string]string, err error) {
 	ctx = model.WithRequestID(model.WithAt(a.carry(ctx)), model.NewID())
 	var last bool
@@ -192,11 +197,13 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 		if inserted, last, err = c.judge.Declare(ctx, tx, owners, a.peers, resolve, makeRecord); err != nil {
 			return err
 		}
-		closed, err = c.judge.Start(tx)
-		return err
+		if closed, err = c.judge.Start(tx); err != nil {
+			return err
+		}
+		return a.meetNeeds(ctx, c, raw, tx, closed)
 	})
 	if err == nil {
-		c.judge.SayWaiting()
+		c.judge.Say()
 	}
 	if err == nil && len(owners) > 0 && !inserted && !last {
 		_, _ = fmt.Fprintf(stderr, "z0: warning: the owners %s were declared before and are not the last set declared: nothing is changed (an old release?)\n", strings.Join(owners, ", "))
@@ -260,6 +267,10 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	o.Handlers = []string{} // the catalogue's names of $request.handler: every registered mark, z0_flow among them; never nil (nil checks none)
 	for _, m := range c.marks {
 		o.Handlers = append(o.Handlers, m.Name)
+	}
+	o.Declares = make(map[string]string, len(c.seedMakers))
+	for res, hs := range c.seedMakers { // one plugin each (ownerFault)
+		o.Declares[res] = hs[0].Name
 	}
 	j = dec.New(rs, allowed, o)
 	c.judge = j

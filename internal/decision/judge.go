@@ -65,7 +65,10 @@ func (a App) ScopeNames() []string {
 // Options are what the app gives the judge beyond its resources: the app's own first tables (the form of seeds/decisions.json) and the
 // methods of a login.
 type Options struct {
-	Seed         [][]byte // the documents of WithSeed, in the order given
+	Seed []SeedDoc // the documents of WithSeed and of the plugins, in the order given
+	// Declares is the module that declares each resource (z0.Plugin.Schemas), by the resource: a first table of a resource with none is the
+	// first install's alone.
+	Declares     map[string]string
 	LoginMethods []string
 	Handlers     []string // the names of the app's handlers (z0.Plugin.Handler), set at assembly
 	// Needs is the check of the handlers' Needs on a resource, asked in the transaction of the activation of a table of it (ctx is the Hook's,
@@ -90,7 +93,9 @@ type Judge struct {
 	needs     func(ctx context.Context, resource string) error                 // Options.Needs
 	flowCalls func(context.Context, model.Request, any) (any, []string, error) // Options.SeedFlow
 	seed      []seedTable                                                      // the entries of Options.Seed, in the order given
-	waiting   []waitingSeed                                                    // what Declare found of them that is not in force, for SayWaiting (the start alone calls both)
+	declares  map[string]string                                                // Options.Declares
+	waiting   []waitingSeed                                                    // what Declare found of them that is not in force, for Say (the start alone calls both)
+	met       meeting                                                          // what Declare found of the resources the start serves for the first time
 	mu        sync.Mutex
 	seen      map[string]compiledTable // by resource
 }
@@ -99,7 +104,7 @@ type Judge struct {
 func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
 	cat := AppOf(rs)
 	cat.LoginMethods, cat.Handlers = o.LoginMethods, o.Handlers
-	return &Judge{cat: cat, core: allowed, needs: o.Needs, flowCalls: o.SeedFlow, seed: seedOf(o.Seed)}
+	return &Judge{cat: cat, core: allowed, needs: o.Needs, flowCalls: o.SeedFlow, seed: seedOf(o.Seed), declares: o.Declares}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources

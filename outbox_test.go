@@ -1068,7 +1068,7 @@ func TestAHandlerGetsOneEventPerWriteAndNoActor(t *testing.T) {
 func TestTheOutboxAndOwnerTablesAreInEveryDDL(t *testing.T) {
 	t.Parallel()
 	code, out, _ := do(t, envOf(), []Interface{Order{}}, "ddl")
-	for _, want := range []string{`CREATE TABLE "z0_outbox"`, "z0_outbox_due_idx", `CREATE TABLE "z0_outbox_instances"`, `CREATE TABLE "z0_owner"`} {
+	for _, want := range []string{`CREATE TABLE "z0_outbox"`, "z0_outbox_due_idx", `CREATE TABLE "z0_outbox_instances"`, `CREATE TABLE "z0_owner"`, `CREATE TABLE "z0_known"`} {
 		if code != 0 || !strings.Contains(out, want) {
 			t.Errorf("ddl without a handler of the app: %d, no %q", code, want)
 		}

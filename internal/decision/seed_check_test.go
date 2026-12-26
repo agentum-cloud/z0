@@ -12,16 +12,16 @@ import (
 // error is nil, or another message); the last case is the accepted shape, with a flow and a table of one name.
 func TestCheckSeedsRefusals(t *testing.T) {
 	t.Parallel()
-	doc := func(s ...string) [][]byte {
-		out := make([][]byte, len(s))
+	doc := func(s ...string) []SeedDoc {
+		out := make([]SeedDoc, len(s))
 		for i, d := range s {
-			out[i] = []byte(d)
+			out[i].JSON = []byte(d)
 		}
 		return out
 	}
 	for _, c := range []struct {
 		name string
-		docs [][]byte
+		docs []SeedDoc
 		want string // "" is accepted
 	}{
 		{"a document that does not parse", doc(`[]`, `{"name"`), "WithSeed 2: "},
@@ -39,6 +39,9 @@ func TestCheckSeedsRefusals(t *testing.T) {
 		{"a resource given twice by two documents", doc(`[{"name":"a","resource":"r","table":{}}]`, `[{"name":"b","resource":"r","table":{}}]`), `the resource "r" is seeded twice`},
 		{"a name given twice", doc(`[{"name":"a","resource":"r","table":{}},{"name":"a","resource":"s","table":{}}]`), `the name "a" is given twice`},
 		{"a flow and a table of one name", doc(`[{"name":"a","definition":{}},{"name":"a","resource":"r","table":{}}]`), ""},
+		{"a table of the application beside a module's", []SeedDoc{{Module: "m", JSON: []byte(`[{"name":"a","resource":"r","table":{}}]`)}, {JSON: []byte(`[{"name":"a","resource":"r","table":{}}]`)}}, ""},
+		{"a table of two modules", []SeedDoc{{Module: "m", JSON: []byte(`[{"name":"a","resource":"r","table":{}}]`)}, {Module: "n", JSON: []byte(`[{"name":"b","resource":"r","table":{}}]`)}}, `the resource "r" is seeded twice`},
+		{"a module's table that has no name, beside the application's", []SeedDoc{{Module: "m", JSON: []byte(`[{"resource":"r","table":{}}]`)}, {JSON: []byte(`[{"name":"a","resource":"r","table":{}}]`)}}, "each table has a name"},
 	} {
 		err := CheckSeeds(c.docs)
 		switch {

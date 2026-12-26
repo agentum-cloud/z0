@@ -40,6 +40,10 @@ func (s *seeding) ResolveOwners(string, string) error { return nil }
 
 func (s *seeding) OwnerIDs() (string, error) { return "", nil }
 
+func (s *seeding) Known() ([]string, error) { return nil, nil }
+
+func (s *seeding) Know([]string) error { return nil }
+
 // patchSeedDoc is a seed of every kind of entry: a flow, a table of the app's resource item, a record of it and an extend of core's table of
 // flow_run.
 var patchSeedDoc = []byte(`[{"name":"reads","definition":{"steps":[]}},
@@ -59,7 +63,7 @@ func TestALaterStartPatchesTheSeedFlowsFirst(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	j := New(nil, nil, Options{Seed: [][]byte{patchSeedDoc}})
+	j := New(nil, nil, Options{Seed: []SeedDoc{{JSON: patchSeedDoc}}})
 	for name, c := range map[string]struct {
 		owners   []string
 		inserted bool

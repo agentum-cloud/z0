@@ -18,10 +18,10 @@ const (
 	extendB = `{"name":"x","resource":"r","extend":true,"table":{"rows":[` + rowB + `]}}`
 )
 
-func docs(s ...string) [][]byte {
-	out := make([][]byte, len(s))
+func docs(s ...string) []SeedDoc {
+	out := make([]SeedDoc, len(s))
 	for i, d := range s {
-		out[i] = []byte("[" + d + "]")
+		out[i].JSON = []byte("[" + d + "]")
 	}
 	return out
 }
@@ -31,7 +31,7 @@ func docs(s ...string) [][]byte {
 func TestS1bCollidingKeyRefused(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		docs [][]byte
+		docs []SeedDoc
 		want []string
 	}{
 		"a row of the base": {docs(baseR, `{"name":"x","resource":"r","extend":true,"table":{"rows":[{"key":"a","then":{"effect":"deny"}}]}}`),
@@ -57,7 +57,7 @@ func TestS1bCollidingKeyRefused(t *testing.T) {
 func TestS1cExtendWithNoBaseRefused(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
-		docs [][]byte
+		docs []SeedDoc
 		want string // "" is accepted
 	}{
 		"no base":                   {docs(extendB), `WithSeed 1, entry 1 extends the table of "r", which no entry and not core seeds`},

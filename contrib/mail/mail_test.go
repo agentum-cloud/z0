@@ -570,3 +570,64 @@ func TestTheTimeLeftNeverExceedsWhatTheWriterGave(t *testing.T) {
 		t.Fatalf("a creator 5 minutes ahead gave %v", got.ExpiresIn)
 	}
 }
+
+// Parcel is the resource of an application that ran before it had the mail plugin.
+type Parcel struct{ z0.Schema }
+
+func (Parcel) Fields() []z0.Field { return []z0.Field{z0.String("n").MaxLen(20)} }
+
+const parcels = `CREATE TABLE "parcels" ("id" uuid PRIMARY KEY, "version" bigint NOT NULL, "created_at" timestamptz NOT NULL, "updated_at" timestamptz NOT NULL, "created_by" text,
+	"created_kind" text, "created_via" text, "updated_by" text, "deleted_at" timestamptz, "deleted_by" text, "n" text NOT NULL)`
+
+// An application that runs, and had no mail, adds the plugin with its rows: they are in force in the start that adds it, so the start passes the plugin's
+// Need while the program before it still runs, and the first message is delivered. Without the rows the start is refused and leaves nothing.
+func TestAnAppThatRunsAddsThePlugin(t *testing.T) {
+	t.Parallel()
+	ctx := context.Background()
+	ddl, err := os.ReadFile("testdata/schema.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(ctx, pgtest.FromDDL(t, string(ddl), parcels))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	own := []byte(`[{"name":"parcels","resource":"parcel","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[]}}]`)
+	g := &rig{t: t, pool: pool, sink: &sink{}}
+	start := func(opts ...z0.Option) (*z0.App, error) {
+		var wplug z0.Option
+		g.writer, wplug = z0.WithPlugin(z0.Plugin{Name: "writer"})
+		verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{Actor: "alice"}, nil }
+		a, err := z0.New([]z0.Interface{Parcel{}}, append(opts, wplug, z0.WithPool(pool), kek, z0.WithSeed(own), z0.WithAuth("https://api.test", verify, "https://idp.test"))...)
+		if err == nil {
+			t.Cleanup(a.Close)
+		}
+		return a, err
+	}
+	names := func() (n int) {
+		t.Helper()
+		if err := pool.QueryRow(ctx, `SELECT count(*) FROM z0_known`).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	if _, err := start(); err != nil {
+		t.Fatal(err)
+	}
+	before := names()
+	_, plug := mail.New(g.sink.send)
+	if _, err := start(plug); err == nil || !strings.Contains(err.Error(), `the handler "mail" has no row`) || !strings.Contains(err.Error(), "nothing of it is written") {
+		t.Fatalf("the plugin without its rows: %v, want it refused", err)
+	}
+	if n := names(); n != before {
+		t.Errorf("the refused start left %d names, want %d", n, before)
+	}
+	_, plug = mail.New(g.sink.send)
+	if g.app, err = start(plug, z0.WithSeed(seed(rowMail, rowWriter))); err != nil {
+		t.Fatalf("the plugin with its rows: %v", err)
+	}
+	if s := g.ends(g.write(msg("a@example.com"))); s != "sent" || g.sink.count() != 1 {
+		t.Errorf("the first message: %s, %d sends", s, g.sink.count())
+	}
+}

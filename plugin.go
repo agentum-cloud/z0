@@ -34,7 +34,9 @@ type Plugin struct {
 	// different plugins list (one plugin that lists a type twice is one owner) is refused at the start, exit 2, naming the resource and both.
 	Schemas []Interface
 	// Seed is the first permission tables of the plugin, as [WithSeed] takes them, and the first records of the plugin's own Schemas
-	// ({"name", "resource", "record"}: made once at the first install as the plugin's Handler).
+	// ({"name", "resource", "record"}: made once at the first install as the plugin's Handler). A table of a resource of Schemas is in force
+	// from the first start that serves the resource, also in an app that runs already; a table the app itself gives with WithSeed takes its
+	// place. A table that changes in a later version of the plugin is a draft for the owners (docs/plugins.md, "The first tables of a plugin").
 	Seed []byte
 	// Handler is the plugin's handler; its Name is Name. A plugin that needs no handler leaves it empty: the plugin is then only the
 	// authority of its Name. A Handler with a Func makes every successful write of Handler.Resources (of every resource when none is named)
@@ -165,7 +167,7 @@ func WithPlugin(p Plugin) (Handler, Option) {
 				c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: the setting %q must begin with %q", p.Name, key, p.Name+"."))
 			}
 		}
-		opts := []Option{WithSeed(p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugRoutes(p.Name, p.Routes)}
+		opts := []Option{plugSeed(p.Name, p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugRoutes(p.Name, p.Routes)}
 		if p.Pages != nil || p.PagesPrefix != "" {
 			opts = append(opts, plugPages(p.PagesPrefix, pagesIn(p.Name, p.Pages), p.Session), func(c *config) { c.pages.code = p.Name })
 		} else if p.Session.Verify != nil || p.Session.Cookie != "" || p.Session.Login != "" {

@@ -28,6 +28,8 @@ func (d *declaring) List(_ string, q model.Query) ([]model.Record, error) {
 	return nil, errOwnerTables
 }
 
+func (d *declaring) Known() ([]string, error) { return nil, nil }
+
 func (d *declaring) DeclareOwners(model.OwnerRow) (bool, bool, error) { return true, true, nil }
 
 func (d *declaring) ResolveOwners(id, ids string) error { d.resolved = []string{id, ids}; return nil }
