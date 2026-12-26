@@ -210,12 +210,12 @@ func (s starter) migrate(ctx context.Context, dir, key string) error {
 		return err
 	}
 	// whatever the umask: in the container the user of the database, who is somebody else, reads them
-	return filepath.WalkDir(migrations, func(path string, f fs.DirEntry, err error) error {
-		if err != nil {
-			return err
-		}
-		return os.Chmod(path, map[bool]fs.FileMode{true: 0o755, false: 0o644}[f.IsDir()]) // #nosec G302 -- SQL of the project, no secret in it
-	})
+	err = os.Chmod(migrations, 0o755) // #nosec G302 -- the SQL of the project, no secret in it
+	files, readErr := os.ReadDir(migrations)
+	for _, f := range files {
+		err = errors.Join(err, os.Chmod(filepath.Join(migrations, f.Name()), 0o644)) // #nosec G302 -- as above
+	}
+	return errors.Join(err, readErr)
 }
 
 // claim says that dir can take the application, makes it when it is not there, and gives what puts it back as it was.
