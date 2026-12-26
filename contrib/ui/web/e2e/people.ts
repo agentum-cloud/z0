@@ -157,6 +157,7 @@ export async function signIn(page: Page, who: Person, path = '/app/notes'): Prom
   await heading(page, 'Sign in')
   await password(page, who)
   await expect(page).toHaveURL(new RegExp(`${path.replaceAll('?', '\\?')}$`))
+  await page.waitForLoadState() // (the address is there before the page is, and on a slow machine WebKit lost the next one that was asked for in between)
 }
 
 /** The code of an authenticator (RFC 6238) for a secret in letters, `steps` steps of 30 seconds from now. */
@@ -195,6 +196,7 @@ export async function secondFactor(page: Page, back = '/app/notes'): Promise<str
   await heading(page, 'Keep your recovery codes')
   await page.getByRole('button', { name: 'I have saved them, continue' }).click()
   await expect(page).toHaveURL(new RegExp(`${back}$`))
+  await page.waitForLoadState()
   return secret
 }
 
