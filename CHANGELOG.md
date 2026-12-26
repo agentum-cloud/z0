@@ -30,6 +30,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `contrib/identity` imports `contrib/mail`. An application that uses the first and not the second runs `go mod tidy`.
 - `/.well-known/passkey-endpoints`: `enroll` is `/account/passkey`, the page that makes a passkey, and `manage` the account, which lists them. `enroll` is left out where the pages make none.
 - The sign-in of `contrib/identity` offers a passkey only where one is taken: with `identity.WithPasskeys` and origins that do not hold the issuer's, `Page.Options` is `""`, and the pages have no button for one.
+- The routes of a person's own account answer 403 where the rows hide the person's own record from the write, as where they refuse it: it was a 503, and a line of error in the log.
 - The sign-in says what a passkey is, and marks no field when a passkey is refused. The field that has the focus names what the page says before it, for a person who hears the page; a password that is shown is neither corrected nor capitalised.
 
 ## v0.7.0 - 2026-12-26

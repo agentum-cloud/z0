@@ -1,11 +1,12 @@
 /* Copyright 2026 Agentum Cloud, LLC
    SPDX-License-Identifier: Apache-2.0 */
 /* The script of the pages of the account and of the page of the recovery codes (accountScript, provider.go). Every word a person reads is in pages.html.
+   b64 and bin stand before it in the page (bytesScript).
    Only this form of comment: html/template drops the others from the page, and the policy of the page allows the script by the hash of its bytes. */
 (function () {
   const at = (id) => document.getElementById(id)
   const keys = window.PublicKeyCredential
-  const makes = keys && keys.parseCreationOptionsFromJSON && navigator.credentials
+  const makes = keys && navigator.credentials
 
   /* a second press sends nothing while the first is on its way */
   let sent = false
@@ -22,6 +23,17 @@
   const list = at("passkeys")
   if (list && list.dataset.accepted && keys && keys.signalAllAcceptedCredentials) keys.signalAllAcceptedCredentials(JSON.parse(list.dataset.accepted)).catch(() => {})
 
+  /* the JSON forms of WebAuthn Level 3 (5.1), read and written by hand: what the browser is asked, and what the server is told */
+  const asked = (o) => Object.assign({}, o, {
+    challenge: bin(o.challenge),
+    user: Object.assign({}, o.user, { id: bin(o.user.id) }),
+    excludeCredentials: o.excludeCredentials.map((c) => Object.assign({}, c, { id: bin(c.id) })),
+  })
+  const told = (c) => JSON.stringify({
+    id: c.id, rawId: b64(c.rawId), type: c.type,
+    response: { clientDataJSON: b64(c.response.clientDataJSON), attestationObject: b64(c.response.attestationObject), transports: c.response.getTransports ? c.response.getTransports() : [] },
+  })
+
   /* a new passkey: the options are asked for when the button is pressed, and a refusal of them is the server's to say, on a page */
   const form = at("new_passkey")
   if (form && makes) {
@@ -35,9 +47,9 @@
       busy = true
       at("not_made").hidden = at("made_before").hidden = true
       fetch(form.dataset.options, { method: "POST", body: new URLSearchParams(new FormData(form)) })
-        .then((answer) => answer.ok ? answer.json().then((options) => navigator.credentials.create({ publicKey: keys.parseCreationOptionsFromJSON(options) })) : null)
+        .then((answer) => answer.ok ? answer.json().then((options) => navigator.credentials.create({ publicKey: asked(options) })) : null)
         .then((made) => {
-          at("credential").value = made ? JSON.stringify(made) : ""
+          at("credential").value = made ? told(made) : ""
           form.submit()
         })
         .catch((fault) => {

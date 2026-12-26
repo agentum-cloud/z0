@@ -323,7 +323,7 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 		if pg.Passkeys, pg.PasskeysShut, e = m.passkeysOf(ctx, tx, who); e != nil {
 			return e
 		}
-		if pg.Accepted = ""; ready && pg.Makes {
+		if pg.Accepted = ""; ready && pg.Makes && !pg.PasskeysShut { // (never a part of them: the password manager would forget the others)
 			if pg.Accepted, e = m.acceptedPasskeys(ctx, tx, bs.actor); e != nil {
 				return e
 			}

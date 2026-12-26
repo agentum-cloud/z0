@@ -4,6 +4,7 @@
 package identity_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -11,6 +12,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -370,7 +372,8 @@ func TestTheRowsJudgeThePasskeyPages(t *testing.T) {
 	b.age(t, 3*time.Minute, false)
 	for action, path := range map[string]string{"patch": renameIt, "delete": removeIt} {
 		deny("passkey", `{"field":"$request.action","eq":"`+action+`"},{"field":"$request.auth_age","gt":120}`)
-		if a := b.form(t, path, url.Values{"id": ids, "name": {"another"}}); a.code != 303 || a.to != "/login?return="+url.QueryEscape(path+"?id="+ids[0])+againNotice {
+		a := b.form(t, path, url.Values{"id": ids, "name": {"another"}})
+		if again := a.code == 303 && a.to == "/login?return="+url.QueryEscape(path+"?id="+ids[0])+againNotice; again != (action == "delete") || !again && (a.code != 403 || !strings.Contains(a.body, rules)) {
 			t.Errorf("a row that asks %s a newer login: %d %q %s", action, a.code, a.to, a.body)
 		}
 		deny("passkey", `{"field":"$request.action","eq":"`+action+`"},{"field":"$request.token","eq":"session"}`)
@@ -378,8 +381,13 @@ func TestTheRowsJudgeThePasskeyPages(t *testing.T) {
 			t.Errorf("a row that denies %s to the login of a page: %d", action, a.code)
 		}
 	}
+	// a name is written with no login: a row that reads one could decide it, so no sign-in lets it through and none is asked for
+	deny("passkey", `{"field":"$request.auth_age","gt":3600}`)
+	if a := b.form(t, renameIt, url.Values{"id": ids, "name": {"another"}}); a.code != 403 || !strings.Contains(a.body, rules) {
+		t.Errorf("a name under a row that reads the login: %d %s", a.code, a.body)
+	}
 	deny("passkey", `{"field":"$request.action","eq":"get"}`)
-	if a := b.open(t, "/account"); a.code != 200 || !strings.Contains(a.body, `id="passkeys_shut"`) || strings.Contains(a.body, "<b>mine</b>") {
+	if a := b.open(t, "/account"); a.code != 200 || !strings.Contains(a.body, `id="passkeys_shut"`) || strings.Contains(a.body, "<b>mine</b>") || strings.Contains(a.body, "data-accepted") {
 		t.Errorf("passkeys the rows hide: %d %s", a.code, a.body)
 	}
 	narrow(t, r.srv.URL, identity.ShippedEntry("passkey", identity.Before(`{"key":"no-list","when":{"field":"$request.action","eq":"list"},"then":{"effect":"deny"}}`)))
@@ -389,6 +397,44 @@ func TestTheRowsJudgeThePasskeyPages(t *testing.T) {
 	narrow(t, r.srv.URL, identity.ShippedEntry("passkey"))
 	if a := b.form(t, removeIt, url.Values{"id": ids}); a.code != 303 { // the control
 		t.Errorf("under the shipped rows: %d %s", a.code, a.body)
+	}
+}
+
+// Two browsers of a person with no password remove their two passkeys at once: both have read, and wait for the row of the person, which the test holds. One is
+// removed and the other stays, as the last way to sign in.
+// Law: Passkey.last_signin_kept
+func TestTwoRemovalsAtOnceLeaveAWayToSignIn(t *testing.T) {
+	t.Parallel()
+	p, r := newFormsRig(t)
+	ann, _ := r.user(t, "ann@example.com")
+	first, second := webauthntest.New(webauthntest.ES256, handleOf(t, ann)), webauthntest.New(webauthntest.EdDSA, handleOf(t, ann))
+	p.signedIn(t, "ann@example.com").makes(t, "one", first)
+	tabs := []*tab{p.byPasskey(t, first)}
+	tabs[0].makes(t, "two", second)
+	tabs = append(tabs, p.byPasskey(t, second))
+	r.sql(t, `DELETE FROM password WHERE user_id = $1`, ann)
+	ids, _ := r.passkeys(t, ann)
+	ctx := context.Background()
+	hold, err := r.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = hold.Rollback(ctx) }) // a failure leaves nobody waiting
+	if _, err = hold.Exec(ctx, `SELECT FROM users WHERE id = $1 FOR UPDATE`, ann); err != nil {
+		t.Fatal(err)
+	}
+	var wg sync.WaitGroup
+	codes := make([]int, len(tabs))
+	for i, b := range tabs {
+		wg.Go(func() { codes[i] = b.form(t, removeIt, url.Values{"id": {ids[i]}}).code })
+	}
+	identity.WaitForLocks(t, r.pool, len(tabs))
+	if err = hold.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+	if left, _ := r.passkeys(t, ann); !slices.Equal(slices.Sorted(slices.Values(codes)), []int{303, 409}) || len(left) != 1 {
+		t.Errorf("two removals at once: %v, and %d passkeys left, want a 303, a 409 and one", codes, len(left))
 	}
 }
 
@@ -496,6 +542,10 @@ func TestALostAnswerOfTheEnrolmentLeadsToNewCodes(t *testing.T) {
 	}
 	if a := b.form(t, newCodes, url.Values{}); a.code != 200 || len(shownCode.FindAllString(a.body, -1)) != 10 {
 		t.Errorf("the new codes: %d %s", a.code, a.body)
+	}
+	r.sql(t, `DELETE FROM mfa`) // an administrator has reset the factor since
+	if a := b.form(t, "/mfa/enrol", form); a.code != 401 || strings.Contains(a.body, "Your second factor is on") {
+		t.Errorf("the form once more after a reset: %d %s", a.code, a.body)
 	}
 }
 

@@ -200,7 +200,9 @@ func (m *Identity) passkeyBegin(w http.ResponseWriter, r *http.Request) {
 }
 
 // passkeyAdd is POST /account/passkey: POST /users/{id}/add_passkey of the person of the browser session, with what the script made of the options. The
-// script sends none when the options were refused, or their login has ended: they are asked for once more here, for what the refusal says to a person.
+// script sends none when the options were refused, or their login has ended: they are asked for once more here, for what the refusal says to a person. A form
+// with no credential that is not refused leaves a challenge nobody gets, as a begin_passkey nobody finishes does: it needs the same fresh login, and goes
+// at the prune.
 func (m *Identity) passkeyAdd(w http.ResponseWriter, r *http.Request) {
 	bs, _, _, ok := m.accountPost(w, r)
 	if !ok {
@@ -246,7 +248,9 @@ func (m *Identity) listed(w http.ResponseWriter, r *http.Request, bs bsession, i
 
 // mayWrite reads the live passkey id in dtx, the transaction of p's own write of it, and asks the rows as they judge PATCH and DELETE /passkeys/{id}: p with
 // the login of the browser session, and no handler. ctx is the request's and not the Do's, whose question would be judged as p with no login. A passkey of
-// somebody else is the 404 of one that is not there, and a login the rows ask for is asked for as the check's own is.
+// somebody else is the 404 of one that is not there. The rows may refuse for the login: a removal then asks for another as the check's own does; a rename does not,
+// since its write is p's own and carries no login ([z0.As]), so that no sign-in would let it through.
+// Law: ModuleWrite.allowed_on_stored
 func (m *Identity) mayWrite(r *http.Request, dtx z0.Tx, p z0.Principal, id string, req z0.Request) (*factorNo, error) {
 	rec, live, err := dtx.Get("passkey", id)
 	switch {
@@ -262,7 +266,7 @@ func (m *Identity) mayWrite(r *http.Request, dtx z0.Tx, p z0.Principal, id strin
 		return nil, nil
 	case !errors.Is(err, z0.ErrForbidden):
 		return nil, err
-	case hear(func(w http.ResponseWriter) { z0.WriteInsufficientScope(w, r, err) }).status == http.StatusUnauthorized:
+	case req.Op == z0.OpDelete && hear(func(w http.ResponseWriter) { z0.WriteInsufficientScope(w, r, err) }).status == http.StatusUnauthorized:
 		return callerStale, nil
 	}
 	return rowsRefused, nil
@@ -375,7 +379,6 @@ func (m *Identity) removeSubmit(w http.ResponseWriter, r *http.Request) {
 // factors when one is on, from its own row). Only then does the module's handler delete the passkey for p. The trigger passkeys_keep_signin
 // refuses the last way in, whoever deletes. The notice is a row of the same transaction: the module's own delete is told by nobody else ([matchOffboard]).
 // Law: Passkey.cred_write_check
-// Law: Passkey.last_signin_kept
 func (m *Identity) removePasskey(w http.ResponseWriter, r *http.Request, p z0.Principal, tokenID, id string) {
 	if !uuidShaped(id) {
 		problem(w, noSuchPasskey.status, noSuchPasskey.code, noSuchPasskey.detail, 0)
@@ -393,6 +396,7 @@ func (m *Identity) removePasskey(w http.ResponseWriter, r *http.Request, p z0.Pr
 		if no, err := credentialOK(dtx, c, p, t); no != nil || err != nil {
 			return no, err
 		}
+		// Law: Passkey.last_signin_kept
 		if _, err := dtx.Delete("passkey", id); err != nil {
 			return nil, err
 		}

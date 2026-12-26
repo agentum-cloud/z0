@@ -92,7 +92,14 @@ var pageStyle = strings.TrimSpace(blockComment.ReplaceAllString(pagesCSS, ""))
 // accountScript is the script of the pages of the account and of the page of the recovery codes (account.js, without its comments): the ceremony that makes a
 // passkey, the button that copies the codes, a second press that sends nothing, and what the password manager is told of the passkeys that still sign
 // in. Each page works without it but for the ceremony and the copy, whose buttons it shows.
-var accountScript = strings.TrimSpace(blockComment.ReplaceAllString(accountJS, ""))
+var accountScript = bytesScript + strings.TrimSpace(blockComment.ReplaceAllString(accountJS, ""))
+
+// bytesScript is what both scripts begin with: b64 writes the bytes of a credential in base64url and bin reads them, as the JSON forms of WebAuthn have
+// them. The browser's own (parseCreationOptionsFromJSON, toJSON) came years after WebAuthn, and a password manager may hand over a credential with
+// no toJSON: with these a browser that signs in with a passkey makes one too.
+const bytesScript = `const b64=function(b){var s="",a=new Uint8Array(b);for(var i=0;i<a.length;i++){s+=String.fromCharCode(a[i])}return btoa(s).split("+").join("-").split("/").join("_").split("=")[0]};
+const bin=function(s){var r=atob(s.split("-").join("+").split("_").join("/")),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++){a[i]=r.charCodeAt(i)}return a};
+`
 
 // The pages (pages.html). app, home and signin are the module's, given by [Identity.templates]: what the application is called, the first page of the
 // app's pages and the login that leads there, "" for the last two in an application with no pages of its own ([Identity.Session]).
@@ -135,12 +142,10 @@ func (m *Identity) appName() string {
 // every load of the login, each a row and one of the few an address may ask for in the time of the throttle, so an office behind one address would run out
 // of them by opening the page. It names no user and reads nothing of the page but its forms. No comment: html/template drops them, and the hash is of these
 // bytes.
-const passkeyScript = `(function(){var w=document.getElementById("password"),s=document.getElementById("show_password");if(!w||!s){return}
+const passkeyScript = bytesScript + `(function(){var w=document.getElementById("password"),s=document.getElementById("show_password");if(!w||!s){return}
 s.hidden=false;s.addEventListener("click",function(){var hidden=w.type==="password";w.type=hidden?"text":"password";s.textContent=hidden?"Hide":"Show";s.setAttribute("aria-label",hidden?"Hide password":"Show password")});
 w.form.addEventListener("submit",function(){w.type="password"})})();
 (function(){var f=document.getElementById("passkey_form");if(!f||!window.PublicKeyCredential||!navigator.credentials){return}
-var b64=function(b){var s="",a=new Uint8Array(b);for(var i=0;i<a.length;i++){s+=String.fromCharCode(a[i])}return btoa(s).split("+").join("-").split("/").join("_").split("=")[0]};
-var bin=function(s){var r=atob(s.split("-").join("+").split("_").join("/")),a=new Uint8Array(r.length);for(var i=0;i<r.length;i++){a[i]=r.charCodeAt(i)}return a};
 f.hidden=false;
 f.addEventListener("submit",function(e){e.preventDefault();var p=f.elements.namedItem("challenge");document.getElementById("passkey_error").hidden=true;
 fetch(f.dataset.options,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p?{challenge:p.value}:{})}).then(function(r){if(!r.ok){throw r.status}return r.json()}).then(function(o){return navigator.credentials.get({publicKey:{challenge:bin(o.challenge),rpId:o.rpId,timeout:o.timeout,userVerification:o.userVerification,allowCredentials:[]}})}).then(function(c){var a=c.response;f.elements.namedItem("credential").value=JSON.stringify({id:c.id,rawId:b64(c.rawId),type:c.type,response:{clientDataJSON:b64(a.clientDataJSON),authenticatorData:b64(a.authenticatorData),signature:b64(a.signature),userHandle:a.userHandle?b64(a.userHandle):""}});f.submit()}).catch(function(){document.getElementById("passkey_error").hidden=false})})})();` // #nosec G101 -- a browser script, no credential

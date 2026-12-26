@@ -367,9 +367,9 @@ func (m *Identity) enrolPage(w http.ResponseWriter, r *http.Request, id, challen
 	}
 }
 
-// enrolDone says the right code of this very challenge has turned a factor on: the row of the challenge is spent, which an expired one, a revoked one and
+// enrolDone says the right code of this very challenge has turned the authenticator on, and it is on still (nobody has reset it since): the row of the challenge is spent, which an expired one, a revoked one and
 // one of too many wrong codes are not. Only who holds the challenge can ask. A failed read is a no: the page then says to sign in again.
 func (m *Identity) enrolDone(ctx context.Context, challenge string) (done bool) {
-	err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1 AND kind = 'enrol' AND used_at IS NOT NULL)`, z0.DigestOf(challenge)).Scan(&done)
+	err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1 AND kind = 'enrol' AND used_at IS NOT NULL AND identity.totp_on(actor_id))`, z0.DigestOf(challenge)).Scan(&done)
 	return err == nil && done
 }

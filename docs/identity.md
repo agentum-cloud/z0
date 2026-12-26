@@ -241,9 +241,10 @@ one other script of the module, allowed by its hash) then posts the form to `/ac
 `RegistrationResponseJSON` with the name. These are `begin_passkey` and `add_passkey` for the browser session: the challenge is bound to that session, and the check
 under "Who writes a credential" and your rows are the same. A browser with no WebAuthn, or with no script, sees no button. A removal asks the rows of
 `passkey` for a `delete` by the person, with the login of the session (`$request.token` is `session`) and no handler, makes the same check, and is then written by the module's
-handler for the person, which its row `module-ends-passkeys` lets it; the mail is a row of the same transaction. A new name is a `patch` by the person: one that a row lets in by
-`$request.token`, `$request.amr` or `$request.auth_age` alone is refused at the page, since a write of a module's code carries no login; the shipped rows ask none.
-A login that may change credentials is also given, on the page of the account, the ids of the person's own credentials, for the browser to tell the
+handler for the person, which its row `module-ends-passkeys` lets it; the mail is a row of the same transaction. A new name is a `patch` by the person, and a write
+of a module's code carries no login: where a row of `patch` that reads the login (`$request.token`, `$request.amr`, `$request.auth_age`) could decide it, to allow or to deny, the page refuses
+the name whatever the login is. The shipped rows read none, and the route renames as before.
+A login that may change credentials is also given, on the page of the account and when the rows show all the passkeys, the ids of the person's own credentials, for the browser to tell the
 password manager which passkeys still work.
 
 ### Who may get a login: the resource `session`
@@ -775,6 +776,7 @@ Each is one `slog` record with the attribute `event`, to the application's defau
 | `login` | a login by a password or a passkey was judged or throttled (`ok`, `refused`, `throttled`), or issued nothing after a good first factor: the rows want a second factor the user has not enrolled (`enrol_required`), or they, or an address not verified, refuse it (`denied`) | `user` (empty when the address has none), `amr` (`pwd` for a password, `hwk` for a passkey, `email` for the login a code of a mail answers) |
 | `invitation` | an invitation's accept (`ok`, `refused`: the client admits no accept, the proof of a sign-in, the token) | `user` (on `ok`) |
 | `passkey` | the registration of a passkey (`ok`, `refused`) | `user`, `passkey` (the id of the new passkey, on `ok`) |
+| `passkey_removed` | a person removed a passkey on the page of the account (`ok`). A `DELETE /passkeys/{id}` is core's write and writes no such record; both leave the event of the outbox | `user`, `passkey` (its id) |
 | `second_factor` | a second-factor code, at the second step or the remove (`ok`, `refused`, `throttled`, `locked`) | `user`, `factor` (`totp`, `recovery`) |
 | `otp` | a code of a mail was judged (`ok`, `refused`) | `user` (empty when refused), `purpose` |
 | `token` | `/token` issued (`ok`) or refused (any 4xx: client authentication, grant, PKCE, throttle) | `path`, `status`, `client_id` as sent, cut at 100 |
