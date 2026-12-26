@@ -148,32 +148,26 @@ in another framework to compare.
 
 ## Try it
 
-With Go 1.27, PostgreSQL 18 and its `psql`, in an empty directory:
+With Go 1.27 and Docker:
 
 ```sh
-mkdir shop && cd shop
-go mod init example.com/shop
-go get -tool github.com/agentum-cloud/z0/cmd/z0
-go tool z0 init
-go mod tidy
-go generate ./...
-createdb shop  # PostgreSQL 18 or later
-export DATABASE_URL=postgres://localhost/shop
-go run . ddl | psql "$DATABASE_URL"
-go run . init --owner ann  # puts the first tables in force; ann may change them
-DEV_LOGIN=1 go run .  # open http://localhost:8080/_explorer and give the token ann
+go run github.com/agentum-cloud/z0/cmd/z0@latest init shop
+cd shop
+docker compose up
 ```
 
-Open `/invoices` and create an invoice. Then give the token `bob`: he does not see it. That rule is a row of `policy/seed.json`.
-This app has no screens yet: [z0 UI](docs/ui.md) adds them.
+When it says `serving`, open <http://localhost:8080/forgot> in Chrome or Firefox and give `owner@example.test`, the owner of this app. The code
+is in the inbox at <http://localhost:8025>: no mail leaves your machine. Choose a password, and sign in.
+
+Create an invoice and approve it. Then invite `bob@example.test` under System, Invitations, and open the link in his mail in a private window. He
+does not see your invoice, and cannot approve his own. Both rules are rows of `policy/seed.json`.
 
 Now ask your coding agent there:
 
 > Read AGENTS.md. Add payments to invoices. Everyone signed in may read invoices and record a payment, but whoever wrote an invoice may
-> not record its payment. Apply it to my trial app as ann, and show me ann refused and bob accepted.
+> not record its payment. Prove both with a test.
 
-**The trial login has no password.** It is for your own machine, off unless `DEV_LOGIN=1`. Never put a proxy or a tunnel in front of
-it, and delete it before you serve anyone.
+[One small app](docs/start.md) goes on from here.
 
 ## Why trust it?
 

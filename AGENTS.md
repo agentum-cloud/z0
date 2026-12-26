@@ -102,7 +102,7 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 - A step of a record is a declared action. `refund` is `POST /payments/{id}/refund`, with its own scope (`payments:refund`), and rows read its
   name in `$request.action`. A PATCH that makes the same step *is* that action. `Strict()` leaves no other way
   ([actions](docs/schema.md#actions)).
-- `HighImpact()` marks what cannot be taken back, so a client asks its person first. It refuses nothing.
+- `HighImpact()` marks what pays, deletes or sends outside, so a client asks its person first. It refuses nothing.
 - An edge `invoice` makes the field `invoice_id`: do not declare it. A body that names a record the caller cannot get is a 400
   `unknown_reference`.
 - A check no row can say is a [Hook](docs/schema.md#hooks). It runs in the transaction and may run again: no mail, no HTTP call. Those go in a
