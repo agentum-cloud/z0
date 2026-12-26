@@ -3,12 +3,23 @@
 
 // The pictures of the pages of the sign-in, for a person to look at: `sh scripts/pictures.sh <folder> identity`. They are no test: nothing compares them.
 import { expect, test } from './page'
-import { PAGES, type SignInPage, ask, heading, older, person, showAccount, showStoppedRun, signIn } from './people'
+import { PAGES, type SignInPage, ask, authenticator, heading, makePasskey, older, person, showAccount, showStoppedRun, signIn } from './people'
 
 const folder = process.env['Z0_UI_PICTURES'] ?? ''
 
 const SHOTS: readonly SignInPage[] = [
   ...PAGES,
+  {
+    name: 'passkey-remove-the-only-one',
+    show: async (page) => {
+      await authenticator(page)
+      await signIn(page, await person(page))
+      await makePasskey(page, 'My phone')
+      await page.getByRole('link', { name: 'Remove My phone' }).click()
+      await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+      await expect(page.getByText('It is your only second factor.')).toBeVisible()
+    },
+  },
   {
     name: 'app',
     show: async (page) => {

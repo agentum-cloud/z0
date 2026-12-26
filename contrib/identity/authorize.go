@@ -897,7 +897,7 @@ func (m *Identity) signedIn(w http.ResponseWriter, r *http.Request, areqd areq, 
 
 func (m *Identity) consentPage(w http.ResponseWriter, r *http.Request) {
 	id := r.URL.Query().Get("request")
-	if m.isReturn(id) { // the way on from the page of the recovery codes, for a login begun by a page: there is no consent to ask
+	if m.isReturn(id) || returnOK(accountPath, id) { // the way on from the page of the recovery codes, for a login begun by a page or for the account: there is no consent to ask
 		redirectSeeOther(w, m.land(id))
 		return
 	}

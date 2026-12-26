@@ -135,7 +135,7 @@ func webApp(t *testing.T) string {
 }
 
 // people is a plugin of the tests alone. POST /test/person makes a person with a verified address, the password of these tests and one note, and answers
-// their id; POST /test/older makes the sign-ins of the person ?id= eleven minutes old; POST /test/run makes a run of
+// their id; POST /test/passkey gives the person ?id= a passkey of the name ?name= that no browser holds; POST /test/older makes the sign-ins of the person ?id= eleven minutes old; POST /test/run makes a run of
 // a flow that a rule has stopped, started by them, and answers its id. POST /test/mail answers what the newest mail to ?to= for ?purpose= is about, its
 // code or the link of an invitation, and 404 while there is none; POST /test/end ends the time of the invitation of ?email=. Whoever asks is answered:
 // it is never an application's.
@@ -173,6 +173,13 @@ func people(t *testing.T, pool *pgxpool.Pool, sent *sync.Map) z0.Option {
 			return "older", err
 		})
 	}
+	passkey := func(w http.ResponseWriter, r *http.Request) {
+		answer(w, r, func(ctx context.Context) (id string, err error) {
+			err = pool.QueryRow(ctx, `INSERT INTO passkeys (id, version, created_at, updated_at, registered_at, name, user_id) VALUES (gen_random_uuid(), 1, now(), now(), now(), $2, $1) RETURNING id::text`,
+				r.URL.Query().Get("id"), r.URL.Query().Get("name")).Scan(&id)
+			return id, err
+		})
+	}
 	run := func(w http.ResponseWriter, r *http.Request) {
 		answer(w, r, func(ctx context.Context) (id string, err error) {
 			err = pool.QueryRow(ctx, `INSERT INTO flow_runs (id, version, created_at, updated_at, started_by, one_run_per_record, status, node, incident_code, try, planned, compensation_started)
@@ -199,6 +206,7 @@ func people(t *testing.T, pool *pgxpool.Pool, sent *sync.Map) z0.Option {
 		{Method: http.MethodPost, Path: "/test/mail", ID: "test_mail", Public: true, Handler: http.HandlerFunc(mailed)},
 		{Method: http.MethodPost, Path: "/test/end", ID: "test_end", Public: true, Handler: http.HandlerFunc(end)},
 		{Method: http.MethodPost, Path: "/test/run", ID: "test_run", Public: true, Handler: http.HandlerFunc(run)},
+		{Method: http.MethodPost, Path: "/test/passkey", ID: "test_passkey", Public: true, Handler: http.HandlerFunc(passkey)},
 		{Method: http.MethodPost, Path: "/test/person", ID: "test_person", Public: true, Handler: http.HandlerFunc(person)},
 		{Method: http.MethodPost, Path: "/test/older", ID: "test_older", Public: true, Handler: http.HandlerFunc(older)},
 	}})

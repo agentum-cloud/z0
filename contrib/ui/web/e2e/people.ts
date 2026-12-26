@@ -81,6 +81,33 @@ export async function reset(page: Page, mail: string, word: string): Promise<voi
   await page.getByRole('button', { name: 'Set the new password' }).click()
 }
 
+/** Gives the person a passkey that no browser holds, for a page that lists it: only Chromium has an authenticator of its own to make one with. */
+async function keep(page: Page, who: Person, name: string): Promise<void> {
+  expect((await page.request.post(`/test/passkey?${new URLSearchParams({ id: who.id, name }).toString()}`)).status()).toBe(200)
+}
+
+/** Gives the browser an authenticator that says yes to everything: in Chromium alone. */
+export async function authenticator(page: Page): Promise<void> {
+  const devtools = await page.context().newCDPSession(page)
+  await devtools.send('WebAuthn.enable')
+  await devtools.send('WebAuthn.addVirtualAuthenticator', {
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+  })
+}
+
+/** Makes a passkey on the page of the account, with the name the page proposes or another. */
+export async function makePasskey(page: Page, name?: string): Promise<void> {
+  await page.goto('/account')
+  await page.getByRole('link', { name: 'Add a passkey' }).click()
+  await heading(page, 'Add a passkey')
+  if (name !== undefined) await fill([page.getByLabel('Name'), name])
+  await page.getByRole('button', { name: 'Make the passkey' }).click()
+  await expect(page.getByRole('status')).toContainText('Your passkey is ready.')
+}
+
+/** The recovery codes on the page. */
+export const codes = (page: Page) => page.locator('#recovery_codes code').allInnerTexts()
+
 /** Opens the page that changes the password of somebody who has signed in. */
 async function showChange(page: Page): Promise<Person> {
   const who = await person(page)
@@ -170,6 +197,34 @@ export async function secondFactor(page: Page, back = '/app/notes'): Promise<str
   await expect(page).toHaveURL(new RegExp(`${back}$`))
   return secret
 }
+
+/** Sends the form of the enrolment twice, the first answer lost on its way: the server has done what was asked, and this browser has no word of it. */
+export async function sendTwice(page: Page): Promise<string> {
+  const secret = await setUp(page, '/account')
+  await page.getByLabel('Code of your authenticator').fill(await codeBefore(secret))
+  let done = false
+  await page.route('**/mfa/enrol', async (route) => {
+    if (done) {
+      await route.continue()
+      return
+    }
+    expect((await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })).status()).toBe(200)
+    done = true
+    await route.fulfill({ status: 204 }) // a browser stays where it is
+  })
+  const button = page.getByRole('button', { name: 'Turn it on and continue' })
+  await button.click()
+  await expect.poll(() => done).toBe(true)
+  await page.context().clearCookies({ name: '__Host-z0_session' }) // (the answer that was lost had the new one)
+  await button.click()
+  return secret
+}
+
+/** A browser that cannot make or use a passkey. */
+export const noCeremony = (page: Page) =>
+  page.addInitScript(() => {
+    Object.defineProperty(window, 'PublicKeyCredential', { value: undefined })
+  })
 
 export async function signOut(page: Page): Promise<void> {
   await page.goto('/end_session')
@@ -341,11 +396,119 @@ export const PAGES: readonly SignInPage[] = [
     },
   },
   {
+    name: 'recovery-codes-new',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      await secondFactor(page)
+      await page.goto('/account/codes')
+      await heading(page, 'Make new recovery codes')
+    },
+  },
+  {
+    name: 'recovery-codes-made-again',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      await secondFactor(page)
+      await page.goto('/account/codes')
+      await page.getByRole('button', { name: 'Make new recovery codes' }).click()
+      await heading(page, 'Keep your recovery codes')
+    },
+  },
+  {
+    name: 'enrolment-sent-twice',
+    show: async (page, watch) => {
+      watch.forgive(/409/)
+      await signIn(page, await person(page))
+      await sendTwice(page)
+      await heading(page, 'Your second factor is on')
+    },
+  },
+  {
     name: 'consent',
     show: async (page) => {
       await page.goto(application())
       await password(page, await person(page))
       await heading(page, 'Allow access?')
+    },
+  },
+  {
+    name: 'account-with-nothing',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      await page.goto('/account')
+      await heading(page, 'Your account')
+    },
+  },
+  {
+    name: 'account-with-a-passkey',
+    show: async (page) => {
+      const who = await person(page)
+      await signIn(page, who)
+      await keep(page, who, 'My phone')
+      await page.goto('/account')
+      await expect(page.getByText('This is your only passkey.')).toBeVisible()
+    },
+  },
+  {
+    name: 'account-with-both',
+    show: async (page) => {
+      const who = await person(page)
+      await signIn(page, who)
+      await secondFactor(page)
+      await keep(page, who, 'My phone')
+      await keep(page, who, 'The password manager of the office, on the computer at the front desk')
+      await page.goto('/account')
+      await expect(page.getByRole('link', { name: 'Remove My phone' })).toBeVisible()
+    },
+  },
+  {
+    name: 'passkey-new',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      await page.goto('/account/passkey')
+      await heading(page, 'Add a passkey')
+    },
+  },
+  {
+    name: 'passkey-no-ceremony',
+    show: async (page) => {
+      await noCeremony(page)
+      await signIn(page, await person(page))
+      await page.goto('/account/passkey')
+      await expect(page.getByText('This browser cannot make a passkey.')).toBeVisible()
+    },
+  },
+  {
+    name: 'passkey-rename',
+    show: async (page) => {
+      const who = await person(page)
+      await signIn(page, who)
+      await keep(page, who, 'My phone')
+      await page.goto('/account')
+      await page.getByRole('link', { name: 'Rename My phone' }).click()
+      await heading(page, 'Rename this passkey')
+    },
+  },
+  {
+    name: 'passkey-remove',
+    show: async (page) => {
+      const who = await person(page)
+      await signIn(page, who)
+      await secondFactor(page)
+      await keep(page, who, 'My phone')
+      await page.goto('/account')
+      await page.getByRole('link', { name: 'Remove My phone' }).click()
+      await heading(page, 'Remove this passkey?')
+    },
+  },
+  {
+    name: 'login-for-a-passkey',
+    show: async (page) => {
+      const who = await person(page)
+      await signIn(page, who)
+      await older(page, who)
+      await page.goto('/account/passkey')
+      await expect(page.getByRole('status')).toBeVisible()
     },
   },
   {

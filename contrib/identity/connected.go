@@ -31,11 +31,20 @@ const (
 // signInFirst is what a page of the account says to a browser with no session. Its login leads back to the page that was asked, or, after a form that
 // has no page of its own, to the account.
 func (m *Identity) signInFirst(w http.ResponseWriter, r *http.Request) {
-	to := accountPath
-	if r.URL.Path == accountPassword {
-		to = accountPassword
+	m.errorPageOf(w, http.StatusUnauthorized, "you are not signed in, or your sign-in has ended. Sign in to see this page.", backTo(r))
+}
+
+// backTo is where a sign-in asked for by r leads back to: the page of the account r is for, with the passkey it names, else the account.
+func backTo(r *http.Request) string {
+	switch p := r.URL.Path; p {
+	case accountPassword, accountPasskey, accountCodes:
+		return p
+	case passkeyRename, passkeyRemove:
+		if id := r.FormValue("id"); uuidShaped(id) {
+			return p + "?id=" + id
+		}
 	}
-	m.errorPageOf(w, http.StatusUnauthorized, "you are not signed in, or your sign-in has ended. Sign in to see this page.", to)
+	return accountPath
 }
 
 // noSuchSession is the one 404 of ending a session.
@@ -188,15 +197,31 @@ func answered(err error, what string) bool {
 // accountPage is what the account page shows. SetsUp says a second factor can be set up from here: not in an application with no pages, whose login
 // takes no return, and the setting up ends on this page again.
 type accountPage struct {
-	CSRF, Email  string
-	Factor       bool // a second factor is on
-	SetsUp       bool
-	PasswordHref string
-	Apps         []app
-	AppsShut     bool // the rows do not let the person see them
-	Sessions     []sessionView
-	Notice       string
+	CSRF, Email   string
+	Factor        bool // a second factor is on
+	Authenticator bool // it is, or one of them is, the authenticator, which the recovery codes belong to
+	CodesLeft     int
+	SetsUp        bool
+	PasswordHref  string
+	Apps          []app
+	AppsShut      bool // the rows do not let the person see them
+	Sessions      []sessionView
+	Notice        string
+	Passkeys      []passkeyView
+	PasskeysShut  bool   // as AppsShut
+	Makes         bool   // a passkey can be made at these pages ([Identity.passkeysHere])
+	Accepted      string // what the browser may tell the password manager ([acceptedPasskeys]), "" for nothing
 }
+
+// accountNotices are what the account says of what was just done, by the parameter notice.
+var accountNotices = map[string]string{
+	"password": "Your password is changed, and you are signed out everywhere else.",
+	"passkey":  "Your passkey is ready. The next time, press “Sign in with a passkey”.",
+	"removed":  "The passkey is removed. If your password manager or your device still offers it, delete it there too.",
+}
+
+// Lone says the person's one second factor is one passkey: without it nobody but an administrator lets them in again.
+func (p accountPage) Lone() bool { return len(p.Passkeys) == 1 && !p.Authenticator }
 
 // May is what the application may do, in words.
 func (a app) May() string { return strings.Join(words(a.Scopes), ", ") }
@@ -259,8 +284,8 @@ func (m *Identity) who(bs bsession) z0.Principal {
 	return z0.Principal{Actor: bs.actor, Kind: bs.kind, Claims: bs.claims()}
 }
 
-// accountGet is GET /account: the password and the second factor of the person of the browser session, their connected applications and their sessions, with
-// a button for each.
+// accountGet is GET /account: the password, the second factor and the passkeys of the person of the browser session, their connected applications and their
+// sessions, with a button for each.
 func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 	bs, family, ok := m.accountUser(w, r)
 	if !ok {
@@ -275,9 +300,12 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 		m.errorPage(w, http.StatusForbidden, "the rules of this application do not let you see your connected applications")
 		return
 	}
-	pg := accountPage{Email: bs.email, PasswordHref: accountPassword, AppsShut: shut, SetsUp: m.paged.Load()}
-	if r.URL.Query().Get("notice") == "password" {
-		pg.Notice = "Your password is changed, and you are signed out everywhere else."
+	pg := accountPage{Email: bs.email, PasswordHref: accountPassword, AppsShut: shut, SetsUp: m.paged.Load(), Makes: m.passkeysHere(),
+		Notice: accountNotices[r.URL.Query().Get("notice")]}
+	ready, err := m.credentialReady(ctx, bs)
+	if err != nil {
+		m.busyPage(w, err)
+		return
 	}
 	// The page writes nothing: one REPEATABLE READ READ ONLY transaction (one snapshot, no predicate locks, it cannot abort), not a SERIALIZABLE one, so
 	// that a GET anyone with a session can repeat adds no committer to the SSI pool. The questions are the person's, asked through tx (askIn), never
@@ -292,21 +320,28 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 		if pg.Sessions, e = sessionViews(ctx, tx, bs.actor, family, m.idle(ctx)); e != nil {
 			return e
 		}
-		return tx.QueryRow(ctx, factorOnSQL, bs.actor).Scan(&pg.Factor)
+		if pg.Passkeys, pg.PasskeysShut, e = m.passkeysOf(ctx, tx, who); e != nil {
+			return e
+		}
+		if pg.Accepted = ""; ready && pg.Makes {
+			if pg.Accepted, e = m.acceptedPasskeys(ctx, tx, bs.actor); e != nil {
+				return e
+			}
+		}
+		return tx.QueryRow(ctx, factorStateSQL, bs.actor).Scan(&pg.Factor, &pg.Authenticator, &pg.CodesLeft)
 	}); err != nil {
 		m.busyPage(w, err)
 		return
 	}
 	pg.CSRF = csrf(w, r)
+	w.Header().Set("Content-Security-Policy", accountCSP)
 	m.render(w, http.StatusOK, "account", pg)
 }
 
-// accountPost is the part of a POST of the account page that is the same for both: the form, its token, the person. It answers and returns false
+// accountPost is the part of a POST of the pages of the account that is the same for all: the form, its token, the person. It answers and returns false
 // when the request is not one.
 func (m *Identity) accountPost(w http.ResponseWriter, r *http.Request) (bs bsession, family, id string, ok bool) {
-	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
-	if err := r.ParseForm(); err != nil || !csrfOK(r) {
-		m.errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+	if !m.posted(w, r) {
 		return bs, "", "", false
 	}
 	if bs, family, ok = m.accountUser(w, r); !ok {

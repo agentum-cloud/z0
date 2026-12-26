@@ -231,10 +231,13 @@ const (
 // §5.1.8): the RP, the user (its handle the id's 16 bytes, no personal data), the challenge, ES256, EdDSA and RS256, a discoverable credential
 // with user verification required, attestation none, and the user's passkeys excluded.
 func (m *Identity) beginPasskey(w http.ResponseWriter, r *http.Request) {
-	p, tokenID, ok := personOnSelf(w, r)
-	if !ok {
-		return
+	if p, tokenID, ok := personOnSelf(w, r); ok {
+		m.optionsFor(w, r, p, tokenID)
 	}
+}
+
+// optionsFor is what POST /users/{id}/begin_passkey does for the person p whose login is the row tokenID: the page of a new passkey too (factors.go).
+func (m *Identity) optionsFor(w http.ResponseWriter, r *http.Request, p z0.Principal, tokenID string) {
 	ctx, c, ch := r.Context(), caller{id: p.Actor, tokenID: tokenID}, randomID(32)
 	var email string
 	var exclude []map[string]any
@@ -348,9 +351,14 @@ func (m *Identity) addPasskey(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var in registrationIn
-	if !readCeremony(w, r, &in) {
-		return
+	if readCeremony(w, r, &in) {
+		m.registerPasskey(w, r, p, tokenID, in)
 	}
+}
+
+// registerPasskey is what POST /users/{id}/add_passkey does with what it read, for the person p whose login is the row tokenID: the page of a new passkey
+// too (factors.go).
+func (m *Identity) registerPasskey(w http.ResponseWriter, r *http.Request, p z0.Principal, tokenID string, in registrationIn) {
 	credID, e1 := webauthn.Base64(in.RawID)
 	cd, e2 := webauthn.Base64(in.Response.ClientDataJSON)
 	att, e3 := webauthn.Base64(in.Response.AttestationObject)
@@ -742,10 +750,15 @@ func (m *Identity) passkeyRemoved(ctx context.Context, e z0.Event) error {
 }
 
 // passkeyEndpoints is the Passkey Endpoints document (W3C Editor's Draft, /.well-known/passkey-endpoints) of a provider: a credential manager
-// links its user to the account page, where a passkey is made and managed.
+// links its user to the page where a passkey is made (enroll, left out where the pages make none: [Identity.passkeysHere]) and to the account, which
+// lists them (manage).
 func (m *Identity) passkeyEndpoints(w http.ResponseWriter, _ *http.Request) {
 	origin, _ := m.origin()
+	at := map[string]string{"manage": origin + accountPath}
+	if m.passkeysHere() {
+		at["enroll"] = origin + accountPasskey
+	}
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "public, max-age=300")
-	_ = json.NewEncoder(w).Encode(map[string]string{"enroll": origin + accountPath, "manage": origin + accountPath})
+	_ = json.NewEncoder(w).Encode(at)
 }

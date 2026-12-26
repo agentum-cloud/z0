@@ -79,26 +79,29 @@ type formView struct {
 	AgainText                                  string
 	CSRF                                       string // this and Script are set by [Identity.form]
 	Script                                     bool   // a field has the button that shows a password
+	Once                                       bool   // a second press sends nothing (accountScript), on a page with no password
 }
 
 // formField is a field of a [formView]: its name is its id. Show gives it the button that shows a password, Forgot is the way on, under the field, of
-// somebody who has no password to type, Focus is set by [Identity.form].
+// somebody who has no password to type. Focus is set by [Identity.form], and Says: the ids of what the page says before the field that has the focus, which
+// a person who hears the page would else go past.
 type formField struct {
 	Name, Label, Type, Autocomplete, Mode string
-	Value, Hint, Fault, Forgot            string
-	Min                                   int
+	Value, Hint, Fault, Forgot, Says      string
+	Min, Max                              int
 	ReadOnly, Show, Focus                 bool
 }
 
-// Described is the id of the line that says something of the field: its fault, else its hint, which a fault takes the place of.
+// Described is the ids of the lines that say something of the field: Says, then its fault, else its hint, which a fault takes the place of.
 func (f formField) Described() string {
+	own := ""
 	switch {
 	case f.Fault != "":
-		return f.Name + "_error"
+		own = f.Name + "_error"
 	case f.Hint != "":
-		return f.Name + "_hint"
+		own = f.Name + "_hint"
 	}
-	return ""
+	return strings.TrimSpace(f.Says + " " + own)
 }
 
 // form shows v. The first field with a fault has the focus, else the first the person fills in.
@@ -110,11 +113,20 @@ func (m *Identity) form(w http.ResponseWriter, r *http.Request, status int, v fo
 		}
 		v.Script = v.Script || f.Show
 	}
-	if v.Script {
+	switch {
+	case v.Script:
 		w.Header().Set("Content-Security-Policy", pageCSP)
+	case v.Once:
+		w.Header().Set("Content-Security-Policy", accountCSP)
 	}
 	if focus >= 0 {
 		v.Fields[focus].Focus = true
+		if v.Fault != "" {
+			v.Fields[focus].Says = "error "
+		}
+		if v.Intro != "" {
+			v.Fields[focus].Says += "intro"
+		}
 	}
 	v.CSRF = csrf(w, r)
 	m.render(w, status, "form", v)
@@ -156,6 +168,7 @@ var notices = map[string]string{
 	"invitation": "The invitation is accepted. Sign in with the password you have chosen. If you had an account here before, its password is as it was: " +
 		"sign in with that one, or choose a new one with “Forgot your password?”.",
 	"enrol": "Setting up a second factor needs a sign-in of the last ten minutes. Sign in again: you come back to your account, and there you press “Set up” once more.",
+	"again": "This needs a sign-in of the last ten minutes, and one with your second factor if you have one. Sign in again: you come back to the same page.",
 }
 
 // toLogin sends the browser to the login after what notice says: back to the page or the authorization request the person came from (request, as a form

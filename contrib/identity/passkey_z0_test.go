@@ -1290,13 +1290,13 @@ func uuidOf(b []byte) string {
 	return h[:8] + "-" + h[8:12] + "-" + h[12:16] + "-" + h[16:20] + "-" + h[20:]
 }
 
-// A provider serves the Passkey Endpoints document (enroll and manage: its account page); a challenge nobody answered goes at the prune, a live
+// A provider serves the Passkey Endpoints document (enroll: the page that makes one; manage: the account, which lists them); a challenge nobody answered goes at the prune, a live
 // one stays; a ceremony's answer that is not JSON is a 415.
 func TestPasskeyEndpointsAndTheEndOfAChallenge(t *testing.T) {
 	t.Parallel()
 	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }})
 	c, out, h := r.do(t, "GET", "/.well-known/passkey-endpoints", "", "")
-	if c != 200 || s(out, "enroll") != "http://localhost/account" || s(out, "manage") != "http://localhost/account" || !strings.HasPrefix(h.Get("Content-Type"), "application/json") {
+	if c != 200 || s(out, "enroll") != "http://localhost/account/passkey" || s(out, "manage") != "http://localhost/account" || !strings.HasPrefix(h.Get("Content-Type"), "application/json") {
 		t.Errorf("passkey-endpoints: %d %v %v", c, out, h)
 	}
 	r.passkeyOptions(t, "")

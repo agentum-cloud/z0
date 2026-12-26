@@ -94,13 +94,18 @@ func TestThePolicyOfAPageAllowsItsOwnStyleAlone(t *testing.T) {
 	for _, paged := range []bool{false, true} {
 		m.paged.Store(paged)
 		for name, data := range map[string]any{"login": Page{NoFactor: true, Failed: true}, "mfa": Page{Failed: true, Locked: true}, "mfa_enrol": Page{}, "recovery_codes": Page{}, "consent": Page{},
-			"account": accountPage{}, "logout": map[string]any{}, "stayed": nil, "signedout": nil, "error": errorText{Message: "gone"}} {
+			"enrolled": "/account", "passkey": newPasskey{}, "form": formView{Once: true}, "account": accountPage{}, "logout": map[string]any{}, "stayed": nil, "signedout": nil, "error": errorText{Message: "gone"}} {
 			w := httptest.NewRecorder()
 			m.render(w, http.StatusOK, name, data)
 			body := w.Body.String()
 			style := regexp.MustCompile(`(?s)<style>(.*)</style>`).FindStringSubmatch(body)
 			if style == nil || !strings.Contains(baseCSP, hashSource(style[1])) || !strings.Contains(pageCSP, hashSource(style[1])) || strings.Contains(body, "style=") {
 				t.Errorf("%s: the style of the page is not the one the policy allows", name)
+			}
+			script := regexp.MustCompile(`(?s)<script>(.*)</script>`).FindStringSubmatch(body)
+			want := map[string]string{"login": pageCSP, "mfa": pageCSP, "recovery_codes": accountCSP, "passkey": accountCSP, "form": accountCSP, "account": accountCSP}[name]
+			if (script != nil) != (want != "") || script != nil && !strings.Contains(want, "script-src "+hashSource(script[1])+";") {
+				t.Errorf("%s: the script of the page is not the one its policy allows", name)
 			}
 			if !strings.HasSuffix(strings.TrimSpace(body), "</html>") || !strings.Contains(body, "Notes &amp; &lt;b&gt;co&lt;/b&gt;") {
 				t.Errorf("%s: the page is not whole, or does not name the application: %s", name, body)

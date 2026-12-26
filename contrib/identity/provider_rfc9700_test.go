@@ -142,6 +142,8 @@ func TestEveryAnswerOfTheProviderRefusesFramingAndLeaksNoReferrer_Spec_RFC9700_4
 		"forgotten password":         a.do("GET", "/forgot?request="+url.QueryEscape("//evil.example"), nil),
 		"link of an invitation":      a.do("GET", "/invitation?token=secret&client_id=web", nil), // (its address holds the token)
 		"change of the password":     a.do("GET", "/account/password", nil),
+		"a new passkey":              a.do("GET", "/account/passkey", nil),
+		"new recovery codes":         a.do("GET", "/account/codes", nil),
 		"token error":                a.do("POST", "/token", url.Values{"grant_type": {"x"}}),
 		// the module's own handler: through the app the answer is the app's 403 problem document, which is no page of the provider
 		"cross-origin POST": (&agent{t: t, m: m, cookies: a.cookies, through: publicApp(m)}).do("POST", "/consent", url.Values{"request": {id}, "decision": {"approve"}}, "Origin", "https://evil.example"),
@@ -158,9 +160,9 @@ func TestEveryAnswerOfTheProviderRefusesFramingAndLeaksNoReferrer_Spec_RFC9700_4
 				t.Errorf("%s: %s", name, k)
 			}
 		}
-		// the one script a page carries is the module's passkey ceremony, inline and allowed by its hash alone: no other, no asset, and a link to a page
+		// the scripts a page may carry are the module's two, inline and each allowed by its hash alone: no other, no asset, and a link to a page
 		// of this host only
-		if body := ownLink.ReplaceAllString(strings.Replace(w.Body.String(), "<script>"+passkeyScript+"</script>", "", 1), "<a>"); attrAddress.MatchString(body) {
+		if body := ownLink.ReplaceAllString(strings.NewReplacer("<script>"+passkeyScript+"</script>", "", "<script>"+accountScript+"</script>", "").Replace(w.Body.String()), "<a>"); attrAddress.MatchString(body) {
 			t.Errorf("%s: the page has a script, a link or an asset: %s", name, body)
 		}
 	}

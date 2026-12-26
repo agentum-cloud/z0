@@ -5,7 +5,7 @@
 // pages of contrib/identity in examples/identity. (How each page looks, and what axe finds, is sign-in.spec.ts: it goes over PAGES.)
 import type { Page } from '@playwright/test'
 import { expect, test } from './page'
-import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, byOwner, change, codeBefore, fill, forgot, heading, invite, mailed, notes, older, password, person, reset, signIn, signOut } from './people'
+import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, authenticator, byOwner, change, code, codeBefore, codes, fill, forgot, heading, invite, mailed, makePasskey, noCeremony, notes, older, password, person, reset, secondFactor, sendTwice, signIn, signOut } from './people'
 
 const said = (page: Page) => page.getByRole('status')
 const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
@@ -226,4 +226,166 @@ test('a sign-in asked for by a page of the account leads back to that page, and 
   await expect(page).toHaveURL('/account')
   await page.getByRole('button', { name: 'Set up a second factor' }).click()
   await heading(page, 'Set up a second factor')
+})
+
+test('a passkey is made on the page of the account, signs in, is renamed and removed', async ({ page, browserName, watch }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium has a virtual authenticator')
+  watch.forgive(/401|409/)
+  await authenticator(page)
+  const who = await person(page)
+  await signIn(page, who)
+  await page.goto('/account')
+  await expect(page.getByText('A passkey signs you in with your fingerprint, your face or the PIN of your device')).toBeVisible()
+  await page.getByRole('link', { name: 'Add a passkey' }).click()
+  await expect(page.getByLabel('Name')).toBeFocused()
+  await expect(page.getByLabel('Name')).toHaveAccessibleDescription(/with no password to type.*your password alone does not sign you in/)
+  await fill([page.getByLabel('Name'), 'My laptop'])
+  await page.getByRole('button', { name: 'Make the passkey' }).click()
+  await expect(said(page)).toContainText('Your passkey is ready.')
+  await expect(page).toHaveURL('/account?notice=passkey')
+  await expect(page.getByText('This is your only passkey.')).toBeVisible()
+
+  // the sign-in of before it was made has no second factor: the next step is a new sign-in, and then the page that was asked for
+  await page.getByRole('link', { name: 'Remove My laptop' }).click()
+  await expect(said(page)).toContainText('This needs a sign-in of the last ten minutes, and one with your second factor')
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+  await heading(page, 'Remove this passkey?')
+  await expect(page.getByText('It is your only second factor.')).toBeVisible()
+  await page.getByRole('link', { name: 'Keep it' }).click()
+  await expect(page.getByText('last used on')).toBeVisible()
+
+  // the authenticator that has it makes no second one, and the page says why
+  await page.getByRole('link', { name: 'Add a passkey' }).click()
+  await expect(page.getByLabel('Name')).toHaveValue('Passkey 2')
+  await page.getByRole('button', { name: 'Make the passkey' }).click()
+  await expect(page.getByRole('alert')).toHaveText('This device or password manager has a passkey for your account already.')
+  await page.getByRole('link', { name: 'Back to your account' }).click()
+
+  await page.getByRole('link', { name: 'Rename My laptop' }).click()
+  await fill([page.getByLabel('Name'), 'The old laptop'])
+  await page.getByRole('button', { name: 'Rename it' }).click()
+  await page.getByRole('link', { name: 'Remove The old laptop' }).click()
+  await page.getByRole('button', { name: 'Remove it' }).dblclick()
+  await expect(said(page)).toContainText('The passkey is removed.')
+  await expect(page.getByRole('link', { name: /^Remove/ })).toHaveCount(0)
+  await signOut(page)
+  await page.goto('/app/notes')
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+  await expect(page.getByRole('alert')).toBeVisible() // (the browser's word when it has forgotten the passkey, as the account told it to, else the server's)
+  await password(page, who) // and the password alone signs in again
+  await heading(page, 'Notes')
+})
+
+test('a password manager is led to the page that makes a passkey, through the sign-in, and a sign-in that grew old is made again from the button', async ({ page, browserName, watch }) => {
+  watch.forgive(/401/)
+  const who = await person(page)
+  const { enroll, manage } = (await (await page.request.get('/.well-known/passkey-endpoints')).json()) as { readonly enroll: string; readonly manage: string }
+  await page.goto(manage)
+  await page.getByRole('link', { name: 'Sign in' }).click()
+  await password(page, who)
+  await heading(page, 'Your account')
+  await older(page, who)
+  await page.goto(enroll)
+  await expect(page.getByLabel('Email')).toHaveAccessibleDescription(/you come back to the same page/)
+  await password(page, who)
+  await heading(page, 'Add a passkey')
+  if (browserName !== 'chromium') return // (the ceremony)
+  await authenticator(page)
+  await older(page, who)
+  await page.getByRole('button', { name: 'Make the passkey' }).click()
+  await expect(said(page)).toContainText('This needs a sign-in of the last ten minutes')
+  await password(page, who)
+  await heading(page, 'Add a passkey')
+  await makePasskey(page)
+})
+
+test('a browser that cannot make a passkey is offered none, and is told so where a link leads', async ({ page }) => {
+  await noCeremony(page)
+  const who = await person(page)
+  await page.goto('/app/notes')
+  await expect(page.getByRole('button', { name: 'Sign in with a passkey' })).toBeHidden()
+  await signIn(page, who)
+  await page.goto('/account')
+  await expect(page.getByRole('heading', { name: 'Passkeys' })).toBeVisible()
+  await expect(page.getByText('Add a passkey')).toBeHidden()
+  await page.goto('/account/passkey')
+  await expect(page.getByText('This browser cannot make a passkey.')).toBeVisible()
+  await expect(page.getByRole('button')).toHaveCount(0)
+})
+
+test('the recovery codes are copied, sign in, and are made again', async ({ page, watch }) => {
+  watch.forgive(/401/)
+  await page.addInitScript(() => {
+    const kept = window as unknown as { copied: string; full: boolean }
+    Object.defineProperty(navigator, 'clipboard', {
+      value: {
+        writeText: (text: string) => {
+          if (kept.full) return Promise.reject(new Error('no'))
+          kept.copied = text
+          return Promise.resolve()
+        },
+      },
+    })
+  })
+  const copied = () => page.evaluate(() => (window as unknown as { copied: string }).copied)
+  const who = await person(page)
+  await signIn(page, who)
+  await secondFactor(page, '/account')
+  await expect(page.getByText('10 left.')).toBeVisible()
+  const again = async () => {
+    await page.getByRole('link', { name: 'Make new recovery codes' }).click()
+    await expect(page.getByText('The codes you have now stop working at that moment.')).toBeVisible()
+    await page.getByRole('button', { name: 'Make new recovery codes' }).dblclick()
+    await expect(page.getByText('the ones you had before do not work any more')).toBeVisible()
+    return codes(page)
+  }
+  const first = await again()
+  expect(first).toHaveLength(10)
+  await page.evaluate(() => {
+    ;(window as unknown as { full: boolean }).full = true
+  })
+  await page.getByRole('button', { name: 'Copy the codes' }).click()
+  await expect(said(page)).toHaveText(/The browser did not copy them/)
+  await page.evaluate(() => {
+    ;(window as unknown as { full: boolean }).full = false
+  })
+  await page.getByRole('button', { name: 'Copy the codes' }).click()
+  await expect(said(page)).toHaveText(/The codes are copied/)
+  expect(await copied()).toBe(first.join('\n'))
+  await page.getByRole('button', { name: 'I have saved them, continue' }).click()
+  await expect(page).toHaveURL('/account')
+
+  const signInBy = async (word: string) => {
+    await signOut(page)
+    await page.goto('/login?return=%2Faccount')
+    await password(page, who)
+    await heading(page, 'Second factor')
+    await page.getByLabel('Code').fill(word)
+    await page.getByRole('button', { name: 'Continue' }).click()
+  }
+  await signInBy(first[0] ?? '')
+  await expect(page.getByText('9 left.')).toBeVisible()
+  const second = await again()
+  await signInBy(first[1] ?? '')
+  await expect(page.getByLabel('Code')).toHaveAccessibleDescription(/The code is wrong/)
+  await page.getByLabel('Code').fill((second[0] ?? '').replaceAll('-', '').toLowerCase()) // as a person types it
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page.getByText('9 left.')).toBeVisible()
+})
+
+test('the answer of the enrolment is lost, and the person comes to recovery codes all the same', async ({ page, watch }) => {
+  watch.forgive(/409/)
+  const who = await person(page)
+  await signIn(page, who)
+  const secret = await sendTwice(page)
+  await heading(page, 'Your second factor is on')
+  await expect(page.getByText('press “Make new recovery codes”')).toBeVisible()
+  await page.getByRole('link', { name: 'Go to your account' }).click()
+  await password(page, who)
+  await page.getByLabel('Code').fill(code(secret))
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await page.getByRole('link', { name: 'Make new recovery codes' }).click()
+  await page.getByRole('button', { name: 'Make new recovery codes' }).click()
+  await heading(page, 'Keep your recovery codes')
+  expect(await codes(page)).toHaveLength(10)
 })

@@ -84,7 +84,9 @@ func (m *Identity) callerTell(w http.ResponseWriter, r *http.Request, c caller, 
 		}
 		return err
 	})
-	switch {
+	switch code, msg := ruleCode(err); {
+	case code == ruleLastSignIn: // a refusal the person can do something about, and no fault to log: as core answers it at DELETE /passkeys/{id}
+		problem(w, http.StatusUnprocessableEntity, "database_refused", msg, 0)
 	// The rows of the app refuse the write the person asked for, or the check of a reference refuses it (a target the person may not get, such as
 	// their own user when no row lets them): z0.Code names a refusal of the body, which is not "try again" (the code itself is core's, no second copy of it
 	// here). Any other invalid body is the module's own fault, so it is logged by busy and answers 503 as every fault of the module does.
@@ -450,7 +452,13 @@ func (m *Identity) mfaRegenerate(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
-	c, ok := m.reauth(w, r, "mfa-recovery", p, tokenID, asString(b["current"]))
+	m.newCodes(w, r, p, tokenID, asString(b["current"]))
+}
+
+// newCodes is what POST /users/{id}/regenerate_recovery_codes does with what it read, for the person p whose login is the row tokenID: the page of the
+// account too ([Identity.codesSubmit]).
+func (m *Identity) newCodes(w http.ResponseWriter, r *http.Request, p z0.Principal, tokenID, current string) {
+	c, ok := m.reauth(w, r, "mfa-recovery", p, tokenID, current)
 	if !ok {
 		return
 	}

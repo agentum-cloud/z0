@@ -343,10 +343,17 @@ func (m *Identity) enrolSubmit(w http.ResponseWriter, r *http.Request) {
 }
 
 // enrolPage shows the page mfa_enrol for a live challenge: the secret (the one already made, when there is one), the otpauth link and the field
-// of the code. A challenge that is gone (too many wrong codes, expired) is a page that says to sign in again.
+// of the code. A challenge that is gone (too many wrong codes, expired) is a page that says to sign in again, and one whose right code has turned the
+// factor on (the button pressed twice, an answer that was lost) a page that says so and where new recovery codes are made: the first answer had them.
 func (m *Identity) enrolPage(w http.ResponseWriter, r *http.Request, id, challenge string, status int, failed bool) {
 	_, text, uri, err := m.enrolSecret(r.Context(), challenge, true)
 	switch {
+	case errors.Is(err, errEnrolGone) && m.enrolDone(r.Context(), challenge):
+		to := accountPath // which leads through the sign-in when the lost answer had the session too
+		if _, live, e := m.browser(r); (e != nil || !live) && m.paged.Load() {
+			to = loginReturningTo(accountPath)
+		}
+		m.render(w, http.StatusConflict, "enrolled", to)
 	case errors.Is(err, errEnrolGone), errors.Is(err, errFactorOn):
 		next := "start again from the application"
 		if m.isReturn(id) {
@@ -358,4 +365,11 @@ func (m *Identity) enrolPage(w http.ResponseWriter, r *http.Request, id, challen
 	default:
 		m.page(w, r, Page{Name: "mfa_enrol", Status: status, Request: id, Challenge: challenge, CSRF: csrf(w, r), Failed: failed, Secret: text, URI: uri})
 	}
+}
+
+// enrolDone says the right code of this very challenge has turned a factor on: the row of the challenge is spent, which an expired one, a revoked one and
+// one of too many wrong codes are not. Only who holds the challenge can ask. A failed read is a no: the page then says to sign in again.
+func (m *Identity) enrolDone(ctx context.Context, challenge string) (done bool) {
+	err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token WHERE digest = $1 AND kind = 'enrol' AND used_at IS NOT NULL)`, z0.DigestOf(challenge)).Scan(&done)
+	return err == nil && done
 }

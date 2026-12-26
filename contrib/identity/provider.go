@@ -7,7 +7,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/subtle"
-	_ "embed" // pages.html, pages.css
+	_ "embed" // pages.html, pages.css, account.js
 	"encoding/base64"
 	"html/template"
 	"log/slog"
@@ -79,14 +79,25 @@ var pagesHTML string
 //go:embed pages.css
 var pagesCSS string
 
+//go:embed account.js
+var accountJS string
+
+// blockComment is a comment of the stylesheet or of the script, which html/template drops from a page.
+var blockComment = regexp.MustCompile(`(?s)/\*.*?\*/\s*`)
+
 // pageStyle is the stylesheet every page carries in its head: pages.css without its comments, which html/template would drop, so that the hash of
 // baseCSP is of the bytes the browser reads. It is in the page and not at an address of its own: the module serves no file.
-var pageStyle = strings.TrimSpace(regexp.MustCompile(`(?s)/\*.*?\*/\s*`).ReplaceAllString(pagesCSS, ""))
+var pageStyle = strings.TrimSpace(blockComment.ReplaceAllString(pagesCSS, ""))
+
+// accountScript is the script of the pages of the account and of the page of the recovery codes (account.js, without its comments): the ceremony that makes a
+// passkey, the button that copies the codes, a second press that sends nothing, and what the password manager is told of the passkeys that still sign
+// in. Each page works without it but for the ceremony and the copy, whose buttons it shows.
+var accountScript = strings.TrimSpace(blockComment.ReplaceAllString(accountJS, ""))
 
 // The pages (pages.html). app, home and signin are the module's, given by [Identity.templates]: what the application is called, the first page of the
 // app's pages and the login that leads there, "" for the last two in an application with no pages of its own ([Identity.Session]).
 var pages = template.Must(template.New("").Funcs(template.FuncMap{"otpauth": otpauthLink, "qr": qrPicture, "app": noWord, "home": noWord, "signin": noWord}).
-	Parse(strings.NewReplacer("/*style*/", pageStyle, "/*script*/", passkeyScript).Replace(pagesHTML)))
+	Parse(strings.NewReplacer("/*style*/", pageStyle, "/*script*/", passkeyScript, "/*account*/", accountScript).Replace(pagesHTML)))
 
 func noWord() string { return "" }
 
@@ -115,12 +126,14 @@ func (m *Identity) appName() string {
 	return m.totpIssuer()
 }
 
-// passkeyScript is the one script of the login and the second-step pages. It shows the button that shows the password (a field that is shown is a
+// passkeyScript is the script of the login, the second-step pages and the forms of a new password. It shows the button that shows the password (a field that is shown is a
 // password field again when the form is sent), and runs the passkey ceremony: where the browser has WebAuthn it shows the
 // form passkey_form, and on its submit posts the form's challenge (the second step's) or nothing to the options of data-options, asks the
 // authenticator (navigator.credentials.get: no account named, user verification required, as the options say), writes the
 // AuthenticationResponseJSON into the field credential and submits the form, whose request and CSRF token are the page's. A failure shows
-// passkey_error. It names no user and reads nothing of the page but its forms. No comment: html/template drops them, and the hash is of these
+// passkey_error. It asks for nothing until the button is pressed: a passkey offered in the field of the address (mediation "conditional") needs its options at
+// every load of the login, each a row and one of the few an address may ask for in the time of the throttle, so an office behind one address would run out
+// of them by opening the page. It names no user and reads nothing of the page but its forms. No comment: html/template drops them, and the hash is of these
 // bytes.
 const passkeyScript = `(function(){var w=document.getElementById("password"),s=document.getElementById("show_password");if(!w||!s){return}
 s.hidden=false;s.addEventListener("click",function(){var hidden=w.type==="password";w.type=hidden?"text":"password";s.textContent=hidden?"Hide":"Show";s.setAttribute("aria-label",hidden?"Hide password":"Show password")});
@@ -140,11 +153,17 @@ func hashSource(s string) string {
 
 // baseCSP is the policy of every page: no script, no request, and no style but pageStyle, by its hash, and a stylesheet of the page's own origin (for the
 // pages an application writes itself, [WithPageHandler]). pageCSP is the policy of the login and the second-step pages: the same, with passkeyScript
-// allowed by its hash (no other script, inline or not, runs) and the fetch of its options from the page's own origin.
+// allowed by its hash (no other script, inline or not, runs) and the fetch of its options from the page's own origin. accountCSP is the same for the pages
+// that carry accountScript.
 var (
-	baseCSP = "default-src 'none'; style-src 'self' " + hashSource(pageStyle) + "; base-uri 'none'; frame-ancestors 'none'"
-	pageCSP = "default-src 'none'; script-src " + hashSource(passkeyScript) + "; connect-src 'self'; style-src 'self' " + hashSource(pageStyle) + "; base-uri 'none'; frame-ancestors 'none'"
+	baseCSP    = "default-src 'none'; style-src 'self' " + hashSource(pageStyle) + "; base-uri 'none'; frame-ancestors 'none'"
+	pageCSP    = scriptCSP(passkeyScript)
+	accountCSP = scriptCSP(accountScript)
 )
+
+func scriptCSP(script string) string {
+	return "default-src 'none'; script-src " + hashSource(script) + "; connect-src 'self'; style-src 'self' " + hashSource(pageStyle) + "; base-uri 'none'; frame-ancestors 'none'"
+}
 
 // otpauthLink lets the page link to the otpauth address of an authenticator app (html/template refuses every scheme but http, https and mailto);
 // anything that is not one becomes a dead link.
@@ -179,7 +198,8 @@ func (m *Identity) render(w http.ResponseWriter, status int, name string, data a
 //
 // The pages "login" and "mfa" also sign in with a passkey (WebAuthn Level 3): a script asks Options for the options (POST, JSON: {} on the login
 // page, {"challenge": Challenge} on the second-step page), runs navigator.credentials.get with them and posts the AuthenticationResponseJSON as the
-// field credential, with request and csrf (and challenge on the second-step page), to /login/passkey or /mfa/passkey. The module's pages run its own
+// field credential, with request and csrf (and challenge on the second-step page), to /login/passkey or /mfa/passkey. Options is "" where the origin of the
+// pages is none that makes and takes passkeys ([WithPasskeys]): offer none then. The module's pages run its own
 // script, which their Content-Security-Policy allows by its hash and nothing else; a handler that writes these pages runs its own ceremony and sets
 // the policy its script needs.
 //
@@ -189,15 +209,17 @@ func (m *Identity) render(w http.ResponseWriter, status int, name string, data a
 // field of the first code (totp_code, name code) with the button enrol_button. A handler that writes this page draws URI itself; its form posts
 // request, csrf, challenge and code to /mfa/enrol.
 //
-// The pages of a forgotten password (/forgot?request=<Request>, the way to it from a login page), of an invitation and of the account are the module's
-// own always. They send the person to the login, whose Notice says what was done.
+// The pages of a forgotten password (/forgot?request=<Request>, the way to it from a login page), of an invitation and of the account, with its passkeys and
+// the button that makes new recovery codes, are the module's own always. They send the person to the login, whose Notice says what was done or asked.
 //
-// The page "recovery_codes" is the answer of the first right code of that form: the person's session is made, and Codes are the recovery codes,
-// shown now and never again (the module's page lists them in the element recovery_codes, and its form, a GET with the field request, goes on to /consent). A
+// The page "recovery_codes" is the answer of the first right code of that form (the person's session is made), and of the button of the account that makes new
+// ones (Renewed: the codes of before are void). Codes are the recovery codes, shown now and never again (the module's page lists them in the element
+// recovery_codes, copies them with a button of its script, and its form, a GET with the field request, goes on to /consent, which leads to the account too). A
 // handler that writes it shows the codes and goes on to /consent?request=<Request>; one that does not leaves the person with codes they never saw.
 type Page struct {
 	Name             string   // "login", "mfa", "mfa_enrol", "recovery_codes" or "consent"
 	Codes            []string // recovery_codes: the recovery codes, shown once
+	Renewed          bool     // recovery_codes: they take the place of the ones the person had, which are void
 	Status           int
 	Request, CSRF    string
 	Failed           bool
@@ -206,7 +228,7 @@ type Page struct {
 	Notice           string   // login: what the person has just done (accepted an invitation, set a new password), in words, "" for nothing
 	OldLogin         bool     // login, with NoFactor: the sign-in is too old to set one up; the person signs in again first, and the form of NoFactor is not offered
 	Challenge        string   // mfa, mfa_enrol: the pending login, posted back with code (to /mfa, to /mfa/enrol) or credential (to /mfa/passkey)
-	Options          string   // login, mfa: the address ({Prefix}/login/passkey/options) a passkey ceremony asks its options of, with the body {} or {"challenge"}
+	Options          string   // login, mfa: the address ({Prefix}/login/passkey/options) a passkey ceremony asks its options of, with the body {} or {"challenge"}; "" where these pages offer no passkey
 	Secret, URI      string   // mfa_enrol: the new authenticator's secret in letters (base32), and its otpauth address
 	Locked           bool     // mfa: ask for a recovery code
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
@@ -238,11 +260,16 @@ func WithPageHandler(h http.Handler) Option { return func(o *options) { o.pages 
 func WithAppName(name string) Option { return func(o *options) { o.appName = name } }
 
 // page writes a page: the application's handler when it gave one, the module's template otherwise. The login and the second-step pages carry the
-// address of a passkey's options (Options) and the policy that lets passkeyScript run (pageCSP).
+// address of a passkey's options (Options) and the policy that lets passkeyScript run (pageCSP), the page of the recovery codes that of accountScript.
 func (m *Identity) page(w http.ResponseWriter, r *http.Request, p Page) {
-	if p.Name == "login" || p.Name == "mfa" {
-		p.Options = m.cfg.Prefix + "/login/passkey/options"
+	switch p.Name {
+	case "login", "mfa":
+		if m.passkeysHere() {
+			p.Options = m.cfg.Prefix + "/login/passkey/options"
+		}
 		w.Header().Set("Content-Security-Policy", pageCSP)
+	case "recovery_codes":
+		w.Header().Set("Content-Security-Policy", accountCSP)
 	}
 	if m.opt.pages != nil {
 		m.opt.pages.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), pageKey{}, p)))

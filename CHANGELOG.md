@@ -20,10 +20,17 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   - `mail.SMTP` ([contrib/mail](contrib/mail/README.md#any-smtp-server)) speaks STARTTLS (`smtp://`) or TLS from the first byte (`smtps://`), always checks the certificate, and sends nothing to a server with no TLS, but at a loopback address or with `?tls=off`.
   - `(*Identity).MailText` ([docs/identity.md](docs/identity.md#mail)) gives the English subject and text of every message of `contrib/identity`. A function of your own changes one of them, or the language, and calls it for the rest.
 - `mail.ErrPermanent`: a `Transport` whose error wraps it ends the message `failed` at the first try, its code wiped, in place of 20 tries.
+- The page of the account of `contrib/identity` has the passkeys of the person ([docs/identity.md](docs/identity.md#the-pages-of-your-application-z0-ui)): the name of each, when it was made and last used, "Rename", "Remove" with a question first, and "Add a passkey", which runs the ceremony in the browser. Until now a person could sign in with a passkey and had no page to make one. Each step is the API's, with the same check of the login, the same rows and the same mail; a sign-in that is too old, or of one factor where two are asked for, leads through the sign-in and back to the same page. The addresses are `/account/passkey`, its `/rename` and `/remove`, and `/account/codes`.
+- The account says how many recovery codes are left and makes new ones, and the page of the codes has a button that copies them. When the button that turns the second factor on is pressed twice, or its answer is lost, the page says that the factor is on and where new codes are made: before, the codes were gone and only an administrator helped.
+- `identity.Page` has `Renewed`: the page `recovery_codes` shows codes that take the place of others. An application that writes this page itself says so there.
+- A password manager that can be told (`signalAllAcceptedCredentials`) forgets a passkey that was removed.
 
 ### Changed
 
 - `contrib/identity` imports `contrib/mail`. An application that uses the first and not the second runs `go mod tidy`.
+- `/.well-known/passkey-endpoints`: `enroll` is `/account/passkey`, the page that makes a passkey, and `manage` the account, which lists them. `enroll` is left out where the pages make none.
+- The sign-in of `contrib/identity` offers a passkey only where one is taken: with `identity.WithPasskeys` and origins that do not hold the issuer's, `Page.Options` is `""`, and the pages have no button for one.
+- The sign-in says what a passkey is, and marks no field when a passkey is refused. The field that has the focus names what the page says before it, for a person who hears the page; a password that is shown is neither corrected nor capitalised.
 
 ## v0.7.0 - 2026-12-26
 

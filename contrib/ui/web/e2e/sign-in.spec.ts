@@ -6,7 +6,7 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { expect, geometry, test } from './page'
-import { ANOTHER, PAGES, PASSWORD, change, code, fill, forgot, heading, mailed, notes, older, password, person, reset, secondFactor, signIn, signOut } from './people'
+import { ANOTHER, PAGES, PASSWORD, authenticator, change, code, fill, forgot, heading, mailed, makePasskey, notes, older, password, person, reset, secondFactor, signIn, signOut } from './people'
 
 /** What a script of the page asks of the API of the page, with the session of the browser. */
 function ask(page: Page, method: string, path: string, body?: unknown): Promise<number> {
@@ -110,20 +110,10 @@ test('a person is told of the second factor they lack, sets one up, and signs in
 test('a passkey signs in alone and as the second step, and after a new password beside it first', async ({ page, browserName, watch }) => {
   test.skip(browserName !== 'chromium', 'only Chromium has a virtual authenticator')
   watch.forgive(/401/)
-  const devtools = await page.context().newCDPSession(page)
-  await devtools.send('WebAuthn.enable')
-  await devtools.send('WebAuthn.addVirtualAuthenticator', {
-    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
-  })
+  await authenticator(page)
   const who = await person(page)
   await signIn(page, who)
-  const made = await page.evaluate(async (id) => {
-    const json = { 'Content-Type': 'application/json' }
-    const options = (await (await fetch(`/app/api/users/${id}/begin_passkey`, { method: 'POST', headers: json, body: '{}' })).json()) as PublicKeyCredentialCreationOptionsJSON
-    const key = (await navigator.credentials.create({ publicKey: PublicKeyCredential.parseCreationOptionsFromJSON(options) })) as PublicKeyCredential
-    return (await fetch(`/app/api/users/${id}/add_passkey`, { method: 'POST', headers: json, body: JSON.stringify(key.toJSON()) })).status
-  }, who.id)
-  expect(made).toBe(201)
+  await makePasskey(page)
 
   await signOut(page)
   await page.goto('/app/notes?with=a-key')

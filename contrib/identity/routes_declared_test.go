@@ -50,7 +50,7 @@ func TestTheDeclaredRoutesAreTheOldPublicPathsOfEachMode(t *testing.T) {
 	sign := []string{"/signup", "/login", "/login/mfa", "/login/mfa/enrol", "/login/mfa/enrol/confirm", "/login/passkey/options", "/login/passkey", "/otp", "/otp/verify", "/invitations/accept"}
 	wantOff := []string{"/auth/token", "/auth/revoke"}
 	wantOn := []string{"/authorize", "/login", "/login/passkey", "/mfa", "/mfa/enrol", "/mfa/passkey", "/consent", "/logout", "/token", "/revoke", "/register", "/introspect", "/end_session", "/account", "/account/revoke", "/account/end",
-		"/account/password", "/forgot", "/invitation"} // (the pages of a person's own way in: each is a form over a route of `sign`)
+		"/account/password", "/account/passkey", "/account/passkey/options", "/account/passkey/rename", "/account/passkey/remove", "/account/codes", "/forgot", "/invitation"} // (the pages of a person's own way in: each is a form over a route of `sign`)
 	for _, c := range []struct {
 		name string
 		m    *Identity
