@@ -161,6 +161,7 @@ for (const key of ['Enter', 'Space']) {
     await open(page, 'lan', `/orders?number_contains=${order.name}`)
     const menu = button(page, `Actions: ${order.name}`)
     await menu.focus()
+    await page.waitForTimeout(500) // the menu hears the keyboard a moment after its button is there, up to 24 ms in WebKit: nobody presses in it, this test did
     await hold(page, key)
     await expect(page.getByRole('menuitem', { name: 'Edit' })).toBeFocused()
     await page.keyboard.press('ArrowDown')
