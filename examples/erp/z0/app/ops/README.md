@@ -18,10 +18,10 @@ tests no longer pin it: a wait and a date come on time with P at its default). L
 | logic Go (the Hook of a stock move, `stock.go`) | 21 |
 | integration Go (`ops.go`: the plugin and the handler of the parties) | 148 |
 | SQL (`ops.sql`) | 44 |
-| seed JSON (`seed/ops.json`) | 180, plus 4 rows and 1 input in `master/seed/master.json` and 11 rows and 6 inputs in `finance/seed/finance.json` (below) |
+| seed JSON (`seed/ops.json`) | 182, plus 4 rows and 1 input in `master/seed/master.json` and 11 rows and 6 inputs in `finance/seed/finance.json` (below) |
 | tests (`*_test.go`) and the fake parties (`opstest`) | 1204 and 72 |
 
-`seed/ops.json` has 19 tables, 92 rows (29 of them deny) and 6 flows. The start logged no save warning.
+`seed/ops.json` has 19 tables, 94 rows (31 of them deny) and 6 flows. The start logged no save warning.
 
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
@@ -102,6 +102,10 @@ Rows a test adds, the owner's ones because no seed may name the owners:
   the sum of the product's reservations. The flow's own issue keeps `below-zero` alone. The sum of no record is 0, so
   `below-zero`, `out-of-stock` and `received-over-ordered` each read their sum with no count guard (the first move, hold or receipt too). A capture after the link's `expires_at` is refused
   (`link-expired`), so no capture lands between the wait's deadline and the run's expire.
+- **A refusal tells nobody how much there is.** A move and a receipt are judged against a sum, and a refusal names its row, so by asking for one more each time a
+  shopper would read the stock on hand off the answers. `staff-only` stands before those rows and refuses whoever is neither staff nor the flow, whatever the
+  quantity. A hold needs no such row: its only `create` is the flow's, so anybody else is refused (`default`) before a sum is asked
+  (`TestARefusalTellsAShopperNoStock`, and the receipts in `TestCase02MatchByLine`).
 - **Server-made values.** The client sends none of these, and the database computes them: a line's price, an order's total, a payment's amount
   and on hand. A purchase order and its lines are made only by the flow, from the approved requisition. No quantity is below 1 (`Min`), and no
   price or value is negative (CHECK constraints).

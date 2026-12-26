@@ -99,6 +99,7 @@
   {"name":"ordered","value":{"max":{"resource":"purchase_order_line","field":"qty","where":{"field":"id","eq":{"ref":"$record.purchase_order_line_id"}}}}},
   {"name":"received","value":{"sum":{"resource":"receipt","field":"qty","where":{"field":"purchase_order_line_id","eq":{"ref":"$record.purchase_order_line_id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"staff-only","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.staff","lt":1}]},"then":{"effect":"deny"}},
  {"key":"received-over-ordered","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"qty","gt":{"-":[{"ref":"$input.ordered"},{"ref":"$input.received"}]}}]},"then":{"effect":"deny"}},
  {"key":"staff-receives","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}}]}},
 {"name":"stock_move","resource":"stock_move","table":{"hit":"PRIORITY","inputs":[{"name":"staff","value":{"count":{"resource":"staff_member","where":{"field":"user_id","eq":{"ref":"$actor.id"}}}}},
@@ -106,6 +107,7 @@
   {"name":"holds","value":{"count":{"resource":"reservation","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}},
   {"name":"held","value":{"sum":{"resource":"reservation","field":"qty","where":{"field":"product_id","eq":{"ref":"$record.product_id"}}}}}],"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
  {"key":"staff-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},
+ {"key":"staff-only","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$input.staff","lt":1},{"field":"$actor.id","ne":{"flow":"ops-order"}}]},"then":{"effect":"deny"}},
  {"key":"below-zero","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"qty","lt":{"-":[0,{"ref":"$input.on_hand"}]}}]},"then":{"effect":"deny"}},
  {"key":"reserved-stock","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.token","ne":"run"},{"field":"$input.holds","gte":1},{"field":"qty","lt":{"-":[{"ref":"$input.held"},{"ref":"$input.on_hand"}]}}]},"then":{"effect":"deny"}},
  {"key":"staff-moves","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","in":["person","agent"]},{"field":"$input.staff","gte":1}]},"then":{"effect":"allow"}},

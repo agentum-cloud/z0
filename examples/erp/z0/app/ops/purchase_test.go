@@ -97,6 +97,12 @@ func TestCase02MatchByLine(t *testing.T) {
 	if c, out := receive(l2, "5"); !erptest.Refused(c, out, "received-over-ordered") {
 		t.Errorf("receive 5 of 4 at once: %d %v", c, out)
 	}
+	eve := o.Customer("eve") // a shopper who knows the id of the line learns neither what was ordered nor what came
+	for _, qty := range []string{"1", "4", "5", "11"} {
+		if c, out, _ := o.Do(eve, "POST", "/receipts", `{"purchase_order_line_id":"`+l1+`","qty":`+qty+`}`); !erptest.Refused(c, out, "staff-only") {
+			t.Errorf("a shopper receives %s: %d %v", qty, c, out)
+		}
+	}
 	if c, out := bill(l2, "4", "20.00", vb2); !erptest.Refused(c, out, "billed-over-received") {
 		t.Errorf("a line billed with nothing received: %d %v", c, out)
 	}

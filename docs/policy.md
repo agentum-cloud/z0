@@ -6,8 +6,7 @@ grant is a resource of your own that the rows read.
 
 The actor is the id a middleware of yours gives `z0.WithActor(ctx, id)`, or the token's with `WithAuth` ([auth.md](auth.md)).
 
-This page teaches the model. Every list and rule is in [policy-reference.md](policy-reference.md), a worked example in
-[policy-example.md](policy-example.md).
+Every list and rule is in [policy-reference.md](policy-reference.md), an example in [policy-example.md](policy-example.md).
 
 ## A permission table
 
@@ -31,7 +30,8 @@ The judge has three values, as SQL does: TRUE, FALSE or NULL (an empty field, a 
 
 So write a condition that must hold as a deny row: any other allow row passes a condition on one allow row. A condition on a field of
 the record is a filter: a list shows the records an allow row takes, and a get of another is 404, as an absent id. A 403 names the
-table and the row's key, so name a deny row for what the caller must do (`needs-two-approvals`).
+table and the row's key, so name a deny row for what the caller must do (`needs-two-approvals`). Who may not read what a deny
+row counts would learn it so: put [a row that refuses them](policy-reference.md#inputs-and-aggregates) before it.
 
 The app gives its first tables to `z0.WithSeed`; an entry can add rows to the table a plugin or core seeds
 ([`extend`](policy-reference.md#the-table)). After that a table changes through the API: a new `decision_version`, put in force by the
@@ -49,8 +49,8 @@ A condition is one test, `{"field": ..., "<operator>": <value>}`, or tests put t
 | `$request.kind` | `person`, `agent`, `service` or `unknown`: what the token says |
 | `$request.writers` | everybody who wrote the record so far; the resource declares `Writers()` |
 | `$actor.id`, `$actor.via` | who asks, and the agents they act through |
-| `$actor.present`, `$actor.owner` | whether somebody is signed in, and whether they own the app |
-| `$input.name` | a value the table computes from other records: a count, a sum, a list ([example](policy-example.md)) |
+| `$actor.present`, `$actor.owner` | whether somebody is signed in, and owns the app |
+| `$input.name` | a value the table computes from other records: a count, a sum, a list |
 
 The operators: `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`; for sets `has`, `lacks`, `intersects`. A value is a literal, `null`,
 `{"ref": "$actor.id"}` or `{"now": "-72h"}`. There is no `exists`, no `like` and no code. Three rows most apps need:
@@ -64,8 +64,7 @@ The operators: `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`; for sets `h
   {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}}
 ```
 
-Every field, operator and function: [conditions as data](policy-reference.md#conditions-as-data) and
-[the request](policy-reference.md#what-a-table-sees-of-the-request).
+All of them: [conditions](policy-reference.md#conditions-as-data), [the request](policy-reference.md#what-a-table-sees-of-the-request).
 
 ## Closed by default
 
@@ -80,7 +79,7 @@ flow and approval resources alone; any other table is the app's or [a plugin's](
 
 ## Scopes
 
-Scopes and rows are two layers. A scope says which operation a token may ask for: one exact name per operation, derived from the
+A scope says which operation a token may ask for: one exact name per operation, derived from the
 schema (`orders:read`, `orders:pay`; `z0.Scopes` lists them). A row says who may act on which records. A key, and a token
 an application or an outside provider holds, needs both, else `403 insufficient_scope`. A person's own login is judged by the rows alone. A
 scope never grants what the table denies ([which tokens are checked](policy-reference.md#scopes)).

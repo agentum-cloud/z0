@@ -18,6 +18,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Added
 
 - [Keep a balance right](docs/balances.md): how an application counts points, stock or money so that no two sales spend the same and each point can be told, with its code in `examples/points`.
+- [The reference](docs/policy-reference.md#inputs-and-aggregates) and [the guide](docs/policy.md#a-permission-table) say what a deny row that counts records tells to somebody who may not read them, and how a row before it keeps that from them. `examples/erp` has that row (`staff-only`) where a shopper could learn the stock on hand.
 - One command makes a whole application, and `docker compose up` runs it ([docs/start.md](docs/start.md)): `go run github.com/agentum-cloud/z0/cmd/z0@latest init shop`. Its owner signs in by the code of a mail, which an inbox on the same machine takes, invites the others, and has z0 UI.
   - It lists the modules of identity, mail, audit, settings and z0 UI, and has one resource with one action and a rule about it, the first migration, a compose file, a `Dockerfile`, a `.env` with keys of its own, a README and an `AGENTS.md`.
   - `PUBLIC_URL` is its one address. At any address but the machine's own the start refuses the inbox, the sender and the owner of the trial.

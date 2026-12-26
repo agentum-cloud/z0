@@ -663,6 +663,13 @@ An aggregate or a list (below) stands only in the value of an input, never in a 
 **Its `where`.** A plain field is a field of the related resource, and `{"ref": "$record.f"}` a field of the record judged: `{"field": "refund_id", "eq": {"ref": "$record.id"}}`.
 `$record.f` is the value of `eq`, `gt`, `gte`, `lt` or `lte` only. Both fields are declared, not Secret and of one kind; an order needs an int, a decimal, a time or a date; a NULL on either side matches nothing.
 
+**A deny row over an aggregate answers whoever asks.** The table is judged before the references of a write are checked, and a 403 names the row.
+So a person who may read none of the records learns what they add up to: they ask for 30, then for 40, and see at which the row `not-enough` refuses.
+
+- Put a deny row before it that refuses who may not ask, by who they are and not by the sum. Of the deny rows that fire, the first in the table is the one that is named.
+- `spend-your-own` in [Keep a balance right](balances.md#the-way) is such a row. Test it with one text for every number.
+- A request that no allow row could admit by the request and the actor alone is refused before a sum is asked: then there is nothing to learn.
+
 **It reads the live records of `resource` as the store holds them**, not through the rule of that resource. `where` is judged in three values for each record: FALSE leaves a record out, TRUE takes it,
 and a record whose `where` cannot be computed makes the whole aggregate not computable, never "no match".
 

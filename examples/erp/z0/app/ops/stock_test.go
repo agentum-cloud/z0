@@ -141,3 +141,25 @@ func TestRollupConcurrentMoves(t *testing.T) {
 		t.Errorf("8 moves of 2 out of 10: %d kept, %d stored, %d summed; want 5 and 0", kept, stored, summed)
 	}
 }
+
+// TestARefusalTellsAShopperNoStock: a shopper who asks for a move or a hold gets one answer whatever the quantity: below, at and above what is on hand
+// (10), and what is on hand and not held (6).
+func TestARefusalTellsAShopperNoStock(t *testing.T) {
+	t.Parallel()
+	s := newBareShop(t)
+	order, _ := s.order(4)
+	s.Eventually("the order holds its stock", func() bool { return len(s.Items(s.sam, "/reservations?product_id="+s.product)) == 1 })
+	line := s.Items(s.sam, "/sales_order_lines?sales_order_id="+order)[0]["id"].(string)
+	for _, who := range []string{s.eve, s.Customer("bob")} {
+		for _, qty := range []int{5, 0, -1, -6, -7, -10, -11} {
+			if c, out := s.move(who, s.product, qty); !erptest.Refused(c, out, "staff-only") {
+				t.Errorf("a shopper moves %d: %d %v", qty, c, out)
+			}
+		}
+		for _, qty := range []string{"1", "6", "7", "10", "11"} {
+			if c, out, _ := s.Do(who, "POST", "/reservations", `{"product_id":"`+s.product+`","sales_order_id":"`+order+`","sales_order_line_id":"`+line+`","qty":`+qty+`}`); !erptest.Refused(c, out, "default") {
+				t.Errorf("a shopper holds %s: %d %v", qty, c, out)
+			}
+		}
+	}
+}
