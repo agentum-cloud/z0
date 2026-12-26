@@ -52,6 +52,19 @@ describe('App', () => {
     expect(document.title).toBe('Purchase orders · Northwind Orders')
   })
 
+  it('takes the colours that were chosen in another tab, when it is looked at again', () => {
+    open('/app/orders')
+    const { classList } = document.documentElement
+    const jar = vi.spyOn(document, 'cookie', 'get').mockReturnValue('z0_mode=dark')
+    expect(classList.contains('dark')).toBe(false)
+    fireEvent(document, new Event('visibilitychange'))
+    expect(classList.contains('dark')).toBe(true)
+    jar.mockReturnValue('z0_mode=light')
+    fireEvent(document, new Event('visibilitychange'))
+    expect([...classList]).toEqual(['light'])
+    jar.mockRestore()
+  })
+
   it('says where a record is by its name, with a link back to its list, in the header and in the title of the tab', async () => {
     open(`/app/orders/${record.id}`)
     await waitFor(() => {

@@ -140,9 +140,10 @@ function knowsTheKey({ status, problem: { code } }: Failure): boolean {
   return ([400, 409, 412, 422].includes(status) && !['unreadable', 'contention', 'timeout', 'key_reused'].includes(code)) || [GONE, 'forbidden', 'undetermined'].includes(code)
 }
 
-/** How long a toast stays: longer with "Restore" in it, which has to be read and reached. */
+/** How long a toast stays that only says what was done. */
 const TOAST_MS = 5_000
-const RESTORE_MS = 12_000
+/** One that a person has to read, or that has a button to be reached, stays until they put it away: the package counts on while the keyboard is on it. */
+export const STAYS = { duration: Number.POSITIVE_INFINITY, closeButton: true } as const
 
 /**
  * The one job the dialog of the page is about: a question that is open, which the answer about another record never takes the place of, or else the
@@ -190,7 +191,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     const before = told.get(key)
     if (before !== undefined) toast.dismiss(before) // (with no id it takes every toast away)
     told.set(key, toast.success(t(isOwn(action.name) ?`action.done-${action.name}` : 'action.done', { action: action.label, name: clip(name, 60) }), {
-      duration: restore === undefined ? TOAST_MS : RESTORE_MS,
+      ...(restore === undefined ? { duration: TOAST_MS } : STAYS),
       description: now === undefined || field === undefined || !hasMember(now, field.name) ? undefined : t('action.now', { field: fieldLabel(field), value: valueText(field, now) }),
       action:
         now === undefined || restore === undefined

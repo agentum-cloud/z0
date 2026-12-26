@@ -7,7 +7,7 @@
 import { t } from '../i18n'
 import { type Doc, type FieldDoc, type Hypermedia, type Listing, type Result, parseJson } from '../sdk'
 import { durationText } from './duration'
-import { hasMember, member, textOf, words } from './fields'
+import { hasMember, member, numberText, textOf, words } from './fields'
 import { perClient } from './store'
 import { isObject } from './words'
 
@@ -81,7 +81,6 @@ export function groupOf(key: string): string {
   return module === 'z0' ? (known(`setting.group-${area}`) ?? words(area)) : `${words(module)}: ${wordsOf(area).toLocaleLowerCase()}`
 }
 
-const NUMBER = new Intl.NumberFormat()
 /**
  * A setting where it does not stand on its own page: by its name and the part of the app it is of, for two modules may call theirs the same; with its whole key where
  * another that the release declares still reads the same.
@@ -100,7 +99,7 @@ export function valueText({ key, type }: Declared, value: unknown): string {
     if (zero !== undefined) return zero
   }
   if (type === 'duration' && typeof value === 'number') return durationText(value)
-  if (typeof value === 'number') return NUMBER.format(value)
+  if (typeof value === 'number') return numberText(String(value))
   if (typeof value === 'boolean') return t(value ? 'value.yes' : 'value.no')
   return typeof value === 'string' ? words(value) : JSON.stringify(value ?? null)
 }

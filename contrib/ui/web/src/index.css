@@ -45,7 +45,7 @@
 /* The base layer of the shadcn registry: every border and outline takes the theme's colour, and the page its background and text. */
 @layer base {
   * {
-    @apply border-border outline-ring/50;
+    @apply border-border outline-ring;
   }
   body {
     @apply bg-background text-foreground;
@@ -61,9 +61,23 @@
   :is([data-home], form):has(> [data-over='true']) :is(a, button, input, select, textarea, [tabindex='-1']):not([data-over] *) {
     scroll-margin-bottom: var(--foot);
   }
-  /* What the browser draws itself (a scroll bar) is dark with the page. */
+  /* What the browser draws itself (a scroll bar) is dark or light with the page. */
   .dark {
     color-scheme: dark;
+  }
+  .light {
+    color-scheme: light;
+  }
+  /* The headers of a list stay in sight while its rows go by under them, where the page is what scrolls. The ground is that of the headers without what shows
+     through it, and the line is drawn in it: the border of a row of a table does not go along. What has the focus is never under them. */
+  [data-stays] {
+    position: sticky;
+    top: 0;
+    z-index: 2;
+    background: linear-gradient(var(--border), var(--border)) bottom / 100% 1px no-repeat color-mix(in oklab, var(--muted) 50%, var(--card));
+  }
+  [data-slot='table'] tbody :is(a, button) {
+    scroll-margin-top: 4rem;
   }
 }
 
@@ -87,4 +101,78 @@
 }
 [data-slot='sidebar-container'] {
   display: flex;
+}
+
+/* The focus, in the full colour of the ring. The parts of shadcn say it with a shadow of half that colour, which is faint, and which a contrast theme of the device
+   takes away. It lies out of the layers, so it wins over the `outline-none` of a part. */
+:is([data-variant][data-size], [data-slot='radio-group-item']):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+:is([data-slot='input'], [data-slot='textarea'], [data-slot='native-select']):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+/* (the box of the search is drawn around its input, and says the focus for it) */
+search > *:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: -1px;
+}
+search input[data-slot='input']:focus-visible {
+  outline: none;
+}
+/* Of the choices of a menu the one the keyboard is on, and of a list one types over the one that Enter takes: the focus itself stays in the input. */
+[role^='menuitem']:focus-visible,
+[data-slot='command']:has([data-slot='command-input']:focus-visible) [data-slot='command-item'][data-selected='true'] {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+/* A contrast theme of the device draws with its own few colours: no shadow, and no ground of ours. So the focus is a line everywhere, and what is chosen among
+   others is in the two colours the device has for that. */
+@media (forced-colors: active) {
+  :focus-visible {
+    outline: 2px solid Highlight !important;
+    outline-offset: 1px;
+  }
+  /* (the link of a row is its whole row, and its text lies in a box that cuts what is outside of it) */
+  a[data-row]:focus-visible::after {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  :is([aria-pressed='true'], [data-selected-single='true'], [data-range-start='true'], [data-range-middle='true'], [data-range-end='true']) {
+    forced-color-adjust: none;
+    background: Highlight !important;
+    color: HighlightText !important;
+  }
+  [data-slot='radio-group-indicator'] svg {
+    fill: currentColor;
+  }
+}
+
+/* A phone may draw the text at twice its size: the sheet of the menu is as wide as its text, and leaves a way back to the page. */
+[data-mobile='true'] {
+  max-width: calc(100vw - 3rem);
+}
+
+/* On paper there is nothing to press: a list and a record are their words. The names that sort a column are buttons and stay, without their arrows. */
+@media print {
+  aside,
+  main > header,
+  [data-over],
+  [data-sonner-toaster],
+  :is(button, [data-slot='button']):not(thead *),
+  thead svg {
+    display: none !important;
+  }
+  [data-stays] {
+    position: static;
+  }
+  [data-slot='table-container'] {
+    overflow: visible;
+  }
+  tr,
+  li {
+    break-inside: avoid;
+  }
 }

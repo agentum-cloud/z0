@@ -5,21 +5,23 @@ package ui
 
 import (
 	"bytes"
-	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
+	"fmt"
+	"html"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
-	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/contrib/ui/theme"
 )
 
 const (
 	themePath  = "/theme.css" // under the prefix: the stylesheet of the theme in force, for the person who opened the page
+	iconPath   = "/icon.svg"  // under the prefix: the icon of the tab
 	modeCookie = "z0_mode"    // the person's choice of colour mode, written by the page's own script and read here (not a credential)
 	maxAnswer  = 1 << 20      // the most of an answer of the API this handler reads
 )
@@ -42,7 +44,8 @@ func modeOf(r *http.Request) string {
 
 // serveTheme writes the stylesheet of the theme in force for the person of the request: the stored theme the pointer names, read through the
 // API as that person, merged over the application's and z0's own (see [UI.resolve]), and the default on any fault, so the page never loses its
-// colours. It is private to the person (their rules decide what they may read), always asked again and answered 304 when it is unchanged. It
+// colours. It is private to the person (their rules decide what they may read), so no cache keeps it, and it has no ETag: whoever keeps no copy
+// has none to ask about. It goes out in gzip to who reads it, because nothing in it is a secret or a word of the request. It
 // holds both modes (`:root` and `.dark`) whatever the mode of the person: the class of the page decides which applies.
 func (u *UI) serveTheme(w http.ResponseWriter, r *http.Request, api http.Handler) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
@@ -51,25 +54,79 @@ func (u *UI) serveTheme(w http.ResponseWriter, r *http.Request, api http.Handler
 		return
 	}
 	res, fonts := u.resolve(r, api)
-	css := theme.CSS(res, fonts...)
-	sum := sha256.Sum256([]byte(css))
+	css, err := newText([]byte(theme.CSS(res, fonts...)))
+	if err != nil {
+		http.Error(w, "the theme cannot be written", http.StatusInternalServerError)
+		return
+	}
 	h := w.Header()
 	h.Set("Content-Type", "text/css; charset=utf-8")
-	h.Set("Cache-Control", "private, no-cache")
-	h.Set("ETag", `"`+hex.EncodeToString(sum[:16])+`"`)
+	h.Set("Cache-Control", "no-store")
 	h.Add("Vary", "Cookie")
 	h.Set("X-Content-Type-Options", "nosniff")
-	http.ServeContent(w, r, "", time.Time{}, strings.NewReader(css))
+	css.serve(w, r, "")
+}
+
+// initials are the letters of the mark of an application: the first of the first word of its name and of the last ("Northwind Orders" is "NO"), in capitals.
+// The mark at the head of the menu has the same (web/src/shell/menu.ts).
+func initials(name string) string {
+	name, _, _ = strings.Cut(name, "@")
+	words := strings.FieldsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("._-", r) })
+	if len(words) > 2 {
+		words = []string{words[0], words[len(words)-1]}
+	}
+	var letters strings.Builder
+	for _, word := range words {
+		first, _ := utf8.DecodeRuneInString(word)
+		letters.WriteRune(unicode.ToUpper(first))
+	}
+	return letters.String()
+}
+
+// serveIcon draws the icon of the tab: the letters of the application on the colour of the mark at the head of the menu, by the theme in force and the mode of
+// the person. It says the name of the application, so it needs the session as the page does, and no cache keeps it.
+func (u *UI) serveIcon(w http.ResponseWriter, r *http.Request, api http.Handler) {
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		w.Header().Set("Allow", "GET, HEAD")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	res, _ := u.resolve(r, api)
+	mode := theme.Light
+	if modeOf(r) == modeDark {
+		mode = theme.Dark
+	}
+	colour := func(key string) string {
+		v, err := theme.CheckToken(string(mode), key, res.Of(mode)[key]) // the form the grammar builds, never the text that was stored
+		if err != nil {
+			return "currentColor"
+		}
+		return v
+	}
+	h := w.Header()
+	h.Set("Content-Type", "image/svg+xml")
+	h.Set("Cache-Control", "no-store")
+	h.Add("Vary", "Cookie")
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Add("Content-Security-Policy", "default-src 'none'")
+	_, _ = fmt.Fprintf(w, `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 32 32"><rect width="32" height="32" rx="8" fill="%s"/><text x="16" y="16" dy=".36em" text-anchor="middle" font-family="Inter, system-ui, sans-serif" font-weight="600" font-size="16" fill="%s">%s</text></svg>`,
+		colour("sidebar-primary"), colour("sidebar-primary-foreground"), html.EscapeString(initials(u.name)))
+}
+
+// ownTheme is the theme the application gave its schemas, and the font families it hosts; nothing while it is unfit, which every write of a theme then says.
+func (u *UI) ownTheme() (theme.Theme, []string) {
+	clean, err := u.base.checkBase()
+	if err != nil {
+		return theme.Theme{}, nil
+	}
+	return clean, u.base.Fonts
 }
 
 // resolve is the effective tokens for the request and the font families a stack may name: the stored theme over the application's own over z0's
 // default. The application's own tokens are checked as at the write of a theme; while they are unfit, z0's default alone is served. A stored
 // theme that cannot be read, is not in the closed grammar or falls under the contrast floor is not served: the theme of the application is.
 func (u *UI) resolve(r *http.Request, api http.Handler) (theme.Resolved, []string) {
-	base, fonts := theme.Theme{}, []string(nil)
-	if clean, err := u.base.checkBase(); err == nil {
-		base, fonts = clean, u.base.Fonts
-	}
+	base, fonts := u.ownTheme()
 	fallback := theme.Merge(theme.Theme{}, base, theme.Default())
 	stored, ok := u.stored(r, api, fonts)
 	if !ok {

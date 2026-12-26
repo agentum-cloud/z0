@@ -74,6 +74,31 @@ export function isJSON(field: FieldDoc, value: unknown): value is object {
   return typeof value === 'object' && value !== null && !(field.type === 'file' && 'name' in value)
 }
 
+/** The most digits after the point that a browser formats. */
+const MOST_DIGITS = 100
+const NUMBERS = new Map<string, Intl.NumberFormat>()
+
+function formatOf(useGrouping: 'always' | 'min2', digits: number): Intl.NumberFormat {
+  const key = `${useGrouping} ${String(digits)}`
+  const known = NUMBERS.get(key) ?? new Intl.NumberFormat(undefined, { useGrouping, minimumFractionDigits: digits, maximumFractionDigits: digits })
+  NUMBERS.set(key, known)
+  return known
+}
+
+/** Whether this browser formats a number from its text, digit by digit. An older one makes a float of it first, and then no number is formatted at all. */
+const EXACT = new Intl.NumberFormat('en', { useGrouping: 'always', minimumFractionDigits: 3 }).format('12345678901234567890.125' as Intl.StringNumericLiteral) === '12,345,678,901,234,567,890.125'
+
+/**
+ * A number of the service as the person writes one, with every digit it has: 1250000.00 is "1,250,000.00", or "1.250.000,00". A decimal is always in groups of
+ * thousands, a whole number from five digits on, so that a year stays 2026. It is for reading alone: an input, the address and what is sent hold the text of
+ * the service.
+ */
+export function numberText(text: string, isDecimal = text.includes('.')): string {
+  const digits = /^-?\d+(?:\.(\d+))?$/.exec(text)
+  const after = digits?.[1]?.length ?? 0
+  return EXACT && digits !== null && after <= MOST_DIGITS ? formatOf(isDecimal ? 'always' : 'min2', after).format(text as Intl.StringNumericLiteral) : text
+}
+
 /** A size in the unit a person reads: `1.5 MB`. */
 export function bytes(size: number): string {
   const units = ['byte', 'kilobyte', 'megabyte', 'gigabyte']
@@ -190,17 +215,18 @@ export function exactValue(field: FieldDoc, value: unknown): string {
   return date.getTime() % 1000 === 0 && !/\.\d*[1-9]/.test(String(value)) ? TIME_EXACT.format(date) : String(value)
 }
 
-/** A value as text: Yes or No for a Bool, a time and a day in the language of the browser, a file as its name and size, another object as its JSON. */
+/** A value as text: a number with its thousands marked, Yes or No for a Bool, a time and a day in the language of the browser, a file as its name and size, another object as its JSON. */
 export function formatValue(field: FieldDoc, value: unknown): string {
   switch (typeof value) {
     case 'string': {
+      if (isNumber(field)) return numberText(value, field.type === 'decimal')
       const day = field.type === 'date' ? startOf(value) : undefined
       if (day !== undefined) return DAY.format(day)
       const date = field.type === 'time' ? new Date(value) : undefined
       return date === undefined || Number.isNaN(date.getTime()) ? value : TIME.format(date)
     }
     case 'number':
-      return String(value)
+      return isNumber(field) ? numberText(String(value), field.type === 'decimal') : String(value)
     case 'boolean':
       return t(value ? 'value.yes' : 'value.no')
     case 'object':

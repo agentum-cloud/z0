@@ -100,6 +100,9 @@ interface ActionButtonProps {
   className: string
 }
 
+/** The least a button is high; it grows with a long name, which goes on in a second line: a button that is cut would run what nobody could read. */
+const HIGH = { sm: 'min-h-8 py-1.5', default: 'min-h-9 py-2', lg: 'min-h-10 px-3 py-2' } as const
+
 /** An action that has a button of its own. */
 function ActionButton({ target, action, running, size, variant, className }: ActionButtonProps) {
   const { press } = runnerOf(useHypermedia())
@@ -109,14 +112,14 @@ function ActionButton({ target, action, running, size, variant, className }: Act
       variant={variant}
       size={size}
       aria-disabled={running !== undefined}
-      className={cn(WAITING, className)}
+      className={cn(WAITING, 'h-auto shrink whitespace-normal', HIGH[size], className)}
       onClick={(event) => {
         // (a double click presses the button that the answer to the first click has put in its place)
         if (event.detail < 2) press(target, action, event.currentTarget)
       }}
     >
       {own && <LoaderCircle aria-hidden="true" className="animate-spin" />}
-      <bdi className="truncate">{own ? t('action.running') : words(action)}</bdi>
+      <bdi className="max-w-full wrap-break-word">{own ? t('action.running') : words(action)}</bdi>
     </Button>
   )
 }
@@ -130,7 +133,7 @@ export function RecordActions({ target, bar }: { target: Target; bar: boolean })
   const rest = actions.filter((action) => !first.includes(action))
   const waits = waitsOf(target.doc).length > 0 // (what the record is there for is to be asked for first: no other action takes its place)
   return (
-    <div data-over={bar} className={cn('flex items-center gap-2', bar && [FOOT, 'mt-auto'])}>
+    <div data-over={bar} className={cn('flex items-center gap-2', bar && [FOOT, 'mt-auto flex-wrap items-stretch'])}>
       {first.map((action, i) => (
         <ActionButton
           key={action.name}
@@ -139,10 +142,10 @@ export function RecordActions({ target, bar }: { target: Target; bar: boolean })
           running={running}
           variant={i === 0 && !action.asks && !waits ? 'default' : 'outline'}
           size={bar ? 'lg' : 'default'}
-          className={cn('min-w-24', bar && 'min-w-0 flex-1')}
+          className={cn('min-w-24', bar && 'min-w-auto flex-1')}
         />
       ))}
-      {rest.length > 0 && <ActionMenu target={target} actions={rest} running={running} label={t('action.more')} size={bar ? 'icon-lg' : 'icon'} variant="outline" className={bar ? 'ml-auto' : undefined} />}
+      {rest.length > 0 && <ActionMenu target={target} actions={rest} running={running} label={t('action.more')} size={bar ? 'icon-lg' : 'icon'} variant="outline" className={bar ? 'ml-auto self-center' : undefined} />}
     </div>
   )
 }
@@ -158,7 +161,7 @@ export function CardActions({ target, name, path }: { target: Target; name: stri
   return (
     // (it has the focus when the button of an action went with the action: lib/focus.ts)
     <fieldset aria-label={t('action.row', { name })} data-record={link(target.doc, 'self')} tabIndex={-1} className="flex items-center justify-between gap-2 rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
-      {first === undefined ? <span /> : <ActionButton key={first.name} target={target} action={first} running={running} variant="outline" size="sm" className="min-w-0" />}
+      {first === undefined ? <span /> : <ActionButton key={first.name} target={target} action={first} running={running} variant="outline" size="sm" className="min-w-auto" />}
       {(rest.length > 0 || edit !== undefined) && <ActionMenu target={target} actions={rest} edit={edit} running={running} label={t('action.row', { name })} size="icon-sm" variant="ghost" className="text-muted-foreground" />}
     </fieldset>
   )
@@ -172,5 +175,5 @@ export function RowActions({ target, name, path }: { target: Target; name: strin
   const running = useRunning(target)
   if (!hasRowActions(target.doc)) return null
   const edit = editOf(target.doc) === undefined ? undefined : `${path}/edit`
-  return <ActionMenu target={target} actions={actionsOf(target.doc)} edit={edit} running={running} label={t('action.row', { name })} size="icon-sm" variant="ghost" className="relative z-1 text-muted-foreground" />
+  return <ActionMenu target={target} actions={actionsOf(target.doc)} edit={edit} running={running} label={t('action.row', { name })} size="icon-sm" variant="ghost" className="relative z-1 text-muted-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-1.5" />
 }

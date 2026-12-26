@@ -7,7 +7,7 @@
 // names an application gave (of its actions, inputs, modules) stay its names. The sentences are the catalogue's (locales/en.json, `words.*`).
 import { t } from '../i18n'
 import type { FieldDoc } from '../sdk'
-import { exactValue, fieldLabel, spaced, words } from './fields'
+import { exactValue, fieldLabel, numberText, spaced, words } from './fields'
 import { look, reveal } from './looks'
 import { refOptions } from './refs'
 
@@ -268,7 +268,7 @@ export function reference(place: Place, ref: string): Phrase {
 /** A value of the grammar, beside the field it is compared with. */
 export function operand(place: Place, resource: string, value: unknown, beside: Beside = {}): Phrase {
   const number = numberOf(value)
-  if (number !== undefined) return bold(number)
+  if (number !== undefined) return bold(numberText(number))
   if (typeof value === 'string') {
     if (beside.list !== undefined) return KNOWN[beside.list].has(value) ? phrase(`words.${beside.list}-${value}`) : quoted(value)
     if (ID.test(value) && beside.who === true) return [{ kind: 'who', text: value }]

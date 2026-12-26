@@ -113,6 +113,8 @@ const cut = (): Answer => { throw new TypeError('Failed to fetch') }
 const settled = (ms = 30) => act(() => new Promise((resolve) => setTimeout(resolve, ms)))
 /** What is said to be wrong with a field, by the text its input is joined to. */
 const faultOf = (input: HTMLElement) => [input.getAttribute('aria-invalid'), ...(input.getAttribute('aria-describedby') ?? '').split(' ').filter((one) => one.endsWith('wrong')).map((one) => document.getElementById(one)?.textContent)]
+/** What the form says to whoever does not see it. */
+const heard = () => screen.getAllByRole('status').map((one) => one.textContent).join('')
 const changed = () => problemOf(412, 'Precondition Failed', 'the record changed since the If-Match version; fetch it again', 'precondition_failed')
 const value = (input: HTMLElement) => (input instanceof HTMLInputElement || input instanceof HTMLTextAreaElement || input instanceof HTMLSelectElement ? input.value : '')
 
@@ -178,8 +180,18 @@ describe('a new record', () => {
     expect(faultOf(total)).toEqual(['false'])
     fireEvent.blur(total)
     await waitFor(() => { expect(faultOf(total)).toEqual(['true', 'Write a whole number with no marks in it, such as 1200.']) })
+    expect(heard()).toBe('Total: Write a whole number with no marks in it, such as 1200.') // once, by the name of the field
+    expect(screen.queryByRole('alert')).toBeNull()
+    fireEvent.change(total, { target: { value: 'xy' } })
+    await settled()
+    expect([faultOf(total), heard()]).toEqual([['false'], '']) // what is typed over is not judged at every letter
+    fireEvent.blur(total)
+    await waitFor(() => { expect(faultOf(total)[0]).toBe('true') })
+    expect(heard()).toMatch(/^Total: /) // the same fault is said again
     fireEvent.change(total, { target: { value: '12' } })
-    await waitFor(() => { expect(faultOf(total)).toEqual(['false']) }) // and from then on as it is typed
+    fireEvent.blur(total)
+    await settled()
+    expect([faultOf(total), heard()]).toEqual([['false'], ''])
 
     const number = await field('Number')
     number.focus()
@@ -190,6 +202,7 @@ describe('a new record', () => {
     await waitFor(() => { expect(faultOf(number)).toEqual(['true', 'Fill this in.']) })
     expect(faultOf(screen.getByRole('combobox', { name: /^Customer/ }))).toEqual(['true', 'Choose one.'])
     await waitFor(() => { expect(document.activeElement).toBe(number) })
+    expect(heard()).toBe('2 fields are not right yet. Number: Fill this in.')
     expect(sent()).toEqual([])
   })
 
@@ -533,8 +546,10 @@ describe('an edit', () => {
       expect(await text()).toContain('Contactme@example.com')
       expect(await text()).not.toContain('Total')
       expect(screen.queryByLabelText(/^Website/)).toBeNull()
-      fireEvent.click(within((await lost()) as HTMLElement).getAllByRole('button', { name: 'Copy' })[0] ?? document.body)
+      fireEvent.click(within((await lost()) as HTMLElement).getAllByRole('button', { name: /^Copy: (Website|Contact)$/ })[0] ?? document.body)
       await waitFor(() => { expect(copied).toHaveLength(1) })
+      expect(await screen.findByRole('button', { name: /^Copied: / })).toBeTruthy()
+      await waitFor(() => { expect(screen.queryByRole('button', { name: /^Copied: / })).toBeNull() }, { timeout: 4000 }) // it can be pressed again
       expect(['https://example.com/mine', 'me@example.com']).toContain(copied[0])
       await press('Save') // which takes the notice away, and not this
       await waitFor(() => { expect(sent()).toHaveLength(2) })
@@ -725,7 +740,8 @@ describe('what was typed', () => {
     await agree('Leave')
     await screen.findByRole('heading', { level: 1, name: 'Customers' })
     lose()
-    expect(await screen.findByText(/^We do not know whether it was done: Create/)).toBeTruthy()
+    const told = (await screen.findByText(/^We do not know whether it was done: Create/)).closest('li') ?? document.body
+    fireEvent.click(within(told).getByRole('button', { name: 'Close' })) // (it stays until then: whoever looks away has to learn it)
     expect(screen.queryByText(/^Not done/)).toBeNull()
   })
 
@@ -989,9 +1005,9 @@ describe('what a service shows once', () => {
     await press('Create')
     const dialog = await screen.findByRole('alertdialog', { name: 'Keep this now: SO-1' })
     expect(value(within(dialog).getByLabelText('Key'))).toBe('z0k_secret-value')
-    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: { writeText: () => Promise.reject(new Error('no')) } })
-    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy' }))
-    expect(await within(dialog).findByRole('button', { name: 'Copy it by hand' })).toBeTruthy() // a button that did nothing would be taken for one that did
+    Object.defineProperty(navigator, 'clipboard', { configurable: true, value: undefined }) // (over plain http there is none)
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Copy: Key' }))
+    expect(await within(dialog).findByRole('button', { name: 'Copy it by hand: Key' })).toBeTruthy() // a button that did nothing would be taken for one that did
     fireEvent.keyDown(dialog, { key: 'Escape' })
     expect(screen.getByRole('alertdialog')).toBeTruthy()
     fireEvent.click(await button('I have kept it'))

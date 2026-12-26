@@ -33,6 +33,9 @@ export function refOptions(field: FieldDoc): RefOptions | undefined {
   return field.type === 'ref' && typeof options === 'object' && 'href' in options && options.value === 'id' ? options : undefined
 }
 
+/** Whether a screen says a record by this field, whose name it has still to read when the row is there. */
+export const isNamed = (field: FieldDoc): boolean => refOptions(field) !== undefined
+
 /** The target and the id of a Ref field of a record; undefined for a field that is no Ref, has no value, or whose value is not a UUID. */
 export function refOf(field: FieldDoc, doc: object): { readonly href: string; readonly id: string } | undefined {
   const options = refOptions(field)

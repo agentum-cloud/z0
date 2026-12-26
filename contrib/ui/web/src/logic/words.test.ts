@@ -202,7 +202,7 @@ describe('a comparison', () => {
   it('keeps the number and its side', () => {
     const sides = ['gt', 'gte', 'lt', 'lte', 'eq', 'ne'].map((op) => about({ field: 'discount_pct', [op]: 10 }))
     expect(sides).toEqual([' whose discount in % is above 10', ' whose discount in % is 10 or more', ' whose discount in % is below 10', ' whose discount in % is 10 or less', ' whose discount in % is 10', ' whose discount in % is not 10'])
-    expect(says(parseJson('{"field":"discount_pct","gt":12345678901234567890.123}'))).toContain('above 12345678901234567890.123')
+    expect(says(parseJson('{"field":"discount_pct","gt":12345678901234567890.123}'))).toContain('above 12,345,678,901,234,567,890.123') // (every digit: no number of JavaScript holds it)
   })
 
   it('says an instant to the second, an empty field, a yes and a length of time', () => {

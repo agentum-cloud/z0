@@ -193,6 +193,33 @@ export async function onPhone(page: Page, size = { width: 390, height: 844 }): P
   await expect(page.locator('[data-slot="sidebar-container"]')).toHaveCount(0)
 }
 
+/** Opens an order whose two actions have the names a whole sentence long that an application may give them; none of them is ever pressed. */
+export async function showLongActions(page: Page): Promise<void> {
+  const { order } = await make(page)
+  await page.route(`**/app/api${order.path}`, async (route) => {
+    const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+    const doc = (await response.json()) as { _controls: Record<string, object> }
+    const { pay = {}, cancel = {}, ...others } = doc._controls
+    await route.fulfill({ response, json: { ...doc, _controls: { release_to_the_warehouse: pay, hold_until_the_customer_has_paid: cancel, ...others } } })
+  })
+  await showMade(page, order)
+  await expect(page.getByRole('button', { name: 'Release to the warehouse' })).toBeVisible()
+}
+
+/** The text as large as a person may set it for their device: twice its size. */
+export const inLargeText = (page: Page) =>
+  page.evaluate(() => {
+    document.documentElement.style.fontSize = '200%'
+  })
+
+/** The 30th row of a list, near the top of the window: what a person sees who has scrolled a screen or two. */
+export async function scrollToRow30(page: Page): Promise<void> {
+  await names(page).nth(29).evaluate((link) => {
+    window.scrollTo(0, window.scrollY + link.getBoundingClientRect().top - 200)
+  })
+  await expect(names(page).nth(29)).toBeInViewport()
+}
+
 const NOWHERE = '/orders/00000000-0000-4000-8000-000000000000'
 
 /** The part of a page with a form that no other screen has. */

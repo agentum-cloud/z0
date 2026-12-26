@@ -51,8 +51,8 @@ func themeCSSFor(t *testing.T, api http.Handler, cookie string) string {
 	if w.Code != 200 || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/css") {
 		t.Fatalf("GET /app/theme.css = %d %s", w.Code, w.Header().Get("Content-Type"))
 	}
-	if cc := w.Header().Get("Cache-Control"); cc != "private, no-cache" || w.Header().Get("ETag") == "" {
-		t.Errorf("Cache-Control %q, ETag %q: the stylesheet of one person is never shared and is asked again", cc, w.Header().Get("ETag"))
+	if cc := w.Header().Get("Cache-Control"); cc != "no-store" || w.Header().Get("ETag") != "" {
+		t.Errorf("Cache-Control %q, ETag %q: the stylesheet of one person is kept nowhere, so nothing is asked about a copy", cc, w.Header().Get("ETag"))
 	}
 	return w.Body.String()
 }

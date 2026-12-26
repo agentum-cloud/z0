@@ -275,6 +275,8 @@ describe('describe', () => {
     ['total', 'total_gte=5', 'from 5'],
     ['total', 'total_lte=9', 'up to 9'],
     ['total', 'total_gt=5&total_lt=9', 'over 5, under 9'],
+    ['total', 'total_gte=12000&total_lte=1200000', '12,000 to 1,200,000'],
+    ['total', 'total_gt=12000', 'over 12,000'],
     ['total', 'total_null=true', 'Empty'],
     ['total', 'total_null=false', 'Not empty'],
     ['number', 'number=SO-1', 'SO-1'],

@@ -190,7 +190,9 @@ func TestThePageConfigNamesTheFilesAndEachIsServedImmutable(t *testing.T) {
 	}
 	var named []string
 	for _, f := range filesIn.FindAllStringSubmatch(a.body, -1) {
-		named = append(named, f[1])
+		if path.Ext(f[1]) != ".woff2" { // (the font of the head: TestTheHeadOfThePage)
+			named = append(named, f[1])
+		}
 	}
 	slices.Sort(named)
 	if !slices.Equal(named, c.Assets) || len(named) < 2 {

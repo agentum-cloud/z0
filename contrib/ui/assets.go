@@ -18,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 )
 
 // distFiles is the build of web/ (pnpm run build writes it, and dist.hash with it; TestTheBundleIsTheBuildOfTheSources fails when the sources
@@ -40,13 +41,17 @@ const (
 // bundle is a built web app: the page (index.html) and the files it names, which the manifest of the build lists.
 type bundle struct {
 	fsys    fs.FS
-	page    string            // index.html, with its placeholders; "" when the build has none
-	entry   string            // the URL path of the script that starts the app
-	paths   map[string]string // the URL path of each file served by its hashed name, to its name in fsys
-	notices bool              // fsys has the notices file, served at noticesPath
+	page    string                          // index.html, with its placeholders; "" when the build has none
+	entry   string                          // the URL path of the script that starts the app
+	paths   map[string]string               // the URL path of each file served by its hashed name, to its name in fsys
+	notices bool                            // fsys has the notices file, served at noticesPath
+	texts   func() (map[string]text, error) // the scripts and the stylesheets by their names in fsys, read and packed at the first call (New) and kept
 }
 
-// defaultBundle is the one this module ships.
+// embedded is the bundle this module ships. It is read and packed once for a program, however many interfaces are made of it, and is never changed.
+var embedded = sync.OnceValues(defaultBundle)
+
+// defaultBundle reads the one this module ships.
 func defaultBundle() (*bundle, error) {
 	dist, err := fs.Sub(distFiles, "dist")
 	if err != nil {
@@ -180,10 +185,26 @@ func loadBundle(fsys fs.FS) (*bundle, error) {
 	if info, err := fs.Lstat(fsys, noticesName); err == nil && info.Mode().IsRegular() {
 		b.notices = true
 	}
+	b.texts = sync.OnceValues(func() (map[string]text, error) { return textsOf(fsys, b.paths) })
 	return b, nil
 }
 
-// ServeHTTP serves one file of the bundle at its exact path. The names are content hashes, so a file never changes under its name.
+// latinFont is what the path of the font of the interface begins with in every build, before the hash of its content: the letters of most languages, the one
+// file of a font that every page needs (web/src/index.css).
+const latinFont = assetsPrefix + "/inter-latin-wght-normal-"
+
+// font is the path of that file, or empty: a build of the application may have none.
+func (b *bundle) font() string {
+	for _, p := range slices.Sorted(maps.Keys(b.paths)) {
+		if strings.HasPrefix(p, latinFont) && strings.HasSuffix(p, ".woff2") {
+			return p
+		}
+	}
+	return ""
+}
+
+// ServeHTTP serves one file of the bundle at its exact path, a script and a stylesheet in gzip to who reads it. The names are content hashes, so a file never
+// changes under its name, and no answer needs an ETag.
 func (b *bundle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	name, ok := b.paths[r.URL.Path]
 	cache, kind := "public, max-age=31536000, immutable", ""
@@ -207,6 +228,15 @@ func (b *bundle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if kind != "" {
 			w.Header().Set("Content-Type", kind)
+		}
+		texts, err := b.texts()
+		if err != nil { // (New has read them, and refused what cannot be read)
+			http.Error(w, "the file cannot be read", http.StatusInternalServerError)
+			return
+		}
+		if t, ok := texts[name]; ok {
+			t.serve(w, r, name)
+			return
 		}
 		http.ServeFileFS(w, r, b.fsys, name)
 	}

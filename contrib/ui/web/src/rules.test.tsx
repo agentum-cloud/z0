@@ -588,6 +588,15 @@ describe('nobody approves what they were not shown', () => {
     expect([page.approve, page.why, exact()]).toEqual([why === YES, why, list])
   })
 
+  it('of an amount has it as the person writes one, both ways, and in the exact list as the service has it', async () => {
+    const fields = [...QUOTE_FIELDS, { name: 'amount', type: 'decimal' }]
+    open(`/approval_requests/${REQUEST}`, { quote: quote({ _fields: fields, amount: '125000.00' }), requests: [request({ operation: 'patch_quote', input: { amount: '1250000.00' } })] })
+    expect((await drawn()).approve).toBe(true)
+    expect(document.body.textContent).toContain('1,250,000.00 instead of 125,000.00')
+    fireEvent.click(screen.getByRole('button', { name: /^Exactly/ }))
+    expect(exact()).toEqual(['amount: "125000.00" → "1250000.00"'])
+  })
+
   it('an edit of a value with members is merged into it, which the page shows, and a list of what changes is of the outcome', async () => {
     const fields = [...QUOTE_FIELDS, { name: 'extra', type: 'json' }]
     open(`/approval_requests/${REQUEST}`, { quote: quote({ _fields: fields, extra: { a: 1, b: 2 } }), requests: [request({ operation: 'patch_quote', input: { extra: { a: 3, b: null } } })] })

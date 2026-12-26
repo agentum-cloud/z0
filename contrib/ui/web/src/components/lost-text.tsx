@@ -35,7 +35,7 @@ export function LostText({ fields, lost }: { fields: readonly FieldDoc[]; lost: 
                 </dt>
                 <dd className="flex min-w-0 items-start justify-between gap-2">
                   <bdi className="max-h-40 min-w-0 overflow-y-auto wrap-anywhere whitespace-pre-wrap">{slot.field.writeOnly === true ? t('form.hidden') : id ? t('ref.unavailable') : <Shown slot={slot} held={held} />}</bdi>
-                  {TYPED.has(slot.kind) && typeof held === 'string' && held !== '' && !id && <CopyButton text={held} size="sm" />}
+                  {TYPED.has(slot.kind) && typeof held === 'string' && held !== '' && !id && <CopyButton text={held} of={fieldLabel(slot.field)} size="sm" />}
                 </dd>
               </div>
             )

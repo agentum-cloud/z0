@@ -24,6 +24,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The account says how many recovery codes are left and makes new ones, and the page of the codes has a button that copies them. When the button that turns the second factor on is pressed twice, or its answer is lost, the page says that the factor is on and where new codes are made: before, the codes were gone and only an administrator helped.
 - `identity.Page` has `Renewed`: the page `recovery_codes` shows codes that take the place of others. An application that writes this page itself says so there.
 - A password manager that can be told (`signalAllAcceptedCredentials`) forgets a passkey that was removed.
+- The tab of z0 UI has an icon, `GET /app/icon.svg`: the first letters of the application in the colours of its theme, for who is signed in ([docs/ui.md](docs/ui.md#the-pages)). A `ui.Page` cannot be at `/icon.svg`.
+- A list and a record of z0 UI print without the menu, the buttons and the filters.
 
 ### Changed
 
@@ -32,6 +34,16 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The sign-in of `contrib/identity` offers a passkey only where one is taken: with `identity.WithPasskeys` and origins that do not hold the issuer's, `Page.Options` is `""`, and the pages have no button for one.
 - The routes of a person's own account answer 403 where the rows hide the person's own record from the write, as where they refuse it: it was a 503, and a line of error in the log.
 - The sign-in says what a passkey is, and marks no field when a passkey is refused. The field that has the focus names what the page says before it, for a person who hears the page; a password that is shown is neither corrected nor capitalised.
+- z0 UI opens in about a third of the time on a slow line: its scripts, its stylesheets and the theme go out in gzip, those of your own build (`ui.Bundle`) too, and the font is asked for at once. The answers of the API and the page are not compressed ([docs/ui.md](docs/ui.md#the-pages) says why).
+- z0 UI shows a number as the person writes one: a `Decimal` always with its thousands marked, an `Int` from five digits on. An input, the address and the exact list of an approval keep it as the API has it.
+- `GET /app/theme.css` has no `ETag` any more: every answer under the prefix is `no-store`, so no browser had a copy to ask about.
+- The pages of z0 UI send `Cross-Origin-Opener-Policy: same-origin-allow-popups`.
+
+### Fixed
+
+- z0 UI, of what a person could not reach: the headers of a list stay while it scrolls; the name of a record in a list has one line and does not move the rows when it comes; the long name of an action is read whole on a phone; the filter of a number takes a sign and a comma from the keys of a phone; the focus is a line of the full colour, and is seen in a contrast theme of the device; a word of a heading is not broken when the text is set large.
+- z0 UI, of what a person could not hear: a search that finds nothing, a choice that is not there, a copy that was refused. A fault of a form is said once, when the field is left, with the name of the field, and not at every letter.
+- A message that a form was left before its answer came, and one that offers "Restore", stay until they are put away.
 
 ## v0.7.0 - 2026-12-26
 

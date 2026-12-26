@@ -1,9 +1,9 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import type { FieldDoc } from '../sdk'
-import { canLead, canName, isBlank, nameText, recordName, textOfName, words } from './fields'
+import { canLead, canName, exactValue, formatValue, isBlank, nameText, numberText, recordName, textOfName, words } from './fields'
 
 const ID = 'c51e9a7a-98ee-4cc8-b8d4-db0839f0ef9b'
 const field = (name: string, type: string, more: Partial<FieldDoc> = {}): FieldDoc => ({ name, type, ...more })
@@ -39,6 +39,46 @@ describe('words', () => {
   it('are those of the name, with a short form as people write it, and a word that only begins like one as it is', () => {
     expect(['purchase_order_id', 'api_keys', 'oauth_grants', 'redirect_uris', 'last_ip', 'apiary', 'constructor', ''].map(words)).toEqual(
       ['Purchase order id', 'API keys', 'OAuth grants', 'Redirect URIs', 'Last IP', 'Apiary', 'Constructor', ''])
+  })
+})
+
+describe('a number', () => {
+  it.each([
+    ['decimal', '1250000.00', '1,250,000.00'],
+    ['decimal', '1250.5', '1,250.5'],
+    ['decimal', '999.90', '999.90'],
+    ['decimal', '-0.05', '-0.05'],
+    ['decimal', '12345678901234567890.123456789012345678901234', '12,345,678,901,234,567,890.123456789012345678901234'], // (as no float holds it)
+    ['decimal', '10000', '10,000'],
+    ['int', 2026, '2026'],
+    ['int', 9999, '9999'],
+    ['int', 10000, '10,000'],
+    ['int', -1250000, '-1,250,000'],
+    ['int', '20000', '20,000'], // (of the address)
+    ['string', '1250000', '1250000'],
+    ['duration', 1209600000, '1209600000'],
+  ] as const)('of the type %s, %s, is "%s"', (type, value, want) => {
+    expect(formatValue(field('x', type), value)).toBe(want)
+    expect(exactValue(field('x', type), value)).toBe(want)
+  })
+
+  it('that is none, or has more digits than a browser formats, is as it is written', () => {
+    for (const text of ['1e21', '', 'none', `0.${'1'.repeat(101)}`]) expect(numberText(text)).toBe(text)
+  })
+
+  it('is as it is written in a browser that would make a float of it first', async () => {
+    const own = Object.getOwnPropertyDescriptor(Intl.NumberFormat.prototype, 'format') ?? {}
+    Object.defineProperty(Intl.NumberFormat.prototype, 'format', {
+      configurable: true,
+      get(this: Intl.NumberFormat) {
+        const exact = own.get?.call(this) as (value: number) => string
+        return (value: string) => exact(Number(value))
+      },
+    })
+    vi.resetModules()
+    const late = await import('./fields')
+    expect([late.numberText('12345678901234567.25'), late.numberText('2026')]).toEqual(['12345678901234567.25', '2026'])
+    Object.defineProperty(Intl.NumberFormat.prototype, 'format', own)
   })
 })
 

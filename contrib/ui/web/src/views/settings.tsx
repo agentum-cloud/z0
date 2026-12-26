@@ -115,7 +115,7 @@ function OfSetting({ setting, create, each, here, again }: { setting: Setting; c
       {open && (change !== undefined || remove !== undefined) && (
         <div className="flex flex-wrap items-start gap-2 md:justify-end">
           {remove !== undefined && isWrite(remove) && (
-            <Button variant="ghost" size="sm" onClick={act(backAction(setting, remove, again))}>
+            <Button variant="ghost" size="sm" aria-label={t('setting.name-of', { action: t('action.asks', { action: t('setting.back') }), name: titleOf(key) })} onClick={act(backAction(setting, remove, again))}>
               {t('action.asks', { action: t('setting.back') })}
             </Button>
           )}
@@ -143,6 +143,7 @@ function GoneSetting({ doc, again }: { doc: Doc; again: () => void }) {
       <Button
         variant="outline"
         size="sm"
+        aria-label={t('setting.name-of', { action: t('action.asks', { action: yes }), name: key })}
         onClick={(event) => {
           if (event.detail < 2) press({ doc: { _links: doc._links }, fields: [] }, action, event.currentTarget)
         }}

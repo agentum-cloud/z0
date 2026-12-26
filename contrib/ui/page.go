@@ -86,7 +86,7 @@ func (u *UI) checkPages(ops []z0.Operation) (errs []error) {
 		switch {
 		case !cleanPrefix(p.path):
 			fault("has no clean path: segments of letters, digits and -._~!$&'()*+,;=:@ (no escape), after a / and with none at the end")
-		case first == "api" || p.path == themePath:
+		case first == "api" || p.path == themePath || p.path == iconPath:
 			fault("is at a path of this module's own")
 		case seen[p.path]:
 			fault("is given twice")

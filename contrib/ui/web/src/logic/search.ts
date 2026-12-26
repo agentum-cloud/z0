@@ -25,6 +25,8 @@ export interface Facet {
   readonly kind: Kind
   /** The parameter of each test there is, as the control describes it. */
   readonly ops: ReadonlyMap<Op, FieldDoc>
+  /** The least a number of the field may be, where it has one. */
+  readonly minimum?: number
 }
 
 /** What the address asks: each filter by the name of its parameter, the order, and the cursor of the page. */
@@ -65,7 +67,7 @@ export function searchable(fields: readonly FieldDoc[], control: Control | undef
       const param = params.get(field.name + SUFFIX[op])
       return param === undefined ? [] : [[op, param] as const]
     }))
-    return ops.size === 0 ? [] : [{ name: field.name, label: fieldLabel(field), kind: kindOf(field, ops), ops }]
+    return ops.size === 0 ? [] : [{ name: field.name, label: fieldLabel(field), kind: kindOf(field, ops), ops, ...(field.minimum === undefined ? {} : { minimum: field.minimum }) }]
   })
   return { control, facets, sort: params.get('sort') }
 }
@@ -334,6 +336,10 @@ export function describe(facet: Facet, query: Query, nameOf: (facet: Facet, id: 
     if (isEnum(param)) return words(text)
     return param.type === 'bool' ? t(text === 'true' ? 'value.yes' : 'value.no') : formatValue(param, text)
   }
+  const end = (op: Op): string | undefined => {
+    const text = tests.get(op)
+    return text === undefined ? undefined : value(op, text)
+  }
   const span = (from: string | undefined, to: string | undefined): string[] =>
     from === undefined && to === undefined ? [] : [from === undefined ? t('filter.to', { value: to ?? '' }) : to === undefined ? t('filter.from', { value: from }) : from === to ? from : t('filter.between', { from, to })]
   const say = (op: Op, key: string): string[] => {
@@ -343,7 +349,7 @@ export function describe(facet: Facet, query: Query, nameOf: (facet: Facet, id: 
   const picked = chosen(facet, query)
   const isDay = facet.kind === 'day'
   const days = isDay ? daysOf(facet, query) : {}
-  const [from, to] = isDay ? [days.from, days.to].map((day) => (day === undefined ? undefined : dayText(day))) : [tests.get('gte'), tests.get('lte')]
+  const [from, to] = isDay ? [days.from, days.to].map((day) => (day === undefined ? undefined : dayText(day))) : [end('gte'), end('lte')]
   const empty = tests.get('null')
   return [
     ...(picked.length === 0 ? [] : [facet.kind === 'none' || picked.length > (facet.kind === 'ref' ? 1 : 2) ? t('filter.chosen', { count: picked.length }) : picked.map((item) => value('in', item)).join(', ')]),

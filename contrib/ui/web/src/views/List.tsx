@@ -141,6 +141,7 @@ export function List({ plural, title, one, at }: { plural: string; title: string
   const asRead = page?.listed.rows
   const rows = useMemo(() => latestRows(became, asRead ?? []), [became, asRead])
   const draw = { plural, title, fields: basis?.fields ?? [], rows, columns, visible, busy, onOpen: open }
+  const none = loaded.state === 'failed' || page === undefined || rows.length > 0 ? undefined : page.places.length > 1 || page.places[0]?.cursor !== '' ? NONE_HERE : filtered ? NONE_FOUND : NONE_YET
   const order = can === undefined || basis === undefined || rows.length === 0 ? undefined : sortText(can, basis.fields, query)
   return (
     <section ref={root} className="flex min-w-0 flex-1 flex-col gap-4">
@@ -166,10 +167,11 @@ export function List({ plural, title, one, at }: { plural: string; title: string
         )}
         {basis?.create === true && <NewLink plural={plural} one={one} short={narrow} />}
       </Heading>
+      {basis === undefined && loaded.state === 'loading' && <Skeleton className={cn('h-9', !narrow && 'max-w-64')} />}
       {basis !== undefined && (basis.first.size > 0 || filtered) && <ListToolbar basis={basis} query={query} change={change} onReset={reset} resets={resets} narrow={narrow} />}
       {leftOut.length > 0 && can !== undefined && <LeftOut names={[...new Set(leftOut.map((name) => paramLabel(can, name)))]} />}
       <div ref={results} data-home tabIndex={-1} className="flex scroll-mt-4 flex-col gap-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        {loaded.state === 'loading' && page === undefined && <Loading />}
+        {loaded.state === 'loading' && page === undefined && <Loading narrow={narrow} />}
         {loaded.state === 'failed' && <ProblemScreen problem={loaded.problem} again={loaded.again} level={2} />}
         {loaded.state !== 'failed' && page !== undefined && rows.length > 0 && (
           <>
@@ -187,8 +189,19 @@ export function List({ plural, title, one, at }: { plural: string; title: string
             )}
           </>
         )}
-        {loaded.state !== 'failed' && page !== undefined && rows.length === 0 && <Nothing filtered={filtered} later={page.places.length > 1 || page.places[0]?.cursor !== ''} busy={busy} onReset={reset} onFirst={() => { turn(FIRST) }} />}
-        {loaded.state !== 'failed' && page !== undefined && rows.length > 0 && <Pager page={page} busy={busy} onTurn={turn} />}
+        {none !== undefined && (
+          <div aria-busy={busy} className="transition-opacity aria-busy:opacity-50">
+            <Notice
+              icon={none.icon}
+              title={t(none.title)}
+              level={2}
+              action={none === NONE_YET ? undefined : <Button variant="outline" onClick={none === NONE_HERE ? () => { turn(FIRST) } : reset}>{t(none === NONE_HERE ? 'list.first' : 'list.reset')}</Button>}
+            >
+              {t(none.hint)}
+            </Notice>
+          </div>
+        )}
+        <Foot page={loaded.state === 'failed' || rows.length === 0 ? undefined : page} said={loaded.state === 'failed' ? '' : page === undefined || busy ? t('list.loading') : none !== undefined ? t(none.title) : countOf(page)} busy={busy} onTurn={turn} />
       </div>
     </section>
   )
@@ -236,15 +249,18 @@ function NewLink({ plural, one, short }: { plural: string; one: string; short: b
   )
 }
 
-const BARS = ['w-1/3', 'w-full', 'w-11/12', 'w-4/5', 'w-5/6', 'w-2/3']
+/** How many rows stand for those to come: as many as a large window has room for, so that nothing under them is there to be moved. */
+const ROWS = Array.from({ length: 20 }, (_, i) => i)
 
-/** The place of the list while its first page is on its way. */
-function Loading() {
+/** The place of the list while its first page is on its way, of the size it will have: the headers of a table and its rows, or the cards of a phone. */
+function Loading({ narrow }: { narrow: boolean }) {
   return (
-    <div className="flex flex-col gap-3 rounded-lg border bg-card p-4">
-      <output className="sr-only">{t('list.loading')}</output>
-      {BARS.map((width) => (
-        <Skeleton key={width} className={cn('h-5', width)} />
+    <div className="divide-y overflow-hidden rounded-lg border bg-card">
+      {!narrow && <div className="h-10 bg-muted/50" />}
+      {ROWS.slice(narrow ? 12 : 0).map((row) => (
+        <div key={row} className={cn('flex items-center px-4', narrow ? 'h-29' : 'h-11')}>
+          <Skeleton className={cn('h-4', row % 3 === 0 ? 'w-1/2' : row % 3 === 1 ? 'w-2/3' : 'w-3/5')} />
+        </div>
       ))}
     </div>
   )
@@ -263,42 +279,36 @@ function LeftOut({ names }: { names: readonly string[] }) {
   )
 }
 
-function Nothing({ filtered, later, busy, onReset, onFirst }: { filtered: boolean; later: boolean; busy: boolean; onReset: () => void; onFirst: () => void }) {
-  const [icon, title, hint, action] = later
-    ? [Inbox, 'list.nothing-later', 'list.nothing-later-hint', <Button key="first" variant="outline" onClick={onFirst}>{t('list.first')}</Button>] as const
-    : filtered
-      ? [SearchX, 'list.nothing', 'list.nothing-hint', <Button key="reset" variant="outline" onClick={onReset}>{t('list.reset')}</Button>] as const
-      : [Inbox, 'list.empty', 'list.empty-hint', undefined] as const
-  return (
-    <div aria-busy={busy} className="transition-opacity aria-busy:opacity-50">
-      <output className="sr-only">{t(busy ? 'list.loading' : title)}</output>
-      <Notice icon={icon} title={t(title)} level={2} action={action}>
-        {t(hint)}
-      </Notice>
-    </div>
-  )
-}
+/** What is said of a page with no rows: of a list with none, of one whose filters leave none, and of one further down. */
+const NONE_YET = { icon: Inbox, title: 'list.empty', hint: 'list.empty-hint' } as const
+const NONE_FOUND = { icon: SearchX, title: 'list.nothing', hint: 'list.nothing-hint' } as const
+const NONE_HERE = { icon: Inbox, title: 'list.nothing-later', hint: 'list.nothing-later-hint' } as const
 
-/** How many rows there are as far as is known, and the ways to the other pages. The API gives no total and no number of a page, so none is said. */
-function Pager({ page, busy, onTurn }: { page: Shown; busy: boolean; onTurn: (places: readonly Place[] | undefined) => void }) {
-  const { listed, places } = page
-  const after = placeAfter(places, listed)
-  const before = places.length > 1 ? places.slice(0, -1) : undefined
+/** How many rows there are as far as is known. The API gives no total and no number of a page, so none is said. */
+function countOf({ listed, places }: Shown): string {
   const start = places.at(-1)?.start
   const count = listed.rows.length
-  const alone = before === undefined && after === undefined
-  const said =
-    start === undefined
-      ? t('list.somewhere', { count })
-      : alone
-        ? t('list.count', { count })
-        : `${count === 1 ? t('list.row', { at: start + 1 }) : t('list.rows', { from: start + 1, to: start + count })} ${t(after === undefined ? 'list.last' : 'list.more')}`
+  if (start === undefined) return t('list.somewhere', { count })
+  const after = placeAfter(places, listed)
+  if (places.length === 1 && after === undefined) return t('list.count', { count })
+  return `${count === 1 ? t('list.row', { at: start + 1 }) : t('list.rows', { from: start + 1, to: start + count })} ${t(after === undefined ? 'list.last' : 'list.more')}`
+}
+
+/**
+ * What the list says of itself under its rows, and the ways to the other pages (`page`: of the one with rows on screen). The words stand in one element that is
+ * always there, seen or not: a screen reader passes over one that comes with its text in it, and a search that finds nothing has to be heard too.
+ */
+function Foot({ page, said, busy, onTurn }: { page: Shown | undefined; said: string; busy: boolean; onTurn: (places: readonly Place[] | undefined) => void }) {
+  const places = page?.places ?? FIRST
+  const after = page === undefined ? undefined : placeAfter(places, page.listed)
+  const before = places.length > 1 ? places.slice(0, -1) : undefined
+  const alone = before === undefined && after === undefined && places.at(-1)?.start !== undefined
   // Not `disabled` while a page loads: a focused button that becomes disabled loses the focus, and a keyboard user the place. A press is passed over then.
   const button = { variant: 'outline', size: 'sm', 'aria-disabled': busy, className: 'aria-disabled:opacity-50' } as const
   return (
-    <div className="flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2">
-      <output className="text-sm text-muted-foreground">{busy ? t('list.loading') : said}</output>
-      {!(alone && start !== undefined) && (
+    <div className={page === undefined ? 'sr-only' : 'flex min-h-8 flex-wrap items-center justify-between gap-x-4 gap-y-2'}>
+      <output className="text-sm text-muted-foreground">{said}</output>
+      {page !== undefined && !alone && (
         <nav aria-label={t('list.pages')} className="flex items-center gap-2">
           {places[0]?.cursor !== '' && (
             <Button {...button} onClick={() => { onTurn(FIRST) }}>

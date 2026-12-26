@@ -47,26 +47,20 @@ func writerCSS(stored theme.Theme) string {
 	return theme.CSS(theme.Merge(stored, theme.Theme{}, theme.Default()))
 }
 
-// The stylesheet is the default while no theme is stored, and the stored theme's values once the pointer names one; the ETag is that of the
-// text, a matching If-None-Match is a 304, and a stale one is answered with the new text.
+// The stylesheet is the default while no theme is stored, and the stored theme's values once the pointer names one. No cache keeps it, so it has no ETag.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
-func TestTheThemeStylesheetIsTheDefaultThenTheStoredThemeWithItsETag(t *testing.T) {
+func TestTheThemeStylesheetIsTheDefaultThenTheStoredTheme(t *testing.T) {
 	s := newSite(t)
 	a := s.do("GET", "/app/theme.css", light, stylesheet)
 	if a.status != 200 || a.body != writerCSS(theme.Theme{}) {
 		t.Fatalf("GET /app/theme.css with no theme stored = %d, %d bytes; want the default, %d bytes", a.status, len(a.body), len(writerCSS(theme.Theme{})))
 	}
-	// (the Cache-Control is z0's: every answer under the prefix of the pages is no-store; the handler's own is tried in appearance_internal_test.go)
 	if ct := a.header.Get("Content-Type"); ct != "text/css; charset=utf-8" || a.header.Get("X-Content-Type-Options") != "nosniff" || !slices.Contains(a.header.Values("Vary"), "Cookie") {
 		t.Errorf("Content-Type %q, nosniff %q, Vary %q", ct, a.header.Get("X-Content-Type-Options"), a.header.Values("Vary"))
 	}
-	old := a.header.Get("ETag")
-	if old == "" {
-		t.Fatal("no ETag")
-	}
-	if n := s.do("GET", "/app/theme.css", light, mergeHeaders(stylesheet, map[string]string{"If-None-Match": old})); n.status != 304 || n.body != "" {
-		t.Errorf("GET with the ETag of the text = %d with %d bytes; want 304 and none", n.status, len(n.body))
+	if etag, cc := a.header.Get("ETag"), a.header.Get("Cache-Control"); etag != "" || cc != "no-store" {
+		t.Errorf("ETag %q, Cache-Control %q; want none and no-store", etag, cc)
 	}
 
 	code, body := s.post("/app/api/ui_themes", `{"name":"wine","tokens":{"light":{"primary":"#7a1f3d"}}}`)
@@ -83,12 +77,11 @@ func TestTheThemeStylesheetIsTheDefaultThenTheStoredThemeWithItsETag(t *testing.
 	if len(problems) > 0 {
 		t.Fatal(problems)
 	}
-	b := s.do("GET", "/app/theme.css", light, mergeHeaders(stylesheet, map[string]string{"If-None-Match": old}))
-	if b.status != 200 || b.body != writerCSS(clean) || b.body == a.body || b.header.Get("ETag") == old {
-		t.Fatalf("GET with the stale ETag = %d, ETag %q; want the stored theme's text (200) and a new ETag\n%s", b.status, b.header.Get("ETag"), b.body)
+	if b := s.do("GET", "/app/theme.css", light, stylesheet); b.status != 200 || b.body != writerCSS(clean) || b.body == a.body {
+		t.Fatalf("GET with a theme stored = %d; want the text of the stored theme (200)\n%s", b.status, b.body)
 	}
-	if n := s.do("GET", "/app/theme.css", light, mergeHeaders(stylesheet, map[string]string{"If-None-Match": b.header.Get("ETag")})); n.status != 304 {
-		t.Errorf("GET with the new ETag = %d; want 304", n.status)
+	if i := s.do("GET", "/app/icon.svg", light, image); i.status != 200 || !strings.Contains(i.body, `fill="#`) {
+		t.Errorf("GET /app/icon.svg = %d %s", i.status, i.body)
 	}
 	if h := s.do("HEAD", "/app/theme.css", light, stylesheet); h.status != 200 || h.body != "" {
 		t.Errorf("HEAD = %d with %d bytes", h.status, len(h.body))
@@ -96,16 +89,6 @@ func TestTheThemeStylesheetIsTheDefaultThenTheStoredThemeWithItsETag(t *testing.
 	if p := s.do("POST", "/app/theme.css", signedIn, fetch); p.status != 405 {
 		t.Errorf("POST /app/theme.css = %d; want 405", p.status)
 	}
-}
-
-func mergeHeaders(a, b map[string]string) map[string]string {
-	out := map[string]string{}
-	for _, m := range []map[string]string{a, b} {
-		for k, v := range m {
-			out[k] = v
-		}
-	}
-	return out
 }
 
 // A browser with no session gets no theme: a navigation is sent to the login as for the page, the link of a page is refused.
@@ -201,8 +184,8 @@ func TestTheStylesheetIsTheSameForEveryMode(t *testing.T) {
 		t.Fatalf("the stylesheet of the mode system = %d:\n%s", want.status, want.body)
 	}
 	for _, cookie := range []string{light, signedIn + "; z0_mode=dark", signedIn + "; z0_mode=evil"} {
-		if a := s.do("GET", "/app/theme.css", cookie, stylesheet); a.body != want.body || a.header.Get("ETag") != want.header.Get("ETag") {
-			t.Errorf("the cookie %q gives another stylesheet or ETag", cookie)
+		if a := s.do("GET", "/app/theme.css", cookie, stylesheet); a.body != want.body {
+			t.Errorf("the cookie %q gives another stylesheet", cookie)
 		}
 	}
 }

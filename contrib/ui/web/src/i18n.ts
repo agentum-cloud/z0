@@ -13,8 +13,8 @@ export type Translate = (key: string, vars?: Vars) => string
 // A catalogue and a set of variables are looked up by own property only: a key `constructor` or `toString` is a missing key, not a function.
 const own = <T>(table: Readonly<Record<string, T>>, key: string): T | undefined => (Object.hasOwn(table, key) ? table[key] : undefined)
 
-/** A whole number is written in one way wherever it stands, as the browser of the person writes one: 1,024. */
-const WHOLE = new Intl.NumberFormat()
+/** A whole number is written in one way wherever it stands, as the person writes one: 12,345, and 2026 with no mark, for it may be a year. */
+const WHOLE = new Intl.NumberFormat(undefined, { useGrouping: 'min2' })
 const textOf = (value: string | number): string => (typeof value === 'number' && Number.isSafeInteger(value) ? WHOLE.format(value) : String(value))
 
 export function createTranslator(messages: Readonly<Record<string, string>>, locale: string): Translate {

@@ -118,6 +118,7 @@ func TestAPageWithoutANeedStopsTheStart(t *testing.T) {
 		"a list of core":              {[]ui.Option{ui.Page("/decisions", "Rules", list)}, "is at or under the list /decisions"},
 		"the API":                     {[]ui.Option{ui.Page("/api/board", "Board", list)}, "is at a path of this module's own"},
 		"the stylesheet of the theme": {[]ui.Option{ui.Page("/theme.css", "Board", list)}, "is at a path of this module's own"},
+		"the icon of the tab":         {[]ui.Option{ui.Page("/icon.svg", "Board", list)}, "is at a path of this module's own"},
 		"twice":                       {[]ui.Option{ui.Page("/board", "Board", list), ui.Page("/board", "Again", list)}, "is given twice"},
 	} {
 		u, err := ui.New([]z0.Interface{OrderRow{}}, append(c.opts, session, ui.Bundle(built(nil)))...)

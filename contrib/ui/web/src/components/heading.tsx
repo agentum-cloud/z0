@@ -12,15 +12,19 @@ interface HeadingProps {
   level?: 1 | 2
 }
 
-/** The title of a page, or of a large part of one, and what stands beside it. */
+/**
+ * The title of a page, or of a large part of one, and what stands beside it. The title takes what is left of the line, and no less than its longest word (an item
+ * of a flex box is no narrower, and no wider than `max-w-full`): where that is too little the rest goes under it. A word is broken only when it is longer than the
+ * whole line.
+ */
 export function Heading({ title, children, level = 1 }: HeadingProps) {
   const Tag = level === 1 ? 'h1' : 'h2'
   return (
-    <div className="flex min-h-8 items-start justify-between gap-4">
-      <Tag className={cn('min-w-0 font-semibold tracking-tight wrap-anywhere', level === 1 ? 'text-2xl' : 'text-lg')}>
+    <div className="flex min-h-8 flex-wrap items-start justify-between gap-x-4 gap-y-2">
+      <Tag className={cn('max-w-full flex-1 font-semibold tracking-tight wrap-break-word', level === 1 ? 'text-2xl' : 'text-lg')}>
         <bdi>{title}</bdi>
       </Tag>
-      {children !== undefined && <div className="flex min-h-8 shrink-0 items-center gap-2">{children}</div>}
+      {children !== undefined && <div className="flex min-h-8 max-w-full flex-wrap items-center gap-2">{children}</div>}
     </div>
   )
 }

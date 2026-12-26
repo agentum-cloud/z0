@@ -17,7 +17,7 @@ import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOf, dropDraft, isHidden, keepDraft } from '../logic/drafts'
 import { clip, fieldLabel, fieldOf, sectionsOf } from '../logic/fields'
 import { type Held, type Operation, type Slot, type Values, bodyOf, changedIn, join, placed, resolverOf, slotOf, slotsOf, valuesOf } from '../logic/form'
-import { type Sent, isAgain, runnerOf } from '../logic/run'
+import { STAYS, type Sent, isAgain, runnerOf } from '../logic/run'
 import { guardLeaving } from '../router'
 import { type Control, type Doc, type FieldDoc, type WriteMethod, link } from '../sdk'
 import { FOOT } from './actions'
@@ -146,8 +146,11 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
   /** How many times the fields have begun anew. */
   const [round, setRound] = useState(0)
 
-  // What the inputs hold is the form's; what is found wrong is said when a field is left, and from then on as it is typed.
-  const form = useForm<Record<string, Held>>({ defaultValues: start.values, resolver: useMemo(() => resolverOf(slots), [slots]), mode: 'onTouched', shouldFocusError: false })
+  /** What is wrong, said once for whoever does not see it: when a field is left, and when the form is not sent for it. */
+  const [heard, setHeard] = useState('')
+
+  // What the inputs hold is the form's; what is found wrong is said when a field is left, and goes when it is typed over.
+  const form = useForm<Record<string, Held>>({ defaultValues: start.values, resolver: useMemo(() => resolverOf(slots), [slots]), mode: 'onBlur', reValidateMode: 'onBlur', shouldFocusError: false })
   const { getValues, setValue, setError, setFocus, clearErrors, handleSubmit, reset } = form
 
   /** The request that was sent last, which `write` (logic/run.ts) keeps until it is done: sent again, it is the same one. */
@@ -243,6 +246,15 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
   const point = (field: string | undefined) => {
     if (field !== undefined) aim.current = () => { setFocus(field) }
   }
+  /** Leads to the first field that is wrong, and says how many are and what is wrong with that one: the focus may be in it already, and says nothing then. */
+  const lead = (faults: ReadonlyMap<string, string>) => {
+    const wrong = slots.filter(({ field }) => faults.has(field.name))
+    const [begins] = wrong
+    if (begins === undefined) return
+    const one = t('form.fault', { field: fieldLabel(begins.field), fault: faults.get(begins.field.name) ?? '' })
+    setHeard(wrong.length === 1 ? one : `${t('form.faults', { count: wrong.length })} ${one}`)
+    point(begins.field.name)
+  }
 
   /** The fields as they were at first, with nothing typed. */
   function beginAnew() {
@@ -299,7 +311,7 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
     }
     const { trouble } = ending
     if (gone.current) {
-      toast.error(t(trouble.kind === 'unknown' || trouble.kind === 'lost' ? 'form.unknown-away' : 'form.not-done-away', { name: clip(name === '' ? word : name, 60) }))
+      toast.error(t(trouble.kind === 'unknown' || trouble.kind === 'lost' ? 'form.unknown-away' : 'form.not-done-away', { name: clip(name === '' ? word : name, 60) }), STAYS)
       return
     }
     if (typeof trouble.now === 'object' && trouble.kind === 'changed') {
@@ -317,7 +329,7 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
     const { at: faults, rest } = placed(slots, trouble.problem, makes?.within)
     for (const [field, message] of faults) setError(field, { type: 'server', message })
     if (faults.size === 0 || rest.length > 0) say({ kind: 'trouble', trouble, rest })
-    else point(slots.find(({ field }) => faults.has(field.name))?.field.name)
+    else lead(faults)
   }
 
   /** One send at a time, once the files that are on their way have arrived. */
@@ -330,7 +342,7 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
       await handleSubmit(
         () => send(more),
         (errors) => {
-          point(slots.find(({ field }) => field.name in errors)?.field.name)
+          lead(new Map(Object.entries(errors).map(([of, error]) => [of, error?.message ?? ''])))
         },
       )()
     } finally {
@@ -369,6 +381,13 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
       onSending={(sending) => {
         files.current.add(sending)
         void sending.finally(() => files.current.delete(sending))
+      }}
+      onFault={(fault) => {
+        setHeard(t('form.fault', { field: fieldLabel(slot.field), fault }))
+      }}
+      onRetype={() => {
+        clearErrors(slot.field.name)
+        setHeard('') // (the same fault again is said again)
       }}
     />
   )
@@ -448,13 +467,13 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
               size={size}
               waits={waits}
               variant={control.high_impact === true ? 'destructive' : 'default'}
-              className={cn('min-w-24', phone && 'flex-1', running && 'aria-disabled:cursor-default aria-disabled:opacity-60')}
+              className={cn('h-auto min-w-24 whitespace-normal', phone ? 'min-h-10 flex-1 px-3 py-2' : 'min-h-9 py-2', running && 'aria-disabled:cursor-default aria-disabled:opacity-60')}
               onSend={() => {
                 void submit(false)
               }}
             >
               {running && <LoaderCircle aria-hidden="true" className="animate-spin" />}
-              <bdi className="truncate">{running ? t('action.running') : word}</bdi>
+              <bdi className="max-w-full wrap-break-word">{running ? t('action.running') : word}</bdi>
             </SendButton>
           )}
           {another !== undefined && (
@@ -473,9 +492,9 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
           <Button type="button" size={size} variant={inDialog ? 'outline' : 'ghost'} onClick={onAway}>
             {away}
           </Button>
-          {!phone && !inDialog && <p className="ml-2 text-xs text-muted-foreground">{t('form.keys', { key: navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl' })}</p>}
+          {!phone && <p className={cn('text-xs text-muted-foreground', inDialog ? 'mr-auto' : 'ml-2')}>{t('form.keys', { key: navigator.userAgent.includes('Mac') ? '⌘' : 'Ctrl' })}</p>}
         </div>
-        <output className="sr-only">{running ? t('action.running') : ''}</output>
+        <output className="sr-only">{running ? t('action.running') : heard}</output>
       </form>
       {asking !== undefined && (
         <Question

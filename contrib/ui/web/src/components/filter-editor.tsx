@@ -8,8 +8,10 @@ import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { type Day, addDays, dayOf, firstWeekday, startOf } from '../logic/days'
 import { words } from '../logic/fields'
+import { decimalOf, keysOfNumber } from '../logic/form'
 import { type Facet, type Op, type Query, accepts, chosen, dayTests, daysOf, refChoices, testsOf } from '../logic/search'
 import { Choices } from './choices'
+import { Fault } from './fault'
 import { OptionList } from './option-list'
 import { RefList } from './ref-list'
 import { Button } from './ui/button'
@@ -117,26 +119,33 @@ function Several(props: EditorProps) {
   )
 }
 
+type End = 'from' | 'to'
+/** What is wrong with a filter, and with which of its inputs: with both, when it is their order. */
+interface Wrong {
+  readonly said: string
+  readonly at: readonly End[]
+}
+
+/** What says at an input that it is the one that is wrong, and how: `id` is that of the fault. */
+const saysWrong = (wrong: Wrong | undefined, end: End, id: string) => (wrong?.at.includes(end) === true ? { 'aria-invalid': true, 'aria-describedby': id } : {})
+
 /**
- * The frame of a filter that is typed: its inputs, what is wrong with them, and the button that applies it. `whole` is false when the browser could not
- * read what an input holds (half a day, the 31st of February): the value of that input is then the empty text, as if nothing were there.
+ * The frame of a filter that is typed: its inputs, what is wrong with them, and the button that applies it. `half` are the inputs the browser could not
+ * read (half a day, the 31st of February), by their names: the value of such an input is the empty text, as if nothing were there.
  */
-function Typed({ fault, onApply, children }: { fault: string | undefined; onApply: (whole: boolean) => void; children: ReactNode }) {
+function Typed({ fault, id, onApply, children }: { fault: string | undefined; id: string; onApply: (half: readonly End[]) => void; children: ReactNode }) {
   return (
     <form
       noValidate
       className="flex flex-col gap-3 p-3"
       onSubmit={(event: SubmitEvent<HTMLFormElement>) => {
         event.preventDefault()
-        onApply(event.currentTarget.checkValidity())
+        const inputs = [...event.currentTarget.querySelectorAll('input')]
+        onApply(inputs.filter((input) => !input.checkValidity()).map(({ name }) => (name === 'to' ? 'to' : 'from')))
       }}
     >
       {children}
-      {fault !== undefined && (
-        <p role="alert" className="text-sm text-destructive">
-          {fault}
-        </p>
-      )}
+      {fault !== undefined && <Fault id={id}>{fault}</Fault>}
       <Button type="submit" size="sm">
         {t('filter.apply')}
       </Button>
@@ -160,14 +169,17 @@ function Span(props: EditorProps) {
   const { facet, query, onChange, onDone } = props
   const tests = testsOf(facet, query)
   const upper: Op = facet.ops.has('lte') ? 'lte' : 'lt'
+  const id = useId()
   const [from, setFrom] = useState(tests.get('gte') ?? '')
   const [to, setTo] = useState(tests.get(upper) ?? '')
-  const [fault, setFault] = useState<string>()
+  const [fault, setFault] = useState<Wrong>()
   const whole = facet.ops.get('gte')?.type === 'int'
   function apply() {
-    const [a, b] = [from.trim(), to.trim()]
-    if ((a !== '' && !accepts(facet, 'gte', a)) || (b !== '' && !accepts(facet, upper, b))) setFault(t(whole ? 'filter.whole-number' : 'filter.number'))
-    else if (a !== '' && b !== '' && Number(a) > Number(b)) setFault(t('filter.order-number'))
+    // (read as in a form: a person whose numbers have a comma for the point types one, and it is asked for with a point)
+    const [a = '', b = ''] = [from, to].map((typed) => decimalOf(typed)?.text ?? typed.trim())
+    const at = [...(a !== '' && !accepts(facet, 'gte', a) ? ['from' as const] : []), ...(b !== '' && !accepts(facet, upper, b) ? ['to' as const] : [])]
+    if (at.length > 0) setFault({ said: t(whole ? 'filter.whole-number' : 'filter.number'), at })
+    else if (a !== '' && b !== '' && Number(a) > Number(b)) setFault({ said: t('filter.order-number'), at: ['from', 'to'] })
     else {
       onChange({ gte: a, [upper]: b })
       onDone()
@@ -177,13 +189,13 @@ function Span(props: EditorProps) {
     set(event.currentTarget.value)
     setFault(undefined)
   }
-  const input = { inputMode: whole ? 'numeric' : 'decimal', autoComplete: 'off', 'aria-invalid': fault !== undefined } as const
+  const input = { inputMode: keysOfNumber(whole, facet.minimum), autoComplete: 'off' } as const
   return (
     <>
-      <Typed fault={fault} onApply={apply}>
+      <Typed fault={fault?.said} id={id} onApply={apply}>
         <div className="flex gap-3">
-          <Labelled label={t('filter.from-label')} value={from} onChange={type(setFrom)} {...input} />
-          <Labelled label={t('filter.to-label')} value={to} onChange={type(setTo)} {...input} />
+          <Labelled label={t('filter.from-label')} name="from" value={from} onChange={type(setFrom)} {...input} {...saysWrong(fault, 'from', id)} />
+          <Labelled label={t('filter.to-label')} name="to" value={to} onChange={type(setTo)} {...input} {...saysWrong(fault, 'to', id)} />
         </div>
       </Typed>
       <Emptiness {...props} />
@@ -194,6 +206,7 @@ function Span(props: EditorProps) {
 function Exact(props: EditorProps) {
   const { facet, query, onChange, onDone } = props
   const [text, setText] = useState(testsOf(facet, query).get('eq') ?? '')
+  const id = useId()
   const [fault, setFault] = useState<string>()
   function apply() {
     if (text !== '' && !accepts(facet, 'eq', text)) {
@@ -205,12 +218,12 @@ function Exact(props: EditorProps) {
   }
   return (
     <>
-      <Typed fault={fault} onApply={apply}>
+      <Typed fault={fault} id={id} onApply={apply}>
         <Labelled
           label={t('filter.exactly', { field: facet.label })}
           value={text}
           autoComplete="off"
-          aria-invalid={fault !== undefined}
+          {...(fault === undefined ? {} : { 'aria-invalid': true, 'aria-describedby': id })}
           onChange={(event) => {
             setText(event.currentTarget.value)
             setFault(undefined)
@@ -238,14 +251,15 @@ function Days(props: EditorProps) {
   const set = daysOf(facet, query)
   const [from, setFrom] = useState<Day>(set.from ?? '')
   const [to, setTo] = useState<Day>(set.to ?? '')
-  const [fault, setFault] = useState<string>()
+  const id = useId()
+  const [fault, setFault] = useState<Wrong>()
   const [now] = useState(() => new Date())
   const spans = SPANS.map((span) => ({ ...span, from: dayOf(addDays(now, 1 - span.days)), to: dayOf(now) }))
   const [begin, end] = [startOf(from), startOf(to)]
   const [month, setMonth] = useState(begin ?? end ?? now)
-  function apply(whole: boolean) {
-    if (!whole) setFault(t('filter.whole-day', { day: TYPED_DAY }))
-    else if (begin !== undefined && end !== undefined && begin > end) setFault(t('filter.order-day'))
+  function apply(half: readonly End[]) {
+    if (half.length > 0) setFault({ said: t('filter.whole-day', { day: TYPED_DAY }), at: half })
+    else if (begin !== undefined && end !== undefined && begin > end) setFault({ said: t('filter.order-day'), at: ['from', 'to'] })
     else {
       onChange(dayTests(facet, from, to))
       onDone()
@@ -259,7 +273,7 @@ function Days(props: EditorProps) {
     if (day !== undefined) setMonth(day) // the calendar goes to a day that was typed
   }
   // the browser draws a day in the way of the person, takes it typed, and opens the calendar of a phone; the calendar of this panel stands for its own on a desk
-  const input = { type: 'date', max: '9999-12-31', 'aria-invalid': fault !== undefined, className: cn('px-2', calendar && '[&::-webkit-calendar-picker-indicator]:hidden') } as const
+  const input = { type: 'date', max: '9999-12-31', className: cn('px-2', calendar && '[&::-webkit-calendar-picker-indicator]:hidden') } as const
   return (
     <>
       <Choices
@@ -273,10 +287,10 @@ function Days(props: EditorProps) {
         }}
         className="border-b p-3"
       />
-      <Typed fault={fault} onApply={apply}>
+      <Typed fault={fault?.said} id={id} onApply={apply}>
         <div className="flex gap-3">
-          <Labelled label={t('filter.from-label')} value={from} onChange={(event) => { pick(event.currentTarget.value, to, event.currentTarget.value) }} {...input} />
-          <Labelled label={t('filter.to-label')} value={to} onChange={(event) => { pick(from, event.currentTarget.value, event.currentTarget.value) }} {...input} />
+          <Labelled label={t('filter.from-label')} name="from" value={from} onChange={(event) => { pick(event.currentTarget.value, to, event.currentTarget.value) }} {...input} {...saysWrong(fault, 'from', id)} />
+          <Labelled label={t('filter.to-label')} name="to" value={to} onChange={(event) => { pick(from, event.currentTarget.value, event.currentTarget.value) }} {...input} {...saysWrong(fault, 'to', id)} />
         </div>
         {calendar && (
           <Calendar

@@ -11,6 +11,7 @@ import { MeContext } from './logic/actors'
 import { HypermediaContext, markedAs } from './logic/client'
 import { PersonContext, dropDraftOfOthers } from './logic/drafts'
 import { words } from './logic/fields'
+import { applyMode, readMode } from './logic/mode'
 import { onesOf, saidOf, titlesOf } from './logic/names'
 import { LoginContext } from './logic/step-up'
 import { type Said, TitleContext } from './logic/title'
@@ -78,6 +79,16 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   }, [trail.title, config.name])
   useEffect(() => passHeldKeysOver(document), [])
   useEffect(() => passSecondPressOver(document, onPersonsStep), [])
+  useEffect(() => {
+    // the colours may have been chosen in another tab meanwhile
+    const follow = () => {
+      if (document.visibilityState === 'visible') applyMode(readMode())
+    }
+    document.addEventListener('visibilitychange', follow)
+    return () => {
+      document.removeEventListener('visibilitychange', follow)
+    }
+  }, [])
   useEffect(() => {
     dropDraftOfOthers(config.user.mark)
   }, [config.user.mark])

@@ -9,12 +9,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/ui/theme"
 )
 
 // What the build leaves in index.html for the handler to write on each request (web/vite.config.ts, web/index.html).
@@ -22,8 +24,10 @@ const (
 	nonceMark = "__Z0_NONCE__" // the nonce of the request, on every script and link the build wrote
 	langMark  = "__Z0_LANG__"  // the language of the page, in <html lang>
 	modeMark  = "__Z0_MODE__"  // the class of <html> the mode of the person gives: "dark", "light", or nothing for system (see modeOf)
-	slotOpen  = `<script type="application/json" id="z0-ui"`
-	slotClose = "</script>"
+	// the content of <meta name="color-scheme"> by the same mode: the browser draws the first ground by it, before a stylesheet has come
+	schemeMark = "__Z0_SCHEME__"
+	slotOpen   = `<script type="application/json" id="z0-ui"`
+	slotClose  = "</script>"
 )
 
 // csp is the policy of the page: a script runs only with the nonce of the request (never because it is of the same origin, which serves what
@@ -35,23 +39,23 @@ const csp = "default-src 'self'; script-src 'nonce-%[1]s' 'strict-dynamic'; obje
 // pageTemplate is index.html cut where the config goes: the config is data written between the two halves, never searched for the marks.
 type pageTemplate struct{ before, after string }
 
-// newPageTemplate cuts the page at the content of the element of the config, which must be empty (`{}`), and checks that it holds both marks.
-func newPageTemplate(html string) (pageTemplate, error) {
-	open := strings.Index(html, slotOpen)
+// newPageTemplate cuts the page at the content of the element of the config, which must be empty (`{}`), and checks that it holds every mark.
+func newPageTemplate(index string) (pageTemplate, error) {
+	open := strings.Index(index, slotOpen)
 	if open < 0 {
 		return pageTemplate{}, errors.New("ui: the index.html of the bundle has no config element (" + slotOpen + ")")
 	}
-	start := strings.IndexByte(html[open:], '>')
+	start := strings.IndexByte(index[open:], '>')
 	if start < 0 {
 		return pageTemplate{}, errors.New("ui: the config element of the index.html of the bundle is not closed")
 	}
 	start += open + 1
-	end := strings.Index(html[start:], slotClose)
-	if end < 0 || strings.TrimSpace(html[start:start+end]) != "{}" {
+	end := strings.Index(index[start:], slotClose)
+	if end < 0 || strings.TrimSpace(index[start:start+end]) != "{}" {
 		return pageTemplate{}, errors.New("ui: the config element of the index.html of the bundle must hold {} and end with " + slotClose)
 	}
-	p := pageTemplate{before: html[:start], after: html[start+end:]}
-	for _, mark := range []string{nonceMark, langMark, modeMark} {
+	p := pageTemplate{before: index[:start], after: index[start+end:]}
+	for _, mark := range []string{nonceMark, langMark, modeMark, schemeMark} {
 		if !strings.Contains(p.before+p.after, mark) {
 			return pageTemplate{}, fmt.Errorf("ui: the index.html of the bundle does not hold %s", mark)
 		}
@@ -59,13 +63,26 @@ func newPageTemplate(html string) (pageTemplate, error) {
 	return p, nil
 }
 
-// withTheme links the stylesheet of the theme at href as the last thing of the head, after the stylesheet of the bundle, so that the stored
-// theme (unlayered) wins over the default the bundle ships (in a layer). A style-src 'self' policy allows a link, and no inline style is needed.
-func (p pageTemplate) withTheme(href string) (pageTemplate, error) {
+// links are the elements that the page of this application has in its head beside those of the build. The stylesheet of the theme is the last, after that of
+// the bundle, so that the stored theme (unlayered) wins over the default the bundle ships (in a layer); a style-src 'self' policy allows a link, and no
+// inline style is needed. The font is asked for at once, and not when the stylesheet that names it has come, where the application's own theme draws in it.
+// (Which theme is stored is not known here: one that names another font costs this file, once.)
+func (u *UI) links() string {
+	links := `<link rel="icon" type="image/svg+xml" href="` + html.EscapeString(u.prefix+iconPath) + `" />`
+	base, _ := u.ownTheme()
+	stack := theme.Merge(theme.Theme{}, base, theme.Default()).Light["font-sans"]
+	if font := u.bundle.font(); font != "" && strings.Contains(stack, "Inter") {
+		links += `<link rel="preload" as="font" type="font/woff2" crossorigin href="` + html.EscapeString(font) + `" />`
+	}
+	return links + `<link rel="stylesheet" href="` + html.EscapeString(u.prefix+themePath) + `" />`
+}
+
+// withLinks puts links at the end of the head.
+func (p pageTemplate) withLinks(links string) (pageTemplate, error) {
 	if !strings.Contains(p.before, "</head>") {
 		return pageTemplate{}, errors.New("ui: the index.html of the bundle has no </head> before its config element")
 	}
-	p.before = strings.Replace(p.before, "</head>", `<link rel="stylesheet" href="`+href+`" /></head>`, 1)
+	p.before = strings.Replace(p.before, "</head>", links+"</head>", 1)
 	return p, nil
 }
 
@@ -88,6 +105,8 @@ func (u *UI) pages(api http.Handler) http.Handler {
 			http.NotFound(w, r)
 		case p == u.prefix+themePath:
 			u.serveTheme(w, r, api)
+		case p == u.prefix+iconPath:
+			u.serveIcon(w, r, api)
 		default:
 			u.serve(w, r, rest)
 		}
@@ -120,17 +139,18 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 		return
 	}
 	nonce, lang := rand.Text(), u.language(r)
-	class := "" // the mode system: the script of the head, which carries the nonce, gives the class the device asks for
+	class, scheme := "", "light dark" // the mode system: the script of the head, which carries the nonce, gives the class the device asks for
 	if m := modeOf(r); m != modeSystem {
-		class = m // "dark" or "light", one of two constants (never the text of the cookie)
+		class, scheme = m, m // "dark" or "light", one of two constants (never the text of the cookie)
 	}
-	marks := strings.NewReplacer(nonceMark, nonce, langMark, lang, modeMark, class)
+	marks := strings.NewReplacer(nonceMark, nonce, langMark, lang, modeMark, class, schemeMark, scheme)
 	h := w.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
 	h.Set("Cache-Control", "no-store")
 	h.Set("Content-Language", lang)
 	h.Add("Vary", "Accept-Language")
 	h.Add("Content-Security-Policy", fmt.Sprintf(csp, nonce))
+	h.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups") // a site that opened this page has no hold of its window, and cannot send it elsewhere later
 	h.Set("X-Content-Type-Options", "nosniff")
 	if c.Refused {
 		w.WriteHeader(http.StatusForbidden)

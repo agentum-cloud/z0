@@ -181,7 +181,7 @@ function ShownOnce() {
             <Label htmlFor={`${id} ${name}`}>{words(name)}</Label>
             <div className="flex gap-2">
               <Input id={`${id} ${name}`} readOnly value={value} className="font-mono" />
-              <CopyButton text={value} />
+              <CopyButton text={value} of={words(name)} />
             </div>
           </div>
         ))}

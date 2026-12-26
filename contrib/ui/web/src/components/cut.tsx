@@ -19,8 +19,9 @@ const linesOf = (text: string) => (text.length <= ONE_LINE ? 'whitespace-nowrap'
 /**
  * A text in a list, on a few lines at most. When it is cut, and only then, a button beside it shows the whole: a `title` alone is read by a mouse and
  * by nobody else, and the link of a row lies over the text. `children` draws the text it is given, when it is more than a text (the link of the row).
+ * `one`: it has one line however long it is, for the place of a name that was still to be read has one, and nothing moves when the name comes.
  */
-export function Cut({ text, children }: { text: string; children?: (text: string) => ReactNode }) {
+export function Cut({ text, one = false, children }: { text: string; one?: boolean; children?: (text: string) => ReactNode }) {
   const short = clip(text)
   const box = useRef<HTMLSpanElement>(null)
   const [over, setOver] = useState(false)
@@ -28,7 +29,7 @@ export function Cut({ text, children }: { text: string; children?: (text: string
     const element = box.current
     if (element === null) return undefined
     const measure = () => {
-      setOver(element.scrollHeight > element.clientHeight + 1)
+      setOver(one ? element.scrollWidth > element.clientWidth : element.scrollHeight > element.clientHeight + 1)
     }
     measure()
     const observer = new ResizeObserver(measure)
@@ -36,16 +37,16 @@ export function Cut({ text, children }: { text: string; children?: (text: string
     return () => {
       observer.disconnect()
     }
-  }, [])
+  }, [one])
   return (
     <span className="flex min-w-0 items-start gap-1">
-      <span ref={box} className={cn('max-w-96 min-w-0 wrap-break-word', linesOf(text))}>
+      <span ref={box} className={cn('min-w-0 print:line-clamp-none', one ? 'truncate print:whitespace-normal' : ['max-w-96 wrap-break-word', linesOf(text)])}>
         {children === undefined ? <bdi>{short}</bdi> : children(short)}
       </span>
       {(over || short !== text) && (
         <Popover>
           <PopoverTrigger asChild>
-            <Button variant="ghost" size="icon-xs" className="relative z-1 -my-1 size-7 shrink-0 text-muted-foreground" aria-label={t('value.whole')}>
+            <Button variant="ghost" size="icon-xs" className="relative z-1 -my-1 size-7 shrink-0 text-muted-foreground pointer-coarse:after:absolute pointer-coarse:after:-inset-2" aria-label={t('value.whole-of', { text: clip(text, 40) })}>
               <Ellipsis aria-hidden="true" className="size-4" />
             </Button>
           </PopoverTrigger>

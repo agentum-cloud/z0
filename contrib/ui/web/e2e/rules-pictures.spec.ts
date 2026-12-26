@@ -165,6 +165,12 @@ const PICTURES: Readonly<Record<string, Screen['show']>> = {
     await open(page, 'lee', await ask(page, 'kim', 'patch_quote', await quoteOf(page, 25), { discount_pct: 20, subject: 'Thirty tables for the hotel' }))
     await page.getByRole('button', { name: /^Exactly/ }).click()
   },
+  'approval-amount': async (page) => {
+    const customers = (await call(page, 'sam', 'GET', '/customers?limit=1'))['items'] as readonly { id: string }[]
+    const { id } = await call(page, 'sam', 'POST', '/contracts', { customer_id: customers[0]?.id, subject: 'Tables for the new wing', value: '125000.00', ends_at: '2027-12-01T00:00:00Z' })
+    await open(page, 'lee', await ask(page, 'kim', 'patch_contract', String(id), { value: '1250000.00' }))
+    await page.getByRole('button', { name: /^Exactly/ }).click()
+  },
   'approval-record': async (page) => {
     await open(page, 'lee', await ask(page, 'kim', 'approve_quote', await quoteOf(page, 25)))
     await expect(page.getByText('It sets “Status” to “Approved”.')).toBeVisible()

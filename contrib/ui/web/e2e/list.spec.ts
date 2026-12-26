@@ -79,7 +79,7 @@ test('an order is found with the keyboard alone, and the focus is never lost', a
   await page.keyboard.press('Enter')
   await expect(page.getByRole('dialog')).toHaveCount(0)
   await expect(page.getByRole('button', { name: 'Add filter' })).toBeFocused()
-  await expect(chip(page, 'Total')).toHaveText(/12000 to 13000/)
+  await expect(chip(page, 'Total')).toHaveText(/12,000 to 13,000/)
   await expect(page.getByText(/^\d+ rows?$/)).toBeVisible()
 
   // taken away again: the focus stays in the toolbar
@@ -143,7 +143,7 @@ test.describe('with a finger', () => {
       await route.fulfill({ response, json: body })
     })
     await showList(page)
-    const cut = page.getByRole('button', { name: 'Show the whole text' }).first()
+    const cut = page.getByRole('button', { name: /^Show the whole text: Liên hiệp/ }).first()
     const whole = page.getByRole('dialog', { name: 'Show the whole text' })
     await cut.tap()
     await expect(whole).toHaveText(long)
@@ -336,7 +336,7 @@ test('a page of a person who is not signed in any more loads again as the new on
   await page.evaluate(() => {
     const report = (window as unknown as { z0Drawn: (text: string) => void }).z0Drawn
     new MutationObserver(() => {
-      const headers = [...document.querySelectorAll('th')].map((e) => e.innerText)
+      const headers = [...document.querySelectorAll<HTMLElement>('thead th')].map((e) => e.innerText)
       if (headers.length > 0) report(`${headers.join()} ${String(document.querySelectorAll('tbody a').length)} ${String(document.querySelectorAll('tbody td:nth-child(2) [data-slot="badge"]').length)}`)
     }).observe(document.body, { childList: true, subtree: true })
   })

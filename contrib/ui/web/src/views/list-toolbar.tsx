@@ -6,11 +6,12 @@
 import { ArrowDown, ArrowUp, ChevronDown, ChevronLeft, CirclePlus, ListFilter, Settings2, X } from 'lucide-react'
 import { type ReactNode, type RefObject, useId, useMemo, useRef, useState } from 'react'
 import { type EditorProps, FilterEditor } from '../components/filter-editor'
+import { NoneFound } from '../components/none-found'
 import { SearchBox } from '../components/search-box'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from '../components/ui/command'
+import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from '../components/ui/command'
 import { DropdownMenu, DropdownMenuCheckboxItem, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popover'
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '../components/ui/sheet'
@@ -106,14 +107,14 @@ export function ListToolbar({ basis, query, change, onReset, resets, narrow }: T
     const all = [...first, ...can.facets.filter((facet) => !first.includes(facet) && !more.includes(facet) && isSet(facet, rest)), ...more]
     const keys = sortKeys(can)
     return (
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-2 print:hidden">
         {searchBox}
         {(all.length > 0 || keys.length > 0) && <FilterSheet filters={filters} facets={all} on={on} onReset={onReset} basis={basis} query={query} change={change} />}
       </div>
     )
   }
   return (
-    <div className="flex flex-wrap items-center gap-2">
+    <div className="flex flex-wrap items-center gap-2 print:hidden">
       {searchBox}
       <Pills filters={filters} facets={can.facets} first={first} more={more} />
     </div>
@@ -251,9 +252,8 @@ function AddFilter({ ref, facets, filters }: { ref: RefObject<HTMLButtonElement 
         {facet === undefined ? (
           <div key="which" ref={focusFirst}>
             <Command label={t('filter.add')} className="bg-transparent">
-              <CommandInput placeholder={t('filter.which')} />
+              <CommandInput placeholder={t('filter.which')} className="text-base md:text-sm" />
               <CommandList label={t('filter.add')}>
-                <CommandEmpty>{t('filter.none-found')}</CommandEmpty>
                 <CommandGroup>
                   {facets.map((one) => (
                     <CommandItem
@@ -269,6 +269,7 @@ function AddFilter({ ref, facets, filters }: { ref: RefObject<HTMLButtonElement 
                   ))}
                 </CommandGroup>
               </CommandList>
+              <NoneFound text={t('filter.none-found')} />
             </Command>
           </div>
         ) : (

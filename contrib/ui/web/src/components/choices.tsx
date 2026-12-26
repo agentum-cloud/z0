@@ -31,6 +31,7 @@ export function Choices({ label, choices, value, onPick, className }: ChoicesPro
             size="sm"
             variant={on ? 'default' : 'outline'}
             aria-pressed={on}
+            className="pointer-coarse:h-11"
             onClick={() => {
               onPick(on ? undefined : choice.value)
             }}

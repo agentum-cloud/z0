@@ -46,6 +46,7 @@ describe('createTranslator', () => {
   it('writes a whole number as the settings do, and no other', () => {
     const say = createTranslator({ many: '{count} days, {n}' }, 'en')
     expect(say('many', { count: 36500, n: '36500' })).toBe(`${new Intl.NumberFormat().format(36500)} days, 36500`)
+    expect(say('many', { count: 2026, n: '2026' })).toBe('2026 days, 2026')
   })
 
   it('falls back to the other form, then to the plain key', () => {

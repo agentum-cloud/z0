@@ -64,7 +64,7 @@ control carries a member the SDK does not list.
 
 `dist/` is flat and served as `/app-assets/<name>`. On every request the handler writes: the nonce over `__Z0_NONCE__`, the language over
 `__Z0_LANG__` in `<html lang>` (from the locale of the request; no language is written in the bundle), the colour mode the person chose over
-`__Z0_MODE__`, a link to `/app/theme.css` (the stored theme) at the end of the head, and the page config into the
+`__Z0_MODE__` and what the browser is to draw for it over `__Z0_SCHEME__`, the links of the icon, the font and `/app/theme.css` (the stored theme) at the end of the head, and the page config into the
 `<script id="z0-ui">` element (`src/config.ts` reads and checks it).
 
 ## Layers

@@ -252,6 +252,7 @@ describe('an action that asks first', () => {
     expect(text).not.toContain('belong to it') // no record names an order
     await agree('Delete SO-1')
     const told = await toastOf('SO-1 is deleted')
+    expect(told.getByRole('button', { name: 'Close' })).toBeTruthy() // (it waits for the person: a keyboard takes its time to come there)
     expect(screen.getByText('This record is deleted')).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Undo' })).toBeNull() // a restore of the record alone is no undo of a delete that took others with it
     fireEvent.click(told.getByRole('button', { name: 'Restore' }))

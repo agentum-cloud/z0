@@ -148,17 +148,20 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 		}
 		u.own = slices.DeleteFunc(u.own, func(name string) bool { return name == z0.ResourceName(s) })
 	}
-	b, err := defaultBundle()
+	b, err := embedded()
 	if err == nil && u.built {
 		if b, err = appBundle(u.files, b.page); err != nil {
 			err = fmt.Errorf("ui.New: Bundle: %w", err)
 		}
 	}
 	if err == nil {
+		_, err = b.texts() // now, and not at the first request
+	}
+	if err == nil {
 		u.bundle = b
 		u.page, err = newPageTemplate(b.page)
 		if err == nil {
-			u.page, err = u.page.withTheme(u.prefix + themePath)
+			u.page, err = u.page.withLinks(u.links())
 		}
 	}
 	if err != nil {

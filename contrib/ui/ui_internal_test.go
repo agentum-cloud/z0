@@ -286,23 +286,24 @@ func TestABundleIsReadFromItsManifestAndNothingElseIsServed(t *testing.T) {
 func TestThePageIsCutAtTheEmptyConfigAndMustHoldTheMarks(t *testing.T) {
 	t.Parallel()
 	const slot = `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}</script>`
-	const html = `<html lang="__Z0_LANG__" class="__Z0_MODE__">`
+	const html = `<html lang="__Z0_LANG__" class="__Z0_MODE__"><meta content="__Z0_SCHEME__">`
 	p, err := newPageTemplate(html + slot + `</html>`)
 	if err != nil || p.before != html+`<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">` || p.after != `</script></html>` {
 		t.Fatalf("the cut is %q, %q, %v", p.before, p.after, err)
 	}
-	if _, err := p.withTheme("/app/theme.css"); err == nil {
-		t.Error("a page with no head to link the theme in was accepted")
+	if _, err := p.withLinks("<link>"); err == nil {
+		t.Error("a page with no head to put the links in was accepted")
 	}
 	for name, html := range map[string]string{
 		"nothing":             "",
-		"no element":          `<html lang="__Z0_LANG__" class="__Z0_MODE__" nonce="__Z0_NONCE__"></html>`,
+		"no element":          html + `<i nonce="__Z0_NONCE__"></i></html>`,
 		"not empty":           html + `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{"a":1}</script></html>`,
 		"not closed":          html + `<script type="application/json" id="z0-ui" nonce="__Z0_NONCE__">{}`,
 		"no nonce mark":       html + `<script type="application/json" id="z0-ui">{}</script></html>`,
-		"no language mark":    `<html lang="en" class="__Z0_MODE__">` + slot + `</html>`,
-		"no mode mark":        `<html lang="__Z0_LANG__">` + slot + `</html>`,
-		"the tag is not shut": `<html lang="__Z0_LANG__" class="__Z0_MODE__" nonce="__Z0_NONCE__"><script type="application/json" id="z0-ui"`,
+		"no language mark":    strings.Replace(html, langMark, "en", 1) + slot + `</html>`,
+		"no mode mark":        strings.Replace(html, modeMark, "", 1) + slot + `</html>`,
+		"no scheme mark":      strings.Replace(html, schemeMark, "light", 1) + slot + `</html>`,
+		"the tag is not shut": html + `<i nonce="__Z0_NONCE__"></i><script type="application/json" id="z0-ui"`,
 	} {
 		if _, err := newPageTemplate(html); err == nil {
 			t.Errorf("%s: the page was accepted", name)

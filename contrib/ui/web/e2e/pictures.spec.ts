@@ -3,7 +3,7 @@
 
 // The pictures of the screens, for a person to look at: `sh scripts/pictures.sh <folder>`. They are no test: nothing compares them.
 import type { Page } from '@playwright/test'
-import { type Screen, expect, field, make, open, restoreOf, screenOf, send, showEdit, showList, showOrder, test } from './page'
+import { type Screen, expect, field, inLargeText, make, open, restoreOf, screenOf, scrollToRow30, send, showEdit, showList, showLongActions, showOrder, test } from './page'
 
 const folder = process.env['Z0_UI_PICTURES'] ?? ''
 
@@ -34,6 +34,41 @@ const list = async (page: Page, asked = '') => {
 
 const PICTURES = {
   list: (page: Page) => list(page),
+  'list-scrolled': async (page: Page) => {
+    await list(page)
+    await scrollToRow30(page)
+  },
+  'list-large-text': async (page: Page) => {
+    await list(page)
+    await inLargeText(page)
+  },
+  'list-loading': async (page: Page) => {
+    await page.route(/\/app\/api\/orders\?/, () => undefined) // the answer never comes
+    await open(page, 'alice', '/orders')
+    await expect(page.locator('[data-slot="skeleton"]').first()).toBeVisible()
+  },
+  'list-contrast-theme': async (page: Page) => {
+    await page.emulateMedia({ forcedColors: 'active' })
+    await list(page)
+    await page.keyboard.press('Tab')
+    await page.locator('a[data-row]').nth(2).focus()
+  },
+  'choices-contrast-theme': async (page: Page) => {
+    await page.emulateMedia({ forcedColors: 'active' })
+    await filter('Placed at')(page)
+    await page.getByRole('button', { name: 'Last 7 days' }).click()
+    await page.getByRole('button', { name: /^Placed at/ }).click()
+    await page.keyboard.press('Tab')
+  },
+  'list-printed': async (page: Page) => {
+    await list(page)
+    await page.emulateMedia({ media: 'print' })
+  },
+  'record-printed': async (page: Page) => {
+    await showOrder(page)
+    await page.emulateMedia({ media: 'print' })
+  },
+  'record-long-actions': showLongActions,
   'filters-on': (page: Page) => list(page, '?status_in=paid,shipped&total_gte=20000&placed_at_null=false&sort=-updated_at'),
   'filter-status': filter('Status'),
   'filter-customer': filter('Customer'),

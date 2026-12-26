@@ -100,6 +100,9 @@ function clockOf(text: string): string {
 
 const isStored = (value: unknown): value is StoredFile => typeof value === 'object' && value !== null && 'id' in value && typeof value.id === 'string'
 
+/** The keys a phone shows for a number. One that may be negative needs the sign, which the keys of digits have not. */
+export const keysOfNumber = (whole: boolean, minimum = -1): 'text' | 'numeric' | 'decimal' => (minimum < 0 ? 'text' : whole ? 'numeric' : 'decimal')
+
 /** What an input holds of a value of the service. */
 function holdOf({ kind }: Pick<Slot, 'kind'>, value: unknown): Held {
   if (value === undefined || value === null) return ''
@@ -163,7 +166,7 @@ const point = new Intl.NumberFormat().formatToParts(1.5).find((part) => part.typ
  * A decimal as the service writes one, or undefined when it is none. A person whose numbers have a comma for the point may type it (the keys of their phone
  * have no other); no mark between thousands is read, because one country's is the point of another.
  */
-function decimalOf(typed: string): { readonly text: string; readonly whole: string; readonly part: string } | undefined {
+export function decimalOf(typed: string): { readonly text: string; readonly whole: string; readonly part: string } | undefined {
   const plain = typed.trim()
   const m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(point === ',' && !plain.includes('.') ? plain.replace(',', '.') : plain)
   const [, sign = '', before = '', part = ''] = m ?? []

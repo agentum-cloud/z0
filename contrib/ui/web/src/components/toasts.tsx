@@ -35,7 +35,15 @@ export function Toasts() {
       className="font-sans"
       icons={{ success: <CircleCheckIcon className="size-4" /> }}
       style={COLOURS}
-      toastOptions={{ classNames: { toast: 'focus-visible:ring-2 focus-visible:ring-ring', description: 'text-muted-foreground', actionButton: 'h-7 focus-visible:ring-2 focus-visible:ring-ring' } }}
+      toastOptions={{
+        closeButtonAriaLabel: t('shell.toast-close'),
+        classNames: {
+          toast: 'focus-visible:ring-2 focus-visible:ring-ring',
+          description: 'text-muted-foreground',
+          actionButton: 'h-7 focus-visible:ring-2 focus-visible:ring-ring',
+          closeButton: 'after:absolute after:-inset-1 border-border bg-popover text-popover-foreground hover:bg-accent focus-visible:ring-2 focus-visible:ring-ring',
+        },
+      }}
     />
   )
 }

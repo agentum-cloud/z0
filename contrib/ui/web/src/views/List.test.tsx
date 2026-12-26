@@ -87,6 +87,7 @@ describe('the rows', () => {
     // ONE read of the list, then ONE id_in read for the two rows that name the same customer; the links the service gives carry its root, which the address has once
     expect(asked.map((a) => a.url)).toEqual(['http://app.test/app/api/orders?sort=-created_at', `http://app.test/app/api/customers?id_in=${customerId}&limit=200`])
     expect(screen.getByRole('link', { name: 'SO-1' }).getAttribute('href')).toBe(`/app/orders/${firstId}`)
+    expect(screen.getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['SO-1', 'SO-2']) // (whose the other cells of a row are)
   })
 
   it('leave out what the person may not see: no column, and no filter that would find nothing', async () => {
@@ -214,7 +215,7 @@ describe('the rows', () => {
     open(() => collectionOf('/things', NAME, [{ id: id(1), name: long }, row(2)]), '/things')
     const link = await screen.findByRole('link', { name: /^Ngô/ })
     expect(link.textContent).toBe(`${Array.from(long).slice(0, 200).join('')}…`)
-    const [whole, ...others] = screen.getAllByRole('button', { name: 'Show the whole text' })
+    const [whole, ...others] = screen.getAllByRole('button', { name: /^Show the whole text: Ngô Thị Bích Phương .{1,30}…$/ }) // (each by its own text)
     expect(others).toEqual([])
     if (whole !== undefined) fireEvent.click(whole)
     expect((await screen.findByRole('dialog')).textContent).toBe(long)
@@ -227,7 +228,7 @@ describe('the rows', () => {
     open(() => collectionOf('/things', NAME, [hostile, bidi, '​‍'].map((name, i) => ({ id: id(i), name }))), '/things')
     expect((await screen.findByRole('link', { name: hostile })).textContent).toBe(hostile)
     expect(document.querySelector('img')).toBeNull()
-    expect([...document.querySelectorAll('td bdi')].some((e) => e.textContent === bidi)).toBe(true)
+    expect([...document.querySelectorAll('tbody bdi')].some((e) => e.textContent === bidi)).toBe(true)
     expect(screen.getByRole('link', { name: 'Record 00000000' }).getAttribute('href')).toBe(`/app/things/${id(2)}`)
   })
 
@@ -548,10 +549,13 @@ describe('the filters', () => {
     type('From', '1.5')
     press('Apply')
     expect(screen.getByRole('alert').textContent).toBe('Write a whole number, such as 1200.')
+    const wrong = () => ['From', 'To'].map((end) => { const input = screen.getByLabelText(end); return [input.getAttribute('aria-invalid'), document.getElementById(input.getAttribute('aria-describedby') ?? '')?.textContent] })
+    expect(wrong()).toEqual([['true', 'Write a whole number, such as 1200.'], [null, undefined]])
     type('From', '9')
     type('To', '5')
     press('Apply')
     expect(screen.getByRole('alert').textContent).toBe('From is more than To.')
+    expect(wrong().map(([invalid]) => invalid)).toEqual(['true', 'true']) // (it is of the two)
     expect(search()).toBe('')
     type('To', '50')
     press('Apply')
@@ -564,6 +568,41 @@ describe('the filters', () => {
     expect(search()).toBe('?total_null=true')
     press('Remove the filter: Total')
     expect(search()).toBe('')
+  })
+
+  it('of numbers are read as a form reads one, and a phone has the keys for a sign where one may be typed', async () => {
+    const signed = { ...page1, _fields: page1._fields.map((one) => (one.name === 'total' ? { name: 'total', type: 'int' } : one)) }
+    for (const [first, keys] of [[page1, 'numeric'], [signed, 'text']] as const) {
+      open(orders(undefined, first))
+      await screen.findByRole('table')
+      press('Total')
+      expect(screen.getByLabelText('To').getAttribute('inputmode')).toBe(keys)
+      fireEvent.change(screen.getByLabelText('From'), { target: { value: ' -0100 ' } })
+      fireEvent.change(screen.getByLabelText('To'), { target: { value: '+12000.' } })
+      press('Apply')
+      expect(search()).toBe('?total_gte=-100&total_lte=12000')
+      expect(screen.getByRole('button', { name: /^Total/ }).textContent).toBe('Total-100 to 12,000')
+      press(/^Total/)
+      expect(screen.getByLabelText<HTMLInputElement>('To').value).toBe('12000') // (an input and the address have the number as the API does)
+      cleanup()
+    }
+  })
+
+  it('that leave nothing are heard, from an element that was there before, and so are choices that are none', async () => {
+    open((a) => (a.query.has('status_in') ? collectionOf('/orders', page1._fields, []) : orders()(a)))
+    const said = screen.getByRole('status')
+    expect(said.textContent).toBe('Loading')
+    await screen.findByRole('table')
+    expect(said.textContent).toBe('Rows 1 to 2. There are more.')
+    press('Status')
+    const [, of] = screen.getAllByRole('status', { hidden: true })
+    expect(of?.textContent).toBe('')
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: 'xyz' } })
+    await waitFor(() => { expect(of?.textContent).toBe('Nothing found.') })
+    fireEvent.change(screen.getByRole('combobox'), { target: { value: '' } })
+    fireEvent.click(await screen.findByRole('option', { name: 'New' }))
+    await waitFor(() => { expect(said.textContent).toBe('Nothing matches these filters') })
+    expect(said.isConnected).toBe(true)
   })
 
   it('of days take the days typed and the spans asked for most', async () => {
@@ -586,10 +625,12 @@ describe('the filters', () => {
     await screen.findByRole('table')
     press(/^Placed at/)
     fireEvent.change(screen.getByLabelText('To'), { target: { value: '2026-08-01' } })
-    const whole = vi.spyOn(HTMLFormElement.prototype, 'checkValidity').mockReturnValue(false) // jsdom has no date that is typed by halves
+    const whole = vi.spyOn(HTMLInputElement.prototype, 'checkValidity').mockImplementation(function (this: HTMLInputElement) { return this.name !== 'from' }) // jsdom has no date that is typed by halves
     press('Apply')
     const day = new Intl.DateTimeFormat(undefined, { year: 'numeric', month: '2-digit', day: '2-digit' }).format(new Date(2026, 8, 17))
     expect(screen.getByRole('alert').textContent).toBe(`Type a whole day, such as ${day}.`)
+    expect([...['From', 'To'].map((end) => screen.getByLabelText(end).getAttribute('aria-invalid'))]).toEqual(['true', null])
+    expect(document.getElementById(screen.getByLabelText('From').getAttribute('aria-describedby') ?? '')?.textContent).toBe(screen.getByRole('alert').textContent)
     expect(search()).toBe('?placed_at_null=false')
     whole.mockRestore()
     press('Apply')

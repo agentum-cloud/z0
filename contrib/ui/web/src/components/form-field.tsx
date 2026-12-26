@@ -10,15 +10,16 @@ import { cn } from '../lib/cn'
 import { actionsOf } from '../logic/actions'
 import { partsOf, typedOf, unitsOf } from '../logic/duration'
 import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
-import { HALF, type Held, type Slot, hintOf, isSame, read } from '../logic/form'
+import { HALF, type Held, type Slot, hintOf, isSame, keysOfNumber, read } from '../logic/form'
 import { labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import { type Doc, type FieldDoc, parseJson } from '../sdk'
 import { Choices } from './choices'
+import { Fault } from './fault'
 import { FieldValue } from './field-value'
 import { FilePicker } from './file-picker'
 import { RefPicker } from './ref-picker'
 import { Button } from './ui/button'
-import { Field, FieldDescription, FieldError, FieldLabel, FieldLegend, FieldSet, FieldTitle } from './ui/field'
+import { Field, FieldDescription, FieldLabel, FieldLegend, FieldSet, FieldTitle } from './ui/field'
 import { Input } from './ui/input'
 import { NativeSelect, NativeSelectOption } from './ui/native-select'
 import { RadioGroup, RadioGroupItem } from './ui/radio-group'
@@ -41,6 +42,10 @@ interface FormFieldProps {
   first: Held
   clash: Clash | undefined
   onSending: (sending: Promise<void>) => void
+  /** The field was left with this wrong in it. */
+  onFault: (fault: string) => void
+  /** What was wrong with it is typed over: it is judged again when it is left, and not at every letter. */
+  onRetype: () => void
 }
 
 /** What was typed keeps its colour when there is a fault: the red of the field is too pale to read on the ground of an input in the dark. */
@@ -56,9 +61,9 @@ const IN_SIGHT = 3
 /** Of the length a text may have, how much is typed before the count is said. */
 const NEARLY = 0.8
 
-/** The keys a phone shows for a field. A number that may be negative needs the sign, which the keys of digits have not. */
+/** The keys a phone shows for a field. */
 function keysOf({ field, kind }: Slot): ComponentProps<'input'>['inputMode'] {
-  if (kind === 'int' || kind === 'decimal') return (field.minimum ?? -1) < 0 ? 'text' : kind === 'int' ? 'numeric' : 'decimal'
+  if (kind === 'int' || kind === 'decimal') return keysOfNumber(kind === 'int', field.minimum)
   return ({ email: 'email', phone: 'tel', url: 'url', domain: 'url' } as const)[field.type]
 }
 
@@ -140,7 +145,7 @@ export function FormField(props: FormFieldProps) {
 
 const oneOf = (field: FieldDoc): readonly string[] => (Array.isArray(field.options) ? (field.options as readonly unknown[]).map(String) : [])
 
-function Written({ slot, control, doc, collection, first, clash, onSending }: FormFieldProps) {
+function Written({ slot, control, doc, collection, first, clash, onSending, onFault, onRetype }: FormFieldProps) {
   const { field, kind, empty } = slot
   const id = useId()
   const secret = field.writeOnly === true && kind !== 'file'
@@ -149,14 +154,22 @@ function Written({ slot, control, doc, collection, first, clash, onSending }: Fo
     field: { value, onChange, onBlur, ref },
     fieldState: { error },
   } = useController({ name: field.name, control })
-  /** A field that was only passed by is not found fault with before the form is sent. */
+  /** A field that was only passed by is not found fault with before the form is sent, and what the service has said of it stays. */
   const typed = useRef(false)
   const change = (held: Held) => {
     typed.current = true
+    if (error !== undefined) onRetype()
     onChange(held)
   }
+  const leave = (held: Held) => {
+    if (!typed.current) return
+    typed.current = false
+    onBlur()
+    const { fault } = read(slot, held)
+    if (fault !== undefined) onFault(fault)
+  }
   const left = () => {
-    if (typed.current) onBlur()
+    leave(value)
   }
   const text = typeof value === 'string' ? value : ''
   const [about, wrong] = [`${id}about`, `${id}wrong`]
@@ -175,10 +188,11 @@ function Written({ slot, control, doc, collection, first, clash, onSending }: Fo
           <bdi className="wrap-anywhere">{notes.join(' ')}</bdi>
         </FieldDescription>
       )}
+      {/* (no alert of its own: it is in the description of the input, and the form says it once, by the name of the field) */}
       {error?.message !== undefined && (
-        <FieldError id={wrong}>
-          <bdi className="wrap-anywhere">{error.message}</bdi>
-        </FieldError>
+        <Fault id={wrong} role={undefined}>
+          {error.message}
+        </Fault>
       )}
       {clash !== undefined && <BothChanged slot={slot} clash={clash} held={value} onPick={change} />}
     </>
@@ -213,7 +227,7 @@ function Written({ slot, control, doc, collection, first, clash, onSending }: Fo
         <FieldLegend variant="label" id={id} className="mb-0 flex gap-2">
           <Label slot={slot} />
         </FieldLegend>
-        <DurationInput field={field} held={text} onChange={change} onBlur={left} inputRef={ref} invalid={error !== undefined} />
+        <DurationInput field={field} held={text} onChange={change} onBlur={left} inputRef={ref} invalid={error !== undefined} needed={needed} />
         {below}
       </FieldSet>
     )
@@ -253,7 +267,7 @@ function Written({ slot, control, doc, collection, first, clash, onSending }: Fo
       case 'ref':
         return <RefPicker {...input} field={field} value={text} onChange={change} empty={empty} aria-required={needed} />
       case 'file':
-        return <FilePicker id={id} {...joined} inputRef={ref} slot={slot} collection={collection} value={value} first={first} onSending={onSending} onChange={(held) => { change(held); onBlur() }} required={needed} />
+        return <FilePicker id={id} {...joined} inputRef={ref} slot={slot} collection={collection} value={value} first={first} onSending={onSending} onChange={(held) => { change(held); leave(held) }} required={needed} />
       case 'date':
         return <Input {...day} type="date" max="9999-12-31" />
       case 'time':
@@ -306,7 +320,7 @@ function Written({ slot, control, doc, collection, first, clash, onSending }: Fo
 }
 
 /** A length of time, typed in the units a person thinks in: 14 days, 2 hours. */
-function DurationInput({ field, held, onChange, onBlur, inputRef, invalid }: { field: FieldDoc; held: string; onChange: (held: Held) => void; onBlur: () => void; inputRef: Ref<HTMLInputElement>; invalid: boolean }) {
+function DurationInput({ field, held, onChange, onBlur, inputRef, invalid, needed }: { field: FieldDoc; held: string; onChange: (held: Held) => void; onBlur: () => void; inputRef: Ref<HTMLInputElement>; invalid: boolean; needed: boolean }) {
   const id = useId()
   const [units] = useState(() => unitsOf({ minimum: field.minimum, maximum: field.maximum, now: Number(held) || 0 }))
   const [parts, setParts] = useState(() => partsOf(Number(held) || 0, units))
@@ -320,6 +334,7 @@ function DurationInput({ field, held, onChange, onBlur, inputRef, invalid }: { f
             type="text"
             inputMode="numeric"
             autoComplete="off"
+            required={needed && i === 0}
             aria-invalid={invalid}
             value={parts[unit] ?? ''}
             placeholder="0"

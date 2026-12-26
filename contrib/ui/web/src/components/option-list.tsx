@@ -5,7 +5,8 @@ import { Check } from 'lucide-react'
 import { useState } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
-import { Command, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from './ui/command'
+import { NoneFound } from './none-found'
+import { Command, CommandGroup, CommandInput, CommandItem, CommandList } from './ui/command'
 
 export interface Option {
   readonly value: string
@@ -80,7 +81,8 @@ export function OptionList({ label, placeholder, options, chosen, onChoose, one 
       }}
       className="bg-transparent"
     >
-      <CommandInput placeholder={placeholder} className="h-9" {...(search === undefined ? {} : { value: search.text, onValueChange: search.onType })} />
+      {/* (a phone of Apple zooms the page to an input whose text is under 16px) */}
+      <CommandInput placeholder={placeholder} className="h-9 text-base md:text-sm" {...(search === undefined ? {} : { value: search.text, onValueChange: search.onType })} />
       <CommandList label={label} aria-busy={busy} className={cn(busy && 'opacity-60')}>
         {pinned.length > 0 && <CommandGroup className="border-b">{pinned.map(item)}</CommandGroup>}
         <CommandGroup>
@@ -100,8 +102,7 @@ export function OptionList({ label, placeholder, options, chosen, onChoose, one 
           )}
         </CommandGroup>
       </CommandList>
-      {/* beside the list and not in it: a list of options holds options */}
-      {!busy && <CommandEmpty>{empty}</CommandEmpty>}
+      <NoneFound text={empty} busy={busy} />
     </Command>
   )
 }

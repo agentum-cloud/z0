@@ -8,7 +8,7 @@ import { Link } from './link'
 
 /**
  * The name of the record a Ref field points at, as the person may read it. A name that could not be read says so, in words: an id is never
- * shown in its place. With `to` the name is a link to that record; without, it is a text of a list.
+ * shown in its place. With `to` the name is a link to that record; without, it is a text of a list, on the one line that it had while it was read.
  */
 export function RefName({ label, to }: { label: Label; to?: string | undefined }) {
   switch (label.state) {
@@ -18,7 +18,7 @@ export function RefName({ label, to }: { label: Label; to?: string | undefined }
       return <span className="text-muted-foreground">{t('ref.unavailable')}</span>
     case 'known':
       return to === undefined ? (
-        <Cut text={label.text} />
+        <Cut text={label.text} one />
       ) : (
         <Link to={to} className="inline-block py-0.5 underline underline-offset-4 hover:text-primary">
           <bdi>{label.text}</bdi>

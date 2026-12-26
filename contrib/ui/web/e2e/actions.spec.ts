@@ -96,7 +96,7 @@ test('two tabs: the second to press is told what the first has changed, and is n
 
   await act(page, order, 'PATCH', '', { total: 7 })
   await button(page, 'Ship').click()
-  await expect(question(page).getByRole('definition')).toHaveText(['before:48200', 'now:7'])
+  await expect(question(page).getByRole('definition')).toHaveText(['before:48,200', 'now:7'])
   await page.waitForTimeout(500)
   expect(await truth(page, order)).toEqual({ status: 'paid', version: 3, deleted: false })
   await button(page, `Ship ${order.name}`).click()
