@@ -57,7 +57,7 @@ func (PointMove) Edges() []z0.Edge {
 func (PointMove) Immutable() bool { return true }
 ```
 
-The rules do the counting. Add these two tables to the list in `policy/seed.json`:
+Add these two tables to the list in `policy/seed.json`:
 
 ```json
 [{"name": "cards", "resource": "card", "table": {
@@ -103,10 +103,10 @@ The rules do the counting. Add these two tables to the list in `policy/seed.json
 
 Then make the migration and put the rules in force ([how](../AGENTS.md#add-a-resource)).
 
-- **Nobody changes or deletes a move**, an owner neither. So a card that has one is never deleted: a 409.
+- **Nobody changes or deletes a move**, an owner neither, nor a card.
 - **`not-enough-points` holds for everybody**, an AI and a workflow too. A workflow that gives points needs
   [a row that admits it](start.md#5-let-a-workflow-do-the-waiting); it spends nothing and takes nothing back.
-- **The shop** makes the cards, gives, spends at its till, and takes back. It is `$actor.owner`: an owner of the app, **or an AI that works for one**
+- **The shop** makes the card with the `id` its person has in `GET /users` (unchecked: if wrong, take the points back and make another), gives, spends at its till, and takes back. It is `$actor.owner`: an owner of the app, **or an AI that works for one**
   ([a person alone](policy-reference.md#the-direct-row)). For your staff, change each `$actor.owner` ([how](policy-reference.md#the-record-in-an-aggregate)).
 - **Lan** sees her card and spends from it. `shop-takes-back` and `spend-your-own` stand before the rows that count, so no answer
   [tells anybody else](policy-reference.md#inputs-and-aggregates) how many points she has.
@@ -200,7 +200,7 @@ END $do$;
   "where": {"field": "id", "eq": {"ref": "$record.card_id"}}}}}
 ```
 
-The moves are still the truth. Run this right after, and every night: it names each card that has another number, as one has when a move was deleted:
+Run this right after, and every night: it names each card that has another number, as one has when a move was deleted:
 
 ```sql
 SELECT c.id, c.balance, coalesce(sum(m.points), 0) AS moves
