@@ -420,6 +420,15 @@ test('a wrong press on Back, on a link and on the cross of the tab asks first, a
   await expect(field(page, 'Total')).toHaveValue('12')
   await page.getByRole('navigation', { name: 'Main menu' }).getByRole('link', { name: 'Products' }).click()
   await page.getByRole('button', { name: 'Stay here' }).click()
+  await expect(question(page)).toHaveCount(0)
+  // WebKit closes a page that is busy for some tenths of a second and does not ask: the page is quiet first, five timers in a row at their time
+  await page.evaluate(async () => {
+    for (let quiet = 0; quiet < 5; ) {
+      const from = performance.now()
+      await new Promise((done) => setTimeout(done, 20))
+      quiet = performance.now() - from < 60 ? quiet + 1 : 0
+    }
+  })
 
   const asked = page.waitForEvent('dialog')
   void page.close({ runBeforeUnload: true })
