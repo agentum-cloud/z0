@@ -5,6 +5,7 @@ package payroll_test
 
 import (
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -98,19 +99,35 @@ func (p *pay) ask(run string) string {
 	return p.Make(p.kim, "/approval_requests", fmt.Sprintf(`{"operation":"approve_payroll_run","record_id":%q,"input":{},"expires_at":%q}`, run, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
 }
 
-// TestCase09PayrollEach: 1,000 payees, the ceiling of an each (z0.flow.each_max): the run's flow makes one payslip for each, with the tax an
-// expression of the step (gross times the rate, rounded to cents) and the net the database's; a staff member approves it in person, the flow
-// releases it, and the bank gets one transfer of the total net for the 1,000 lines. The time from the run's open to its computed is logged.
+// TestCase09PayrollEach: the run's flow makes one payslip for each payee, with the tax an expression of the step (gross times the rate, rounded to
+// cents) and the net the database's; a staff member approves it in person, the flow releases it, and the bank gets one transfer of the total net. The
+// 201 payees are one more than a page of the list an each reads, so nobody of the second page is left out.
 func TestCase09PayrollEach(t *testing.T) {
 	t.Parallel()
+	payEach(t, 201)
+}
+
+// TestCase09PayrollEachLarge: the same with 1,000 payees, the ceiling of an each by its default (z0.flow.each_max). It proves nothing more and shows
+// how long that takes, so it runs only when Z0_TEST_LARGE is set.
+func TestCase09PayrollEachLarge(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("Z0_TEST_LARGE") == "" {
+		t.Skip("Z0_TEST_LARGE=1 runs a payroll of 1,000 payees")
+	}
+	payEach(t, 1000)
+}
+
+// payEach runs the payroll of n payees to the bank, and logs the time from the run's open to its computed.
+func payEach(t *testing.T, payees int) {
+	t.Helper()
 	p := newPay(t)
 	began := time.Now()
-	p.payees(1000, "3000.00")
+	p.payees(payees, "3000.00")
 	made := time.Since(began)
 	began = time.Now()
 	id, fr := p.run("2026-11", "")
-	// a thousand steps take half a minute under -race on a quiet machine, so the wait is for each further payslip, not for all of them
-	for n := 0; n < 1000; {
+	// the steps take a while under -race, so the wait is for each further payslip, not for all of them
+	for n := 0; n < payees; {
 		p.Eventually("a further payslip is made", func() bool {
 			was := n
 			n = p.Count(`SELECT count(*) FROM payslips WHERE payroll_run_id = $1`, id)
@@ -119,8 +136,8 @@ func TestCase09PayrollEach(t *testing.T) {
 	}
 	p.computed(id)
 	took := time.Since(began)
-	if n := p.Count(`SELECT count(*) FROM payslips WHERE payroll_run_id = $1 AND tax = 600.00 AND net = 2400.00`, id); n != 1000 {
-		t.Fatalf("%d payslips of tax 600.00 and net 2400.00, want 1000", n)
+	if n := p.Count(`SELECT count(DISTINCT payroll_profile_id) FROM payslips WHERE payroll_run_id = $1 AND tax = 600.00 AND net = 2400.00`, id); n != payees {
+		t.Fatalf("%d payees have a payslip of tax 600.00 and net 2400.00, want %d", n, payees)
 	}
 	if c, out := p.approve(id, ""); c != 200 {
 		t.Fatalf("approve the run: %d %v", c, out)
@@ -129,18 +146,20 @@ func TestCase09PayrollEach(t *testing.T) {
 		t.Fatalf("the run's flow is %s: %v", got, p.Steps(fr))
 	}
 	p.Eventually("the run is sent", func() bool { return p.Get(p.sam, "/payroll_runs/"+id)["status"] == "sent" })
-	if held := p.bank.Held()[id]; held.Lines != 1000 || held.Amount != "2400000.00" {
+	if held := p.bank.Held()[id]; held.Lines != payees || held.Amount != fmt.Sprintf("%d.00", payees*2400) {
 		t.Errorf("the bank holds %+v", held)
 	}
-	t.Logf("1000 payees made in %s; the run computed in %s after its open", made, took)
+	t.Logf("%d payees made in %s; the run computed in %s after its open", payees, made, took)
 }
 
-// TestCase09EachCeiling: 1,001 payees is past the ceiling of an each: the run is an incident each_too_many at the each and no payslip is made
-// (never a prefix); the run stays a draft.
+// TestCase09EachCeiling: a payroll of more payees than the ceiling of an each, which this deployment sets to 3, is an incident each_too_many at the
+// each and no payslip is made (never a prefix); the run stays a draft. It is not parallel, because the app reads the ceiling from the environment as it starts.
+//
+//testhygiene:serial t.Setenv: the ceiling is read from the environment
 func TestCase09EachCeiling(t *testing.T) {
-	t.Parallel()
+	t.Setenv("Z0_SETTINGS", `{"z0.flow.each_max":3}`) //testhygiene:ok as a deployment sets it: a change through the API reaches the flows a moment later
 	p := newPay(t)
-	p.payees(1001, "3000.00")
+	p.payees(4, "3000.00")
 	id, fr := p.run("2026-11", "")
 	if got, run := p.Ends(fr), p.Get(p.Owner(), "/flow_runs/"+fr); got != "incident" || run["node"] != "slips" || run["incident_code"] != "each_too_many" {
 		t.Fatalf("the run's flow is %s at %v: %v", got, run["node"], run["incident_code"])

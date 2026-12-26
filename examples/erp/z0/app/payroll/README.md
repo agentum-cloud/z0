@@ -12,14 +12,15 @@ flow then releases the run to the bank, through finance's handler. Who may do wh
 | schema Go (`payroll.go`) | 76 |
 | logic Go, integration Go, SQL | 0 (the bank is finance's handler) |
 | seed JSON (`seed/payroll.json`) | 36 |
-| tests (`payroll_test.go`) | 281 |
+| tests (`payroll_test.go`) | 309 |
 
 There are 3 tables, 18 rows (6 deny) and 1 flow. No warning was logged at the start. The verdict for case 9 is **data**.
 
 | Test | Wall time | Measure |
 |---|---|---|
-| `TestCase09PayrollEach` | 20.0 s | 1,000 payees made in 1.7 s (API); the run computed 8.4 s after it opened (1,000 payslips); the bank holds one transfer of 2,400,000.00 for 1,000 lines |
-| `TestCase09EachCeiling` | 10.0 s | 1,001 payees: an incident `each_too_many` at the each, with no payslip made (never a prefix) |
+| `TestCase09PayrollEach` | 27.6 s under `-race` | 201 payees, one more than a page of the list an `each` reads: a payslip for each, and the bank holds one transfer of 482,400.00 for 201 lines |
+| `TestCase09PayrollEachLarge` | 20.0 s | only with `Z0_TEST_LARGE=1`. 1,000 payees made in 1.7 s (API); the run computed 8.4 s after it opened (1,000 payslips); one transfer of 2,400,000.00 for 1,000 lines |
+| `TestCase09EachCeiling` | 17.2 s under `-race` | 4 payees with a ceiling of 3: an incident `each_too_many` at the each, with no payslip made (never a prefix) |
 | `TestCase09Variance` | 10.3 s | a third more is a 403 alone or with the opener's vote, and a 200 with a second person's vote on a cited request; an equal month needs none |
 | `TestCase09RunChain` | 10.6 s | no previous after an approved run (with a vote too), a previous named twice, a previous not approved, the opener's approve, a negative gross or a rate past 1: each refused by its row (or 409); then the chain goes on from the last approved run |
 
