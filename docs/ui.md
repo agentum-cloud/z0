@@ -46,18 +46,36 @@ u, err := ui.New(schema.All, ui.WithSession(id.Session()),
 | `ui.MenuIcon(label, icon)` | the icon of a `Submenu`. A `Menu` that has one is no section: it is an entry that opens, and holds resources alone | the label alone; its first letters where the menu is folded |
 | `ui.Icon(name)`, and `ui.PageIcon(name)` for a page of your own | the icon of a resource: any of [Lucide's](https://lucide.dev/icons), by its name there. The page of a person gets the drawings of what is in their menu, and no other | the name alone, in line with the others; its first letters where the menu is folded. An icon is never guessed |
 | `ui.Tones(field, tones)` | the colour of the words of an Enum, in the list and on the record: `neutral`, `info`, `success`, `warning` or `danger`, which are colours of [the theme](#the-theme) | neutral. The word is always there: a colour never says it alone |
-| `ui.Columns(members...)` | the columns of the list, in this order. The first is the link to the record, whatever it is: an order with no name of its own may begin with its customer, where those who read the orders may list the customers too. Where a row has nothing there, or a record the person may not see, the link says the next record or text of the row, else what the record's own page is called. Where there is less room the last are left out; the menu "Columns" has them all, and on a phone, which has no such menu, a record is its name and the next three | the field with `Title()`, the records it names, then the others, six at most, and when it was changed |
+| `ui.Columns(members...)` | the columns of the list, in this order; the first is the link to the record. [More](#the-columns-of-a-list) | the field with `Title()`, the records it names, then the others, six at most, and when it was changed |
 | `ui.Groups(ui.Group(label, members...)...)` | the sections of the record, which are those of its form. What is in none stands in the last, "Other": a field that you add later is seen without a change here | one section |
 | `ui.Hidden()` | no entry in the menu, for what is read on the page of another record, such as the lines of an order | an entry |
 
-A resource is named as in the API (`purchase_order`), a member as in the documents (`total`; the edge `customer` is `customer_id`); a list has `created_at` and `updated_at` besides. `ui.New` checks every name and says all that is wrong in one error, with the nearest name there is: `Resource("quote"): Columns: it has no member "customer"; the nearest name is "customer_id"`. Beside Lucide's names an icon may be `agent`, `cart`, `chart`, `document`, `money`, `people`, `support` or `tool`. A `Secret()` field is no column, because no document shows it; it may be in a group, for a form asks for it. `examples/erp` is an application that says this for 58 resources (`z0/app/screens.go`), and `examples/identity` one that says nothing.
+A resource is named as in the API (`purchase_order`), a member as in the documents (`total`; the edge `customer` is `customer_id`); a list has `created_at` and `updated_at` besides.
 
-**This is presentation and no permission.** Hidden is not forbidden: the page of a hidden resource opens for whoever the rules let read it, links lead to it, and the menu marks the entry they came from. A field that a person may not see is no column and in no section for them, and a group of the menu, a submenu or a section with nothing in it is not there, nor is its label or its icon in their page. A person who may not list a resource is told nothing of what you say of it: neither its columns nor the labels of its groups are in their page. Whoever may list it finds in the source of the page the name of every member and the label of every group you gave, one that is masked too, as the API description names every field: a label is never a place for a secret.
+- **`ui.New` checks every name** and says all that is wrong in one error, with the nearest name there is: `Resource("quote"): Columns: it has no member "customer"; the nearest name is "customer_id"`.
+- Beside Lucide's names an icon may be `agent`, `cart`, `chart`, `document`, `money`, `people`, `support` or `tool`.
+- A `Secret()` field is no column, because no document shows it; it may be in a group, for a form asks for it.
+- `examples/erp` is an application that says this for 58 resources (`z0/app/screens.go`), and `examples/identity` one that says nothing.
+
+**This is presentation and no permission.** Hidden is not forbidden: the page of a hidden resource opens for whoever the rules let read it, links lead to it, and the menu marks the entry they came from.
+
+- A field that a person may not see is no column and in no section for them. A group of the menu, a submenu or a section with nothing in it is not there, nor is its label or its icon in their page.
+- A person who may not list a resource is told nothing of what you say of it: neither its columns nor the labels of its groups are in their page.
+- **A label is never a place for a secret.** Whoever may list the resource finds in the source of the page the name of every member and the label of every group you gave, one that is masked too, as the API description names every field.
+
+### The columns of a list
+
+- **The first is the link to the record, whatever it is.** An order with no name of its own may begin with its customer, where those who read the orders may list the customers too.
+  Where a row has nothing there, or a record the person may not see, the link says the next record or text of the row, else what the record's own page is called.
+- Where there is less room the last are left out; the menu "Columns" has them all. On a phone, which has no such menu, a record is its name and the next three.
+
+### What a person finds in the menu
 
 **In the menu a person finds:**
 
 - "Search" at the top, and ⌘K or Ctrl K anywhere but in a field somebody types in: it goes to a page of their menu by any part of its name, with or without its accents. It searches no records;
-- "Approvals" first, for whoever may list them, with the number of the requests that wait for this person, by the rule by which [the page of the approvals](#rules-and-approvals) puts them in order. It counts to 20, and says nothing when it cannot be read. It costs one read of the open requests in a minute, and three more or so where there are any;
+- "Approvals" first, for whoever may list them, with the number of the requests that wait for this person, by the rule by which [the page of the approvals](#rules-and-approvals) puts them in order.
+  It counts to 20, and says nothing when it cannot be read. It costs one read of the open requests in a minute, and three more or so where there are any;
 - what is in no group under a line of its own;
 - the entry they are on with a bar, bold; when what it is in is closed, that has the bar;
 - "System" at the foot;
@@ -84,23 +102,46 @@ Every list has the tools its resource declares, with no code of the page's own. 
 | `Sort()` | the header of the column sorts, down, up and off |
 | `Title()` | the first column, which is the link to the record |
 
-The three most useful filters stand over the list (words first, then records, then days), and the others are under "Add filter". On a phone they are in a sheet with the order, and a record is its name with the next three things and their words. What was changed in the sheet is one step of the history: the back button closes the sheet and leaves the filters. On a small tablet the menu begins folded, so that there is room for a table; folded, each list has its icon, or the first letters of its name.
+The three most useful filters stand over the list (words first, then records, then days), and the others are under "Add filter".
 
-**A list opens with the newest record first**, and says so over its rows. The API itself gives the oldest first when no order is asked: the page asks for `-created_at` in the call, by which every resource can be sorted, and leaves it out of the address. Any other order is in the address, the oldest first (`sort=created_at`) too.
+- **On a phone** they are in a sheet with the order, and a record is its name with the next three things and their words. What was changed in the sheet is one step of the history: the back button closes the sheet and leaves the filters.
+- **On a small tablet** the menu begins folded, so that there is room for a table; folded, each list has its icon, or the first letters of its name.
 
-A required field that no record of the first page shows is hidden from this person, so the list has no filter for it. Of an `Optional()` field the documents do not say whether it is hidden or empty: the list still offers its filter, and to a person who may not see the field every record is one without a value ("Empty" finds them all, a range finds nothing). No value is told that way, but the answer misleads. Where that matters, give the field no `Filter()`.
+**A list opens with the newest record first**, and says so over its rows. The API itself gives the oldest first when no order is asked: the page asks for `-created_at` in the call, by which every resource can be sorted, and leaves it out of the address.
+Any other order is in the address, the oldest first (`sort=created_at`) too.
 
-**The address is the list.** The filters, the order and the page are in the address under the names of the API (`/app/orders?status_in=new,paid&sort=-updated_at`), so a reload, a bookmark and a link sent to a colleague give the same list, as far as the colleague may read it. What the address asks and the list does not offer is left out, and the page says so. The days of a Time field are those of the person's own clock, written into the address as instants, so a colleague in another time zone reads the same records.
+**A filter of a field that a person may not see can mislead.** Where that matters, give the field no `Filter()`.
 
-**Pages are turned**, with "Next" and "Previous", and not added below: each page then has an address, and the page stays as light at the tenth as at the first. The API gives no total, so the list says which rows are shown and whether there are more. A list one comes back to from a record is as it was left, at once, and is read again behind that: what has changed is drawn in its place, and a session that has ended leads to the login. Which columns a person has chosen is kept until the page is loaded again, and is not in the address. A currency is not guessed.
+- A required field that no record of the first page shows is hidden from this person, so the list has no filter for it.
+- Of an `Optional()` field the documents do not say whether it is hidden or empty, so the list still offers its filter. To a person who may not see the field every record is one without a value: "Empty" finds them all, a range finds nothing. No value is told that way.
 
-**A number is shown as the person writes one**, by the language of their browser: `1250000.00` is "1,250,000.00" for one and "1.250.000,00" for another, with every digit the API gave, however many. A `Decimal` is always marked in thousands, and an `Int` from five digits on, so that a year stays 2026; under each other in a list all are marked when one is. An `Int` that is the `Title()` of its record is a name and no amount, so the invoice 100234 is "100234". That is for reading alone: an input, the address and the exact list of what a request for approval changes hold the number as the API has it, and that is what is sent.
+**The address is the list.** The filters, the order and the page are in the address under the names of the API (`/app/orders?status_in=new,paid&sort=-updated_at`).
+So a reload, a bookmark and a link sent to a colleague give the same list, as far as the colleague may read it.
 
-**A list keeps still while it is read.** The names of the records a row names are read after the rows, so each has one line and a column of a fixed share from the start; one that is longer is cut, with an arrow beside it that shows the whole. The headers stay at the top of the window while the rows go by, where the table is as wide as the page. On paper a list and a record are their words alone, without the menu, the buttons and the filters, dark on light in either mode, and a text that is cut on the screen is whole.
+- What the address asks and the list does not offer is left out, and the page says so.
+- The days of a Time field are those of the person's own clock, written into the address as instants, so a colleague in another time zone reads the same records.
+- Which columns a person has chosen is kept until the page is loaded again, and is not in the address.
+
+**Pages are turned**, with "Next" and "Previous", and not added below: each page then has an address, and the page stays as light at the tenth as at the first. The API gives no total, so the list says which rows are shown and whether there are more.
+
+**A list one comes back to from a record is as it was left**, at once, and is read again behind that: what has changed is drawn in its place, and a session that has ended leads to the login.
+
+**A number is shown as the person writes one**, by the language of their browser: `1250000.00` is "1,250,000.00" for one and "1.250.000,00" for another, with every digit the API gave, however many. A currency is not guessed.
+
+- A `Decimal` is always marked in thousands, and an `Int` from five digits on, so that a year stays 2026; under each other in a list all are marked when one is.
+- An `Int` that is the `Title()` of its record is a name and no amount, so the invoice 100234 is "100234".
+- That is for reading alone. An input, the address and the exact list of what a request for approval changes hold the number as the API has it, and that is what is sent.
+
+**A list keeps still while it is read.** The names of the records a row names are read after the rows, so each has one line and a column of a fixed share from the start; one that is longer is cut, with an arrow beside it that shows the whole.
+The headers stay at the top of the window while the rows go by, where the table is as wide as the page.
+
+**On paper** a list and a record are their words alone, without the menu, the buttons and the filters, dark on light in either mode, and a text that is cut on the screen is whole.
 
 ## A record and its actions
 
-A record shows its fields, a link to each list the document names (the orders of a customer), and what this person may do to it now. The page draws no action of its own: it reads the `_controls` of the document ([hypermedia.md](hypermedia.md#6-controls)), so what you declare in the schema and allow in the permission table is what a person gets:
+A record shows its fields, a link to each list the document names (the orders of a customer), and what this person may do to it now.
+
+The page draws no action of its own: it reads the `_controls` of the document ([hypermedia.md](hypermedia.md#6-controls)), so what you declare in the schema and allow in the permission table is what a person gets:
 
 | In the schema | On the record, and in the `…` menu of its row |
 |---|---|
@@ -112,9 +153,16 @@ A record shows its fields, a link to each list the document names (the orders of
 
 The first two actions have buttons, those that run at once before those that ask; the others are in a menu, and what takes the record away is the last of it. On a phone they stand at the foot of the window. A row has the same actions, all in its menu.
 
-**A question names the record and says what will happen**, and its first button does nothing. It says it in your words, the `Comment` of the action (`Act("return").HighImpact().Comment("The customer is told, and the goods go back.")`). Without one the document says only that the action is high impact and which field it changes, so the page can say no more. The button that does it is pale and takes no press for the first half second, because the question opens under the finger that asked for it, and a double tap would answer it unread. A key that is held down presses once. While an action runs its button says so and takes no second press. Nothing is said to be done before the service says it. Then a line at the foot says it, with "Restore" when the answer offers it (that one stays until the person puts it away, or deletes another), and the record is drawn from the answer. The answer about one record waits while the question about another is open.
+**A question names the record and says what will happen**, and its first button does nothing. It says it in your words, the `Comment` of the action: `Act("return").HighImpact().Comment("The customer is told, and the goods go back.")`.
+Without one the document says only that the action is high impact and which field it changes, so the page can say no more.
 
-A restore is no undo: a delete takes the records with it that name this one by an edge with `Cascade()`, and a restore does not bring them back ([schema.md](schema.md)). The document names the lists of a record and not whether its records go with it, so where it names one the question says that they may. A row that was changed keeps its place until the list is read again, one that no longer fits the filter and one that was deleted too.
+- **The button that does it** is pale and takes no press for the first half second: the question opens under the finger that asked for it, and a double tap would answer it unread. A key that is held down presses once.
+- **While an action runs** its button says so and takes no second press. Nothing is said to be done before the service says it.
+- **Then a line at the foot says it**, with "Restore" when the answer offers it (that one stays until the person puts it away, or deletes another), and the record is drawn from the answer. The answer about one record waits while the question about another is open.
+- A row that was changed keeps its place until the list is read again, one that no longer fits the filter and one that was deleted too.
+
+**A restore is no undo.** A delete takes the records with it that name this one by an edge with `Cascade()`, and a restore does not bring them back ([schema.md](schema.md)).
+The document names the lists of a record and not whether its records go with it, so where it names one the question says that they may.
 
 **An action that was not done says why, and what to do next:**
 
@@ -129,7 +177,8 @@ A restore is no undo: a delete takes the records with it that name this one by a
 | the session has ended, or is not enough (401) | that nothing was done, and the way to the login and back |
 | somebody else has signed in from another tab (401 `another_person`, [below](#the-pages)) | that nothing was done, and a button that loads the page again as the one who is signed in now |
 
-A token that lacks the scope of an action is still offered it by the documents, and is refused when it is pressed, with the name of the scope. A sign-in with no scope of the catalogue is judged by the table alone ([policy.md](policy.md#scopes)), so this is seen only where your session limits the scopes of a person.
+A token that lacks the scope of an action is still offered it by the documents, and is refused when it is pressed, with the name of the scope.
+A sign-in with no scope of the catalogue is judged by the table alone ([policy.md](policy.md#scopes)), so this is seen only where your session limits the scopes of a person.
 
 An action begins with a press and with nothing else: no address, no `#` and no step back runs one. The second press of a double click or a double tap goes to the control the first one was for, and to nothing that has come in its place.
 
@@ -137,13 +186,60 @@ An action begins with a press and with nothing else: no address, no `#` and no s
 
 The permission tables of the application are "Rules", in the group "System" of the menu, for whoever may read them (the owners, in core's first tables).
 
-**A rule is read as sentences.** Its page says when it refuses, then when it allows, and that everything else is refused; the order of the rows in a table does not matter, because a refusal wins. A row is its key in words and what its conditions say: "Somebody asks to approve a quote whose discount is above 10, with fewer than 1 vote". A count of the records of who asks says what they are ("a person who is one of the staff members", with the field that names them in a line below), one of the records of the record says what it has ("with no quote line of its own"), and what else an input is stands once on the page, under the first line that calls it by its name: "votes: approvals by people who neither asked for it nor wrote the quote". Under the lines it says what becomes of one that cannot be answered. The words are made from the table by one grammar, for every application alike: a field is called by its `Label`, a row and such an input by the name you gave them, so give them names that a person can read. What the save warned of is behind "Details for the one who writes it". A condition the page has no words for is shown as it is written, and is never left out; a character that nobody sees (a mark of no width, a space of another kind) is written out by its number: "a⟨U+200B⟩b". The page writes no rule: a new version comes from the API, from an agent or from your repository ([policy.md](policy.md)).
+**A rule is read as sentences.** Its page says when it refuses, then when it allows, and that everything else is refused. The order of the rows in a table does not matter, because a refusal wins.
+A row is its key in words and what its conditions say: "Somebody asks to approve a quote whose discount is above 10, with fewer than 1 vote".
 
-**A new version is judged by its difference.** Its page shows each row that is new, taken away or changed, as it is now and as it would be, and counts those that stay. In a table of values, where the first line that fits decides, a new line says where it stands. "Put in force…" shows the same before the yes, and so does "Go back to this…" on an older one.
+- **A count** of the records of who asks says what they are: "a person who is one of the staff members", with the field that names them in a line below. One of the records of the record says what it has: "with no quote line of its own".
+  What else an input is stands once on the page, under the first line that calls it by its name: "votes: approvals by people who neither asked for it nor wrote the quote". Under the lines it says what becomes of one that cannot be answered.
+- **The words are made from the table by one grammar**, for every application alike: a field is called by its `Label`, a row and such an input by the name you gave them. So give them names that a person can read.
+- A condition the page has no words for is shown as it is written, and is never left out. A character that nobody sees (a mark of no width, a space of another kind) is written out by its number: "a⟨U+200B⟩b".
+- What the save warned of is behind "Details for the one who writes it".
+- The page writes no rule: a new version comes from the API, from an agent or from your repository ([policy.md](policy.md)).
 
-**What needs a second person is asked for on the record.** Where a rule refuses an action until others approve it, the record says so and has "Ask for approval". The request is for this action, on the record as it is now, and is good for a week. The others find it under "Approvals": what waits for them, what they asked, and what is over. A request says in words what will be done, to what, with which values (a hidden one is "a new value, not shown"), for a rule what changes, who asked, through which agent, and until when. (Whoever is in a list that this person may open is called by their name there. An id that is no UUID is in none: a short one, or an address of mail, is said between quotation marks, “alice-agent”; the URL of a program by its host alone, for its path may say anything; and a long one, which tells nobody anything, is "somebody you may not see", or "an agent".) "Approve" and "Reject…" stand under it, on a phone at the foot of the window. The votes run nothing: once they are enough, the record offers the action to the person who asked, for one time.
+**A new version is judged by its difference.** Its page shows each row that is new, taken away or changed, as it is now and as it would be, and counts those that stay.
+In a table of values, where the first line that fits decides, a new line says where it stands. "Put in force…" shows the same before the yes, and so does "Go back to this…" on an older one.
 
-**Nobody approves here what they were not shown.** There is no "Approve" where it would count for nothing, and the page says why: the record has changed since, the request was used or taken back or its time is over, the person asked for it themselves or wrote the version it names, they have voted, or they may not read what it is about. The words help to read a change; under each line that changes stands the exact list of it: "Exactly: 1 value changes" opens `when.all[1].gt: 10 → 15`, in the words of the document, each value as its JSON, an id whole and a character that nobody sees as an escape. Put on what is there now, the list gives what would be, so nothing changes that is not in it. A value that nobody may read back is "a new value, not shown", and one that is taken away says so. It is open from the start where the words may not tell: more than one value of a line changes, both sides read alike, a part has no words, or two ids are drawn with one name. A line that is new or gone has its text as it is written. What is not in a document is never taken for nothing: only a `patch` control that leaves the field in `writable`, or has no `writable`, says that nothing is there ([policy-reference.md](policy-reference.md#the-fields-a-read-shows)). So there is no "Approve" either where this person is not told a part of it: of the request itself, of either version or which one is in force, or what a field holds that the request sends or a replace leaves out ("nothing, or a value you may not see → 20"). Nor is there one where what changes names somebody or something they may not see, or where the page cannot compare the two at all (an operation it cannot look up). Then a "Reject…" stands alone. Whoever made the record is told at the button that their yes may not count, because only the rule knows. So is the person whose agent asked: a person's yes is what an AI waits for, and theirs is one, unless the rule wants somebody else's. (Tables decide all of it: an application whose people ask each other for approvals needs rows on `approval_request` and `approval`, which core's first tables open to the owners alone.)
+### Asking for an approval, and giving one
+
+**What needs a second person is asked for on the record.** Where a rule refuses an action until others approve it, the record says so and has "Ask for approval". The request is for this action, on the record as it is now, and is good for a week.
+
+The others find it under "Approvals": what waits for them, what they asked, and what is over. "Approve" and "Reject…" stand under it, on a phone at the foot of the window.
+The votes run nothing: once they are enough, the record offers the action to the person who asked, for one time.
+
+**A request says in words** what will be done, to what, with which values (a hidden one is "a new value, not shown"), for a rule what changes, who asked, through which agent, and until when.
+Whoever is in a list that this person may open is called by their name there. An id that is no UUID is in none:
+
+| The id | What the page says |
+|---|---|
+| a short one, or an address of mail | it, between quotation marks: “alice-agent” |
+| the URL of a program | its host alone, for its path may say anything |
+| a long one, which tells nobody anything | "somebody you may not see", or "an agent" |
+
+**Nobody approves here what they were not shown.** There is no "Approve" where it would count for nothing, and the page says why:
+
+- the record has changed since, or the request was used or taken back, or its time is over;
+- the person asked for it themselves or wrote the version it names, or they have voted;
+- they may not read what it is about.
+
+Nor is there one, and a "Reject…" stands alone:
+
+- where this person is not told a part of it: of the request itself, of either version or which one is in force, or what a field holds that the request sends or a replace leaves out ("nothing, or a value you may not see → 20");
+- where what changes names somebody or something they may not see;
+- where the page cannot compare the two at all (an operation it cannot look up).
+
+What is not in a document is never taken for nothing: only a `patch` control that leaves the field in `writable`, or has no `writable`, says that nothing is there ([policy-reference.md](policy-reference.md#the-fields-a-read-shows)).
+
+**The exact list.** The words help to read a change; under each line that changes stands the exact list of it.
+"Exactly: 1 value changes" opens `when.all[1].gt: 10 → 15`, in the words of the document, each value as its JSON, an id whole and a character that nobody sees as an escape.
+
+- Put on what is there now, the list gives what would be, so nothing changes that is not in it. A line that is new or gone has its text as it is written.
+- A value that nobody may read back is "a new value, not shown", and one that is taken away says so.
+- It is open from the start where the words may not tell: more than one value of a line changes, both sides read alike, a part has no words, or two ids are drawn with one name.
+
+**A yes that may not count.** Whoever made the record is told at the button that theirs may not, because only the rule knows.
+So is the person whose agent asked: a person's yes is what an AI waits for, and theirs is one, unless the rule wants somebody else's.
+
+**Tables decide all of it.** An application whose people ask each other for approvals needs rows on `approval_request` and `approval`, which core's first tables open to the owners alone.
 
 A record is called by its `Title()` field, or by its first text; a number and a word of a closed list are its name only when they are marked `Title()`, and one with none is "Quote 1a2b3c4d". So give what people approve a title.
 
@@ -151,9 +247,13 @@ The page says that an action waits only where the service does ([policy-referenc
 
 ## Flows and their runs
 
-**A flow is read step by step.** "Flows", in the group "System", says of each what starts it. Its page has the steps in their order, each with what it does, when, with which values, what it keeps and what undoes it; a member that has no words stands as it is written. A new version is judged by its difference, step by step, with the exact list under each: a step is known by its `stepId`, one that goes into the list of another or out of it is a change, and so is the order. It is put in force, asked for and approved as a rule is. Give a flow a `title`, in its seed entry too: without one it is called by its name in words. Two steps whose ids read alike have the id beside the name.
+**A flow is read step by step.** "Flows", in the group "System", says of each what starts it. Its page has the steps in their order, each with what it does, when, with which values, what it keeps and what undoes it. A member that has no words stands as it is written.
 
-**A stopped run says why first.** "Flow runs" begins with those that stopped: the flow, the record, why, and since. The page of a run says it in a sentence, with the name of the record: which line of which rule refused what, with the way to that line, or what did not come in time. Then there is one thing to do next:
+- **A new version is judged by its difference**, step by step, with the exact list under each: a step is known by its `stepId`, one that goes into the list of another or out of it is a change, and so is the order. It is put in force, asked for and approved as a rule is.
+- Give a flow a `title`, in its seed entry too: without one it is called by its name in words. Two steps whose ids read alike have the id beside the name.
+
+**A stopped run says why first.** "Flow runs" begins with those that stopped: the flow, the record, why, and since.
+The page of a run says it in a sentence, with the name of the record: which line of which rule refused what, with the way to that line, or what did not come in time. Then there is one thing to do next:
 
 | Why it stopped | What the page offers |
 |---|---|
@@ -162,13 +262,26 @@ The page says that an action waits only where the service does ([policy-referenc
 | a step may have been done, or the run may be on its way back, and the person may not read which | nothing: the page says that somebody who can see it has to look. Nothing is tried again or undone from there |
 | it was being undone, and that was refused | "Undo what was done", which goes on where it stopped |
 
-"It was done" names the call and the record before the yes, and asks for nothing else: z0 reads the outputs of the step itself ([flow.md](flow.md#settle)). It is not offered to somebody who may not see that record, or may not open the list of what the step makes, nor where a later step needs what the step made and z0 cannot find it. "Undo what was done" and "End the run" are in the menu. Each asks first and names the steps that are undone, the last first, and those that stay done; where the page cannot name them it does not offer it. The engine goes in order, so a step that has no row in front of one that has is one this person may not see, and then neither is offered. The page reads the newest 2,000 rows of a run: of one that has more it says so, and offers neither. What has changed meanwhile, in another tab or by somebody else, is shown again before anything is pressed.
+**"It was done"** names the call and the record before the yes, and asks for nothing else: z0 reads the outputs of the step itself ([flow.md](flow.md#settle)).
+It is not offered to somebody who may not see that record, or may not open the list of what the step makes, nor where a later step needs what the step made and z0 cannot find it.
 
-Under it is what has happened: each step with its record, its tries, who said what became of it, and the steps that are ahead. Where the person may not see the flow, the record or the steps, the page says so. An owner may do all of this from the first day; for anybody else it is a row of `flow_runs` ([flow.md](flow.md#who-may-act-on-a-run)).
+**"Undo what was done" and "End the run"** are in the menu. Each asks first and names the steps that are undone, the last first, and those that stay done; where the page cannot name them it does not offer it.
+
+- The engine goes in order, so a step that has no row in front of one that has is one this person may not see, and then neither is offered.
+- The page reads the newest 2,000 rows of a run: of one that has more it says so, and offers neither.
+- What has changed meanwhile, in another tab or by somebody else, is shown again before anything is pressed.
+
+**Under it is what has happened**: each step with its record, its tries, who said what became of it, and the steps that are ahead. Where the person may not see the flow, the record or the steps, the page says so.
+An owner may do all of this from the first day; for anybody else it is a row of `flow_runs` ([flow.md](flow.md#who-may-act-on-a-run)).
 
 ## The settings
 
-"Settings" is there when the application has `contrib/settings` ([settings.md](settings.md)), and has every setting that the release declares, not the changed ones alone: what it is, what is in force, the default where that is another, and the bounds. A duration is said and typed in days, hours and minutes. "Change…" and "Back to the default…" stand where the rules allow them. A setting that the deployment has pinned is only read. One that is not `Live` says that a change counts at the next start. The value of a `Redacted` one is not shown, and neither are its default and its bounds. A setting is called by the last part of its key, with its `Doc` under it, so write the `Doc` for the person who changes it. A request for approval says beside it which part of the app it is of, and the whole key where two would still read the same.
+"Settings" is there when the application has `contrib/settings` ([settings.md](settings.md)). It has every setting that the release declares, not the changed ones alone: what it is, what is in force, the default where that is another, and the bounds.
+
+- "Change…" and "Back to the default…" stand where the rules allow them. A duration is said and typed in days, hours and minutes.
+- A setting that the deployment has pinned is only read. One that is not `Live` says that a change counts at the next start.
+- The value of a `Redacted` one is not shown, and neither are its default and its bounds.
+- **A setting is called by the last part of its key, with its `Doc` under it, so write the `Doc` for the person who changes it.** A request for approval says beside it which part of the app it is of, and the whole key where two would still read the same.
 
 Going back to the default can be asked of a second person as any other action. That a change needs one is only said: no form can ask for it yet.
 
@@ -188,11 +301,18 @@ Going back to the default can be asked of a second person as any other action. T
 | `Secret()` | the input of its type, which hides what is typed until the person asks to see it: on the screen, not from a screen reader, which may say it aloud. The browser is told to keep nothing of it and to check no spelling. What is stored is never shown: left empty, it stays. What is typed in a secret `JSON` is merged into what is there, and the form says so |
 | `Label`, `Comment` | the label, and the sentence under the field. A field with no `Label` has the words of its name, a short form as people write it: `api_key_id` is "API key". Write one where a person would ask |
 
-A form is called by the name of the resource: "New purchase order" for the type `PurchaseOrder`. The field that names the record comes first, then the records it names, then the others in the order you declared them, or all of them in [the groups you name](#what-you-say-in-go). A group does not fold, so a fault in it is never out of sight. A field that may be left out is called "optional"; one with a `Default` begins with it and is not called required, nor is one that a Hook fills in.
+A form is called by the name of the resource: "New purchase order" for the type `PurchaseOrder`.
 
-**What is not written here is shown with the reason**, or is not there. A new record is not asked for what an action sets (`Strict()`) or the application fills in (`HookSet()`, `Generated()`). An edit shows both as text, with the actions that do change it, and an `Immutable()` field too; a field that the `writable` of the document leaves out is shown when it has a value, and is absent otherwise, because it may have one that this person cannot see.
+- **The order.** The field that names the record comes first, then the records it names, then the others in the order you declared them, or all of them in [the groups you name](#what-you-say-in-go). A group does not fold, so a fault in it is never out of sight.
+- A field that may be left out is called "optional"; one with a `Default` begins with it and is not called required, nor is one that a Hook fills in.
 
-**A fault is said at its field, in words**, when the field is left or the form is sent, and never while it is typed: typing takes the fault away, and it is judged again when the field is left. A screen reader hears it once, with the name of the field. The focus goes to the first, in the order they stand on the page. What the service refuses lands there too, by the `field` of each of its `errors`; an error that is of no field on the page stands over the form, with the text of your Hook as you wrote it.
+**What is not written here is shown with the reason**, or is not there. A new record is not asked for what an action sets (`Strict()`) or the application fills in (`HookSet()`, `Generated()`). An edit shows both as text, with the actions that do change it, and an `Immutable()` field too.
+A field that the `writable` of the document leaves out is shown when it has a value, and is absent otherwise, because it may have one that this person cannot see.
+
+**A fault is said at its field, in words**, when the field is left or the form is sent, and never while it is typed: typing takes the fault away, and it is judged again when the field is left.
+
+- A screen reader hears it once, with the name of the field. The focus goes to the first, in the order they stand on the page.
+- What the service refuses lands there too, by the `field` of each of its `errors`. An error that is of no field on the page stands over the form, with the text of your Hook as you wrote it.
 
 **What was typed is not lost:**
 
@@ -204,11 +324,18 @@ A form is called by the name of the resource: "New purchase order" for the type 
 | the answer was lost, or there is no connection | that nobody knows whether it was done, and the same button, which sends the same request with the same `Idempotency-Key`: it is done once at most, after a load of the page, a new sign-in or a refusal by something in front of the service too. When the text was changed since, or a day has passed, it is another request, and the page that comes back says to look first |
 | Back, a link, "Cancel" or Escape by mistake, the tab closed | a question, only when something was typed |
 
-A draft is kept while the page is away, in the storage of that one tab of the browser (`sessionStorage`): the texts of the form, never a secret and never a file, which have to be given again. It is read by the person who typed it and by nobody else: it goes when they sign out, and when another person opens the page. It ends with the tab, but a browser that opens a closed tab again ("Reopen closed tab") gives the storage of the tab back, and the draft with it. On a shared computer, sign out.
+**Where a draft is kept.** While the page is away, in the storage of that one tab of the browser (`sessionStorage`): the texts of the form, never a secret and never a file, which have to be given again.
+It is read by the person who typed it and by nobody else: it goes when they sign out, and when another person opens the page.
 
-**One send makes one record.** A form has one `Idempotency-Key` until it is done or its content changes, a double press and keys that are held send once, and Enter in a field sends nothing, because a code that is scanned ends with one: Ctrl or Cmd and Enter sends the form from anywhere in it. A new record then opens; "Create and add another" (with Shift, by the keys) begins the next at once, for who enters many. An edit goes back to where it was opened, and sends what was changed and nothing else, with the version that was read.
+**On a shared computer, sign out.** The draft ends with the tab, but a browser that opens a closed tab again ("Reopen closed tab") gives the storage of the tab back, and the draft with it.
 
-Where the service has `update` and no `patch`, an edit sends the whole record, and says so: a field with a value that this person may not see would lose it ([policy-reference.md](policy-reference.md#the-fields-a-read-shows)). Prefer a rule that allows `patch`.
+**One send makes one record.** A form has one `Idempotency-Key` until it is done or its content changes, and a double press and keys that are held send once.
+Enter in a field sends nothing, because a code that is scanned ends with one: Ctrl or Cmd and Enter sends the form from anywhere in it.
+
+- A new record then opens; "Create and add another" (with Shift, by the keys) begins the next at once, for who enters many.
+- An edit goes back to where it was opened, and sends what was changed and nothing else, with the version that was read.
+
+**Prefer a rule that allows `patch`.** Where the service has `update` and no `patch`, an edit sends the whole record, and says so: a field with a value that this person may not see would lose it ([policy-reference.md](policy-reference.md#the-fields-a-read-shows)).
 
 A value that a service shows once, such as the key of a [Digest](schema.md#digest) field, stands in a dialog until the person says that they have kept it.
 
@@ -297,7 +424,8 @@ the app itself. A package that writes a `<style>` element or loads something fro
 
 ## The theme
 
-The module gives an application the theme of its interface as two resources like any other: the API, OpenAPI, hypermedia, MCP, events and the permission table are the ones every resource has, so an agent uses the same endpoints as a person. The module writes no SQL and has no writer of its own: it declares two `z0.Schema` types and a Hook.
+The module gives an application the theme of its interface as two resources like any other: the API, OpenAPI, hypermedia, MCP, events and the permission table are the ones every resource has, so an agent uses the same endpoints as a person.
+The module writes no SQL and has no writer of its own: it declares two `z0.Schema` types and a Hook.
 
 ```go
 th, err := ui.NewTheme(myTokens, fonts...) // myTokens: the application's own tokens, in code (may be empty); fonts: the families it hosts
@@ -306,7 +434,8 @@ app, err := z0.New([]z0.Interface{th, ui.UIAppearance{}, /* the app's own */},
 	[]z0.Option{u.Plugin(), z0.WithSeed(ui.Seed()) /* , WithAuth, a store ... */}...)
 ```
 
-`NewTheme` checks the base by the grammar and the contrast floor, and the family names by `theme.CheckFont`. A `ui.UITheme` made some other way is not checked at that point: its Hook refuses every write while its base is unfit (422 `hook_refused`, the text names the base theme).
+`NewTheme` checks the base by the grammar and the contrast floor, and the family names by `theme.CheckFont`.
+A `ui.UITheme` made some other way is not checked at that point: its Hook refuses every write while its base is unfit (422 `hook_refused`, the text names the base theme).
 
 ## The resources
 
@@ -315,17 +444,54 @@ app, err := z0.New([]z0.Interface{th, ui.UIAppearance{}, /* the app's own */},
 | `ui_theme` (`/ui_themes`) | a name and `tokens`: an object `{light, dark, shared}`, each a map from a token name to its value. It holds only what it changes. Immutable: a change is a new theme. `warnings` is kept by the module. |
 | `ui_appearance` (`/ui_appearances`) | the pointer to the theme in force, an edge `theme` (`theme_id`). One live record for the application (the unique field `slot`: a second one is 409). `PATCH` moves it, and an older theme is the rollback; `DELETE` resets to the application's own theme and z0's default. The theme it names cannot be deleted (409 `referenced`). |
 
-A token is one of a closed set: the colours of a mode (the Design System's semantic pairs, the chart, the sidebar and the shadow colour) and the tokens both modes share (the radius, the letter spacing, four shadow lengths and the shadow opacity, three font stacks). The value is checked by a closed grammar and answered in its normal form: a colour is hex, `oklch()`, `hsl()` or `rgb()` (a bare `0 0 0` triple and a hex without `#` are normalised); a length and a number have their own forms; a font stack names Inter, JetBrains Mono, the local system families the grammar lists (Segoe UI, Roboto, Noto Sans, Helvetica Neue, Arial, SFMono-Regular, Menlo, Consolas, Liberation Mono, BlinkMacSystemFont, and the generic names) and the families the application hosts (`UITheme.Fonts`). Anything else, and every form that would end a declaration or open a rule (`};`, `@import`, `url(`, a comment), is a 422 `hook_refused` naming the member. An `oklch()` colour is refused when a linear channel lies more than 0.02 outside the sRGB gamut, because a screen draws it clipped, with less chroma, or (wide gamut) as it is. Inside the tolerance the floor takes the worse of the clipped and the unclipped reading, so a pair at the floor holds on every screen that clips or shows the colour as it is; a browser that lowers the chroma instead lands within about 0.015 of relative luminance of the clip, so a pair at exactly 3:1 can read about 2.8:1 there. The tolerance is kept because 5 of 40 community themes lie slightly outside the gamut (none by more than 0.02), shadcn's own red among them. `transparent` is read as `#00000000`. A token that is a surface (the `On` of a pair of the contrast rule: `background`, `card`, `popover`, `primary`, `secondary`, `muted`, `accent`, `destructive`, `success`, `warning`, `info` and the sidebar's) takes no alpha below 1, whichever way it is written, because the floor cannot read what shows through it; `border`, `input`, `ring`, the charts and the shadow colour keep theirs. A value is never copied into a stylesheet: the grammar parses it and the output is built again from what was parsed. The shape is limited too: the groups `light`, `dark` and `shared`, at most 50 tokens in each, at most 16 KiB.
+### The tokens
+
+A token is one of a closed set, in the groups `light`, `dark` and `shared`: at most 50 tokens in each, at most 16 KiB.
+
+| Group | Its tokens |
+|---|---|
+| `light`, `dark` | the colours of a mode: the Design System's semantic pairs, the chart, the sidebar and the shadow colour |
+| `shared` | the radius, the letter spacing, four shadow lengths and the shadow opacity, three font stacks |
+
+**The value is checked by a closed grammar** and answered in its normal form. It is never copied into a stylesheet: the grammar parses it and the output is built again from what was parsed.
+Anything else, and every form that would end a declaration or open a rule (`};`, `@import`, `url(`, a comment), is a 422 `hook_refused` naming the member.
+
+- **A colour** is hex, `oklch()`, `hsl()` or `rgb()`. A bare `0 0 0` triple and a hex without `#` are normalised; `transparent` is read as `#00000000`.
+- **A length and a number** have their own forms.
+- **A font stack** names the families the application hosts (`UITheme.Fonts`), Inter, JetBrains Mono, and the local system families the grammar lists:
+  Segoe UI, Roboto, Noto Sans, Helvetica Neue, Arial, SFMono-Regular, Menlo, Consolas, Liberation Mono, BlinkMacSystemFont, and the generic names.
+
+**A surface takes no alpha below 1**, whichever way it is written, because the floor cannot read what shows through it.
+A surface is the `On` of a pair of the contrast rule: `background`, `card`, `popover`, `primary`, `secondary`, `muted`, `accent`, `destructive`, `success`, `warning`, `info` and the sidebar's. `border`, `input`, `ring`, the charts and the shadow colour keep theirs.
+
+**An `oklch()` colour outside the sRGB gamut** is refused when a linear channel lies more than 0.02 outside, because a screen draws it clipped, with less chroma, or (wide gamut) as it is.
+
+- Inside the tolerance the floor takes the worse of the clipped and the unclipped reading, so a pair at the floor holds on every screen that clips or shows the colour as it is.
+- A browser that lowers the chroma instead lands within about 0.015 of relative luminance of the clip, so a pair at exactly 3:1 can read about 2.8:1 there.
+- The tolerance is kept because 5 of 40 community themes lie slightly outside the gamut (none by more than 0.02), shadcn's own red among them.
 
 ## The contrast floor
 
-The Hook merges the stored tokens over the application's `Base`, then over z0's default, and reads the contrast of the result, mode by mode, never of the stored part alone. Text under 3:1 on its surface, and the primary, the destructive colour and the focus ring under 2:1 on the background, are refused (422, code `below_floor`, the detail names the pair and both ratios). A pair under WCAG AA (4.5:1 for text, 3:1 for the others) is accepted and written to `warnings` (mode, token, on, ratio, need).
+The Hook merges the stored tokens over the application's `Base`, then over z0's default, and reads the contrast of the result, mode by mode, never of the stored part alone.
+
+- **Refused** (422, code `below_floor`, the detail names the pair and both ratios): text under 3:1 on its surface, and the primary, the destructive colour and the focus ring under 2:1 on the background.
+- **Accepted and written to `warnings`** (mode, token, on, ratio, need): a pair under WCAG AA, 4.5:1 for text, 3:1 for the others.
 
 ## Who may write
 
-`ui.Seed()` is the first permission table of both resources, and `ui.Options` names its scope `ui:theme`. A signed-in caller reads. A person or an agent that holds `ui:theme` creates a theme and writes the pointer, under the same guards: there is no "a person applies" step. The same two delete a theme, except the one the pointer names (409 `referenced`). The seed also denies a create (403) when 50 live themes exist: a theme never changes, so an agent in a loop would fill the store, and a deleted theme counts no more (the input reads the live themes, but each judged request of the resource reads the whole table, so the rows of deleted themes stay in that read until the application purges them with its own SQL; at the size an interface reaches this costs nothing). That number is the application's row, in the seed's `no-create-at-50-live-themes` and its input `themes`; an application that wants another limit writes its own tables and does not give this seed.
+`ui.Seed()` is the first permission table of both resources, and `ui.Options` names its scope `ui:theme`. A signed-in caller reads.
 
-The record says who: every record has `created_kind` (`person`, `agent`, `service`, `unknown`) and `created_via` (the agent behind the caller). Core stamps no kind on a later write, so the pointer keeps its own `set_kind` and `set_via`, filled by its Hook at each write (`set_via` holds 255 characters: the first 255 of a longer agent name, never a refused write); this is the documented way until core records them. The outbox row carries the actor; a handler that wants the kind of the caller in the row selects it with `Handler.Match` (`Request.Kind`, `Request.Via`).
+- **A person or an agent that holds `ui:theme`** creates a theme and writes the pointer, under the same guards: there is no "a person applies" step. The same two delete a theme, except the one the pointer names (409 `referenced`).
+- **A create is denied (403) when 50 live themes exist**: a theme never changes, so an agent in a loop would fill the store. A deleted theme counts no more.
+  That number is the application's row, in the seed's `no-create-at-50-live-themes` and its input `themes`. An application that wants another limit writes its own tables and does not give this seed.
+- The input reads the live themes, but each judged request of the resource reads the whole table.
+  So the rows of deleted themes stay in that read until the application purges them with its own SQL; at the size an interface reaches this costs nothing.
+
+**The record says who**: every record has `created_kind` (`person`, `agent`, `service`, `unknown`) and `created_via` (the agent behind the caller).
+
+- Core stamps no kind on a later write, so the pointer keeps its own `set_kind` and `set_via`, filled by its Hook at each write. This is the documented way until core records them.
+  `set_via` holds 255 characters: the first 255 of a longer agent name, never a refused write.
+- The outbox row carries the actor. A handler that wants the kind of the caller in the row selects it with `Handler.Match` (`Request.Kind`, `Request.Via`).
 
 ## The pages
 
@@ -337,7 +503,12 @@ if err != nil { /* a missing session, a bad prefix, an empty name, a nil or repe
 app, err := z0.New(schema.All, append(auth, u.Plugin() /* , a store ... */)...)
 ```
 
-With `contrib/identity`, `sess` is `id.Session()`: people sign in at the module's login and come back to the page they asked ([identity.md](identity.md#the-pages-of-your-application-z0-ui); `examples/identity` is such an app). An application with its own identity provider builds it by hand. Its `Verify` MUST admit browser-session tokens only: core trusts it and `ui` adds no check, so a verifier that also admits a service's or an agent's token lets that token open the page and the API as a cookie. The login is a public `Route` of the application. `New` checks what it is given and reads the embedded bundle; it opens nothing and makes no request. `u.Plugin()` is the one thing to give z0.
+**Who a browser is.** With `contrib/identity`, `sess` is `id.Session()`: people sign in at the module's login and come back to the page they asked ([identity.md](identity.md#the-pages-of-your-application-z0-ui); `examples/identity` is such an app).
+
+An application with its own identity provider builds it by hand. **Its `Verify` MUST admit browser-session tokens only.** Core trusts it and `ui` adds no check, so a verifier that also admits a service's or an agent's token lets that token open the page and the API as a cookie.
+The login is a public `Route` of the application.
+
+`New` checks what it is given and reads the embedded bundle; it opens nothing and makes no request. `u.Plugin()` is the one thing to give z0.
 
 | Option | What it says | Without it |
 |---|---|---|
@@ -355,43 +526,133 @@ gives neither, a person reads their own id there.
 
 | Path | What answers |
 |---|---|
-| `GET /app` and every path under it but `/app/api` | the page (`index.html`): a browser with no session is sent to the login with 303, a call of a script gets 401. The page carries a fresh nonce on every script and link, a `Content-Security-Policy` without an inline source (`default-src 'self'; script-src 'nonce-…' 'strict-dynamic'; object-src 'none'; style-src 'self' 'nonce-…'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'`, and core adds `frame-ancestors 'none'`), `Cache-Control: no-store`, and `<html lang>` set to the best match of the request's `Accept-Language` among the languages the application has text for (English, the text the bundle ships, by default). Another method is 405. |
+| `GET /app` and every path under it but `/app/api` | the page (`index.html`): a browser with no session is sent to the login with 303, a call of a script gets 401. Another method is 405. What the page carries is under [The policy of the page](#the-policy-of-the-page) |
 | `/app/api/...` | the API of the application as the person of the session, from the same origin only (the cookie; a request that carries an `Authorization` header is the API's own and is not limited to it); nothing is proxied or re-signed, and what a person may not do is refused as the API refuses it. The API writes the prefix into its hypermedia hrefs (`/app/api/orders/…`), and the bundle follows them as they are. |
 | `/app/theme.css` | the stylesheet of the theme in force, light and dark: the stored theme, read through the API as the person of the session, over the application's `Base`, over z0's default. When the person may not read the theme, or what is stored is not valid any more, it is the theme of the application, so a page never loses its colours. It needs the session, as the page does, and is kept by no cache. It goes out in gzip to a browser that reads it. |
 | `/app/icon.svg` | the icon of the tab: the first letters of the name of the application (`ui.WithName`) in the colours of the theme. It needs the session, as the page does, so it tells nobody else what the application is called. |
 | `/app-assets/<name>` | the files of the bundle, public, by their hashed names, `Cache-Control: public, max-age=31536000, immutable`. A script and a stylesheet, of your own build (`ui.Bundle`) too, are packed once at the start and go out in gzip to who reads it, with `Vary: Accept-Encoding`. Only the files the build's manifest names are served. |
 | `/app-assets/THIRD-PARTY-NOTICES.txt` | the licences of the code the bundle ships, public, `Content-Type: text/plain; charset=utf-8`, `Cache-Control: public, max-age=3600` (a stable name, so not immutable). The manifest may not name it. |
 
-**The answers of the API and the page itself are not compressed.** They hold what is secret beside what a stranger may have chosen, and the size of the two compressed together tells the one by the other (the attack BREACH). A proxy of yours that compresses should leave out everything under the prefix, but for the theme.
+**The answers of the API and the page itself are not compressed.** They hold what is secret beside what a stranger may have chosen, and the size of the two compressed together tells the one by the other (the attack BREACH).
+A proxy of yours that compresses should leave out everything under the prefix, but for the theme.
 
-A script runs only with the nonce of the request, never because it is of the same origin: the origin serves what people stored (a file field's download is a URL of the same origin), so `'self'` is not in `script-src`; `'strict-dynamic'` lets the script that has the nonce load the others. The policy sets no `require-trusted-types-for`: the one way a React 19 page turns a string into markup is `dangerouslySetInnerHTML`, which the web gate forbids, and the `innerHTML` uses in the bundle are React DOM's own.
+### The policy of the page
 
-A `<style>` element runs only with that nonce too. One part of the bundle makes one, the lock that keeps the page from scrolling behind an open menu, and it is given the nonce by name. A `style` attribute in markup is blocked. The bundle's own styling is the stylesheet file and the CSSOM, which the policy admits. The browser tests assert that no screen has a violation of the policy (`securitypolicyviolation` events and console errors), so a dependency that needs an inline style is found by a test, not by a user.
+Each page carries `Cache-Control: no-store`, a fresh nonce on every script and link, and a `Content-Security-Policy` without an inline source:
 
-The person chooses light, dark or the device's setting. The choice is in the cookie `z0_mode`, for a year, under the prefix: it is a preference and never a credential, and any other value counts as the device's. The server reads it and writes the class of the page and its `<meta name="color-scheme">`, so a dark page does not flash white. Another tab takes the new colours when it is looked at again. A second cookie, `sidebar_state`, says whether the sidebar was left open, and a third, `z0_menu`, which groups of the menu were opened and closed: their places, with the mark of the person they are of, so that another person of the same browser begins with their own. It stays for a year, after the person has signed out too. The mark is a digest of the actor: where that is a random id, as with `contrib/identity`, it says no more than that somebody else was here, and where it is an address, whoever has the browser can test a guess at it.
+```text
+default-src 'self'; script-src 'nonce-…' 'strict-dynamic'; object-src 'none'; style-src 'self' 'nonce-…'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'
+```
 
-**A page is used by the person it was given to.** A browser has one session for all its tabs: when somebody else signs in from a second tab, the first still shows the records of the one before, and what is pressed there would be done as the new one. So the config of the page holds a mark of its person (`user.mark`, a digest of the actor), and the page sends it back in the header `Z0-Person` with every call, a read or a write. When it is not the mark of the person of the session, the answer is 401 with the code `another_person`, and the API never sees the call. After such a read the page loads again as the new person; after such a write it says that nothing was done, and leads there. The header guards against a mistake and not against an attack: it is no secret, and a call without it (a page of your own under the prefix, the SDK alone) goes on as the person of the session, who may do no more than the API allows.
+Core adds `frame-ancestors 'none'`.
 
-The prefix (`ui.WithPrefix`) is a clean path of slash-separated segments of letters, digits and `-._~!$&'()*+,;=:@` (no escape, no space, no non-ASCII), so it is the same text in the page config and in the URL the browser asks; z0 refuses one that is equal to, under or over a resource, a name of z0 or a public path, and `New` refuses one that meets `/app-assets`.
+- **A script runs only with the nonce of the request**, never because it is of the same origin. The origin serves what people stored (a file field's download is a URL of the same origin), so `'self'` is not in `script-src`; `'strict-dynamic'` lets the script that has the nonce load the others.
+- **A `<style>` element runs only with that nonce too.** One part of the bundle makes one, the lock that keeps the page from scrolling behind an open menu, and it is given the nonce by name.
+  A `style` attribute in markup is blocked. The bundle's own styling is the stylesheet file and the CSSOM, which the policy admits.
+- The policy sets no `require-trusted-types-for`. The one way a React 19 page turns a string into markup is `dangerouslySetInnerHTML`, which the web gate forbids, and the `innerHTML` uses in the bundle are React DOM's own.
+- The browser tests assert that no screen has a violation of the policy (`securitypolicyviolation` events and console errors). So a dependency that needs an inline style is found by a test, not by a user.
 
-The page carries one JSON document, `<script type="application/json" id="z0-ui">`, which the bundle reads once: the version of the config (`1`; a bundle refuses another, and says so on the page; it goes up when a bundle that is published could not read the config any more), the name of the application, who is signed in (their name, the id of the actor, by which the page knows what is theirs, and their mark), the breakpoint, the prefix, the API path, the files, whether the application has a resource of its own at all, and one entry for each resource that this person may list, with its path, what it is called and the columns and groups said for it ([above](#what-you-say-in-go)), the menus with the drawings of their icons, pages, slots and labels, the path of the `login`, and `logout` and `account` when the application gave them. `pages` holds the path and the title of each [page](#a-page-of-your-own) this person has, and `refused` says that the address asked for is one they have not. For now an application declares no lines, widgets, slots or labels, so those lists are empty; the menu is built by the module (below). The shape is pinned on both sides by `contrib/ui/testdata/config.golden.json`.
+`<html lang>` is set to the best match of the request's `Accept-Language` among the languages the application has text for: English, the text the bundle ships, by default.
 
-**The menu has two parts.** First come the pages of your own, in the order you give them, and the resources given to `ui.New`, in the groups you make ([above](#what-you-say-in-go)) or in the order of their paths, so give it the application's own list, `schema.All`. When an edge of yours names a module's resource (the user an employee is), `ui.New` needs that one too: give it, and say with `ui.WithSystem(identity.User{})` that it stands with the system's. Every other resource the application serves (z0's decisions and flows, the users and clients of a module) is in the group "System", the last. It begins with Rules, Flows, Flow runs and Settings, and goes on by title (the approvals stand at the top of the whole menu); what is read on the page of another record is not in it (the versions of a rule and of a flow, the votes, the steps, waits and scans of a run), though its address opens. The group is closed until the person opens it or the page is in it, and it is absent for a person who may list nothing in it. The theme's two resources are always there, wherever you list them. (An application whose theme has a `Base` gives it to `ui.New` too, `append(slices.Clone(schema.All), th)`: the page then draws that base.) No list of names decides what is the system's: the page handler asks the API of the application which resources it has (`GET /`, [hypermedia.md](hypermedia.md)), once.
+### Light and dark, and the cookies
 
-**The menu is the viewer's own.** Each of the application's resources that has a list route of one segment (`/orders`, not `/orders/{id}/lines`) may have an entry. On each request the page handler copies the config, takes the Principal of the session, asks `z0.Allowed` whether this person may list the resource (once for each resource, remembered for that request only; nothing is kept from one request to the next), and keeps the entry only when the answer is "allowed". A refusal, a question that cannot be answered and a request with no Principal each leave the entry out, so a resource the person may not list has neither its link nor its title in the page, nor a word of what is said of it (`config.resources` has only those the person may list). **The filtered menu is navigation, not confidentiality:** it spares a person links that would only lead to a refusal, and it hides nothing from them. The API description (`/openapi.json`, `/catalogue.json`, and `GET /` under the API path) still names every resource, with its plural and its Comment, to any signed-in person, so a Comment is never a place for a secret. The title of an entry is the resource's `Comment`, else its plural made readable (`purchase_orders` is "Purchase orders"). Core has no resource label, only the Comment, so a long Comment (up to 500 characters) is a long title; a short `Label` is a later change of core. The titles are data in the config (never markup), and the shell draws them as text.
+The person chooses light, dark or the device's setting. The server reads the choice and writes the class of the page and its `<meta name="color-scheme">`, so a dark page does not flash white. Another tab takes the new colours when it is looked at again.
 
-**A sign-in that is not enough is explained.** When the rules allow something after a newer sign-in, or one with a second factor (401 `insufficient_user_authentication`), the page says which, says that nothing was done, and links the login of the session: `<login>?return=<this page>`, with `acr_values` when a second factor is asked. The person comes back to the same page and asks again; the page never sends it again by itself. A login of your own reads `return` as the one of `contrib/identity` does, and may ignore `acr_values`.
+| Cookie | What it holds |
+|---|---|
+| `z0_mode` | light or dark, for a year, under the prefix: a preference and never a credential; any other value counts as the device's |
+| `sidebar_state` | whether the sidebar was left open |
+| `z0_menu` | which groups of the menu were opened and closed: their places, with the mark of the person they are of, so that another person of the same browser begins with their own |
 
-**Signing out is a link.** `ui.WithLogout(href)` gives the path of the application that a GET opens to end the session; there is no default, and with none the shell shows no sign-out entry. It is checked when the application is built: an absolute path of RFC 3986 pchar segments, with no scheme, `//`, query, fragment, escape, backslash, dot segment or trailing `/`, and not `/`; `New` returns an error otherwise. The shell checks the same again before it draws the link, so a `javascript:` or `//host` value never reaches an `href`. `ui.WithAccount(href)`, the line "Your account" beside it, is held to the same. With the identity module the call is
+`z0_menu` stays for a year, after the person has signed out too. The mark is a digest of the actor.
+Where that is a random id, as with `contrib/identity`, it says no more than that somebody else was here. Where it is an address, whoever has the browser can test a guess at it.
+
+### Two people in one browser
+
+**A page is used by the person it was given to.** A browser has one session for all its tabs: when somebody else signs in from a second tab, the first still shows the records of the one before, and what is pressed there would be done as the new one.
+
+So the config of the page holds a mark of its person (`user.mark`, a digest of the actor), and the page sends it back in the header `Z0-Person` with every call, a read or a write.
+When it is not the mark of the person of the session, the answer is 401 with the code `another_person`, and the API never sees the call.
+
+- After such a read the page loads again as the new person; after such a write it says that nothing was done, and leads there.
+- **The header guards against a mistake and not against an attack.** It is no secret, and a call without it (a page of your own under the prefix, the SDK alone) goes on as the person of the session, who may do no more than the API allows.
+
+### The prefix and the config of the page
+
+The prefix (`ui.WithPrefix`) is a clean path of slash-separated segments of letters, digits and `-._~!$&'()*+,;=:@` (no escape, no space, no non-ASCII), so it is the same text in the page config and in the URL the browser asks.
+z0 refuses one that is equal to, under or over a resource, a name of z0 or a public path, and `New` refuses one that meets `/app-assets`.
+
+The page carries one JSON document, `<script type="application/json" id="z0-ui">`, which the bundle reads once:
+
+- the version of the config: `1`. A bundle refuses another, and says so on the page; it goes up when a bundle that is published could not read the config any more;
+- the name of the application, the breakpoint, the prefix, the API path and the files;
+- who is signed in: their name, the id of the actor, by which the page knows what is theirs, and their mark;
+- whether the application has a resource of its own at all, and one entry for each resource that this person may list, with its path, what it is called and the columns and groups said for it ([above](#what-you-say-in-go));
+- the menus with the drawings of their icons, pages, slots and labels;
+- the path of the `login`, and `logout` and `account` when the application gave them.
+
+`pages` holds the path and the title of each [page](#a-page-of-your-own) this person has, and `refused` says that the address asked for is one they have not.
+For now an application declares no lines, widgets, slots or labels, so those lists are empty; the menu is built by the module (below). The shape is pinned on both sides by `contrib/ui/testdata/config.golden.json`.
+
+### How the menu is made
+
+**It has two parts.** First come the pages of your own, in the order you give them, and the resources given to `ui.New`, in the groups you make ([above](#what-you-say-in-go)) or in the order of their paths. So give it the application's own list, `schema.All`.
+
+**Every other resource the application serves is in the group "System"**, the last: z0's decisions and flows, the users and clients of a module.
+
+- It begins with Rules, Flows, Flow runs and Settings, and goes on by title (the approvals stand at the top of the whole menu).
+- What is read on the page of another record is not in it, though its address opens: the versions of a rule and of a flow, the votes, the steps, waits and scans of a run.
+- It is closed until the person opens it or the page is in it, and absent for a person who may list nothing in it.
+- The theme's two resources are always there, wherever you list them. An application whose theme has a `Base` gives it to `ui.New` too, `append(slices.Clone(schema.All), th)`: the page then draws that base.
+- No list of names decides what is the system's: the page handler asks the API of the application which resources it has (`GET /`, [hypermedia.md](hypermedia.md)), once.
+
+**When an edge of yours names a module's resource** (the user an employee is), `ui.New` needs that one too: give it, and say with `ui.WithSystem(identity.User{})` that it stands with the system's.
+
+**The menu is the viewer's own.** Each of the application's resources that has a list route of one segment (`/orders`, not `/orders/{id}/lines`) may have an entry.
+On each request the page handler asks `z0.Allowed` whether the person of the session may list the resource, and keeps the entry only when the answer is "allowed".
+
+- A refusal, a question that cannot be answered and a request with no Principal each leave the entry out.
+  So a resource the person may not list has neither its link nor its title in the page, nor a word of what is said of it (`config.resources` has only those the person may list).
+- It copies the config and asks once for each resource, remembered for that request only: nothing is kept from one request to the next.
+- **The filtered menu is navigation, not confidentiality.** It spares a person links that would only lead to a refusal, and it hides nothing from them.
+  The API description (`/openapi.json`, `/catalogue.json`, and `GET /` under the API path) still names every resource, with its plural and its Comment, to any signed-in person. **So a Comment is never a place for a secret.**
+
+**The title of an entry** is the resource's `Comment`, else its plural made readable (`purchase_orders` is "Purchase orders"). The titles are data in the config (never markup), and the shell draws them as text.
+Core has no resource label, only the Comment, so a long Comment (up to 500 characters) is a long title; a short `Label` is a later change of core.
+
+### Signing in again, and signing out
+
+**A sign-in that is not enough is explained.** When the rules allow something after a newer sign-in, or one with a second factor (401 `insufficient_user_authentication`), the page says which, says that nothing was done, and links the login of the session:
+`<login>?return=<this page>`, with `acr_values` when a second factor is asked.
+
+The person comes back to the same page and asks again; the page never sends it again by itself. A login of your own reads `return` as the one of `contrib/identity` does, and may ignore `acr_values`.
+
+**Signing out is a link.** `ui.WithLogout(href)` gives the path of the application that a GET opens to end the session. There is no default, and with none the shell shows no sign-out entry. `ui.WithAccount(href)`, the line "Your account" beside it, is held to the same.
+
+- It is checked when the application is built: an absolute path of RFC 3986 pchar segments, with no scheme, `//`, query, fragment, escape, backslash, dot segment or trailing `/`, and not `/`. `New` returns an error otherwise.
+- The shell checks the same again before it draws the link, so a `javascript:` or `//host` value never reaches an `href`.
+
+With the identity module the call is
 
 ```go
 u, err := ui.New(schema.All, ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"))
 ```
 
-The shell does not POST: identity's `GET /end_session` asks the person a question page and posts `/logout` itself with its own CSRF token (docs/identity.md), so a plain anchor is enough and the shell holds no token. Whether a bare cross-site GET of that path can end a session without the question page is identity's to answer, not the shell's.
+The shell does not POST. Identity's `GET /end_session` asks the person a question page and posts `/logout` itself with its own CSRF token ([identity.md](identity.md)), so a plain anchor is enough and the shell holds no token.
+Whether a bare cross-site GET of that path can end a session without the question page is identity's to answer, not the shell's.
 
-The built bundle is committed (`contrib/ui/dist`), so a Go developer needs no Node; `dist.hash` holds the hash of the sources it was built from and `dist.sums` the SHA-256 of each file of `dist/`, and the module's tests fail when `web/` changed without a new build or when a file of `dist/` was edited by hand (`pnpm run build` in `contrib/ui/web` rebuilds both; `bin/check --web` builds again and compares). The drawings of the icons lie in the module too (`contrib/ui/lucide`, 90 kB, with the licence of Lucide beside them, which is in the notices as well); each is the text of one SVG path, and the page takes no other. The build also writes `dist/THIRD-PARTY-NOTICES.txt` from the lockfile: each package of its production closure with its licence text (a minifier drops the licence comments of the code, so the file is how the licences go with the bundle), and the two parts that are copies in the sources, shadcn/ui and the font Inter. `dist.sums` covers it, a test fails when it lists a package other than the lockfile's production closure, and `New` refuses a bundle without it.
+### The built bundle
+
+It is committed (`contrib/ui/dist`), so a Go developer needs no Node. `pnpm run build` in `contrib/ui/web` rebuilds it; `bin/check --web` builds again and compares.
+
+- **`dist.hash`** holds the hash of the sources it was built from, and **`dist.sums`** the SHA-256 of each file of `dist/`. The module's tests fail when `web/` changed without a new build or when a file of `dist/` was edited by hand.
+- **The drawings of the icons** lie in the module too (`contrib/ui/lucide`, 90 kB, with the licence of Lucide beside them, which is in the notices as well). Each is the text of one SVG path, and the page takes no other.
+- **`dist/THIRD-PARTY-NOTICES.txt`** is written by the build from the lockfile: each package of its production closure with its licence text, and the two parts that are copies in the sources, shadcn/ui and the font Inter.
+  A minifier drops the licence comments of the code, so the file is how the licences go with the bundle.
+  `dist.sums` covers it, a test fails when it lists a package other than the lockfile's production closure, and `New` refuses a bundle without it.
 
 ## What the module does not do
 
-The table at the top says what is not there yet. The module does not check that a theme is beautiful, only that it is safe and readable. A read that finds the session gone loads the page again, once, so that the person signs in and comes back to where they were; a read beside it (the name of a customer in a list) never does.
+The table at the top says what is not there yet. The module does not check that a theme is beautiful, only that it is safe and readable.
+
+A read that finds the session gone loads the page again, once, so that the person signs in and comes back to where they were; a read beside it (the name of a customer in a list) never does.
