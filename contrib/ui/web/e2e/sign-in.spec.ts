@@ -221,6 +221,7 @@ test('a session ended in another browser sends the person to the sign-in, and ba
   watch.forgive(/401/)
   const who = await person(page)
   await signIn(page, who)
+  await notes(page) // (a page that still reads when its session ends goes to the sign-in by itself, and has no row to press)
   const other = await browser.newContext({ ignoreHTTPSErrors: true })
   const elsewhere = await other.newPage()
   await signIn(elsewhere, who)

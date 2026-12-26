@@ -302,8 +302,9 @@ printf '%s\n' $jobs | xargs -P "$Z0_FAST_JOBS" -I{} sh -c '
 	root) cmd="go test -race -count=1 -timeout $Z0_TEST_TIMEOUT ./..." ;;
 	examples/identity) cd "$j"; cmd="go test -tags e2e -count=1 ." ;;
 	# the ERP app, one package at a time: its packages in parallel under -race starve the start of each
-	# app until PostgreSQL ends an idle transaction (25P03), and slow contrib/identity beside it
-	examples/erp) cd "$j"; cmd="go test -race -count=1 -p 1 -timeout $Z0_TEST_TIMEOUT ./..." ;;
+	# app until PostgreSQL ends an idle transaction (25P03), and slow contrib/identity beside it. Each has 15 minutes on every machine, five
+	# times the slowest of them on that of CI: a test that hangs ends with the stack of every goroutine
+	examples/erp) cd "$j"; cmd="go test -race -count=1 -p 1 -timeout 15m ./..." ;;
 	*) cd "$j"; cmd="go test -race -count=1 -timeout $Z0_TEST_TIMEOUT ./..." ;;
 	esac
 	if $cmd >"$d/$n.log" 2>&1; then r=ok; else r=FAIL; fi

@@ -262,7 +262,7 @@ func fullGateRunsEveryStep(t *testing.T, runs [][]string) {
 		case "examples/identity":
 			want = append(want, "go "+m+" vet -tags e2e ./...", "golangci-lint "+m+" run --build-tags e2e ./...", "go "+m+" test -tags e2e -count=1 .")
 		case "examples/erp": // one package at a time
-			want = append(want, "go "+m+" test -race -count=1 -p 1 -timeout 40m ./...")
+			want = append(want, "go "+m+" test -race -count=1 -p 1 -timeout 15m ./...")
 		default:
 			want = append(want, "go "+m+" test -race -count=1 -timeout 40m ./...")
 		}

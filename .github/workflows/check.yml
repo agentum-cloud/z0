@@ -71,7 +71,7 @@ jobs:
         env:
           Z0_WEB: 1
           Z0_FAST_JOBS: 1
-          Z0_TEST_TIMEOUT: 90m
+          Z0_TEST_TIMEOUT: 90m # but examples/erp, whose packages have 15 minutes each (bin/check)
       # the archives of @agentum-cloud/z0-sdk and @agentum-cloud/z0-ui in an app outside the workspace, on the oldest Node they name (engines). That of the SDK
       # asks the registry, so bin/check does not run it
       - if: matrix.part == '--static'

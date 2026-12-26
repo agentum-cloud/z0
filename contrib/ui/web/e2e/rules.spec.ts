@@ -98,6 +98,7 @@ test('who votes in a second tab is told that they have voted', async ({ page, wa
   const version = await newVersion(page, 'vendor', { row: { key: 'programs-read', when: { all: [{ field: '$request.action', eq: 'get' }, { field: '$request.kind', eq: 'service' }] }, then: { effect: 'allow' } } }, 'The programs read the vendors')
   const request = await ask(page, 'owner', 'activate_decision', version.rule, { active_version_id: version.id })
   await open(page, 'bob', request)
+  await expect(button(page, 'Approve')).toBeVisible() // (the page has read the votes: after this one it would not ask any more)
   await vote(page, 'bob', request, 'approve') // (in the other tab)
   await button(page, 'Approve').click()
   await expect(page.getByRole('alertdialog')).toContainText('Not done: Approve “Vendor, version 2”')
