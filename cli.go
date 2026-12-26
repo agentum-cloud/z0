@@ -283,7 +283,7 @@ var commands = []struct{ use, does string }{
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
 	{"rewrap", "seal every Secret value again under the current key encryption key (after a rotation); fails while a value opens under no key given"},
-	{"init --owner OWNER", "declare the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared writes nothing"},
+	{"init --owner OWNER", "declare the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared changes no owner"},
 }
 
 // words are the words that name the command of a table row, without its arguments (NAME) and the brackets of the default.
@@ -436,7 +436,7 @@ const maxOwner = 255
 
 // initCommand runs `init --owner OWNER`: the declaration of the start (declare) with the one owner OWNER, then it exits. OWNER is an id as
 // given, or the key [WithPlugin] makes of it (an email address), resolved as the start resolves it. A set declared before changes
-// nothing and says so (exit 0). Nothing is written for a wrong setup (exit 2).
+// no owner and says so (exit 0). Nothing is written for a wrong setup (exit 2).
 func initCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
 	if len(args) > 0 && isHelp(args[0]) {
 		_, _ = io.WriteString(stdout, usage())
@@ -493,7 +493,7 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 	if err != nil {
 		return fail(exitCode(err), err)
 	}
-	said := "already declared: nothing is changed"
+	said := "already declared: the owners are not changed"
 	if inserted {
 		said = "declared: the decision tables are in force for it"
 	}

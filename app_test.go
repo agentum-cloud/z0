@@ -1584,6 +1584,8 @@ func ddlFixtures(t *testing.T) []string {
 			return err
 		case d.IsDir() && p != "." && (d.Name() == "node_modules" || strings.HasPrefix(d.Name(), ".")):
 			return filepath.SkipDir
+		case filepath.ToSlash(p) == "testdata/v0.7.0": // what the release v0.7.0 printed and left, to upgrade from: never what ddl prints now
+			return filepath.SkipDir
 		case d.IsDir() || filepath.Ext(p) != ".sql" || goldens[filepath.ToSlash(p)] || !slices.Contains(strings.Split(filepath.ToSlash(filepath.Dir(p)), "/"), "testdata"):
 			return nil
 		}

@@ -747,7 +747,7 @@ To embed z0 in a program of your own, `z0.New(schema.All, options...)` returns a
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
 | `rewrap` | seals every Secret value again under the current key encryption key, after a rotation; prints the count, and is exit 1 while a value opens under no key given (see "Secret") |
-| `init --owner OWNER` | puts the first tables in force, with OWNER as the one who may change them (needs `DATABASE_URL`); an owner declared before writes nothing, a new one is a hand-over; see the first steps above and docs/policy.md |
+| `init --owner OWNER` | puts the first tables in force, with OWNER as the one who may change them (needs `DATABASE_URL`); an owner declared before changes no owner, a new one is a hand-over; see the first steps above and docs/policy.md |
 
 Exit codes: 0 done (`help`, `-h` and `--help` print the usage on stdout and exit 0); 1 it failed on contact (a database that does
 not answer, a start check failed, a file it cannot read), a declaration error (the types do not make a schema), or it found something

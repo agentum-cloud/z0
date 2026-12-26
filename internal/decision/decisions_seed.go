@@ -112,6 +112,7 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if err == nil && !install {
 			err = j.patchSeed(ctx, tx, peers, by)
 		}
+		j.met.emptied = install
 		return false, last, err
 	}
 	reason := declaredReason(row.OwnersKey, row.RequestID)
@@ -174,7 +175,7 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, err
 		}
 	}
-	slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(owners, ", "))
+	j.met.owners = owners
 	return true, true, nil
 }
 
@@ -582,11 +583,16 @@ func (j *Judge) wait(tx model.Tx, what, name string, parent model.Record, id str
 	return err
 }
 
-// Say logs what the last [Judge.Declare] did: a line for each first table it put in force, one line, once, of an installation it opened nothing
-// on ([meeting.older]), and what it found of the seed that is not in force, one line for each entry, at every start, until an owner puts
+// Say logs what the last [Judge.Declare] did: the owners it declared, a line for each first table it put in force, one line, once, of an
+// installation it opened nothing on ([meeting.older]); then a line for each table of a module the application's own takes the place of, for
+// that leaves out the module's deny rows too; and what it found of the seed that is not in force, one line for each entry, at every start, until an owner puts
 // a later version in force. The caller asks for it when the transaction has committed: one that runs again would name what is not there.
 func (j *Judge) Say() {
 	j.met.say()
+	for _, t := range j.left {
+		slog.Info("policy: the application's table of a resource takes the place of the module's, and no row of the module's holds; an entry marked \"extend\": true adds rows to it instead",
+			"resource", t.Resource, "module", t.module, "entry", t.Name)
+	}
 	for _, w := range j.waiting {
 		now := "the older version in force still holds"
 		if w.active == "" {
@@ -749,18 +755,25 @@ func parseSeed(doc []byte) ([]seedTable, error) {
 // before the judge is made, so none is left out for that here.
 // Law: FirstRules.app_table_meant
 func seedOf(docs []SeedDoc) []seedTable {
-	var all []seedTable
+	all, _ := entriesOf(docs)
+	out, rest := extended(slices.DeleteFunc(slices.Clone(all), func(t seedTable) bool { return t.Extend }), all)
+	return append(out, rest...)
+}
+
+// entriesOf is every entry of the documents, in the order given, but the tables of modules the application's own take the place of: they are left.
+func entriesOf(docs []SeedDoc) (all, left []seedTable) {
 	theApps := appTables(docs)
 	for _, doc := range docs {
 		tables, _ := parseSeed(doc.JSON)
 		for _, t := range tables {
-			if t.module = doc.Module; !t.replaced(theApps) {
+			if t.module = doc.Module; t.replaced(theApps) {
+				left = append(left, t)
+			} else {
 				all = append(all, t)
 			}
 		}
 	}
-	out, rest := extended(slices.DeleteFunc(slices.Clone(all), func(t seedTable) bool { return t.Extend }), all)
-	return append(out, rest...)
+	return all, left
 }
 
 // SeedDoc is one seed document: the JSON of [z0.WithSeed], and the module that gives it (z0.Plugin.Seed), "" for the application.
@@ -950,7 +963,7 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 			continue
 		}
 		if err := putInForce(ctx, tx, peers, t, by, reason); err != nil {
-			return fmt.Errorf("policy: the seed table of %s: %w", t.Resource, err)
+			return tableFault("the seed table of "+t.Resource, err)
 		}
 	}
 	return nil

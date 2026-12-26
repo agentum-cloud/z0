@@ -20,6 +20,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -4705,6 +4706,9 @@ func turnedAway(t *testing.T, u, owners string, wants []string, opts ...Option) 
 	if err == nil {
 		t.Fatal("the start went on")
 	}
+	if code := exitCode(err); code != 2 {
+		t.Errorf("exit %d, want 2, a wrong setup: %v", code, err)
+	}
 	if strings.Contains(err.Error(), "the newest version of the table") {
 		t.Errorf("the refusal names a version, which is gone with the start or was left on purpose: %v", err)
 	}
@@ -4734,12 +4738,11 @@ func isBerths(t *testing.T, when, u, want string) {
 	}
 }
 
-// ledger is every row a start may write, as one digest.
+// ledger is every row of every table, as one digest; the heartbeats of the instances alone are left out, which come and go with a program.
 func ledger(t *testing.T, u string) string {
 	t.Helper()
-	return oneText(t, u, `SELECT md5(coalesce((SELECT string_agg(d::text, '|' ORDER BY id) FROM decisions d), '') || coalesce((SELECT string_agg(v::text, '|' ORDER BY id) FROM decision_versions v), '')
-		|| coalesce((SELECT string_agg(o::text, '|' ORDER BY id) FROM z0_owner o), '') || coalesce((SELECT string_agg(k::text, '|' ORDER BY resource) FROM z0_known k), '')
-		|| coalesce((SELECT string_agg(f::text, '|' ORDER BY id) FROM flows f), ''))`)
+	return oneText(t, u, `SELECT string_agg(tablename || ' ' || md5(query_to_xml(format('SELECT x::text FROM %I x ORDER BY 1', tablename), true, false, '')::text), E'\n' ORDER BY tablename)
+		FROM pg_tables WHERE schemaname = 'public' AND tablename <> 'z0_outbox_instances'`)
 }
 
 // writesNothing runs f and says when it left something.
@@ -4747,8 +4750,8 @@ func writesNothing(t *testing.T, u string, f func()) {
 	t.Helper()
 	before := ledger(t, u)
 	f()
-	if ledger(t, u) != before {
-		t.Error("the refused start wrote something")
+	if now := ledger(t, u); now != before {
+		t.Errorf("the refused start wrote something:\n%s\nwas\n%s", now, before)
 	}
 }
 
@@ -4794,20 +4797,20 @@ func activateBy(t *testing.T, a *App, decision, version string) {
 	}
 }
 
-// docSQL is the first SQL block of a document after the text at, as it is printed, with the names in it replaced.
-func docSQL(t *testing.T, doc, at string, names ...string) string {
+// docBlock is the first block of lang of a document after the text at, as it is printed, with the names in it replaced.
+func docBlock(t *testing.T, doc, at, lang string, names ...string) string {
 	t.Helper()
 	b, err := os.ReadFile(doc)
 	if err != nil {
 		t.Fatal(err)
 	}
 	_, rest, ok := strings.Cut(string(b), at)
-	_, rest, ok2 := strings.Cut(rest, "```sql\n")
-	sql, _, ok3 := strings.Cut(rest, "```")
+	_, rest, ok2 := strings.Cut(rest, "```"+lang+"\n")
+	text, _, ok3 := strings.Cut(rest, "```")
 	if !ok || !ok2 || !ok3 {
-		t.Fatalf("%s has no SQL after %q", doc, at)
+		t.Fatalf("%s has no %s after %q", doc, lang, at)
 	}
-	return strings.NewReplacer(names...).Replace(sql)
+	return strings.NewReplacer(names...).Replace(text)
 }
 
 const (
@@ -5074,6 +5077,16 @@ func TestAnUnmetNeedOfANewModuleLeavesNothing(t *testing.T) {
 // Law: FirstRules.first_install_ready
 func TestAFirstInstallMeetsEveryNeed(t *testing.T) {
 	t.Parallel()
+	people := firstTable("sailor", "people", `{"field":"$request.kind","eq":"person"}`) // a table that lacks the row is refused as one that is not there
+	u := fromDDL(t, crewDDL(t))
+	writesNothing(t, u, func() {
+		turnedAway(t, u, "ann", []string{`the handler "crew" has no row`, "no row of the table of sailor admits it to create", "nothing of it is written"}, crew(crewNeeds, people))
+		var o, e syncBuffer
+		if code := run(t.Context(), []string{"init", "--owner", "ann"}, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Harbour{}}, seedOf(harbourTable), crew(crewNeeds, people)); code != 2 ||
+			!strings.Contains(e.String(), "nothing of it is written") {
+			t.Errorf("init --owner: exit %d, want 2: %s", code, e.String())
+		}
+	})
 	for _, named := range []bool{false, true} {
 		for _, byInit := range []bool{false, true} {
 			t.Run(fmt.Sprintf("names %t init %t", named, byInit), func(t *testing.T) {
@@ -5124,12 +5137,39 @@ func TestAnUpgradeAloneThenAModule(t *testing.T) {
 	t.Parallel()
 	u := oldDB(t, "alone")
 	writesNothing(t, u, func() {
-		turnedAway(t, u, "ann", []string{"an older release of z0 served this database last", "no more and no fewer", `add the module "crew" in the next deploy`, "nothing of it is written"},
+		turnedAway(t, u, "ann", []string{"an older release of z0 served this database last", "If it never ran here, leave it out of this deploy and add it in the next", "nothing of it is written"},
 			crew(crewNeeds, sailorTable, lookoutTable))
 	})
 	runs(t, u).Close()
 	runs(t, u, crew(crewNeeds, sailorTable, lookoutTable))
 	isBerths(t, "the module after the upgrade", u, "harbour=all* sailor=crew-sailor* lookout=crew-lookout*")
+}
+
+// The module ran under v0.7.0, and its next version, which needs a resource that was closed there, comes with the upgrade: refused with both cures, for
+// the start cannot tell a module that ran without a table from one that never did. The version that ran, then the next one: what was closed stays.
+// Law: FirstRules.older_opens_nothing
+func TestAnUpgradeKeepsWhatWasClosed(t *testing.T) {
+	t.Parallel()
+	for db, c := range map[string]struct {
+		ran  Option
+		says string
+		want string
+	}{
+		"alone":  {crew(nil), "", "harbour=all* sailor=closed* lookout=closed*"},
+		"listed": {crew(crewNeeds, sailorTable), `the module "crew" has permission tables here (sailor)`, "harbour=all* sailor=all* lookout=closed*"},
+	} {
+		u := oldDB(t, db)
+		next := func() Option { return crew([]Need{{"lookout", OpCreate}}, sailorTable, lookoutTable) }
+		writesNothing(t, u, func() {
+			turnedAway(t, u, "ann", []string{`If the module "crew" ran here before, deploy this release with the version of it that ran, and its next version in a deploy after that`,
+				"to leave it out would open what was closed", "If it never ran here", c.says}, next())
+		})
+		runs(t, u, c.ran).Close()
+		if _, err := port(t, u, "ann", []Interface{Harbour{}}, seedOf(harbourTable), next()); err == nil || !strings.Contains(err.Error(), "the newest version of the table, ") {
+			t.Errorf("%s: the next version, whose table waits for an owner: %v", db, err)
+		}
+		isBerths(t, db, u, c.want)
+	}
 }
 
 // The drafts of a module that was tried under v0.7.0 refuse every start with it, deleted ones too, until the SQL of docs/operating.md removes them.
@@ -5138,8 +5178,11 @@ func TestTheLeftoversOfAModuleRefuseIt(t *testing.T) {
 	t.Parallel()
 	u := oldDB(t, "tried")
 	all := crew(crewNeeds, sailorTable, lookoutTable)
-	wants := []string{`the module "crew" has permission tables here (lookout, sailor)`, "closed on purpose", `"A module that was tried under an older release"`}
-	writesNothing(t, u, func() { turnedAway(t, u, "ann", wants, all) }) // with the upgrade
+	const tables, page = `the module "crew" has permission tables here (lookout, sailor)`, `"A module that was tried under an older release"`
+	wants := []string{tables, "closed on purpose", page}
+	writesNothing(t, u, func() { // with the upgrade
+		turnedAway(t, u, "ann", []string{tables, page, "if it was tried under the older release and refused", "If it never ran here"}, all)
+	})
 	runs(t, u).Close()
 	for range 2 {
 		writesNothing(t, u, func() { turnedAway(t, u, "ann", wants, all) })
@@ -5147,7 +5190,7 @@ func TestTheLeftoversOfAModuleRefuseIt(t *testing.T) {
 	isBerths(t, "refused", u, "harbour=all* sailor=closed lookout=closed")
 	exec(t, u, `UPDATE decisions SET deleted_at = now() WHERE resource IN ('sailor', 'lookout')`)
 	writesNothing(t, u, func() { turnedAway(t, u, "ann", wants, all) })
-	exec(t, u, docSQL(t, "docs/operating.md", "### A module that was tried under an older release", "'user'", "'sailor'", "'session'", "'lookout'"))
+	exec(t, u, docBlock(t, "docs/operating.md", "### A module that was tried under an older release", "sql", "'user'", "'sailor'", "'session'", "'lookout'"))
 	isBerths(t, "the leftovers removed", u, "harbour=all* sailor=none lookout=none")
 	runs(t, u, all)
 	isBerths(t, "the module after them", u, "harbour=all* sailor=crew-sailor* lookout=crew-lookout*")
@@ -5226,7 +5269,8 @@ func TestTwoInstancesAddAModuleOnce(t *testing.T) {
 }
 
 // Two starts have read that the module is new. The first commits, an owner closes a resource, then the second goes on: it is run again from its reads,
-// and what the owner did stays. A trigger holds the second at its first write.
+// and what the owner did stays. A trigger holds the second between its reads and its first look at a decision, at the flow it seeds: later, the unique
+// index of the decisions would run it again at any isolation, and the test would say nothing of the one it needs.
 // Law: FirstRules.stale_read_reopens
 func TestAStartThatReadBeforeAnOwnerClosedDoesNotOpen(t *testing.T) {
 	t.Parallel()
@@ -5235,7 +5279,7 @@ func TestAStartThatReadBeforeAnOwnerClosedDoesNotOpen(t *testing.T) {
 	runs(t, u).Close()
 	exec(t, u, `CREATE FUNCTION hold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 		IF current_setting('application_name') = 'second' THEN PERFORM pg_advisory_xact_lock(4107); END IF; RETURN NULL; END $$`,
-		`CREATE TRIGGER hold BEFORE INSERT ON decisions FOR EACH STATEMENT EXECUTE FUNCTION hold()`)
+		`CREATE TRIGGER hold BEFORE INSERT ON flows FOR EACH STATEMENT EXECUTE FUNCTION hold()`)
 	c, err := pgx.Connect(t.Context(), u)
 	if err != nil {
 		t.Fatal(err)
@@ -5250,7 +5294,7 @@ func TestAStartThatReadBeforeAnOwnerClosedDoesNotOpen(t *testing.T) {
 		if strings.Contains(u, "?") {
 			sep = "&"
 		}
-		_, err := port(t, u+sep+"application_name=second", "ann", []Interface{Harbour{}}, seedOf(harbourTable), crew(crewNeeds, sailorTable, lookoutTable))
+		_, err := port(t, u+sep+"application_name=second", "ann", []Interface{Harbour{}}, seedOf(harbourTable), crew(crewNeeds, sailorTable, lookoutTable, flowEntry("reads_harbour", "harbour")))
 		second <- err
 	}()
 	eventually(t, "the second start waits at its first write", func() bool {
@@ -5298,6 +5342,7 @@ func TestAStartSaysWhatItOpenedOnce(t *testing.T) {
 	exec(t, u, `CREATE SEQUENCE runs`, `CREATE FUNCTION again() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 		IF nextval('runs') = 1 THEN RAISE EXCEPTION 'run again' USING ERRCODE = '40001'; END IF; RETURN NULL; END $$`,
 		`CREATE TRIGGER again AFTER INSERT ON z0_known FOR EACH STATEMENT EXECUTE FUNCTION again()`)
+	const replaced, declared = "takes the place of the module's", "the owners are declared"
 	changed := seedOf(firstTable("harbour", "app-changed", ""), flowEntry("reads_sailor", "sailor"))
 	if _, err := port(t, u, "ann", []Interface{Harbour{}}, changed, crew(crewNeeds, sailorTable, lookoutTable)); err != nil {
 		t.Fatal(err)
@@ -5321,10 +5366,27 @@ func TestAStartSaysWhatItOpenedOnce(t *testing.T) {
 	if n := len(said(opened)) + len(said(older)); n != 0 {
 		t.Errorf("a start with nothing new says %d lines", n)
 	}
+	// a hand-over whose first run PostgreSQL refuses at its COMMIT, with a table of the application in place of the module's
+	exec(t, u, `ALTER SEQUENCE runs RESTART`, `CREATE CONSTRAINT TRIGGER again AFTER INSERT ON z0_owner DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION again()`)
+	from = len(logs.String())
+	if _, err := port(t, u, "bob", []Interface{Harbour{}}, seedOf(harbourTable, noTable("sailor", "app-shut")), crew(nil, sailorTable, lookoutTable)); err != nil {
+		t.Fatal(err)
+	}
+	if n, ls := countOf(t, u, `SELECT last_value FROM runs`), said(declared); n != 2 || len(ls) != 1 || !strings.Contains(ls[0], "managed by: bob") {
+		t.Errorf("a hand-over of %d runs, want 2, says of the owners: %q, want one line", n, ls)
+	}
+	if ls := said(replaced); len(ls) != 1 || !strings.Contains(ls[0], "resource=sailor module=crew entry=sailors") {
+		t.Errorf("of the table of the module that is left out: %q, want one line", ls)
+	}
+	from = len(logs.String())
+	turnedAway(t, fromDDL(t, crewDDL(t)), "ann", nil, crew(crewNeeds))
+	if n := len(said(declared)); n != 0 {
+		t.Errorf("a refused first install says %d times that the owners are declared", n)
+	}
 	// nobody is told to open what is closed
 	exec(t, u, `UPDATE decisions SET active_version_id = NULL WHERE resource = 'sailor'`)
 	from = len(logs.String())
-	runs(t, u, crew(nil, sailorTable, lookoutTable))
+	handedTo(t, u, "bob", crew(nil, sailorTable, lookoutTable))
 	if ls := said("table=sailor"); len(ls) != 1 || !strings.Contains(ls[0], "an owner activates the version, if the resource is to be open") {
 		t.Errorf("of a closed resource: %q, want one line that leaves it to the owner", ls)
 	}
@@ -5364,7 +5426,7 @@ func TestAFirstInstallKeepsEveryName(t *testing.T) {
 // Law: FirstRules.rename_keeps
 func TestARenamedResourceKeepsWhatItHad(t *testing.T) {
 	t.Parallel()
-	rename := docSQL(t, "docs/plugins.md", "is renamed in the code alone", "'old'", "'sailor'", "'new'", "'lookout'")
+	rename := docBlock(t, "docs/plugins.md", "is renamed in the code alone", "sql", "'old'", "'sailor'", "'new'", "'lookout'")
 	before := func(tables ...string) Option { return module("crew", []Interface{Sailor{}}, nil, tables...) }
 	after := func(needs ...Need) Option { return module("crew", []Interface{Lookout{}}, needs, lookoutTable) }
 	u := fromDDL(t, crewDDL(t))
@@ -5431,4 +5493,86 @@ func TestAStartThatCannotReadTheNamesIsRefused(t *testing.T) {
 			t.Errorf("Z0_SCHEMA_CHECK=%q: %v, want it refused with %q", mode, err, want)
 		}
 	}
+}
+
+// Rows another plugin adds to a table go in force with it, whoever's table it is, on an application that runs too. So a table with no rows closes nothing
+// when a plugin extends it, and the one docs/operating.md writes out, with its deny row, does.
+func TestTheClosedTableOfTheDocuments(t *testing.T) {
+	t.Parallel()
+	added := strings.Replace(firstTable("sailor", "fleet-row", ""), `"name":"sailors"`, `"name":"fleet-sailors","extend":true`, 1)
+	added = regexp.MustCompile(`"table":.*"rows"`).ReplaceAllString(added, `"table":{"rows"`)
+	fleet := func() Option { return module("fleet", nil, nil, added) }
+	closed := docBlock(t, "docs/operating.md", "closed on purpose, first give it a table", "json", `"user`, `"sailor`)
+	none := regexp.MustCompile(`"rows": \[.*\]\}\}\]`).ReplaceAllString(closed, `"rows": []}}]`)
+	for name, c := range map[string]struct {
+		table []Option
+		want  string
+		opens bool
+	}{
+		"the module's":            {nil, "sailor=crew-sailor*", true},
+		"the application's, none": {[]Option{WithSeed([]byte(none))}, "sailor=fleet-row*", true},
+		"the documents'":          {[]Option{WithSeed([]byte(closed))}, "sailor=closed*", false}, // the key of its row
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := fromDDL(t, crewDDL(t))
+			runs(t, u).Close()
+			a := runs(t, u, append(c.table, crew(nil, sailorTable), fleet())...)
+			isBerths(t, name, u, "harbour=app-harbour* "+c.want+" lookout=none*")
+			if n := holding(t, u, "fleet-row"); n != 1 {
+				t.Errorf("tables in force with the added row: %d, want 1", n)
+			}
+			err := ownerAs(t, a, "ann", func(tx Tx) error { _, err := tx.Create("sailor", map[string]any{"n": "x"}); return err })
+			if c.opens && err != nil || !c.opens && !errors.Is(err, ErrForbidden) {
+				t.Errorf("a create: %v, want it to pass: %t", err, c.opens)
+			}
+		})
+	}
+}
+
+// Every decision was removed and the owners are known: no start puts a table in force for them, and the refusal says so, not that a table is missing.
+// A set that was never declared installs the program.
+func TestAnEmptiedDatabaseWaitsForNewOwners(t *testing.T) {
+	t.Parallel()
+	u := fromDDL(t, crewDDL(t))
+	all := func() Option { return crew(crewNeeds, sailorTable, lookoutTable) }
+	runs(t, u, all()).Close()
+	exec(t, u, `SET session_replication_role = replica; DELETE FROM decision_versions; DELETE FROM decisions`)
+	writesNothing(t, u, func() {
+		turnedAway(t, u, "ann", []string{"every decision of this database was removed", "a set of owners that was never declared"}, all())
+	})
+	runs(t, u, crew(nil, sailorTable, lookoutTable)).Close()
+	isBerths(t, "the owners of before", u, "harbour=none* sailor=none* lookout=none*")
+	handedTo(t, u, "bob", all())
+	isBerths(t, "new owners", u, bothOpen)
+}
+
+// A Need on a resource of core's: with no owner its table is not in force, and the refusal asks for one; where the table is there and lacks the row, for the
+// row. The program that asks for an owner is the one that declares it.
+func TestANeedOnAResourceOfCore(t *testing.T) {
+	t.Parallel()
+	needs := []Need{{"flow", OpCreate}}
+	row := `{"name":"crew-flows","resource":"flow","extend":true,"table":{"rows":[{"key":"crew","when":{"field":"$request.handler","eq":"crew"},"then":{"effect":"allow"}}]}}`
+	const owner, noRow = "flow is a resource of core, whose table goes in force with a set of owners", "no row of the table of flow admits it to create"
+	for name, u := range map[string]string{"an older database with no owner": oldDB(t, "ownerless"), "a new one": fromDDL(t, crewDDL(t))} {
+		writesNothing(t, u, func() { turnedAway(t, u, "", []string{owner}, crew(needs, row)) })
+		writesNothing(t, u, func() { turnedAway(t, u, "ann", []string{noRow}, crew(needs)) })
+		handedTo(t, u, "ann", crew(needs, row))
+		if n := holding(t, u, "crew"); n != 1 {
+			t.Errorf("%s: %d tables in force with the row of the handler, want that of flow", name, n)
+		}
+	}
+}
+
+// init --owner of an owner that is known, from a program with a new module: the owners are not changed, and it does not say that nothing is.
+func TestInitOfAKnownOwnerSpeaksOfTheOwners(t *testing.T) {
+	t.Parallel()
+	u := fromDDL(t, crewDDL(t))
+	runs(t, u).Close()
+	var o, e syncBuffer
+	code := run(t.Context(), []string{"init", "--owner", "ann"}, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Harbour{}}, seedOf(harbourTable), crew(crewNeeds, sailorTable, lookoutTable))
+	if code != 0 || !strings.Contains(o.String(), "ann already declared: the owners are not changed") {
+		t.Errorf("init: %d %q %q", code, o.String(), e.String())
+	}
+	isBerths(t, "init", u, bothOpen)
 }

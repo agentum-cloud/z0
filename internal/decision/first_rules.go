@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
@@ -29,6 +30,8 @@ type meeting struct {
 	open    map[string]bool     // the resources with a version in force before this start
 	beside  map[string][]string // by module, those of its resources that are not known and have a decision, live or deleted, sorted
 	opened  []openedTable
+	owners  []string // the set of owners this start declared
+	emptied bool     // no decision is there and the owners were declared before: every one was removed, and nothing goes in force again for them
 }
 
 // openedTable is a first table this start put in force: its resource, the module that declares it, and whose table it is.
@@ -60,7 +63,7 @@ func (j *Judge) meet(tx model.Tx) (meeting, error) {
 	}
 	for _, d := range ds {
 		r := versionlife.Str(d, "resource")
-		if d["deleted_at"] == nil && versionlife.Str(d, "active_version_id") != "" {
+		if model.IsLive(d) && versionlife.Str(d, "active_version_id") != "" {
 			m.open[r] = true
 		}
 		if module := j.declares[r]; module != "" && !known[r] && !slices.Contains(m.beside[module], r) {
@@ -93,7 +96,7 @@ func (j *Judge) openNew(ctx context.Context, tx model.Tx, peers map[string]model
 			continue
 		}
 		if err := putInForce(ctx, tx, peers, t, by, seedReason+": the application serves the resource for the first time"); err != nil {
-			return fmt.Errorf("policy: the first table of %s, a resource of the module %q, cannot be put in force (the entry %q of the seed), so the start is refused and nothing of it is written: %w", t.Resource, module, t.Name, err)
+			return tableFault(fmt.Sprintf("the first table of %s, a resource of the module %q (the entry %q of the seed)", t.Resource, module, t.Name), err)
 		}
 		j.met.opened = append(j.met.opened, openedTable{t.Resource, module, t.Name})
 		for i := range j.waiting { // a flow that was looked at before the tables no longer waits for this one
@@ -103,36 +106,73 @@ func (j *Judge) openNew(ctx context.Context, tx model.Tx, peers map[string]model
 	return nil
 }
 
+// refusedWhole ends every refusal of a start that is made before its commit.
+const refusedWhole = "the start is refused and nothing of it is written"
+
+// SeedRefusal is the refusal of a table of the program that a start puts in force: the program is wrong (the table does not check, or it leaves a
+// handler's Need unmet), and no error of the database.
+type SeedRefusal struct{ error }
+
+// Unwrap is the refusal of the write.
+func (e *SeedRefusal) Unwrap() error { return e.error }
+
+// tableFault is err of the save or the activation of a table of the seed, named by what: a [SeedRefusal] when the table was refused.
+func tableFault(what string, err error) error {
+	err = fmt.Errorf("policy: %s: %w", what, err)
+	_, refused := errors.AsType[*engine.HookRefusal](err)
+	if _, invalid := errors.AsType[*engine.Invalid](err); !refused && !invalid {
+		return err
+	}
+	return &SeedRefusal{fmt.Errorf("%w; %s", err, refusedWhole)}
+}
+
 // Asks says a Need on resource is asked before the declaration commits: this start is the first to serve it and it had no table in force, or the
 // start is a first install. It answers for the last [Judge.Declare].
 func (j *Judge) Asks(resource string) bool {
 	return j.met.install || slices.Contains(j.met.missing, resource) && !j.met.open[resource]
 }
 
+// emptiedText is what a start says of a database whose decisions were all removed ([meeting.emptied]).
+const emptiedText = "every decision of this database was removed, and these owners were declared before, so no table goes in force again for them: restore the decisions from a backup, " +
+	"or declare a set of owners that was never declared (Z0_OWNER, <app> init --owner OWNER), which puts every table of the program in force"
+
 // Unmet is what the refusal of a start adds to the Needs it found unmet on resources ([Judge.Asks]): that nothing was written, and what to do,
-// which differs with why no table of this start meets them. It never says to open what may have been closed on purpose.
+// which differs with why no table of this start meets them. It never says to open what may have been closed on purpose; where the start cannot
+// tell a module that ran here from one that is new, it gives the cure of both, the one that keeps things closed first.
 func (j *Judge) Unmet(resources []string) error {
 	const page = " (docs/operating.md, "
-	out := []error{errors.New("the start is refused and nothing of it is written")}
+	out := []error{errors.New(refusedWhole)}
 	say := func(format string, a ...any) {
 		if err := fmt.Errorf(format, a...); !slices.ContainsFunc(out, func(e error) bool { return e.Error() == err.Error() }) {
 			out = append(out, err)
 		}
 	}
+	core, _ := parseSeed(seedTables) // it parses: every declaration of owners parses it too
+	ofCore, seeded := resourcesOf(core), resourcesOf(j.seed)
 	for _, r := range resources {
 		module := j.declares[r]
-		beside := j.met.beside[module]
+		tables := strings.Join(j.met.beside[module], ", ")
+		_, isCore := ofCore[r]
+		_, own := seeded[r]
 		switch {
+		case j.met.emptied:
+			say("%s", emptiedText)
+		case isCore && !own:
+			say("%s is a resource of core, whose table goes in force with a set of owners: declare one that was never declared (Z0_OWNER, <app> init --owner OWNER)", r)
 		case j.met.install:
-			say("this is the first install, which puts every table of the program in force: give %s a table that has the row, in z0.WithSeed or in the Seed of its plugin (a table of core's goes in force with the first owner: Z0_OWNER)", r)
+			say("this is the first install, which puts every table of the program in force: give %s a table that has the row, in z0.WithSeed or in the Seed of its plugin", r)
 		case module == "":
 			say("%s is a resource of no module, so its first table is a draft for an owner: deploy the resource before the handler that needs it"+page+`"Start and stop")`, r)
-		case len(beside) > 0:
-			say("the module %q has permission tables here (%s) and no start of this release has served them: it was tried under an older release, or served while this one was rolled back. "+
-				"What it has no table in force for may have been closed on purpose, so the start opens nothing of it"+page+`"A module that was tried under an older release")`, module, strings.Join(beside, ", "))
 		case j.met.older:
-			say("an older release of z0 served this database last, so this start cannot tell what is new in it and opens nothing: deploy this release with the modules that ran here before, no more and no fewer, "+
-				"and add the module %q in the next deploy"+page+`"Upgrades")`, module)
+			say("an older release of z0 served this database last, so this start cannot tell what is new here from what was closed, and opens nothing. "+
+				"If the module %[1]q ran here before, deploy this release with the version of it that ran, and its next version in a deploy after that: to leave it out would open what was closed of it. "+
+				"If it never ran here, leave it out of this deploy and add it in the next"+page+`"Upgrades")`, module)
+			if tables != "" {
+				say("the module %q has permission tables here (%s): if it was tried under the older release and refused, read also"+page+`"A module that was tried under an older release")`, module, tables)
+			}
+		case tables != "":
+			say("the module %q has permission tables here (%s) and no start of this release has served them: it was tried under an older release, or served while this one was rolled back. "+
+				"What it has no table in force for may have been closed on purpose, so the start opens nothing of it"+page+`"A module that was tried under an older release")`, module, tables)
 		default:
 			say("%s, of the module %q, is new here, and this start puts its first table in force: give it one that has the row, in the Seed of the plugin or in z0.WithSeed", r, module)
 		}
@@ -140,13 +180,20 @@ func (j *Judge) Unmet(resources []string) error {
 	return errors.Join(out...)
 }
 
-// say logs what the start opened, and, of an older installation, that it opened nothing: that start keeps the names, so the next one is not one.
+// say logs what the start did: the owners it declared, what it opened, and, of an older installation, that it opened nothing (that start keeps
+// the names, so the next one is not one).
 func (m meeting) say() {
+	if len(m.owners) > 0 {
+		slog.Info("policy: the owners are declared; the decision tables are managed by: " + strings.Join(m.owners, ", "))
+	}
 	for _, o := range m.opened {
 		slog.Info("policy: a resource that is new to this application starts with its first table in force", "resource", o.resource, "module", o.module, "entry", o.entry)
 	}
 	if m.older {
 		slog.Info("policy: an older release of z0 served this database last: this start puts no first table in force and keeps the names of the resources it serves. " +
 			"From the next start on, a module that is added begins with its own first tables in force; until then add none")
+	}
+	if m.emptied {
+		slog.Warn("policy: " + emptiedText)
 	}
 }

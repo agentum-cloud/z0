@@ -228,10 +228,6 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		closeStore()
 		return nil, wrongSetup(err)
 	}
-	if err := stampSettings(ctx, c, store, ers, snap); err != nil {
-		closeStore()
-		return nil, err
-	}
 	h := api
 	own, public := c.ownAuthSet(), c.publicSet()
 	if bearer := c.bearerTable(ers); len(bearer) > 0 { // the routes behind the token, after the token is checked and the middleware has run
@@ -292,7 +288,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	}
 	owners, err := ownerSet(getenv, c)
 	if err == nil {
-		err = a.start(ctx, c, owners, rs, stderr) // the owners, the rows of the modules and the Start of each plugin, before anything serves or delivers
+		err = a.start(ctx, c, owners, ers, stderr) // the owners, the rows of the modules, the stamp of the settings and the Start of each plugin, before anything serves or delivers
 	}
 	if err != nil {
 		stop()

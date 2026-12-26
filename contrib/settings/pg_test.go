@@ -29,14 +29,14 @@ var kek = z0.WithKeyEncryptionKey([]byte("0123456789abcdef0123456789abcdef"))
 // pg is the database of one test.
 type pg struct{ url string }
 
-// newPG makes a database of its own with the table of the overrides. With no PostgreSQL it fails.
-func newPG(t *testing.T) pg {
+// newPG makes a database of its own with the table of the overrides and what the statements more make. With no PostgreSQL it fails.
+func newPG(t *testing.T, more ...string) pg {
 	t.Helper()
 	schema, err := os.ReadFile("testdata/schema.sql") // what "z0 ddl" prints for Setting
 	if err != nil {
 		t.Fatal(err)
 	}
-	return pg{pgtest.FromDDL(t, string(schema))}
+	return pg{pgtest.FromDDL(t, append([]string{string(schema)}, more...)...)}
 }
 
 // pool opens a pool of the database as z0 opens its own from DATABASE_URL, closed with the test: one per App, as each instance of a

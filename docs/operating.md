@@ -29,7 +29,7 @@ sections 3 and 5; what is promised not to change is in [stability.md](stability.
 | `migrate check` | fails when the migrations do not reach the declarations |
 | `migrate hash` | writes `atlas.sum` for the migration files, after you added one by hand |
 | `rewrap` | seals every Secret value again under the current key encryption key, after a rotation; fails while a value opens under no key given |
-| `init --owner OWNER` | declares the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared writes nothing |
+| `init --owner OWNER` | declares the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared changes no owner |
 
 A script reads the exit code: 0 done, 1 failed or found something, 2 refused before any contact because the command line or the environment
 is wrong ([stability.md](stability.md), "Exit codes 0, 1, 2" and "Output streams").
@@ -146,9 +146,11 @@ z0 keeps the names of the resources an application has served, in the table `z0_
 first tables go in force, from a resource somebody closed, which stays closed ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). Releases up to v0.7.0 did not have the table. The
 first start after an upgrade from one of them therefore opens nothing: it keeps the names, says so in one line, and the next start knows.
 
-1. **Deploy the upgrade alone:** the migration, and the plugins that ran before, no more and no fewer. A plugin that is taken away in that deploy
-   and listed again later is new then, and what you had closed of it opens.
-2. **Add a plugin in the next deploy.** One that is added together with the upgrade, and needs a table, is refused at the start, and nothing is written.
+1. **Deploy the upgrade alone:** the migration, and the plugins that ran before, in the versions that ran, no more and no fewer. A plugin that is
+   left out of that deploy and listed again later is new then, and what you had closed of it opens. A resource that a plugin gains in that same deploy
+   is not opened, then or later: its table is a draft, which an owner puts in force.
+2. **Upgrade and add plugins in the next deploy.** One that needs a table which is not in force is refused in the first, and nothing is written: if it
+   ran before, deploy the version that ran; if it is new, leave it out until the next.
 3. **While you are rolled back to the older release, add and upgrade no plugin.** The older release keeps no names, so what it served alone is new to the next start.
 
 Do not edit `z0_known`, but for a resource that is renamed. If it is emptied, the next start takes the database for an older one and opens nothing.
@@ -169,7 +171,15 @@ COMMIT;
 ```
 
 Then deploy the upgrade alone, if it is not yet, and then the plugin. **That start puts the plugin's first tables in force.** If you left one of its resources
-closed on purpose, first write a table for it in your application that refuses everything (`z0.WithSeed`): it takes the place of the plugin's.
+closed on purpose, first give it a table of your own that refuses every request (`z0.WithSeed`), which takes the place of the plugin's:
+
+```json
+[{"name": "user-closed", "resource": "user", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+  "default": {"effect": "deny"}, "rows": [{"key": "closed", "then": {"effect": "deny"}}]}}]
+```
+
+The row is what closes it. A table with no rows refuses too, until another plugin adds an allow row to it with an entry marked `extend`; a deny row
+wins over every row that is added. A plugin that needs a row on a resource you close this way does not start.
 
 ## The test databases of z0 itself
 

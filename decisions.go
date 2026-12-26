@@ -205,8 +205,11 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 	if err == nil {
 		c.judge.Say()
 	}
+	if _, wrong := errors.AsType[*dec.SeedRefusal](err); wrong { // a table of the program, whichever command puts it in force
+		err = wrongSetup(err)
+	}
 	if err == nil && len(owners) > 0 && !inserted && !last {
-		_, _ = fmt.Fprintf(stderr, "z0: warning: the owners %s were declared before and are not the last set declared: nothing is changed (an old release?)\n", strings.Join(owners, ", "))
+		_, _ = fmt.Fprintf(stderr, "z0: warning: the owners %s were declared before and are not the last set declared: the owners are not changed (an old release?)\n", strings.Join(owners, ", "))
 	}
 	return inserted, closed, err
 }

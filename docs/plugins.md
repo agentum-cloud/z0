@@ -116,10 +116,14 @@ install of an application, when an application that runs adds the plugin, and wh
 one line for each table it puts in force. Everything after that is the owners':
 
 - **A table that you change in a later version is a draft.** The version in force stays, whoever wrote it. So does a resource that is closed.
-- **The application's own table wins.** One it gives with `z0.WithSeed` for a resource of your plugin takes the place of yours, which is not saved. An
-  entry marked `extend` adds rows to yours. A table you give for a resource of another plugin is a draft in an application that runs.
+- **The application's own table wins.** One it gives with `z0.WithSeed` for a resource of your plugin takes the place of yours, which is not saved, deny rows
+  and all; the start names each table it leaves out. An entry marked `extend` adds rows to the table there is, yours or the application's, and they go
+  in force with it: a table with no rows is open to whoever a plugin's added row allows, so one that is to refuse everybody has a deny row
+  ([operating.md](operating.md#a-module-that-was-tried-under-an-older-release) writes one out). A table you give for a resource of another plugin is a draft in an application that runs.
 - **The start checks `Needs` before it writes.** When a handler needs a row on a resource that is new here and no table of this start has it, the start is
   refused and nothing is written. Repair the table and start again: it is the first start still. So a row for each of your `Needs` belongs in `Seed`.
+- **Only the tables go in force.** In an application that runs already the seed flows of a plugin that is added are drafts, for an owner to activate, and its
+  seed records are never made: the start says both, and a record is made through the API. Do not let `Needs` or `Start` count on either.
 - **A resource you once shipped with no table stays closed** when a later version brings one: the application served it, and may rely on that.
 
 **A resource that is renamed in the code alone is a new one**, open at once over the records it had, also where an owner had closed it. A release that

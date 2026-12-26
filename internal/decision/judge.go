@@ -93,6 +93,7 @@ type Judge struct {
 	needs     func(ctx context.Context, resource string) error                 // Options.Needs
 	flowCalls func(context.Context, model.Request, any) (any, []string, error) // Options.SeedFlow
 	seed      []seedTable                                                      // the entries of Options.Seed, in the order given
+	left      []seedTable                                                      // the tables of modules that are not among them: the application gives its own
 	declares  map[string]string                                                // Options.Declares
 	waiting   []waitingSeed                                                    // what Declare found of them that is not in force, for Say (the start alone calls both)
 	met       meeting                                                          // what Declare found of the resources the start serves for the first time
@@ -104,7 +105,8 @@ type Judge struct {
 func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
 	cat := AppOf(rs)
 	cat.LoginMethods, cat.Handlers = o.LoginMethods, o.Handlers
-	return &Judge{cat: cat, core: allowed, needs: o.Needs, flowCalls: o.SeedFlow, seed: seedOf(o.Seed), declares: o.Declares}
+	_, left := entriesOf(o.Seed)
+	return &Judge{left: left, cat: cat, core: allowed, needs: o.Needs, flowCalls: o.SeedFlow, seed: seedOf(o.Seed), declares: o.Declares}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources

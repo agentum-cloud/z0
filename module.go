@@ -134,8 +134,8 @@ func startCtx(ctx context.Context) context.Context {
 	return postgres.WithBudget(postgres.WithHousekeeping(ctx), startBudget) // and ten minutes of transaction, a minute of retry budget
 }
 
-// start runs what the options ask of the start: the declaration of owners, then the check of the rows of each handler's Needs, then the
-// Start of each plugin. ctx is the app's. The declaration is the first committed step: a start refused after it keeps the row and the
+// start runs what the options ask of the start: the declaration of owners, then the check of the rows of each handler's Needs, then the stamp of
+// the settings, then the Start of each plugin. rs are the resources as the engine serves them. ctx is the app's. The declaration is the first committed step: a start refused after it keeps the row and the
 // hand-over, and the redeploy of the same set writes nothing. A start that is refused says beside its error which tables in force this release
 // cannot read, and why: such a table admits nobody, so a handler that needs a row of it finds none, and the row is there for whoever looks.
 func (a *App) start(ctx context.Context, c config, owners []string, rs []model.Resource, stderr io.Writer) error {
@@ -150,7 +150,8 @@ func (a *App) start(ctx context.Context, c config, owners []string, rs []model.R
 		}
 	}
 	closedNote(strings.Join(closed, ", "), stderr)
-	if err := a.ready(a.carry(ctx), c, shut); err != nil {
+	stamp := func() error { return stampSettings(ctx, c, a.store, rs, a.snap) }
+	if err := a.ready(a.carry(ctx), c, shut, stamp); err != nil {
 		errs := []error{err}
 		for _, name := range slices.Sorted(maps.Keys(shut)) {
 			if why := shut[name]; why != "" {
@@ -162,8 +163,10 @@ func (a *App) start(ctx context.Context, c config, owners []string, rs []model.R
 	return nil
 }
 
-// ready checks the rows of each handler's Needs and runs the Start of each plugin. shut are the closed resources, with the reason (see [declare]).
-func (a *App) ready(ctx context.Context, c config, shut map[string]string) error {
+// ready checks the rows of each handler's Needs, stamps the settings (stamp: [stampSettings]) and runs the Start of each plugin. shut are the
+// closed resources, with the reason (see [declare]). The stamp follows the declarations of this release, and a reveal row reads it, so a start
+// that is refused must not leave it to the release that still runs: it comes after every check, and before the code of a plugin.
+func (a *App) ready(ctx context.Context, c config, shut map[string]string, stamp func() error) error {
 	for _, m := range c.marks {
 		if len(m.Needs) == 0 {
 			continue
@@ -171,6 +174,9 @@ func (a *App) ready(ctx context.Context, c config, shut map[string]string) error
 		if err := a.checkRows(ctx, c.judge, m, shut); err != nil {
 			return wrongSetup(err)
 		}
+	}
+	if err := stamp(); err != nil {
+		return err
 	}
 	for _, f := range c.starts {
 		if err := f(ctx); err != nil {

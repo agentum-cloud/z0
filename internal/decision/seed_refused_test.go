@@ -5,9 +5,12 @@ package decision
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -32,5 +35,23 @@ func TestARefusedWriteOfTheDeclarationFailsIt(t *testing.T) {
 	j := New(nil, nil, Options{Seed: []SeedDoc{{JSON: []byte(`[{"name":"f","definition":{"steps":[]}}]`)}}})
 	if err := j.putFlows(ctx, nil, none, map[string]string{"f": "0f8fad5b-d9cb-469f-a165-70867728950e"}, nil, model.Stamp{}); err == nil || !strings.Contains(err.Error(), "the seed flow f") {
 		t.Errorf("a refused seed flow: %v, want the declaration's error naming it", err)
+	}
+}
+
+// A table that is refused is the program's fault, and says that nothing was written; an error of the database is neither.
+func TestOnlyARefusedTableIsTheProgramsFault(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		err  error
+		want bool
+	}{
+		"a hook's no":    {fmt.Errorf("x: %w", &engine.HookRefusal{Msg: "no"}), true},
+		"a bad record":   {&engine.Invalid{Msg: "no"}, true},
+		"the database's": {errors.New("the connection is gone"), false},
+	} {
+		err := tableFault("the seed table of r", c.err)
+		if _, is := errors.AsType[*SeedRefusal](err); is != c.want || !errors.Is(err, c.err) && errors.Unwrap(c.err) == nil || strings.Contains(err.Error(), refusedWhole) != c.want {
+			t.Errorf("%s: %v, a refusal %t, want %t", name, err, is, c.want)
+		}
 	}
 }
