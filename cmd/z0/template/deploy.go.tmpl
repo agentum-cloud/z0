@@ -1,0 +1,56 @@
+package main
+
+import (
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"log"
+	"net"
+	"net/url"
+	"os"
+	"strings"
+)
+
+// deploy is what differs from one machine to another. On yours it is in .env; .env.example says what each variable is.
+type deploy struct {
+	url, smtp, from string
+	key             []byte
+}
+
+// deployment reads the environment. PUBLIC_URL is the one address of the application: no request ever says it. A value of the trial at any address but
+// this machine's own stops the start.
+func deployment() (deploy, error) {
+	d := deploy{url: os.Getenv("PUBLIC_URL"), smtp: os.Getenv("SMTP_URL"), from: os.Getenv("MAIL_FROM")}
+	u, err := url.Parse(d.url)
+	if err != nil || u.Hostname() == "" {
+		return d, errors.New("PUBLIC_URL is not set to an address: give the one people open, such as https://{{.Name}}.example.com")
+	}
+	if u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() {
+		for variable, trial := range map[string]string{"SMTP_URL": "tls=off", "MAIL_FROM": "@example.test", "Z0_OWNER": "@example.test"} {
+			if strings.Contains(os.Getenv(variable), trial) {
+				return d, fmt.Errorf("%s has the value of the trial (%s), and PUBLIC_URL is not this machine: give the one of the deployment", variable, trial)
+			}
+		}
+	}
+	if d.key, err = hex.DecodeString(os.Getenv("APP_KEK")); err != nil || len(d.key) != 32 {
+		return d, errors.New("APP_KEK is not a key of 64 hex digits: openssl rand -hex 32 makes one, and it must stay the same")
+	}
+	return d, os.Setenv("Z0_ALLOWED_HOSTS", u.Hostname())
+}
+
+const clientID = "web"
+
+// client is the record through which people join. They need an invitation: https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#sign-up-modes-of-a-client
+func (d deploy) client() []byte {
+	return must(json.Marshal([]any{map[string]any{"name": clientID, "resource": "oauth_client", "record": map[string]any{
+		"client_id": clientID, "source": "static", "name": name, "redirect_uris": []string{d.url + "/app"},
+		"allowed_scopes": "openid", "kind_ceiling": "person", "signup_mode": "invitation_only"}}}))
+}
+
+func must[T any](v T, err error) T {
+	if err != nil {
+		log.Fatal(err)
+	}
+	return v
+}

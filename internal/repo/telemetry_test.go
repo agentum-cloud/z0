@@ -33,10 +33,18 @@ var notACall = map[string]string{
 	"invalid":          "reserved (RFC 6761): an issuer or a base that cannot resolve",
 	"http://schemas.openid.net/pape/policies/2007/06/multi-factor": "an OpenID identifier (the acr value of MFA), compared, never fetched",
 	"http://schemas.openid.net/event/backchannel-logout":           "an OpenID identifier (the event of a logout token), compared, never fetched",
-	"www.w3.org":      "the XML namespaces of the embedded page, names, never fetched",
-	"react.dev":       "the link in the text of React's error messages, in the embedded page",
-	"tailwindcss.com": "the licence comment of the embedded stylesheet",
-	"https://github.com/date-fns/date-fns/blob/master/docs/unicodeTokens.md": "the link in the text of an error of date-fns, which the calendar of the embedded page uses",
+	"www.w3.org":                          "the XML namespaces of the embedded page, names, never fetched",
+	"react.dev":                           "the link in the text of React's error messages, in the embedded page",
+	"tailwindcss.com":                     "the licence comment of the embedded stylesheet",
+	"trial-db":                            "the database of the compose file that z0 init writes",
+	"trial-inbox":                         "the inbox of the compose file that z0 init writes",
+	"cmd/z0/init.go https://go.dev/dl":    "the words of an error: where to get Go",
+	"https://github.com/agentum-cloud/z0": "a link in the files that z0 init writes",
+	"https://github.com/agentum-cloud/z0/blob/main/docs/audit.md":                              "a link in the files that z0 init writes",
+	"https://github.com/agentum-cloud/z0/blob/main/docs/operating.md":                          "a link in the files that z0 init writes",
+	"https://github.com/agentum-cloud/z0/blob/main/docs/policy.md":                             "a link in the files that z0 init writes",
+	"https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#sign-up-modes-of-a-client": "a link in the files that z0 init writes",
+	"https://github.com/date-fns/date-fns/blob/master/docs/unicodeTokens.md":                   "the link in the text of an error of date-fns, which the calendar of the embedded page uses",
 }
 
 // urlIn is a URL of any scheme in any case, or a scheme-relative //host: its scheme (or the character before the slashes), its authority.

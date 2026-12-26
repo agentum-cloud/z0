@@ -1,0 +1,37 @@
+// Command {{.Name}} is an application on z0 (https://github.com/agentum-cloud/z0). What there is, is in z0/schema; who may do what, in policy/seed.json.
+package main
+
+import (
+	"context"
+	_ "embed"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/audit"
+	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/contrib/settings"
+	"github.com/agentum-cloud/z0/contrib/ui"
+
+	{{printf "%q" (print .Module "/z0/schema")}}
+)
+
+const name = {{printf "%q" .Title}} // what the screens and the mails call the application
+
+//go:generate go tool z0 generate ./z0/schema
+
+//go:embed policy/seed.json
+var seed []byte
+
+func main() {
+	d := must(deployment())
+	id := must(identity.New(context.Background(), nil, identity.Config{Prefix: "/auth", Resource: d.url, Issuer: d.url}, identity.WithAppName(name)))
+	_, mails := mail.New(must(mail.SMTP(d.smtp, d.from, id.MailText(clientID))))
+	screens := must(ui.New(schema.All, ui.WithName(name), ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account")))
+	z0.Run(schema.All,
+		id.Plugin(),       // people, their sign-in and their keys
+		mails,             // the mails of the sign-in
+		audit.Plugin(),    // who changed what
+		settings.Plugin(), // what an owner may set while it runs
+		screens.Plugin(),  // z0 UI, at /app
+		z0.WithAuth(d.url, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(d.key), z0.WithSeed(seed), z0.WithSeed(d.client()))
+}

@@ -92,8 +92,8 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
 		}
-		for _, s := range c.sql { // the plugins' functions and triggers, after the tables they name
-			ddl += "\n" + s.Text
+		for _, s := range c.sql { // the plugins' functions and triggers, after the tables they name, each under the mark that migrate diff looks for
+			ddl += "\n" + s.Mark() + "\n" + s.Text
 		}
 		_, _ = io.WriteString(stdout, ddl)
 		return 0

@@ -1,28 +1,28 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Command z0 starts an application on the [z0 library] and keeps the list of its resources.
+// Command z0 makes an application on the [z0 library] and keeps the list of its resources.
 //
-// Add it to a module of yours, and run it by go tool:
-//
-//	go get -tool github.com/agentum-cloud/z0/cmd/z0
-//	go tool z0 init
+//	go run github.com/agentum-cloud/z0/cmd/z0@latest init shop
+//	cd shop
+//	docker compose up
 //
 // Your application has commands of its own (serve, ddl, migrate and more): they are those of [z0.Run], described in [operating].
 //
-// # z0 init [dir]
+// # z0 init [name] [--module PATH] [--owner ADDRESS]
 //
-// Writes a first application into dir (the current directory by default), which must have a go.mod. It overwrites nothing: it stops when dir already
-// has a main.go, dev.go, AGENTS.md, policy or z0.
+// Makes the directory name with a whole application in it: people sign in by mail, have screens at /app, and there is one resource with an action and a rule
+// about it. It needs the network once, for the modules. It asks nothing, and makes nothing when the directory is not empty.
 //
-//   - main.go runs the application.
+//   - main.go lists the modules, one on a line; deploy.go reads what differs from one machine to another.
 //   - z0/schema/invoice.go is one resource, to change or to copy.
-//   - policy/seed.json is the first rule: a person reaches the invoices they created, and no others.
-//   - dev.go is a sign-in for a trial on your own machine, with no password. Delete it before you serve anyone.
-//   - AGENTS.md tells a coding agent where the guide of z0 is.
-//   - z0/migrations is where the migrations go.
+//   - policy/seed.json is who may do what with it, at first.
+//   - z0/migrations holds the SQL of the tables, which PostgreSQL reads when it is new.
+//   - compose.yaml runs it on your own machine with a database and an inbox; the Dockerfile is for a server too.
+//   - .env holds the keys of this machine, made for it. README.md says how it runs, and AGENTS.md tells a coding agent where the guide of z0 is.
 //
-// What to run next is the [quick start].
+// --module is the path of the Go module (example.com/name by default). --owner is the address of the person who owns the rules: owner@example.test by
+// default, whose mail only the inbox gets. With no name the application is made in the current directory, which may have a go.mod.
 //
 // # z0 generate [-check] [dir]
 //
@@ -44,40 +44,48 @@
 //
 //   - 0: done
 //   - 1: an error, or a list that is out of date
-//   - 2: the command line is wrong, or dir cannot take a new application
+//   - 2: the command line is wrong, or the directory cannot take a new application
 //
 // [z0 library]: https://pkg.go.dev/github.com/agentum-cloud/z0
 // [z0.Run]: https://pkg.go.dev/github.com/agentum-cloud/z0#Run
 // [operating]: https://github.com/agentum-cloud/z0/blob/main/docs/operating.md
-// [quick start]: https://github.com/agentum-cloud/z0#try-it
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
 	"io"
 	"os"
+	"os/signal"
+	"syscall"
 
 	"github.com/agentum-cloud/z0/internal/generate"
 )
 
-const usage = `usage: z0 init [dir]   write main.go, dev.go (a trial login), AGENTS.md (for an AI agent), policy/seed.json, an example schema and z0/migrations into dir (default .)
+const usage = `usage: z0 init [name] [--module PATH] [--owner ADDRESS]   make the directory name with a whole application: docker compose up runs it
+                                    (no name: in this directory)
        z0 generate [-check] [dir]   write schemas_gen.go, the list of the schema types of the package in dir (default .);
                                     dir/... lists every module package under dir and adds Seed, one WithSeed per <module>/seed/*.json`
 
 // say prints one line; a failed write to a terminal has no better remedy.
 func say(w io.Writer, a ...any) { _, _ = fmt.Fprintln(w, a...) }
 
-func main() { os.Exit(run(os.Args[1:], os.Stdout, os.Stderr)) }
+func main() {
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM) // an init that is stopped leaves nothing behind
+	code := run(ctx, os.Args[1:], os.Stdout, os.Stderr)
+	stop()
+	os.Exit(code)
+}
 
-func run(args []string, stdout, stderr io.Writer) int {
+func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	if len(args) == 0 || (args[0] != "generate" && args[0] != "init") {
 		say(stderr, usage)
 		return 2
 	}
 	if args[0] == "init" {
-		return runInit(args[1:], stdout, stderr)
+		return runInit(ctx, args[1:], stdout, stderr, release)
 	}
 	fs := flag.NewFlagSet("generate", flag.ContinueOnError)
 	fs.SetOutput(stderr)
@@ -120,19 +128,23 @@ func run(args []string, stdout, stderr io.Writer) int {
 	return 0
 }
 
-func runInit(args []string, stdout, stderr io.Writer) int {
+func runInit(ctx context.Context, args []string, stdout, stderr io.Writer, get func() ([][]string, error)) int {
+	s := starter{out: stdout, get: get}
 	fs := flag.NewFlagSet("init", flag.ContinueOnError)
 	fs.SetOutput(stderr)
 	fs.Usage = func() {}
-	if fs.Parse(args) != nil || fs.NArg() > 1 {
+	fs.StringVar(&s.module, "module", "", "")
+	fs.StringVar(&s.owner, "owner", "", "")
+	err := fs.Parse(args)
+	if err == nil && fs.NArg() > 0 { // the flags may stand behind the name too
+		s.dir = fs.Arg(0)
+		err = fs.Parse(fs.Args()[1:])
+	}
+	if err != nil || fs.NArg() > 0 {
 		say(stderr, usage)
 		return 2
 	}
-	dir := "."
-	if fs.NArg() == 1 {
-		dir = fs.Arg(0)
-	}
-	err := initApp(dir, stdout)
+	err = s.create(ctx)
 	var r refusal
 	switch {
 	case err == nil:
@@ -141,7 +153,7 @@ func runInit(args []string, stdout, stderr io.Writer) int {
 		say(stderr, "z0 init:", err)
 		return 2
 	default:
-		say(stderr, "z0:", err)
+		say(stderr, "z0 init:", err)
 		return 1
 	}
 }

@@ -2,7 +2,7 @@
 
 For an AI agent that writes an app on z0. It matches the version in the app's `go.mod`; the links are files beside it, in the directory
 `go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc -all github.com/agentum-cloud/z0` lists every public name.
-New to z0? [One small app](docs/start.md) shows every part once.
+[One small app](docs/start.md) shows every part once.
 
 z0 serves the API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check for them.
 
@@ -38,8 +38,8 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 
 2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served. In CI: `go tool z0 generate -check ./z0/schema`.
 3. **`go run . migrate diff NAME`** writes the SQL. z0 never runs it: apply each file with the team's tool. It needs `Z0_DEV_DATABASE_URL`, an empty
-   scratch database, never `DATABASE_URL`. The first file holds every table: on a database made by `go run . ddl`, write and commit
-   `go run . migrate diff initial` before you change the schema, and mark it as applied there. Then `go run . migrate lint` and
+   scratch database, never `DATABASE_URL`. `z0 init` made the first file, and `README.md` has the commands; on a database made by `go run . ddl`,
+   commit `go run . migrate diff initial` before you change the schema, and mark it as applied. Then `go run . migrate lint` and
    `go run . migrate check`. A rename is a drop and an add: the data is lost ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
 4. **Give it a permission table**, else every request to it is a 403 and the start warns `closed, no table`. It goes into the list of `policy/seed.json`:
 
@@ -59,16 +59,16 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 - z0 has no roles and no policy method. A deny row wins, and fires on an unknown value too; what no row allows is refused
   ([policy](docs/policy.md)).
 - **A seed is first data only.** The first start on a database puts it in force. Later, a start saves an edited or added entry as a
-  version that is *not* in force, your new resource's too, and says so in the log. While you develop, make your own scratch database again,
-  never one that holds data ([commands](docs/start.md#3-say-who-may-do-it)). Else the app's owner (named once, by `go run . init --owner ID`)
-  activates it: `GET /decisions` finds the decision, `GET /decision_versions?decision_id=<id>` the version, then
+  version that is *not* in force, your new resource's too, and says so in the log. While you develop, begin your trial database again
+  (`docker compose down -v`), never one that holds data. Else the app's owner (`Z0_OWNER`) activates it
+  ([commands](docs/start.md#3-say-who-may-do-it)): `GET /decisions` finds the decision, `GET /decision_versions?decision_id=<id>` the version, then
   `POST /decisions/{id}/activate` with `If-Match` and `{"active_version_id": "<id>"}`.
 - **An agent activates with a person's yes** where the sign-in tells a person; without it, a 403 `a-person-confirms`. `POST /approval_requests`
   `{"operation": "activate_decision", "record_id": "<decision>", "input": {"active_version_id": "<id>"}, "expires_at": "<time>"}`, ask the owner to
   approve, then activate with the header `Approval-Request: <id>` (over `/mcp`, `approval_request` of `run`).
-- **Never run `init --owner` with another ID to get past a refusal.** It shuts the owner out, drops the rows they added
+- **Never name another owner to get past a refusal.** It shuts the owner out, drops the rows they added
   to core's tables, and cannot be undone. Ask the owner.
-- **A module brings its own tables**: copy none, extend one with `"extend": true`. [Sign-in](docs/identity.md#install) is two lines.
+- **A module brings its own tables**: copy none, extend one with `"extend": true`. `z0 init` lists [sign-in](docs/identity.md#install), mail, audit, settings and z0 UI.
 - To change a table in force, `POST /decision_versions` `{"decision_id", "table"}`, then activate. A version is never edited; a rollback activates
   an old one. Never write them with SQL.
 - **A rule about the record an edge names** counts it in an input ([aggregates](docs/policy-reference.md#the-record-in-an-aggregate)). The table
@@ -119,7 +119,7 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 ## When it does not start
 
 - *does not match the declarations*: apply the migration. `Z0_SCHEMA_CHECK=warn` only hides the fault.
-- *let a request with no user in*: add a sign-in ([auth](docs/auth.md)). `DEV_LOGIN=1` and `Z0_ALLOW_NO_SIGN_IN=1` are for a trial.
+- *let a request with no user in*: add a sign-in ([auth](docs/auth.md)).
 
 ## Test
 
@@ -132,8 +132,8 @@ package main
 import (
 	"net/http/httptest"
 	"os"
-	"os/exec"
 	"path"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -143,19 +143,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-func TestMain(m *testing.M) {
-	if len(os.Args) == 2 && os.Args[1] == "ddl" {
-		main() // prints the tables
-	}
-	os.Exit(pgtest.Run(m))
-}
+func TestMain(m *testing.M) { os.Exit(pgtest.Run(m)) }
 
 func TestRefund(t *testing.T) {
-	ddl, err := exec.Command(os.Args[0], "ddl").Output()
-	if err != nil {
-		t.Fatal(err)
+	var tables []string
+	files, _ := filepath.Glob("z0/migrations/*.sql")
+	for _, f := range files {
+		sql, _ := os.ReadFile(f)
+		tables = append(tables, string(sql))
 	}
-	pool, err := pgxpool.New(t.Context(), pgtest.FromDDL(t, string(ddl)))
+	pool, err := pgxpool.New(t.Context(), pgtest.FromDDL(t, tables...))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -97,6 +97,9 @@ Then the other examples are used:
 2. `examples/identity`, where people sign in: with a password, a code, a passkey (Chromium has an authenticator made of software), over an old session and after one was ended elsewhere.
 3. `examples/erp`, where two owners read, ask for, approve and put in force a change of a rule.
 4. `examples/ui-page`, a page of an application's own, which is built first from the packed packages.
+5. What `z0 init` makes, in Chromium: the owner's first sign-in by the code of the inbox, an invoice, an invitation, and a second person who is refused.
+
+`TestAStrangerStartsAnApplication` of `cmd/z0` runs the three commands of [start.md](start.md) from the archives of the modules, with Docker. `bin/check` asks for it (`Z0_TEST_DOCKER=1`).
 
 It takes about nine minutes once the servers of `compose.yaml` run and the browsers are installed:
 

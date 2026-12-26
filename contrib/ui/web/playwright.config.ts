@@ -51,6 +51,8 @@ export default defineConfig({
     { name: 'board', testMatch: /\/board\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'board-webkit', testMatch: /\/board\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
     { name: 'board-pictures', testMatch: /board-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    // What `z0 init` makes, over http://localhost: TestTheFirstMinutesInABrowser of cmd/z0.
+    { name: 'first', testMatch: /\/first\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'sign-in-pictures', testMatch: /sign-in-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
   ],
 })

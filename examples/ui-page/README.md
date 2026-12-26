@@ -40,11 +40,8 @@ Open <http://localhost:8080/app> in Chrome or Firefox (Safari keeps no `Secure` 
 The app first, as [Learn z0 with one small app](../../docs/start.md) does it:
 
 ```sh
-mkdir shop && cd shop
-go mod init example.com/shop
-go get -tool github.com/agentum-cloud/z0/cmd/z0
-go tool z0 init
-go get github.com/agentum-cloud/z0/contrib/ui
+go run github.com/agentum-cloud/z0/cmd/z0@latest init shop
+cd shop
 ```
 
 Then the page. You need Node 22 and pnpm:
@@ -62,7 +59,7 @@ one does:
 
 ```sh
 pnpm run build
-cd .. && go mod tidy && go run .
+cd .. && docker compose up --build
 ```
 
 Commit `web/dist` with the sources, and whoever works on the Go side alone needs no Node; or leave it out of git, as this example does, with one file in it so that `go build` finds the folder.

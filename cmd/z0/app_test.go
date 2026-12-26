@@ -5,45 +5,367 @@ package main
 
 import (
 	"bytes"
+	"cmp"
+	"encoding/json"
+	"fmt"
+	"io"
+	"maps"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// startBinary starts exe in dir on a free loopback port with the variables env gives (DATABASE_URL among them), and waits until /healthz answers.
-func startBinary(t *testing.T, dir, exe string, env ...string) (string, func() string) {
+// shop is the application that `z0 init shop` makes of this checkout, once for all the tests, and built.
+var shop struct {
+	once sync.Once
+	dir  string // the directory it was called in, for TestMain to take away
+	said string // what init printed
+	err  error
+}
+
+type made struct{ dir string }
+
+// madeShop is a copy of that application for one test: init wrote it and nothing is added but its executable, app.
+func madeShop(t *testing.T) made {
+	t.Helper()
+	shop.once.Do(func() {
+		if shop.dir, shop.err = os.MkdirTemp("", "z0-shop-"); shop.err != nil {
+			return
+		}
+		code := 0
+		if shop.said, code = said(initIn(t, shop.dir, nil, "shop")); code != 0 {
+			shop.err = fmt.Errorf("z0 init shop: exit %d\n%s", code, shop.said)
+			return
+		}
+		build := exec.Command("go", "build", "-o", filepath.Join(shop.dir, "app"), ".")
+		build.Dir, build.Env = filepath.Join(shop.dir, "shop"), append(os.Environ(), "GOFLAGS=", "GOPROXY=off")
+		if out, err := build.CombinedOutput(); err != nil {
+			shop.err = fmt.Errorf("go build: %w\n%s", err, out)
+		}
+	})
+	if shop.err != nil {
+		t.Fatal(shop.err)
+	}
+	dir := filepath.Join(t.TempDir(), "shop")
+	if err := os.CopyFS(dir, os.DirFS(filepath.Join(shop.dir, "shop"))); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(filepath.Join(dir, ".env"), 0o600); err != nil { // (a copy has the mode of a new file; what init gave it is asked first)
+		t.Fatal(err)
+	}
+	if info, err := os.Stat(filepath.Join(shop.dir, "shop", ".env")); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf(".env: %v, %v", info.Mode(), err)
+	}
+	return made{dir}
+}
+
+func (m made) exe() string { return filepath.Join(shop.dir, "app") }
+
+// goRun runs the go command in the application.
+func (m made) goRun(t *testing.T, args ...string) string {
+	t.Helper()
+	c := exec.Command("go", args...)
+	c.Dir, c.Env = m.dir, append(os.Environ(), "GOFLAGS=", "GOPROXY=off")
+	out, err := c.CombinedOutput()
+	if err != nil {
+		t.Fatalf("go %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func text(t *testing.T, dir, file string) string {
+	t.Helper()
+	b, err := os.ReadFile(filepath.Join(dir, file))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// variables is what .env gives a program.
+func variables(t *testing.T, dir string) map[string]string {
+	t.Helper()
+	env := map[string]string{}
+	for _, m := range regexp.MustCompile(`(?m)^(\w+)="?([^"\n]*)"?$`).FindAllStringSubmatch(text(t, dir, ".env"), -1) {
+		env[m[1]] = m[2]
+	}
+	return env
+}
+
+// database is a new one with the migrations of the application, as the PostgreSQL of its compose file applies them.
+func (m made) database(t *testing.T) string {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(m.dir, "z0", "migrations", "*.sql"))
+	if err != nil || len(files) < 2 {
+		t.Fatalf("the migrations: %q, %v", files, err)
+	}
+	var sql []string
+	for _, f := range files {
+		sql = append(sql, text(t, filepath.Dir(f), filepath.Base(f)))
+	}
+	return pgtest.FromDDL(t, sql...)
+}
+
+// environment is .env as it is, but the database, the inbox and the owner of a test.
+func (m made) environment(t *testing.T, dsn string, over map[string]string) []string {
+	t.Helper()
+	env := variables(t, m.dir)
+	env["DATABASE_URL"] = dsn
+	env["SMTP_URL"] = "smtp://" + cmp.Or(os.Getenv("Z0_TEST_SMTP"), "127.0.0.1:1025") + "?tls=off"
+	maps.Copy(env, over)
+	out := os.Environ()
+	for name, value := range env {
+		out = append(out, name+"="+value)
+	}
+	return out
+}
+
+// start serves exe, the program of the application, on a free port of this machine and waits until it answers: at once, for the test that restarts it on
+// the same port.
+func (m made) start(t *testing.T, exe, dsn, port string, over map[string]string) (site string, stop func() string) {
+	t.Helper()
+	if port == "" {
+		port = freePort(t)
+	}
+	site = "http://localhost:" + port
+	over = maps.Clone(over)
+	if over == nil {
+		over = map[string]string{}
+	}
+	over["PUBLIC_URL"], over["Z0_LISTEN"] = site, "127.0.0.1:"+port
+	var stderr bytes.Buffer
+	app := exec.Command(exe)
+	app.Dir, app.Env, app.Stderr = m.dir, m.environment(t, dsn, over), &stderr
+	if err := app.Start(); err != nil {
+		t.Fatal(err)
+	}
+	ended := sync.OnceFunc(func() { _ = app.Process.Kill(); _ = app.Wait() })
+	t.Cleanup(ended)
+	stop = func() string { ended(); return stderr.String() }
+	answers(t, site, stop)
+	return site, stop
+}
+
+func freePort(t *testing.T) string {
 	t.Helper()
 	ln, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	addr := ln.Addr().String()
-	_ = ln.Close()
-	var stderr bytes.Buffer
-	app := exec.Command(exe)
-	app.Dir, app.Env, app.Stderr = dir, append(append(os.Environ(), env...), "Z0_LISTEN="+addr), &stderr
-	if err := app.Start(); err != nil {
-		t.Fatal(err)
-	}
-	stop := func() string {
-		_ = app.Process.Kill()
-		_ = app.Wait()
-		return stderr.String()
-	}
-	t.Cleanup(func() { _ = app.Process.Kill() })
+	defer func() { _ = ln.Close() }()
+	_, port, _ := net.SplitHostPort(ln.Addr().String())
+	return port
+}
+
+// answers waits until site does.
+func answers(t *testing.T, site string, why func() string) {
+	t.Helper()
 	for deadline := time.Now().Add(pgtest.Patience); ; time.Sleep(50 * time.Millisecond) {
-		if resp, err := http.Get("http://" + addr + "/healthz"); err == nil {
+		if resp, err := http.Get(site + "/healthz"); err == nil {
 			_ = resp.Body.Close()
-			break
+			return
 		}
 		if time.Now().After(deadline) {
-			t.Fatalf("the app did not answer: %s", stop())
+			t.Fatalf("the application did not answer: %s", why())
 		}
 	}
-	return "http://" + addr, stop
+}
+
+type api struct {
+	t    testing.TB
+	base string
+}
+
+// do sends one request as the bearer token tok ("" sends none) and returns the status, the body and the ETag.
+func (a api) do(tok, method, path, body string, hdr ...string) (int, string, string) {
+	a.t.Helper()
+	req, err := http.NewRequest(method, a.base+path, strings.NewReader(body))
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	if body != "" {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if tok != "" {
+		req.Header.Set("Authorization", "Bearer "+tok)
+	}
+	for i := 0; i+1 < len(hdr); i += 2 {
+		req.Header.Set(hdr[i], hdr[i+1])
+		if hdr[i] == "Host" {
+			req.Host = hdr[i+1]
+		}
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	b, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(b), resp.Header.Get("ETag")
+}
+
+func (a api) want(code int, tok, method, path, body string, hdr ...string) string {
+	a.t.Helper()
+	got, out, _ := a.do(tok, method, path, body, hdr...)
+	if got != code {
+		a.t.Fatalf("%s %s: %d, want %d: %s", method, path, got, code, out)
+	}
+	return out
+}
+
+// member is a member of a JSON object.
+func member(t testing.TB, body, name string) string {
+	t.Helper()
+	var m map[string]any
+	if err := json.Unmarshal([]byte(body), &m); err != nil || m[name] == nil {
+		t.Fatalf("no %s in %s (%v)", name, body, err)
+	}
+	return fmt.Sprint(m[name])
+}
+
+// inbox is a Mailpit: the one of the gate, or that of a compose file.
+type inbox string
+
+func gateInbox() inbox { return inbox(cmp.Or(os.Getenv("Z0_TEST_MAILPIT"), "http://127.0.0.1:8025")) }
+
+// find waits for a mail to the address that says what, and gives that part of it. The newest is asked first.
+func (in inbox) find(t testing.TB, to, what string) string {
+	t.Helper()
+	pattern := regexp.MustCompile(what)
+	get := func(path string, v any) {
+		resp, err := http.Get(string(in) + path)
+		if err != nil {
+			t.Fatalf("no inbox at %s: %v", in, err)
+		}
+		defer func() { _ = resp.Body.Close() }()
+		if err := json.NewDecoder(resp.Body).Decode(v); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for deadline := time.Now().Add(pgtest.Patience); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+		var list struct{ Messages []struct{ ID string } }
+		get("/api/v1/search?query="+url.QueryEscape(`to:"`+to+`"`), &list)
+		for _, m := range list.Messages {
+			var mail struct{ Text string }
+			get("/api/v1/message/"+m.ID, &mail)
+			if found := pattern.FindString(mail.Text); found != "" {
+				return found
+			}
+		}
+	}
+	t.Fatalf("no mail to %s that says %s", to, what)
+	return ""
+}
+
+const (
+	aCode   = `\b[0-9]{8}\b`
+	aLetter = `http://localhost:[0-9]+/invitation\?\S+`
+)
+
+// person is somebody who has signed in: the token is that of a login by the API.
+type person struct{ email, password, token string }
+
+// signIn is a login with the password.
+func (a api) signIn(email, password string) person {
+	a.t.Helper()
+	return person{email, password, member(a.t, a.want(200, "", "POST", "/auth/login", `{"email":"`+email+`","password":"`+password+`"}`), "access_token")}
+}
+
+// idOf is the id of the person with the address, whom an owner of the application may read.
+func (a api) idOf(owner person, email string) string {
+	a.t.Helper()
+	var users struct{ Items []struct{ ID, Email string } }
+	if err := json.Unmarshal([]byte(a.want(200, owner.token, "GET", "/users", "")), &users); err != nil {
+		a.t.Fatal(err)
+	}
+	i := slices.IndexFunc(users.Items, func(u struct{ ID, Email string }) bool { return u.Email == email })
+	if i < 0 {
+		a.t.Fatalf("no user %s", email)
+	}
+	return users.Items[i].ID
+}
+
+// owner is the first sign-in of the owner that the deploy names: by the code of a mail, which lets them choose a password.
+func (a api) owner(in inbox, email, password string) person {
+	a.t.Helper()
+	challenge := member(a.t, a.want(202, "", "POST", "/auth/otp", `{"email":"`+email+`","purpose":"reset"}`), "challenge")
+	code := in.find(a.t, email, aCode)
+	a.want(200, "", "POST", "/auth/otp/verify", `{"challenge":"`+challenge+`","email":"`+email+`","purpose":"reset","code":"`+code+`","password":"`+password+`"}`)
+	return a.signIn(email, password)
+}
+
+// joins is somebody whom by invites, and who takes the invitation by the link in the mail.
+func (a api) joins(in inbox, by person, email, password string) person {
+	a.t.Helper()
+	a.want(201, by.token, "POST", "/invitations", `{"email":"`+email+`"}`)
+	link, err := url.Parse(in.find(a.t, email, aLetter))
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	a.want(204, "", "POST", "/auth/invitations/accept", `{"token":"`+link.Query().Get("token")+`","client_id":"`+link.Query().Get("client_id")+`","password":"`+password+`"}`)
+	return a.signIn(email, password)
+}
+
+// page is what a browser shows p at path, after the sign-in page it was sent to.
+func (a api) page(p person, path string) string {
+	a.t.Helper()
+	cookies := map[string]string{} // (a cookie jar of Go sends no Secure cookie to http://localhost, and a browser does)
+	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	send := func(method, to string, form url.Values) string {
+		for range 10 {
+			if strings.HasPrefix(to, "/") {
+				to = a.base + to
+			}
+			req, err := http.NewRequest(method, to, strings.NewReader(form.Encode()))
+			if err != nil {
+				a.t.Fatal(err)
+			}
+			if form != nil {
+				req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+				req.Header.Set("Origin", a.base)
+			}
+			for name, value := range map[string]string{"Accept": "text/html", "Sec-Fetch-Mode": "navigate", "Sec-Fetch-Dest": "document", "Sec-Fetch-Site": "same-origin"} {
+				req.Header.Set(name, value) // as a browser says that a person opens a page
+			}
+			for name, value := range cookies {
+				req.AddCookie(&http.Cookie{Name: name, Value: value})
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				a.t.Fatal(err)
+			}
+			b, _ := io.ReadAll(resp.Body)
+			_ = resp.Body.Close()
+			for _, c := range resp.Cookies() {
+				cookies[c.Name] = c.Value
+			}
+			if to = resp.Header.Get("Location"); to == "" {
+				if resp.StatusCode != 200 {
+					a.t.Fatalf("the page: %d\n%s", resp.StatusCode, b)
+				}
+				return string(b)
+			}
+			method, form = "GET", nil
+		}
+		a.t.Fatal("the pages lead in a circle")
+		return ""
+	}
+	form := url.Values{}
+	for _, m := range regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)"`).FindAllStringSubmatch(send("GET", path, nil), -1) {
+		form.Set(m[1], strings.NewReplacer("&amp;", "&", "&#43;", "+").Replace(m[2]))
+	}
+	form.Set("username", p.email)
+	form.Set("password", p.password)
+	return send("POST", "/login", form)
 }

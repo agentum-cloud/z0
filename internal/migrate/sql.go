@@ -26,6 +26,10 @@ func (r Raw) Digest() string {
 	return hex.EncodeToString(d[:])
 }
 
+// Mark is the comment that says a file holds the text of r, as Diff writes it: a first migration made of the DDL has it too, so the next Diff does not
+// write the text again.
+func (r Raw) Mark() string { return "-- Z0:sql " + r.Name + " " + r.Digest() }
+
 // sqlMark is the comment Diff writes before the text of a plugin's file (Atlas's formatter writes a change's comment with its first letter
 // upper case): the name of the plugin and the digest of the text.
 var sqlMark = regexp.MustCompile(`(?m)^-- Z0:sql ([a-z][a-z0-9_]*) ([0-9a-f]{64})$`)
@@ -95,7 +99,7 @@ func dropsOf(plugin, old string, keep map[SQLObject]bool) []*migrate.Change {
 
 // sqlChange is the change that writes r: its text, after its mark.
 func sqlChange(r Raw) *migrate.Change {
-	return &migrate.Change{Cmd: strings.TrimSuffix(strings.TrimSpace(r.Text), ";"), Comment: "Z0:sql " + r.Name + " " + r.Digest()}
+	return &migrate.Change{Cmd: strings.TrimSuffix(strings.TrimSpace(r.Text), ";"), Comment: strings.TrimPrefix(r.Mark(), "-- ")}
 }
 
 // SQLObject is a function or a trigger a plugin's file makes. A function is named as written (schema.name or name) and has the text of its

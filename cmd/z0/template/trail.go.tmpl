@@ -1,0 +1,23 @@
+// Command trail prints the triggers by which contrib/audit keeps who changed what, one for each resource. After a new resource, behind the
+// migration that makes its table:
+//
+//	go run ./z0/trail > z0/migrations/$(date -u +%Y%m%d%H%M%S)_trail.sql
+//	(set -a; . ./.env; go run . migrate hash)
+package main
+
+import (
+	"fmt"
+	"log"
+
+	"github.com/agentum-cloud/z0/contrib/audit"
+
+	{{printf "%q" (print .Module "/z0/schema")}}
+)
+
+func main() {
+	sql, err := audit.SQL(schema.All)
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Print(sql)
+}

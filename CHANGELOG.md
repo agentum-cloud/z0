@@ -6,6 +6,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Breaking
 
+- `z0 init` makes another application, and in another way: `z0 init shop` makes the directory `shop`, which must not hold anything, where the argument was a directory with a `go.mod`. With no name it makes the application in the current directory, with the `go.mod` that is there or a new one. It needs the network, and exits 1 without it.
+  What it writes has no trial login any more (`dev.go`, `DEV_LOGIN`): people sign in. An application that was made before stays as it is.
 - A start that is the first install, and `<app> init --owner`, is refused with nothing written when a handler's Need is met by no table of the program (Experimental). It wrote the tables and the owners before it refused, and the repaired program found an installed application, whose tables were drafts.
 - A table of the program that does not check, or that leaves a handler's Need unmet, is a wrong setup: the start and `<app> init --owner` exit 2 for it, where they exited 1.
 - The variables of `examples/identity` for its mail are `SMTP_URL` and `MAIL_FROM`; `Z0_SMTP_ADDR`, and its value `print`, are gone. `examples/saas` and `examples/erp` send their mail the same way and print none.
@@ -15,6 +17,9 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- One command makes a whole application, and `docker compose up` runs it ([docs/start.md](docs/start.md)): `go run github.com/agentum-cloud/z0/cmd/z0@latest init shop`. Its owner signs in by the code of a mail, which an inbox on the same machine takes, invites the others, and has z0 UI.
+  - It lists the modules of identity, mail, audit, settings and z0 UI, and has one resource with one action and a rule about it, the first migration, a compose file, a `Dockerfile`, a `.env` with keys of its own, a README and an `AGENTS.md`.
+  - `PUBLIC_URL` is its one address. At any address but the machine's own the start refuses the inbox, the sender and the owner of the trial.
 - An application adds sign-in and mail with a line for each (Experimental; [docs/identity.md](docs/identity.md#install)): `contrib/identity`, `contrib/mail`, `contrib/settings` and `contrib/audit` bring the first permission table of every resource they declare, and an application copies none of them.
   - Its own table of one takes the place of the module's, and an entry marked `extend` adds rows to it. [The first tables](docs/identity.md#the-first-tables) says what they let through. They are those of the examples, and where two examples differed the narrower one: a key changes no key, itself included, and an application ends no consent of its person.
   - Every module of the program may write a mail, and no person, agent or flow. An invitation is mailed by the module itself, where its flow did it, so an application that invites people writes no row for it.
@@ -46,6 +51,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- `<app> ddl` writes the mark of a plugin's functions and triggers (`-- Z0:sql ...`) before them, as `migrate diff` does. A first migration that was made of it is not followed by one with the same text.
 - `contrib/identity` with no `identity.WithScopes` has the scopes of the whole application, where it had none: a person can make a key, and a client that asks no scope, a self-registered one among them, may be consented to for all of them. `identity.WithScopes()` with no name keeps it as it was. Who was signed in before stays signed in, and makes a key after their next refresh.
 - An upgrade opens nothing. The tables an application of v0.7.0 has in force stay, its seed starts as it is, and what the modules bring beside them (the rows of the owners on `invitation`, a table for `oauth_client_secret`, `setting` or `audit` where the application had none) is a draft, which an owner puts in force or not. A new database of the same program starts with them in force. An application that drops its copies keeps the versions it has.
 - **The owner of an application of v0.7.0 that invites people puts two drafts in force, in this order:** first the newer version of the table of `invitation`, then that of the flow `identity_invitation`. Until the first, the flow in force goes on mailing the invitations, each once, and the log says at each that the module does not. An invitation made between the two is mailed once, and the run of the old flow stops as an incident, which a retry does not pass: terminate it. **In the other order the invitations made in between are never mailed** (`sent_at` stays empty): revoke each and make it again. An owner who changed the flow takes the step `send` out of their own version. The entry `flow-creates-mail` in the table of `mail` is not needed after it.

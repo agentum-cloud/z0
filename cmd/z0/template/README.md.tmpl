@@ -1,0 +1,38 @@
+# {{.Title}}
+
+An application on [z0](https://github.com/agentum-cloud/z0).
+
+```sh
+docker compose up
+```
+
+Open <http://localhost:8080/app> in Chrome or Firefox (Safari keeps no sign-in from `http://localhost`). You are `{{.Owner}}`: press "Forgot your
+password?", and the code is in the inbox at <http://localhost:8025>. Everybody else comes by an invitation of yours.
+
+`docker compose down` stops it and keeps the people and the records. `docker compose down -v` begins again.
+
+| | |
+|---|---|
+| `z0/schema/` | what there is, and what can be done with it |
+| `policy/seed.json` | who may do what: the first rules of a new database. After that they are [changed in the application](https://github.com/agentum-cloud/z0/blob/main/docs/policy.md) |
+| `z0/migrations/` | the SQL of the tables. z0 writes it and never runs it |
+| `main.go`, `deploy.go` | the modules, and what differs from one machine to another |
+
+## When a resource changes
+
+The database reads `z0/migrations` once, when it is new. A later file is yours to apply, here for a change you call `more`:
+
+```sh
+go generate ./...
+(set -a; . ./.env; go run . migrate diff more)
+cat z0/migrations/*_more.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1
+docker compose up --build --detach app
+```
+
+Read the file before the third line. A new resource needs a rule too, and a trigger for its [trail](https://github.com/agentum-cloud/z0/blob/main/docs/audit.md) of
+changes: `z0/trail/main.go` says how.
+
+## Before you serve anyone
+
+The `Dockerfile` is for a server as it is, `compose.yaml` is not. The first part of `.env.example` lists what a server sets; the start refuses a value of
+this trial there. Then read [operating an app](https://github.com/agentum-cloud/z0/blob/main/docs/operating.md).

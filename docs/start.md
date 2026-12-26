@@ -1,46 +1,45 @@
 # Learn z0 with one small app
 
-You build an app for invoices, one step at a time: Ann writes an invoice, Bob approves it, a workflow cancels what nobody approves, and an
+You build an app for invoices, one step at a time: Bob writes an invoice, Ann approves it, a workflow cancels what nobody approves, and an
 AI agent works under the same rules. It takes seven short steps, and every step ends in something you can see.
 
-You need Go 1.27, PostgreSQL 18 with its `psql`, `curl` and `jq`.
+You need Go 1.27 and Docker, and `curl` and `jq` from step 2 on.
 
 ## 1. Run it
 
-In an empty directory:
-
 ```sh
-mkdir shop && cd shop
-go mod init example.com/shop
-go get -tool github.com/agentum-cloud/z0/cmd/z0
-go tool z0 init
-go mod tidy
-go generate ./...
-createdb shop
-export DATABASE_URL=postgres://localhost/shop
-go run . ddl | psql "$DATABASE_URL"
-go run . init --owner ann
-DEV_LOGIN=1 go run .
+go run github.com/agentum-cloud/z0/cmd/z0@latest init shop
+cd shop
+docker compose up
 ```
 
-Open <http://localhost:8080/_explorer>, give the token `ann`, open `/invoices` and create an invoice. Then give the token `bob`: he does
-not see it.
+The first start takes a minute or two: it fetches the images and compiles the app. When it says `serving`, open <http://localhost:8080/app> in Chrome or
+Firefox (Safari keeps no sign-in from `http://localhost`).
 
-`z0 init` wrote three files that matter:
+You are Ann, who owns this app. Her address is `owner@example.test`, and she has no password yet. Press **Forgot your password?**, give the address, and
+take the code from the inbox at <http://localhost:8025>: every mail of the app ends there, and none leaves your machine. Choose a password and sign in.
+
+Create an invoice under **Invoices**, and press **Approve**.
+
+`z0 init` wrote these files:
 
 | File | Holds |
 |---|---|
-| `z0/schema/invoice.go` | what an invoice is |
-| `policy/seed.json` | who may do what with it |
-| `main.go` | the start of the program; you will not touch it here |
+| `z0/schema/invoice.go` | what an invoice is, and what can be done with it |
+| `policy/seed.json` | who may do what with it, when the database is new |
+| `z0/migrations/` | the SQL of the tables |
+| `main.go`, `deploy.go` | the modules of the app, and what differs from one machine to another |
+| `compose.yaml`, `Dockerfile` | how it runs here, and its image |
+| `.env` | the keys of this machine. Git leaves it out, and so should you |
 
-There is no handler, no SQL and no permission check to write. z0 serves the API from the first two.
+There is no handler, no screen and no permission check to write. z0 serves the API and the screens from the first two.
 
-`DEV_LOGIN=1` is a trial login **with no password**, for your own machine only: never put a proxy or a tunnel in front of it. Step 7 replaces it.
+`docker compose down` keeps the people and the invoices. `docker compose down -v` begins again. To give your own address in place of Ann's, make the app
+with `init shop --owner you@example.com`: the mail still goes to the inbox alone.
 
 ## 2. Say what can happen
 
-An invoice should be approved, or cancelled. Replace `z0/schema/invoice.go`:
+An invoice should be cancelled too, if nobody approves it. Replace `z0/schema/invoice.go`:
 
 ```go
 // Package schema declares the resources of the application.
@@ -54,7 +53,7 @@ type Invoice struct{ z0.Schema }
 // Fields lists what an invoice holds.
 func (Invoice) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("number").MaxLen(100).Unique().Filter(),
+		z0.String("number").MaxLen(100).Unique().Title().Filter(),
 		z0.Date("issued").Filter().Sort(),
 		z0.Decimal("amount", 10, 2).Filter().Sort(),
 		z0.Text("note").Optional(),
@@ -74,15 +73,31 @@ func (Invoice) Actions() []z0.Action {
 func (Invoice) Writers() bool { return true }
 ```
 
-`Strict()` says that the status changes by an action and in no other way. Each action is now a route of its own
-(`POST /invoices/{id}/approve`), a line in the OpenAPI document and something an AI agent can be offered. More: [resources](schema.md).
+`Strict()` says that the status changes by an action and in no other way. Each action is a route of its own
+(`POST /invoices/{id}/approve`), a button on the screen, and something an AI agent can be offered. More: [resources](schema.md).
 
-Do not start it yet: the app has a new action, and no rule about it.
+The database must learn of it. In a second terminal, in the directory `shop`:
+
+```sh
+(set -a; . ./.env; go run . migrate diff cancel)
+```
+
+That wrote a file of SQL into `z0/migrations`. Read it. z0 never runs it: you do, and then you start the new app.
+
+```sh
+cat z0/migrations/*_cancel.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1
+docker compose up --build --detach app
+```
 
 ## 3. Say who may do it
 
-Everything is closed until a row opens it. Ann and Bob work together, so both may read and write invoices. But nobody approves an invoice
-they wrote. Replace `policy/seed.json`:
+Everything is closed until a row opens it. As `z0 init` wrote the rules, people work with their own invoices, and only an owner approves.
+Now Bob joins, and the two work together: both read and write every invoice. But nobody approves an invoice they wrote.
+
+**Invite Bob.** On the screen, in the group "System" of the menu, open **Invitations** and create one for `bob@example.test`. The inbox has his mail. Open its
+link in a private window, so that you stay Ann in the first, and choose a password for him.
+
+**Write the rules.** Replace `policy/seed.json`:
 
 ```json
 [{"name": "invoices", "resource": "invoice", "table": {
@@ -102,36 +117,44 @@ they wrote. Replace `policy/seed.json`:
 A row has a name, a condition and an effect. A `deny` row wins over every `allow` row. The row `signed-in` admits every person who signs in,
 and an AI that works for one: right for the two of them, and too much for a real app.
 
-The table in the database lacks the new column. While you learn, make the database again: stop the app with Ctrl-C, then
+**Put them in force.** The file is only the first table of a new database. The rules in force are data in the running app, and Ann owns them. In the second
+terminal, give yourself a short way to send a request as somebody, with the passwords the two chose (a sign-in lasts an hour):
 
 ```sh
-dropdb --force shop && createdb shop
-go run . ddl | psql "$DATABASE_URL"
-go run . init --owner ann
-DEV_LOGIN=1 go run .
+sign_in() { curl -s localhost:8080/auth/login -H 'Content-Type: application/json' -d "{\"email\": \"$1\", \"password\": \"$2\"}" | jq -r .access_token; }
+ANN=$(sign_in owner@example.test 'the password of Ann')
+BOB=$(sign_in bob@example.test 'the password of Bob')
+as() { who=$1; shift; curl -s -H "Authorization: Bearer $who" -H 'Content-Type: application/json' "$@"; }
 ```
 
-In a second terminal, in the same directory, give yourself a short way to send a request as somebody:
+Ann saves a new version of the table, then puts it in force. What cannot be saved is not put in force, and the answer says why:
 
 ```sh
-as() { who=$1; shift; curl -s -H "Authorization: Bearer $who" -H 'Content-Type: application/json' "$@"; }
+TABLE=$(as $ANN 'localhost:8080/decisions?name=invoices' | jq -r '.items[0].id')
+use_rules() {
+  saved=$(jq --arg t "$TABLE" '{decision_id: $t, table: .[0].table}' policy/seed.json | as $ANN localhost:8080/decision_versions -d @-)
+  new=$(printf '%s' "$saved" | jq -er .id) || { printf '%s\n' "$saved"; return 1; }
+  now=$(as $ANN localhost:8080/decisions/$TABLE | jq .version)
+  as $ANN -X POST localhost:8080/decisions/$TABLE/activate -H "If-Match: \"$now\"" -d "{\"active_version_id\": \"$new\"}"
+}
+use_rules
 ```
 
 Ann writes an invoice and tries to approve it:
 
 ```sh
-ID=$(as ann localhost:8080/invoices -d '{"number": "A-1", "issued": "2026-01-15", "amount": "150.00"}' | jq -r .id)
-as ann -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}'
+ID=$(as $ANN localhost:8080/invoices -d '{"number": "A-1", "issued": "2026-01-15", "amount": "150.00"}' | jq -r .id)
+as $ANN -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}'
 ```
 
 ```json
 {"code":"forbidden","decision":"invoices","detail":"a policy refused the request","row":"not-your-own","status":403,"title":"Forbidden"}
 ```
 
-The answer names the row that refused. Bob may:
+The answer names the row that refused, and her screen has lost the button. Bob may:
 
 ```sh
-as bob -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}' | jq .status
+as $BOB -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}' | jq .status
 ```
 
 ```json
@@ -145,7 +168,7 @@ as bob -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}' | 
 Bob approved 150. Nothing stops Ann from making it 900 now:
 
 ```sh
-as ann -X PATCH localhost:8080/invoices/$ID -H 'If-Match: "2"' -d '{"amount": "900.00"}' | jq .amount
+as $ANN -X PATCH localhost:8080/invoices/$ID -H 'If-Match: "2"' -d '{"amount": "900.00"}' | jq .amount
 ```
 
 What is decided should stay. Put this row first in the `rows` of `policy/seed.json`, with a comma after it:
@@ -155,31 +178,24 @@ What is decided should stay. Put this row first in the `rows` of `policy/seed.js
   {"field": "$request.action", "in": ["patch", "cancel"]}, {"field": "$old.status", "in": ["approved", "cancelled"]}]}}
 ```
 
-The file is only the first table of a new database. The rules in force are data in the running app, and Ann owns them (`init --owner ann`).
-She saves a new version, then puts it in force. What cannot be saved is not put in force, and the answer says why:
+Save it, and put it in force:
 
 ```sh
-TABLE=$(as ann 'localhost:8080/decisions?name=invoices' | jq -r '.items[0].id')
-use_rules() {
-  saved=$(jq --arg t "$TABLE" '{decision_id: $t, table: .[0].table}' policy/seed.json | as ann localhost:8080/decision_versions -d @-)
-  new=$(printf '%s' "$saved" | jq -er .id) || { printf '%s\n' "$saved"; return 1; }
-  now=$(as ann localhost:8080/decisions/$TABLE | jq .version)
-  as ann -X POST localhost:8080/decisions/$TABLE/activate -H "If-Match: \"$now\"" -d "{\"active_version_id\": \"$new\"}"
-}
 use_rules
 ```
 
 No restart. The next change is refused:
 
 ```sh
-as ann -X PATCH localhost:8080/invoices/$ID -H 'If-Match: "3"' -d '{"amount": "1.00"}' | jq .row
+as $ANN -X PATCH localhost:8080/invoices/$ID -H 'If-Match: "3"' -d '{"amount": "1.00"}' | jq .row
 ```
 
 ```json
 "decided-stays"
 ```
 
-A version is never edited. To go back, activate an older one. Bob cannot do any of this. More: [policy](policy.md).
+A version is never edited. To go back, activate an older one. Bob cannot do any of this. On the screen the versions are under **Rules**, each in
+sentences. More: [policy](policy.md).
 
 ## 5. Let a workflow do the waiting
 
@@ -198,11 +214,11 @@ It starts when an invoice is created, waits for the approval, and cancels the in
 a real one says `"72h"`, and the wait survives a restart.
 
 ```sh
-FLOW=$(as ann localhost:8080/flows -d '{"name": "cancel-late", "title": "Cancel what nobody approves"}' | jq -r .id)
+FLOW=$(as $ANN localhost:8080/flows -d '{"name": "cancel-late", "title": "Cancel what nobody approves"}' | jq -r .id)
 use_flow() {
-  new=$(jq --arg f "$FLOW" '{flow_id: $f, definition: .}' flow.json | as ann localhost:8080/flow_versions -d @- | jq -r .id)
-  now=$(as ann localhost:8080/flows/$FLOW | jq .version)
-  as ann -X POST localhost:8080/flows/$FLOW/activate -H "If-Match: \"$now\"" -d "{\"active_version_id\": \"$new\"}"
+  new=$(jq --arg f "$FLOW" '{flow_id: $f, definition: .}' flow.json | as $ANN localhost:8080/flow_versions -d @- | jq -r .id)
+  now=$(as $ANN localhost:8080/flows/$FLOW | jq .version)
+  as $ANN -X POST localhost:8080/flows/$FLOW/activate -H "If-Match: \"$now\"" -d "{\"active_version_id\": \"$new\"}"
 }
 use_flow
 ```
@@ -218,9 +234,9 @@ to `rows`, and run `use_rules` again:
 Create an invoice, wait half a minute, and look:
 
 ```sh
-as ann localhost:8080/invoices -d '{"number": "A-2", "issued": "2026-01-16", "amount": "20.00"}'
+as $ANN localhost:8080/invoices -d '{"number": "A-2", "issued": "2026-01-16", "amount": "20.00"}'
 sleep 30
-as ann 'localhost:8080/invoices?number=A-2' | jq '.items[0].status'
+as $ANN 'localhost:8080/invoices?number=A-2' | jq '.items[0].status'
 ```
 
 ```json
@@ -240,11 +256,12 @@ More: [flows](flow.md).
 The app is an MCP server already, at `/mcp`. In Claude Code, for example:
 
 ```sh
-claude mcp add --transport http shop http://localhost:8080/mcp --header "Authorization: Bearer ann"
+claude mcp add --transport http shop http://localhost:8080/mcp --header "Authorization: Bearer $ANN"
 ```
 
 Ask it to create an invoice and approve it. It creates one. It cannot approve it: the agent acts for Ann, so the row `not-your-own` holds
-for it, and the document it reads does not even offer `approve`.
+for it, and the document it reads does not even offer `approve`. (The token of Ann lasts an hour; [a key for an agent](identity.md#making-a-key)
+lasts longer.)
 
 An agent of Bob could approve Ann's invoice. If only a person may, say so. Add this row and run `use_rules`:
 
@@ -260,23 +277,23 @@ An agent can also write the app with you. `z0 init` left an `AGENTS.md` that lea
 
 ## 7. Before you serve anyone
 
-1. **Sign-in.** Delete `dev.go` and its call in `main.go`. Then either connect the [identity provider](auth.md) you have, or list the module of
-   [users, passkeys and API keys](identity.md#install) in `main.go`, and the one that mails its codes through [any SMTP server](identity.md#mail): a line each, for they bring their own rules. Begin with a new database, whose owner is a real account
-   (`go run . init --owner ID`): nobody is `ann` any more.
+1. **The address.** The `Dockerfile` is for a server as it is; `compose.yaml` is for your own machine. A server sets `PUBLIC_URL`, the one address of the
+   app, its own mail server, sender, owner, key and database: `.env.example` says what each is. At any address but your own machine the start refuses
+   the inbox and the owner of the trial.
 2. **Rules.** `signed-in` now opens every invoice to every account that can sign in. Say who works with invoices ([policy](policy.md)).
-   With an account you have screens too, and write no front end: [z0 UI](ui.md) draws the lists, the forms and the approvals from `z0/schema`. You say what the
-   documents cannot, such as an icon and a colour:
-
-   ```go
-   ui.New(schema.All, ui.WithSession(id.Session()),
-   	ui.Resource("invoice", ui.Icon("receipt-text"), ui.Tones("status", map[string]string{"approved": "success"})))
-   ```
-3. **Migrations.** Do not drop a database that holds data. `go run . migrate diff NAME` writes the SQL of a change; it needs an empty scratch
-   database in `Z0_DEV_DATABASE_URL`. You apply the file with the tool of your team. The [guide](../AGENTS.md#add-a-resource) says how to begin.
+   Nobody gets an account without an [invitation](identity.md#invitations), until you say so.
+3. **Migrations.** What you did in step 2 is the whole way: `migrate diff NAME` writes a file, you read it, and the tool of your team applies it before the
+   new app starts. `go run . migrate lint` says what it does to the data. The [guide](../AGENTS.md#add-a-resource) has the rest.
 4. **Tests.** Test the refusals too. The [guide](../AGENTS.md) has a whole test to copy.
 5. **The server.** TLS, host names, time limits and stopping: [operating an app](operating.md).
 6. **The limits.** z0 is before 1.0 and has had no outside audit. It enforces the rules you write; it cannot know that you wrote the right
    ones. Read [what it does not protect](threat-model.md) and [what may still change](stability.md).
+
+You can say more of the screens in Go, in the `ui.New` of `main.go`, such as an icon and a colour ([z0 UI](ui.md#what-you-say-in-go)):
+
+```go
+ui.Resource("invoice", ui.Icon("receipt-text"), ui.Tones("status", map[string]string{"approved": "success"}))
+```
 
 Where to go next:
 
@@ -285,6 +302,6 @@ Where to go next:
 | connect records: customers, lines, owners | [Relations](relations.md) |
 | ask a second person before a rule changes | [Approvals](policy.md#approvals) |
 | send mail or call a service after a save | [Outbox](outbox.md) |
-| have screens with no front end to write | [z0 UI](ui.md) |
+| sign people in through a provider you have | [Sign-in through another provider](identity.md#sign-in-through-another-provider) |
 | build your own screens | [Your own front end](frontend.md) |
 | see a larger app | [The example ERP](../examples/erp/README.md) |

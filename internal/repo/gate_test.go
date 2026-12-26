@@ -309,26 +309,29 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 			b + " 7m examples/ui-page ^(TestTheBoardInABrowser)$",
 		}
 	}
-	both := append(append([]string{"node chromium webkit", built}, calls("chromium")[2:]...), calls("webkit")[2:]...)
+	// what z0 init makes is served over http://localhost, from which WebKit keeps no Secure cookie
+	chromium := append(calls("chromium"), "chromium 7m cmd/z0 ^(TestTheFirstMinutesInABrowser)$")
+	both := append(append([]string{"node chromium webkit", built}, chromium[2:]...), calls("webkit")[2:]...)
 	for _, c := range []struct {
 		name string
 		runs [][]string
 		want []string
 	}{
 		{"both", [][]string{{"--web-e2e"}}, both},
-		{"chromium", [][]string{{"--web-e2e", "chromium"}}, calls("chromium")},
+		{"chromium", [][]string{{"--web-e2e", "chromium"}}, chromium},
 		{"webkit", [][]string{{"--web-e2e", "webkit"}}, calls("webkit")},
-		{"CI", ci, append(calls("chromium"), calls("webkit")...)},
+		{"CI", ci, append(slices.Clone(chromium), calls("webkit")...)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, stubs := t.TempDir(), t.TempDir()
 			for base, files := range map[string]map[string]string{
-				dir: {"bin/check": string(script), "go.mod": "module m\n", "examples/orders/go.mod": "module o\n", "examples/identity/go.mod": "module i\n", "examples/erp/go.mod": "module e\n", "examples/ui-page/go.mod": "module u\n", "contrib/ui/web/node_modules/x": ""},
+				dir: {"bin/check": string(script), "go.mod": "module m\n", "examples/orders/go.mod": "module o\n", "examples/identity/go.mod": "module i\n", "examples/erp/go.mod": "module e\n", "examples/ui-page/go.mod": "module u\n", "cmd/z0/main.go": "package main\n", "contrib/ui/web/node_modules/x": ""},
 				stubs: {
 					"go": `#!/bin/sh
 [ "$1" != env ] || { echo "$STUBS"; exit 0; }
 r=; l=; p=; for a; do case $p in -run) r=$a ;; -timeout) l=$a ;; esac; p=$a; done
-echo "$Z0_WEB_BROWSER $l $(basename "$(dirname "$PWD")")/$(basename "$PWD") $r" >>"$LOG"
+at=$(basename "$(dirname "$PWD")")/$(basename "$PWD"); for a; do case $a in ./?*) at=${a#./} ;; esac; done # (a package of the root module)
+echo "$Z0_WEB_BROWSER $l $at $r" >>"$LOG"
 ` + stubPasses + "\n",
 					"node": "#!/bin/sh\nshift; echo \"node $*\" >>\"$LOG\"\n",
 				},

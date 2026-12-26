@@ -40,7 +40,7 @@
 #                              is (TestTheExampleInABrowser of examples/orders), the sign-in of
 #                              contrib/identity in front of the pages (TestTheSignInInABrowser of examples/identity), and the rules and the approvals of
 #                              a whole app (TestTheRulesInABrowser of examples/erp), and a page of an app's own (TestTheBoardInABrowser of
-#                              examples/ui-page). It needs node_modules and the browsers (pnpm exec playwright install chromium webkit); without them it says so and is skipped, and Z0_WEB=1 makes that
+#                              examples/ui-page), and in Chromium what z0 init makes (TestTheFirstMinutesInABrowser of cmd/z0). It needs node_modules and the browsers (pnpm exec playwright install chromium webkit); without them it says so and is skipped, and Z0_WEB=1 makes that
 #                              a failure. The full gate runs it too, after the tests; CI runs each browser on a machine of its own.
 #
 # Every step prints its name when it starts and its seconds when it ends, and the gate prints its total: the cheap static steps come first,
@@ -53,6 +53,8 @@ set -eu
 export Z0_REQUIRE_S3=1
 # Mailpit (the gate compose, 127.0.0.1:1025 and :8025; Z0_TEST_SMTP and Z0_TEST_MAILPIT override) for examples/identity: a missing one fails the gate, never skips.
 export Z0_REQUIRE_MAIL=1
+# TestAStrangerStartsAnApplication of cmd/z0 runs the three commands of docs/start.md with Docker: minutes, so it is asked for here and not by go test alone.
+export Z0_TEST_DOCKER=1
 # PgBouncer in transaction mode in front of that PostgreSQL (compose.yaml); Z0_TEST_PGBOUNCER overrides its address.
 export Z0_TEST_PGBOUNCER="${Z0_TEST_PGBOUNCER:-127.0.0.1:6432}"
 compile=0 preflight=0 web=0 e2e=0 browsers="chromium webkit" pkg= run=0 static=0 tests=
@@ -165,6 +167,8 @@ web_e2e() {
 			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests of the sign-in in $b" tests examples/identity TestTheSignInInABrowser)
 			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests of the rules in $b" tests examples/erp TestTheRulesInABrowser)
 			(export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests of a page of an app's own in $b" tests examples/ui-page TestTheBoardInABrowser)
+			# over http://localhost, from which WebKit keeps no Secure cookie, so nobody signs in with it there
+			[ "$b" != chromium ] || (export Z0_WEB_E2E=1 Z0_WEB_BROWSER="$b"; runnamed "web browser tests of what z0 init makes" tests cmd/z0 TestTheFirstMinutesInABrowser)
 		done
 		limit=
 	elif [ "${Z0_WEB:-}" = 1 ]; then

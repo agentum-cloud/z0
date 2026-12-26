@@ -1,0 +1,23 @@
+// Package schema declares the resources of the application.
+package schema
+
+import "github.com/agentum-cloud/z0"
+
+// Invoice is one invoice. Who may reach it is in policy/seed.json.
+type Invoice struct{ z0.Schema }
+
+// Fields lists what an invoice holds.
+func (Invoice) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("number").MaxLen(100).Unique().Title().Filter(),
+		z0.Date("issued").Filter().Sort(),
+		z0.Decimal("amount", 10, 2).Filter().Sort(),
+		z0.Text("note").Optional(),
+		z0.Enum("status").Values("new", "approved").Default("new").Strict().Filter(),
+	}
+}
+
+// Actions lists the steps of an invoice.
+func (Invoice) Actions() []z0.Action {
+	return []z0.Action{z0.Act("approve").Sets("status", "approved").From("new")}
+}

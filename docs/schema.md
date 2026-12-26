@@ -4,46 +4,36 @@ You declare resources and their fields as Go types. z0 serves them as an HTTP AP
 [hypermedia](hypermedia.md), an explorer page and an [MCP server](mcp.md), and keeps your PostgreSQL schema in step through
 migration files.
 
-## The first application in five steps
+## The first application
+
+With Go and Docker:
 
 ```sh
-mkdir shop && cd shop
-go mod init example.com/shop
-go get -tool github.com/agentum-cloud/z0/cmd/z0
-go tool z0 init
-go mod tidy
-go generate ./...
-createdb shop  # PostgreSQL 18 or later
-export DATABASE_URL=postgres://localhost/shop
-go run . ddl | psql "$DATABASE_URL"
-go run . init --owner ann  # puts the first tables in force; ann may change them
-DEV_LOGIN=1 go run .  # open http://localhost:8080/_explorer and give the token ann
+go run github.com/agentum-cloud/z0/cmd/z0@latest init shop
+cd shop
+docker compose up
 ```
 
-In the explorer, open `/invoices` and create an invoice as `ann`. The token `bob` is another user, who does not see it.
+[Learn z0 with one small app](start.md) goes on from there: the sign-in, a change of the resource, the rules, a workflow and an AI agent.
 
-**The trial login is a sign-in with no password.** `DEV_LOGIN=1` turns it on, for a try on your own machine only: whoever sends the token `ann` or `bob` is that user.
+**`z0 init [name] [--module PATH] [--owner ADDRESS]`** makes the directory `name` with a whole application in it. It asks nothing, and needs the network once, for the modules.
 
-- It is off when the variable is not set, and another value stops the start (exit 2).
-- It starts only when `Z0_LISTEN` is empty or a loopback address, and it refuses a request that is not from this machine or that carries `Forwarded`, `X-Forwarded-For` or `X-Real-IP`.
-- **A proxy or a tunnel on your machine that adds none of these headers is not seen: whoever reaches it signs in as `ann`.** Never put one in front of the trial login.
-- With it off a new app has no sign-in, so every request is refused, by design.
-
-Before you serve anyone, delete `dev.go` and wire a real sign-in in `main.go` (`z0.WithAuth`, `docs/auth.md`).
-
-**`z0 init [dir]`** runs and downloads nothing. It refuses a directory without a `go.mod`, and one that already holds `main.go`, `dev.go`, `AGENTS.md`, `policy/` or `z0/` (exit 2, nothing written). It writes:
+- It refuses a directory that is not empty (exit 2). When it cannot finish, it leaves nothing behind.
+- `--module` is the path of the Go module, `example.com/name` by default. `--owner` is the address of the person who owns the rules, `owner@example.test` by default, whose mail only the inbox of `compose.yaml` gets.
+- With no name it makes the application in the current directory, which may have a `go.mod`, and refuses one that has a file of its own to write.
 
 | File | What it is |
 |---|---|
-| `main.go` | the `go:generate` directive and `z0.Run` |
-| `dev.go` | the trial login |
-| `AGENTS.md` | it points an AI agent that works on the app to the [guide](../AGENTS.md) of the z0 version in `go.mod` |
-| `policy/seed.json` | the first permission table, of one row: a signed-in user creates invoices, and reads and changes only those they created |
-| `z0/schema/invoice.go` | one resource of four fields |
-| `z0/schema/schemas_gen.go`, `z0/migrations/` | the generated list, and a folder with a `.gitkeep` |
+| `main.go`, `deploy.go` | the `go:generate` directive, the modules (identity, mail, audit, settings, z0 UI) and `z0.Run`; what the environment says |
+| `z0/schema/invoice.go`, `z0/schema/schemas_gen.go` | one resource with one action, and the generated list |
+| `policy/seed.json` | the first permission table: people reach the invoices they created, an owner reaches all, and only an owner approves |
+| `z0/migrations/`, `z0/trail/` | the SQL of the tables, and the command that prints the triggers of the [audit trail](audit.md) |
+| `compose.yaml`, `.env` | the trial on your own machine: PostgreSQL, an inbox and the application, each on `127.0.0.1` alone; its keys, made for it |
+| `Dockerfile`, `.env.example` | the image, for a server too, and what a server sets |
+| `README.md`, `AGENTS.md`, `.gitignore`, `.dockerignore` | how it runs; where an AI agent finds the [guide](../AGENTS.md) of the z0 version in `go.mod`; `.env` left out of git and of the image |
 
 **`<app> init --owner OWNER`** puts the first tables in force ([policy.md](policy.md)): the app's own, and those of the decisions for OWNER, who alone may then change a table.
-It needs PostgreSQL: `DATABASE_URL`, and the tables of `<app> ddl`, the step above.
+It needs PostgreSQL: `DATABASE_URL`, and the tables of the migrations or of `<app> ddl`. The variable `Z0_OWNER` declares the owner at the start in its place.
 
 - The same owner again writes nothing. One declared earlier changes nothing, and the command says so.
 - **An owner never declared before is a hand-over**: the tables of the decisions are put in force for the new one, and the app's own stay as they are.

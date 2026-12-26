@@ -157,7 +157,7 @@ func TestAStaleAgentsMDIsFound(t *testing.T) {
 	t.Parallel()
 	for _, ok := range []string{
 		"`z0.Act` `z0.WithSeed(data)` `z0.KindPerson` `z0.Schema`",
-		"`go run .` `DEV_LOGIN=1 go run .` `go run . migrate diff NAME` `go run . init --owner ann` `go run . serve`",
+		"`go run .` `go run . migrate diff NAME` `go run . init --owner ann` `go run . serve`",
 		"`go tool z0 init` `go tool z0 generate -check ./z0/schema`", "`Z0_LISTEN`",
 		"[a](docs/schema.md) [b](docs/schema.md#5-migrations-and-the-check-at-start) [c](examples/policy/seed.json)",
 		"## A page\n[a](#a-page) [b](https://example.com/x#y)",

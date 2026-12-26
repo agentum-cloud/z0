@@ -1,0 +1,15 @@
+FROM {{.Golang}} AS build
+ENV CGO_ENABLED=0 GOTOOLCHAIN=auto
+ARG GOPROXY
+WORKDIR /src
+COPY . .
+RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache/go-build \
+    go build -trimpath -tags timetzdata -o /app .
+
+# the program and the certificates it checks others by: no shell, no source, no root
+FROM scratch
+COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
+COPY --from=build /app /app
+USER 65532:65532
+EXPOSE 8080
+ENTRYPOINT ["/app"]

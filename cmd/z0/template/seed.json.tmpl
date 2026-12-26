@@ -1,0 +1,10 @@
+[{"name": "invoices", "resource": "invoice", "table": {
+  "hit": "PRIORITY",
+  "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+  "default": {"effect": "deny"},
+  "rows": [
+    {"key": "only-an-owner-approves", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "eq": "approve"}, {"field": "$actor.owner", "eq": false}]}},
+    {"key": "owners", "then": {"effect": "allow"}, "when": {"field": "$actor.owner", "eq": true}},
+    {"key": "your-own", "then": {"effect": "allow"}, "when": {"field": "created_by", "eq": {"ref": "$actor.id"}}}
+  ]}}]

@@ -1,0 +1,35 @@
+# {{.Name}} on your own machine: docker compose up. The two services named trial-* are for this alone, and every port is this machine's only.
+name: {{.Name}}
+services:
+  app:
+    build:
+      context: .
+      args: [GOPROXY]
+    ports: ["127.0.0.1:${APP_PORT:-8080}:8080"]
+    env_file: .env
+    environment:
+      DATABASE_URL: postgres://app:${DB_PASSWORD}@trial-db:5432/app
+      Z0_LISTEN: ":8080"
+    depends_on:
+      trial-db: {condition: service_healthy}
+      trial-inbox: {condition: service_started}
+    stop_grace_period: 2m
+  trial-db:
+    image: {{.Postgres}}
+    command: [postgres, -c, statement_timeout=30s, -c, idle_in_transaction_session_timeout=30s, -c, lock_timeout=30s]
+    environment:
+      POSTGRES_USER: app
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?see .env.example}
+    ports: ["127.0.0.1:${DB_PORT:-5433}:5432"]
+    volumes:
+      - data:/var/lib/postgresql
+      - ./z0/migrations:/docker-entrypoint-initdb.d:ro # read once, when data is new
+    healthcheck: # over TCP: while the migrations run, the server answers on its socket alone
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, app]
+      interval: 1s
+      retries: 120
+  trial-inbox: # takes every mail and sends none on
+    image: {{.Mailpit}}
+    ports: ["127.0.0.1:${INBOX_PORT:-8025}:8025"]
+volumes:
+  data:
