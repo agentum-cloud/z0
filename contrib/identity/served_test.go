@@ -126,7 +126,7 @@ const openRegistrationRow = `{"key":"visitors-register","anonymous":true,"when":
 
 // shippedFor is the seed of an app of m on the shipped tables of its resources, the tables in edit changed (the key is the resource).
 func shippedFor(m *Identity, edit map[string][]func([]Row) []Row, extra ...string) z0.Option {
-	return z0.WithSeed([]byte(ShippedSeed(m, nil, edit, extra...)))
+	return z0.WithSeed([]byte(ShippedSeed(m, edit, extra...)))
 }
 
 // consentsAtAnyKind is the consent of an app whose people consent at any kind (the session's kind lowered to the client's ceiling, agent or
@@ -167,7 +167,7 @@ func moduleSigns(actions string) map[string][]func([]Row) []Row {
 func clientEntry(rows ...string) string { return ShippedEntry("oauth_client", Rows(rows...)) }
 
 // grantSeed is the seed of a provider's app on the shipped tables.
-var grantSeed = ShippedSeed(nil, nil, nil)
+var grantSeed = ShippedSeed(nil, nil)
 
 // appCtx is the context of the app served(m) makes: what a module's code outside a request gives to z0.Do (App.Context).
 func appCtx(m *Identity) context.Context {

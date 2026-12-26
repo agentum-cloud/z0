@@ -36,7 +36,7 @@ func startSeeded(t *testing.T, pool *pgxpool.Pool, entries []string, clientEdit 
 		t.Fatal(err)
 	}
 	identity.AtEnd(t, m.Close)
-	seed := identity.ShippedSeed(m, nil, map[string][]func([]identity.Row) []identity.Row{"oauth_client": clientEdit}, entries...)
+	seed := identity.ShippedSeed(m, map[string][]func([]identity.Row) []identity.Row{"oauth_client": clientEdit}, entries...)
 	app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithSeed([]byte(seed)))
 	if err == nil {
 		app.Close()

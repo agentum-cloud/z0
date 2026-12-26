@@ -1,0 +1,144 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity
+
+import "strings"
+
+// The first tables of the module's resources (z0.Plugin.Seed): what a new application has in force with no table of its own for them. A table the
+// application gives takes the place of one of these, and an entry of its seed marked "extend" adds rows to one. Every row says beside it why it is
+// there; what no row names is refused. $request.handler is identity for the module's own code alone, so no person, agent, flow or other plugin meets
+// a row that names it.
+
+// table is the seed entry of the first table of res. fields is among its outputs, so a row an application adds may show a part of a record.
+func table(res, inputs string, rows ...string) string {
+	if inputs != "" {
+		inputs = `"inputs":[` + inputs + `],`
+	}
+	return `{"name":"` + res + `","resource":"` + res + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],` +
+		`"default":{"effect":"deny"},` + inputs + `"rows":[` + strings.Join(rows, ",") + `]}}`
+}
+
+// allow is the row key that lets through what meets every condition of when.
+func allow(key string, when ...string) string {
+	return `{"key":"` + key + `","when":{"all":[` + strings.Join(when, ",") + `]},"then":{"effect":"allow"}}`
+}
+
+// deny is the row key that refuses it, whatever another row allows.
+func deny(key string, when ...string) string {
+	return `{"key":"` + key + `","when":{"all":[` + strings.Join(when, ",") + `]},"then":{"effect":"deny"}}`
+}
+
+// does is the condition that the request is one of the actions.
+func does(actions ...string) string {
+	return `{"field":"$request.action","in":["` + strings.Join(actions, `","`) + `"]}`
+}
+
+// The conditions the rows share.
+const (
+	byModule = `{"field":"$request.handler","eq":"identity"}`
+	byPerson = `{"field":"$request.kind","eq":"person"}`
+	byOwner  = `{"field":"$actor.owner","eq":true}`
+	// ownKey: the record is held by whoever asks, or whoever an agent asks for.
+	ownKey = `{"field":"actor_id","eq":{"ref":"$actor.id"}}`
+	// direct: by a sign-in of their own, with nobody between: no application, no agent, no run of a flow.
+	direct = `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`
+	// inPerson: the owner, who signed in within five minutes. $actor.owner alone is true for a key of theirs and for an agent that acts for them.
+	inPerson = byPerson + `,` + direct + `,{"field":"$request.auth_age","lte":300},` + byOwner
+)
+
+// userTable: an account is read by its person and by the owners, and the owners alone, in person, end or open somebody's way in. Nobody else lists the
+// accounts, makes one or changes a field of one through the API.
+func userTable() string {
+	return table("user", "",
+		// the page of one's own account, and the check of each reference to oneself
+		allow("own-record", does("get"), `{"field":"id","eq":{"ref":"$actor.id"}}`),
+		// whom to help or to disable; a program of theirs may look too
+		allow("owners-read-users", byOwner, does("get", "list")),
+		allow("owners-offboard", does("end_sessions", "reset_factors", "disable"), inPerson),
+		// a row of its own: the button is offered for a disabled account alone
+		allow("owners-enable", does("enable"), `{"field":"$old.disabled_at","ne":null}`, inPerson),
+		// a sign-up, an invitation, an owner the deploy names
+		allow("identity-writes-user", byModule, does("create")),
+		// what a person does to their own account, whose proof (a password, a code, a passkey) the module has checked
+		allow("identity-own-user", byModule, does("end_other_sessions", "change_password", "request_email_change", "enrol_authenticator", "regenerate_recovery_codes", "begin_link", "link", "begin_passkey", "add_passkey"),
+			`{"field":"id","eq":{"ref":"$actor.id"}}`),
+		// the check of the account a session, a link or a consent names
+		allow("identity-reads-users", byModule, does("get")),
+		// the write after owners-offboard, or a row of yours, let the administrator
+		allow("identity-resets-factors", byModule, does("reset_factors")),
+	)
+}
+
+// apiKeyTable: a person makes, reads, renames and ends their own keys. A key makes and changes none, itself included: a key that leaked could give
+// itself a name nobody suspects.
+func apiKeyTable() string {
+	return table("api_key", `{"name":"keys","value":{"count":{"resource":"api_key","where":{"field":"actor_id","eq":{"ref":"$record.actor_id"}}}}}`,
+		// a list a person can still read, and a bound on a loop
+		deny("key-limit", does("create"), `{"field":"$input.keys","gte":100}`),
+		// a key outlives the login that made it: ten minutes, as the module asks too
+		deny("login-required", does("create", "activate"), `{"field":"$request.auth_age","gt":600}`),
+		// a program may ask what it holds
+		allow("own-read", does("get", "list"), ownKey),
+		// in person: see above. The two states are named, so a state that comes later is thought of
+		allow("login-changes-own", does("update", "patch", "delete"), direct, byPerson, ownKey, `{"field":"$old.status","in":["pending","active"]}`),
+		// from a login of the API: the session of a page has no scopes to bound a key by
+		allow("person-mints", does("create"), byPerson, direct, `{"field":"$request.token","eq":"access"}`),
+		// the second half of a mint: the key is shown once, to its person
+		allow("person-activates", does("activate"), byPerson, direct, `{"field":"$request.token","eq":"access"}`, ownKey),
+		// a revoke, a new password, the hourly prune
+		allow("module-ends-keys", byModule, does("delete")),
+	)
+}
+
+// clientTable: the applications that sign people in are the deploy's (a record of the seed) or register themselves; nobody writes one through the API.
+func clientTable() string {
+	return table("oauth_client", "", allow("module-keeps-clients", byModule, does("create", "get", "delete"))) // the record of the seed and a registration, the check of a consent, the prune of the unused
+}
+
+// clientSecretTable has no row: who may hold the secret of an application is for you to say, by an entry that extends this table.
+func clientSecretTable() string { return table("oauth_client_secret", "") }
+
+// grantTable: a person gives, reads and withdraws their own consents.
+func grantTable() string {
+	return table("oauth_grant", `{"name":"user_cut","value":{"count":{"resource":"user","where":{"all":[{"field":"id","eq":{"ref":"$record.actor_id"}},{"any":[`+
+		`{"all":[{"field":"credentials_changed_at","ne":null},{"field":"credentials_changed_at","gte":{"ref":"$record.updated_at"}}]},`+
+		`{"all":[{"field":"factors_reset_at","ne":null},{"field":"factors_reset_at","gte":{"ref":"$record.updated_at"}}]}]}]}}}}`,
+		// the yes on the page of the consent. An AI's application (kind_ceiling agent) needs a row of yours
+		allow("identity-writes-grant", byModule, does("create", "widen"), byPerson, ownKey),
+		// the applications that have access
+		allow("own-grants", does("get", "list"), byPerson, ownKey),
+		// direct: no application ends the consent another one has
+		allow("own-grants-end", does("delete"), byPerson, direct, ownKey),
+		// the same from the page of the account
+		allow("own-grants-end-by-identity", byModule, does("delete"), byPerson, ownKey),
+		// Identity.RevokeGrant: nobody acts
+		allow("module-ends-grants", byModule, does("delete"), `{"field":"$request.kind","eq":"unknown"}`, `{"field":"$actor.present","eq":false}`, `{"field":"$request.anonymous","eq":false}`),
+		// what a new password or a reset of the factors has ended already
+		allow("module-ends-cut-grants", byModule, does("delete"), `{"field":"$input.user_cut","eq":1}`),
+	)
+}
+
+// signingKeyTable: the keys that sign the tokens are the module's; nobody reads or writes one.
+func signingKeyTable() string {
+	return table("signing_key", "", allow("module-signs", byModule, does("create", "rotate", "retire"))) // the first key, and the rotation by the clock
+}
+
+// clientMetadataTable: the documents by which unknown applications name themselves are the module's cache.
+func clientMetadataTable() string {
+	return table("client_metadata", `{"name":"consents","value":{"count":{"resource":"oauth_grant","where":{"all":[{"field":"client_id","eq":{"ref":"$record.url"}},{"field":"revoked_at","eq":null}]}}}}`,
+		// a fetch, a refresh, a failure
+		allow("identity-writes-documents", byModule, does("create", "update", "patch")),
+		// never one that a consent still stands on
+		allow("identity-erases-documents", byModule, does("erase"), `{"field":"$input.consents","eq":0}`),
+	)
+}
+
+// seed is the seed of the module: identitySeed and the tables above, those of the provider only with it (a table names a resource of the app).
+func (m *Identity) seed() []byte {
+	tables := []string{userTable(), apiKeyTable()}
+	if m.provider() {
+		tables = append(tables, clientTable(), clientSecretTable(), grantTable(), signingKeyTable(), clientMetadataTable())
+	}
+	return []byte(string(identitySeed[:len(identitySeed)-1]) + "," + strings.Join(tables, ",") + "]")
+}

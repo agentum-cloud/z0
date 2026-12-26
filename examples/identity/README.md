@@ -1,15 +1,14 @@
 # identity: users, login, API keys and a forgotten password in a z0 app, with screens
 
 A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/identity.md)), who work with their notes at `/app`: z0 UI ([docs/ui.md](../../docs/ui.md)) behind
-the module's sign-in. `main.go` is the whole app, about 150 lines:
+the module's sign-in. `main.go` is the whole app, about 120 lines; the rules of the accounts, the keys and the mail come with the modules:
 
 - `User`: the module's user with one more column (`display_name`), by embedding `identity.User` next to `z0.Schema`.
 - `Note`: a resource whose rows (`seed.json`) read the actor (you see and change your own notes only: `e2e_test.go` checks that a second user sees none).
-  Each operation has its own scope (`notes:read`, `notes:list`, `notes:create`, `notes:update`, `notes:patch`, `notes:delete`), `z0.Scopes(resources())` lists
-  them and `identity.WithScopes` takes that list; z0 holds a key or a client's token to the scope of the operation, so no row asks for it.
+  Each operation has its own scope (`notes:read`, `notes:list`, `notes:create`, `notes:update`, `notes:patch`, `notes:delete`), and the module takes the names of all of them when the app opens; z0 holds a key or a client's token to the scope of the operation, so no row asks for it.
 - `ui.New([]z0.Interface{Note{}}, ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"))`: the screens, the sign-in in front of them, the sign-out and the person's own account. `Config.Issuer`
   turns the pages of the sign-in on and makes the app an authorization server; who may sign up is then a client's mode, so a sign-up names one, `notes`, a record of `seed.json`.
-- `identity.New`, then `z0.Run` with the module's `Plugin()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
+- `identity.New`, with no pool and no list of scopes: the app gives it both. Then `z0.Run` with the module's `Plugin()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
   `/auth/otp`, `/auth/otp/verify`, `/token` and `/revoke` are the module's routes, `POST /users/{id}/change_password` and `/users/{id}/request_email_change` its overrides of two actions of `user`; a key is core's `POST /api_keys`.
 - The `mail` plugin (`contrib/mail`) with `mail.SMTP` and the module's texts, `id.MailText("notes")`. With no `SMTP_URL` it sends to a local Mailpit, so you read the codes in a web inbox with no account anywhere. A real server is `SMTP_URL=smtps://user:password@smtp.example.com` and `MAIL_FROM="Notes <noreply@example.com>"`, from your own configuration ([contrib/mail](../../contrib/mail/README.md)).
 
@@ -74,7 +73,8 @@ note made in step 3 is there, and she can change it and write another. "Your acc
 
 **The owner invites the others.** The app was started with `Z0_OWNER=owner@example.com`, so the first start made that account, with no password. On the sign-in page press "Forgot your password?", type
 that address, take the code from the inbox and choose a password. Signed in, the owner has "Users" and "Invitations" in the group "System" of the menu. A new invitation sends a mail with a link; whoever opens it
-chooses a password and signs in. What ends or opens somebody's way in wants a sign-in of the last five minutes, so the page may ask for the password again. The rows that say so are `owners-…` in `seed.json`.
+chooses a password and signs in. What ends or opens somebody's way in wants a sign-in of the last five minutes, so the page may ask for the password again. The rows that say so are the module's ([the first tables](../../docs/identity.md#the-first-tables)); that the flow of the
+invitations may write a mail is the one thing `seed.json` adds to them.
 
 There is no page to sign up without an invitation: steps 1 and 2 are how.
 
@@ -98,7 +98,7 @@ Made by `Z0_DEV_DATABASE_URL=postgres://... go run . migrate diff init`: every t
 `mfa`, `recovery`, `password`, `attempt`, `proof_used` come with `id.Plugin()`), and after them the module's SQL file (`identity.SQL`, z0.Plugin.SQL:
 its functions and triggers, marked `-- Z0:sql identity <digest>`). A later change of the module's file is written again by the next `migrate diff`;
 `migrate check` fails while it is missing, and the start of the app refuses a database whose functions or triggers are not the file's. `go run . migrate ...`
-and `ddl` read the declarations only: `identity.New` reads nothing of the database.
+and `ddl` read the declarations only: they open no database, and `identity.New` does neither.
 
 ## Keeping 30 days of login history
 
@@ -108,10 +108,10 @@ example wires no `contrib/settings`, so it writes no window. A deploy that keeps
 [examples/settings-approval](../settings-approval) does, with an approval row: each key is as strong as an erase) and then does two things.
 
 **The rows.** Core's hourly pass erases as the handler `z0_retention`, judged by the rows of each table. The erase of a user takes every record
-that names it, each judged by its own table, so the row below goes in the table of `user` (`users` in `seed.json`) and of `session` (the module's
-first table: write it as a new version, since a seed may not name `session` again). A user who had a key, a link, a passkey, a client or a consent
-also needs it in the tables of `api_key` (`api-keys` in `seed.json`), `login_identity`, `passkey`, `oauth_grant`, `oauth_client` and
-`oauth_client_secret` (the module's, as new versions), or that user stays. The module's
+that names it, each judged by its own table, so the row below goes into the tables of `user` and `session`, by an entry of the seed marked `extend` for each (in an app that runs
+already an owner puts the new version in force). A user who had a key, a link, a passkey, a client or a consent
+also needs it in the tables of `api_key`, `login_identity`, `passkey`, `oauth_grant`, `oauth_client` and
+`oauth_client_secret`, or that user stays. The module's
 own tables of `token`, `otp`, `password`, `mfa`, `recovery` and `passkey_credential` already admit it (`with-parent`).
 
 ```json
@@ -119,7 +119,7 @@ own tables of `token`, `otp`, `password`, `mfa`, `recovery` and `passkey_credent
 ```
 
 **The windows.** 30 days (`2592000000` ms) on every resource that names `user`, leaves first and `user` last, since core refuses (422) a window
-longer than the window of a resource that names it. `resources()` declares the provider's `oauth_grant`, `oauth_client_secret` and `oauth_client`
+longer than the window of a resource that names it. The module declares the provider's `oauth_grant`, `oauth_client_secret` and `oauth_client`
 too, and they name `user`, so they take a window as well: 14 writes. `$ADMIN` is the token of a person the rows of `setting` let write it.
 
 ```bash

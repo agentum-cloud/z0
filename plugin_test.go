@@ -1130,6 +1130,113 @@ func TestAPluginWithNoPruneAddsNoJob(t *testing.T) {
 	}
 }
 
+// ---- bind ----
+
+// bound is what the Bind of a plugin of the tests was given, each time: the Host, and how many tables, owners and names the database had then.
+type bound struct {
+	hosts []Host
+	rows  []int
+}
+
+// boundTo is a plugin of schemas that keeps in b what its Bind is given and fails with fail.
+func boundTo(name string, b *bound, fail error, schemas ...Interface) Option {
+	_, o := WithPlugin(Plugin{Name: name, Schemas: schemas, Bind: func(h Host) error {
+		var n int
+		err := h.Pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM decisions) + (SELECT count(*) FROM z0_owner) + (SELECT count(*) FROM z0_known)`).Scan(&n)
+		b.hosts, b.rows = append(b.hosts, h), append(b.rows, n)
+		return errors.Join(err, fail)
+	}, Start: func(context.Context) error {
+		if len(b.hosts) == 0 {
+			return errors.New("the Start ran before the Bind")
+		}
+		return nil
+	}, Routes: []Route{{Method: "GET", Path: "/" + name, ID: name, Summary: "Look", Handler: http.NotFoundHandler()}}})
+	return o
+}
+
+// Each command that opens the database binds every plugin once, before the start writes its first row, with a pool that works and the names of every scope,
+// those of a plugin that is listed later among them.
+func TestAPluginIsBoundOnceBeforeAnythingIsWritten(t *testing.T) {
+	t.Parallel()
+	for name, args := range map[string][]string{"New": nil, "mcp": {"mcp"}, "rewrap": {"rewrap"}, "init": {"init", "--owner", "ann"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			u := fromDDL(t, crewDDL(t))
+			var early, late bound
+			opts := []Option{boundTo("early", &early, nil, Lookout{}), boundTo("late", &late, nil, Sailor{}), seedOf(harbourTable)}
+			env := envOf("DATABASE_URL", u, "Z0_OWNER", "ann")
+			if args == nil {
+				a, err := port(t, u, "ann", []Interface{Harbour{}}, opts...)
+				if err != nil {
+					t.Fatal(err)
+				}
+				a.Close()
+			} else {
+				var o, e syncBuffer
+				if code := run(t.Context(), args, env, strings.NewReader(""), &o, &e, []Interface{Harbour{}}, opts...); code != 0 {
+					t.Fatalf("exit %d: %s", code, e.String())
+				}
+			}
+			if !slices.Equal(early.rows, []int{0}) || !slices.Equal(late.rows, []int{0}) {
+				t.Fatalf("the rows written at each bind: %v and %v, want one bind each and none", early.rows, late.rows)
+			}
+			want, err := Scopes([]Interface{Harbour{}}, opts...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			slices.Sort(want)
+			if got := early.hosts[0].Scopes; !slices.Equal(got, slices.Compact(want)) || !slices.Contains(got, "sailors:create") || !slices.Contains(got, "routes:late") {
+				t.Errorf("the scopes of the host:\n%v\nwant\n%v", got, want)
+			}
+			early.hosts[0].Scopes[0] = "changed"
+			if late.hosts[0].Scopes[0] == "changed" {
+				t.Error("two plugins share one list of scopes")
+			}
+		})
+	}
+}
+
+// A command that reads the declarations alone opens nothing and binds nothing.
+func TestTheCommandsOfTheDeclarationsBindNothing(t *testing.T) {
+	t.Parallel()
+	never := 0
+	_, o := WithPlugin(Plugin{Name: "bound", Bind: func(Host) error { never++; return nil }})
+	dir := t.TempDir()
+	pgtest.Own(t) // migrate wipes it
+	dev := fromDDL(t)
+	for _, args := range [][]string{{"ddl"}, {"migrate", "diff", "-dir", dir, "init"}, {"migrate", "check", "-dir", dir}, {"help"}} {
+		var out, e syncBuffer
+		if code := run(t.Context(), args, envOf("Z0_DEV_DATABASE_URL", dev), nil, &out, &e, []Interface{Harbour{}}, o); code != 0 {
+			t.Errorf("%v: exit %d: %s", args, code, e.String())
+		}
+	}
+	if never != 0 {
+		t.Errorf("the plugin was bound %d times", never)
+	}
+}
+
+// A Bind that fails refuses the start and init --owner: the error names the plugin, the plugins after it are not bound, and nothing is written.
+func TestABindThatFailsRefusesTheStart(t *testing.T) {
+	t.Parallel()
+	u := fromDDL(t, crewDDL(t))
+	var early, late bound
+	opts := func() []Option {
+		return []Option{boundTo("early", &early, errors.New("no harbour in sight"), Lookout{}), boundTo("late", &late, nil, Sailor{}), seedOf(harbourTable)}
+	}
+	writesNothing(t, u, func() {
+		if a, err := port(t, u, "ann", []Interface{Harbour{}}, opts()...); a != nil || !strings.HasPrefix(err.Error(), "the plugin early: no harbour in sight") {
+			t.Errorf("the start: %v", err)
+		}
+		var o, e syncBuffer
+		if code := run(t.Context(), []string{"init", "--owner", "ann"}, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Harbour{}}, opts()...); code != 1 || !strings.Contains(e.String(), "the plugin early: no harbour in sight") {
+			t.Errorf("init --owner: exit %d: %s", code, e.String())
+		}
+	})
+	if len(early.hosts) != 2 || len(late.hosts) != 0 {
+		t.Errorf("bound %d and %d times, want the first alone, once for each command", len(early.hosts), len(late.hosts))
+	}
+}
+
 // ---- pages ----
 
 // The tests of WithPages: the cookie, the Sec-Fetch rules, the admission, the api of a page and the declaration.

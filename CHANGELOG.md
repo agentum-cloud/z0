@@ -15,6 +15,12 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- An application adds sign-in and mail with a line for each (Experimental; [docs/identity.md](docs/identity.md#install)): `contrib/identity`, `contrib/mail`, `contrib/settings` and `contrib/audit` bring the first permission table of every resource they declare, and an application copies none of them.
+  - Its own table of one takes the place of the module's, and an entry marked `extend` adds rows to it. [The first tables](docs/identity.md#the-first-tables) says what they let through. They are those of the examples, and where two examples differed the narrower one: a key changes no key, itself included, and an application ends no consent of its person.
+  - Every module of the program may write a mail, and no person, agent or flow. The mail of an invitation is written by a flow, so an application that invites people says so with [one entry](docs/identity.md#invitations).
+  - `contrib/settings` lets the owners read the settings and change them in person, but a Redacted one and the two that erase data; `contrib/audit` lets nobody read the trail.
+- `z0.Plugin.Bind` gives a plugin the pool and the names of all scopes of the application (`z0.Host`), once, when the application has opened its database and before anything is written (Experimental; [docs/plugins.md](docs/plugins.md)).
+- `identity.New` takes `nil` for the pool, which is then the application's own, and needs no `identity.WithScopes`.
 - A plugin that is added to an application that runs starts with its own first tables in force, and so does a resource that a later version of the plugin brings (Experimental; [docs/plugins.md](docs/plugins.md#the-first-tables-of-a-plugin)). Until now each was a draft, so a plugin that needed one was refused at the start, and no owner could put it in force from a release that did not have the plugin. Whatever the application served before stays as the owners left it, and what was closed on purpose stays closed: a start keeps the names of the resources it served, in the new table `z0_known`.
 - A table the application gives with `z0.WithSeed` for a resource of a plugin takes the place of the plugin's own (`Plugin.Seed`), and each start says so. It was refused, exit 2.
 - An application sends its sign-in mails through any SMTP server with an address and a sender, and writes neither a transport nor a text (Experimental):
@@ -40,6 +46,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- `contrib/identity` with no `identity.WithScopes` has the scopes of the whole application, where it had none: a person can make a key, and a client that asks no scope, a self-registered one among them, may be consented to for all of them. `identity.WithScopes()` with no name keeps it as it was. Who was signed in before stays signed in, and signs in again to make a key.
+- An upgrade opens nothing. The tables an application of v0.7.0 has in force stay, its seed starts as it is, and what the modules bring beside them (the rows of the owners on `invitation`, a table for `oauth_client_secret`, `setting` or `audit` where the application had none) is a draft, which an owner puts in force or not. A new database of the same program starts with them in force. An application that drops its copies keeps the versions it has.
+- The pruning of `contrib/identity` starts with the application and no longer in `identity.New`. Whoever closes the application and goes on calls `(*Identity).Close` first.
+- `examples/identity`, `examples/saas`, `examples/erp` and `examples/frontend-server` have no copy of a table of a module, no pool, no list of scopes and no branch for `ddl` and `migrate`.
 - The start stamps the rows of the settings (`redacted`, `out_of_bounds`) after it has checked everything, and before the `Start` of a plugin. A start that was refused left the stamps of its own declarations to the release that went on running, which could show a value it hid.
 - `contrib/identity` imports `contrib/mail`. An application that uses the first and not the second runs `go mod tidy`.
 - `/.well-known/passkey-endpoints`: `enroll` is `/account/passkey`, the page that makes a passkey, and `manage` the account, which lists them. `enroll` is left out where the pages make none.

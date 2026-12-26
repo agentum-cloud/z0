@@ -201,7 +201,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	rs = c.judged(rs)
 	if c.auth != nil { // the catalogue of the automatic scope check: the names the resources derive and their schemas declare (c.auth is shared with newApp and mcpCommand)
 		c.auth.names = map[string]bool{}
-		for _, n := range append(dec.AppOf(rs).ScopeNames(), scopesOf(c.routeOperations(rs))...) {
+		for _, n := range c.scopeNames(rs) {
 			c.auth.names[n] = true
 		}
 	}
@@ -317,6 +317,14 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		purgeKeys(pctx, store, rs, c.tune.purge(), c.tune, stderr, func(ctx context.Context) { a.retain(ctx, stderr); a.prune(ctx, c.prunes, stderr) })
 	}()
 	return a, nil
+}
+
+// scopeNames are the names of all scopes of the app whose resources are rs, sorted: what its resources derive and declare, and one for each route
+// behind the token that overrides no action.
+func (c config) scopeNames(rs []model.Resource) []string {
+	names := append(dec.AppOf(rs).ScopeNames(), scopesOf(c.routeOperations(rs))...)
+	slices.Sort(names)
+	return slices.Compact(names)
 }
 
 // peersOf is the resources of an app by name, as the engine serves them (the Peers of each is every resource).
@@ -722,6 +730,10 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 	if err := s.BackfillFolds(ctx); err != nil { // before the first request: a search never misses a row that was there before its column
 		closeAll()
 		return nil, nil, fmt.Errorf("the folded text of the Search fields cannot be filled: %w", err)
+	}
+	if err := c.bind(pool, rs); err != nil { // here, for every command that opens the store goes through here, and no other does
+		closeAll()
+		return nil, nil, err
 	}
 	return s, closeAll, nil
 }

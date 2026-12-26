@@ -5,13 +5,15 @@ package identity_test
 
 import (
 	"testing"
+
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// A module made with no WithScopes names no scope and checks none: a person's login still reads their own user (the rows admit a direct
+// A module made with a WithScopes of no name has no scope to give and checks none: a person's login still reads their own user (the rows admit a direct
 // person, not a scope name), and makes no key: a key's scopes are within its minter's list, which is empty.
-func TestALoginWithNoWithScopesReadsItsOwnUserAndMakesNoKey(t *testing.T) {
+func TestALoginWithNoScopesReadsItsOwnUserAndMakesNoKey(t *testing.T) {
 	t.Parallel()
-	r := buildRig(t, rigSpec{bare: true})
+	r := buildRig(t, rigSpec{bare: true, opts: []identity.Option{identity.WithScopes()}})
 	id, tk := r.user(t, "ann@example.com")
 	access := s(tk, "access_token")
 	if c, out, _ := r.do(t, "GET", "/users/"+id, access, ""); c != 200 {

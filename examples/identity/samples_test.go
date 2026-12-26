@@ -21,27 +21,15 @@ import (
 	"log"
 	"os"
 
-	"github.com/jackc/pgx/v5/pgxpool"
-
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
-type User struct {
-	z0.Schema
-	identity.User
-}
-
-type Note struct{ z0.Schema }
-
-func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(1000)} }
-
 var (
 	ctx    = context.Background()
 	seed   []byte
 	schema struct{ All []z0.Interface }
-	_      = pgxpool.New
 	_      = os.Getenv
 	_, _   = hex.DecodeString("")
 )
@@ -56,7 +44,7 @@ func TestTheInstallSamplesCompile(t *testing.T) {
 	}
 	for page, before := range map[string]string{
 		"../../docs/identity.md":           "",
-		"../../contrib/identity/README.md": "var (\n\tpool *pgxpool.Pool\n\tkek  []byte\n)\n",
+		"../../contrib/identity/README.md": "var kek []byte\n",
 	} {
 		doc, err := os.ReadFile(page)
 		if err != nil {

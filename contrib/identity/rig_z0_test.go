@@ -43,7 +43,7 @@ type rigSpec struct {
 	opts []identity.Option
 	// stored makes the app read its settings from the table setting_rows (SettingRow): the values given are rows of it before the module starts.
 	stored map[string]string
-	bare   bool // the module declares no scope (no WithScopes)
+	bare   bool // no WithScopes: the module takes the scopes of the app
 	// module is called on the module before the app is built on it (a switch only the module has: SetRegistration).
 	module func(*identity.Identity)
 	// resources changes the resources of the app from the module's own (an app that declares one of them itself).
@@ -188,7 +188,7 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 		}
 		return p, err
 	}
-	all := append([]z0.Option{m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil, nil, noteTable)))}, app...)
+	all := append([]z0.Option{m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil, noteTable)))}, app...)
 	all = append(all, mailOptions(sp.send)...)
 	resources := m.Resources()
 	if sp.resources != nil {

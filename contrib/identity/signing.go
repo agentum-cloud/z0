@@ -32,7 +32,7 @@ import (
 // the module never sees the key encryption key. Two writes come through the API, each judged by the rows: a create (POST with {"alg"}
 // only) adds the next key, which the Hook makes and seals, and the action rotate (next to active) makes it the signing one and retires the
 // active key in the same transaction by a queued action retire, which the rows must allow too. The module also makes and rotates keys itself
-// (the scheduled rotation, [Identity.addNextKey] and [Identity.rotateKey]), through the same engine as the handler: the app writes its rows for $request.handler = identity
+// (the scheduled rotation, [Identity.addNextKey] and [Identity.rotateKey]), through the same engine as the handler: by the row for $request.handler = identity
 // (create, rotate and retire), and the start refuses to run without them. Every other write is refused.
 //
 // A key is `next` (published in the JWKS, not yet signing), `active` (signs; one for each algorithm) or `retired` (in the JWKS until

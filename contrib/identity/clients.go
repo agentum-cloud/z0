@@ -78,8 +78,9 @@ func admitted(ctx context.Context, q queryer, clientID string, modes ...string) 
 // must let the actor of the delete end them, so a person who deletes a client needs a row for that.
 type OAuthClient struct {
 	z0.Schema
-	declared []string // the scopes the application declares (set by the module's Resources); nil: the Hook does not check them, issuance still does
-	algs     []string // the algorithms the module signs with (set by Resources); nil: the Hook does not check id_token_alg
+	declared func() []string // the scopes the application declares, known once it has opened (set by the module's Resources); nil: the Hook does not check them, issuance still does
+	scopeLen int             // as Token's: a registration that asks no scope holds every declared one
+	algs     []string        // the algorithms the module signs with (set by Resources); nil: the Hook does not check id_token_alg
 }
 
 // Fields of a client: kind_ceiling is the most a token issued to it may be (person, agent or service, never system or unknown).
@@ -89,7 +90,7 @@ func (o OAuthClient) Fields() []z0.Field {
 		z0.String("name").MaxLen(100).Comment("What the consent page calls the client: plain text, never HTML."),
 		z0.JSON("redirect_uris").Comment("The exact redirect addresses of the client: a list of at most 10 absolute https addresses (http only for localhost, 127.0.0.1 and [::1]), no fragment."),
 		z0.JSON("post_logout_redirect_uris").Optional().Comment("The exact addresses a logout the client asked for may return to (RP-Initiated Logout): at most 10, judged as redirect_uris are."),
-		z0.String("allowed_scopes").MaxLen(listMax(len(strings.Join(o.declared, " ")))).Comment("The scopes a token of the client may carry, separated by spaces."), // a registration that asks no scope holds every declared one
+		z0.String("allowed_scopes").MaxLen(listMax(o.scopeLen)).Comment("The scopes a token of the client may carry, separated by spaces."),
 		z0.Enum("kind_ceiling").Values(string(z0.KindPerson), string(z0.KindAgent), string(z0.KindService)).Default(string(z0.KindAgent)).Filter().Comment("The most a token of this client may be: the kind of a token is the lower of this and the kind of the person's session. A person ceiling is for the rows to admit."),
 		z0.Enum("token_endpoint_auth_method").Values(authNone, authBasic, authPost).Default(authNone).Comment("How the client proves itself at /token; none needs PKCE."),
 		z0.String("id_token_alg").MaxLen(10).Optional().Comment("The algorithm of the ID tokens issued to the client: RS256 (the default when empty) or another one the module signs with; never none or an HMAC."),
@@ -154,7 +155,8 @@ func (o OAuthClient) Hook() z0.Hook {
 		// values it admits (docs/identity.md "The rows of the module").
 		if o.declared != nil {
 			as, _ := rec["allowed_scopes"].(string)
-			if i := slices.IndexFunc(strings.Fields(as), func(s string) bool { return !slices.Contains(o.declared, s) }); i >= 0 {
+			declared := o.declared()
+			if i := slices.IndexFunc(strings.Fields(as), func(s string) bool { return !slices.Contains(declared, s) }); i >= 0 {
 				return z0.FieldError{Field: "/allowed_scopes", Code: "unknown_scope", Detail: "a client's scopes are among the ones the application declares: " + strings.Fields(as)[i] + " is not"}
 			}
 		}

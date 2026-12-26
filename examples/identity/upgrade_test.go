@@ -1,0 +1,154 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/pgtest"
+)
+
+// upgraded is a pool on the database that this example left at v0.7.0 (testdata/v0.7.0), with the migrations of today applied.
+func upgraded(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	files, _ := filepath.Glob("z0/migrations/*.sql")
+	slices.Sort(files)
+	read := func(f string) string {
+		b, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	var tag, since []string
+	for _, f := range files {
+		if filepath.Base(f) < "20261226085447" { // the first migration after the tag
+			tag = append(tag, read(f))
+		} else {
+			since = append(since, read(f))
+		}
+	}
+	pgtest.Own(t) // the migration makes a table
+	pool, err := pgxpool.New(t.Context(), pgtest.FromDDL(t, tag...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := pgx.BeginFunc(t.Context(), pool, func(tx pgx.Tx) error {
+		_, err := tx.Exec(t.Context(), read("testdata/v0.7.0/data.sql"))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	for _, sql := range since {
+		if _, err := pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return pool
+}
+
+// An application of v0.7.0 is upgraded, with its own copies of the tables of the modules or without them, and started twice: the tables in force are the
+// versions that were, to the last one, and what the modules bring beside them waits for the owner. So nobody may do what they might not before, and ann, who was
+// signed in, goes on, with her notes and her key.
+func TestAnApplicationOfV070UpgradesAndNothingOpens(t *testing.T) {
+	t.Parallel()
+	before, err := os.ReadFile("../../contrib/identity/testdata/v0.7.0/seed.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct {
+		seed   []byte
+		drafts []string // the resources whose newest version waits
+	}{
+		"its own tables stay in its seed":     {before, []string{"invitation", "oauth_client_secret"}},
+		"the seed is today's, without a copy": {seed, []string{"api_key", "client_metadata", "invitation", "mail", "oauth_client", "oauth_client_secret", "oauth_grant", "signing_key", "user"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			pool := upgraded(t)
+			inForce := func() (out string) {
+				t.Helper()
+				if err := pool.QueryRow(t.Context(), `SELECT string_agg(resource || ' ' || coalesce(active_version_id::text, 'none'), ', ' ORDER BY resource) FROM decisions WHERE resource IS NOT NULL`).Scan(&out); err != nil {
+					t.Fatal(err)
+				}
+				return out
+			}
+			was := inForce()
+			const base = "http://localhost:8080"
+			id, err := users(base)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(id.Close)
+			_, mails := mail.New(func(context.Context, mail.Message) error { return nil })
+			pages, err := screens(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var app *z0.App
+			for range 2 {
+				if app != nil {
+					app.Close()
+				}
+				if app, err = z0.New(types, id.Plugin(), mails, pages, z0.WithSeed(c.seed), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32))); err != nil {
+					t.Fatal(err)
+				}
+			}
+			t.Cleanup(app.Close)
+			if now := strings.Replace(inForce(), "oauth_client_secret none, ", "", 1); now != was {
+				t.Errorf("the tables in force after the upgrade:\n%s\nwant\n%s", now, was)
+			}
+			rows, err := pool.Query(t.Context(), `SELECT d.resource FROM decisions d WHERE d.resource IS NOT NULL AND d.active_version_id IS DISTINCT FROM
+				(SELECT v.id FROM decision_versions v WHERE v.decision_id = d.id ORDER BY v.created_at DESC LIMIT 1) ORDER BY 1`)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if drafts, err := pgx.CollectRows(rows, pgx.RowTo[string]); err != nil || !slices.Equal(drafts, c.drafts) {
+				t.Errorf("%v wait for the owner, want %v (%v)", drafts, c.drafts, err)
+			}
+			// ann's login of before: its token is nobody's to know, so the test gives the row another
+			const token = "z0at_" + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+			if n, err := pool.Exec(t.Context(), `UPDATE token SET digest = $1, expires_at = now() + interval '1 hour' WHERE kind = 'access'`, z0.DigestOf(token)); err != nil || n.RowsAffected() != 1 {
+				t.Fatal(n, err)
+			}
+			get := func(path string) (int, map[string]any) {
+				r := httptest.NewRequest(http.MethodGet, path, nil)
+				r.Host = "localhost"
+				r.Header.Set("Authorization", "Bearer "+token)
+				w := httptest.NewRecorder()
+				app.ServeHTTP(w, r)
+				var out map[string]any
+				_ = json.Unmarshal(w.Body.Bytes(), &out)
+				return w.Code, out
+			}
+			if c, out := get("/notes"); c != 200 || !strings.Contains(fmt.Sprint(out), "buy milk") {
+				t.Errorf("ann lists her notes: %d %v", c, out)
+			}
+			if c, out := get("/api_keys"); c != 200 || len(out["items"].([]any)) != 1 {
+				t.Errorf("ann lists her keys: %d %v", c, out)
+			}
+			for _, path := range []string{"/users", "/invitations", "/mails", "/oauth_client_secrets", "/signing_keys"} {
+				if c, out := get(path); c != 403 {
+					t.Errorf("ann lists %s: %d %v, want 403", path, c, out)
+				}
+			}
+		})
+	}
+}

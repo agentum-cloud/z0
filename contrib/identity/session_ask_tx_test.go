@@ -245,7 +245,7 @@ func member(t *testing.T, m *Identity, pool *pgxpool.Pool, email string) string 
 func raceApp(t *testing.T, m *Identity) (*z0.App, http.Handler) {
 	t.Helper()
 	const moduleDeletesUser = `{"key":"t-module-deletes-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
-	seed := ShippedSeed(nil, nil, map[string][]func([]Row) []Row{"user": {After(moduleDeletesUser)}})
+	seed := ShippedSeed(nil, map[string][]func([]Row) []Row{"user": {After(moduleDeletesUser)}})
 	app, err := NewApp(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(raceTable)), z0.WithSeed([]byte(seed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, noTokens, "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)

@@ -92,13 +92,22 @@ func (Mail) Hook() z0.Hook {
 var enabled = &z0.Setting[bool]{Key: "mail.send.enabled", Default: true, Live: true,
 	Doc: "Careful: off, people get no mail from this app, codes and invitations included, and what would have been sent is thrown away and not sent later. On: the app sends its mail."}
 
+// firstTable is the first permission table of the resource: a module of the program makes a mail and the plugin ends it, and nobody else touches or reads one.
+//   - module-creates-mail: the modules are the program's own code, and each says itself to whom it writes. A request of a person or an agent has no
+//     $request.handler, nor has a step of a flow, so the first condition, that it is known, holds for none of them, and none makes this application send a
+//     message; the second leaves out the engine of the flows. A flow needs a row of the application that names it (docs/identity.md, "Invitations").
+//   - mail-ends-mail: the status and the wiped code, after a delivery.
+const firstTable = `[{"name":"mail","resource":"mail","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
+	{"key":"module-creates-mail","when":{"all":[{"field":"$request.handler","eq":{"ref":"$request.handler"}},{"field":"$request.handler","ne":"z0_flow"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},
+	{"key":"mail-ends-mail","when":{"all":[{"field":"$request.handler","eq":"mail"},{"field":"$request.action","in":["patch","update"]}]},"then":{"effect":"allow"}}]}}]`
+
 // New makes the mail plugin of one app: the resource [Mail], the setting mail.send.enabled (the plugin listed is on; an administrator turns
 // it off) and the handler named mail, which delivers each create to send. Its Only claims the patch and the delete of a Mail, so no request
-// but the handler's own changes or erases a row. The app's rows admit the create of its writers (a row on $request.handler) and the patch of
-// $request.handler = mail (the start refuses without it). The handle is the handler's: z0.Do(..., z0.AsHandler(h), fn) acts as it.
+// but the handler's own changes or erases a row. Its first table (firstTable) lets every module of the program create one; an application that gives
+// a table of its own keeps the patch of $request.handler = mail in it (the start refuses without it). The handle is the handler's: z0.Do(..., z0.AsHandler(h), fn) acts as it.
 func New(send Transport) (z0.Handler, z0.Option) {
 	var h z0.Handler
-	h, opt := z0.WithPlugin(z0.Plugin{Name: "mail", Schemas: []z0.Interface{Mail{}}, Settings: []z0.AnySetting{enabled}, Handler: z0.Handler{
+	h, opt := z0.WithPlugin(z0.Plugin{Name: "mail", Schemas: []z0.Interface{Mail{}}, Seed: []byte(firstTable), Settings: []z0.AnySetting{enabled}, Handler: z0.Handler{
 		Resources: []string{"mail"}, Attempts: attempts, Lease: lease, // (no Runners: one at a time, or an older code may come after a newer one)
 		Match: func(_ context.Context, r z0.Request) []string { // a create only: the handler's own patch is no new message
 			if r.Op == z0.OpCreate {

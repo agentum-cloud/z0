@@ -21,7 +21,7 @@ import (
 // log: its one copy is the Secret member of the mail record, which the mail handler wipes at the delivery. POST {Prefix}/invitations/accept
 // is the module's own accept ([Identity.acceptInvitation]); the action accept is its alone (z0.Handler.Only and Confirms), so core's route is 403.
 // To invite again is to revoke and create: a new record, a new token. A delete does not revoke (the digest stays) and a restore is refused.
-// Which people create, read and revoke an invitation is for the rows of the application: the module's seed holds the flow's rows only.
+// The module's first table lets the owners create, read and revoke one; who else may is for the rows of the application.
 //
 // Law: Invite.invite_once
 type Invitation struct {
@@ -150,12 +150,15 @@ func (Invitation) send(ctx context.Context, req z0.Request, rec map[string]any) 
 	return err
 }
 
-// inviteSeed is what the module seeds beside the table of session: the table of invitation with the flow's rows only (who creates, reads
-// and revokes is the app's, and so is the row of mail that lets the flow queue the message), and the flow identity_invitation. The flow waits
+// inviteSeed is what the module seeds beside the table of session: the table of invitation, with the flow's rows and the owners' (they read, by a program
+// of theirs too, and invite and take back in person: an invitation opens somebody's way in), and the flow identity_invitation. The keys of the
+// owners' rows are not those the applications of before gave their own ("owners-invite"), which extend this table: a key is given once. The row of
+// mail that lets the flow queue the message is the application's. The flow waits
 // for the status to leave pending until expires_at, then expires the invitation.
-const inviteSeed = `{"name":"invitation","resource":"invitation","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` +
+var inviteSeed = `{"name":"invitation","resource":"invitation","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` +
 	`{"key":"flow-sends-and-expires","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invitation"}},{"field":"$request.action","in":["send","expire"]}]},"then":{"effect":"allow"}},` +
-	`{"key":"flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invitation"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["status","expires_at"]}}]}},` +
+	`{"key":"flow-reads","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invitation"}},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow","fields":["status","expires_at"]}},` +
+	allow("owner-reads-invitations", byOwner, does("get", "list")) + `,` + allow("owner-invites", does("create", "revoke"), inPerson) + `]}},` +
 	`{"name":"identity_invitation","definition":{"trigger":{"type":"invitation.create"},"steps":[` +
 	`{"stepId":"send","operationId":"send_invitation","parameters":{"id":"$input.id"}},` +
 	`{"stepId":"wait","wait":{"record":{"resource":"invitation","id":"$input.id"},"until":{"field":"status","ne":"pending"},"deadline":"$input.expires_at"},"expect":["wait_timeout"]},` +

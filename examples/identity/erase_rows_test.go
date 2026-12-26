@@ -61,7 +61,11 @@ func TestTheEraseRowsNameEveryResourceThatReachesAUser(t *testing.T) {
 		}
 	}
 
-	ops, err := z0.Operations(resources())
+	id, err := users("http://localhost:8080")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ops, err := z0.Operations(append([]z0.Interface{Note{}}, id.Resources()...))
 	if err != nil {
 		t.Fatal(err)
 	}

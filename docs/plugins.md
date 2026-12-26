@@ -72,6 +72,10 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   (each member once, text only) and runs the same check as a JSON body. `Body` and `Answer` are `z0.Body` values: the fields, written with the schema builders, give
   the check, the size bound of the read and the OpenAPI schema. The start refuses a route with no or a bad ID, an ID or a (method, path) given
   twice, a core path, an unknown `Calls` entry, a bad body and an override of an action the plugin does not own.
+- `Bind`: called once with the app's own `z0.Host`, when the app has opened its database and before the owners, the first tables and any `Start`. `Host.Pool` is the
+  app's pool, `Host.Scopes` the names of all its scopes, those of a plugin that is listed later among them. A plugin that needs either takes it here, so
+  whoever lists it hands it neither. `ddl` and `migrate` read the declarations alone and call no `Bind`: what a declaration needs is known before. An error
+  refuses the start and names the plugin.
 - `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage`, `Start` and `Prune` (the plugin's hourly job: the app's loop that purges the Idempotency-Keys calls it every hour on every instance, with the context of the app; an error is one line on stderr and the next hour tries again): what each brings is said at the field, in the Go documentation of `z0.Plugin`.
 
 `WithPlugin` returns the plugin's `Handler` and the `Option`. The `Handler` is the handle of `z0.AsHandler`: the capability to write as the
@@ -87,8 +91,13 @@ A plugin that writes as itself keeps the handle and builds the option once:
 ```go
 func New(...) (*Identity, error) {
 	m := &Identity{}
-	m.self, m.plug = z0.WithPlugin(z0.Plugin{Name: "identity", Handler: z0.Handler{Needs: needs}, Settings: settings, Routes: m.routes()})
+	m.self, m.plug = z0.WithPlugin(z0.Plugin{Name: "identity", Handler: z0.Handler{Needs: needs}, Settings: settings, Routes: m.routes(), Seed: tables, Bind: m.bind})
 	return m, nil
+}
+
+func (m *Identity) bind(h z0.Host) error {
+	m.pool, m.scopes = h.Pool, h.Scopes
+	return nil
 }
 
 func (m *Identity) Plugin() z0.Option { return m.plug }
@@ -111,6 +120,7 @@ Keep the handle in the value `New` returns, never in a package variable: two app
 
 ## The first tables of a plugin
 
+A plugin brings the rules of its resources, so that listing it is all there is to do: `contrib/identity`, `contrib/mail`, `contrib/settings` and `contrib/audit` do, and `examples/identity` copies none of their tables.
 `Seed` holds the first permission tables of the plugin's resources ([policy-reference.md](policy-reference.md#the-first-policy)). They are in force from the first start that serves the resource: at the
 install of an application, when an application that runs adds the plugin, and when a later version of the plugin brings a resource. The start writes
 one line for each table it puts in force. Everything after that is the owners':
@@ -120,6 +130,10 @@ one line for each table it puts in force. Everything after that is the owners':
   and all; the start names each table it leaves out. An entry marked `extend` adds rows to the table there is, yours or the application's, and they go
   in force with it: a table with no rows is open to whoever a plugin's added row allows, so one that is to refuse everybody has a deny row
   ([operating.md](operating.md#a-module-that-was-tried-under-an-older-release) writes one out). A table you give for a resource of another plugin is a draft in an application that runs.
+- **Write the narrow table.** What your table lets through is let through in every application that lists the plugin. Name the owners by `$actor.owner`, a person in person by
+  [the direct row](policy-reference.md#the-direct-row), and your own writes by `$request.handler` with their actions; leave the rest to a row of the application. A resource that nobody is to touch yet has a table with no rows, which an
+  entry can extend. Give `fields` among the outputs, or no added row can show a part of a record.
+- **A row key is a name others build on.** An entry that extends your table and has the key of one of your rows is refused, so a new row of a later version has a key that no application is likely to have.
 - **The start checks `Needs` before it writes.** When a handler needs a row on a resource that is new here and no table of this start has it, the start is
   refused and nothing is written. Repair the table and start again: it is the first start still. So a row for each of your `Needs` belongs in `Seed`.
 - **Only the tables go in force.** In an application that runs already the seed flows of a plugin that is added are drafts, for an owner to activate, and its
@@ -139,6 +153,6 @@ it, and a Need on it is unmet at every start. A table of another resource that n
 
 ## What a plugin does not see
 
-`z0.Operations`, `z0.Scopes`, `ui.New` and `audit.SQL` see the list they are given: the app appends a plugin's own list, for example
-`append(schema.All, id.Resources()...)`. A plugin that carries `Schemas` has them in the app, not in those lists. A plugin's `Setting` keys are
+`z0.Operations`, `ui.New` and `audit.SQL` see the list they are given: the app appends a plugin's own list, for example
+`append(schema.All, id.Resources()...)`. `z0.Scopes` sees a plugin's resources and routes when it is given the plugin's option. A plugin that carries `Schemas` has them in the app, not in those lists. A plugin's `Setting` keys are
 under its name and the app's are under its own (`WithPlugin` of a plugin of the app's: `z0.Plugin{Name: "shop", Settings: ...}`).

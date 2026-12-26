@@ -332,6 +332,12 @@ type Hook = model.Hook
 
 type Hook func(ctx context.Context, req Request, rec map[string]any) error
 
+type Host struct {
+	Pool *pgxpool.Pool
+
+	Scopes []string
+}
+
 func IP(name string) *FieldBuilder
 
 type Index struct {
@@ -456,6 +462,8 @@ type Plugin struct {
 	OwnerResolve func(tx Tx, key string) (id string, err error)
 
 	Storage Storage
+
+	Bind func(Host) error
 
 	Start func(ctx context.Context) error
 

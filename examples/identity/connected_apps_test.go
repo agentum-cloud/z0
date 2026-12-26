@@ -432,3 +432,39 @@ func TestTheShippedRowsGiveTheAccountPageToAPersonOnly(t *testing.T) {
 		t.Errorf("a browser session of kind agent: %d %s", w.Code, w.Body)
 	}
 }
+
+// With no table but those the module brings: a person consents to an application, which acts for them, and they list and withdraw the consent, in person. The
+// application ends no consent, its own neither; an application of an AI (the ceiling agent) gets none until the app says so; and nobody, the person whose
+// client it is neither, reads or makes a client or the secret of one.
+func TestAnApplicationIsConnectedWithTheModulesTables(t *testing.T) {
+	t.Parallel()
+	r := newRig(t, func([]any) []any { return []any{} })
+	app, ai := r.operatorClient("App A", "person", false), r.operatorClient("Assistant", "agent", false)
+	acc := r.connect(r.browser(), annMail, app)
+	id := r.grantID(annMail, app)
+	if st, _ := r.end(acc, id); st == 204 {
+		t.Errorf("the application ends the consent of its person: %d", st)
+	}
+	_, chal := pkcePair()
+	if code, _, last := r.browser().walk(annMail, ai, chal); code != "" {
+		t.Errorf("an application of an AI has a code: %d", last.Code)
+	}
+	ann, bob := r.login(annMail), r.login(bobMail)
+	if st, list := r.grants(ann); st != 200 || len(list) != 1 || clientName(list[0]) != "" {
+		t.Errorf("ann's list: %d %v", st, list)
+	}
+	if st, _ := r.end(bob, id); st != 404 {
+		t.Errorf("bob ends the consent of ann: %d", st)
+	}
+	for _, path := range []string{"/oauth_clients", "/oauth_client_secrets", "/signing_keys", "/client_metadata"} {
+		if st, body := r.api(ann, "GET", path, ""); st != 403 {
+			t.Errorf("ann lists %s: %d %s", path, st, body)
+		}
+	}
+	if st, body := r.api(ann, "POST", "/oauth_clients", `{"name":"Mine","redirect_uris":["https://x.example.com/cb"],"allowed_scopes":"openid","signup_mode":"closed"}`); st != 403 {
+		t.Errorf("ann registers a client: %d %s", st, body)
+	}
+	if st, _ := r.end(ann, id); st != 204 || r.liveTokensOf(app) != 0 {
+		t.Errorf("ann withdraws the consent: %d, %d live tokens", st, r.liveTokensOf(app))
+	}
+}

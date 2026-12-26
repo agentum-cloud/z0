@@ -39,13 +39,14 @@ A row never holds a value it should not. In `changes` a field is `{"changed":tru
 
 ## Who may read it
 
-`audit` is a declared resource, judged by the rows of the policy like any other, and **closed until a row opens it**: with none, every request to `/audits` is a 403. A row such as
+`audit` is a declared resource, judged by the rows of the policy like any other, and **closed until a row opens it**: the first table that comes with the module has no row, so every request to `/audits` is a 403. An entry of your seed that extends it, such as
 
 ```json
-{"key":"read-audit","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}
+{"name":"trail","resource":"audit","extend":true,"table":{"rows":[
+  {"key":"owners-read-audit","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}}]}}
 ```
 
-opens the reads (put a condition on the actor or a scope in it as you would for any resource). No row lets a request create, delete or erase a row: `audit.Plugin()` registers the resource `Audit` and the handler `audit`, whose `Only` claims the create, the delete and the erase, so the engine refuses them before any row is asked, and the rows are never edited (the resource is Immutable). No code of the app touches the trail. Core's pass of retention (`z0_retention`, hourly) acts as that handler: it deletes the rows older than `z0.data.keep_for@audit` and erases the deleted ones older than `z0.data.erase_after@audit` (both 0, never, by default), if a row of the table of `audit` admits `$request.handler = audit` for the operation. The rows of a record are masked to names by the erase of that record: the trigger's DELETE branch keeps who and when, and writes one `erase` row, and masks the key `input` of the trail of each approval request whose input core masked in that transaction. Core itself masks `approval_requests.input` and `flow_runs.input` in every erase, with or without this plugin ([schema](schema.md), "Erase"); the trigger masks only the trail. `audit.SQL` takes the list it is given: add `audit.Audit{}` to it.
+opens the reads to whom it names. No row lets a request create, delete or erase a row: `audit.Plugin()` registers the resource `Audit` and the handler `audit`, whose `Only` claims the create, the delete and the erase, so the engine refuses them before any row is asked, and the rows are never edited (the resource is Immutable). No code of the app touches the trail. Core's pass of retention (`z0_retention`, hourly) acts as that handler: it deletes the rows older than `z0.data.keep_for@audit` and erases the deleted ones older than `z0.data.erase_after@audit` (both 0, never, by default), if a row of the table of `audit` admits `$request.handler = audit` for the operation. The rows of a record are masked to names by the erase of that record: the trigger's DELETE branch keeps who and when, and writes one `erase` row, and masks the key `input` of the trail of each approval request whose input core masked in that transaction. Core itself masks `approval_requests.input` and `flow_runs.input` in every erase, with or without this plugin ([schema](schema.md), "Erase"); the trigger masks only the trail. `audit.SQL` takes the list it is given: add `audit.Audit{}` to it.
 
 ## What it does not record
 

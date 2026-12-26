@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"net/url"
 	"os"
 	"os/exec"
@@ -19,6 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/examples/saas/z0/schema"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -89,14 +89,14 @@ func postgres(t *testing.T) *pgxpool.Pool {
 func start(t *testing.T, seed []byte) error {
 	t.Helper()
 	pool := postgres(t)
-	id, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: "http://localhost:8080", SignupOpen: true})
+	id, err := identity.New(context.Background(), nil, identity.Config{Prefix: "/auth", Resource: "http://localhost:8080", SignupOpen: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer id.Close()
 	auditPlugin := audit.Plugin()
 	_, mailPlugin := mail.New(func(context.Context, mail.Message) error { return nil })
-	app, err := z0.New(schemas(), append([]z0.Option{id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed)}, kek()...)...)
+	app, err := z0.New(schema.All, append([]z0.Option{id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed)}, kek()...)...)
 	if err == nil {
 		app.Close()
 	}
@@ -115,11 +115,7 @@ func TestTheStartJudgesTheTables(t *testing.T) {
 // A mail about a seat has the app's own words, with the id a person accepts, and every other mail the module's.
 func TestTheMailOfASeatIsTheAppsOwn(t *testing.T) {
 	t.Parallel()
-	lazy, err := pgxpool.New(t.Context(), "") // nothing here reads the database
-	if err != nil {
-		t.Fatal(err)
-	}
-	id, err := identity.New(t.Context(), lazy, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true})
+	id, err := identity.New(t.Context(), nil, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -140,24 +136,8 @@ func TestTheMailOfASeatIsTheAppsOwn(t *testing.T) {
 
 // probe is a table of one row and one input on a resource, as the app would save it: the answer of the start is what V1 to V3 record.
 func probe(resource, input, when string) []byte {
-	var all []map[string]any // the rows the identity module needs (user, api_key) and the mail plugin (mail) come from seed.json; the probe is the one table of its resource
-	if err := json.Unmarshal(seed, &all); err != nil {
-		panic(err)
-	}
-	tables := []any{}
-	for _, tb := range all {
-		if r := tb["resource"]; r == "user" || r == "api_key" || r == "mail" {
-			tables = append(tables, tb)
-		}
-	}
-	p := `{"name":"probe","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
-		`"inputs":[` + input + `],"rows":[{"key":"r","then":{"effect":"allow"},"when":` + when + `}]}}`
-	tables = append(tables, json.RawMessage(p))
-	b, err := json.Marshal(tables)
-	if err != nil {
-		panic(err)
-	}
-	return b
+	return []byte(`[{"name":"probe","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
+		`"inputs":[` + input + `],"rows":[{"key":"r","then":{"effect":"allow"},"when":` + when + `}]}}]`)
 }
 
 // TestV1V2V3 records what the save answers to the forms a membership row may take; the answers are logged, not asserted.

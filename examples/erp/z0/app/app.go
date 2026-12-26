@@ -3,15 +3,14 @@
 
 // Package app is the ERP: the modules under it (one package each, with its schemas and its seed/*.json), listed by `z0 generate` in All and
 // Seed (schemas_gen.go), and the platform beside them: the identity module as the authorization server, the mail, audit and settings plugins, and
-// seed/identity.json, the tables of identity's resources and the two static clients. main.go and the tests (erptest) assemble the app here, so
+// seed/identity.json, the three static clients and the rows the ERP adds to the tables that come with identity and mail: what its flows and its staff do to an
+// account, an agent's consent, the names of the clients, the mail of an invitation. main.go and the tests (erptest) assemble the app here, so
 // both run the same app.
 package app
 
 import (
 	"context"
 	"slices"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/audit"
@@ -22,21 +21,17 @@ import (
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/ops"
 )
 
-// Identity is the identity module of the app on pool, the authorization server on at resource (Issuer): persons sign up through the static
+// Identity is the identity module of the app, the authorization server on at resource (Issuer): persons sign up through the static
 // client erp-web, an agent acts for a person by a consent (a code grant of erp-assistant), and a standing agent signs in as its own user
 // (client_credentials). Every operation of the app is a scope it may give.
-func Identity(ctx context.Context, pool *pgxpool.Pool, resource string) (*identity.Identity, error) {
-	scopes, err := z0.Scopes(slices.Concat(All, []z0.Interface{identity.User{}, identity.APIKey{}, identity.Invitation{}, identity.OAuthClient{}, identity.OAuthGrant{}, identity.Session{}}))
-	if err != nil {
-		return nil, err
-	}
-	return identity.New(ctx, pool, identity.Config{Prefix: "/auth", Resource: resource, Issuer: resource}, identity.WithScopes(scopes...), identity.WithAppName("ERP"))
+func Identity(ctx context.Context, resource string) (*identity.Identity, error) {
+	return identity.New(ctx, nil, identity.Config{Prefix: "/auth", Resource: resource, Issuer: resource}, identity.WithAppName("ERP"))
 }
 
-// Schemas are the resources of the app: the modules' and identity's.
+// Schemas are the resources of the app and identity's, for the screens and a test that names one: z0.Run takes All, and identity's come with its plugin.
 func Schemas(id *identity.Identity) []z0.Interface { return slices.Concat(All, id.Resources()) }
 
-// Plugins are the plugins of the app: identity, the audit trail, the settings an owner changes, the mail, handed to send, and each module's that ships SQL or a handler. An app runs z0.Run(Schemas(id), Seed...,
+// Plugins are the plugins of the app: identity, the audit trail, the settings an owner changes, the mail, handed to send, and each module's that ships SQL or a handler. An app runs z0.Run(All, Seed...,
 // Plugins(id, send)...): Seed first, so a refusal at start counts its WithSeed from there.
 func Plugins(id *identity.Identity, send mail.Transport) []z0.Option {
 	_, mailPlugin := mail.New(send)

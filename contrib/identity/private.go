@@ -56,6 +56,10 @@ type Token struct {
 	scopeLen int  // the length of the declared scopes joined by spaces: a login stores all of them, so the bound of `scopes` is never below it
 }
 
+// maxScopes is the length a list is declared for when the module takes every scope of the application, whose names are not known yet when the columns are
+// declared: a megabyte, some 40,000 names. No CHECK of the database holds the bound, so it costs nothing and no new resource ever moves it.
+const maxScopes = 1 << 20
+
 // listMax is the stated bound of a stored list of scopes: 4000, or the length of the whole declared list when that is more (a login stores it all).
 func listMax(scopeLen int) int { return max(4000, scopeLen) }
 
@@ -295,8 +299,14 @@ func (SigningHorizon) Fields() []z0.Field {
 	}
 }
 
-// scopeLen is the length of the declared scopes joined by spaces: what a login stores, and what a client that asks no scope holds.
-func (m *Identity) scopeLen() int { return len(strings.Join(m.declaredScopes(), " ")) }
+// scopeLen is the length of the declared scopes joined by spaces: what a login stores, and what a client that asks no scope holds. It is maxScopes when
+// they are the application's, which the module knows only from the bind on.
+func (m *Identity) scopeLen() int {
+	if !m.opt.scopesGiven {
+		return maxScopes
+	}
+	return len(strings.Join(m.declaredScopes(), " "))
+}
 
 // privateSchemas are the Private resources of the module: the provider's three only with it.
 func (m *Identity) privateSchemas() []z0.Interface {

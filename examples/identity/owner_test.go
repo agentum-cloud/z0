@@ -53,13 +53,13 @@ func migrated(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// The rows of seed.json let the owner in person, who signed in minutes ago, do what ends or opens somebody's way in. $actor.owner is true for an agent
+// The rows of the module let the owner in person, who signed in minutes ago, do what ends or opens somebody's way in. $actor.owner is true for an agent
 // that acts for the owner and for a key of the owner's too: those read the accounts, and do none of it.
 func TestOnlyTheOwnerInPersonChangesAnAccount(t *testing.T) {
 	t.Parallel()
 	pool := migrated(t)
 	const base = "http://localhost:8080"
-	id, err := users(t.Context(), pool, base)
+	id, err := users(base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -93,10 +93,8 @@ func TestOnlyTheOwnerInPersonChangesAnAccount(t *testing.T) {
 		return nil
 	})
 	// an app that wants its AI to invite people adds this row (docs/identity.md, "The owner does it in person")
-	const own = `"key": "owners-invite",`
-	at := bytes.LastIndexByte(seed[:bytes.Index(seed, []byte(own))], '{')
-	rows := slices.Concat(seed[:at], []byte(`{"key": "assistant-invites", "when": {"all": [{"field": "$actor.owner", "eq": true}, {"field": "$request.action", "eq": "create"}, {"field": "$request.kind", "eq": "agent"}, {"field": "$actor.via", "has": "hr-assistant"}]}, "then": {"effect": "allow"}}, `), seed[at:])
-	app, err := z0.New(types(), id.Plugin(), mailPlugin, z0.WithSeed(rows), z0.WithPool(pool), z0.WithAuth(base, verify, id.Issuer()),
+	assistant := []byte(`[{"name": "assistant", "resource": "invitation", "extend": true, "table": {"rows": [{"key": "assistant-invites", "when": {"all": [{"field": "$actor.owner", "eq": true}, {"field": "$request.action", "eq": "create"}, {"field": "$request.kind", "eq": "agent"}, {"field": "$actor.via", "has": "hr-assistant"}]}, "then": {"effect": "allow"}}]}}]`)
+	app, err := z0.New(types, id.Plugin(), mailPlugin, z0.WithSeed(seed), z0.WithSeed(assistant), z0.WithPool(pool), z0.WithAuth(base, verify, id.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
 		t.Fatal(err)

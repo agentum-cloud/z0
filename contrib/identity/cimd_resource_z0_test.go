@@ -32,7 +32,7 @@ func evictRig(t *testing.T, rows ...string) (*docRig, string, string) {
 // evictRigWith is evictRig with more options of the app (heard: a handler of the cache's writes).
 func evictRigWith(t *testing.T, heard []z0.Option, rows ...string) (*docRig, string, string) {
 	t.Helper()
-	seed := ShippedSeed(nil, nil, map[string][]func([]Row) []Row{"oauth_grant": ownConsent(personCreates, personPatches), "client_metadata": {Drop("admin-reads-and-evicts-documents"), Before(rows...)}})
+	seed := ShippedSeed(nil, map[string][]func([]Row) []Row{"oauth_grant": ownConsent(personCreates, personPatches), "client_metadata": {Drop("admin-reads-and-evicts-documents"), Before(rows...)}})
 	app := []func(string) z0.Option{func(string) z0.Option { return z0.WithSeed([]byte(seed)) }, func(string) z0.Option { return grantsHeard() }}
 	for _, o := range heard {
 		app = append(app, func(string) z0.Option { return o })

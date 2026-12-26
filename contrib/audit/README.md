@@ -11,7 +11,7 @@ z0.Run(schema.All, append([]z0.Option{audit.Plugin()}, myOptions...)...)
 sql, err := audit.SQL(schema.All, "note") // the one function and a trigger per stored resource, but note: a migration file
 ```
 
-- `audit.Audit` is the resource `audit` (table `audits`): Immutable, closed until a row of the policy opens it. `audit.Plugin()` makes the
+- `audit.Audit` is the resource `audit` (table `audits`): Immutable, closed until a row of the policy opens it (the first table of the module has none: extend it). `audit.Plugin()` makes the
   handler `audit`, whose `Only` claims the create, the delete and the erase of an audit row, so no request writes or erases the trail; core's
   retention pass deletes and erases it as that handler (`z0.data.keep_for@audit`, `z0.data.erase_after@audit`).
 - `audit.SQL(rs, off...)` prints `z0_audit()` and, for each stored resource of `rs` but `audit` and the names in `off`, an `AFTER INSERT OR UPDATE OR DELETE`

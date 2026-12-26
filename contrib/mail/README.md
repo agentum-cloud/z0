@@ -1,11 +1,11 @@
 # contrib/mail
 
-The mail plugin of z0. Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)). A module or a flow writes a record of the resource `mail`, and the handler named `mail` gives it to your `Transport`, which sends it. The row ends `sent`, `dropped` or `failed` with its code wiped.
+The mail plugin of z0. Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)). A module of the program writes a record of the resource `mail`, and the handler named `mail` gives it to your `Transport`, which sends it. The row ends `sent`, `dropped` or `failed` with its code wiped.
 
 ```go
 send, err := mail.SMTP(os.Getenv("SMTP_URL"), os.Getenv("MAIL_FROM"), id.MailText("web"))
 _, mailPlugin := mail.New(send)
-z0.Run(schemas, mailPlugin, z0.WithSeed(seed) /* the two rows below */)
+z0.Run(schemas, mailPlugin, z0.WithSeed(seed) /* your own resources: the plugin brings its table */)
 ```
 
 ## Any SMTP server
@@ -33,16 +33,16 @@ z0.Run(schemas, mailPlugin, z0.WithSeed(seed) /* the two rows below */)
 
 `mail` has `purpose` (what the message is for: the Transport renders by it), `record_id` (the record it is about), `to` (one address: no name, list, quote, bracket or line break, so a header built from it holds no other, and no leading hyphen, so a command line is never given an option), `locale`, `expires_in` (seconds, from the create, at most a year; a writer with no end leaves it out, and 0 or less is a code run out), `code` (a **Secret**) and `status`. A create always starts at `queued`. Only the handler named `mail` patches or deletes a row (`Only`); every other write of one is a 403 whatever the rows say.
 
-## The rows the app writes
+## Who writes a mail
 
-The resource is closed until the app says who may use it:
+The plugin brings the first table of `mail`, so there is no row to write for it:
 
-- who creates: for identity, `$request.handler = identity` and `$request.action = create` (a flow: the row of its principal);
-- the plugin's own end of a row: `$request.handler = mail` and `$request.action` in `patch`, `update`. The start refuses to run without it.
+- **any module of the program** creates one (`module-creates-mail`): code that you listed, which says itself to whom it writes, as itself or for the person it acts for;
+- the plugin ends it (`mail-ends-mail`). A table of your own keeps this row, `$request.handler = mail` and `$request.action` in `patch`, `update`: the start refuses to run without it;
+- **no person, no agent and no flow** creates one, and nobody reads one. A flow that is to send needs an entry of your seed that extends the table and names the flow
+  ([the one of the invitations](../../docs/identity.md#invitations)). A row that reads `mail` shows no `code`.
 
-Both are in `examples/identity/seed.json`. A row that reads `mail` shows no `code`.
-
-A row that lets a writer create a mail lets its holder make the app send any purpose, code and address as itself (a forged `reset` through the real Transport): give it to the module and to the flows that send, nobody else. A reader of `mail` sees `to` and `purpose`, and a `purpose` such as `account_exists` marks an address that is registered.
+A row that lets a writer create a mail lets its holder make the app send any purpose, code and address as itself (a forged `reset` through the real Transport): give it to the flows that send, nobody else. A reader of `mail` sees `to` and `purpose`, and a `purpose` such as `account_exists` marks an address that is registered.
 
 ## The code
 

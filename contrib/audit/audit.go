@@ -14,7 +14,7 @@ import "github.com/agentum-cloud/z0"
 // the system columns created_by, created_kind, created_via and created_at, set by the trigger. The row is never changed. A Secret or
 // Digest field the write changed (core's announcement says which), a field the policy hid on the record and any field of a write the
 // trigger was not told of are {"changed":true}, never a value; a Secret or Digest field the write left as it was is not in it. Which request
-// may read it is a row of the policy: with none the resource is closed.
+// may read it is a row of the policy: the first table of the module has none, so the trail is closed.
 type Audit struct{ z0.Schema }
 
 // Fields lists the members of a row.
@@ -34,13 +34,17 @@ func (Audit) Fields() []z0.Field {
 // Immutable: a trail is never changed.
 func (Audit) Immutable() bool { return true }
 
+// firstTable is the first permission table of the resource. It has no row, so nobody reads the trail: whose business it is to know what everybody did is
+// for the application to say, by an entry of its seed marked "extend" (docs/audit.md, "Who may read it").
+const firstTable = `[{"name":"audit","resource":"audit","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[]}}]`
+
 // Plugin is what an app gives z0.Run (one app only: a plugin registers once): the resource [Audit] and the handler named audit, whose Only claims
 // the create and the delete of an audit row (a claim on delete covers the erase), so no request creates a row (a forged trail), deletes one or
 // erases one (an erased trail), whatever the rows of the policy say. It keeps no handle: no code of the app touches the trail. Core's pass z0_retention deletes the rows older than
 // keep_for@audit and erases the deleted ones older than erase_after@audit (both 0, never, by default), as the handler audit: the rows of the policy
 // that admit $request.handler = audit decide whether it may. The rows of a record are masked to names by its own erase, by the trigger (SQL).
 func Plugin() z0.Option {
-	_, o := z0.WithPlugin(z0.Plugin{Name: "audit", Schemas: []z0.Interface{Audit{}}, Handler: z0.Handler{Only: []z0.Need{
+	_, o := z0.WithPlugin(z0.Plugin{Name: "audit", Schemas: []z0.Interface{Audit{}}, Seed: []byte(firstTable), Handler: z0.Handler{Only: []z0.Need{
 		{Resource: "audit", Op: z0.OpCreate}, {Resource: "audit", Op: z0.OpDelete}}}})
 	return o
 }

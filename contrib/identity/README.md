@@ -5,7 +5,7 @@ application the table of its users, `POST /signup` and `POST /login` with an ema
 guessing. Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)). [docs/identity.md](../../docs/identity.md) is the guide (install, the flows and their answers, security, operations) and `examples/identity` runs it end to end; this file holds the details. It issues its own opaque tokens and API keys (below), or hands the login to a `TokenIssuer` of yours.
 
 ```go
-id, err := identity.New(ctx, pool, identity.Config{
+id, err := identity.New(ctx, nil, identity.Config{ // nil: the pool of the application
     Prefix:     "/auth",       // routes /auth/signup and /auth/login
     Resource:   "https://api.example.com", // as given to z0.WithAuth: the audience of the tokens
     SignupOpen: true,          // off (the default): POST /signup answers 404; refused with Issuer: a client's mode decides (docs/identity.md "Sign-up modes of a client")
@@ -15,11 +15,12 @@ send, err := mail.SMTP(os.Getenv("SMTP_URL"), os.Getenv("MAIL_FROM"), id.MailTex
 if err != nil { log.Fatal(err) }
 _, mailPlugin := mail.New(send) // contrib/mail: nobody can prove an address, so nobody can log in, without it
 z0.Run(schema.All, id.Plugin(), mailPlugin, // the plugin brings the module's types; declare your own User, below, to add fields
-    z0.WithSeed(seed), z0.WithPool(pool), z0.WithKeyEncryptionKey(kek), // docs/identity.md, "Install"
+    z0.WithSeed(seed), z0.WithKeyEncryptionKey(kek), // seed: the rules of your own resources; the module brings those of its own (docs/identity.md, "The first tables")
     z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()))
 ```
 
-`pool` is a `*pgxpool.Pool` on the **primary**: the throttle counts its own commits, which a replica would not show yet.
+The module works on the application's pool, which must be on the **primary**: the throttle counts its own commits, which a replica would not show yet. Where the application's is not, give `New`
+a `*pgxpool.Pool` that is, in place of `nil`.
 
 ## Install the tables
 
@@ -46,8 +47,7 @@ the app compares the database with the declarations and with the module's SQL fi
 ## Users
 
 The resource `users` (declared by the module, in `public`): `email` (core's `z0.Email`, kept in lower case, unique, `Filter`: what a login matches),
-`email_verified_at`, `disabled_at`, `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed), and the state of the second factor as Generated fields kept by a trigger: `recovery_codes_left`, `authenticator_confirm_until` and `authenticator_locked_until` (instants: one that has passed means not pending, not locked). Each write of the table by the module's handler leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it (a handler's, a public path's or `App.Context`; not a Hook's: a `Do` inside a Hook is refused) and makes the user as the module's handler, so the app's row `identity-writes-user` judges it (its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row; [docs/identity.md](../../docs/identity.md), "The rows the module needs"). `email`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable`: the API never sets them. An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it. The resource is closed with no table: an app that wants a user to `GET /users/{id}` of **their own** record says it with a row on `id`
-(`{"field": "id", "eq": {"ref": "$actor.id"}}`; an owner-only row on `created_by` misses a user the module's handler made), as `examples/identity/seed.json` does; the API never lists, creates, changes or deletes users, in REST, batch or MCP. The module writes
+`email_verified_at`, `disabled_at`, `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed), and the state of the second factor as Generated fields kept by a trigger: `recovery_codes_left`, `authenticator_confirm_until` and `authenticator_locked_until` (instants: one that has passed means not pending, not locked). Each write of the table by the module's handler leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it (a handler's, a public path's or `App.Context`; not a Hook's: a `Do` inside a Hook is refused) and makes the user as the module's handler, so the row `identity-writes-user` judges it (its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row; [docs/identity.md](../../docs/identity.md), "The rows the module needs"). `email`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable`: the API never sets them. An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it. The module's first table lets a person `GET` their own record and the owners all, and an owner in person end or open an account; the API never creates, changes or deletes users, in REST, batch or MCP. The module writes
 the table through its own pool; `id.CreateUser(ctx, email, true)` (the last argument: the address is verified) makes a user the way the API would have
 (UUID v4, version 1, timestamps), so the API reads it like any other row. The password hash is **not** a column of any resource.
 
@@ -76,7 +76,7 @@ second answers 503. An unknown email, a user with no password and a disabled use
 Three kinds, told apart by the prefix: `z0at_` access (1 hour), `z0rt_` refresh (30 days unused, 90 days from the login) and `z0k_` key (a
 token a user makes for a script or an MCP client), each followed by 32 random bytes in base64url. Only `sha256` of the whole token is stored.
 `POST /login` answers `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}`; the token names `Config.Resource`
-and `Config.Resource/mcp` in its audience, and carries every scope of the module: the ones of `WithScopes(...)`, which an app derives with `z0.Scopes(schemas)`, the module's types among `schemas` (an app that passes none has a login with no scope to give, so no key can be made, and the module adds none of its own). They
+and `Config.Resource/mcp` in its audience, and carries every scope of the application, taken when it opens, or the ones of `WithScopes(...)` (with `WithScopes()` of no name a login has no scope to give, so no key can be made). They
 become `Principal.Scopes` as they are, so a row reads them as `$request.scopes` and z0 never checks them for you. The row also keeps
 `auth_time` (the login) and `amr` (how it was proven: `["pwd"]`, `["email"]`, `["pwd","otp","mfa"]`, `["email","otp"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
 
@@ -142,15 +142,11 @@ The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under 
 API changes nothing else of a key and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
 spaces. The key itself is in no column of it (the column `digest` is its hex SHA-256).
 
-**The tables an app writes** (given with `z0.WithSeed`; with none, `user`, `api_key` and `oauth_grant` are closed). `testdata/tables.json`
-is a whole example, started by a test: `user` `own-record` (a user reads their own record); `api_key` with the input `keys` (a count of the
-key's actor's live keys) and the rows `key-limit` (a create when that actor has 100 keys: deny), `login-required` (an example of tightening the module's 10 minutes: a create from a login
-older than the row's seconds, `$request.auth_age`, or with no `auth_time`: deny), `person-mints` (a person's own access token,
-acting directly), `own-read` and `own-change` (`own-change-key` for a token that names its scopes); `oauth_grant` `identity-writes-grant` (the handler `identity` makes a person's consent of their own, a create, and widens one, the action `widen`:
-both are the handler's alone, `Only`; the kind asked is the session's lowered to the client's ceiling, and this example names the kind person) and `own-grants`, `own-grants-end` (a person lists their own, and ends them acting directly, never with a token issued to a client: `DELETE /oauth_grants`) and `own-grants-end-by-identity` (the same end through the account page, which the handler makes for the person: no direct row, the mark `handler eq identity`).
+**The first tables** come with the module, in force from the first start; `tables.go` has each row with its reason, and [docs/identity.md](../../docs/identity.md#the-first-tables) what they let through. An entry of
+the application's seed marked `extend` adds rows to one, and a table of its own takes the place of one.
 The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end).
 
-The app's hourly prune (the `Prune` of the module's plugin: nothing to call, no cron) deletes, one statement for each table, the tokens that have expired, and marks the expired keys, and any key, link or grant at or below its owner's cut (a backstop: every cut deletes them in its own transaction), deleted as a z0 delete does, a new version and the row kept; the unused registered clients are deleted by the engine as the module (a provider's prune needs the row `module-deletes-clients`; see `docs/identity.md`), and the client metadata documents nothing stands on are erased at once; it never deletes a live token. It also ends the session records whose family has lapsed, and runs the scheduled rotation of the signing keys (`identity.signing_key.rotate_every`). A client's delete ends its secret and every live grant of it (cascades, whatever their number). A user's delete ends their sessions, links, keys and grants, each judged by its own rows (docs/identity.md, "Deleting a user").
+The app's hourly prune (the `Prune` of the module's plugin: nothing to call, no cron) deletes, one statement for each table, the tokens that have expired, and marks the expired keys, and any key, link or grant at or below its owner's cut (a backstop: every cut deletes them in its own transaction), deleted as a z0 delete does, a new version and the row kept; the unused registered clients are deleted by the engine as the module (a provider's prune needs a row for it, which the module's table has), and the client metadata documents nothing stands on are erased at once; it never deletes a live token. It also ends the session records whose family has lapsed, and runs the scheduled rotation of the signing keys (`identity.signing_key.rotate_every`). A client's delete ends its secret and every live grant of it (cascades, whatever their number). A user's delete ends their sessions, links, keys and grants, each judged by its own rows (docs/identity.md, "Deleting a user").
 
 **For flows that ask for a recent login** (a password change, a mail change): a key's Principal has no `auth_time` and no `amr`, so treat a missing `auth_time` as stale and refuse `Claims["token_kind"] == "key"`.
 

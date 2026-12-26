@@ -107,6 +107,7 @@ type Option func(*options)
 
 type options struct {
 	scopes                 []string
+	scopesGiven            bool // WithScopes was given, with no name too: bind takes none of the application's
 	access, idle, absolute time.Duration
 	grace                  time.Duration
 	maxKey                 time.Duration
@@ -160,14 +161,14 @@ func (o *options) passkeyParty(from string) error {
 	return nil
 }
 
-// WithScopes lists the scopes the module may carry. An app passes z0.Scopes(schemas), the module's types among schemas (z0.Scopes sees a
-// plugin's types only there): the one list of the names z0 derives, one for each operation (notes:read, notes:list, notes:create...,
-// api_keys:create...). The module adds no name of its own: with no WithScopes it has no scope to give. A login gets all of them, a key any
-// subset of its minter's. The scopes of a token become Principal.Scopes as they are, and a token the module issues to a client or as a
+// WithScopes lists the scopes the module may carry, in place of every scope of the application, which it takes when the application opens: one for each
+// operation (notes:read, notes:list, notes:create..., api_keys:create...) and each route behind the token, those of every plugin among them. An
+// application needs it only to keep some of them out of every key and client; WithScopes() with no name keeps them all out. A login gets all of the
+// list, a key any subset of its minter's. The scopes of a token become Principal.Scopes as they are, and a token the module issues to a client or as a
 // key is always checked: it passes an operation only when it holds that operation's own name, so a name outside the list grants nothing.
 // A person's own login carries no names and is not checked: the rows alone judge it.
 func WithScopes(scopes ...string) Option {
-	return func(o *options) { o.scopes = append(o.scopes, scopes...) }
+	return func(o *options) { o.scopes, o.scopesGiven = append(o.scopes, scopes...), true }
 }
 
 // The four lifetimes below are the DEFAULTS of settings (identity.token.access_ttl, idle_ttl, absolute_ttl and reuse_grace) that

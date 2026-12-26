@@ -1,8 +1,8 @@
 # AGENTS.md: writing an application on z0
 
-For an AI agent that writes an app on z0. This copy matches the version in the app's `go.mod`; the links are files beside it, in the directory
+For an AI agent that writes an app on z0. It matches the version in the app's `go.mod`; the links are files beside it, in the directory
 `go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc -all github.com/agentum-cloud/z0` lists every public name.
-New to z0? [One small app, step by step](docs/start.md) shows every part once.
+New to z0? [One small app](docs/start.md) shows every part once.
 
 z0 serves the API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check for them.
 
@@ -63,13 +63,14 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
   never one that holds data ([commands](docs/start.md#3-say-who-may-do-it)). Else the app's owner (named once, by `go run . init --owner ID`)
   activates it: `GET /decisions` finds the decision, `GET /decision_versions?decision_id=<id>` the version, then
   `POST /decisions/{id}/activate` with `If-Match` and `{"active_version_id": "<id>"}`.
-- **An agent activates with a person's yes** where the sign-in says who is a person; without it, a 403 `a-person-confirms`. `POST /approval_requests`
+- **An agent activates with a person's yes** where the sign-in tells a person; without it, a 403 `a-person-confirms`. `POST /approval_requests`
   `{"operation": "activate_decision", "record_id": "<decision>", "input": {"active_version_id": "<id>"}, "expires_at": "<time>"}`, ask the owner to
   approve, then activate with the header `Approval-Request: <id>` (over `/mcp`, `approval_request` of `run`).
-- **Never run `init --owner` with another ID to get past a refusal.** It shuts the owner out and drops the rows they added
-  to core's tables, and naming them again does not undo it. Ask the owner.
+- **Never run `init --owner` with another ID to get past a refusal.** It shuts the owner out, drops the rows they added
+  to core's tables, and cannot be undone. Ask the owner.
+- **A module brings its own tables**: copy none, extend one with `"extend": true`. [Sign-in](docs/identity.md#install) is two lines.
 - To change a table in force, `POST /decision_versions` `{"decision_id", "table"}`, then activate. A version is never edited; a rollback activates
-  an old one. Never write these tables with SQL.
+  an old one. Never write them with SQL.
 - **A rule about the record an edge names** counts it in an input ([aggregates](docs/policy-reference.md#the-record-in-an-aggregate)). The table
   above lets ann record a payment of her own invoice. These two members refuse that; whoever may pay needs a row of the invoice's table
   to read it:
@@ -109,7 +110,7 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 
 ## What a client meets
 
-- A write to a record needs `If-Match` with the `ETag` it read: 428 without, 412 when stale. No option turns this off. Do not fill it in on the
+- A write to a record needs `If-Match` with the `ETag` it read: 428 without, 412 when stale. Do not fill it in on the
   server: a client that forgot it would overwrite what it never saw. To retry safely, send an `Idempotency-Key`.
 - An unknown query parameter is a 400. A record the caller may not see is a 404.
 - With `Accept: application/vnd.z0+json`, a record lists its `_controls`. One the user may not use now is absent: build no URL
@@ -123,7 +124,7 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 ## Test
 
 `Z0_TEST_PG` names a PostgreSQL 18 whose user may create databases; with none, the tests fail. `z0.WithActor` sets no kind: to test a row on
-`$request.kind`, give `z0.WithAuth` a verifier of the test. In package `main` (with your module path):
+`$request.kind`, give `z0.WithAuth` a verifier of the test. In package `main`:
 
 ```go
 package main

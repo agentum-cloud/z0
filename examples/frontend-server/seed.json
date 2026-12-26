@@ -9,17 +9,11 @@
     "allowed_scopes": "openid offline_access notes:list notes:create",
     "token_endpoint_auth_method": "client_secret_basic",
     "kind_ceiling": "person", "trusted": true, "signup_mode": "closed"}},
-  {"name": "oauth_client", "resource": "oauth_client", "table": {
-    "hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
-    "rows": [
-      {"key": "module-keeps-clients", "then": {"effect": "allow"}, "when": {"all": [
-        {"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "in": ["get", "create", "delete"]}]}},
+  {"name": "clients-of-the-admin", "resource": "oauth_client", "extend": true, "table": {"rows": [
       {"key": "admin-keeps-clients", "then": {"effect": "allow"}, "when": {"all": [
         {"field": "$request.action", "in": ["get", "list", "create", "patch"]}, {"field": "$request.kind", "eq": "person"},
         {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}}]}},
-  {"name": "oauth_client_secret", "resource": "oauth_client_secret", "table": {
-    "hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
-    "rows": [
+  {"name": "secrets-of-the-admin", "resource": "oauth_client_secret", "extend": true, "table": {"rows": [
       {"key": "admin-makes-secrets", "then": {"effect": "allow"}, "when": {"all": [
         {"field": "$request.action", "in": ["create", "activate", "regenerate"]}, {"field": "$request.kind", "eq": "person"},
         {"field": "$actor.id", "eq": "00000000-0000-4000-8000-0000000000ad"}]}}]}}

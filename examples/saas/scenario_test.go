@@ -26,6 +26,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/examples/saas/z0/schema"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -113,14 +114,14 @@ func newWorld(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *wo
 	for _, v := range variants {
 		opts = append(opts, v(w))
 	}
-	id, err := identity.New(context.Background(), pool, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true},
+	id, err := identity.New(context.Background(), nil, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true},
 		identity.WithScopes("docs:read", "docs:list", "docs:write", "docs:create", "docs:patch", "orgs:read", "orgs:list", "departments:read", "departments:list", "members:write"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(id.Close)
 	auditPlugin := audit.Plugin()
-	w.app, err = z0.New(schemas(), slices.Concat([]z0.Option{id.Plugin(), auditPlugin}, opts, []z0.Option{z0.WithPool(pool), z0.WithSeed(seed), z0.WithAuth(resource, id.Verify, id.Issuer())}, kek())...)
+	w.app, err = z0.New(schema.All, slices.Concat([]z0.Option{id.Plugin(), auditPlugin}, opts, []z0.Option{z0.WithPool(pool), z0.WithSeed(seed), z0.WithAuth(resource, id.Verify, id.Issuer())}, kek())...)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -577,3 +577,14 @@ func TestSQLSkipsWhatItShould(t *testing.T) {
 		}
 	}
 }
+
+// The table of the module has no row: nobody reads the trail until an entry of the application's seed adds one to it.
+func TestTheTrailIsClosedUntilTheApplicationExtendsItsTable(t *testing.T) {
+	t.Parallel()
+	const extend = `[{"name":"trail","resource":"audit","extend":true,"table":{"rows":[{"key":"alice-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"alice"}]},"then":{"effect":"allow"}}]}}]`
+	for seed, want := range map[string]int{`[]`: 403, extend: 200} {
+		if c, b := newRig(t, []byte(seed)).ask("GET", "/audits", ""); c != want {
+			t.Errorf("the trail under %s: %d %s, want %d", seed, c, b, want)
+		}
+	}
+}

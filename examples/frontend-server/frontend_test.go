@@ -15,7 +15,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -42,11 +41,7 @@ const (
 // TestMain prints the DDL of the app when the test binary is run as `ddl`: the database of a test is made from it, as a team makes theirs.
 func TestMain(m *testing.M) {
 	if os.Getenv("FRONTEND_DDL") != "" {
-		lazy, err := pgxpool.New(context.Background(), "") // ddl reads the declarations only: the pool never connects
-		if err != nil {
-			panic(err)
-		}
-		schemas, opts, _, err := Options(context.Background(), lazy, "http://localhost")
+		schemas, opts, _, err := Options(context.Background(), "http://localhost")
 		if err != nil {
 			panic(err)
 		}
@@ -155,26 +150,14 @@ func start(t *testing.T, more ...identity.Option) *rig {
 	port := func(l net.Listener) string { return fmt.Sprint(l.Addr().(*net.TCPAddr).Port) }
 	r := &rig{t: t, pool: pool, api: "http://localhost:" + port(listener), web: "http://localhost:" + port(free), dir: dir}
 
-	rows, err := os.ReadFile("../../contrib/identity/testdata/tables.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var others []map[string]any // the tables of the module's resources but the two that seed.json has
-	if err := json.Unmarshal(rows, &others); err != nil {
-		t.Fatal(err)
-	}
-	others = slices.DeleteFunc(others, func(e map[string]any) bool { return e["name"] == "oauth_client" || e["name"] == "oauth_client_secret" })
-	if rows, err = json.Marshal(others); err != nil {
-		t.Fatal(err)
-	}
 	var kek [32]byte
 	_, _ = rand.Read(kek[:])
-	schemas, opts, id, err := Options(t.Context(), pool, r.api, more...)
+	schemas, opts, id, err := Options(t.Context(), r.api, more...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(id.Close)
-	app, err := z0.New(schemas, append(opts, z0.WithSeed(rows), z0.WithSeed(bytes.ReplaceAll(Seed, []byte("http://localhost:3000"), []byte(r.web))), z0.WithKeyEncryptionKey(kek[:]))...)
+	app, err := z0.New(schemas, append(opts, z0.WithPool(pool), z0.WithSeed(bytes.ReplaceAll(Seed, []byte("http://localhost:3000"), []byte(r.web))), z0.WithKeyEncryptionKey(kek[:]))...)
 	if err != nil {
 		t.Fatal(err)
 	}

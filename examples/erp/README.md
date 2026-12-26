@@ -35,8 +35,8 @@ An ERP on z0, built to measure z0 as shipped: twenty cases of an ERP, every rule
 - `z0/app/app.go`: the assembly `main.go` and the tests share: the identity module as the authorization server (`app.Identity`), the
   resources (`app.Schemas`) and the plugins (identity, audit, settings, mail: `app.Plugins`).
 - `z0/app/screens.go`: z0 UI at `/app` (`app.Screens`): the sections of the menu and their icons, the columns of the lists, the colours of a status and the sections of the records.
-- `z0/app/seed/identity.json`: the tables of identity's resources (user, api_key, mail, oauth_client, oauth_grant, signing_key,
-  client_metadata) and the three static clients: `erp-web` (the staff, mode `invitation_only`), `erp-shop` (the customers, mode `open`) and
+- `z0/app/seed/identity.json`: the rows the ERP adds to the tables that come with identity and mail (what its flows and its staff do to an account, the names of the
+  clients, an agent's consent, the mail of an invitation) and the three static clients: `erp-web` (the staff, mode `invitation_only`), `erp-shop` (the customers, mode `open`) and
   `erp-assistant` (ceiling `agent`, a person's consent by a code grant).
 - `z0/app/master/`: customer, vendor, product and staff_member. Staff read and write the master data, in person or through an agent they
   consented to, and approve a vendor in person, which freezes it (no staff write of an approved vendor); a customer reads the products and
@@ -54,7 +54,7 @@ no master record; the records a customer owns (orders, case 17) are the modules'
 - `erptest/`: one world per test on a database made from a template of the app's DDL, with real tokens (see below) and the helpers of a
   request, a table and a flow. A test package calls `erptest.Main` from its `TestMain`.
 
-One permission table per resource across every seed: a module's rows on another module's resource go into the owner's entry.
+One permission table per resource across every seed: a module's rows on another module's resource go into the owner's entry, or extend it.
 
 ## Run
 
@@ -133,8 +133,8 @@ trigger of the resource it runs on.
 |---|---|
 | schema Go (`master.go`) | 72 |
 | logic Go | 0 |
-| assembly Go (`main.go`, `app.go`) | 101 |
-| seed JSON | 55: 11 tables, 37 rows, 3 client records, no flow |
+| assembly Go (`main.go`, `app.go`) | 96 |
+| seed JSON (`identity.json`, 2026-12-26) | 18: 7 rows added to 4 tables of the modules, 3 client records, no flow |
 | SQL | 0 |
 | test harness (`erptest.go`) | 711 |
 | tests (`base_test.go`) | 358 |

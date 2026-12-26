@@ -21,7 +21,7 @@ import (
 
 // The shipped rows: the one source of the rows every test app of this package is built on. They are the rows testdata/tables.json holds (the
 // README's example, started by a test), the module's own seed (identitySeed: session, invitation, login_identity) and the table of mail of
-// testdata/mail.json (examples/identity/seed.json's). A test never writes a table of
+// testdata/mail.json, an application's own. A test never writes a table of
 // the module by hand: it reads the shipped one, derived through Shipped, and a table narrower than the shipped one is put in force through the API of
 // the app (setTable) over the one rig. The functions are exported for the external tests (export_test.go's way).
 
@@ -39,8 +39,7 @@ type shippedEntry struct {
 var shipped = sync.OnceValue(func() map[string]shippedEntry { return parseSeed(readFile("testdata/tables.json")) })
 
 // seeded are the other shipped tables whose rows the tests read: the module's own seed (identitySeed: session, invitation, login_identity) and the
-// table of mail of testdata/mail.json, the one examples/identity/seed.json ships (docs/identity.md "The rows the module needs": an app that lists
-// the mail plugin writes it; contrib/mail ships no rows). The copy is held to the example's by TestTheTestdataCopiesAreTheExamples.
+// table of mail of testdata/mail.json, one an application of v0.7.0 wrote, which takes the place of the mail plugin's own.
 var seeded = sync.OnceValue(func() map[string]shippedEntry {
 	out := parseSeed(identitySeed)
 	mail, ok := parseSeed(readFile("testdata/mail.json"))["mail"]
@@ -51,14 +50,12 @@ var seeded = sync.OnceValue(func() map[string]shippedEntry {
 	return out
 })
 
-// The copies of the example's tables in testdata are the example's, member for member: the table of mail of testdata/mail.json is
-// examples/identity/seed.json's, the table of oauth_client of testdata/example_oauth_client.json (the rows a registrant meets, which differ from
+// The copy of the example's table in testdata is the example's, member for member: the table of oauth_client of testdata/example_oauth_client.json (the rows a registrant meets, which differ from
 // testdata/tables.json's on purpose) is examples/identity/testdata/seed.json's. The example is outside this module: a copy of the module alone (a
 // module zip) has no example to compare with, and the test says it compared nothing.
 func TestTheTestdataCopiesAreTheExamples(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ copy, example, resource string }{
-		{"testdata/mail.json", "examples/identity/seed.json", "mail"},
 		{"testdata/example_oauth_client.json", "examples/identity/testdata/seed.json", "oauth_client"},
 	} {
 		example, err := os.ReadFile("../../" + c.example)
@@ -277,11 +274,10 @@ func own(texts []string) []Row {
 	return out
 }
 
-// ShippedSeed is the seed of an app of m: the shipped table of each resource m declares that testdata/tables.json has one for, but those in omit
-// (an app that ships none of them), their rows changed by the edits in edit (the key is the resource: the start of an app given a table that lacks
+// ShippedSeed is the seed of an app of m: the shipped table of each resource m declares that testdata/tables.json has one for, their rows changed by the edits in edit (the key is the resource: the start of an app given a table that lacks
 // a row the module needs), then the entries extra of the test's own resources (a note). A nil m is a provider's app, which declares every resource
-// testdata/tables.json has a table for. The tables the rig starts on are ShippedSeed(m, nil, nil, noteTable).
-func ShippedSeed(m *Identity, omit []string, edit map[string][]func([]Row) []Row, extra ...string) string {
+// testdata/tables.json has a table for. The tables the rig starts on are ShippedSeed(m, nil, noteTable).
+func ShippedSeed(m *Identity, edit map[string][]func([]Row) []Row, extra ...string) string {
 	declared := map[string]bool{}
 	if m != nil {
 		for _, r := range m.Resources() {
@@ -290,7 +286,7 @@ func ShippedSeed(m *Identity, omit []string, edit map[string][]func([]Row) []Row
 	}
 	var entries []string
 	for _, res := range ShippedResources() {
-		if (m == nil || declared[res]) && !slices.Contains(omit, res) {
+		if m == nil || declared[res] {
 			entries = append(entries, ShippedEntry(res, edit[res]...))
 		}
 	}

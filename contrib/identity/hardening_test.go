@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -248,6 +249,10 @@ func TestCloseWaitsForThePruner(t *testing.T) {
 		m, err := New(context.Background(), pool, Config{Prefix: "/auth", Resource: "https://api.example.com"})
 		if err != nil {
 			t.Fatal(err)
+		}
+		m.Close() // before it is bound there is nothing to stop
+		if err := m.bind(z0.Host{}); err != nil || m.pool != pool {
+			t.Fatalf("bind: %v; the pool New was given is kept: %v", err, m.pool == pool)
 		}
 		m.Close()
 		select {

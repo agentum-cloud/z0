@@ -83,15 +83,11 @@ func Main(m *testing.M) {
 		}
 	}
 	if os.Getenv(ddlEnv) != "" {
-		lazy, err := pgxpool.New(context.Background(), "") // ddl reads the declarations only: the pool never connects
+		id, err := app.Identity(context.Background(), Resource)
 		if err != nil {
 			panic(err)
 		}
-		id, err := app.Identity(context.Background(), lazy, Resource)
-		if err != nil {
-			panic(err)
-		}
-		z0.Run(app.Schemas(id), append(slices.Clone(app.Seed), app.Plugins(id, func(context.Context, mail.Message) error { return nil })...)...) // exits
+		z0.Run(app.All, append(slices.Clone(app.Seed), app.Plugins(id, func(context.Context, mail.Message) error { return nil })...)...) // exits
 	}
 	os.Exit(pgtest.Run(m))
 }
@@ -347,7 +343,7 @@ func New(t *testing.T, opts ...Option) *World {
 	}
 	t.Cleanup(pool.Close) // after the app is closed
 	w := &World{T: t, Pool: pool, Mail: &Mailbox{}, at: cmp.Or(c.at, Resource), tok: map[string]string{}, uid: map[string]string{}}
-	if w.ID, err = app.Identity(ctx, pool, w.at); err != nil {
+	if w.ID, err = app.Identity(ctx, w.at); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.ID.Close)
@@ -359,7 +355,7 @@ func New(t *testing.T, opts ...Option) *World {
 	for _, f := range c.extra {
 		all = append(all, f(w))
 	}
-	if w.App, err = z0.New(app.Schemas(w.ID), all...); err != nil {
+	if w.App, err = z0.New(app.All, all...); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.App.Close)

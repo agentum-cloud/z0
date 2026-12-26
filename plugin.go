@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Plugin is what a plugin brings to an app, given to [WithPlugin]. Fields may be added: build it with field names. A field
@@ -123,6 +124,12 @@ type Plugin struct {
 	OwnerResolve func(tx Tx, key string) (id string, err error)
 	// Storage keeps the bytes of the files in it instead of the default.
 	Storage Storage
+	// Bind is called once, with the app's own [Host] (Experimental), when the app has opened its database and checked its tables, and before anything reads
+	// or writes them: before the owners are declared, the first tables go in force and any Start runs. A plugin that needs the pool, or the names of
+	// all scopes, takes them here, so whoever lists it hands it neither. It is called by every command that opens the database (serve, mcp,
+	// rewrap and init, and [New]) and never by one that reads the declarations alone (ddl, migrate). An error refuses the start and names the
+	// plugin. Given by several plugins, in the order given.
+	Bind func(Host) error
 	// Start runs once after the store is open and the seeds are in force, and before the app serves or delivers a message.
 	// Its context is [App.Context]'s, so it may call [Do], and it carries the start's retry budget (a minute, not a request's 2 s): a module
 	// must not keep it for work after the start, which would get the minute too. Each transaction under it is the app's background work: at most
@@ -147,6 +154,15 @@ type Plugin struct {
 	// to stop when ctx ends. An error is one line on stderr naming the plugin, and the next hour runs it again. Nothing calls it from a cron:
 	// there is no other caller.
 	Prune func(ctx context.Context) error
+}
+
+// Host is what the app gives a plugin when it opens ([Plugin].Bind; Experimental). Fields may be added.
+type Host struct {
+	// Pool is the app's own pool: the one of [WithPool], else the one z0 made of DATABASE_URL, which [App.Close] closes.
+	Pool *pgxpool.Pool
+	// Scopes are the names of all scopes of the app, sorted: those [Scopes] gives for its schemas and its options, so the resources and the routes of
+	// every plugin are in it, whatever the order the plugins are listed in.
+	Scopes []string
 }
 
 // WithPlugin adds a plugin to the app. It registers the plugin's Handler under its Name as [Plugin].Handler says and returns it
@@ -185,6 +201,9 @@ func WithPlugin(p Plugin) (Handler, Option) {
 		}
 		if p.Storage != nil {
 			opts = append(opts, plugStorage(codeStorage{p.Storage, p.Name}))
+		}
+		if p.Bind != nil {
+			c.binds = append(c.binds, pluginBind{p.Name, p.Bind})
 		}
 		if p.Start != nil {
 			opts = append(opts, plugStart(func(ctx context.Context) error { return p.Start(model.WithCode(ctx, p.Name)) }))
@@ -283,6 +302,22 @@ func (c config) schemaList(app []Interface) []Interface {
 		}
 	}
 	return all
+}
+
+// pluginBind is the Plugin.Bind of the plugin named name.
+type pluginBind struct {
+	name string
+	f    func(Host) error
+}
+
+// bind calls the Bind of each plugin, in the order given, with the pool and the scope names of the app, whose resources are rs.
+func (c config) bind(pool *pgxpool.Pool, rs []model.Resource) error {
+	for _, b := range c.binds {
+		if err := b.f(Host{Pool: pool, Scopes: c.scopeNames(rs)}); err != nil {
+			return fmt.Errorf("the plugin %s: %w", b.name, err)
+		}
+	}
+	return nil
 }
 
 // pluginSQL is the Plugin.SQL of the plugin named name.

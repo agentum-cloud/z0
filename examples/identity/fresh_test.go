@@ -76,7 +76,7 @@ func startOn(t *testing.T, files []string, edit string) error {
 			t.Fatal(err)
 		}
 	}
-	m, err := users(ctx, pool, "http://localhost:8080")
+	m, err := users("http://localhost:8080")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,7 +89,7 @@ func startOn(t *testing.T, files []string, edit string) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(types(), m.Plugin(), mailPlugin, pages, z0.WithSeed(seed), z0.WithPool(pool), z0.WithAuth("http://localhost:8080", m.Verify, m.Issuer()),
+	app, err := z0.New(types, m.Plugin(), mailPlugin, pages, z0.WithSeed(seed), z0.WithPool(pool), z0.WithAuth("http://localhost:8080", m.Verify, m.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err == nil {
 		app.Close()

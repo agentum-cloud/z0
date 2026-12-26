@@ -476,7 +476,7 @@ func TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone(t 
 // OAuthClient declares its scopes: a client may carry only scopes the application declares (the operations' scopes and the OIDC ones).
 func TestAClientsScopesAreAmongTheDeclaredOnes(t *testing.T) {
 	t.Parallel()
-	hook := OAuthClient{declared: []string{"notes:read", "openid"}}.Hook()
+	hook := OAuthClient{declared: func() []string { return []string{"notes:read", "openid"} }}.Hook()
 	run := func(scopes string) error {
 		return hook(context.Background(), z0.Request{Op: z0.OpCreate, Kind: z0.KindPerson, Actor: "u"}, map[string]any{"name": "n", "redirect_uris": []any{cb}, "allowed_scopes": scopes,
 			"token_endpoint_auth_method": authNone, "kind_ceiling": "agent", "trusted": false, "pkce_required": true, "signup_mode": signupModeClosed})

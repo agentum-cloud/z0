@@ -37,6 +37,8 @@ type Identity struct {
 	hash      *hasher
 	thr       *throttle
 	dummy     string
+	ownPool   bool       // New was given the pool: bind keeps it
+	binding   sync.Mutex // guards stop and done: a bind and a Close
 	stop      context.CancelFunc
 	done      chan struct{}
 	app       atomic.Pointer[context.Context] // the context of the app that started last: the settings in force, for the pruning goroutine
@@ -52,9 +54,8 @@ type Identity struct {
 	cimdNew   atomic.Int64                                   // of them, the fetches of a document that is not cached: at most cap(cimdSlots) minus the reserved ones
 	spy       atomic.Pointer[func(z0.Request, z0.Principal)] // a test's double (export_test.go) told of each question the module puts to the rows; nil in an app
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
-	live      atomic.Bool
-	paged     atomic.Bool        // the application's pages have the module's session (Session): the login takes a return address
-	tmpl      *template.Template // the module's pages, with its words (templates)
+	paged     atomic.Bool                                    // the application's pages have the module's session (Session): the login takes a return address
+	tmpl      *template.Template                             // the module's pages, with its words (templates)
 	proofMu   sync.Mutex
 	proofVs   []z0.Verifier                                                 // every verifier of another provider [Identity.Linked] was given (under proofMu): the action link verifies the identity proof with each in turn; none until the first
 	allowed   func(context.Context, z0.Request, z0.Principal) error         // z0.Allowed: the questions the module puts to the rows as the person outside a transaction of its own (an end of session, their own grants, the get of a client); a unit test with no app sets a double
@@ -65,8 +66,9 @@ type Identity struct {
 	chunk     int // the rows one chunk of a pass writes (pruneLive, pruneRows); 0 is the pass's own (a test sets 1)
 }
 
-// New starts the module over the database of pool: the app checks at its start that the tables of the module (its resources) and its SQL file
-// ([SQL]) are there. pool must be the primary: the throttle counts its own commits.
+// New makes the module. pool is nil for the application's own pool, which the module is given when the application opens (z0.Plugin.Bind); an
+// application whose pool is not the primary gives one that is, for the throttle counts its own commits. New touches no database: the app checks at
+// its start that the tables of the module (its resources) and its SQL file ([SQL]) are there, and the module works from then on.
 func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*Identity, error) {
 	if err := cfg.check(); err != nil {
 		return nil, err
@@ -82,7 +84,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if cfg.SignupOpen && cfg.Issuer != "" {
 		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients, which a static client's seed record gives) decides who may sign up")
 	}
-	m := &Identity{pool: pool, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, askIn: z0.AllowedIn, hash: newHasher()}
+	m := &Identity{pool: pool, ownPool: pool != nil, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, askIn: z0.AllowedIn, hash: newHasher()}
 	m.thr, m.tmpl = &throttle{m: m}, m.templates()
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
@@ -90,20 +92,42 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		return nil, err
 	}
 	m.dummy = dummy // the signing keys that exist are opened by the start of the app (start), before a new one is made: through core, which holds the key encryption key
-	pctx, stop := context.WithCancel(context.Background())
-	m.stop, m.done = stop, make(chan struct{})
-	go func() { defer close(m.done); m.thr.prune(pctx, time.Minute) }()
-	m.live.Store(true)
 	return m, nil
 }
 
-// Close stops the pruning goroutine and ends the throttle. It leaves the
-// pool open.
-func (m *Identity) Close() {
-	if m.live.Swap(false) {
+// bind takes from the application that opens what New was not given (z0.Plugin.Bind): its pool, and with no [WithScopes] the names of its scopes, those of
+// every plugin among them; then it starts the pruning goroutine. The two names of /userinfo are left out: who holds openid has them (userinfoScopes), and nobody else.
+// An application that was refused later in its start may be made again with the same module, so a second bind takes the place of the first.
+func (m *Identity) bind(h z0.Host) error {
+	m.binding.Lock()
+	defer m.binding.Unlock()
+	m.halt()
+	if !m.ownPool {
+		m.pool = h.Pool
+	}
+	if !m.opt.scopesGiven {
+		m.opt.scopes = slices.DeleteFunc(slices.Clone(h.Scopes), func(s string) bool { return slices.Contains(userinfoScopes, s) })
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	m.stop, m.done = stop, make(chan struct{})
+	go func(done chan struct{}) { defer close(done); m.thr.prune(ctx, time.Minute) }(m.done)
+	return nil
+}
+
+// halt ends the pruning goroutine of the bind before, when there was one.
+func (m *Identity) halt() {
+	if m.stop != nil {
 		m.stop()
 		<-m.done
 	}
+}
+
+// Close stops what the start of the application began in the module, the pruning goroutine; call it before you close the application or the pool. It
+// leaves the pool open. A program that ends with z0.Run needs none.
+func (m *Identity) Close() {
+	m.binding.Lock()
+	defer m.binding.Unlock()
+	m.halt()
 }
 
 // Resources are the schema types the module declares. [Identity.Plugin] brings them to the app (z0.Plugin.Schemas), so the app need not list them; one
@@ -112,7 +136,7 @@ func (m *Identity) Resources() []z0.Interface {
 	own := []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}, Passkey{}}
 	if m.provider() {
 		n := m.scopeLen()
-		own = append(own, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes(), algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{scopeLen: n}, ClientMetadata{scopeLen: n})
+		own = append(own, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes, scopeLen: n, algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{scopeLen: n}, ClientMetadata{scopeLen: n})
 	}
 	return append(own, m.privateSchemas()...)
 }
@@ -145,7 +169,7 @@ func (m *Identity) needs() []z0.Need {
 
 // Plugin is what the application passes to z0.New or z0.Run next to its schemas, z0.Run(schema.All, m.Plugin()): the module's handler named
 // identity (the handle m keeps for its writes as itself), the routes (and the settings of the token lifetimes, and the lookup of the owners
-// the deploy declares: an address is its user, made unverified with no password when there is none), the first table of session and, for a provider,
+// the deploy declares: an address is its user, made unverified with no password when there is none), the first table of each resource (tables.go) and, for a provider,
 // the start. The person's own writes of a user are routes, overrides of the actions of the user (POST /users/{id}/change_password,
 // request_email_change, enrol_authenticator, confirm_authenticator, remove_authenticator, regenerate_recovery_codes and end_other_sessions); the
 // administrator's are core's POST /users/{id}/{action}, but reset_factors, an override too. The paths of a person's sessions (GET /sessions, GET and DELETE
@@ -153,7 +177,7 @@ func (m *Identity) needs() []z0.Need {
 // [Identity.routes]: each its operationId, its OpenAPI entry and its way of authenticating.
 func (m *Identity) Plugin() z0.Option { return m.plug }
 
-// plugin is the [z0.Plugin] of the module: with the seed of session (session_ask.go; an app's own seed may not name that resource) and, for a
+// plugin is the [z0.Plugin] of the module: with the first tables of its resources (tables.go; an app's own table of one takes its place) and, for a
 // provider, with the start (the first key of each algorithm, after the app checked the rows of the module, before it serves) and with
 // the Prune of the hourly loop (the expired rows, the scheduled rotation of the keys). The start of every module warns of an owner set that names no
 // live person. A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
@@ -177,7 +201,8 @@ func (m *Identity) plugin() z0.Plugin {
 		Routes:       m.routes(),
 		Settings:     slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
 	}
-	p.Seed = identitySeed
+	p.Seed = m.seed()
+	p.Bind = m.bind
 	p.SQL = SQL
 	p.Prune = func(ctx context.Context) error { _, err := m.prune(ctx); return err }
 	p.Start = m.start // the warning of an owner set with no live person; for a provider, the keys
@@ -240,8 +265,8 @@ var loginMethods = []string{amrPassword, amrEmail, amrOTP, amrMFA, amrHWK}
 // no profile claim, so it neither advertises nor grants it (OpenID Core 5.4: a scope granted asks for its claims at /userinfo).
 var oidcScopes = []string{"openid", "email", "offline_access"}
 
-// declaredScopes are the scopes a client of this provider may be allowed: the ones the application declares (WithScopes, normally
-// z0.Scopes(schemas)) and the OIDC ones, which no operation asks for: a client token that holds only those is refused every operation,
+// declaredScopes are the scopes a client of this provider may be allowed: the application's (all of them, from the bind on, or those of WithScopes)
+// and the OIDC ones, which no operation asks for: a client token that holds only those is refused every operation,
 // and /userinfo, which is no resource operation, still answers it. A client's scopes are cut to them at the Hook of its row and again
 // at every issue.
 func (m *Identity) declaredScopes() []string { return slices.Concat(m.opt.scopes, oidcScopes) }

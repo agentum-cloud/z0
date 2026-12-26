@@ -66,7 +66,7 @@ Each flow needs rows on resources that identity owns. The hire flow creates an `
 lists and disables users and gets and revokes the invitation the hire kept. A flow that creates a record naming a user, or names one in a
 write, must be able to get that user; a write that keeps the reference reads nothing of it (`docs/relations.md`, "A target that leaves the
 scope"). Case 16's deny row lives on `session`.
-- **`user`**: the app's seed holds its table (`seed/identity.json`), and the module's rows are there, appended to it: `flows-get-users`
+- **`user`**: its table comes with the identity plugin, and `seed/identity.json` extends it with the module's rows: `flows-get-users`
   (the `get` of every flow of the module that reads a user, and agents-sponsor-gone's, one row with `in`), `people-flows-list-users` (the
   hire's and the offboard's `list`) and `people-offboard` (its `disable`, of the user the hire invited: its inputs `people_hired` and
   `people_invited`, above).

@@ -579,8 +579,9 @@ func (Parcel) Fields() []z0.Field { return []z0.Field{z0.String("n").MaxLen(20)}
 const parcels = `CREATE TABLE "parcels" ("id" uuid PRIMARY KEY, "version" bigint NOT NULL, "created_at" timestamptz NOT NULL, "updated_at" timestamptz NOT NULL, "created_by" text,
 	"created_kind" text, "created_via" text, "updated_by" text, "deleted_at" timestamptz, "deleted_by" text, "n" text NOT NULL)`
 
-// An application that runs, and had no mail, adds the plugin with its rows: they are in force in the start that adds it, so the start passes the plugin's
-// Need while the program before it still runs, and the first message is delivered. Without the rows the start is refused and leaves nothing.
+// An application that runs, and had no mail, adds the plugin with one line: its table is in force in the start that adds it, so the start passes the plugin's
+// Need while the program before it still runs, and the first message of a module is delivered. A table of the application's that lacks the plugin's row is
+// refused and leaves nothing.
 func TestAnAppThatRunsAddsThePlugin(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -617,17 +618,57 @@ func TestAnAppThatRunsAddsThePlugin(t *testing.T) {
 	}
 	before := names()
 	_, plug := mail.New(g.sink.send)
-	if _, err := start(plug); err == nil || !strings.Contains(err.Error(), `the handler "mail" has no row`) || !strings.Contains(err.Error(), "nothing of it is written") {
-		t.Fatalf("the plugin without its rows: %v, want it refused", err)
+	if _, err := start(plug, z0.WithSeed(seed(rowWriter))); err == nil || !strings.Contains(err.Error(), `the handler "mail" has no row`) || !strings.Contains(err.Error(), "nothing of it is written") {
+		t.Fatalf("the plugin on a table without its row: %v, want it refused", err)
 	}
 	if n := names(); n != before {
 		t.Errorf("the refused start left %d names, want %d", n, before)
 	}
 	_, plug = mail.New(g.sink.send)
-	if g.app, err = start(plug, z0.WithSeed(seed(rowMail, rowWriter))); err != nil {
-		t.Fatalf("the plugin with its rows: %v", err)
+	if g.app, err = start(plug); err != nil {
+		t.Fatalf("the plugin with its own table: %v", err)
 	}
 	if s := g.ends(g.write(msg("a@example.com"))); s != "sent" || g.sink.count() != 1 {
 		t.Errorf("the first message: %s, %d sends", s, g.sink.count())
+	}
+}
+
+// The plugin's own table: a module of the program writes a mail, as itself and for a person, and the plugin ends it. Nobody else writes one, whoever they are and
+// whatever their token holds, nor a flow; and nobody reads one.
+func TestTheTableOfThePlugin(t *testing.T) {
+	t.Parallel()
+	g, err := build(t, []byte(`[]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := g.ends(g.write(msg("a@example.com"))); s != "sent" {
+		t.Errorf("a module's mail: %s", s)
+	}
+	person := z0.Principal{Actor: "alice", Kind: z0.KindPerson}
+	ctx := g.app.Context(context.Background())
+	create := func(as z0.Authority) error {
+		return z0.Do(ctx, as, func(tx z0.Tx) error { _, err := tx.Create("mail", msg("b@example.com")); return err })
+	}
+	if err := create(z0.AsHandlerFor(g.writer, person)); err != nil {
+		t.Errorf("a module that acts for a person: %v", err)
+	}
+	for name, who := range map[string]z0.Principal{
+		"a person": person, "an agent": {Actor: "alice", Kind: z0.KindAgent, Via: "assistant"}, "a service, as a flow is": {Actor: "f", Kind: z0.KindService},
+		"the owner": {Actor: "owner", Kind: z0.KindPerson, Scopes: []string{"mails:create", "mails:list", "mails:read"}},
+	} {
+		if err := create(z0.As(who)); !errors.Is(err, z0.ErrForbidden) {
+			t.Errorf("%s writes a mail: %v, want it refused", name, err)
+		}
+		for _, q := range []z0.Request{{Resource: "mail", Op: z0.OpCreate, New: msg("b@example.com")}, {Resource: "mail", Op: z0.OpList}} {
+			if err := z0.Allowed(ctx, q, who); !errors.Is(err, z0.ErrForbidden) {
+				t.Errorf("%s asks to %s: %v, want it refused", name, q.Op, err)
+			}
+		}
+	}
+	if err := z0.Allowed(ctx, z0.Request{Resource: "mail", Op: z0.OpCreate, New: msg("b@example.com")}, z0.Principal{}); !errors.Is(err, z0.ErrForbidden) {
+		t.Errorf("a visitor writes a mail: %v", err)
+	}
+	if c, body := g.as("alice", "POST", "/mails", `{"to":"b@example.com","purpose":"reset","code":"1"}`); c != 403 {
+		t.Errorf("a token with every scope of mail: %d %s", c, body)
 	}
 }

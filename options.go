@@ -53,6 +53,7 @@ type config struct {
 	decisionsErr   error                         // a login method Plugin.LoginMethods refuses
 	marks          []*handlerMark                // Plugin.Handler, in the order given: the name and the needs of each; checked by config.check
 	starts         []func(context.Context) error // Plugin.Start, in the order given
+	binds          []pluginBind                  // Plugin.Bind, in the order given; called by openStore
 	prunes         []pruneJob                    // Plugin.Prune, in the order given
 	seedMakers     map[string][]Handler          // the Handlers of the plugins that declare each resource in their Schemas, by name: a seed record is made as its one
 

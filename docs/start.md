@@ -260,8 +260,8 @@ An agent can also write the app with you. `z0 init` left an `AGENTS.md` that lea
 
 ## 7. Before you serve anyone
 
-1. **Sign-in.** Delete `dev.go` and its call in `main.go`. Then either connect the [identity provider](auth.md) you have, or add
-   [users, passkeys and API keys](identity.md) to the app, which mails its codes through [any SMTP server](identity.md#mail). Begin with a new database, whose owner is a real account
+1. **Sign-in.** Delete `dev.go` and its call in `main.go`. Then either connect the [identity provider](auth.md) you have, or list the module of
+   [users, passkeys and API keys](identity.md#install) in `main.go`, and the one that mails its codes through [any SMTP server](identity.md#mail): a line each, for they bring their own rules. Begin with a new database, whose owner is a real account
    (`go run . init --owner ID`): nobody is `ann` any more.
 2. **Rules.** `signed-in` now opens every invoice to every account that can sign in. Say who works with invoices ([policy](policy.md)).
    With an account you have screens too, and write no front end: [z0 UI](ui.md) draws the lists, the forms and the approvals from `z0/schema`. You say what the

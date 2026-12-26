@@ -42,10 +42,21 @@ func (Setting) Fields() []z0.Field {
 	}
 }
 
+// firstTable is the first permission table of the resource: the owners read the settings and change them, and nobody else does either. An
+// application widens it by an entry of its seed marked "extend", or gives a table of its own.
+//   - owners-read: a program of an owner's may look too. A Redacted value is shown to nobody until a row of the application says to whom.
+//   - owners-change: an owner in person, for a setting can open the sign-up or shorten a login; no key and no agent of theirs. The two keys that erase data
+//     for good are left out: such a change is for two people (examples/settings-approval).
+const firstTable = `[{"name":"setting","resource":"setting","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
+	{"key":"owners-read","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.owner","eq":true},{"field":"redacted","eq":false}]},"then":{"effect":"allow"}},
+	{"key":"owners-change","when":{"all":[{"field":"$request.action","in":["create","patch","delete"]},{"field":"$actor.owner","eq":true},{"field":"redacted","eq":false},
+		{"field":"base","not_in":["z0.data.keep_for","z0.data.erase_after"]},{"field":"$request.kind","eq":"person"},
+		{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","oauth"]}]},"then":{"effect":"allow"}}]}}]`
+
 // Plugin is what an app gives z0.Run, z0.Run(schema.All, settings.Plugin()): the resource [Setting], which core reads as the store of the
-// overrides. It keeps no handle: its handler writes nothing as itself.
+// overrides, with its first permission table. It keeps no handle: its handler writes nothing as itself.
 func Plugin() z0.Option {
-	_, o := z0.WithPlugin(z0.Plugin{Name: "settings", Schemas: []z0.Interface{Setting{}}, SettingsResource: "settings"})
+	_, o := z0.WithPlugin(z0.Plugin{Name: "settings", Schemas: []z0.Interface{Setting{}}, Seed: []byte(firstTable), SettingsResource: "settings"})
 	return o
 }
 

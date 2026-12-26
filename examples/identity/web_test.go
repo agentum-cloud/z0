@@ -6,7 +6,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -26,12 +25,12 @@ import (
 	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
-// webSeed is the example's seed with the rows the browser tests need: a note opens, and is made, after a sign-in of the last ten minutes only, the list
+// webSeed is the rows the browser tests need beside the example's and the modules': a note opens, and is made, after a sign-in of the last ten minutes only, the list
 // of a person's consents after one with a second factor, and every person may do to an account and to a stopped run what an administrator does.
-func webSeed(t *testing.T) []byte {
-	t.Helper()
+func webSeed() []byte {
 	// the allow row beside each: a read is answered with the challenge when the request alone decides it, not a field of the record
-	rows := map[string]string{
+	var out []string
+	for resource, rows := range map[string]string{
 		"note": `[{"key":"recent-sign-in","when":{"all":[{"field":"$request.action","in":["get","create"]},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}},
 			{"key":"persons-open","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 		"oauth_grant": `[{"key":"second-factor","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}},
@@ -39,37 +38,13 @@ func webSeed(t *testing.T) []byte {
 		"user": `[{"key":"persons-read-accounts","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},
 			{"key":"persons-run-accounts","when":{"all":[{"field":"$request.action","in":["disable","end_sessions","reset_factors"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},
 			{"key":"persons-enable-accounts","when":{"all":[{"field":"$request.action","eq":"enable"},{"field":"$old.disabled_at","ne":null},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
+		// core seeds a table of its own for the runs of the flows
+		"flow_run": `[{"key":"persons-run-flows","when":{"all":[
+			{"field":"$request.action","in":["get","list","retry","compensate","terminate","settle","patch"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
+	} {
+		out = append(out, `{"name":"test-`+resource+`","resource":"`+resource+`","extend":true,"table":{"rows":`+rows+`}}`)
 	}
-	var entries []map[string]any
-	if err := json.Unmarshal(seed, &entries); err != nil {
-		t.Fatal(err)
-	}
-	for _, e := range entries {
-		table, ok := e["table"].(map[string]any)
-		row, wanted := rows[e["resource"].(string)]
-		if !ok || !wanted {
-			continue
-		}
-		var first []any
-		if err := json.Unmarshal([]byte(row), &first); err != nil {
-			t.Fatal(err)
-		}
-		table["rows"] = append(first, table["rows"].([]any)...)
-		delete(rows, e["resource"].(string))
-	}
-	if len(rows) > 0 {
-		t.Fatalf("the seed has no table for %v", rows)
-	}
-	var runs map[string]any // core seeds a table of its own for the runs of the flows, which this adds to
-	if err := json.Unmarshal([]byte(`{"name":"test-runs","resource":"flow_run","extend":true,"table":{"rows":[{"key":"persons-run-flows","when":{"all":[
-		{"field":"$request.action","in":["get","list","retry","compensate","terminate","settle","patch"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]}}`), &runs); err != nil {
-		t.Fatal(err)
-	}
-	b, err := json.Marshal(append(entries, runs))
-	if err != nil {
-		t.Fatal(err)
-	}
-	return b
+	return []byte("[" + strings.Join(out, ",") + "]")
 }
 
 // webApp serves this app as main wires it over TLS on https://localhost, on a database of its own, with one route of the tests', and gives its address.
@@ -78,7 +53,7 @@ func webApp(t *testing.T) string {
 	pool := migrated(t)
 	srv := httptest.NewUnstartedServer(nil)
 	base := "https://localhost" + srv.Listener.Addr().String()[strings.LastIndex(srv.Listener.Addr().String(), ":"):]
-	id, err := users(t.Context(), pool, base)
+	id, err := users(base)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -101,7 +76,7 @@ func webApp(t *testing.T) string {
 		sent.Store(m.To+" "+m.Purpose, about)
 		return nil
 	})
-	app, err := z0.New(types(), id.Plugin(), pages, mailPlugin, people(t, pool, &sent), z0.WithSeed(webSeed(t)), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
+	app, err := z0.New(types, id.Plugin(), pages, mailPlugin, people(t, pool, &sent), z0.WithSeed(seed), z0.WithSeed(webSeed()), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
 		t.Fatal(err)

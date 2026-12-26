@@ -10,11 +10,11 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// New adds no scope of its own, so a module made with no WithScopes has no scope to give. A client that
+// New adds no scope of its own: before an application binds the module, and with a WithScopes of no name after it too, it has no scope to give. A client that
 // makes itself known and asks for no scope, by a dynamic registration or by a client metadata document (both read by checkMeta, the one function),
 // gets every scope the module may give: here the OpenID ones alone, and none of the names of the module's own resources and routes (api_keys:create,
 // passkeys:delete, users:delete...), which would let a third party with a person's consent mint keys or delete passkeys.
-func TestWithNoWithScopesAClientThatAsksNoScopeHoldsNoneOfTheModulesNames(t *testing.T) {
+func TestWithNoScopesAClientThatAsksNoScopeHoldsNoneOfTheModulesNames(t *testing.T) {
 	t.Parallel()
 	m := provider(t, newDB(t, nil), "https://id.example.com")
 	own, err := z0.Scopes(m.Resources())

@@ -33,18 +33,13 @@ type deployRig struct {
 	*tokRig
 	mails inbox
 	extra []z0.Option
-	// the table of user a later start ships: the shipped one, edited (userEdit), or none (noUser)
+	// the table of user a later start ships: the shipped one, edited (userEdit)
 	userEdit []func([]identity.Row) []identity.Row
-	noUser   bool
 }
 
-// options is the shipped seed with note's table and extra; the table of user is the shipped one, edited by d.userEdit, or none when d.noUser.
+// options is the shipped seed with note's table and extra; the table of user is the shipped one, edited by d.userEdit.
 func (d *deployRig) options() []z0.Option {
-	var omit []string
-	if d.noUser {
-		omit = []string{"user"}
-	}
-	seed := z0.WithSeed([]byte(identity.ShippedSeed(d.m, omit, map[string][]func([]identity.Row) []identity.Row{"user": d.userEdit}, noteTable)))
+	seed := z0.WithSeed([]byte(identity.ShippedSeed(d.m, map[string][]func([]identity.Row) []identity.Row{"user": d.userEdit}, noteTable)))
 	return append(append([]z0.Option{seed}, d.extra...), mailOptions(d.mails.send)...) // every instance of the deploy lists the mail plugin
 }
 
@@ -122,7 +117,7 @@ func liveID(t *testing.T, pool *pgxpool.Pool, email string) string {
 // tablesNaming counts the active versions that let id in as an owner: their table reads $actor.owner, and id is of the newest declaration.
 func tablesNaming(t *testing.T, pool *pgxpool.Pool, id string) string {
 	t.Helper()
-	return ownerText(t, pool, `SELECT count(*)::text FROM decision_versions v JOIN decisions d ON d.active_version_id = v.id WHERE v.deleted_at IS NULL AND v."table"::text LIKE '%$actor.owner%'
+	return ownerText(t, pool, `SELECT count(*)::text FROM decision_versions v JOIN decisions d ON d.active_version_id = v.id WHERE v.deleted_at IS NULL AND v."table"::text LIKE '%$actor.owner%' AND d.resource <> 'invitation' -- the module's own names the owners too
 		AND (SELECT ids::jsonb ? $1 FROM z0_owner ORDER BY "at" DESC, id DESC LIMIT 1)`, id)
 }
 
@@ -462,7 +457,7 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 			t.Fatal(err)
 		}
 		os.Args = []string{"app", "init", "--owner", "Ann@Example.com"}
-		z0.Run(append(m.Resources(), Note{}), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil, nil, noteTable))))
+		z0.Run(append(m.Resources(), Note{}), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil, noteTable))))
 	}
 	d := newDeploy(t, "")
 	child := exec.Command(os.Args[0], "-test.run=^TestInitOwnerIsTheDeclaration$")
@@ -562,34 +557,27 @@ func TestTheShippedTableKeyChangesNoOtherQuestion(t *testing.T) {
 }
 
 // The live table of user admits the module's create (the first deploy's seed), but the app that now deploys ships
-// a table that denies it, or none: a new address is refused ("forbidden", closed with no fallback to the live table) and nothing is written;
+// a table that denies it: a new address is refused ("forbidden", closed with no fallback to the live table) and nothing is written;
 // an existing user is not asked of the table, so the hand-over to carol starts. (The same start with ann's set again is no declaration.)
 //
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestAHandOverIsRefusedWhenTheShippedTableDeniesTheCreate(t *testing.T) {
-	for name, ship := range map[string]func(*deployRig){
-		"a shipped table that denies": func(d *deployRig) { d.userEdit = []func([]identity.Row) []identity.Row{identity.After(deniedWithKey)} },
-		"no shipped table of user":    func(d *deployRig) { d.noUser = true },
-	} {
-		t.Run(name, func(t *testing.T) {
-			d := newDeploy(t, annMail)
-			ship(d)
-			before := written(t, d.pool)
-			if _, err := d.start(t, bobMail); err == nil || !strings.Contains(err.Error(), "forbidden") {
-				t.Errorf("the start with a new address: %v, want forbidden", err)
-			}
-			if now := written(t, d.pool); now != before {
-				t.Errorf("a refused start wrote: %s, was %s", now, before)
-			}
-			ch, code := d.signup(t, d.mails, "carol@example.com", "carol's own password 1")
-			if c, out := d.prove(t, ch, "carol@example.com", "verify", code, ""); c != 200 {
-				t.Fatalf("carol's proof: %d %v", c, out)
-			}
-			d.restart(t, "carol@example.com")
-			if n := tablesNaming(t, d.pool, liveID(t, d.pool, "carol@example.com")); n != d.coreTables(t) {
-				t.Errorf("tables naming carol: %s, want %s", n, d.coreTables(t))
-			}
-		})
+	d := newDeploy(t, annMail)
+	d.userEdit = []func([]identity.Row) []identity.Row{identity.After(deniedWithKey)}
+	before := written(t, d.pool)
+	if _, err := d.start(t, bobMail); err == nil || !strings.Contains(err.Error(), "forbidden") {
+		t.Errorf("the start with a new address: %v, want forbidden", err)
+	}
+	if now := written(t, d.pool); now != before {
+		t.Errorf("a refused start wrote: %s, was %s", now, before)
+	}
+	ch, code := d.signup(t, d.mails, "carol@example.com", "carol's own password 1")
+	if c, out := d.prove(t, ch, "carol@example.com", "verify", code, ""); c != 200 {
+		t.Fatalf("carol's proof: %d %v", c, out)
+	}
+	d.restart(t, "carol@example.com")
+	if n := tablesNaming(t, d.pool, liveID(t, d.pool, "carol@example.com")); n != d.coreTables(t) {
+		t.Errorf("tables naming carol: %s, want %s", n, d.coreTables(t))
 	}
 }
 
