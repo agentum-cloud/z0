@@ -361,7 +361,7 @@ A Hook sees the value as Go values and must write it back as the same: `map[stri
 `Secret()` is for a value the app reads back and no one else may: a TOTP key, a PIN, a token for a provider. A create, a replace or a patch writes it, the store keeps it, and the code that owns the resource sees it (below).
 
 **A value that is only compared is not a Secret.** A random key is a [Digest](#digest) (a SHA-256 is enough for 256 random bits). A low-entropy one such as a password is a hash a module keeps (argon2id).
-A password hash belongs in a module's own table, not in a resource: see "A module ships its tables in a schema of its own", as `contrib/identity` does.
+A password hash belongs in a module's own table, not in a resource: see "A module declares its tables, and ships its rules as one SQL file", as `contrib/identity` does.
 
 **It is in no answer:**
 
@@ -1311,7 +1311,7 @@ With `WithAuth` every path but `/healthz`, `/_explorer` and the two metadata doc
 **Where it runs.** After the 30 second deadline and the `Host` and `Origin` check (a request of a foreign `Host` never reaches it), and before every path: the API, `/openapi.json`, the explorer, `/mcp`, `/healthz` and the public `Route`s of the plugins.
 At those `Route`s it sees no `Authorization` header and no principal. The two metadata documents of `WithAuth` are served by z0 outside it.
 
-- **An authentication middleware also guards `/healthz`**: let that path through, or the probe of the orchestrator fails. So are the paths of the public `Route`s, which carry no token.
+- **An authentication middleware also guards `/healthz`**: let that path through, or the probe of the orchestrator fails. Let the paths of the public `Route`s through too: they carry no token.
 - The call of `/mcp` to the API is inside the process and does not run it again, but the actor it set with `WithActor` arrives there. The command `mcp` does not run it: it has `Z0_ACTOR`.
 - `Run` takes the option as `New` does and keeps its limits, graceful shutdown and commands. `nil` is refused (`New` returns an error; `serve` and `mcp` exit 2; `ddl` and `migrate` never open the store and do not check it).
 - A middleware that wraps the `http.ResponseWriter` should give it an `Unwrap() http.ResponseWriter` method, so `http.NewResponseController` reaches `Flush` and the answer of `/mcp` is not held back.
@@ -1743,7 +1743,7 @@ The two combine, each once. An unknown name, a repeated parameter or another par
 
 | `retry` | What to do | Codes |
 |---|---|---|
-| `no` | nothing: the request is wrong as it is | |
+| `no` | not the same request again: do what `fix` says | every other |
 | `same` | send the same request again, with the same `Idempotency-Key` | `contention`, `outcome_unknown` |
 | `later` | narrow the request, or send it again after the `Retry-After` | `timeout`: a read past its limit, or a write whose first try outlasted the 2 s retry budget, which is slow and not contended |
 | `after_read` | read the record for its version, then send | `precondition_failed`, `stale` |

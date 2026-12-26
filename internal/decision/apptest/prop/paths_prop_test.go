@@ -205,7 +205,7 @@ func kept(w *apptest.World, t *twin) string {
 	return string(b)
 }
 
-// masked says the caller's document of t hides a field: its controls are probed on the masked record (docs/policy.md, "The fields a read
+// masked says the caller's document of t hides a field: its controls are probed on the masked record (docs/policy-reference.md, "The fields a read
 // shows"), so a row that reads a hidden field offers as if it were empty, where the write itself reads the stored value.
 func masked(w *apptest.World, t *twin, doc []byte) bool {
 	w.T.Helper()

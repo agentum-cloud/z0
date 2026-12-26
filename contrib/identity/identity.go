@@ -148,11 +148,11 @@ func (m *Identity) Resources() []z0.Interface {
 // app refuses naming the missing one; docs/identity.md "The rows the module needs"). A write of the module that goes through the
 // engine as the handler itself adds its Need here.
 func (m *Identity) needs() []z0.Need {
-	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends after its commit, the hourly prune of the keys that expired; the create of a user (its actions of userConfirms are Confirms: no row); the record of each login
+	own := []z0.Need{{Resource: "api_key", Op: z0.OpDelete}, {Resource: "user", Op: z0.OpCreate}, {Resource: "session", Op: z0.OpCreate}, // a revoked key, the keys a password reset ends in its transaction, the hourly prune of the keys that expired; the create of a user (its actions of userConfirms are Confirms: no row); the record of each login
 		{Resource: "session", Op: z0.OpDelete},                                                       // the hourly prune of the records whose family lapsed
 		{Resource: "user", Op: z0.OpGet},                                                             // check A of every write of the module that names a user (a session, a link, a consent, a machine client) reads the target as the module: the edge's target is read as itself
 		{Resource: "user", Op: userActionResetFactors},                                               // the override of an administrator's factor reset, after the rows judged the administrator (z0.Allowed)
-		{Resource: "login_identity", Op: z0.OpCreate}, {Resource: "login_identity", Op: z0.OpDelete}, // the link the action link makes; the links a credential change ends after its commit
+		{Resource: "login_identity", Op: z0.OpCreate}, {Resource: "login_identity", Op: z0.OpDelete}, // the link the action link makes; the links a credential change ends in its transaction
 		{Resource: "passkey", Op: z0.OpDelete}} // the passkeys a cut deletes (a factor reset, the proof of an address)
 	if !m.provider() {
 		return own // the grants and the rest are the provider's

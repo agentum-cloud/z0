@@ -18,7 +18,7 @@ import (
 
 var sqlBlock = regexp.MustCompile("(?s)```sql\n(CREATE SCHEMA identity;.*?)```")
 
-// A module ships its tables in a schema of its own (docs/schema.md, "A module ships its tables in a schema of its
+// Hand-written tables go in a schema of their own (docs/schema.md, "An app's own hand-written tables go in a schema of their
 // own"): the SQL of the doc, as a hand-written file beside the generated ones, survives Check, Diff and Lint, also
 // when a resource it points to changes later and when the module adds a file in a later version; the same table in
 // `public` is dropped.

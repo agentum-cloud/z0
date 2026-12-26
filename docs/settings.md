@@ -30,7 +30,7 @@ n := MaxPage.Get(ctx) // 50 until an administrator stores another value
 **What `Redacted` hides:**
 
 - **In the list of settings**: its default and, for a string, its allowed values, for a number its `minimum` and `maximum`.
-- **In a logged line**: the value and the bound.
+- **In an error of z0's and a logged line**: the value and the bound.
 - **In a request to approve a change of it** (or of a key the release no longer declares): `value` in its `input` is `true`, and the request holds only a digest of the value.
   So a caller who cannot read the setting learns nothing of it from the request. Its `record_id` is an id, not a secret, and shows.
 

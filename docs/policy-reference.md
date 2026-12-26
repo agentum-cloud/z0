@@ -729,7 +729,7 @@ A table deeper than K, or a lower K later, fails closed on reads.
 
 The `ne null` matters: without it one live grant with no `user` leaves `mine` not computable for every request ("What makes a `where` uncomputable", below). A field declared required needs none.
 
-**What a walk costs.** Each number is of one run.
+**What a walk costs:**
 
 - **A path over a join resource needs an index on its key edge.** z0 declares one for every edge (`z0.To`), so a database that matches `migrate diff` has it, and the start only warns when it is missing.
   Without it every step of the walk scans the whole join table: on 10,000 links, a list of 1,000 records took 3.8 s against 31 ms.
@@ -1344,13 +1344,12 @@ And a row must name its handler: with no `$request.handler` atom it does not tel
 A module that checks a fact with its own code (a code it sent, a one-time password it verified) writes the result as itself, and no table decides it.
 `Handler.Confirms` lists the actions of the handler's `Only` that confirm such a fact (`z0.Need{Resource, Op: action}`). The handler's own write of one is admitted before any row is asked, so it needs no row, allow or deny, and no `Need`. The app's tables stay about people.
 
-It is admitted only when all of these hold, and else goes to the rows:
+It is admitted only when all of these hold. Its `Only` owner is the request's handler; and each of the others, when it does not hold, sends the write to the rows:
 
-- **The write is a PATCH of that action**: a route to it, `Tx.Action`, or a PATCH whose edge is that action. A PUT that makes the edge is not.
-- Its `Only` owner is the request's handler.
-- **Nobody is behind the request**: no actor, no agent, the kind `unknown`, and not a visitor. `AsHandlerFor` with a person, an agent or the empty principal is not.
-- It is an outer write: a Hook's write inside the module's `Do` is not.
-- The record holds no effect of another action of the resource, its Input or its edge.
+- **The write is a PATCH of that action**: a route to it, `Tx.Action`, or a PATCH whose edge is that action. A PUT that makes the edge goes to the rows.
+- **Nobody is behind the request**: no actor, no agent, the kind `unknown`, and not a visitor. `AsHandlerFor` with a person, an agent or the empty principal goes to the rows.
+- **It is an outer write**: a Hook's write inside the module's `Do` goes to the rows.
+- **The record holds no effect of another action** of the resource: another action's Input or edge goes to the rows.
 
 What stays:
 

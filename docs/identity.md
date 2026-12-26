@@ -544,7 +544,7 @@ All are live. The default is the `Config` field, or the number the module always
 
 | Setting | Default | Bounds | What it is |
 |---|---|---|---|
-| `identity.signup.open` | `Config.SignupOpen` | | off, `POST /signup` is 404. Only without the provider: with `Config.Issuer` the setting does not exist and the mode of each client decides |
+| `identity.signup.open` | `Config.SignupOpen`: off | | whether anybody may sign up; off, `POST /signup` is 404. Only without the provider: with `Config.Issuer` the setting does not exist and the mode of each client decides |
 | `identity.login.allow_unverified` | `Config.AllowUnverifiedLogin` | | whether a user with an unverified address may log in |
 | `identity.otp.ttl` | 10 minutes | 1 minute to 1 hour | the life of a mailed code |
 | `identity.otp.attempts` | 3 | 1 to 10 | the guesses one code judges |
@@ -1137,8 +1137,8 @@ An administrator turns it off with the setting `mail.send.enabled`: a message is
 
 ### When a message can be lost
 
-**A notice is never lost.** A notice of a change the person asked for is a row of `mail` in the transaction of that change (`password_changed`, `email_changed`, `login_linked`, `factor_added`, `factor_removed`, `recovery_code_used`).
-It is queued at the commit and never before it, and it needs no slot. So a crash, a full queue or a flood of requests for codes never loses it, and a change that rolls back tells nothing.
+**A crash, a full queue or a flood of requests for codes never loses a notice of a change the person asked for.** It is a row of `mail` in the transaction of that change (`password_changed`, `email_changed`, `login_linked`, `factor_added`, `factor_removed`, `recovery_code_used`).
+It is queued at the commit and never before it, and it needs no slot. A change that rolls back tells nothing.
 
 - It is a write of the handler `identity` for the person, judged by the row `identity-creates-mail`.
 - **An app that lists the plugin and lacks that row** fails the change (403 or 503, logged as an error naming the row) instead of dropping the notice.
@@ -2314,10 +2314,9 @@ A `client_id` that is an `https` address with a path is a client whose document 
 
 **The address** has at most 255 characters and no user, query or fragment. Refused are an IP address, a host that is not ASCII (the owner writes its `xn--` form), a port other than 443, and an address of this server.
 
-**The document** is a JSON object whose `client_id` equals the address it was fetched from, byte for byte. Its members have the rules of a registration, with two differences:
+**The document** is a JSON object whose `client_id` equals the address it was fetched from, byte for byte. Its members have the rules of a registration, with one difference: a type this server does not support is dropped and the rest is kept, and the document is refused only when nothing is left.
 
-- a type this server does not support is dropped and the rest is kept; the document is refused only when nothing is left;
-- a secret, a secret method or private key material in it is refused.
+A secret, a secret method or private key material in it is refused.
 
 #### The fetch
 
@@ -2802,6 +2801,7 @@ So at the commit of a reset or a logout of everything every older key stops, wha
 
 The stamp is read in the reset's own transaction. It is after the instant of the `Do` and after the creation instant of every live key of the user, a key made by a replica whose clock is ahead included.
 A key minted while the reset runs either is read by it or makes one of the two abort and run again.
+
 **A cut is one of three**: a password reset, a password change, and the proof of an address that had a password (z0-laws `Offboard.cut_inv`, `cut_is_set_delete`, `cut_all_or_nothing`).
 Each deletes, in its own transaction and after the stamp, every key of the user (a pending one too), every link and every grant, whatever their number.
 The proof of an address deletes every passkey too; a new password keeps them ("Passkeys").
@@ -3290,6 +3290,7 @@ An app whose own resources name `user` adds them before `user`. Without the prov
   - A rule of the file refuses a write with an SQLSTATE of the class `Z0` of its own, which core answers 422 `database_refused`: `Z0I01`, `Z0I02` (a key's minter); `Z0S01` to `Z0S07` (a signing key's life).
 - **A cancelled request.** The request's own cancelled context cannot send a `ROLLBACK`. The pool closes a connection whose transaction is still open when it is released, so PostgreSQL ends the transaction.
   No write of a cancelled request survives, no token row and no `idle in transaction` connection stays (`TestACancelledRequestLeavesNoOpenTransactionAndNoToken`).
+- **Close.** `id.Close()` stops the module's goroutines and cancels the writes of mail still running (the plugin's handler runs with the app).
 
 ### What the hourly prune does
 
@@ -3310,9 +3311,8 @@ The delete of a key and the delete of a client are the engine's set delete, as t
 - the codes of a mail that have expired (`otp`, used or not, of a user or of none), in one statement at READ COMMITTED. No guess is judged against one past its end.
   The client of a sign-up is on its user's row, so no code is kept for it. A code gone lowers no mark: `sessions_valid_after` and `factors_reset_at` keep their own value, and a credential change stamps above `credentials_changed_at`;
 - the passkey ceremonies' challenges past their end, a chunk at a time, each chunk at READ COMMITTED. A ceremony slower than its challenge's life may then be refused, as its end refuses it;
-- the client metadata documents past their use that no grant and no live token stands on, and an evicted one never;
-- the old throttle rows.
+- the client metadata documents past their use that no grant and no live token stands on, and an evicted one never.
 
 **It publishes and rotates the next signing key** when `identity.signing_key.rotate_every` is set.
 
-- **Close.** `id.Close()` stops the module's goroutines and cancels the writes of mail still running (the plugin's handler runs with the app).
+The old throttle rows are not the prune's: a goroutine of the module deletes them, every minute.
