@@ -1345,7 +1345,8 @@ func TestTheDocumentHoldsNoValueOfTheEnvironmentAndNoDefaultOfARedactedSetting(t
 	t.Parallel()
 	hosts := &Setting[string]{Key: "t.http.allowed_hosts", Default: "internal.example", OneOf: []string{"internal.example", "b"}, Redacted: true}
 	port := &Setting[int]{Key: "t.http.port", Default: 7431, Min: 7000, Max: 7999, Redacted: true}
-	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(hosts, port, sMax))
+	flag := &Setting[bool]{Key: "t.http.strict", Default: true, Redacted: true}
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(hosts, port, flag, sMax))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	for _, w := range []string{"internal.example", "7431", "7000", "7999", "z0.http", "z0.db", "database_url", "read_only"} {
 		if strings.Contains(b, w) {
@@ -1358,8 +1359,10 @@ func TestTheDocumentHoldsNoValueOfTheEnvironmentAndNoDefaultOfARedactedSetting(t
 	if err := json.Unmarshal([]byte(b), &doc); err != nil || doc.S["t.http.allowed_hosts"]["redacted"] != true {
 		t.Fatalf("%v %v", err, doc.S)
 	}
-	if _, has := doc.S["t.http.allowed_hosts"]["default"]; has {
-		t.Error("a redacted setting lists its default")
+	for _, key := range []string{"t.http.allowed_hosts", "t.http.port", "t.http.strict"} {
+		if _, has := doc.S[key]["default"]; has || doc.S[key]["redacted"] != true {
+			t.Errorf("the redacted setting %s lists its default: %v", key, doc.S[key])
+		}
 	}
 	if _, has := doc.S["t.api.max_page"]["default"]; !has {
 		t.Error("a plain setting lost its default")

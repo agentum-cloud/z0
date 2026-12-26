@@ -1505,6 +1505,61 @@ func TestAnInputSchemaIsWhatTheRouteAccepts(t *testing.T) {
 	}
 }
 
+// TestAFormAsksForWhatTheInputSchemaTakes: for every operation the names of its Fields are those of the properties of its InputSchema, the system
+// members taken away, and it is required where the schema requires it. The batch and evaluate have a schema and no form. The href of a choice is
+// from the root of the service, whatever prefix the documents have.
+func TestAFormAsksForWhatTheInputSchemaTakes(t *testing.T) {
+	t.Parallel()
+	system := strings.Fields("id version created_at updated_at created_by updated_by created_kind created_via deleted_at deleted_by")
+	forms := 0
+	schemas := []Interface{Purchase{}, Docket{}, Dossier{}, DossierOwner{}, Claim{}}
+	for id, o := range nodeOps(t, schemas...) {
+		var schema struct {
+			Properties map[string]json.RawMessage
+			Required   []string
+		}
+		if o.InputSchema != nil {
+			if err := json.Unmarshal(o.InputSchema, &schema); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if id == "batch" || id == "evaluate_decision" {
+			if o.InputSchema == nil || len(o.Fields) != 0 {
+				t.Errorf("%s: a schema %v and the form %v, want a schema and no form", id, o.InputSchema != nil, fieldNames(o.Fields))
+			}
+			continue
+		}
+		var asks, must []string
+		for _, f := range o.Fields {
+			asks = append(asks, f.Name)
+			if f.Required {
+				must = append(must, f.Name)
+			}
+		}
+		own := func(name string) bool { return !slices.Contains(system, name) }
+		want := slices.DeleteFunc(slices.Sorted(maps.Keys(schema.Properties)), func(n string) bool { return !own(n) })
+		slices.Sort(asks)
+		slices.Sort(must)
+		slices.Sort(schema.Required)
+		if !slices.Equal(asks, want) || !slices.Equal(must, schema.Required) {
+			t.Errorf("%s: the form asks for %v and requires %v, the schema takes %v and requires %v", id, asks, must, want, schema.Required)
+		}
+		if len(asks) > 0 {
+			forms++
+		}
+	}
+	if forms < 20 {
+		t.Errorf("%d operations have a form: the test reads too few", forms)
+	}
+
+	h := handlerFor(t, []Interface{Dossier{}, DossierOwner{}}, WithBasePath("/api"))
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest("GET", "/catalogue.json?resource=dossier", nil))
+	if b := w.Body.String(); w.Code != 200 || !strings.Contains(b, `"options":{"href":"/dossier_owners"`) || strings.Contains(b, `"/api/`) {
+		t.Errorf("the href of a choice under a base path: %d %.300s", w.Code, b)
+	}
+}
+
 // TestTheFormIsTheFieldsOfTheHypermedia: Fields of a write is the _fields of the document, and of a move the _fields of its control.
 func TestTheFormIsTheFieldsOfTheHypermedia(t *testing.T) {
 	t.Parallel()

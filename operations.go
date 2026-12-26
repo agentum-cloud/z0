@@ -82,12 +82,12 @@ type Operation struct {
 	Sets       string   `json:"sets,omitempty"`     // of an action: the Enum field it changes
 	Idempotent bool     `json:"idempotent"`         // takes an Idempotency-Key
 	IfMatch    bool     `json:"if_match"`           // takes an If-Match
-	Errors     []string `json:"errors"`             // the codes of the problem documents it can answer, sorted
+	Errors     []string `json:"errors"`             // the codes of the problem documents it can answer, sorted; one may be added
 
 	Label        string          `json:"label"`                   // the row's summary in words ("Approve order")
 	Description  string          `json:"description,omitempty"`   // of an action, its Comment, else the resource's Comment, else ""
 	Group        string          `json:"group,omitempty"`         // the resource, "" for batch
-	Fields       []FormField     `json:"fields,omitempty"`        // the input form: the _fields entries of the hypermedia documents for this operation; none when it has no body
+	Fields       []FormField     `json:"fields,omitempty"`        // the input form: the _fields entries of the hypermedia documents for this operation, their href from the root of the service; none when it has no body, and for batch and evaluate
 	Query        []FormField     `json:"query,omitempty"`         // of an operation that answers a page: the fields of the search control (the filters, sort, limit), as the hypermedia list offers them to a person who may list everything
 	InputSchema  json.RawMessage `json:"input_schema,omitempty"`  // the JSON Schema of the body, nil when the operation takes none; every $ref inlined, but the recursive entries of a grammar, which are its own $defs
 	OutputSchema json.RawMessage `json:"output_schema,omitempty"` // the JSON Schema of a success answer (the record, a page, the batch answer), nil for none; every $ref inlined

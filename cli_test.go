@@ -351,8 +351,8 @@ func TestInitOwnerRefusedByTheResolve(t *testing.T) {
 	if code != 1 || out != "" || !strings.Contains(errs, "not verified") || countOf(t, u, `SELECT count(*) FROM z0_owner`) != 0 {
 		t.Fatalf("init: %d %q %q", code, out, errs)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM decisions`); n != 0 {
-		t.Errorf("written: %d decisions", n)
+	if n := countOf(t, u, `SELECT (SELECT count(*) FROM decisions) + (SELECT count(*) FROM z0_owner)`); n != 0 {
+		t.Errorf("written: %d decisions and owners", n)
 	}
 }
 
@@ -418,13 +418,20 @@ func TestInitAfterTheStartKeepsTheAppsTables(t *testing.T) {
 func TestInitRefusesAWrongSetup(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
+	first, _, err := resourceOf(initSchemas[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, needy := plugHandler(Handler{Name: "writer", Needs: []Need{{first.Name, OpCreate}}})
 	for name, c := range map[string]struct {
 		args []string
 		opts []Option
 	}{
-		"no owner":       {[]string{"init"}, allowAllSeed(initSchemas)},
-		"a blank owner":  {[]string{"init", "--owner", "  "}, allowAllSeed(initSchemas)},
-		"an owner twice": {[]string{"init", "--owner", "a", "b"}, allowAllSeed(initSchemas)},
+		"no owner":                    {[]string{"init"}, allowAllSeed(initSchemas)},
+		"a blank owner":               {[]string{"init", "--owner", "  "}, allowAllSeed(initSchemas)},
+		"an owner twice":              {[]string{"init", "--owner", "a", "b"}, allowAllSeed(initSchemas)},
+		"a table that does not check": {[]string{"init", "--owner", "ann"}, seedTables(table{initSchemas[0], `[{"key":"k","when":{"field":"nothing","eq":1},"then":{"effect":"allow"}}]`})},
+		"a Need of no table":          {[]string{"init", "--owner", "ann"}, []Option{needy}},
 		"two lookups": {[]string{"init", "--owner", "ann"}, slices.Concat(allowAllSeed(initSchemas),
 			lookupOf(func(Tx, string) (string, error) { return "a", nil }), lookupOf(func(Tx, string) (string, error) { return "b", nil }))},
 	} {

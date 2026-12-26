@@ -39,7 +39,7 @@ What a listing of the stored values shows of it, and who may read it, is the job
 
 ## Get
 
-`Get(ctx)` never fails and never answers a value outside the bounds declared now. Where nothing is stored, it answers `Default`.
+`Get(ctx)` never fails and never answers a value outside the bounds declared now. It answers what the deploy pins ([below](#pinning-a-value-at-the-deploy)), else what is stored, else `Default`.
 
 - **A stored value that does not decode, or that a later release narrowed out of the bounds**, is ignored and `Default` answers, with one log line for each key and value. `contrib/settings` marks its row `out_of_bounds` at the start.
 - **The context must be one the app made**; any other answers `Default`. It is a request of either surface with everything it runs (the token verifier, a `WithMiddleware` function, the handler of a public `Route`, a hook, MCP over HTTP or stdio), or a handler's delivery.
@@ -49,10 +49,10 @@ What a listing of the stored values shows of it, and who may read it, is the job
 
 ## Committed
 
-`Committed(ctx)` answers the value stored now, decoded and bounded as `Get` does. It reads the rows and not the snapshot, which lags them by the poll and differs from one instance to another.
+`Committed(ctx)` of a `Live` setting answers the value stored now, decoded and bounded as `Get` does. It reads the rows and not the snapshot, which lags them by the poll and differs from one instance to another.
 It is for a decision that must not run on a value an administrator already changed: a module that derives a stored fact from a setting.
 
-- A setting that is not `Live`, one not registered and an app with no store answer as `Get`.
+- A setting that is not `Live`, one that is pinned, one not registered and an app with no store answer as `Get`.
 - A value that does not decode or is out of bounds answers `Default` and no error. **A read that fails answers `Default` and the error.**
 
 Where it reads:

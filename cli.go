@@ -31,8 +31,8 @@ import (
 // Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
 // types such as schema.All, and exits with 0 when it went well (help, -h and --help print the usage on stdout and exit 0), 1 when it failed on
 // contact (a database that does not answer, a start check that failed), a declaration error, or found something (migrate lint or check), 2 when it was refused
-// before any contact because the command line or the environment is wrong (an unknown command or flag, a variable with a bad value,
-// two variables in conflict).
+// because the command line, the environment or what the program brings is wrong (an unknown command or flag, a variable with a bad value, two
+// variables in conflict, a wrong option, setting, seed or plugin, a first table that does not check, a Need that no row in force meets).
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
 // the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, rewrap (every
@@ -117,7 +117,7 @@ func flagSet(name string, stderr io.Writer) *flag.FlagSet {
 	return f
 }
 
-// setupError is an error of the command line or the environment, not of the work: the exit code is 2.
+// setupError is an error of the command line, the environment or what the program brings, not of the work: the exit code is 2.
 type setupError struct{ error }
 
 func (e setupError) Unwrap() error { return e.error }

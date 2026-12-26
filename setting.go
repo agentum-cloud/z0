@@ -326,7 +326,7 @@ func (s *Setting[T]) what() string {
 	return "an integer"
 }
 
-// Get is the value in force: the stored one when the app has a settings store and it holds a value within the bounds declared now,
+// Get is the value in force: the one the deploy pins with Z0_SETTINGS, else the stored one when the app has a settings store and it holds a value within the bounds declared now,
 // else Default. A setting that is not Live answers the value read at the start for the life of the process. A stored value that is
 // outside the bounds or does not decode is ignored, with one log line for each key and value. A context the app did not make, or
 // an app with no settings store, answers Default; so does a valid Setting not given to [WithPlugin], with one log line. A Setting not given to [WithPlugin] whose declaration the start would refuse panics at its first Get.
@@ -348,8 +348,8 @@ func (s *Setting[T]) Get(ctx context.Context) T {
 	return s.Default
 }
 
-// Committed is the value stored now, decoded as [Setting.Get] does, read from the stored rows and not from the snapshot, which lags
-// them by the poll (a second) and differs from one instance to another. A setting that is not Live, one not registered, and an app with
+// Committed is, of a Live setting, the value stored now, decoded as [Setting.Get] does, read from the stored rows and not from the snapshot, which lags
+// them by the poll (a second) and differs from one instance to another. A setting that is not Live, one that is pinned, one not registered, and an app with
 // no store answer as Get does. A stored value that does not decode or is outside the bounds answers Default and no error; a read that
 // fails answers Default and the error.
 //

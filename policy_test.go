@@ -1380,16 +1380,17 @@ func TestAllowedUndetermined(t *testing.T) {
 type GrantOrder struct{ Schema }
 
 func (GrantOrder) Fields() []Field {
-	return []Field{String("region").MaxLen(10).Filter(), Decimal("amount", 10, 2).Optional()}
+	return []Field{String("region").MaxLen(10).Filter().Optional(), Decimal("amount", 10, 2).Optional()}
 }
 
 // grantRows: the admin does anything; a manager gets and lists the orders of the one region it manages, and creates nothing.
 const grantRows = `[{"key":"admin","when":{"field":"$actor.id","eq":"admin"},"then":{"effect":"allow"}},` +
 	`{"key":"mgr-x","when":{"all":[{"field":"$actor.id","eq":"mgr-x"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"x"}]},"then":{"effect":"allow"}},` +
-	`{"key":"mgr-y","when":{"all":[{"field":"$actor.id","eq":"mgr-y"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"y"}]},"then":{"effect":"allow"}}]`
+	`{"key":"mgr-y","when":{"all":[{"field":"$actor.id","eq":"mgr-y"},{"field":"$request.action","in":["get","list"]},{"field":"region","eq":"y"}]},"then":{"effect":"allow"}},` +
+	`{"key":"mgr-not-y","when":{"all":[{"field":"$actor.id","eq":"mgr-not-y"},{"field":"$request.action","in":["get","list"]},{"field":"region","ne":"y"}]},"then":{"effect":"allow"}}]`
 
 // The row of a manager of region x lists, reads and refuses by the scope the compiler makes of it: only region x's orders come back, a
-// region y order is not found. The stores agree on any such filter (the BoundCondition store suite).
+// region y order is not found, and neither is one with no region, whose comparison is NULL in the list as in the get. The stores agree on any such filter (the BoundCondition store suite).
 func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
 	t.Parallel()
 	a, err := pgNew(t, []Interface{GrantOrder{}}, append(allowAllSeed([]Interface{GrantOrder{}}), WithMiddleware(stampUser(&trail{}, "auth")))...)
@@ -1418,17 +1419,24 @@ func TestGrantConditionScopesTheOrdersOfARegion(t *testing.T) {
 		}
 		ids[r+string(rune('0'+len(ids)))] = idOf(t, b)
 	}
-	_, list := do("mgr-x", "GET", "/grant_orders", "")
-	if n := strings.Count(list, `"region":"x"`); n != 2 || strings.Contains(list, `"region":"y"`) {
-		t.Errorf("a manager of x lists %d orders of x and some of y: %s", n, list)
+	c, b := do("admin", "POST", "/grant_orders", `{}`) // of no region: the row is neither true nor false of it
+	if c != 201 {
+		t.Fatalf("create: %d %s", c, b)
 	}
-	for k, id := range ids {
-		want := 404
-		if strings.HasPrefix(k, "x") {
-			want = 200
+	ids["none"] = idOf(t, b)
+	for _, who := range []string{"mgr-x", "mgr-not-y"} { // of x, and of every region but y: an order of none is in neither
+		_, list := do(who, "GET", "/grant_orders", "")
+		if n := strings.Count(list, `"region":"x"`); n != 2 || strings.Count(list, `"id":`) != 2 {
+			t.Errorf("%s lists %d orders of x, want the two alone: %s", who, n, list)
 		}
-		if c, _ := do("mgr-x", "GET", "/grant_orders/"+id, ""); c != want {
-			t.Errorf("a manager of x reads the order %s: %d, want %d", k, c, want)
+		for k, id := range ids {
+			want := 404
+			if strings.HasPrefix(k, "x") {
+				want = 200
+			}
+			if c, _ := do(who, "GET", "/grant_orders/"+id, ""); c != want {
+				t.Errorf("%s reads the order %s: %d, want %d", who, k, c, want)
+			}
 		}
 	}
 }

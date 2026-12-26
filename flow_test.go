@@ -725,6 +725,8 @@ func TestTheFaultsOfAConditionOfAFlowAreInItsErrors(t *testing.T) {
 	}
 	code, body := save(`{"trigger":{"type":"fine.create"},"steps":[{"stepId":"w","delay":"1h","when":{"field":"$input.price","gt":0.001}}]}`)
 	conditionRefused(t, code, body, "scale_exceeded", "/definition/steps/0/when/gt")
+	code, body = save(`{` + onCreate + `"steps":[{"stepId":"w","wait":{"record":{"resource":"refund_request","id":"$input.id"},"until":{"field":"created_at","lt":{"now":"-1h"}},"timeout":"1h"}}]}`)
+	conditionRefused(t, code, body, "now_in_until", "/definition/steps/0/wait/until")
 	if code, body = save(`{` + onCreate + `"steps":[{"stepId":"w","delay":"1h","when":` + atom + `}]}`); code != 201 {
 		t.Errorf("the control: %d %s", code, body)
 	}

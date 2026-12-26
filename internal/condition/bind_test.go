@@ -296,6 +296,24 @@ func TestNullBindsNull(t *testing.T) {
 			}
 		}
 	}
+	// each of the six comparisons, the NULL on its right, on its left and on both sides: neither it nor its negation holds
+	zero, five := map[string]any{"count": json.Number("5")}, json.Number("5")
+	for _, op := range []string{"eq", "ne", "gt", "gte", "lt", "lte"} {
+		doc := `{"field": "count", "` + op + `": {"ref": "$actor.count"}}`
+		for side, c := range map[string]struct{ actor, rec map[string]any }{
+			"right": {nil, zero}, "left": {map[string]any{"count": five}, map[string]any{}}, "both": {nil, map[string]any{}},
+		} {
+			for _, d := range []string{doc, `{"not": ` + doc + `}`} {
+				if ok, err := judge(t, d, env(c.actor, nil, nil), c.rec); err != nil || ok {
+					t.Errorf("%s with a NULL %s: %v (%v), want it to hold nowhere", d, side, ok, err)
+				}
+			}
+		}
+		is, err := judge(t, doc, env(map[string]any{"count": five}, nil, nil), zero)
+		if not, err2 := judge(t, `{"not": `+doc+`}`, env(map[string]any{"count": five}, nil, nil), zero); err != nil || err2 != nil || is == not {
+			t.Errorf("%s of two numbers is %v and its negation %v (%v, %v)", doc, is, not, err, err2)
+		}
+	}
 	for doc, want := range map[string]bool{`{"field": "region", "eq": null}`: true, `{"field": "region", "ne": null}`: false} { // the two that ask for it
 		if ok, err := judge(t, doc, e, map[string]any{}); err != nil || ok != want {
 			t.Errorf("%s of a NULL: %v (%v), want %v", doc, ok, err, want)

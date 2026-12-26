@@ -850,7 +850,8 @@ The codes of a document:
 
 - its form: `invalid_json`, `too_large`, `too_deep`, `too_many_nodes`, `too_many_members`, `duplicate_key`, `unknown_key`;
 - a node: `two_operators`, `missing_operator`, `missing_field`, `empty_group`, `empty_list`, `list_too_long`;
-- a value: `wrong_type`, `value_not_scalar`, `bad_reference`, `bad_duration`, `calendar_unit`, `bad_name`, `forbidden_character`.
+- a value: `wrong_type`, `value_not_scalar`, `bad_reference`, `bad_duration`, `calendar_unit`, `bad_name`, `forbidden_character`;
+- the `until` of a wait of a flow: `now_in_until`, when it reads `now` ([flow.md](flow.md)).
 
 A save meets three of them before the condition is read: a body that is no JSON, or repeats a member name, is 400 `invalid_body`, and a text with a NUL is 400 `invalid_record`.
 

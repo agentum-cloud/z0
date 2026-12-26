@@ -31,8 +31,9 @@ sections 3 and 5; what is promised not to change is in [stability.md](stability.
 | `rewrap` | seals every Secret value again under the current key encryption key, after a rotation; fails while a value opens under no key given |
 | `init --owner OWNER` | declares the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared changes no owner |
 
-A script reads the exit code: 0 done, 1 failed or found something, 2 refused before any contact because the command line or the environment
-is wrong ([stability.md](stability.md), "Exit codes 0, 1, 2" and "Output streams").
+A script reads the exit code: 0 done, 1 failed or found something, 2 refused because the command line, the environment or what the program
+brings (an option, a setting, a seed, a plugin, a first table) is wrong. 2 stays 2 until that is repaired. Most of it is said before the database is asked, but not
+a first table that does not check, nor a handler's Need that no row in force meets ([stability.md](stability.md), "Exit codes 0, 1, 2" and "Output streams").
 
 ## The environment
 

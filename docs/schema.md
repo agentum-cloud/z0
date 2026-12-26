@@ -1224,7 +1224,8 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | 1 | it failed on contact: a database that does not answer, a start check failed, a file it cannot read |
 | 1 | a declaration error: the types do not make a schema |
 | 1 | it found something: `migrate lint` a finding, `migrate check` a difference, `migrate down` a statement that loses data and was not allowed |
-| 2 | it was refused before any contact, because the command line or the environment is wrong: an unknown command or flag, a variable with a bad value, two variables in conflict, no store named |
+| 2 | it was refused before any contact, because of what it was given: an unknown command or flag, a variable with a bad value, two variables in conflict, no store named, or a wrong option, setting, scope name, seed or plugin of the program |
+| 2 | it asked the database, and what the program brings is wrong: a first table that does not check, or a handler's Need that no row in force meets |
 
 Flags come before `NAME`. `-dir` defaults to `z0/migrations`.
 
@@ -1675,6 +1676,7 @@ A delete can be restored, but an app may say its own is high impact: a posted do
 
 **`Errors`** lists the codes of the operation's own outcomes, and those its body, `If-Match`, `Idempotency-Key`, hook and write imply. A test makes the server answer each listed code, and checks that a row names no code the server never sends.
 
+- **A code may be added** in a minor release: take one you do not know by the status of the answer.
 - **A code that cannot hold for the resource is left out**: no `unique_conflict` without a `Unique` field, no `referenced` on a record no edge names, no `hook_refused` on a resource with no Hook.
 - **The `batch` lists the union of what its operations can answer**, so `hook_refused`, `referenced` and `unknown_reference` only in an app that has a Hook or an edge.
 - **Left out are the codes any request can meet**: `unauthorized`, `insufficient_scope`, `body_too_large`, `not_acceptable`, `invalid_host`, `invalid_origin`, `internal_error`, `no_such_path`, `method_not_allowed`,
@@ -1697,13 +1699,16 @@ A workflow designer, an admin screen or an agent draws every operation as a node
 | `Label` | "Approve order", the summary of its OpenAPI operation |
 | `Description` | the action's `Comment`, else the resource's, else empty |
 | `Group` | the resource, as `Resource` says it; empty for `batch` |
-| `Fields` | the input form, as `z0.FormField`: the `_fields` entries the hypermedia control of the operation carries |
+| `Fields` | the input form, as `z0.FormField`: the `_fields` entries a document has for the operation |
 | `InputSchema` | the JSON Schema of the body, absent when it has none; for a patch a field may be `null`, which removes it |
 | `OutputSchema` | the JSON Schema of the success answer: the record, a page of records, or the batch answer; absent for none |
 | `Outputs` | always `["ok", "error"]`: a node has two ports |
 
-- **`Fields`** are the fields of the operation's input schema, `required` as that schema says it. Each has a name, type, required, options, bounds, `immutable` and description.
-  It also has what a form needs to draw the field without a guess: `strict`, `precision` and `scale`, `accept` and `maxSize`, `label`, `title`, each there exactly when the field declares it.
+- **`Fields`** are what a person fills in: the fields of the operation's input schema, but the system members z0 writes (`id`, `version`, `created_at` and the like), `required` as that schema says it.
+  The `batch` and `evaluate` have an input schema and no `Fields`.
+- **The `href` of a choice** is from the root of the service, as `Path` is. Under `z0.WithBasePath` or a prefix that was stripped the documents have the prefix, and the catalogue has not: put it before both.
+- Each field has a name, type, required, options, bounds, `immutable` and description.
+  A field also has what a form needs to draw the field without a guess: `strict`, `precision` and `scale`, `accept` and `maxSize`, `label`, `title`, each there exactly when the field declares it.
 - **Every `$ref` is inlined**, so a row stands alone. The one exception is the recursive grammar of a flow definition, a decision table or a condition, which the row holds under its own `$defs`: `#/$defs/<name>`.
 - **The upload row of a File field** takes the raw bytes of the file, so it has no `Fields` and no `InputSchema`; its `OutputSchema` is the metadata of the stored file.
 - **The port `error`** carries the problem document, its code one of the row's `Errors`. There is no port per value of a Strict field: a branch on the state of a record is a switch on the field of the `ok` output, so there is one way to branch, not two.
@@ -1712,7 +1717,7 @@ The OpenAPI description, the hypermedia forms and the catalogue are made by the 
 
 #### GET /catalogue.json
 
-The same list is served read-only as `{"operations": [...], "problems": [...], "resources": [...]}`, in the order of `z0.Operations`, under the access rule of `/openapi.json`: a token under `WithAuth`, a visitor only under `WithAnonymous`.
+The same list is served read-only as `{"operations": [...], "problems": [...], "resources": [...]}`, in the order of `z0.Operations`, under the access rule of `/openapi.json`: with `WithAuth` it needs a token, and a visitor is 401 under `WithAnonymous` too.
 There is no hypermedia document and no MCP tool of it: an agent reads it with `open`, or reads the OpenAPI description.
 
 | Parameter | What it answers |
@@ -1738,21 +1743,23 @@ The two combine, each once. An unknown name, a repeated parameter or another par
 | `later` | narrow the request, or send it again after the `Retry-After` | `timeout`: a read past its limit, or a write whose first try outlasted the 2 s retry budget, which is slow and not contended |
 | `after_read` | read the record for its version, then send | `precondition_failed`, `stale` |
 
+A minor release may add a word of `retry`, and a code here and in the `Errors` of an operation. **Take a `retry` you do not know as `no`, and a code you do not know by the status of the answer.**
+
 A test makes the server answer every code and checks each against its row. `invalid_operation` is the item of the `errors` of an `invalid_batch`, and `not_acceptable` is the answer of the entry of the service only.
 
 **`resources`** has, for each resource:
 
 - `actions`, the names a policy row uses: the name of every row, and `read` for a get and a list together;
-- `fields`, what a condition may read: every declared field but a Secret, and the system columns `id`, `version`, `created_at`, `updated_at`, `created_by`, `updated_by`, `created_kind` and `created_via`. Each has:
+- `fields`, what a condition may name: every declared field but a Secret, and the system columns `id`, `version`, `created_at`, `updated_at`, `created_by`, `updated_by`, `created_kind` and `created_via`. Each has:
   - its `name`, its `kind`, and the values of an Enum in `enum`;
-  - `cmps`, the comparisons its type takes: `eq`, `in`, and `gt`, `gte`, `lt`, `lte` for an Int, a Time, a Date and a Decimal;
+  - `cmps`, the comparisons its type takes: `eq`, `in`, and `gt`, `gte`, `lt`, `lte` for an Int, a Time, a Date and a Decimal. `eq` and `in` stand for `ne` and `not_in` too, and a JSON field is listed with none, for no condition reads it;
   - `query: true` when the list's query string takes it too, that is a field declared `Filter()` or `id`, `created_at`, `updated_at`.
 
 Both are read from the code that checks them, never from a second list. A test builds a scope for every listed field and comparison on both stores.
 
 **Not in the catalogue**: the settings of a flow node (its place on a canvas, notes, retry, `on_error`), an icon, and the settings registry, which is `x-z0-settings` of `/openapi.json` ([settings.md](settings.md)).
 
-The names of the members, in Go and in the JSON, are promised, but for `Group` and `Outputs`; more may be added ([stability.md](stability.md)).
+The names of the members, in Go and in the JSON, are promised, but for those [stability.md](stability.md) says something else of: `Group` and `Outputs`, `Route`, the `actor` of a resource and the `search` of a choice. More may be added.
 
 ## 7. What is not public
 
