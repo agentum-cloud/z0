@@ -27,7 +27,7 @@ import (
 // inviteFlowRows are the rows the module seeds for its handler, which sends, and for the flow (a table of the app's own keeps them).
 var inviteFlowRows = identity.RigRow("invitation", "identity-sends-invitations") + "," + identity.RigRow("invitation", "flow-expires") + "," + identity.RigRow("invitation", "flow-reads")
 
-// inviteAdminRow is the app's: a person invites, reads and cancels (never sends: that is the flow's).
+// inviteAdminRow is the app's: a person invites, reads and cancels (never sends: that is the module's).
 const inviteAdminRow = `{"key":"people-manage","when":{"all":[{"field":"$request.action","in":["create","get","list","revoke","patch","update","delete"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
 
 type invRig struct {

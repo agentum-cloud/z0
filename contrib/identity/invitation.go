@@ -145,7 +145,7 @@ func (m *Identity) sendInvitation(ctx context.Context, id string) error {
 		return err
 	})
 	if errors.Is(err, z0.ErrForbidden) || errors.Is(err, z0.ErrNotFound) { // the second is the same refusal, of a record the rows do not show either
-		slog.WarnContext(ctx, "identity: the module does not mail this invitation: no row lets it send one ($request.handler = identity, send, on invitation) or write the mail. An application of v0.7.0 has a flow that sends it; its owner puts the newer versions of the table of invitation and of the flow identity_invitation in force together", "invitation", id, "error", err)
+		slog.WarnContext(ctx, "identity: the module does not mail this invitation: no row lets it send one ($request.handler = identity, send, on invitation) or write the mail. An application of v0.7.0 has a flow that sends it; its owner puts the newer version of the table of invitation in force first, then that of the flow identity_invitation", "invitation", id, "error", err)
 		return nil
 	}
 	return err

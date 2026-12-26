@@ -1276,6 +1276,15 @@ The inviter makes `POST /invitations {"email": ...}`. Its `status` is `pending`,
 
 **The flow ends it.** The seed flow `identity_invitation` waits for the status to leave `pending` until `expires_at`, and marks the invitation `expired` at the deadline. It reads and expires an invitation and writes no mail.
 
+**An application of v0.7.0 that upgrades** has a flow that mails, and two drafts wait for its owner. Put them in force in this order:
+
+1. the newer version of the table of `invitation`: from then on the module mails;
+2. the newer version of the flow `identity_invitation`, which mails no more. If you changed that flow, take the step `send` out of your own version.
+
+- Before the first, the old flow goes on mailing each invitation once.
+- An invitation made between the two is mailed once, and its run of the old flow stops as an incident. A retry does not pass it: terminate the run.
+- **In the other order nobody mails the invitations made in between.** Their `sent_at` stays empty: revoke each and make it again.
+
 ### The accept
 
 `POST {Prefix}/invitations/accept {"token": ...}` is public, and throttled before anything is read. It answers `204` with no body, no session and no role.
