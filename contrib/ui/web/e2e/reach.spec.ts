@@ -67,13 +67,15 @@ test('the headers of a list stay while its rows go by, over no menu and over not
   await expect(page.getByRole('menu')).toBeVisible()
   expect(await over(page.getByRole('menuitem').first())).toBe(true)
   await page.keyboard.press('Escape')
+  await expect(page.getByRole('menu')).toHaveCount(0)
+  await expect(button).toBeFocused() // (it is given back a moment after the menu is gone, and would be taken from the next one)
 
   // whoever goes back up by the keyboard sees where they are
   const low = (await header.boundingBox())?.height ?? 0
   for (const row of [20, 12, 3]) {
     const link = names(page).nth(row)
     await link.focus()
-    expect((await link.boundingBox())?.y).toBeGreaterThan(low)
+    await expect.poll(async () => (await link.boundingBox())?.y).toBeGreaterThan(low)
     expect(await over(link)).toBe(true)
   }
 
