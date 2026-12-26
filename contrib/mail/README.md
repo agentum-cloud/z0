@@ -24,7 +24,8 @@ z0.Run(schemas, mailPlugin, z0.WithSeed(seed) /* the two rows below */)
 - `from` is `noreply@example.com` or `Notes <noreply@example.com>`: an address your server lets you send from.
 - `text` is `func(context.Context, mail.Message) (mail.Text, error)`: a `Subject` and a `Body` in plain text, by `m.Purpose` and, if you like, `m.Locale`. `contrib/identity` has the texts of its own messages, `id.MailText`. A `Text` with no subject or no body says that the purpose has none: the message is `failed` at once. No value of a message or a text can add a line to the header, or a recipient.
 - A wrong address or sender is an error at the start, which says what is wrong and never quotes the address.
-- One message has 60 seconds in all, so a server that goes silent holds nobody past the lease.
+- One message has 60 seconds in all, and four are sent at a time, so one that waits for a silent server does not hold the others. A handler of your own that calls the `Transport` needs a `Lease` above a minute (`examples/saas`).
+- A recipient outside ASCII goes to a server that offers `SMTPUTF8` and is an error at any other.
 - The `Message-ID` is made of `Message.ID`, so it is the same when a message is sent twice.
 - An error has the step and the server's number, `recipient: 451 4.7.1 come back later`, and is in the outbox row. The words of the server are left out once it has read the message, for they may repeat it.
 
@@ -50,7 +51,7 @@ A row that lets a writer create a mail lets its holder make the app send any pur
 ## Delivery
 
 - At least once, 20 attempts, a 90 s lease. An error of the Transport is retried; the text is stored in the outbox row, so it must not hold the code. The last failure ends the row `failed`.
-- An error that wraps `mail.ErrPermanent` ends the row `failed` at once, and is logged: no other attempt can succeed. `SMTP` says so of a recipient the server refuses for good (a 5xx to it) and of a purpose with no text. A refused login, a 4xx, a 5xx elsewhere, and a 5xx to the recipient that says it is about something else (`5.7.1` relaying denied, `5.4.5` a quota, `5.1.8` the sender) are tried again: an operator repairs them, and nobody's mail is lost by it.
+- An error that wraps `mail.ErrPermanent` ends the row `failed` at once, and is logged: no other attempt can succeed. `SMTP` says so of a purpose with no text, and of a recipient that the server says does not exist: a 5xx with the enhanced status `5.1.1`, `5.1.2`, `5.1.3`, `5.1.6` or `5.1.10`. Every other refusal is tried again, a `550` that gives no such status too, for servers say the same when they want a login, do not know the sender or have sent their quota: an operator repairs that, and nobody's mail is lost by it.
 - A crash between the send and the wipe sends twice. A provider that dedups does it by `Message.ID` (the record's id, the same at every redelivery).
 - A redelivery of an ended row sends nothing.
 - `Message.ExpiresIn` is the time left at the delivery (`expires_in` less the time since the create, rounded up to a second; the create's instant is that of the request that made it, also for a write in a goroutine after it). A message with none left (or an `expires_in` of 0 or less) is `dropped` and not sent; the time left never exceeds `expires_in`, whatever the clocks say.

@@ -317,9 +317,6 @@ func TestSMTPRefusesABadCertificate(t *testing.T) {
 // A server that goes silent, at any point, ends the exchange after its limit, which is well inside the lease. Once it has the message, that is no failure.
 func TestSMTPDoesNotWaitForASilentServer(t *testing.T) {
 	t.Parallel()
-	if mail.Exchange > mail.Lease-20*time.Second {
-		t.Errorf("an exchange may take %v of the %v of the lease", mail.Exchange, mail.Lease)
-	}
 	for _, at := range []string{"CONNECT", "EHLO", "STARTTLS", "AUTH", "MAIL", "RCPT", "DATA", "."} {
 		s, roots := newSMTPD(t, &smtpd{conf: &tls.Config{}, answer: func(verb, _ string) string { return map[bool]string{true: silence}[verb == at] }})
 		send, err := mail.SMTPTo(s.addr, roots, time.Second, "smtp://"+withLogin+"example.com", sender, words)
@@ -334,23 +331,30 @@ func TestSMTPDoesNotWaitForASilentServer(t *testing.T) {
 		}
 		clean(t, err)
 	}
-	for _, last := range []string{hangUp, "500 what"} {
+	for _, last := range []string{hangUp, "500 what", silence} {
 		s, roots := newSMTPD(t, &smtpd{conf: &tls.Config{}, answer: func(verb, _ string) string { return map[bool]string{true: last}[verb == "QUIT"] }})
-		if err := smtpTo(t, s, roots, "smtp://example.com", sender, words)(t.Context(), toAnn()); err != nil {
-			t.Errorf("the message is taken, and QUIT answered with %q: %v", last, err)
+		begun := time.Now()
+		if err := smtpTo(t, s, roots, "smtp://example.com", sender, words)(t.Context(), toAnn()); err != nil || time.Since(begun) > pgtest.Patience/2 { // (the exchange has the whole of it)
+			t.Errorf("the message is taken, and QUIT answered with %q: %v after %v", last, err, time.Since(begun))
 		}
 	}
 }
 
-// Which answers end a message for good: a 5xx to the recipient that does not say it is about something else. The error has the step and the number.
-func TestSMTPOnlyARefusedRecipientIsForGood(t *testing.T) {
+// Which answers end a message for good: a 5xx to the recipient that says the address does not exist, and no other. The error has the step and the number.
+func TestSMTPOnlyAnAddressThatDoesNotExistIsForGood(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct {
 		verb, answer string
 		forGood      bool
 	}{
-		{"RCPT", "550 no such user", true}, {"RCPT", "550 5.1.1 no such user", true}, {"RCPT", "550 5.1.10 no such user", true}, {"RCPT", "552 5.2.2 the mailbox is full", true},
-		{"RCPT", "550-5.1.1 no such user\r\n550 5.1.1 look again", true},
+		{"RCPT", "550 5.1.1 no such user", true}, {"RCPT", "550 5.1.2 no such domain", true}, {"RCPT", "501 5.1.3 not an address", true}, {"RCPT", "551 5.1.6 moved", true}, {"RCPT", "556 5.1.10 it takes no mail", true},
+		{"RCPT", "550-5.1.1 no such user\r\n550 5.1.1 look again", true}, {"RCPT", "550-The account is not there.\r\n550 5.1.1 look again", true},
+		// said of a login, a relay, a quota, the sender or a mailbox that somebody has filled
+		{"RCPT", "550 no such user", false}, {"RCPT", "550 relay not permitted", false}, {"RCPT", "550-Please turn on SMTP Authentication in your mail client.\r\n550 It is off", false},
+		{"RCPT", "550 Domain example.com has exceeded the max emails per hour", false}, {"RCPT", "503 This mail server requires authentication", false}, {"RCPT", "535 Authentication required", false},
+		{"RCPT", "554 Relay access denied", false}, {"RCPT", "550 Sender verify failed", false}, {"RCPT", "550 5.1.0 sender rejected", false}, {"RCPT", "550-Blocked\r\n550 5.7.1 look here", false},
+		{"RCPT", "550 4.7.1 try again later", false}, {"RCPT", "552 Too many recipients", false}, {"RCPT", "552 5.2.2 the mailbox is full", false}, {"RCPT", "550 5.2.1 it receives mail at a rate that is too high", false},
+		{"RCPT", "550 5.1.15 what is this", false}, {"RCPT", "550 the status 5.1.1 is not at the beginning", false}, {"RCPT", "450 5.1.1 greylisted", false},
 		{"RCPT", "451 come back later", false}, {"RCPT", "530 log in first", false}, {"RCPT", "554 5.7.1 relaying denied", false}, {"RCPT", "550 5.4.5 the quota of the day is used up", false},
 		{"RCPT", "550 5.1.8 the domain of the sender is unknown", false}, {"RCPT", "553 5.1.7 bad sender", false},
 		{"CONNECT", "554 no", false}, {"EHLO", "550 no", false}, {"STARTTLS", "550 no", false}, {"AUTH", "535 5.7.8 no", false}, {"MAIL", "550 5.1.1 no", false}, {"DATA", "554 no", false}, {".", "554 5.1.1 no", false},
@@ -456,6 +460,24 @@ func TestSMTPCarriesEveryLanguage(t *testing.T) {
 	}
 }
 
+// A recipient outside ASCII goes to a server that takes one, and is never sent raw to one that does not, which an operator repairs.
+func TestSMTPAnAddressOutsideASCII(t *testing.T) {
+	t.Parallel()
+	for offers, taken := range map[string]bool{"250-example.com\r\n250 SMTPUTF8": true, "250-example.com\r\n250 8BITMIME": false} {
+		s, roots := newSMTPD(t, &smtpd{conf: &tls.Config{}, implicit: true, answer: func(verb, _ string) string { return map[bool]string{true: offers}[verb == "EHLO"] }})
+		m := toAnn()
+		m.To = "đông@bücher.example"
+		err := smtpTo(t, s, roots, "smtps://example.com", sender, words)(t.Context(), m)
+		_, rcpt, _, mails := s.got()
+		if taken && (err != nil || !slices.Equal(rcpt, []string{"TO:<đông@bücher.example>"}) || len(mails) != 1) {
+			t.Errorf("a server with SMTPUTF8: %v, %q", err, rcpt)
+		}
+		if !taken && (err == nil || !strings.HasPrefix(err.Error(), "recipient: ") || errors.Is(err, mail.ErrPermanent) || len(rcpt)+len(mails) != 0) {
+			t.Errorf("a server without: %v, %q", err, rcpt)
+		}
+	}
+}
+
 // An address or a sender that cannot be used is an error at the start, which says what is wrong and never holds a part of the address.
 func TestSMTPRefusesAWrongAddressAtTheStart(t *testing.T) {
 	t.Parallel()
@@ -511,7 +533,7 @@ func (g *rig) outbox(id string) (tries int, lastError string) {
 	return tries, lastError
 }
 
-// A recipient refused for good, and a purpose with no text, end the row failed at the first try, its code wiped; a 451 is tried again and then sent.
+// A recipient that does not exist, and a purpose with no text, end the row failed at the first try, its code wiped; a 451 is tried again and then sent.
 func TestARefusedRecipientEndsTheRowAtOnce(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, rowMail, rowWriter)

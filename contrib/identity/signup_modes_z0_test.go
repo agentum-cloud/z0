@@ -5,12 +5,15 @@ package identity_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // The sign-up mode of a client (Accounts.lean doors_of_mode, account_through_admitted_door, global_switch_bypasses, picked_mode_breaks,
@@ -264,3 +267,29 @@ func TestSignupOpenRefusedWithIssuer(t *testing.T) {
 
 // modePassword is the password the sign-ups of these tests choose.
 const modePassword = "correct horse battery"
+
+// The mail of an invitation goes out only when its client, the one given to MailText, admits whoever accepts: a client that is not there or is closed is an
+// error, which is tried again, and once the client is repaired the link is of the issuer.
+func TestAnInvitationIsMailedOnlyThroughAClientThatAdmits(t *testing.T) {
+	t.Parallel()
+	r := newProviderInviteRig(t)
+	for _, mode := range []string{"closed", "invitation_only", "open", ""} {
+		addModeClient(t, r.pool, "m-mail-"+mode, mode)
+	}
+	msg := mail.Message{Purpose: identity.PurposeInvite, Code: "token", ExpiresIn: time.Hour}
+	for client, admits := range map[string]bool{"m-mail-closed": false, "m-mail-": false, "nobody": false, "m-mail-invitation_only": true, "m-mail-open": true} {
+		got, err := r.m.MailText(client)(t.Context(), msg)
+		if admits != (err == nil) || admits && !strings.Contains(got.Body, "http://localhost/invitation?client_id="+client+"&token=token\n") {
+			t.Errorf("%s: %v, %+v", client, err, got)
+		}
+		if err != nil && (errors.Is(err, mail.ErrPermanent) || !strings.Contains(err.Error(), client)) {
+			t.Errorf("%s: the error %v is for good, or does not name the client", client, err)
+		}
+	}
+	if c, ans := r.patchClient(t, "m-mail-closed", `{"signup_mode":"open"}`); c != 200 {
+		t.Fatalf("the repair of the client: %d %v", c, ans)
+	}
+	if _, err := r.m.MailText("m-mail-closed")(t.Context(), msg); err != nil {
+		t.Errorf("after the repair: %v", err)
+	}
+}

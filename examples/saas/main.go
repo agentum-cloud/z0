@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -84,6 +85,7 @@ func inviteMail(mail func(ctx context.Context, to, member string) error) z0.Opti
 	var h z0.Handler
 	h, opt := z0.WithPlugin(z0.Plugin{Name: "invite_mail", Handler: z0.Handler{
 		Resources: []string{"member"},
+		Lease:     90 * time.Second, // an exchange with a mail server may take a minute (mail.SMTP)
 		Match: func(_ context.Context, r z0.Request) []string {
 			if r.Op == z0.OpCreate && r.New != nil && r.New["status"] == "invited" {
 				return []string{"invited"}

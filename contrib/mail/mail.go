@@ -31,8 +31,8 @@ type Message struct {
 // one that wraps [ErrPermanent] fails the row at once. Its text is stored in the outbox row or logged: it must not hold the code.
 type Transport func(ctx context.Context, m Message) error
 
-// ErrPermanent is what the error of a [Transport] wraps when no other attempt can succeed: the recipient is refused for good, or the purpose has no
-// text. The row ends failed with its code wiped, and the error is logged. It is for a fault of this one message: what an operator can repair (a refused
+// ErrPermanent is what the error of a [Transport] wraps when no other attempt can succeed: the recipient does not exist, or the purpose has no text, as
+// this app is set up. The row ends failed with its code wiped, and the error is logged. What an operator can repair while the app runs (a refused
 // login, a quota, a server that is down) is an error without it, or every message of that hour is lost.
 var ErrPermanent = errors.New("not to be tried again")
 
@@ -53,8 +53,11 @@ const tagNew = "new" // the tag of an event the handler takes: a message was cre
 
 const (
 	attempts = 20
-	lease    = 90 * time.Second
-	maxLife  = 365 * 24 * 3600 // the most a code may be good for (a year): the seconds never overflow a Duration
+	// runners is how many messages are sent at once: one that waits for a silent server does not hold the others (TestASlowMessageHoldsNoOther).
+	runners = 4                //mutant:equivalent const-swap five do the same
+	lease   = 90 * time.Second //mutant:equivalent const-swap how it stands to an exchange is what counts: TestAnExchangeFitsIntoTheLease
+	ending  = 10 * time.Second // what the end of a row may take, after a send that used up its lease too
+	maxLife = 365 * 24 * 3600  // the most a code may be good for (a year): the seconds never overflow a Duration
 )
 
 // address is one address: no control, space, comma, semicolon, colon, bracket, quote or second @, so a header built from it holds no other,
@@ -97,7 +100,7 @@ var enabled = &z0.Setting[bool]{Key: "mail.send.enabled", Default: true, Live: t
 func New(send Transport) (z0.Handler, z0.Option) {
 	var h z0.Handler
 	h, opt := z0.WithPlugin(z0.Plugin{Name: "mail", Schemas: []z0.Interface{Mail{}}, Settings: []z0.AnySetting{enabled}, Handler: z0.Handler{
-		Resources: []string{"mail"}, Attempts: attempts, Lease: lease,
+		Resources: []string{"mail"}, Attempts: attempts, Runners: runners, Lease: lease,
 		Match: func(_ context.Context, r z0.Request) []string { // a create only: the handler's own patch is no new message
 			if r.Op == z0.OpCreate {
 				return []string{tagNew}
@@ -121,14 +124,14 @@ func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) erro
 	}
 	end := func(status string) error { // on a ctx of its own: the lease may be over, and a dead row must still lose its code
 		ended = true
-		ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		ectx, cancel := context.WithTimeout(context.WithoutCancel(ctx), ending)
 		defer cancel()
 		return z0.Do(ectx, as, func(tx z0.Tx) error {
 			if rec, ok, err := tx.Get("mail", e.RecordID); err != nil || !ok || rec["status"] != statusQueued { // the end of the last attempt may follow a read that failed: a row ended already is left as it is
 				return err
 			}
 			return finish(tx, status)
-		}, z0.RetryFor(10*time.Second)) // the budget of ectx: a dead row must lose its code, not lose a race
+		}, z0.RetryFor(ending)) // the budget of ectx: a dead row must lose its code, not lose a race
 	}
 	last := e.Attempt >= attempts
 	if last { // the last try: a dead row keeps no code, whatever happens from here (a read that fails, a Transport that panics)

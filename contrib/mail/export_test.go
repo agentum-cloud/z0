@@ -13,9 +13,10 @@ import (
 // Deliver runs one delivery by hand: a test makes it the last attempt, or a redelivery.
 var Deliver = deliver
 
-// Exchange is the longest exchange with a server, and Lease what the handler has for one delivery.
+// Exchange is the longest exchange with a server, Ending what the end of a row may take after it, and Lease what the handler has for one delivery.
 const (
 	Exchange = exchange
+	Ending   = ending
 	Lease    = lease
 )
 

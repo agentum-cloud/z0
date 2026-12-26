@@ -1050,10 +1050,11 @@ func TestAPasswordChangeKeepsThePasskeysAsSecondFactors(t *testing.T) {
 	}
 	r.alone(t, "after its second step", own, 200)
 	r.alone(t, "the other, after it", other, 401)
-	for m := mails.next(t); m.Purpose != identity.PurposePasswordChanged; m = mails.next(t) { // a notice of the change is a row of its transaction, before this one
-		if m.Purpose == identity.PurposeFactorRemoved {
-			t.Error("the person is told that a factor was removed")
-		}
+	for m := mails.next(t); m.Purpose != identity.PurposePasswordChanged; { // (several mails go out at once, in no order)
+		m = mails.next(t)
+	}
+	if n := r.count(t, `SELECT count(*) FROM mails WHERE purpose = '`+identity.PurposeFactorRemoved+`'`); n != 0 {
+		t.Error("the person is told that a factor was removed")
 	}
 }
 

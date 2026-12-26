@@ -46,7 +46,7 @@ func purposesOf(t *testing.T) map[string]string {
 // warning, which never says "ignore" and says what to do. (An invitation has none without the page its link leads to.)
 func TestEveryPurposeHasAText(t *testing.T) {
 	t.Parallel()
-	coded := map[string]string{PurposeVerify: "verify your email address", PurposeReset: "reset your password", PurposeChange: "change the email address", PurposeInvite: "choose a password"}
+	coded := map[string]string{PurposeVerify: "verify your email address", PurposeReset: "reset your password", PurposeChange: "change the email address"}
 	for issuer, page := range map[string]string{"": "", "https://id.example.com/auth": "https://id.example.com/forgot"} { // the pages are at the root of the host
 		m := &Identity{cfg: Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: issuer}, opt: options{appName: "Notes"}}
 		text := m.MailText("web")
@@ -56,8 +56,11 @@ func TestEveryPurposeHasAText(t *testing.T) {
 			if isCode {
 				msg.Code, msg.ExpiresIn = "48151623", 9*time.Minute+59*time.Second
 			}
+			if purpose == PurposeInvite && issuer != "" { // (its client is read from the database: TestAnInvitationIsMailedOnlyThroughAClientThatAdmits)
+				continue
+			}
 			got, err := text(t.Context(), msg)
-			if purpose == PurposeInvite && issuer == "" {
+			if purpose == PurposeInvite {
 				if !errors.Is(err, mail.ErrPermanent) {
 					t.Errorf("%s with no page: %v, %+v", name, err, got)
 				}
@@ -65,12 +68,6 @@ func TestEveryPurposeHasAText(t *testing.T) {
 			}
 			if err != nil || got.Subject == "" || !strings.HasSuffix(got.Body, "\n") || !strings.Contains(got.Body, "Notes") {
 				t.Errorf("%s: %v, %+v", name, err, got)
-				continue
-			}
-			if purpose == PurposeInvite {
-				if !strings.Contains(got.Body, "The link is good until ") || !strings.HasSuffix(got.Body, "ignore this message.\n") {
-					t.Errorf("%s: %s", name, got.Body)
-				}
 				continue
 			}
 			if isCode {
@@ -83,6 +80,9 @@ func TestEveryPurposeHasAText(t *testing.T) {
 			}
 			if stays := strings.Contains(got.Body, factorsStay); stays != (purpose == PurposeReset || purpose == PurposePasswordChanged) {
 				t.Errorf("%s says that the second factors stay: %v", name, stays)
+			}
+			if cut := strings.Contains(got.Body, cutToo); cut != (purpose == PurposePasswordChanged || purpose == PurposeFactorReset) {
+				t.Errorf("%s says that the API keys and the connected apps ended: %v", name, cut)
 			}
 			for _, link := range regexp.MustCompile(`https?://\S+`).FindAllString(got.Body, -1) {
 				if link != page {
@@ -102,13 +102,13 @@ func TestEveryPurposeHasAText(t *testing.T) {
 // The link of an invitation is made of the issuer and the client given, and escapes both of its values.
 func TestTheLinkOfAnInvitationIsOfTheIssuer(t *testing.T) {
 	t.Parallel()
-	m := &Identity{cfg: Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}}
-	msg := mail.Message{Purpose: PurposeInvite, Code: "a+b&client_id=evil", ExpiresIn: time.Hour}
-	got, err := m.MailText("web shop")(context.Background(), msg)
-	if err != nil || !strings.Contains(got.Body, "\nhttps://id.example.com/invitation?client_id=web+shop&token=a%2Bb%26client_id%3Devil\n") || got.Subject != "You are invited to id.example.com" {
-		t.Errorf("%v: %+v", err, got)
+	got := invitationText("Notes", "https://id.example.com", "web shop", "a+b&client_id=evil", time.Date(2027, 1, 2, 22, 30, 0, 0, time.FixedZone("", -7*3600)))
+	if !strings.Contains(got.Body, "\nhttps://id.example.com/invitation?client_id=web+shop&token=a%2Bb%26client_id%3Devil\n") || got.Subject != "You are invited to Notes" ||
+		!strings.Contains(got.Body, "good until 3 January 2027, 05:30 UTC") || !strings.HasSuffix(got.Body, "ignore this message.\n") {
+		t.Errorf("%+v", got)
 	}
-	if _, err := m.MailText("")(context.Background(), msg); !errors.Is(err, mail.ErrPermanent) {
+	m := &Identity{cfg: Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}}
+	if _, err := m.MailText("")(context.Background(), mail.Message{Purpose: PurposeInvite, Code: "a", ExpiresIn: time.Hour}); !errors.Is(err, mail.ErrPermanent) {
 		t.Errorf("a link with no client: %v", err)
 	}
 }

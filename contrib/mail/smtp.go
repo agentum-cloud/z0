@@ -34,7 +34,10 @@ type Text struct{ Subject, Body string }
 
 // exchange is how long one message has, from the connection to the server's last word. It ends well inside the lease of the handler, so the row is
 // ended by whoever sent the message; and it is long, for an answer that comes after it is a message sent twice.
-const exchange = 60 * time.Second
+const exchange = 60 * time.Second //mutant:equivalent const-swap how it stands to the lease is what counts: TestAnExchangeFitsIntoTheLease
+
+// farewell is how long the server has for its answer to QUIT: the message is taken by then, and its row waits to be ended.
+const farewell = 5 * time.Second
 
 // SMTP is a [Transport] that sends through the SMTP server at address, from the sender from, what text says of each message.
 //
@@ -46,6 +49,8 @@ const exchange = 60 * time.Second
 //
 // from is noreply@example.com or "Notes <noreply@example.com>". text gives the words by m.Purpose: contrib/identity has those of its own messages
 // (MailText). An error of text is tried again; a Text with no subject or no body says that the purpose has none, and the message fails for good.
+//
+// One message may take a minute. The handler of [New] has the time; one of your own that calls the Transport needs a [z0.Handler] Lease above that.
 //
 // An address or a sender that cannot be used is an error here, which never holds the address: there is a password in it.
 func SMTP(address, from string, text func(context.Context, Message) (Text, error)) (Transport, error) {
@@ -106,7 +111,7 @@ func newSender(server, from string, text func(context.Context, Message) (Text, e
 		return nil, errors.New("mail: the address of the SMTP server has a user and a password, or neither")
 	case s.off && s.user != "" && !s.loopback:
 		return nil, errors.New("mail: tls=off would send the password of the SMTP server in the clear: take tls=off away, or the user and the password")
-	case fromErr != nil || !oneAddress.MatchString(a.Address) || strings.ContainsFunc(a.Address, func(r rune) bool { return r > '~' }):
+	case fromErr != nil || !oneAddress.MatchString(a.Address) || !isASCII(a.Address):
 		return nil, errors.New(`mail: the sender is one address, such as noreply@example.com or "Notes <noreply@example.com>"`)
 	case text == nil:
 		return nil, errors.New("mail: SMTP needs the function that gives the text of a message")
@@ -144,11 +149,14 @@ func (s *sender) send(ctx context.Context, m Message) error {
 	if err != nil {
 		return err
 	}
+	if international, _ := c.Extension("SMTPUTF8"); !international && !isASCII(m.To) { // RFC 6531 3.1; an operator repairs it, by another server
+		return errors.New("recipient: the address is not in ASCII, and the server takes no such address (it does not offer SMTPUTF8)")
+	}
 	if err := c.Mail(s.from.Address); err != nil {
 		return s.fault("sender", err, m)
 	}
 	if err := c.Rcpt(m.To); err != nil {
-		if refused(err) {
+		if noSuchAddress(err) {
 			return fmt.Errorf("%w: %w", s.fault("recipient", err, m), ErrPermanent)
 		}
 		return s.fault("recipient", err, m)
@@ -163,7 +171,10 @@ func (s *sender) send(ctx context.Context, m Message) error {
 	if err := w.Close(); err != nil {
 		return s.fault(stepMessage, err, m)
 	}
-	_ = c.Quit() // the server has the message: what comes after it is no failure, or the message is sent twice
+	// The server has the message: what comes after it is no failure, or the message is sent twice.
+	late := time.AfterFunc(farewell, func() { _ = conn.Close() })
+	_ = c.Quit()
+	late.Stop()
 	return nil
 }
 
@@ -232,15 +243,16 @@ func (s *sender) fault(step string, err error, m Message) error {
 	return fmt.Errorf("%s: %d%s", step, answer.Code, words)
 }
 
-// notTheRecipient is the enhanced status (RFC 3463) of a refusal that is not of the recipient, though a server may give it only when it hears of one: the
-// sender's address (5.1.7, 5.1.8), the server, its routes and limits, the protocol, or a policy ("relaying denied").
-var notTheRecipient = regexp.MustCompile(`^5\.([3-9]\.|1\.[78]\b)`)
+// nobodyThere is the enhanced status (RFC 3463) that says the address does not exist: its mailbox (5.1.1), its domain (5.1.2), its form (5.1.3), a mailbox
+// that has moved (5.1.6), a domain that takes no mail (5.1.10). It may stand on any line of the answer.
+var nobodyThere = regexp.MustCompile(`(?m)^5\.1\.(10|[1236])\b`)
 
-// refused says that the answer to a recipient refuses that address for good. A 5xx that says it is about something else is the operator's to repair, as a
-// refused login is: a quota that somebody used up, or a sender the server does not know, must not lose the mail of everybody else.
-func refused(err error) bool {
+// noSuchAddress says that the answer to a recipient refuses that address for good. Any other 5xx is tried again, one that says nothing of its reason too:
+// a server answers a recipient so when it wants a login, does not know the sender, or has sent its quota of the hour, and somebody who can bring that
+// about, or who fills one mailbox, must not lose the mail of the others.
+func noSuchAddress(err error) bool {
 	var answer *textproto.Error
-	return errors.As(err, &answer) && answer.Code/100 == 5 && answer.Code != 530 && !notTheRecipient.MatchString(answer.Msg) // 530: a login is needed
+	return errors.As(err, &answer) && answer.Code/100 == 5 && nobodyThere.MatchString(answer.Msg)
 }
 
 // compose is the message as it is sent. Nothing in it can begin a line of the header: the texts are of one line and encoded, and the rest is an address, a
@@ -268,6 +280,8 @@ func (s *sender) compose(at time.Time, m Message, text Text) []byte {
 	_ = w.Close()
 	return b.Bytes()
 }
+
+func isASCII(s string) bool { return !strings.ContainsFunc(s, func(r rune) bool { return r > '~' }) }
 
 // oneLine is s with each run of white space, a line break too, as one space.
 func oneLine(s string) string { return strings.Join(strings.Fields(s), " ") }
