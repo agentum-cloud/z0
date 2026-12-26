@@ -45,7 +45,7 @@ func (a *asker) heard(req z0.Request, _ z0.Principal) {
 	}
 }
 
-// MayManage says yes to the kinds listed for the listing and the ending of a person's own grants, like the shipped rows do for a person.
+// MayManage says yes to the kinds listed for the listing and the ending of a person's own grants, like the rig's rows do for a person.
 func (a *asker) MayManage(_ context.Context, who z0.Principal, _ z0.Op, _ map[string]any) (bool, error) {
 	return a.kinds[who.Kind], nil
 }
@@ -625,7 +625,7 @@ func TestClientAuthentication_Spec_RFC6749_2_3_and_3_2_1(t *testing.T) {
 func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
 	t.Parallel()
 	m, pool, asked := pm(t)
-	servedWith(m) // the shipped identity-writes-grant: a person alone consents, an agent session is refused below
+	servedWith(m) // the rig's identity-writes-grant: a person alone consents, an agent session is refused below
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	evil := newClient(t, pool, func(o *cOpts) { o.name = `<script>alert(1)</script>"x` })
 	a := newAgent(t, m)
@@ -683,7 +683,7 @@ func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
 func TestATrustedClientSkipsThePageNeverTheQuestion(t *testing.T) {
 	t.Parallel()
 	m, pool, asked := pm(t)
-	servedWith(m) // the shipped identity-writes-grant: a person alone consents, a service session is refused below
+	servedWith(m) // the rig's identity-writes-grant: a person alone consents, a service session is refused below
 	signed(t, m, "ann@example.com", goodPassword, true)
 	trusted := newClient(t, pool, func(o *cOpts) { o.trusted = true })
 	_, chal := pkce()

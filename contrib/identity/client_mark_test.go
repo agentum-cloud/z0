@@ -24,7 +24,7 @@ import (
 
 const (
 	// personEnds lets the consent of a person end their own stale grant at any kind (a document client's consents are at the agent kind; the
-	// shipped own-grants-end-by-identity names person only)
+	// own-grants-end-by-identity names person only)
 	personEnds = `{"key":"person-ends","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	// noChunk refuses the module's own end (no actor, kind unknown) of a grant of the scopes notes:write offline_access: a chunk of the pass
 	noChunk = `{"key":"no-chunk","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"},{"field":"$request.kind","eq":"unknown"},{"field":"scopes","eq":"notes:write offline_access"}]},"then":{"effect":"deny"}}`

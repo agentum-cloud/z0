@@ -642,7 +642,7 @@ func TestRowsSeeTheDefaultEndOfAKey(t *testing.T) {
 			t.Parallel()
 			noEnd := `{"key":"no-end","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"expires_at","eq":null}]},"then":{"effect":"deny"}}`
 			r := newAppRig(t, nil, nil, nil, c.opts...)
-			narrow(t, r.srv.URL, identity.ShippedEntry("api_key", identity.Keep("own-read", "own-change", "own-change-key", "person-mints", "person-activates", "module-ends-keys"), identity.After(noEnd)))
+			narrow(t, r.srv.URL, identity.RigEntry("api_key", identity.Keep("own-read", "own-change", "own-change-key", "person-mints", "person-activates", "module-ends-keys"), identity.After(noEnd)))
 			_, tk := r.user(t, "ann@example.com")
 			r.mint(t, s(tk, "access_token"), `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`"]}`, c.want)
 			if c.want != 201 {
@@ -717,7 +717,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 	for stored, revoked := range map[string]bool{"3600000": true, "61000": true, "60000": false} {
 		t.Run(stored, func(t *testing.T) {
 			t.Parallel()
-			// a provider: its shipped rows have the operator's rows for the AddClient below
+			// a provider: the rig's rows have the operator's rows for the AddClient below
 			r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil)
 			ctx := context.Background()
 			if _, err := r.pool.Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,

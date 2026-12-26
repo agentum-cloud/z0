@@ -39,8 +39,8 @@ The plugin brings the first table of `mail`, so there is no row to write for it:
 
 - **any module of the program** creates one (`module-creates-mail`): code that you listed, which says itself to whom it writes, as itself or for the person it acts for;
 - the plugin ends it (`mail-ends-mail`). A table of your own keeps this row, `$request.handler = mail` and `$request.action` in `patch`, `update`: the start refuses to run without it;
-- **no person, no agent and no flow** creates one, and nobody reads one. A flow that is to send needs an entry of your seed that extends the table and names the flow
-  ([the one of the invitations](../../docs/identity.md#invitations)). A row that reads `mail` shows no `code`.
+- **no person, no agent and no flow** creates one, and nobody reads one. A flow that is to send needs an entry of your seed that extends the table and names the flow, by
+  `{"field": "$actor.id", "eq": {"flow": "<its name>"}}` and `$request.action` `create`. A row that reads `mail` shows no `code`.
 
 A row that lets a writer create a mail lets its holder make the app send any purpose, code and address as itself (a forged `reset` through the real Transport): give it to the flows that send, nobody else. A reader of `mail` sees `to` and `purpose`, and a `purpose` such as `account_exists` marks an address that is registered.
 

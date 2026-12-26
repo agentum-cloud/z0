@@ -21,9 +21,9 @@ import (
 )
 
 // The one rig. Every test app of this package is built here: the module over a database of its own (testdata/schema.sql and the migrations), the
-// resources of the module and the test's Note, and the shipped rows (identity.ShippedSeed: testdata/tables.json for the resources the module
+// resources of the module and the test's Note, and the rig's rows (identity.RigSeed: testdata/tables.json for the resources the module
 // declares, and the module's own seed of session, invitation and login_identity, which its plugin brings). A test whose subject needs a table
-// narrower or wider than the shipped one puts it in force through the API of the app (narrow, setTable) over this rig; none seeds a table by hand.
+// narrower or wider than the rig's puts it in force through the API of the app (narrow, setTable) over this rig; none seeds a table by hand.
 
 // notesDDL is the table of Note, the test's own resource.
 const notesDDL = `CREATE TABLE notes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
@@ -53,11 +53,11 @@ type rigSpec struct {
 	lag       string         // the database's clock lags the host's by this interval (identity.HostAhead; the test calls pgtest.Own)
 }
 
-// The rig runs on the shipped rows: every table in force after its start is the shipped one of its resource (testdata/tables.json), the
+// The rig runs on the rig's rows: every table in force after its start is the rig's of its resource (testdata/tables.json), the
 // module's own seed (session, invitation, login_identity), or, the mail plugin listed, the table of mail (testdata/mail.json), row for row; a rig
-// row that differs from the shipped seed fails here. The rows wanted are read from the bytes of the three sources, not through the functions the
+// row that differs from the rig's seed fails here. The rows wanted are read from the bytes of the three sources, not through the functions the
 // rig derives its seed with, so a fault of the derivation fails too.
-func TestTheRigRunsOnTheShippedRows(t *testing.T) {
+func TestTheRigRunsOnItsTables(t *testing.T) {
 	t.Parallel()
 	send := func(context.Context, mail.Message) error { return nil }
 	r := buildRig(t, rigSpec{edit: func(c *identity.Config) { c.Issuer = "http://localhost" }, send: send})
@@ -88,7 +88,7 @@ func TestTheRigRunsOnTheShippedRows(t *testing.T) {
 		}
 	}
 	if len(want) < 11 { // tables.json's seven, the module's three and mail
-		t.Fatalf("the shipped seed has %d tables: %v", len(want), want)
+		t.Fatalf("the rig's seed has %d tables: %v", len(want), want)
 	}
 	rows := func(table []byte) (out []any) {
 		var x struct{ Rows []any }
@@ -118,7 +118,7 @@ func TestTheRigRunsOnTheShippedRows(t *testing.T) {
 			got = bytes.ReplaceAll(got, []byte(`"`+id+`"`), []byte(`{"flow": "`+name+`"}`))
 		}
 		if g, w := rows(got), rows(table); !reflect.DeepEqual(g, w) {
-			t.Errorf("the rows in force of %s differ from the shipped seed:\n got %v\nwant %v", res, g, w)
+			t.Errorf("the rows in force of %s differ from the rig's seed:\n got %v\nwant %v", res, g, w)
 		}
 	}
 }
@@ -188,7 +188,7 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 		}
 		return p, err
 	}
-	all := append([]z0.Option{m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil, noteTable)))}, app...)
+	all := append([]z0.Option{m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer()), z0.WithSeed([]byte(identity.RigSeed(m, nil, noteTable)))}, app...)
 	all = append(all, mailOptions(sp.send)...)
 	resources := m.Resources()
 	if sp.resources != nil {

@@ -19,14 +19,14 @@ import (
 // Hook, the outbox row), never by a statement of the module.
 
 const (
-	// the rows of an app that lets a person consent for themselves at any kind (a client's ceiling lowers the kind of the consent: the shipped
+	// the rows of an app that lets a person consent for themselves at any kind (a client's ceiling lowers the kind of the consent: the rig's
 	// rows of testdata/tables.json name person only)
 	personCreates = `{"key":"person-creates","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	personPatches = `{"key":"person-widens","when":{"all":[{"field":"$request.action","eq":"widen"},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	allowEveryOne = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 )
 
-// consentRig is a provider with ann signed in, an app whose consent rows of oauth_grant are rows (in place of the shipped consent), and a
+// consentRig is a provider with ann signed in, an app whose consent rows of oauth_grant are rows (in place of the rig's consent), and a
 // handler that hears every write of a grant.
 func consentRig(t *testing.T, rows ...string) (m *Identity, pool *pgxpool.Pool, uid string, c cfx) {
 	t.Helper()

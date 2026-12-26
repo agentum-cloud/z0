@@ -183,7 +183,7 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 	}
 	const deletesUsers = `{"key":"test-deletes-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 	userDel := func(m *Identity, uid string) func() error {
-		servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"user": {After(deletesUsers)}})) // the module's delete of a user is a row of the test
+		servedWith(m, rigFor(m, map[string][]func([]Row) []Row{"user": {After(deletesUsers)}})) // the module's delete of a user is a row of the test
 		return func() error {
 			return z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error { _, e := tx.Delete("user", uid); return e })
 		}

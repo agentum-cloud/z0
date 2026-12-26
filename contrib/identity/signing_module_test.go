@@ -30,7 +30,7 @@ func TestTheStartNamesTheSigningKeyRowsTheAppLacks(t *testing.T) {
 			pool := newDB(t, nil)
 			m := provider(t, pool, "https://id.example.com")
 			verify := noTokens
-			app, err := NewApp(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithSeed([]byte(ShippedSeed(nil, moduleSigns(c.actions)))), z0.WithPool(pool),
+			app, err := NewApp(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithSeed([]byte(RigSeed(nil, moduleSigns(c.actions)))), z0.WithPool(pool),
 				z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 			if app != nil {
 				app.Close()

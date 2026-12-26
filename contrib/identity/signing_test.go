@@ -96,7 +96,7 @@ func TestProviderRefusesToStartWithoutAKeyEncryptionKey(t *testing.T) {
 		t.Fatalf("the module with no key encryption key of its own: %v", err)
 	}
 	AtEnd(t, m.Close)
-	if app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), shippedFor(m, nil)); err == nil || !strings.Contains(err.Error(), "private_enc") || !strings.Contains(err.Error(), "WithKeyEncryptionKey") {
+	if app, err := z0.New(m.Resources(), m.Plugin(), z0.WithPool(pool), rigFor(m, nil)); err == nil || !strings.Contains(err.Error(), "private_enc") || !strings.Contains(err.Error(), "WithKeyEncryptionKey") {
 		if app != nil {
 			app.Close()
 		}

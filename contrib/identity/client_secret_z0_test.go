@@ -98,13 +98,13 @@ func (r *regRig) create(t *testing.T, body string, auth []string) (cid, id strin
 
 // The rows an app is told to begin with (testdata/tables.json) let an administrator finish a confidential client: they make it, read the client_id it was
 // given, and make its secret, which opens /token. Another person does none of it.
-func TestTheShippedRowsFinishAConfidentialClient(t *testing.T) {
+func TestTheRigsRowsFinishAConfidentialClient(t *testing.T) {
 	t.Parallel()
 	r := newSecretRig(t)
 	admin, adminTok := r.person(t, "admin@example.com")
 	_, annTok := r.person(t, "ann@example.com")
 	mine := func(res string) string {
-		return strings.ReplaceAll(`{"name":"`+res+`","resource":"`+res+`","table":`+identity.Shipped(res)+`}`, "00000000-0000-4000-8000-0000000000ad", admin)
+		return strings.ReplaceAll(`{"name":"`+res+`","resource":"`+res+`","table":`+identity.RigTable(res)+`}`, "00000000-0000-4000-8000-0000000000ad", admin)
 	}
 	narrow(t, r.srv.URL, mine("oauth_client"), mine("oauth_client_secret"))
 	auth := []string{"Authorization", "Bearer " + adminTok}

@@ -73,8 +73,7 @@ note made in step 3 is there, and she can change it and write another. "Your acc
 
 **The owner invites the others.** The app was started with `Z0_OWNER=owner@example.com`, so the first start made that account, with no password. On the sign-in page press "Forgot your password?", type
 that address, take the code from the inbox and choose a password. Signed in, the owner has "Users" and "Invitations" in the group "System" of the menu. A new invitation sends a mail with a link; whoever opens it
-chooses a password and signs in. What ends or opens somebody's way in wants a sign-in of the last five minutes, so the page may ask for the password again. The rows that say so are the module's ([the first tables](../../docs/identity.md#the-first-tables)); that the flow of the
-invitations may write a mail is the one thing `seed.json` adds to them.
+chooses a password and signs in. What ends or opens somebody's way in wants a sign-in of the last five minutes, so the page may ask for the password again. The rows that say so are the module's ([the first tables](../../docs/identity.md#the-first-tables)).
 
 There is no page to sign up without an invitation: steps 1 and 2 are how.
 

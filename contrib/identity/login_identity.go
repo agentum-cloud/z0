@@ -98,6 +98,9 @@ func (m *Identity) Linked(v z0.Verifier) z0.Verifier {
 		if iss == "" || sub == "" || !ok {
 			return z0.Principal{}, invalidToken()
 		}
+		if m.pool == nil {
+			return z0.Principal{}, errNotOpen
+		}
 		var id string
 		switch err = m.pool.QueryRow(ctx, selLinked, iss, sub, iat).Scan(&id); {
 		case errors.Is(err, pgx.ErrNoRows):

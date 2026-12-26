@@ -351,7 +351,7 @@ func TestTheRowsJudgeThePasskeyPages(t *testing.T) {
 		if res == "passkey" { // (a table that denies the module its own writes of a passkey is not put in force)
 			when = `{"field":"$request.handler","ne":"identity"},` + when
 		}
-		narrow(t, r.srv.URL, identity.ShippedEntry(res, identity.Before(`{"key":"denied","when":{"all":[`+when+`]},"then":{"effect":"deny"}}`)))
+		narrow(t, r.srv.URL, identity.RigEntry(res, identity.Before(`{"key":"denied","when":{"all":[`+when+`]},"then":{"effect":"deny"}}`)))
 	}
 	for _, c := range []struct{ res, action, path string }{{"user", "begin_passkey", newPasskey}, {"user", "add_passkey", newPasskey}, {"user", "regenerate_recovery_codes", newCodes}, {"passkey", "patch", renameIt}, {"passkey", "delete", removeIt}} {
 		_, challenge := b.options(t)
@@ -366,7 +366,7 @@ func TestTheRowsJudgeThePasskeyPages(t *testing.T) {
 		if now, names := r.passkeys(t, ann); !slices.Equal(now, ids) || names != "mine;" || r.count(t, `SELECT count(*) FROM recovery`) != 0 {
 			t.Errorf("%s denied wrote something: %v %q", c.action, now, names)
 		}
-		narrow(t, r.srv.URL, identity.ShippedEntry(c.res))
+		narrow(t, r.srv.URL, identity.RigEntry(c.res))
 	}
 	// the rows see the login of the page: its age and its kind, and no handler
 	b.age(t, 3*time.Minute, false)
@@ -390,13 +390,13 @@ func TestTheRowsJudgeThePasskeyPages(t *testing.T) {
 	if a := b.open(t, "/account"); a.code != 200 || !strings.Contains(a.body, `id="passkeys_shut"`) || strings.Contains(a.body, "<b>mine</b>") || strings.Contains(a.body, "data-accepted") {
 		t.Errorf("passkeys the rows hide: %d %s", a.code, a.body)
 	}
-	narrow(t, r.srv.URL, identity.ShippedEntry("passkey", identity.Before(`{"key":"no-list","when":{"field":"$request.action","eq":"list"},"then":{"effect":"deny"}}`)))
+	narrow(t, r.srv.URL, identity.RigEntry("passkey", identity.Before(`{"key":"no-list","when":{"field":"$request.action","eq":"list"},"then":{"effect":"deny"}}`)))
 	if a := b.open(t, removeIt+"?id="+ids[0]); a.code != 404 {
 		t.Errorf("the question about a passkey the rows do not list: %d", a.code)
 	}
-	narrow(t, r.srv.URL, identity.ShippedEntry("passkey"))
+	narrow(t, r.srv.URL, identity.RigEntry("passkey"))
 	if a := b.form(t, removeIt, url.Values{"id": ids}); a.code != 303 { // the control
-		t.Errorf("under the shipped rows: %d %s", a.code, a.body)
+		t.Errorf("under the rig's rows: %d %s", a.code, a.body)
 	}
 }
 

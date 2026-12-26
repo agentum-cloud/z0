@@ -43,7 +43,7 @@ func TestAccountCreateRecord(t *testing.T) {
 	mk := `{"key":"mk","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"name","eq":"mk:bob@example.com"}]},"then":{"effect":"allow"}}`
 	var mod atomic.Pointer[identity.Identity]
 	r := newAppRig(t, nil, nil, []z0.Option{makeRoute(&mod)})
-	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.After(signedUp)), tableOf("note", "", mk))
+	narrow(t, r.srv.URL, identity.RigEntry("user", identity.After(signedUp)), tableOf("note", "", mk))
 	mod.Store(r.m)
 	id, tk := r.user(t, "ann@example.com")
 	acc := s(tk, "access_token")

@@ -197,11 +197,11 @@ func TestConsentAskedWithTheMergedRecord(t *testing.T) {
 	}
 }
 
-// servedWithRows is served(m) on the shipped tables, the table of resource res made of rows.
+// servedWithRows is served(m) on the rig's tables, the table of resource res made of rows.
 func servedWithRows(t *testing.T, m *Identity, res string, rows ...string) http.Handler {
 	t.Helper()
 	verify := noTokens
-	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), shippedFor(m, map[string][]func([]Row) []Row{res: {Rows(rows...)}}))
+	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), rigFor(m, map[string][]func([]Row) []Row{res: {Rows(rows...)}}))
 	if err != nil {
 		t.Fatal(err)
 	}

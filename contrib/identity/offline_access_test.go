@@ -102,7 +102,7 @@ func TestOfflineAccessTrustedClientAsksTheRows(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	askTheRows(m) // the engine of the app below, not the double
-	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"oauth_grant": {Before(`{"key":"no-offline","when":{"field":"scopes","eq":"` + offlineScopes + `"},"then":{"effect":"deny"}}`)}}))
+	servedWith(m, rigFor(m, map[string][]func([]Row) []Row{"oauth_grant": {Before(`{"key":"no-offline","when":{"field":"scopes","eq":"` + offlineScopes + `"},"then":{"effect":"deny"}}`)}}))
 	signed(t, m, "ann@example.com", goodPassword, true)
 	ct := newClient(t, pool, func(o *cOpts) { o.trusted = true })
 	a := newAgent(t, m)

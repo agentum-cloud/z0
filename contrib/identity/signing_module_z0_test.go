@@ -85,7 +85,7 @@ func TestARefusedAddNextKeyOrRotateIsAnErrorAndIsLogged(t *testing.T) {
 				}
 			}
 			deny := `{"key":"no-` + c.deny + `","when":{"all":[{"field":"$request.action","eq":"` + c.deny + `"},{"field":"status","ne":null}]},"then":{"effect":"deny"}}`
-			setTable(t, r.srv.URL, "signing_key", rowsTable("", deny, identity.ShippedRow("signing_key", "module-signs")))
+			setTable(t, r.srv.URL, "signing_key", rowsTable("", deny, identity.RigRow("signing_key", "module-signs")))
 			out := &keyLog{}
 			old := slog.Default()
 			slog.SetDefault(slog.New(slog.NewTextHandler(out, nil)))

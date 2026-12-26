@@ -80,7 +80,7 @@ func apiKeyTable() string {
 		deny("login-required", does("create", "activate"), `{"field":"$request.auth_age","gt":600}`),
 		// a program may ask what it holds
 		allow("own-read", does("get", "list"), ownKey),
-		// in person: see above. The two states are named, so a state that comes later is thought of
+		// in person: see above. The two states are all there are; they are named, or the save warns of a write allowed whatever the state
 		allow("login-changes-own", does("update", "patch", "delete"), direct, byPerson, ownKey, `{"field":"$old.status","in":["pending","active"]}`),
 		// from a login of the API: the session of a page has no scopes to bound a key by
 		allow("person-mints", does("create"), byPerson, direct, `{"field":"$request.token","eq":"access"}`),
@@ -112,7 +112,7 @@ func grantTable() string {
 		allow("own-grants-end", does("delete"), byPerson, direct, ownKey),
 		// the same from the page of the account
 		allow("own-grants-end-by-identity", byModule, does("delete"), byPerson, ownKey),
-		// Identity.RevokeGrant: nobody acts
+		// Identity.RevokeGrant: nobody acts, which the three facts say together (each is true of no request that has an actor, and of no visitor's)
 		allow("module-ends-grants", byModule, does("delete"), `{"field":"$request.kind","eq":"unknown"}`, `{"field":"$actor.present","eq":false}`, `{"field":"$request.anonymous","eq":false}`),
 		// what a new password or a reset of the factors has ended already
 		allow("module-ends-cut-grants", byModule, does("delete"), `{"field":"$input.user_cut","eq":1}`),

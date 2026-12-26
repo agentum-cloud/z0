@@ -853,23 +853,33 @@ func TestReuseOfAnExpiredTokenRevokesNothing(t *testing.T) {
 	}
 }
 
-// A refresh never gives more than its parent had: the scopes and audiences of the row are what the new pair has.
-func TestRefreshNeverWidens(t *testing.T) {
+// A refresh gives a client's family what the parent had and no more, though the module's list has grown and the client may have more by now; it never gives an audience
+// the parent did not have. A person's own login is the whole of the module's list, and is brought up to it.
+func TestRefreshNeverWidensAClient(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
-	m := tokModule(t, pool)
-	ctx := context.Background()
-	_, tk := loginAs(t, m, "ann@example.com")
-	_, _ = pool.Exec(ctx, `UPDATE token SET scopes = 'notes:read', audience = $1`, tokResource)
-	code, tk2, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"))
-	if code != 200 || tk2["scope"] != "notes:read" {
-		t.Fatalf("%d %v", code, tk2)
+	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"))
+	m.grantsBy(&asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}})
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, func(o *cOpts) { o.scopes = "notes:read notes:write offline_access" })
+	tk := issued(t, m, c, "ann@example.com", "scope", "notes:read offline_access")
+	_, login := loginAs(t, m, "bob@example.com")
+	m.opt.scopes = append(m.opt.scopes, "memos:read")
+	exec(t, pool, `UPDATE oauth_clients SET allowed_scopes = allowed_scopes || ' memos:read' WHERE client_id = $1`, c.id)
+	st, tk2, _ := formPost(m, "/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"), "client_id", c.id)
+	if st != 200 || tk2["scope"] != "notes:read offline_access" {
+		t.Errorf("a client's refresh: %d %v, want the scopes it was consented", st, tk2)
 	}
-	p, err := m.Verify(ctx, str(tk2, "access_token"))
-	if err != nil || strings.Join(p.Scopes, " ") != "notes:read" || !p.CheckScopes || strings.Join(p.Audience, " ") != tokResource { // a login narrowed to a list keeps it and is checked (only the module's whole list is unchecked)
-		t.Errorf("%+v %v", p, err)
+	if p, err := m.Verify(context.Background(), str(tk2, "access_token")); err != nil || strings.Join(p.Scopes, " ") != "notes:read offline_access" || !p.CheckScopes {
+		t.Errorf("the client's token: %+v %v", p, err)
 	}
-	if code, body, _ := formPost(m, "/auth/token", "grant_type", "refresh_token", "refresh_token", str(tk2, "refresh_token"), "resource", tokResource+"/mcp"); code != 400 || body["error"] != "invalid_target" {
-		t.Errorf("an audience the parent never had: %d %v", code, body)
+	if st, body, _ := formPost(m, "/token", "grant_type", "refresh_token", "refresh_token", str(login, "refresh_token"), "resource", "https://other.example.com"); st != 400 || body["error"] != "invalid_target" {
+		t.Errorf("an audience the parent never had: %d %v", st, body)
+	}
+	if st, login, _ = formPost(m, "/token", "grant_type", "refresh_token", "refresh_token", str(login, "refresh_token")); st != 200 || login["scope"] != "notes:read notes:write memos:read" {
+		t.Errorf("a person's refresh: %d %v, want the whole list", st, login)
+	}
+	if p, err := m.Verify(context.Background(), str(login, "access_token")); err != nil || p.CheckScopes {
+		t.Errorf("a person's login: %+v %v, want it unchecked", p, err)
 	}
 }

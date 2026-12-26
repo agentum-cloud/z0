@@ -231,6 +231,9 @@ func checkPagesPrefix(p string) error {
 // written, [Identity.useBrowser]).
 // Law: IdentityPredicates.browser_sites_agree
 func (m *Identity) readBrowser(ctx context.Context, digest string) (bs bsession, stale, live bool, err error) {
+	if m.pool == nil {
+		return bs, false, false, errNotOpen
+	}
 	// Law: IdentityPredicates.idle_raise_revives
 	return scanBrowser(m.pool.QueryRow(ctx, browserSQL, digest, m.idle(ctx)), digest)
 }

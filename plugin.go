@@ -124,8 +124,8 @@ type Plugin struct {
 	OwnerResolve func(tx Tx, key string) (id string, err error)
 	// Storage keeps the bytes of the files in it instead of the default.
 	Storage Storage
-	// Bind is called once, with the app's own [Host] (Experimental), when the app has opened its database and checked its tables, and before anything reads
-	// or writes them: before the owners are declared, the first tables go in force and any Start runs. A plugin that needs the pool, or the names of
+	// Bind is called once, with the app's own [Host] (Experimental), when the app has opened its database and checked its tables, and before
+	// the owners are declared, the first tables go in force and any Start runs. A plugin that needs the pool, or the names of
 	// all scopes, takes them here, so whoever lists it hands it neither. It is called by every command that opens the database (serve, mcp,
 	// rewrap and init, and [New]) and never by one that reads the declarations alone (ddl, migrate). An error refuses the start and names the
 	// plugin. Given by several plugins, in the order given.

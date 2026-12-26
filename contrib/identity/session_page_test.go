@@ -15,12 +15,12 @@ import (
 // internalWritesSession is the first row of every table of session these tests put in force: the module's own record of a login (its Need), before
 // any deny row, and the module's own delete of a record (Prune, the other Need; it asks no person: kind unknown and no actor). The question of an issue
 // has no handler, so the deny rows still refuse it.
-var internalWritesSession = ShippedRow("session", "identity-writes-session") + "," + ShippedRow("session", "module-ends-sessions")
+var internalWritesSession = RigRow("session", "identity-writes-session") + "," + RigRow("session", "module-ends-sessions")
 
 // sessionSeedOf is the seed of a table of session these tests put in force: the module's seed table whose rows are internalWritesSession, rows,
 // then the seed's issue (every other create is let through).
 func sessionSeedOf(rows ...string) string {
-	return "[" + ShippedEntry("session", Rows(append(append([]string{internalWritesSession}, rows...), ShippedRow("session", "issue"))...)) + "]"
+	return "[" + RigEntry("session", Rows(append(append([]string{internalWritesSession}, rows...), RigRow("session", "issue"))...)) + "]"
 }
 
 // The pages of the provider: a row of session that denies a person refuses the login page and the second-step page (a session

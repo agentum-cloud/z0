@@ -33,13 +33,13 @@ type deployRig struct {
 	*tokRig
 	mails inbox
 	extra []z0.Option
-	// the table of user a later start ships: the shipped one, edited (userEdit)
+	// the table of user a later start ships: the rig's, edited (userEdit)
 	userEdit []func([]identity.Row) []identity.Row
 }
 
-// options is the shipped seed with note's table and extra; the table of user is the shipped one, edited by d.userEdit.
+// options is the rig's seed with note's table and extra; the table of user is the rig's, edited by d.userEdit.
 func (d *deployRig) options() []z0.Option {
-	seed := z0.WithSeed([]byte(identity.ShippedSeed(d.m, map[string][]func([]identity.Row) []identity.Row{"user": d.userEdit}, noteTable)))
+	seed := z0.WithSeed([]byte(identity.RigSeed(d.m, map[string][]func([]identity.Row) []identity.Row{"user": d.userEdit}, noteTable)))
 	return append(append([]z0.Option{seed}, d.extra...), mailOptions(d.mails.send)...) // every instance of the deploy lists the mail plugin
 }
 
@@ -457,7 +457,7 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 			t.Fatal(err)
 		}
 		os.Args = []string{"app", "init", "--owner", "Ann@Example.com"}
-		z0.Run(append(m.Resources(), Note{}), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil, noteTable))))
+		z0.Run(append(m.Resources(), Note{}), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.RigSeed(m, nil, noteTable))))
 	}
 	d := newDeploy(t, "")
 	child := exec.Command(os.Args[0], "-test.run=^TestInitOwnerIsTheDeclaration$")
@@ -652,7 +652,7 @@ func TestAnOnlyOwnerWhoLostThePasskeyComesBackThroughASecondOwner(t *testing.T) 
 	ann := liveID(t, d.pool, annMail)
 	_, tk := d.login(t, annMail, "ann's own password 1")
 	const owners = `{"key":"owners-offboard","when":{"all":[{"field":"$request.action","in":["get","list","reset_factors"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}}`
-	if c, _ := manage(t, d.tokRig, s(tk, "access_token"), "user", identity.Shipped("user", identity.After(owners))); c != 200 {
+	if c, _ := manage(t, d.tokRig, s(tk, "access_token"), "user", identity.RigTable("user", identity.After(owners))); c != 200 {
 		t.Fatalf("the table of user with a row for the owners: %d", c)
 	}
 	d.mustAddPasskey(t, ann, s(tk, "access_token"), webauthntest.New(webauthntest.ES256, handleOf(t, ann)))

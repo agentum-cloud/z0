@@ -114,6 +114,9 @@ func (m *Identity) bind(h z0.Host) error {
 	return nil
 }
 
+// errNotOpen is the answer of a module that was given no pool before an application has bound it.
+var errNotOpen = errors.New("identity: the application has not opened yet: with no pool given to New the module has a database once z0.New, or the start of z0.Run, has bound it")
+
 // halt ends the pruning goroutine of the bind before, when there was one.
 func (m *Identity) halt() {
 	if m.stop != nil {
@@ -190,11 +193,11 @@ func (m *Identity) plugin() z0.Plugin {
 		Name:    handlerName,
 		Schemas: m.Resources(), // the plugin declares its resources: the maker of a seed record is the plugin that declares the resource (an app that lists a type of them, or embeds it, replaces it)
 		// Func deletes the open codes an administrator's disable, end_sessions or reset_factors ended, after its commit (useractions.go), and tells the
-		// person a passkey they deleted (passkey.go); Match gives it those. It also delivers the back-channel logouts (backchannel.go), whose rows the
+		// person a passkey they deleted (passkey.go), and mails a new invitation (invitation.go); Match gives it those. It also delivers the back-channel logouts (backchannel.go), whose rows the
 		// end of a session record writes itself (identity.session_ended): Resources names no session, so no engine write of one leaves a second
 		// row. A provider's handler has bclRunners deliveries at once, so a client that hangs holds one for a try's time limit and delays neither
 		// another client nor the notices until that many hang at once.
-		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user", "passkey"}, Match: matchOffboard},
+		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user", "passkey", "invitation"}, Match: matchOffboard},
 		OwnerKey:     ownerKey,
 		OwnerResolve: m.resolveOwner,
 		LoginMethods: loginMethods,

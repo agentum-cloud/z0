@@ -323,7 +323,13 @@ func (m *Identity) rotate(ctx context.Context, refresh, resource, clientID strin
 		if e == nil {
 			g.scopes, g.aud, g.amr = strings.Fields(scopes), strings.Fields(aud), strings.Fields(amr)
 			g.authTime = &at // a refresh is not a login: the instant and the methods of the parent stay
-			alg := ""        // the client's algorithm of its ID tokens: a client's family is the one that gets one
+			// A person's own login is the whole of the module's list, which grows with the application, and nothing ever narrows its family (narrow is of one
+			// access token): who was signed in meets a new resource after a refresh. A client's family is what was consented to, and is only ever cut
+			// (reconsider), never widened.
+			if g.client == "" {
+				g.scopes = m.opt.scopes
+			}
+			alg := "" // the client's algorithm of its ID tokens: a client's family is the one that gets one
 			if g.grantID != "" {
 				// A client's family is judged again, in THIS transaction, by what the client and the grant are now: the ceiling that was
 				// lowered, a scope the client or the grant lost, a client or a grant that is gone. Nothing of the first issue is trusted.

@@ -27,7 +27,7 @@ func anyAdminRow(key, id, actions string) string {
 	return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","in":[` + actions + `]},{"field":"$actor.id","eq":"` + id + `"}]},"then":{"effect":"allow"}}`
 }
 
-// startWith is an app of a non-provider module on the shipped tables, the table of user with its rows edited as given, and the error z0.New answered.
+// startWith is an app of a non-provider module on the rig's tables, the table of user with its rows edited as given, and the error z0.New answered.
 func startWith(t *testing.T, userEdit ...func([]identity.Row) []identity.Row) error {
 	t.Helper()
 	pool := identity.NewDB(t, nil)
@@ -37,7 +37,7 @@ func startWith(t *testing.T, userEdit ...func([]identity.Row) []identity.Row) er
 	}
 	identity.AtEnd(t, m.Close)
 	app, err := identity.NewApp(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()),
-		z0.WithSeed([]byte(identity.ShippedSeed(m, map[string][]func([]identity.Row) []identity.Row{"user": userEdit}))))...)
+		z0.WithSeed([]byte(identity.RigSeed(m, map[string][]func([]identity.Row) []identity.Row{"user": userEdit}))))...)
 	if err == nil {
 		app.Close()
 	}
@@ -67,7 +67,7 @@ func TestTheStartNeedsTheModulesGetOfUser(t *testing.T) {
 func TestALinkNeedsNoOwnRecordRow(t *testing.T) {
 	t.Parallel()
 	r := newAppRig(t, nil, nil, nil)
-	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.Drop("own-record")))
+	narrow(t, r.srv.URL, identity.RigEntry("user", identity.Drop("own-record")))
 	d, _ := linkWorld(r)
 	id, tk := r.user(t, "ann@example.com")
 	access := s(tk, "access_token")

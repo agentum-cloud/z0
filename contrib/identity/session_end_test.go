@@ -87,7 +87,7 @@ func TestEndSessionOfAnotherPersonIsNotFound(t *testing.T) {
 // A deny row on session delete refuses the end and the session lives.
 func TestEndSessionDeniedByRow(t *testing.T) {
 	t.Parallel()
-	// a row lets the person get the session, as the shipped read-own does: with none the engine hides the record, and a refused delete is a 404, as for a grant
+	// a row lets the person get the session, as read-own does: with none the engine hides the record, and a refused delete is a 404, as for a grant
 	m, pool, through, first, _ := reuseApp(t, endRows(`{"key":"read-any","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}},`+endDenied))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	m.grantsBy(&recording{say: true}) // the old question said yes: only the row of session may say no now

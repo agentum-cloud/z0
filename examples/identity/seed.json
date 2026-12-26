@@ -56,22 +56,5 @@
       "kind_ceiling": "person",
       "signup_mode": "open"
     }
-  },
-  {
-    "name": "mail-of-invitations",
-    "resource": "mail",
-    "extend": true,
-    "table": {
-      "rows": [
-        {
-          "key": "flow-creates-mail",
-          "then": {"effect": "allow"},
-          "when": {"all": [
-            {"field": "$actor.id", "eq": {"flow": "identity_invitation"}},
-            {"field": "$request.action", "eq": "create"}
-          ]}
-        }
-      ]
-    }
   }
 ]

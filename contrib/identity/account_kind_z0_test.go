@@ -341,13 +341,13 @@ const personsManageUsers = `{"key":"persons-manage-users","when":{"all":[{"field
 // keptKey is an owner key that names no user (an actor of another verifier): kept as given, it never counts as a live owner.
 const keptKey = "00000000-0000-4000-8000-00000000beef"
 
-// ownersWorld is a deploy of the owner set owners, ann (an owner) verified and the shipped table of user with personsManageUsers put in force by
+// ownersWorld is a deploy of the owner set owners, ann (an owner) verified and the rig's table of user with personsManageUsers put in force by
 // her, and carol, a person who is no owner, signed up: her token.
 func ownersWorld(t *testing.T, owners string) (d *deployRig, carolTok string) {
 	t.Helper()
 	d = newDeploy(t, owners)
 	annTok := d.codeLogin(t, d.tokRig, annMail)
-	if c, _ := manage(t, d.tokRig, annTok, "user", identity.Shipped("user", identity.After(personsManageUsers))); c != 200 {
+	if c, _ := manage(t, d.tokRig, annTok, "user", identity.RigTable("user", identity.After(personsManageUsers))); c != 200 {
 		t.Fatalf("the table of user: %d", c)
 	}
 	return d, verifiedLogin(t, d, d.tokRig, "carol@example.com")

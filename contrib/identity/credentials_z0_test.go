@@ -58,8 +58,8 @@ func newTracedCreds(t *testing.T, copies int, tr pgx.QueryTracer, appOpts []z0.O
 	if copies > 0 {
 		c.copyKey(t, copies, "")
 	}
-	if copies+3 >= 100 { // past the shipped key-limit of one user: the limit is not these tests' subject
-		narrow(t, r.srv.URL, identity.ShippedEntry("api_key", identity.Drop("key-limit")))
+	if copies+3 >= 100 { // past the key-limit of one user: the limit is not these tests' subject
+		narrow(t, r.srv.URL, identity.RigEntry("api_key", identity.Drop("key-limit")))
 	}
 	return c
 }
@@ -583,7 +583,7 @@ func TestTheStartNeedsTheStampColumn(t *testing.T) {
 		t.Fatal(err)
 	}
 	identity.AtEnd(t, m.Close)
-	app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil))))
+	app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.RigSeed(m, nil))))
 	if err == nil {
 		app.Close()
 	}

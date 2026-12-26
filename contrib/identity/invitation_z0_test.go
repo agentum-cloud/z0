@@ -21,11 +21,11 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// The invitation: the seed flow identity_invitation mails the token of a pending invitation and waits; POST /auth/invitations/accept makes the
+// The invitation: the module mails the token of a new invitation, and the seed flow identity_invitation waits; POST /auth/invitations/accept makes the
 // verified user. Law: z0-laws Z0laws/Invite.lean (invite_once, final_stays, final_no_hash, step_ag, answer_independent_run, token_ni).
 
-// inviteFlowRows are the rows the module seeds for the flow (the app's table keeps them when it adds its own).
-var inviteFlowRows = identity.ShippedRow("invitation", "flow-sends-and-expires") + "," + identity.ShippedRow("invitation", "flow-reads")
+// inviteFlowRows are the rows the module seeds for its handler, which sends, and for the flow (a table of the app's own keeps them).
+var inviteFlowRows = identity.RigRow("invitation", "identity-sends-invitations") + "," + identity.RigRow("invitation", "flow-expires") + "," + identity.RigRow("invitation", "flow-reads")
 
 // inviteAdminRow is the app's: a person invites, reads and cancels (never sends: that is the flow's).
 const inviteAdminRow = `{"key":"people-manage","when":{"all":[{"field":"$request.action","in":["create","get","list","revoke","patch","update","delete"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`
@@ -55,12 +55,12 @@ func newInviteRig(t *testing.T, withMail bool, extra ...string) *invRig {
 	return r
 }
 
-// mailEnds is the shipped row of mail that lets the plugin's handler end a mail.
-var mailEnds = identity.ShippedRow("mail", "mail-ends-mail")
+// mailEnds is the rig's row of mail that lets the plugin's handler end a mail.
+var mailEnds = identity.RigRow("mail", "mail-ends-mail")
 
-// inviteMailTable is the table of mail of an app that sends invitations: the shipped one (the module's and the flow's creates, the plugin's end)
+// inviteMailTable is the table of mail of an app that sends invitations: the rig's (the module's and the flow's creates, the plugin's end)
 // and a person's reads.
-var inviteMailTable = identity.ShippedEntry("mail", identity.After(
+var inviteMailTable = identity.RigEntry("mail", identity.After(
 	`{"key":"people-read-mail","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`))
 
 // invite makes an invitation as the admin and returns its id and the token the mail carried.

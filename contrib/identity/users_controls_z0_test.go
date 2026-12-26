@@ -67,21 +67,21 @@ func TestTheControlsOfAUserWorkAsTheyStand(t *testing.T) {
 	}
 }
 
-// shippedAdmin is the shipped rows of an administrator of the users (testdata/tables.json), who is bob here.
-func (o *offboard) shippedAdmin() []string {
+// rigAdmin is the rig's rows of an administrator of the users (testdata/tables.json), who is bob here.
+func (o *offboard) rigAdmin() []string {
 	var rows []string
 	for _, key := range []string{"admin-offboards", "admin-enables"} {
-		rows = append(rows, strings.ReplaceAll(identity.ShippedRow("user", key), "00000000-0000-4000-8000-0000000000ad", o.bob))
+		rows = append(rows, strings.ReplaceAll(identity.RigRow("user", key), "00000000-0000-4000-8000-0000000000ad", o.bob))
 	}
 	return rows
 }
 
-// Under the shipped rows an account that is not disabled does not offer "enable", which would change nothing; a disabled one does, it runs, and is gone
+// Under the rig's rows an account that is not disabled does not offer "enable", which would change nothing; a disabled one does, it runs, and is gone
 // again.
 func TestEnableIsOfferedOnADisabledAccountAlone(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
-	o.rows(t, o.shippedAdmin()...)
+	o.rows(t, o.rigAdmin()...)
 	offered := func() string {
 		all := slices.Sorted(maps.Keys(o.r.controlsOf(t, o.bobTok, o.ann)))
 		return strings.Join(slices.DeleteFunc(all, func(name string) bool { return !strings.Contains("disable enable end_sessions reset_factors", name) }), " ")

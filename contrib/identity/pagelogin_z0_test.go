@@ -619,11 +619,11 @@ func TestAPersonWithNoSecondFactorIsToldAndMaySetOneUp(t *testing.T) {
 		t.Errorf("with an address not verified: %d %s", a.code, a.body)
 	}
 	r.sql(t, `UPDATE users SET email_verified_at = now() WHERE id = $1`, ann)
-	narrow(t, r.srv.URL, identity.ShippedEntry("user", identity.Drop("identity-own-user")))
+	narrow(t, r.srv.URL, identity.RigEntry("user", identity.Drop("identity-own-user")))
 	if a := begin(b, url.Values{}); a.code != 403 || !strings.Contains(a.body, "rules of this application") {
 		t.Errorf("under rows that refuse the enrolment: %d %s", a.code, a.body)
 	}
-	narrow(t, r.srv.URL, identity.ShippedEntry("user"))
+	narrow(t, r.srv.URL, identity.RigEntry("user"))
 	if n := enrols(); n != 0 {
 		t.Fatalf("%d challenges of refused enrolments", n)
 	}

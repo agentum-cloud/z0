@@ -477,7 +477,7 @@ func TestEveryEndOfASessionTellsEachListedClientOnce(t *testing.T) {
 		}},
 		"the user's delete": {
 			before: func(w *bclWorld) {
-				servedWith(w.m, shippedFor(w.m, map[string][]func([]Row) []Row{"user": {After(moduleDeletesUsers)}}))
+				servedWith(w.m, rigFor(w.m, map[string][]func([]Row) []Row{"user": {After(moduleDeletesUsers)}}))
 			},
 			end: func(w *bclWorld, _ *agent, _ string) error {
 				return z0.Do(appCtx(w.m), z0.AsHandler(w.m.self), func(tx z0.Tx) error { _, err := tx.Delete("user", w.ann); return err })

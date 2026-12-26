@@ -80,19 +80,19 @@ func TestARowReadsTheLoginTimeTheConsentWasGivenAt(t *testing.T) {
 	}
 }
 
-// Under the shipped rows (testdata/tables.json) a person ends their own consent in the browser: POST /account/revoke is the handler's delete for the
-// person, with no the direct row, admitted by own-grants-end-by-identity. The API's DELETE /oauth_grants is in TestShippedRowsGateTheGrantDelete.
-func TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser(t *testing.T) {
+// Under the rig's rows (testdata/tables.json) a person ends their own consent in the browser: POST /account/revoke is the handler's delete for the
+// person, with no the direct row, admitted by own-grants-end-by-identity. The API's DELETE /oauth_grants is in TestTheRigsRowsGateTheGrantDelete.
+func TestTheRigsRowsLetAPersonEndTheirConsentInTheirBrowser(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	askTheRows(m)
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, nil)
-	servedWith(m) // the app of the agent, the first over this database: the shipped tables
+	servedWith(m) // the app of the agent, the first over this database: the rig's tables
 	a := newAgent(t, m)
 	_, chal := pkce()
 	if code, w := a.code(c, "ann@example.com", chal); code == "" {
-		t.Fatalf("no consent under the shipped rows: %d %s", w.Code, w.Body)
+		t.Fatalf("no consent under the rig's rows: %d %s", w.Code, w.Body)
 	}
 	var gid string
 	if err := pool.QueryRow(context.Background(), `SELECT id::text FROM oauth_grants WHERE actor_id = $1`, ann).Scan(&gid); err != nil {
@@ -100,6 +100,6 @@ func TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser(t *testing.T) {
 	}
 	a.do("GET", "/account", nil)
 	if w := a.do("POST", "/account/revoke", url.Values{"id": {gid}, "csrf": {a.cookies[cookieCSRF]}}); w.Code != http.StatusSeeOther || countWhere(t, pool, "oauth_grants", "id = $1::uuid AND revoked_at IS NOT NULL", gid) != 1 {
-		t.Errorf("POST /account/revoke under the shipped rows: %d, the grant is not ended", w.Code)
+		t.Errorf("POST /account/revoke under the rig's rows: %d, the grant is not ended", w.Code)
 	}
 }

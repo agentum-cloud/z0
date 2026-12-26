@@ -203,7 +203,7 @@ func TestRequestErrorOfAVisitorIsAnsweredAfterTheLogin_Spec_RFC9700_4_11_2(t *te
 func TestRequestErrorOfAVisitorIsAnsweredAfterTheSecondStep(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	servedWith(m) // the first app: it carries the shipped table the second step's question meets
+	servedWith(m) // the first app: it carries the rig's table the second step's question meets
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	secret := factorOf(t, m, pool, uid, true)
 	static := newClient(t, pool, nil)

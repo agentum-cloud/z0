@@ -175,7 +175,7 @@ func TestTheCacheStaysBoundedUnderALoopOfFetches(t *testing.T) {
 	}
 }
 
-// The input consents of the shipped table counts the live grants of a row's document: the row identity-erases-documents lets core's retention erase a
+// The input consents of the rig's table counts the live grants of a row's document: the row identity-erases-documents lets core's retention erase a
 // deleted row only at 0, so a row a consent stands on stays. The pass is a seam of the root's tests (TestThePassIsJudgedByRows), so the input is read
 // here by a person's eviction row that asks the same: refused while the grant stands, allowed once it is revoked.
 func TestTheConsentsInputHoldsARowAConsentStandsOn(t *testing.T) {
@@ -193,8 +193,8 @@ func TestTheConsentsInputHoldsARowAConsentStandsOn(t *testing.T) {
 	if err := evict(); err != nil {
 		t.Errorf("a row no consent stands on: %v", err)
 	}
-	if !strings.Contains(ShippedRow("client_metadata", "identity-erases-documents"), `{"field":"$input.consents","eq":0}`) {
-		t.Error("the shipped erase of the module is not held by the input consents")
+	if !strings.Contains(RigRow("client_metadata", "identity-erases-documents"), `{"field":"$input.consents","eq":0}`) {
+		t.Error("the rig's erase of the module is not held by the input consents")
 	}
 }
 

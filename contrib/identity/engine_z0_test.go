@@ -60,7 +60,7 @@ func (k *keyRules) tables() (user, key string) {
 	return rowsTable("", users...), rowsTable("", append(keys, moduleEndsKeys)...)
 }
 
-// bind puts the tables the flags say in force over the shipped ones, through the API of the app of r, and again at each change of a flag.
+// bind puts the tables the flags say in force over the rig's, through the API of the app of r, and again at each change of a flag.
 func (k *keyRules) bind(t *testing.T, r *tokRig) {
 	sync := func() {
 		user, key := k.tables()
@@ -77,7 +77,7 @@ func (k *keyRules) bind(t *testing.T, r *tokRig) {
 	sync()
 }
 
-// noRules puts the tables of an app with no rule for anybody in force over the shipped ones: its keys and users are closed, and the one table of
+// noRules puts the tables of an app with no rule for anybody in force over the rig's: its keys and users are closed, and the one table of
 // the keys has the rows the module needs.
 func noRules(t *testing.T, r *tokRig) {
 	t.Helper()

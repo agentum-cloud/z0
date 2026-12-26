@@ -19,18 +19,22 @@ import (
 var collectedActions = []string{userActionDisable, userActionEndSessions, userActionResetFactors}
 
 // matchOffboard is the Match of the module's handler: a write of the resource user that is one of the actions it collects after, and a person's
-// own delete of a passkey (no handler's: a cut's delete is told by the cut), which the person is told of.
+// own delete of a passkey (no handler's: a cut's delete is told by the cut), which the person is told of; and the create of an invitation, whoever
+// makes it, which is mailed (sendInvitation).
 func matchOffboard(_ context.Context, r z0.Request) []string {
 	switch {
 	case r.Resource == "user" && slices.Contains(collectedActions, r.Action):
 		return []string{r.Action}
 	case r.Resource == "passkey" && r.Op == z0.OpDelete && r.Handler == "":
 		return []string{"passkey_removed"}
+	case r.Resource == "invitation" && r.Op == z0.OpCreate:
+		return []string{"invited"}
 	}
 	return nil
 }
 
-// collect is the Func of the module's handler: the delivery of a back-channel logout (deliverLogout), the notice of a removed passkey, and for an
+// collect is the Func of the module's handler: the delivery of a back-channel logout (deliverLogout), the notice of a removed passkey, the mail of a new
+// invitation, and for an
 // action of an administrator on a user (disable, end_sessions or reset_factors), run after its commit
 // (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and the
 // trigger users_cut_tokens revoked the tokens (and so ended the records of their sessions) in the same transaction; a factor reset deleted the factor,
@@ -40,6 +44,8 @@ func (m *Identity) collect(ctx context.Context, _ http.Handler, e z0.Event) erro
 	switch {
 	case e.Resource == "passkey":
 		return m.passkeyRemoved(ctx, e)
+	case e.Resource == "invitation":
+		return m.sendInvitation(ctx, e.RecordID)
 	case e.Resource == "session" && e.Action == logoutAction: // a row identity.session_ended wrote: no engine write of session comes here
 		return m.deliverLogout(ctx, e)
 	}

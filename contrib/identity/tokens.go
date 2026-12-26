@@ -94,6 +94,9 @@ func (m *Identity) Verify(ctx context.Context, token string) (z0.Principal, erro
 
 // principal is the Principal of the live row of a token, with the scopes of the row.
 func (m *Identity) principal(ctx context.Context, token string) (z0.Principal, error) {
+	if m.pool == nil {
+		return z0.Principal{}, errNotOpen
+	}
 	switch {
 	case shaped(token, prefixAccess):
 		var id, actor, stored, via, clientID, family, scopeList, audList, amrList string
@@ -113,7 +116,7 @@ func (m *Identity) principal(ctx context.Context, token string) (z0.Principal, e
 		}
 		// A person's own login carries no scope names and is not checked: the table alone judges it. The row
 		// keeps the list, which the trigger api_keys_minter_check reads as the ceiling of a key. Only a login that holds the module's whole list is such: one whose stored
-		// list was narrowed (no path does that today) keeps its scopes and is checked, so the rule does not rest on that staying true. An empty list is no
+		// list is another (an access token narrowed at a refresh, a login of before the application had a new resource, until its next refresh: rotate) is held to it. An empty list is no
 		// narrowed one (a refresh narrows to one name at least): the login was made when the module had no scope to give, by a release that took none of
 		// the application's, and its person stays signed in.
 		unchecked := clientID == "" && (len(scopes) == 0 || sameScopes(scopes, m.opt.scopes))

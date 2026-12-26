@@ -19,6 +19,7 @@ import (
 	"time"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
@@ -33,8 +34,6 @@ const (
 	allowWhoMade = `{"key":"own","when":{"any":[{"field":"$request.action","eq":"create"},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	webClientID  = "web"
 	webClient    = `{"name":"web","resource":"oauth_client","record":{"client_id":"web","source":"static","name":"Web","redirect_uris":["https://web.example.com/cb"],"allowed_scopes":"openid notes:read","kind_ceiling":"person","signup_mode":"open"}}`
-	// flowMails is the one entry an application adds for its invitations to be mailed (docs/identity.md, "Invitations").
-	flowMails = `{"name":"mail-of-invitations","resource":"mail","extend":true,"table":{"rows":[{"key":"flow-creates-mail","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invitation"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}]}}`
 )
 
 // ways are the callers no sign-in of these tests makes, each by a token of its name: the owner in person and by what acts for them.
@@ -51,11 +50,22 @@ func ways() map[string]z0.Principal {
 	}
 }
 
-// freshApp is an application that lists the module and the mail plugin, a line for each, on a database of its own: no pool, no scopes and no table for
-// either. entries are its seed. A module with an issuer when provider.
+// appOfOwner is the owner through an application they consented to, with a token of the scope that makes keys.
+func appOfOwner() z0.Principal {
+	return z0.Principal{Actor: ownerID, Kind: z0.KindPerson, Via: "web", Scopes: []string{"api_keys:create"}, CheckScopes: true,
+		Claims: map[string]any{"token_kind": "access", "token_id": annID, "client_id": "web", "auth_time": time.Now().Unix(), "amr": []string{"pwd"}}}
+}
+
+// freshApp is openApp on a new database.
 func freshApp(t *testing.T, provider bool, entries []string, more ...z0.Option) (*tokRig, inbox) {
 	t.Helper()
-	pool := identity.NewDB(t, nil, notesDDL)
+	return openApp(t, identity.NewDB(t, nil, notesDDL), provider, entries, more...)
+}
+
+// openApp is an application on pool that lists the module and the mail plugin, a line for each: no pool, no scopes and no table for either. entries are its
+// seed. A module with an issuer when provider.
+func openApp(t *testing.T, pool *pgxpool.Pool, provider bool, entries []string, more ...z0.Option) (*tokRig, inbox) {
+	t.Helper()
 	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: !provider}
 	if provider {
 		cfg.Issuer = resource
@@ -68,13 +78,16 @@ func freshApp(t *testing.T, provider bool, entries []string, more ...z0.Option) 
 	mails := make(inbox, 20)
 	_, mailPlugin := mail.New(mails.send)
 	verify := func(ctx context.Context, tok string) (z0.Principal, error) {
-		if p, ok := ways()[tok]; ok {
-			p.Audience = []string{resource}
+		p, ok := ways()[tok]
+		if tok == "owner-app" {
+			p, ok = appOfOwner(), true
+		}
+		if p.Audience = []string{resource}; ok {
 			return p, nil
 		}
 		return id.Verify(ctx, tok)
 	}
-	opts := []z0.Option{id.Plugin(), mailPlugin, z0.WithAuth(resource, verify, id.Issuer()), z0.WithSeed([]byte("[" + strings.Join(entries, ",") + "]")), z0.WithPool(pool)}
+	opts := []z0.Option{id.Plugin(), mailPlugin, z0.WithAuth(resource, withOwner(verify), id.Issuer()), z0.WithSeed([]byte("[" + strings.Join(entries, ",") + "]")), z0.WithPool(pool)}
 	app, err := identity.NewApp([]z0.Interface{Note{}}, append(opts, more...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -219,49 +232,270 @@ func TestALoginOfBeforeTheScopesStaysWhole(t *testing.T) {
 	r.call(t, "POST", "/notes", s(out, "access_token"), `{"name":"bread"}`, 403, "insufficient_scope")
 }
 
-// The owner reads the accounts and the invitations, by a program of theirs too, and invites in person alone. The mail of an invitation is written by a flow, which
-// mail's table does not name: with no word of the application nothing is sent, and with the one entry the page tells of, the invited person comes in.
+// handled waits until every event of an invitation has been delivered to the handler of the module.
+func (r *tokRig) handled(t *testing.T) {
+	t.Helper()
+	const open = `SELECT count(*) FROM z0_outbox WHERE handler = 'identity' AND resource = 'invitation' AND status NOT IN ('delivered', 'discarded')`
+	for end := time.Now().Add(pgtest.Patience); r.count(t, open) > 0; time.Sleep(20 * time.Millisecond) {
+		if time.Now().After(end) {
+			var why string
+			_ = r.pool.QueryRow(t.Context(), `SELECT string_agg(status || ' ' || coalesce(last_error, ''), '; ') FROM z0_outbox WHERE handler = 'identity'`).Scan(&why)
+			t.Fatalf("the event of an invitation is not delivered: %s", why)
+		}
+	}
+}
+
+// The owner reads the accounts and the invitations, by a program of theirs too, and invites in person alone. With nothing said by the application the module mails
+// the invitation, once; whoever opens it comes in, and the run of the flow, which waits, ends with it.
 func TestAnInvitationWithTheModulesTables(t *testing.T) {
 	t.Parallel()
-	for name, mailed := range map[string]bool{"no entry for the flow": false, "the entry of the page": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			entries := []string{tableOf("note", "", allowWhoMade), webClient}
-			if mailed {
-				entries = append(entries, flowMails)
+	r, mails := freshApp(t, true, []string{tableOf("note", "", allowWhoMade), webClient})
+	_, tk := r.user(t, "ann@example.com")
+	<-mails
+	ann := s(tk, "access_token")
+	for _, path := range []string{"/users", "/invitations"} {
+		r.call(t, "GET", path, ann, "", 403, "")
+		for who := range ways() {
+			r.call(t, "GET", path, who, "", 200, "")
+		}
+	}
+	for who, want := range map[string]int{ann: 403, "owner-agent": 403, "owner-proxy": 403, "owner-key": 403, "owner-old": 401} {
+		r.call(t, "POST", "/invitations", who, `{"email":"new@example.com"}`, want, "")
+	}
+	out := r.call(t, "POST", "/invitations", "owner", `{"email":"new@example.com"}`, 201, "")
+	m := mails.next(t)
+	if m.Purpose != identity.PurposeInvite || m.RecordID != s(out, "id") || m.To != "new@example.com" || len(m.Code) != 43 {
+		t.Fatalf("the mail of the invitation: %+v", m)
+	}
+	r.call(t, "POST", "/auth/invitations/accept", "", `{"token":"`+m.Code+`","password":"correct horse battery"}`, 204, "")
+	r.call(t, "POST", "/auth/login", "", `{"email":"new@example.com","password":"correct horse battery"}`, 200, "")
+	for end := time.Now().Add(pgtest.Patience); r.count(t, `SELECT count(*) FROM flow_runs WHERE status = 'completed'`) != 1; time.Sleep(50 * time.Millisecond) {
+		if time.Now().After(end) {
+			t.Fatal("the run of the flow did not end with the invitation")
+		}
+	}
+	r.handled(t)
+	if n := r.count(t, `SELECT count(*) FROM mails WHERE purpose = 'invite'`); n != 1 || r.count(t, `SELECT count(*) FROM flow_runs`) != 1 {
+		t.Errorf("%d mails of one invitation", n)
+	}
+}
+
+// The outbox delivers an event at least once: however often the event of an invitation comes, and two at once, one mail goes out. An invitation that was taken back
+// or deleted before its event is not sent.
+func TestAnInvitationIsMailedOnceHoweverOftenItsEventComes(t *testing.T) {
+	t.Parallel()
+	r, mails := freshApp(t, true, []string{webClient})
+	add := func(status, deleted string) (id string) { // by SQL: the event of a create would send it
+		t.Helper()
+		if err := r.pool.QueryRow(t.Context(), `INSERT INTO invitations (id, version, created_at, updated_at, email, status, expires_at, deleted_at)
+			VALUES (gen_random_uuid(), 1, now(), now(), 'new@example.com', $1, now() + interval '1 day', `+deleted+`) RETURNING id::text`, status).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	ctx := r.app.Context(t.Context())
+	id := add("pending", "NULL")
+	var wg sync.WaitGroup
+	for range 4 {
+		wg.Go(func() {
+			if err := r.m.SendInvitation(ctx, id); err != nil {
+				t.Error(err)
 			}
-			r, mails := freshApp(t, true, entries)
-			_, tk := r.user(t, "ann@example.com")
-			<-mails
-			ann := s(tk, "access_token")
-			for _, path := range []string{"/users", "/invitations"} {
-				r.call(t, "GET", path, ann, "", 403, "")
-				for who := range ways() {
-					r.call(t, "GET", path, who, "", 200, "")
-				}
-			}
-			for who, want := range map[string]int{ann: 403, "owner-agent": 403, "owner-proxy": 403, "owner-key": 403, "owner-old": 401} {
-				r.call(t, "POST", "/invitations", who, `{"email":"new@example.com"}`, want, "")
-			}
-			out := r.call(t, "POST", "/invitations", "owner", `{"email":"new@example.com"}`, 201, "")
-			if !mailed {
-				for end := time.Now().Add(pgtest.Patience); r.count(t, `SELECT count(*) FROM flow_runs WHERE status = 'incident'`) == 0; time.Sleep(50 * time.Millisecond) {
-					if time.Now().After(end) {
-						t.Fatal("the run of the flow did not stop")
-					}
-				}
-				if n := r.count(t, `SELECT count(*) FROM mails WHERE purpose = 'invite'`); n != 0 || len(mails) != 0 {
-					t.Errorf("%d invitations were mailed with no word of the application", n)
-				}
-				return
-			}
-			m := mails.next(t)
-			if m.Purpose != identity.PurposeInvite || m.RecordID != s(out, "id") || m.To != "new@example.com" {
-				t.Fatalf("the mail of the invitation: %+v", m)
-			}
-			r.call(t, "POST", "/auth/invitations/accept", "", `{"token":"`+m.Code+`","password":"correct horse battery"}`, 204, "")
-			r.call(t, "POST", "/auth/login", "", `{"email":"new@example.com","password":"correct horse battery"}`, 200, "")
 		})
+	}
+	wg.Wait()
+	for _, over := range []string{id, add("revoked", "NULL"), add("pending", "now()"), "00000000-0000-4000-8000-0000000000ff"} {
+		if err := r.m.SendInvitation(ctx, over); err != nil {
+			t.Error(err)
+		}
+	}
+	if m := mails.next(t); m.RecordID != id {
+		t.Errorf("the mail: %+v", m)
+	}
+	if n := r.count(t, `SELECT count(*) FROM mails`); n != 1 {
+		t.Errorf("%d mails, want one", n)
+	}
+	// a refusal of the rows is said and not tried again; what the rows did not refuse is the outbox's to try again
+	setTable(t, r.srv.URL, "invitation", rowsTable(""))
+	id = add("pending", "NULL")
+	if err := r.m.SendInvitation(ctx, id); err != nil {
+		t.Errorf("under a table that lets the module send nothing: %v, want it said and done with", err)
+	}
+	gone, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := r.m.SendInvitation(gone, id); err == nil {
+		t.Error("an error that is no refusal is swallowed")
+	}
+	if n := r.count(t, `SELECT count(*) FROM mails`); n != 1 {
+		t.Errorf("%d mails, want still one", n)
+	}
+}
+
+// Memo is a resource the application has from a later release on.
+type Memo struct{ z0.Schema }
+
+func (Memo) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
+
+// Who was signed in when the application had no memo is held to the scopes of then until their next refresh, and has all of them after it. A token they narrow at a
+// refresh stays narrow, and the next refresh gives the whole again.
+func TestALoginMeetsANewResourceAfterItsRefresh(t *testing.T) {
+	t.Parallel()
+	entries := []string{tableOf("note", "", allowWhoMade)}
+	pool := identity.NewDB(t, nil, notesDDL, strings.ReplaceAll(notesDDL, "TABLE notes", "TABLE memos"))
+	before, _ := openApp(t, pool, false, entries)
+	_, tk := before.user(t, "ann@example.com")
+	_, memos := z0.WithPlugin(z0.Plugin{Name: "memos", Schemas: []z0.Interface{Memo{}}, Seed: []byte("[" + tableOf("memo", "", allowWhoMade) + "]")})
+	r, _ := openApp(t, pool, false, entries, memos)
+	r.call(t, "GET", "/notes", s(tk, "access_token"), "", 200, "")
+	r.call(t, "GET", "/memos", s(tk, "access_token"), "", 403, "insufficient_scope")
+	refresh := func(token, more string) map[string]any {
+		t.Helper()
+		c, out, _ := r.do(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+token+more)
+		if c != 200 {
+			t.Fatalf("the refresh: %d %v", c, out)
+		}
+		return out
+	}
+	tk = refresh(s(tk, "refresh_token"), "")
+	r.call(t, "GET", "/memos", s(tk, "access_token"), "", 200, "")
+	tk = refresh(s(tk, "refresh_token"), "&scope=notes:list")
+	r.call(t, "GET", "/notes", s(tk, "access_token"), "", 200, "")
+	r.call(t, "GET", "/memos", s(tk, "access_token"), "", 403, "insufficient_scope")
+	r.call(t, "GET", "/memos", s(refresh(s(tk, "refresh_token"), ""), "access_token"), "", 200, "")
+}
+
+// A client that makes itself known may name the whole of scopes_supported, and holds what it named; one that names none holds all of it (docs/identity.md, "Scopes in
+// a row"), the scope that makes keys among them. Its token makes no key all the same: the rows and the module want the person's own login.
+func TestAClientMadeByItselfHoldsWhatItNamedAndMakesNoKey(t *testing.T) {
+	t.Parallel()
+	r, _ := freshApp(t, true, []string{webClient, `{"name":"open-registration","resource":"oauth_client","extend":true,"table":{"rows":[` + visitorRow + `]}}`})
+	r.m.SetRegistration(true, 100, 100)
+	w := httptest.NewRecorder()
+	r.app.ServeHTTP(w, httptest.NewRequest("GET", resource+"/.well-known/openid-configuration", nil))
+	var doc struct {
+		Scopes []string `json:"scopes_supported"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil {
+		t.Fatal(err)
+	}
+	slices.Sort(doc.Scopes)
+	all := strings.Join(doc.Scopes, " ")
+	if len(all) <= 2000 || !slices.Contains(doc.Scopes, "api_keys:create") {
+		t.Fatalf("%d bytes of scopes: %s", len(all), all)
+	}
+	for named, want := range map[string]string{"": all, `,"scope":"` + all + `"`: all, `,"scope":"notes:list unknown:scope"`: "notes:list"} {
+		c, out, _ := r.do(t, "POST", "/register", "", `{"redirect_uris":["https://app.example.com/cb"],"client_name":"Notes","grant_types":["authorization_code","refresh_token"]`+named+`}`)
+		if c != 201 {
+			t.Fatalf("%.60s: %d %v", named, c, out)
+		}
+		var stored string
+		if err := r.pool.QueryRow(t.Context(), `SELECT allowed_scopes FROM oauth_clients WHERE client_id = $1`, s(out, "client_id")).Scan(&stored); err != nil {
+			t.Fatal(err)
+		}
+		for _, got := range []string{stored, s(out, "scope")} {
+			held := strings.Fields(got)
+			slices.Sort(held)
+			if strings.Join(held, " ") != want {
+				t.Errorf("%.60s: the client holds %.200s, want %.200s", named, got, want)
+			}
+		}
+	}
+	if c, _, _ := r.do(t, "POST", "/register", "", `{"redirect_uris":["https://app.example.com/cb"],"client_name":"Notes","scope":"`+strings.Repeat("notes:list ", 700)+`"}`); c != 400 {
+		t.Errorf("a list longer than any there is: %d, want 400", c)
+	}
+	r.call(t, "POST", "/api_keys", "owner-app", `{"name":"k","kind":"agent","scopes":"notes:list","audience":"`+resource+`"}`, 403, "forbidden")
+}
+
+// With no pool the module has no database until an application opens: it says so, and denies nobody by it.
+func TestAModuleThatNoApplicationHasOpened(t *testing.T) {
+	t.Parallel()
+	id, err := identity.New(t.Context(), nil, identity.Config{Prefix: "/auth", Resource: resource, Issuer: resource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	linked := id.Linked(func(context.Context, string) (z0.Principal, error) {
+		return z0.Principal{Claims: map[string]any{"iss": "https://idp.example.com", "sub": "x", "iat": time.Now().Unix()}}, nil
+	})
+	for name, verify := range map[string]z0.Verifier{"Verify": id.Verify, "the session of a page": id.Session().Verify, "Linked": linked} {
+		prefix := map[bool]string{true: "z0bs_", false: "z0at_"}[name == "the session of a page"]
+		_, err := verify(t.Context(), prefix+strings.Repeat("A", 43))
+		if err == nil || errors.Is(err, z0.ErrInvalidToken) || !strings.Contains(err.Error(), "the application has not opened yet") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	id.Close()
+}
+
+// The sign-in and its pages are added to an application that runs, as docs/identity.md says: the client of the sign-up is a record of the seed, which only a first
+// install makes, so the deploy brings the entry of the page and the owner makes the client, in person, and puts the flow in force. Then people sign up.
+//
+//testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
+func TestThePagesAreAddedToAnApplicationThatRuns(t *testing.T) {
+	doc, err := os.ReadFile("../../docs/identity.md")
+	if err != nil {
+		t.Skipf("the page is not here (the module outside its repository): %v", err)
+	}
+	_, rest, _ := strings.Cut(string(doc), "**The pages, added to an application that runs already.**")
+	blocks := strings.Split(rest, "```json\n")
+	if len(blocks) < 3 {
+		t.Fatal("the page has no entry and no client")
+	}
+	entry, _, _ := strings.Cut(blocks[1], "```")
+	client, _, _ := strings.Cut(blocks[2], "```")
+
+	pool := identity.NewDB(t, nil, notesDDL)
+	seed := tableOf("note", "", allowWhoMade)
+	before, err := z0.New([]z0.Interface{Note{}}, z0.WithSeed([]byte("["+seed+"]")), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), "https://idp.example"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	before.Close()
+	t.Setenv("Z0_OWNER", "owner@example.com") //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
+	r, mails := openApp(t, pool, true, []string{seed, webClient, entry})
+	r.signupClient = ""
+	signup := `{"client_id":"web","email":"ann@example.com","password":"correct horse battery"}`
+	r.call(t, "POST", "/auth/signup", "", signup, 404, "")
+	ch, code := r.ask(t, mails, "owner@example.com", "reset")
+	c, out := r.prove(t, ch, "owner@example.com", "reset", code, "correct horse battery")
+	if c != 200 {
+		t.Fatalf("the owner's way in: %d %v", c, out)
+	}
+	owner := s(out, "access_token")
+	out = r.call(t, "POST", "/oauth_clients", owner, client, 201, "")
+	signup = strings.Replace(signup, `"web"`, `"`+s(out, "client_id")+`"`, 1)
+	if s(out, "client_id") == "" || out["signup_mode"] != "open" {
+		t.Fatalf("the client: %v", out)
+	}
+	c, out, _ = r.do(t, "POST", "/auth/signup", "", signup)
+	if c != 202 {
+		t.Fatalf("ann signs up through the client: %d %v", c, out)
+	}
+	m := mails.next(t)
+	for m.Purpose != identity.PurposeVerify { // the notice of the owner's password
+		m = mails.next(t)
+	}
+	if c, out = r.prove(t, s(out, "challenge"), "ann@example.com", "verify", m.Code, ""); c != 200 {
+		t.Fatalf("ann's code: %d %v", c, out)
+	}
+	ann := s(out, "access_token")
+	r.call(t, "POST", "/notes", ann, `{"name":"milk"}`, 201, "")
+	r.call(t, "POST", "/oauth_clients", ann, client, 403, "")
+
+	flow := r.call(t, "GET", "/flows?name=identity_invitation", owner, "", 200, "")["items"].([]any)[0].(map[string]any)
+	if flow["active_version_id"] != nil {
+		t.Fatalf("the flow is in force: %v", flow)
+	}
+	path := "/flows/" + s(flow, "id")
+	version := r.call(t, "GET", "/flow_versions?flow_id="+s(flow, "id"), owner, "", 200, "")["items"].([]any)[0].(map[string]any)
+	if c, out, _ := r.do(t, "POST", path+"/activate", owner, `{"active_version_id":"`+s(version, "id")+`"}`, "If-Match", r.etagOf(t, path, owner)); c != 200 {
+		t.Fatalf("the owner puts the flow in force: %d %v", c, out)
+	}
+	r.call(t, "POST", "/invitations", owner, `{"email":"new@example.com"}`, 201, "")
+	for m = mails.next(t); m.Purpose != identity.PurposeInvite; {
+		m = mails.next(t)
+	}
+	if m.To != "new@example.com" {
+		t.Errorf("the mail of the invitation: %+v", m)
 	}
 }
 
@@ -522,6 +756,75 @@ func TestTheModulesTablesRefuseWhatTheExampleRefused(t *testing.T) {
 	t.Logf("%d questions by %d callers; let through: %v", len(qs), len(who), let)
 }
 
+// The rows where the module's tables are narrower than the example's were: an application that acts for a person renames or ends none of their keys and withdraws
+// none of their consents, nor does a run of a flow, whose token is no sign-in; and the module ends a consent as itself, or one that a new password or a reset has
+// ended already, and none for somebody else. The person does all of it in person.
+func TestTheRowsThatAreNarrowerThanTheExamples(t *testing.T) {
+	t.Parallel()
+	a := newAsker(t, tableOf("note", "", allowWhoMade), webClient)
+	login := map[string]any{"token_kind": "access", "auth_time": time.Now().Unix(), "amr": []string{"pwd"}}
+	for who, c := range map[string]struct {
+		p    z0.Principal
+		want string
+	}{
+		"ann in person":                {z0.Principal{Actor: annID, Kind: z0.KindPerson, Claims: login}, letIn},
+		"an application of ann's":      {z0.Principal{Actor: annID, Kind: z0.KindPerson, Via: "web", Claims: login}, refused},
+		"a token of ann's of no login": {z0.Principal{Actor: annID, Kind: z0.KindPerson, Claims: map[string]any{"token_kind": "run"}}, refused},
+		"a key of ann's":               {z0.Principal{Actor: annID, Kind: z0.KindAgent, Claims: map[string]any{"token_kind": "key"}}, refused},
+		"bob in person":                {z0.Principal{Actor: bobID, Kind: z0.KindPerson, Claims: login}, refused},
+		"the owner in person":          {z0.Principal{Actor: ownerID, Kind: z0.KindPerson, Claims: login}, refused},
+	} {
+		for _, q := range []question{{resource: "api_key", op: z0.OpUpdate}, {resource: "api_key", op: z0.OpPatch}, {resource: "api_key", op: z0.OpDelete}, {resource: "oauth_grant", op: z0.OpDelete}} {
+			if got := a.asked(q, c.p); got != c.want {
+				t.Errorf("%s of %s by %s: %s, want %s", q.op, q.resource, who, got, c.want)
+			}
+		}
+	}
+	end := question{resource: "oauth_grant", op: z0.OpDelete}
+	for who, p := range map[string]*z0.Principal{"bob": {Actor: bobID, Kind: z0.KindPerson}, "the owner": {Actor: ownerID, Kind: z0.KindPerson}, "an agent of ann's": {Actor: annID, Kind: z0.KindAgent, Via: "assistant"}} {
+		if got := a.tried(end, "identity", p); got != refused {
+			t.Errorf("the module ends ann's live consent for %s: %s", who, got)
+		}
+	}
+	for who, p := range map[string]*z0.Principal{"itself": nil, "ann": {Actor: annID, Kind: z0.KindPerson}} {
+		if got := a.tried(end, "identity", p); got != letIn {
+			t.Errorf("the module ends ann's consent for %s: %s", who, got)
+		}
+	}
+	for who, p := range map[string]z0.Principal{"the owner in person": {Actor: ownerID, Kind: z0.KindPerson, Claims: login}, "the flow": {Actor: "the flow", Kind: z0.KindService}} { // the module sends an invitation, and nobody by hand
+		if got := a.asked(question{"invitation", "send", z0.OpPatch}, p); got != refused {
+			t.Errorf("%s sends an invitation: %s", who, got)
+		}
+	}
+	a.sql(t, `UPDATE users SET factors_reset_at = now() WHERE id = $1`, annID)
+	if got := a.tried(end, "identity", &z0.Principal{Actor: ownerID, Kind: z0.KindPerson}); got != letIn {
+		t.Errorf("the module ends what a reset of the factors has ended, for the owner who did it: %s", got)
+	}
+	// the erase is asked by core's hourly pass alone, so what the row reads is held here and what the input counts by TestTheConsentsInputHoldsARowAConsentStandsOn
+	var rows string
+	if err := a.pool.QueryRow(t.Context(), `SELECT v."table"::text FROM decisions d JOIN decision_versions v ON v.id = d.active_version_id WHERE d.resource = 'client_metadata'`).Scan(&rows); err != nil {
+		t.Fatal(err)
+	}
+	var table struct {
+		Rows []struct {
+			Key  string
+			When struct{ All []map[string]any }
+		}
+	}
+	if err := json.Unmarshal([]byte(rows), &table); err != nil {
+		t.Fatal(err)
+	}
+	held := false
+	for _, r := range table.Rows {
+		for _, c := range r.When.All {
+			held = held || r.Key == "identity-erases-documents" && c["field"] == "$input.consents" && fmt.Sprint(c["eq"]) == "0"
+		}
+	}
+	if !held {
+		t.Errorf("a document a consent stands on may be erased: %s", rows)
+	}
+}
+
 // The program of an application of v0.7.0 starts as it is: its tables of the module's resources take the place of the module's, and the rows it added to the
 // table of invitation stand beside the module's.
 func TestTheSeedOfV070Starts(t *testing.T) {
@@ -551,20 +854,7 @@ func TestTheModulesAreAddedToAnApplicationThatRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	before.Close()
-	id, err := identity.New(t.Context(), nil, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity.AtEnd(t, id.Close)
-	mails := make(inbox, 20)
-	_, mailPlugin := mail.New(mails.send)
-	app, err := identity.NewApp([]z0.Interface{Note{}}, id.Plugin(), mailPlugin, seed, z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer()))
-	if err != nil {
-		t.Fatal(err)
-	}
-	identity.AtEnd(t, app.Close)
-	r := &tokRig{pool: pool, m: id, app: app, srv: httptest.NewServer(app)}
-	identity.AtEnd(t, r.srv.Close)
+	r, mails := openApp(t, pool, false, []string{tableOf("note", "", allowWhoMade)})
 	ch, code := r.signup(t, mails, "ann@example.com", "correct horse battery")
 	c, out := r.prove(t, ch, "ann@example.com", "verify", code, "")
 	if c != 200 {

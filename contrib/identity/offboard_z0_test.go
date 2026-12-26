@@ -346,7 +346,7 @@ func TestTheFactorAndThePasswordSurviveDisableAndEnable(t *testing.T) {
 	}
 }
 
-// Lean L-d: a factor reset is a credential change: under the shipped rows of the module (the oauth_grant row module-ends-cut-grants: the
+// Lean L-d: a factor reset is a credential change: under the rig's rows of the module (the oauth_grant row module-ends-cut-grants: the
 // administrator is no owner of the grant) its one transaction deletes the factor, the recovery codes, the keys and the grants, so at its 204 none is
 // left, with the module's collection unable to run (freezeCollect); nothing of before authenticates, the person is told. The control is DELETE /mfa,
 // the person's own removal, which keeps the keys. Mutation: cutRows dropped from resetFactor.

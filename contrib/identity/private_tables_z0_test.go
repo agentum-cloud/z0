@@ -315,7 +315,7 @@ func TestADroppedOrEditedRuleOfTheModuleRefusesTheStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		identity.AtEnd(t, m.Close)
-		app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.ShippedSeed(m, nil))))
+		app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.RigSeed(m, nil))))
 		if err == nil {
 			app.Close()
 		}

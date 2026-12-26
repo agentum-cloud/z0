@@ -276,7 +276,7 @@ func TestOnlyTheModuleMakesAMachineClient(t *testing.T) {
 			t.Errorf("added: %s", name)
 		}
 	}
-	// a registrant's actor and secret_previous* are refused by the rows (TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows)
+	// a registrant's actor and secret_previous* are refused by the rows (TestARegistrantIsRefusedEachWideningFieldUnderTheExamplesRows)
 	hook := OAuthClient{}.Hook()
 	row := func(over map[string]any) map[string]any {
 		r := map[string]any{"redirect_uris": []any{cb}, "kind_ceiling": "agent", "token_endpoint_auth_method": authNone, "pkce_required": true, "trusted": false}

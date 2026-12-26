@@ -250,7 +250,7 @@ func TestARestartUnderDenyAllRowsFailsNamingThem(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com") // the rig: an active key exists
-	app, err := startApp(m, z0.WithSeed([]byte(ShippedSeed(nil, moduleSigns("")))), keyHeard())
+	app, err := startApp(m, z0.WithSeed([]byte(RigSeed(nil, moduleSigns("")))), keyHeard())
 	if app != nil {
 		app.Close()
 	}

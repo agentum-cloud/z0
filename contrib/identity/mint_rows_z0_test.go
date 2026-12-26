@@ -13,7 +13,7 @@ import (
 )
 
 // mintRig is a rig whose api_key table has rows (before an allow-all row, with the inputs given) and whose note table allows everything: the
-// tables of the test, put in force over the shipped ones.
+// tables of the test, put in force over the rig's.
 func mintRig(t *testing.T, inputs, rows string, appOpts ...z0.Option) *tokRig {
 	t.Helper()
 	r := newAppRig(t, nil, nil, appOpts)

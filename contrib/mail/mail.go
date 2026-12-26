@@ -95,7 +95,8 @@ var enabled = &z0.Setting[bool]{Key: "mail.send.enabled", Default: true, Live: t
 // firstTable is the first permission table of the resource: a module of the program makes a mail and the plugin ends it, and nobody else touches or reads one.
 //   - module-creates-mail: the modules are the program's own code, and each says itself to whom it writes. A request of a person or an agent has no
 //     $request.handler, nor has a step of a flow, so the first condition, that it is known, holds for none of them, and none makes this application send a
-//     message; the second leaves out the engine of the flows. A flow needs a row of the application that names it (docs/identity.md, "Invitations").
+//     message; the second leaves out the engine of the flows, whose own writes carry its name: none of them is a mail today, and
+//     none becomes one by a step that is sent the wrong way. A flow needs a row of the application that names it.
 //   - mail-ends-mail: the status and the wiped code, after a delivery.
 const firstTable = `[{"name":"mail","resource":"mail","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[
 	{"key":"module-creates-mail","when":{"all":[{"field":"$request.handler","eq":{"ref":"$request.handler"}},{"field":"$request.handler","ne":"z0_flow"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}},

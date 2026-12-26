@@ -48,7 +48,7 @@ func newLeaving(t *testing.T) *leaving {
 	return newLeavingOwn(t, nil, nil, nil)
 }
 
-// newLeavingOn is the leaving world on the shipped rows, with the app's own options.
+// newLeavingOn is the leaving world on the rig's rows, with the app's own options.
 func newLeavingOn(t *testing.T, opts []z0.Option) *leaving { return newLeavingMail(t, nil, nil, opts) }
 
 // newLeavingOwn is newLeavingMail with the table of oauth_grant narrowed to the person's own grants and the module's deletes (the premise of
@@ -346,12 +346,12 @@ func TestRevokeRacesRefresh(t *testing.T) {
 	}
 }
 
-// Under the shipped rows (testdata/tables.json) a person ends their own consent with their login (the API's DELETE /oauth_grants, a verifier's
+// Under the rig's rows (testdata/tables.json) a person ends their own consent with their login (the API's DELETE /oauth_grants, a verifier's
 // the direct row: own-grants-end) or through the connected applications (DELETE /oauth_grants here, the account page in
-// TestTheShippedRowsLetAPersonEndTheirConsentInTheirBrowser: the handler's delete for the person, which has no the direct row:
+// TestTheRigsRowsLetAPersonEndTheirConsentInTheirBrowser: the handler's delete for the person, which has no the direct row:
 // own-grants-end-by-identity), and a token issued to an OAuth client does not, by either path, even the person's own and whatever its scopes (the
 // same gate as own-change of the keys); it reads.
-func TestShippedRowsGateTheGrantDelete(t *testing.T) {
+func TestTheRigsRowsGateTheGrantDelete(t *testing.T) {
 	t.Parallel()
 	l := newLeavingOn(t, nil)
 	gid, access, _ := l.grant(t, l.ann) // a token of the grant: issued to the client, so Via is the client
@@ -380,16 +380,16 @@ func TestShippedRowsGateTheGrantDelete(t *testing.T) {
 	}
 }
 
-// The admin rows of the shipped tables (admin-ends-keys, admin-ends-grants) are the admin's own login's: a token issued to an OAuth client
+// The admin rows of the rig's tables (admin-ends-keys, admin-ends-grants) are the admin's own login's: a token issued to an OAuth client
 // for the admin (kind person after the ceiling, the resource scopes consented) lists and deletes nobody's keys and grants, as it ends no
 // consent of its own (own-grants-end). The admin's id of the file is replaced by the test's bob.
-func TestShippedAdminRowsNeedADirectLogin(t *testing.T) {
+func TestTheRigsAdminRowsNeedADirectLogin(t *testing.T) {
 	t.Parallel()
 	l := newLeavingOn(t, nil)
-	for _, res := range []string{"api_key", "oauth_grant"} { // the shipped tables with the admin's id of the file replaced by the test's bob
-		setTable(t, l.r.srv.URL, res, strings.ReplaceAll(identity.Shipped(res), "00000000-0000-4000-8000-0000000000ad", l.bob))
+	for _, res := range []string{"api_key", "oauth_grant"} { // the rig's tables with the admin's id of the file replaced by the test's bob
+		setTable(t, l.r.srv.URL, res, strings.ReplaceAll(identity.RigTable(res), "00000000-0000-4000-8000-0000000000ad", l.bob))
 	}
-	setTable(t, l.r.srv.URL, "note", rowsTable("")) // the shipped tables have no table of notes: no row admits a read of one
+	setTable(t, l.r.srv.URL, "note", rowsTable("")) // the rig's tables have no table of notes: no row admits a read of one
 	made := l.r.mint(t, l.annTok, keyBody("agent"), 201)
 	key, keyPath := s(made, "key"), "/api_keys/"+s(made, "id")
 	gid, access, _ := l.grant(t, l.ann)
@@ -411,7 +411,7 @@ func TestShippedAdminRowsNeedADirectLogin(t *testing.T) {
 			}
 		}
 	}
-	// the shipped tables have no row of notes: a live credential is known (403: refused by the table), an ended one is not (401)
+	// the rig's tables have no row of notes: a live credential is known (403: refused by the table), an ended one is not (401)
 	if c, _, _ := l.r.do(t, "GET", "/notes", key, ""); c != 403 || l.live(t, gid) != 2 {
 		t.Fatalf("after the refused deletes: the key %d, %d live tokens of the grant", c, l.live(t, gid))
 	}

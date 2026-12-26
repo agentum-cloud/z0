@@ -440,7 +440,7 @@ func TestEveryRevokeEndsTheRecordInItsTransaction(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	const deletesUsers = `{"key":"test-deletes-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
-	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"user": {After(deletesUsers)}})) // the first app: the user's delete below is the module's, by a row of the test
+	servedWith(m, rigFor(m, map[string][]func([]Row) []Row{"user": {After(deletesUsers)}})) // the first app: the user's delete below is the module's, by a row of the test
 	ctx := appCtx(m)
 	inTx := func(q string, args ...any) {
 		t.Helper()

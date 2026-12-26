@@ -30,10 +30,10 @@ func (k *keyRows) table() string {
 			actions = append(actions, `"`+a+`"`)
 		}
 	}
-	return identity.Shipped("signing_key", identity.Before(`{"key":"flags","when":{"field":"$request.action","in":[`+strings.Join(actions, ",")+`]},"then":{"effect":"allow"}}`))
+	return identity.RigTable("signing_key", identity.Before(`{"key":"flags","when":{"field":"$request.action","in":[`+strings.Join(actions, ",")+`]},"then":{"effect":"allow"}}`))
 }
 
-// bind puts the table of signing_key the flags say in force over the shipped one, through the API of the app at url, and again at each change of
+// bind puts the table of signing_key the flags say in force over the rig's, through the API of the app at url, and again at each change of
 // a flag.
 func (k *keyRows) bind(t *testing.T, url string) {
 	k.url = url

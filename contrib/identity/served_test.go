@@ -39,13 +39,13 @@ func operatorReady(pool *pgxpool.Pool) {
 	}
 }
 
-// operatorOnly puts the shipped tables of the user and the clients (the operator's rows, the module's) in force over a bare pool that no app of a
+// operatorOnly puts the rig's tables of the user and the clients (the operator's rows, the module's) in force over a bare pool that no app of a
 // test serves.
 func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, self := z0.WithPlugin(z0.Plugin{Name: handlerName}) // the seed's rows name the handler, and a row naming none registered is refused
 	app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, z0.WithPool(pool), self,
-		z0.WithSeed([]byte(`[`+ShippedEntry("user")+`,`+ShippedEntry("oauth_client")+`]`)))
+		z0.WithSeed([]byte(`[`+RigEntry("user")+`,`+RigEntry("oauth_client")+`]`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -76,8 +76,8 @@ func servedWith(m *Identity, opts ...z0.Option) http.Handler {
 	if s, ok := servedApps.Load(m); ok {
 		return s.(servedApp).h
 	}
-	if len(opts) == 0 { // the shipped tables of the module's resources
-		opts = []z0.Option{shippedFor(m, nil)}
+	if len(opts) == 0 { // the rig's tables of the module's resources
+		opts = []z0.Option{rigFor(m, nil)}
 	}
 	verify := noTokens
 	var app *z0.App
@@ -105,46 +105,46 @@ func servedWith(m *Identity, opts ...z0.Option) http.Handler {
 	return s.(servedApp).h
 }
 
-// The rows of the internal tests are the shipped ones (testdata/tables.json, shipped_test.go), named as the tests call them: none is written by
+// The rows of the internal tests are the rig's (testdata/tables.json, rigtables_test.go), named as the tests call them: none is written by
 // hand, so none drifts from what the module ships. A row a test adds (a deny, a visitor's registration) is the test's own.
 var (
 	// moduleRow is the module's own delete of a grant: the start of a provider's app refuses to run without it.
-	moduleRow = ShippedRow("oauth_grant", "module-ends-grants")
+	moduleRow = RigRow("oauth_grant", "module-ends-grants")
 	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser, AddUser), its get of one (check A of the module's write of a
 	// session, a link, a consent or a machine client reads the user it names as the module) and its factor reset (the administrator's override).
-	moduleWritesUser = ShippedRow("user", "identity-writes-user") + "," + ShippedRow("user", "identity-reads-users") + "," + ShippedRow("user", "identity-resets-factors")
+	moduleWritesUser = RigRow("user", "identity-writes-user") + "," + RigRow("user", "identity-reads-users") + "," + RigRow("user", "identity-resets-factors")
 	// personWritesGrant is the consent: the handler's create and widen of a person's own grant, for a person alone.
-	personWritesGrant = ShippedRow("oauth_grant", "identity-writes-grant")
+	personWritesGrant = RigRow("oauth_grant", "identity-writes-grant")
 )
 
 // moduleKeysActions are the writes the module makes on signing_key: the add of the next key, the rotate and the retire the rotate queues (the
-// shipped row module-signs). Its read of the private keys asks no row.
+// row module-signs). Its read of the private keys asks no row.
 const moduleKeysActions = `"create","rotate","retire"`
 
 // openRegistrationRow is the row an operator writes to open dynamic registration: a visitor (nobody signed in) creates a client.
 const openRegistrationRow = `{"key":"visitors-register","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 
-// shippedFor is the seed of an app of m on the shipped tables of its resources, the tables in edit changed (the key is the resource).
-func shippedFor(m *Identity, edit map[string][]func([]Row) []Row, extra ...string) z0.Option {
-	return z0.WithSeed([]byte(ShippedSeed(m, edit, extra...)))
+// rigFor is the seed of an app of m on the rig's tables of its resources, the tables in edit changed (the key is the resource).
+func rigFor(m *Identity, edit map[string][]func([]Row) []Row, extra ...string) z0.Option {
+	return z0.WithSeed([]byte(RigSeed(m, edit, extra...)))
 }
 
 // consentsAtAnyKind is the consent of an app whose people consent at any kind (the session's kind lowered to the client's ceiling, agent or
-// service): the shipped identity-writes-grant is a person's alone, and a test of an agent's or a service's consent puts this row in its place.
+// service): the rig's identity-writes-grant is a person's alone, and a test of an agent's or a service's consent puts this row in its place.
 const consentsAtAnyKind = `{"key":"identity-writes-grant","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","in":["create","widen"]},{"field":"actor_id","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 
-// anyKind is the edit of the shipped table of oauth_grant that puts consentsAtAnyKind in place of the person's consent.
+// anyKind is the edit of the rig's table of oauth_grant that puts consentsAtAnyKind in place of the person's consent.
 var anyKind = map[string][]func([]Row) []Row{"oauth_grant": {Replace("identity-writes-grant", consentsAtAnyKind)}}
 
-// anyKindConsents serves m on the shipped tables with consentsAtAnyKind, with opts: the first app over the database.
+// anyKindConsents serves m on the rig's tables with consentsAtAnyKind, with opts: the first app over the database.
 func anyKindConsents(m *Identity, opts ...z0.Option) {
-	servedWith(m, append([]z0.Option{shippedFor(m, anyKind)}, opts...)...)
+	servedWith(m, append([]z0.Option{rigFor(m, anyKind)}, opts...)...)
 }
 
 // registrationOpen serves m as anyKindConsents does (a registered client's ceiling is agent), with the operator's row that opens dynamic
 // registration: a test whose subject is a registered client.
 func registrationOpen(m *Identity, opts ...z0.Option) {
-	servedWith(m, append([]z0.Option{shippedFor(m, map[string][]func([]Row) []Row{"oauth_grant": anyKind["oauth_grant"], "oauth_client": {After(openRegistrationRow)}})}, opts...)...)
+	servedWith(m, append([]z0.Option{rigFor(m, map[string][]func([]Row) []Row{"oauth_grant": anyKind["oauth_grant"], "oauth_client": {After(openRegistrationRow)}})}, opts...)...)
 }
 
 // linkOpt is the tables of login_identity and passkey the module seeds (linkSeed, passkeySeed), for an app made of the module's options with no
@@ -152,9 +152,9 @@ func registrationOpen(m *Identity, opts ...z0.Option) {
 func linkOpt() z0.Option { return z0.WithSeed([]byte("[" + linkSeed + "," + passkeySeed + "]")) }
 
 // userEntry is the seed entry of the table of user whose rows are the given ones (the test's subject: the rows the module needs).
-func userEntry(rows ...string) string { return ShippedEntry("user", Rows(rows...)) }
+func userEntry(rows ...string) string { return RigEntry("user", Rows(rows...)) }
 
-// moduleSigns is the edit of the shipped table of signing_key whose one row admits the module to actions (a list of quoted names; none: no row).
+// moduleSigns is the edit of the rig's table of signing_key whose one row admits the module to actions (a list of quoted names; none: no row).
 func moduleSigns(actions string) map[string][]func([]Row) []Row {
 	var rows []string
 	if actions != "" {
@@ -164,10 +164,10 @@ func moduleSigns(actions string) map[string][]func([]Row) []Row {
 }
 
 // clientEntry is the seed entry of the table of oauth_client whose rows are the given ones (the secret of a static client is the deploy's, written by SQL: no row).
-func clientEntry(rows ...string) string { return ShippedEntry("oauth_client", Rows(rows...)) }
+func clientEntry(rows ...string) string { return RigEntry("oauth_client", Rows(rows...)) }
 
-// grantSeed is the seed of a provider's app on the shipped tables.
-var grantSeed = ShippedSeed(nil, nil)
+// grantSeed is the seed of a provider's app on the rig's tables.
+var grantSeed = RigSeed(nil, nil)
 
 // appCtx is the context of the app served(m) makes: what a module's code outside a request gives to z0.Do (App.Context).
 func appCtx(m *Identity) context.Context {

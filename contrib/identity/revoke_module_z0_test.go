@@ -179,7 +179,7 @@ func TestAProviderAppWithNoRowForTheModuleDoesNotStart(t *testing.T) {
 	}
 	identity.AtEnd(t, m.Close)
 	app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()),
-		z0.WithSeed([]byte(identity.ShippedSeed(m, map[string][]func([]identity.Row) []identity.Row{"oauth_grant": {identity.Drop("module-ends-grants", "module-ends-cut-grants")}}))))
+		z0.WithSeed([]byte(identity.RigSeed(m, map[string][]func([]identity.Row) []identity.Row{"oauth_grant": {identity.Drop("module-ends-grants", "module-ends-cut-grants")}}))))
 	if err == nil {
 		app.Close()
 		t.Fatal("the app started with no row for the module")

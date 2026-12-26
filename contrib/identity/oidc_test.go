@@ -574,7 +574,7 @@ func (m *Identity) signingKeyForTest(t *testing.T) (*jose.Private, string) {
 // userinfoApp is a z0 app with the module's options and verifier: /userinfo goes through the real pipeline (token, audience).
 func userinfoApp(t *testing.T, m *Identity, pool *pgxpool.Pool) http.Handler {
 	t.Helper()
-	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth("https://api.example.com", m.Verify, m.Issuer()), shippedFor(m, nil))
+	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth("https://api.example.com", m.Verify, m.Issuer()), rigFor(m, nil))
 	if err != nil {
 		t.Fatal(err)
 	}

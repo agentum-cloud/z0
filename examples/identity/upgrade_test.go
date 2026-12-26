@@ -15,11 +15,13 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 	"github.com/agentum-cloud/z0/pgtest"
 )
@@ -97,7 +99,18 @@ func TestAnApplicationOfV070UpgradesAndNothingOpens(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(id.Close)
-			_, mails := mail.New(func(context.Context, mail.Message) error { return nil })
+			sent := make(chan mail.Message, 16)
+			_, mails := mail.New(func(_ context.Context, m mail.Message) error { sent <- m; return nil })
+			var owner string
+			if err := pool.QueryRow(t.Context(), `SELECT id::text FROM users WHERE email = $1`, ownerMail).Scan(&owner); err != nil {
+				t.Fatal(err)
+			}
+			verify := func(ctx context.Context, token string) (z0.Principal, error) {
+				if token == "owner" { // in person, a moment ago
+					return z0.Principal{Actor: owner, Kind: z0.KindPerson, Audience: []string{base}, Claims: map[string]any{"token_kind": "access", "auth_time": time.Now().Unix(), "amr": []string{"pwd"}}}, nil
+				}
+				return id.Verify(ctx, token)
+			}
 			pages, err := screens(id)
 			if err != nil {
 				t.Fatal(err)
@@ -107,7 +120,7 @@ func TestAnApplicationOfV070UpgradesAndNothingOpens(t *testing.T) {
 				if app != nil {
 					app.Close()
 				}
-				if app, err = z0.New(types, id.Plugin(), mails, pages, z0.WithSeed(c.seed), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32))); err != nil {
+				if app, err = z0.New(types, id.Plugin(), mails, pages, z0.WithSeed(c.seed), z0.WithPool(pool), z0.WithAuth(base, verify, id.Issuer()), z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32))); err != nil {
 					t.Fatal(err)
 				}
 			}
@@ -128,15 +141,23 @@ func TestAnApplicationOfV070UpgradesAndNothingOpens(t *testing.T) {
 			if n, err := pool.Exec(t.Context(), `UPDATE token SET digest = $1, expires_at = now() + interval '1 hour' WHERE kind = 'access'`, z0.DigestOf(token)); err != nil || n.RowsAffected() != 1 {
 				t.Fatal(n, err)
 			}
-			get := func(path string) (int, map[string]any) {
-				r := httptest.NewRequest(http.MethodGet, path, nil)
+			call := func(token, method, path, body, etag string) (int, map[string]any, string) {
+				r := httptest.NewRequest(method, path, strings.NewReader(body))
 				r.Host = "localhost"
 				r.Header.Set("Authorization", "Bearer "+token)
+				r.Header.Set("Content-Type", "application/json")
+				if etag != "" {
+					r.Header.Set("If-Match", etag)
+				}
 				w := httptest.NewRecorder()
 				app.ServeHTTP(w, r)
 				var out map[string]any
 				_ = json.Unmarshal(w.Body.Bytes(), &out)
-				return w.Code, out
+				return w.Code, out, w.Header().Get("ETag")
+			}
+			get := func(path string) (int, map[string]any) {
+				c, out, _ := call(token, http.MethodGet, path, "", "")
+				return c, out
 			}
 			if c, out := get("/notes"); c != 200 || !strings.Contains(fmt.Sprint(out), "buy milk") {
 				t.Errorf("ann lists her notes: %d %v", c, out)
@@ -149,6 +170,53 @@ func TestAnApplicationOfV070UpgradesAndNothingOpens(t *testing.T) {
 					t.Errorf("ann lists %s: %d %v, want 403", path, c, out)
 				}
 			}
+
+			// An invitation is mailed once and stops no run: by the flow that was in force, before the owner does anything, and by the module once the owner has put
+			// the newer table of invitation and the newer flow in force together. Its event is done with either way.
+			invite := func(who string) {
+				t.Helper()
+				if c, out, _ := call("owner", http.MethodPost, "/invitations", `{"email":"`+who+`"}`, ""); c != 201 {
+					t.Fatalf("the owner invites %s: %d %v", who, c, out)
+				}
+				select {
+				case m := <-sent:
+					if m.To != who || m.Purpose != identity.PurposeInvite || len(m.Code) != 43 {
+						t.Errorf("the mail to %s: %+v", who, m)
+					}
+				case <-time.After(pgtest.Patience):
+					t.Fatalf("no mail to %s", who)
+				}
+				var open, stopped, all, waiting int
+				for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
+					if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM z0_outbox WHERE handler IN ('identity', 'mail') AND status NOT IN ('delivered', 'discarded')), (SELECT count(*) FROM flow_runs WHERE status = 'incident'),
+						(SELECT count(*) FROM mails WHERE "to" = $1), (SELECT count(*) FROM flow_waits WHERE status = 'waiting')`, who).Scan(&open, &stopped, &all, &waiting); err != nil {
+						t.Fatal(err)
+					}
+					if open == 0 && waiting > 0 {
+						break
+					}
+				}
+				if open != 0 || stopped != 0 || all != 1 || waiting == 0 {
+					t.Errorf("after the invitation of %s: %d events open, %d runs stopped, %d mails, %d runs waiting", who, open, stopped, all, waiting)
+				}
+			}
+			invite("before@example.com")
+			activate := func(parents, versions, ref, query string) {
+				t.Helper()
+				_, out, _ := call("owner", http.MethodGet, "/"+parents+"?"+query, "", "")
+				parent := out["items"].([]any)[0].(map[string]any)["id"].(string)
+				var newest string
+				if err := pool.QueryRow(t.Context(), `SELECT id::text FROM `+versions+` WHERE `+ref+` = $1 ORDER BY created_at DESC LIMIT 1`, parent).Scan(&newest); err != nil { // (the tables are the two below)
+					t.Fatal(err)
+				}
+				_, _, etag := call("owner", http.MethodGet, "/"+parents+"/"+parent, "", "")
+				if c, out, _ := call("owner", http.MethodPost, "/"+parents+"/"+parent+"/activate", `{"active_version_id":"`+newest+`"}`, etag); c != 200 {
+					t.Fatalf("the owner puts the newer version of %s in force: %d %v", query, c, out)
+				}
+			}
+			activate("decisions", "decision_versions", "decision_id", "resource=invitation")
+			activate("flows", "flow_versions", "flow_id", "name=identity_invitation")
+			invite("after@example.com")
 		})
 	}
 }

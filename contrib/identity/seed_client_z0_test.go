@@ -27,7 +27,7 @@ func seedClient(id, mode string) string {
 	return `{"name":"` + id + `","resource":"oauth_client","record":{"client_id":"` + id + `","source":"static","name":"Web","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read"` + signup + `}}`
 }
 
-// startSeeded starts an app of a provider module on pool with the seed entries given, on the shipped tables whose table of oauth_client (the seed
+// startSeeded starts an app of a provider module on pool with the seed entries given, on the rig's tables whose table of oauth_client (the seed
 // table the record is judged by) is edited as given; it closes it at once and returns the error of the start.
 func startSeeded(t *testing.T, pool *pgxpool.Pool, entries []string, clientEdit ...func([]identity.Row) []identity.Row) error {
 	t.Helper()
@@ -36,7 +36,7 @@ func startSeeded(t *testing.T, pool *pgxpool.Pool, entries []string, clientEdit 
 		t.Fatal(err)
 	}
 	identity.AtEnd(t, m.Close)
-	seed := identity.ShippedSeed(m, map[string][]func([]identity.Row) []identity.Row{"oauth_client": clientEdit}, entries...)
+	seed := identity.RigSeed(m, map[string][]func([]identity.Row) []identity.Row{"oauth_client": clientEdit}, entries...)
 	app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithSeed([]byte(seed)))
 	if err == nil {
 		app.Close()

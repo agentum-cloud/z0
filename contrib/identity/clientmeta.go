@@ -169,8 +169,8 @@ func (m *Identity) checkMeta(doc map[string]any, cimd bool) (rm regMeta, _ *meta
 	rm.scopes = allowed
 	if sv, ok := doc["scope"]; ok {
 		s, isStr := sv.(string)
-		if !isStr || len(s) > 2000 {
-			return rm, bad("invalid_client_metadata", "scope is a string")
+		if longest := listMax(len(strings.Join(allowed, " "))); !isStr || len(s) > longest { // a client may name the whole of scopes_supported
+			return rm, bad("invalid_client_metadata", "scope is a string of at most %d characters", longest)
 		}
 		rm.scopes = slices.DeleteFunc(slices.Compact(slices.Sorted(slices.Values(strings.Fields(s)))), func(x string) bool { return !slices.Contains(allowed, x) })
 		if len(rm.scopes) == 0 && len(strings.Fields(s)) > 0 {

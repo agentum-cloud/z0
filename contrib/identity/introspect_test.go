@@ -253,7 +253,7 @@ func TestOnlyTheOperatorGivesAClientAResource(t *testing.T) {
 	_, pool, _ := pm(t)
 	operatorReady(pool)
 	ctx := context.Background()
-	// a registrant's refusal of a resource is the rows' (TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows); the module's write is judged here
+	// a registrant's refusal of a resource is the rows' (TestARegistrantIsRefusedEachWideningFieldUnderTheExamplesRows); the module's write is judged here
 	spec := ClientSpec{Name: "rs", RedirectURIs: []string{cb}, Method: authBasic, Resource: rsA}
 	for _, bad := range []string{"http://a.rs.example", "a.rs.example", "https://", "https://a.rs.example/#f", "https://a.rs.example/#", "https://u@a.rs.example", "https://a.rs.example/a b",
 		"https://a.rs.example/ ", "https://a.rs.example/" + strings.Repeat("a", maxResource)} {

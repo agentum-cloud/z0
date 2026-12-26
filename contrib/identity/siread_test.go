@@ -35,7 +35,7 @@ import (
 // tables of the passkeys and of their credentials. Then by one (the bound 33, measured 33), when the test gave the deleted user a passkey
 // of their own: the cascade now deletes it, and its Hook reads the user's row.
 //
-// The table of client_metadata raised it by two (the bound 35, measured 35, from 33), on purpose and with no new read: the shipped table of
+// The table of client_metadata raised it by two (the bound 35, measured 35, from 33), on purpose and with no new read: the rig's table of
 // client_metadata grew (the module's rows identity-writes-documents and identity-erases-documents, its input consents), so the rows of
 // decision_versions the judge reads lie on other pages, and on decision_versions two page locks and one tuple lock become one page lock and
 // four tuple locks (the same reads; every other relation keeps its locks, lock for lock; measured by relation).
@@ -163,7 +163,7 @@ func TestASessionsRequestsHoldFewSIReadLocks(t *testing.T) {
 			if perTx != measuredPredLocks {
 				t.Skipf("max_pred_locks_per_transaction is %s; the bounds were measured at %s", perTx, measuredPredLocks)
 			}
-			servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"user": {After(deletesUsers)}}))
+			servedWith(m, rigFor(m, map[string][]func([]Row) []Row{"user": {After(deletesUsers)}}))
 			request := setup(t, m, pool)
 			n, by := siReadOf(t, pool, request)
 			t.Logf("SIREAD %s: %d locks %v", name, n, by)

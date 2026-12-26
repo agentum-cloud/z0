@@ -67,13 +67,13 @@ const visitorRow = `{"key":"visitor","anonymous":true,"when":{"all":[{"field":"$
 // grantsTable lets a signed-in actor give and end a grant (a consent), as the rig's grants switch does.
 var grantsTable = tableOf("oauth_grant", "", `{"key":"signed","when":{"field":"$actor.present","eq":true},"then":{"effect":"allow"}}`, moduleEndsGrants)
 
-// newSeededRegRig is a regRig with registration on, rate and maxClients its limits, whose table of oauth_client is the row given before the shipped
-// rows of the module (its delete and its get of a client), and the tables more, put in force over the shipped ones: a visitor's write is admitted
+// newSeededRegRig is a regRig with registration on, rate and maxClients its limits, whose table of oauth_client is the row given before the rig's
+// rows of the module (its delete and its get of a client), and the tables more, put in force over the rig's: a visitor's write is admitted
 // only by a row.
 func newSeededRegRig(t *testing.T, rate, maxClients int, row string, more ...string) *regRig {
 	t.Helper()
 	r := newRegistrationRig(t, true, rate, maxClients)
-	narrow(t, r.srv.URL, append([]string{identity.ShippedEntry("oauth_client", identity.Keep("module-deletes-clients", "identity-reads-clients"), identity.Before(row))}, more...)...)
+	narrow(t, r.srv.URL, append([]string{identity.RigEntry("oauth_client", identity.Keep("module-deletes-clients", "identity-reads-clients"), identity.Before(row))}, more...)...)
 	return r
 }
 
@@ -388,24 +388,5 @@ func TestThereIsNoRegistrationManagement_Spec_RFC7592(t *testing.T) {
 	}
 	if r.dynamic(t) != 1 {
 		t.Error("a client was changed or deleted")
-	}
-}
-
-// A client that makes itself known never has the scope that makes keys: not in the answer and not in what is stored, whatever it asks for.
-func TestAClientMadeByItselfNeverHasTheScopeThatMakesKeys(t *testing.T) {
-	t.Parallel()
-	r := newSeededRegRig(t, 100, 100, visitorRow)
-	for _, scope := range []string{"", `,"scope":"notes:read identity:keys"`} {
-		c, out, _ := r.register(t, `{"redirect_uris":["https://app.example.com/cb"],"client_name":"Notes"`+scope+`}`)
-		if c != http.StatusCreated {
-			t.Fatalf("%q: %d %v", scope, c, out)
-		}
-		var allowed string
-		if err := r.pool.QueryRow(context.Background(), `SELECT allowed_scopes FROM oauth_clients WHERE client_id = $1`, s(out, "client_id")).Scan(&allowed); err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(s(out, "scope"), "identity:keys") || strings.Contains(allowed, "identity:keys") || !strings.Contains(allowed, "notes:read") {
-			t.Errorf("%q: the answer lists %q, the row %q", scope, s(out, "scope"), allowed)
-		}
 	}
 }

@@ -15,7 +15,8 @@ import (
 // TestShippedDirectRowsKeepPolarity (Lean direct_differs_off_polarity): `$actor.direct` is gone, and the documented row that takes its
 // place is not its mirror. "Direct" is `not (via intersects via)` AND a login token; its negation is `any [via intersects via, token not_in]`.
 // An `eq true` was an allow row's conjunct and an `ne true` or `eq false` a deny row's: the first form stays in allow rows, the second in deny
-// rows, in every seed and table the repository ships. The check reads the JSON.
+// rows, in every seed and table of these files. The check reads the JSON; the tables contrib/identity brings are Go, and held by a test of its own
+// (TestTheDirectRowsOfTheModuleAllow).
 func TestShippedDirectRowsKeepPolarity(t *testing.T) {
 	t.Parallel()
 	files := []string{
@@ -82,8 +83,8 @@ func TestShippedDirectRowsKeepPolarity(t *testing.T) {
 		}
 		rows(doc)
 	}
-	if sites != 33 { // every shipped row that asks for a direct sign-in: a row added or dropped changes the count here
-		t.Errorf("the shipped direct rows are %d, want 33", sites)
+	if sites != 27 { // every such row of these files: a row added or dropped changes the count here
+		t.Errorf("the direct rows are %d, want 27", sites)
 	}
 }
 

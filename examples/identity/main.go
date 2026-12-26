@@ -39,8 +39,7 @@ func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(100
 // types are the app's own resources; each module brings its own.
 var types = []z0.Interface{User{}, Note{}}
 
-// seed is who may do what with a note (your own only), the client "notes", through which anybody may sign up, and one row on the mail: the flow of
-// identity's invitations may send one. The rules of the accounts, the keys and the rest come with the modules (docs/identity.md, "The first tables").
+// seed is who may do what with a note (your own only) and the client "notes", through which anybody may sign up. The rules of the accounts, the keys and the rest come with the modules (docs/identity.md, "The first tables").
 //
 //go:embed seed.json
 var seed []byte

@@ -6,8 +6,6 @@
  {"key":"flows-get-users","when":{"all":[{"field":"$actor.id","in":[{"flow":"people-hire"},{"flow":"people-offboard"},{"flow":"people-access"},{"flow":"people-welcome"},{"flow":"people-trial-nudge"},{"flow":"people-trial-end"},{"flow":"people-mfa-nudge"},{"flow":"agents-sponsor-gone"}]},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}},
  {"key":"people-flows-list-users","when":{"all":[{"field":"$actor.id","in":[{"flow":"people-hire"},{"flow":"people-offboard"}]},{"field":"$request.action","eq":"list"}]},"then":{"effect":"allow"}},
  {"key":"people-offboard","when":{"all":[{"field":"$actor.id","eq":{"flow":"people-offboard"}},{"field":"$request.action","eq":"disable"},{"any":[{"field":"$input.people_hired","gte":1},{"field":"$input.people_invited","gte":1}]}]},"then":{"effect":"allow"}}]}},
-{"name":"erp-mail","resource":"mail","extend":true,"table":{"rows":[
- {"key":"flow-creates-mail","when":{"all":[{"field":"$actor.id","eq":{"flow":"identity_invitation"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}]}},
 {"name":"erp-oauth-client","resource":"oauth_client","extend":true,"table":{"rows":[
  {"key":"client-names","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow","fields":["name","client_id","source"]}}]}},
 {"name":"erp-oauth-grant","resource":"oauth_grant","extend":true,"table":{"rows":[

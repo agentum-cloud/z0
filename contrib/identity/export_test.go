@@ -572,3 +572,8 @@ func PastMarks(t *testing.T, pool *pgxpool.Pool) {
 		}
 	}
 }
+
+// SendInvitation is what the event of an invitation runs, for a test that delivers it again.
+func (m *Identity) SendInvitation(ctx context.Context, id string) error {
+	return m.sendInvitation(ctx, id)
+}

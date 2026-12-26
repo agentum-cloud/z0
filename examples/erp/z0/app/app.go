@@ -4,7 +4,7 @@
 // Package app is the ERP: the modules under it (one package each, with its schemas and its seed/*.json), listed by `z0 generate` in All and
 // Seed (schemas_gen.go), and the platform beside them: the identity module as the authorization server, the mail, audit and settings plugins, and
 // seed/identity.json, the three static clients and the rows the ERP adds to the tables that come with identity and mail: what its flows and its staff do to an
-// account, an agent's consent, the names of the clients, the mail of an invitation. main.go and the tests (erptest) assemble the app here, so
+// account, an agent's consent, the names of the clients. main.go and the tests (erptest) assemble the app here, so
 // both run the same app.
 package app
 

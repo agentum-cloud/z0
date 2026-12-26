@@ -36,7 +36,7 @@ An ERP on z0, built to measure z0 as shipped: twenty cases of an ERP, every rule
   resources (`app.Schemas`) and the plugins (identity, audit, settings, mail: `app.Plugins`).
 - `z0/app/screens.go`: z0 UI at `/app` (`app.Screens`): the sections of the menu and their icons, the columns of the lists, the colours of a status and the sections of the records.
 - `z0/app/seed/identity.json`: the rows the ERP adds to the tables that come with identity and mail (what its flows and its staff do to an account, the names of the
-  clients, an agent's consent, the mail of an invitation) and the three static clients: `erp-web` (the staff, mode `invitation_only`), `erp-shop` (the customers, mode `open`) and
+  clients, an agent's consent) and the three static clients: `erp-web` (the staff, mode `invitation_only`), `erp-shop` (the customers, mode `open`) and
   `erp-assistant` (ceiling `agent`, a person's consent by a code grant).
 - `z0/app/master/`: customer, vendor, product and staff_member. Staff read and write the master data, in person or through an agent they
   consented to, and approve a vendor in person, which freezes it (no staff write of an approved vendor); a customer reads the products and
@@ -134,7 +134,7 @@ trigger of the resource it runs on.
 | schema Go (`master.go`) | 72 |
 | logic Go | 0 |
 | assembly Go (`main.go`, `app.go`) | 96 |
-| seed JSON (`identity.json`, 2026-12-26) | 18: 7 rows added to 4 tables of the modules, 3 client records, no flow |
+| seed JSON (`identity.json`, 2026-12-26) | 16: 6 rows added to 3 tables of the modules, 3 client records, no flow |
 | SQL | 0 |
 | test harness (`erptest.go`) | 711 |
 | tests (`base_test.go`) | 358 |

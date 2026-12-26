@@ -19,21 +19,21 @@ import (
 	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
-// The rows of these tests. The rows of the module's tables are the shipped ones (testdata/tables.json), read by key: no test writes one by hand,
+// The rows of these tests. The rows of the module's tables are the rig's (testdata/tables.json), read by key: no test writes one by hand,
 // so none drifts from what the module ships. A test row (allowAllRow, a deny row a case adds) is a row of the test.
 const allowAllRow = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
 
-// The shipped rows a test puts in a table of its own: what lets a user read their own record, a person read, rename or delete their own keys
+// The rig's rows a test puts in a table of its own: what lets a user read their own record, a person read, rename or delete their own keys
 // (core holds a key to api_keys:patch and api_keys:delete), and mint one with an access token directly.
 var (
-	ownUserRow  = identity.ShippedRow("user", "own-record")
-	ownKeyReads = identity.ShippedRow("api_key", "own-read")
+	ownUserRow  = identity.RigRow("user", "own-record")
+	ownKeyReads = identity.RigRow("api_key", "own-read")
 	// ownKeyWrites are two rows: a login (a direct person, which carries no scope names) and a token that holds api_keys:patch or api_keys:delete (core's check)
-	ownKeyWrites = identity.ShippedRow("api_key", "own-change") + "," + identity.ShippedRow("api_key", "own-change-key")
-	personMints  = identity.ShippedRow("api_key", "person-mints")
+	ownKeyWrites = identity.RigRow("api_key", "own-change") + "," + identity.RigRow("api_key", "own-change-key")
+	personMints  = identity.RigRow("api_key", "person-mints")
 	// personActivates lets a person activate their own pending key (a person's create is judged as the activate too, so without it every
 	// key a person makes stays pending and shows no value)
-	personActivates = identity.ShippedRow("api_key", "person-activates")
+	personActivates = identity.RigRow("api_key", "person-activates")
 )
 
 // noteRows are the rows of Note: notes:read reads, notes:write writes; a note named approve-* only a person makes (the app's own "only a
@@ -59,34 +59,34 @@ func tableOf(res, inputs string, rows ...string) string {
 	return `{"name":"` + res + `","resource":"` + res + `","table":` + rowsTable(inputs, rows...) + `}`
 }
 
-// The shipped rows of the module's own writes (docs/identity.md "The rows the module needs"), by what they are called in these tests.
+// The rig's rows of the module's own writes (docs/identity.md "The rows the module needs"), by what they are called in these tests.
 var (
 	// moduleWritesUser is the module's create of a user (a sign-up, CreateUser) and its factor reset (moduleResetsFactors). The actions of
 	// userConfirms are the module's own confirmed facts (z0.Handler.Confirms): they need no row. The start refuses to run without these rows.
-	moduleWritesUser = identity.ShippedRow("user", "identity-writes-user") + "," + moduleResetsFactors
+	moduleWritesUser = identity.RigRow("user", "identity-writes-user") + "," + moduleResetsFactors
 	// moduleResetsFactors is the module's reset_factors, the administrator's override, which the rows judged first as the administrator (z0.Allowed).
-	moduleResetsFactors = identity.ShippedRow("user", "identity-resets-factors")
+	moduleResetsFactors = identity.RigRow("user", "identity-resets-factors")
 	// moduleEndsOthers admits the module's overrides on the caller's own record ($request.handler = identity): end_other_sessions, change_password,
 	// request_email_change, enrol_authenticator, regenerate_recovery_codes and the link actions. An app without it gets 403 at the route.
-	moduleEndsOthers = identity.ShippedRow("user", "identity-own-user")
+	moduleEndsOthers = identity.RigRow("user", "identity-own-user")
 	// moduleReadsUsers is the module's get of a user: the link a door makes, a session, a consent and a machine client name their user, and the
 	// check of that reference asks the rows for the get.
-	moduleReadsUsers = identity.ShippedRow("user", "identity-reads-users")
+	moduleReadsUsers = identity.RigRow("user", "identity-reads-users")
 	// moduleEndsKeys is the module's own delete of a key (a revoke of a key, a password reset, Prune of the keys that expired).
-	moduleEndsKeys = identity.ShippedRow("api_key", "module-ends-keys")
+	moduleEndsKeys = identity.RigRow("api_key", "module-ends-keys")
 	// moduleEndsGrants is the operator's or the host's revocation of a grant, no end user acting: the module's own delete.
-	moduleEndsGrants = identity.ShippedRow("oauth_grant", "module-ends-grants")
+	moduleEndsGrants = identity.RigRow("oauth_grant", "module-ends-grants")
 	// moduleEndsCutGrants is the module's delete of a grant its user's cut has ended (a factor reset an administrator makes, acting for them): it
-	// reads the input user_cut of the shipped table (grantInputs).
-	moduleEndsCutGrants = identity.ShippedRow("oauth_grant", "module-ends-cut-grants")
-	grantInputs         = identity.ShippedInputs("oauth_grant")
+	// reads the input user_cut of the rig's table (grantInputs).
+	moduleEndsCutGrants = identity.RigRow("oauth_grant", "module-ends-cut-grants")
+	grantInputs         = identity.RigInputs("oauth_grant")
 	// moduleDeletesClients is the module's own delete of a registered client (a registration that makes room, Prune), moduleCreatesClients the
 	// module's create of a static client's seed record, identityReadsClients the get the consent's create of a grant makes of its client, and
 	// operatorWritesClients the create and patch of an administrator (the person adminActor in the fixtures).
-	moduleDeletesClients  = identity.ShippedRow("oauth_client", "module-deletes-clients")
-	moduleCreatesClients  = identity.ShippedRow("oauth_client", "module-creates-clients")
-	identityReadsClients  = identity.ShippedRow("oauth_client", "identity-reads-clients")
-	operatorWritesClients = identity.ShippedRow("oauth_client", "admin-writes-clients")
+	moduleDeletesClients  = identity.RigRow("oauth_client", "module-deletes-clients")
+	moduleCreatesClients  = identity.RigRow("oauth_client", "module-creates-clients")
+	identityReadsClients  = identity.RigRow("oauth_client", "identity-reads-clients")
+	operatorWritesClients = identity.RigRow("oauth_client", "admin-writes-clients")
 	// seededClientRows are the rows of the table of oauth_client of an app of a provider that gives nothing else.
 	seededClientRows = moduleDeletesClients + `,` + moduleCreatesClients + `,` + operatorWritesClients + `,` + identityReadsClients
 )
@@ -207,7 +207,7 @@ func forceVersions(t *testing.T, pool *pgxpool.Pool, res, at string) {
 	}
 }
 
-// mailOptions are the options of an app that lists the mail plugin, its Transport send, on the shipped table of mail (testdata/mail.json, examples/identity/seed.json's;
+// mailOptions are the options of an app that lists the mail plugin, its Transport send, on the rig's table of mail (testdata/mail.json, examples/identity/seed.json's;
 // docs/identity.md "The rows the module needs"): identity writes a mail, the plugin's handler delivers it (none with a nil send: the app has no mail
 // plugin and nothing is sent).
 func mailOptions(send mail.Transport) []z0.Option {
@@ -215,21 +215,21 @@ func mailOptions(send mail.Transport) []z0.Option {
 		return nil
 	}
 	_, plug := mail.New(send)
-	return []z0.Option{plug, z0.WithSeed([]byte("[" + identity.ShippedEntry("mail") + "]"))}
+	return []z0.Option{plug, z0.WithSeed([]byte("[" + identity.RigEntry("mail") + "]"))}
 }
 
-// mintTable is the entry of api_key a test puts in force over the shipped one when it wants an app with no row for the activate of a key (a
-// person's create stays pending): the reads, the changes, a person's mint and the module's delete of the shipped rows, and extra rows of the test.
+// mintTable is the entry of api_key a test puts in force over the rig's when it wants an app with no row for the activate of a key (a
+// person's create stays pending): the reads, the changes, a person's mint and the module's delete of the rig's rows, and extra rows of the test.
 func mintTable(extra ...string) string {
-	return identity.ShippedEntry("api_key", identity.Keep("own-read", "own-change", "own-change-key", "person-mints", "module-ends-keys"), identity.After(extra...))
+	return identity.RigEntry("api_key", identity.Keep("own-read", "own-change", "own-change-key", "person-mints", "module-ends-keys"), identity.After(extra...))
 }
 
-// activatorUsers is the entry of user of the tests of an activate by a person who is not the key's actor: the shipped rows, and the row that
+// activatorUsers is the entry of user of the tests of an activate by a person who is not the key's actor: the rig's rows, and the row that
 // lets a person read a user (personReadsUsers).
-func activatorUsers() string { return identity.ShippedEntry("user", identity.After(personReadsUsers)) }
+func activatorUsers() string { return identity.RigEntry("user", identity.After(personReadsUsers)) }
 
-// narrow puts the tables (seed entries, as tableOf and identity.ShippedEntry make them) in force through the API of the app at url, over the
-// shipped rows the rig started on: a test that needs a table narrower or wider than the shipped one says so here, as the owner of the tables would.
+// narrow puts the tables (seed entries, as tableOf and identity.RigEntry make them) in force through the API of the app at url, over the
+// rows the rig started on: a test that needs a table narrower or wider than the rig's says so here, as the owner of the tables would.
 func narrow(t *testing.T, url string, entries ...string) {
 	t.Helper()
 	for _, e := range entries {

@@ -21,7 +21,7 @@ import (
 // The rows of the resource session decide who gets a login, asked on every path that issues one, in the transaction that issues.
 
 // issueRow is the module's seed row that lets a create of a session through (the question of an issue, and the module's own record).
-var issueRow = identity.ShippedRow("session", "issue")
+var issueRow = identity.RigRow("session", "issue")
 
 const (
 	denyAllRow  = `{"key":"none","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","eq":"create"}]},"then":{"effect":"deny"}}`
@@ -35,7 +35,7 @@ func denyActorRow(id string) string {
 // moduleWritesSession are the two rows the module's own writes of a session need (its Needs): the create of the module as handler, before any deny row
 // (the record of a login), and its delete (Prune of the records whose family lapsed). The question of an issue is another request (no handler), so a
 // deny row still refuses a login before the record is written.
-var moduleWritesSession = identity.ShippedRow("session", "identity-writes-session") + "," + identity.ShippedRow("session", "module-ends-sessions")
+var moduleWritesSession = identity.RigRow("session", "identity-writes-session") + "," + identity.RigRow("session", "module-ends-sessions")
 
 // setSession puts a new table of session in force through the API, as the owner of the tables does: the module's row first, then rows.
 func (r *tokRig) setSession(t *testing.T, rows ...string) {

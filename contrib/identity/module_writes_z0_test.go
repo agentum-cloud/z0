@@ -61,9 +61,9 @@ func TestARowThatDeniesTheModulesCreateFailsAndWritesNothing(t *testing.T) {
 	}
 }
 
-// shippedClientTable is the seed entry of oauth_client of the example (examples/identity/testdata/seed.json), read from its copy
+// exampleClientTable is the seed entry of oauth_client of the example (examples/identity/testdata/seed.json), read from its copy
 // testdata/example_oauth_client.json (held to it by TestTheTestdataCopiesAreTheExamples): the rows a registrant meets.
-func shippedClientTable(t *testing.T) string {
+func exampleClientTable(t *testing.T) string {
 	t.Helper()
 	b, err := os.ReadFile("testdata/example_oauth_client.json")
 	if err != nil {
@@ -92,15 +92,15 @@ func registrantBody(extra map[string]any) map[string]any {
 	return r
 }
 
-// The floor of a registrant is the rows': under the shipped rows (the example's seed) a person and an agent are refused, one field at a time,
+// The floor of a registrant is the rows': under the rig's rows (the example's seed) a person and an agent are refused, one field at a time,
 // each value that widens a client (trusted, PKCE off, a person ceiling, a resource, an actor, a way of authenticating but none), on a
 // create (the row's conditions on the record) and on a patch of their own client (the row's `fields`). The control makes a client with none.
 // The secret is not a member of the client (it is the row of oauth_client_secret: client_secret_z0_test.go).
-func TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows(t *testing.T) {
+func TestARegistrantIsRefusedEachWideningFieldUnderTheExamplesRows(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: handlerName}),
-		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+shippedClientTable(t)+`]`)))
+		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+exampleClientTable(t)+`]`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,13 +240,13 @@ func TestAnAppWithNoRowsOnOAuthClientIsClosed(t *testing.T) {
 	}
 }
 
-// No row grants rights to an actor name: under the shipped rows (testdata/tables.json) a person whose actor is the string cli (an outside
+// No row grants rights to an actor name: under the rig's rows (testdata/tables.json) a person whose actor is the string cli (an outside
 // subject, anyone) creates no client, and the admin the file names does.
-func TestAPersonNamedCliCreatesNoClientUnderTheShippedRows(t *testing.T) {
+func TestAPersonNamedCliCreatesNoClientUnderTheRigsRows(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: handlerName}),
-		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+ShippedEntry("oauth_client")+`]`)))
+		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+RigEntry("oauth_client")+`]`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -261,7 +261,7 @@ func TestAPersonNamedCliCreatesNoClientUnderTheShippedRows(t *testing.T) {
 		t.Errorf("a person named cli creates a client: %v, want z0.ErrForbidden", err)
 	}
 	if err := create(adminActor); err != nil {
-		t.Errorf("the admin of the shipped rows creates a client: %v", err)
+		t.Errorf("the admin of the rig's rows creates a client: %v", err)
 	}
 }
 

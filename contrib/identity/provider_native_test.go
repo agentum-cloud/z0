@@ -243,7 +243,7 @@ func TestRedirectAddressesOfNativeApps_Spec_RFC8252_7_OAuth2_1_2_3(t *testing.T)
 }
 
 // (A secret is never a registrant's choice: the rows leave secret out of the `fields` of a patch and the module alone writes one; see
-// TestARegistrantIsRefusedEachWideningFieldUnderTheShippedRows, RFC 6749 2.3.1 and 10.10.)
+// TestARegistrantIsRefusedEachWideningFieldUnderTheExamplesRows, RFC 6749 2.3.1 and 10.10.)
 
 // RFC 6749 5.1: a successful answer of /token is JSON with access_token, token_type, expires_in, and the headers Cache-Control no-store and
 // Pragma no-cache, for the code grant and the refresh grant alike.

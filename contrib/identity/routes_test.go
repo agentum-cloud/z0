@@ -35,7 +35,7 @@ func TestAPrefixOnTheKeysPathIsAStartError(t *testing.T) {
 	}
 	AtEnd(t, m.Close)
 	verify := noTokens
-	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), shippedFor(m, nil))
+	app, err := NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"), rigFor(m, nil))
 	if app != nil {
 		app.Close()
 	}

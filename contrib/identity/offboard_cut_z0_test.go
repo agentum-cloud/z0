@@ -10,7 +10,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// Credentials of before a mark, and the shipped row of the table of user.
+// Credentials of before a mark, and the rig's row of the table of user.
 
 // Go test 5 (Lean L-b, the codes): a reset code asked for before end_sessions, before reset_factors, and before a disable and an enable is refused after
 // them, with the module's collection unable to run (freeze: the code is still in the table, only the cut stops it); a code asked for after the mark works.
@@ -76,19 +76,19 @@ func TestAnEnrolmentChallengeOfBeforeTheMarkOpensNoStep(t *testing.T) {
 	}
 }
 
-// Go test 3: the shipped row of the table of user (testdata/tables.json) lets a person with a direct login of at most 300 s do the four actions on a
+// Go test 3: the rig's row of the table of user (testdata/tables.json) lets a person with a direct login of at most 300 s do the four actions on a
 // user, and nobody else: the administrator's own token issued to an OAuth client, an agent key of the administrator with users:disable, and a login older
 // than 300 s each get no answer but a refusal, and change nothing; the fresh direct login gets 200. Mutations: the direct row (the `not` on `$actor.via` and the
 // `$request.token` atom of docs/policy-reference.md), and `$request.auth_age`, dropped from the row.
-func TestTheShippedRowOfTheUserTableNeedsAFreshDirectPerson(t *testing.T) {
+func TestTheRigsRowOfTheUserTableNeedsAFreshDirectPerson(t *testing.T) {
 	t.Parallel()
 	o := newOffboard(t)
-	setTable(t, o.r.srv.URL, "user", strings.ReplaceAll(identity.Shipped("user"), "00000000-0000-4000-8000-0000000000ad", o.bob)) // the admin of the file is bob
+	setTable(t, o.r.srv.URL, "user", strings.ReplaceAll(identity.RigTable("user"), "00000000-0000-4000-8000-0000000000ad", o.bob)) // the admin of the file is bob
 	agent := s(o.r.mint(t, o.bobTok, `{"name":"k","kind":"agent","scopes":["users:read","users:disable"],"audience":["`+resource+`"]}`, 201), "key")
 	_, clientTok, _ := o.grant(t, o.bob)
 	o.r.exec(t, `UPDATE token SET scopes = 'users:read users:disable' WHERE actor_id = $1::uuid AND client_id = $2`, o.bob, o.client)
 	o.r.sql(t, `UPDATE token SET auth_time = now() - interval '1 hour' WHERE actor_id = $1 AND kind = 'access' AND client_id IS NULL`, o.bob)
-	_, _, h := o.r.do(t, "GET", "/users/"+o.ann, o.annTok, "") // the shipped row lets the administrator read nobody: ann's own read gives the ETag the write needs
+	_, _, h := o.r.do(t, "GET", "/users/"+o.ann, o.annTok, "") // the rig's row lets the administrator read nobody: ann's own read gives the ETag the write needs
 	disable := func(tok string) int {
 		c, _, _ := o.r.do(t, "POST", "/users/"+o.ann+"/disable", tok, `{}`, "If-Match", h.Get("ETag"))
 		return c

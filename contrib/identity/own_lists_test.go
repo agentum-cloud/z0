@@ -127,13 +127,13 @@ func TestThePageHasNoClientNameWhenOnlyTheHandlerMayGetIt(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	askTheRows(m)
-	servedWith(m) // first, on the shipped tables: a seed is taken by the first app over the database, and signed starts one
+	servedWith(m) // first, on the rig's tables: a seed is taken by the first app over the database, and signed starts one
 	signed(t, m, "ann@example.com", goodPassword, true)
 	c := newClient(t, pool, func(o *cOpts) { o.name = "Zebra Tool" })
 	a := newAgent(t, m)
 	_, chal := pkce()
 	if code, w := a.code(c, "ann@example.com", chal); code == "" {
-		t.Fatalf("no consent under the shipped rows: %d %s", w.Code, w.Body)
+		t.Fatalf("no consent under the rig's rows: %d %s", w.Code, w.Body)
 	}
 	if n := countWhere(t, pool, "oauth_grants", "oauth_client_id IS NOT NULL"); n != 1 { // else the test would pass for want of an edge
 		t.Fatalf("%d grants with an edge, want 1", n)

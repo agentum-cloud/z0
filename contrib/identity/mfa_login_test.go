@@ -57,7 +57,7 @@ func totpNow(t *testing.T, pool *pgxpool.Pool, secret []byte) string {
 func TestMFALoginPageAsksTheSecondStep(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
-	servedWith(m) // first app: it carries the shipped table the consent question meets
+	servedWith(m) // first app: it carries the rig's table the consent question meets
 	uid := signed(t, m, "ann@example.com", goodPassword, true)
 	recovery := strings.Repeat("B", recoveryChars)
 	secret := factorOf(t, m, pool, uid, true, recovery)

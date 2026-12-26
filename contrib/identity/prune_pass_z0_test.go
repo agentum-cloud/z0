@@ -27,7 +27,7 @@ func pruneRig(t *testing.T, keyRows ...string) (*Identity, *pgxpool.Pool) {
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithJWKSMaxAge(0))
 	m.keys.rotate = dur("identity.signing_key.rotate_every", "a test's period", time.Hour, 0, 3650*day)
-	servedWith(m, shippedFor(m, map[string][]func([]Row) []Row{"oauth_client": {After(openRegistrationRow)}, "api_key": {Before(keyRows...)}}), heard("heard", "api_key", "oauth_client"))
+	servedWith(m, rigFor(m, map[string][]func([]Row) []Row{"oauth_client": {After(openRegistrationRow)}, "api_key": {Before(keyRows...)}}), heard("heard", "api_key", "oauth_client"))
 	ann := signed(t, m, "ann@example.com", goodPassword, true)
 	exec(t, pool, `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at)
 		VALUES (encode(sha256('expired'::bytea), 'hex'), 'access', gen_random_uuid()::text, $1::uuid, '', '', now(), '', now() - interval '1 minute')`, ann)

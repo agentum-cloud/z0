@@ -14,12 +14,12 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// The key limit and the fresh login of a mint are rows of api_key, not the module's code: the shipped ones.
+// The key limit and the fresh login of a mint are rows of api_key, not the module's code: the rig's.
 var (
-	keyLimitInput = identity.ShippedInputs("api_key")
-	keyLimitRow   = identity.ShippedRow("api_key", "key-limit")
-	// loginRequiredKeyRow is the shipped row of api_key, whose actions include the move activate (a person's create is judged as the activate too)
-	loginRequiredKeyRow = identity.ShippedRow("api_key", "login-required")
+	keyLimitInput = identity.RigInputs("api_key")
+	keyLimitRow   = identity.RigRow("api_key", "key-limit")
+	// loginRequiredKeyRow is the rig's row of api_key, whose actions include the move activate (a person's create is judged as the activate too)
+	loginRequiredKeyRow = identity.RigRow("api_key", "login-required")
 )
 
 // loginRequiredRow is login-required for a table of the test whose resource has no move activate.

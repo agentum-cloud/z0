@@ -269,7 +269,7 @@ func TestUserExtendedByEmbedding(t *testing.T) {
 	if code, _, _ := r.do(t, "GET", "/users/"+bob.ID, "t-"+ann.ID, ""); code != 404 {
 		t.Errorf("GET another: %d", code)
 	}
-	// a person patches their own user under the shipped rows, which let a person read it and the module write it: a member the application added
+	// a person patches their own user under the rig's rows, which let a person read it and the module write it: a member the application added
 	// is not open to the person
 	code, body, h := r.do(t, "GET", "/users/"+ann.ID, "p-"+ann.ID, "")
 	if code != 200 || h.Get("ETag") == "" {
