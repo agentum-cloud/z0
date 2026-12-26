@@ -651,15 +651,23 @@ export const SCREENS: readonly Screen[] = [
       })
       await open(page, 'carol', '/customers')
       await expect(page.getByRole('heading', { name: 'Nothing here yet' })).toBeVisible()
-      await expect(page.getByRole('main')).toContainText('You cannot add one yourself.')
+      await expect(page.getByRole('main')).toContainText('None can be added on this page.')
       await expect(page.getByRole('link', { name: /^New/ })).toHaveCount(0)
+    },
+  },
+  {
+    name: 'an empty list whose button this person is refused', // (the API offers a create to who lacks its scope: the page promises nothing)
+    show: async (page) => {
+      await open(page, 'carol', '/customers')
+      await expect(page.getByRole('main')).toContainText('Records show up here once they are made.')
+      await expect(page.getByRole('main').getByRole('link', { name: 'New customer' })).toHaveCount(2)
     },
   },
   {
     name: 'an empty list that a person may add to',
     show: async (page) => {
       await open(page, 'alice', '/claims') // (the claims of the tests are lan's)
-      await expect(page.getByRole('main')).toContainText('Create your first claim, and it shows up here.')
+      await expect(page.getByRole('main')).toContainText('Records show up here once they are made.')
       await expect(page.getByRole('main').getByRole('link', { name: 'New claim' })).toHaveCount(2)
     },
   },

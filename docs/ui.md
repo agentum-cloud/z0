@@ -107,7 +107,7 @@ The three most useful filters stand over the list (words first, then records, th
 - **On a phone** they are in a sheet with the order, and a record is its name with the next three things and their words. What was changed in the sheet is one step of the history: the back button closes the sheet and leaves the filters.
 - **On a small tablet** the menu begins folded, so that there is room for a table; folded, each list has its icon, or the first letters of its name.
 
-**An empty list says what the first step is,** with its button, to whoever the rules let make a record, and to anybody else that they cannot add one. A list that a filter has emptied says so, and offers to take the filters away.
+**An empty list has the button that makes a record** for whoever the API offers it to, and says to anybody else that none can be added there. A list that a filter has emptied says so, and offers to take the filters away.
 
 **A list opens with the newest record first**, and says so over its rows. The API itself gives the oldest first when no order is asked: the page asks for `-created_at` in the call, by which every resource can be sorted, and leaves it out of the address.
 Any other order is in the address, the oldest first (`sort=created_at`) too.

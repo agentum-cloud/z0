@@ -48,7 +48,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - A list and a record of z0 UI print without the menu, the buttons and the filters, dark on light in either mode.
 - The menu of z0 UI has two levels under a heading and any icon of Lucide: `ui.Submenu` is an entry of a `ui.Menu` that opens, `ui.Icon` gives a resource its icon and `ui.PageIcon` a page of your own. `ui.Tones` gives the words of a status a colour of the theme. A name that is none stops the start, with the nearest there is; a person who may list nothing of a submenu has neither its label nor its icon in their page. `examples/erp` says all of it.
 - "Search" in the menu of z0 UI, ⌘K or Ctrl K, goes to a page by a part of its name.
-- An empty list of z0 UI says what the first step is, with its button, to whoever may make a record, and to anybody else that they cannot.
+- An empty list of z0 UI has the button that makes a record, for whoever the API offers it to, and says to anybody else that none can be added there.
 - The list under "System" in the menu of z0 UI fades out while there is more to scroll to. An entry with no icon has a dot in its place.
 - What `z0 init` makes has a menu of its own, with the users and the invitations under "People", icons, and a colour for each status.
 - "Approvals" stands first in the menu, with the number of the requests that wait for whoever looks.

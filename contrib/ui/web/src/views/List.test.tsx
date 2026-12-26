@@ -285,9 +285,9 @@ describe('what a list says when it has no rows', () => {
       const links = within(notice ?? document.body).queryAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])
       return [notice?.querySelector('[data-slot="empty-description"]')?.textContent, links]
     }
-    expect(await said({ create: { method: 'POST', href: '/orders', fields: [] } })).toEqual(['Create your first record, and it shows up here.', [['New record', '/app/orders/new']]])
+    expect(await said({ create: { method: 'POST', href: '/orders', fields: [] } })).toEqual(['Records show up here once they are made.', [['New record', '/app/orders/new']]])
     cleanup()
-    expect(await said({})).toEqual(['Records show up here as soon as there are any. You cannot add one yourself.', []])
+    expect(await said({})).toEqual(['None can be added on this page. Load it again to see records added since.', []])
   })
 
   it('says that nothing matches the filters, and takes them away', async () => {

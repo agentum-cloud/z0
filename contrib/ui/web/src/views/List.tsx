@@ -197,7 +197,7 @@ export function List({ plural, title, one, at }: { plural: string; title: string
               level={2}
               action={none === NONE_YET ? undefined : none === NONE_FIRST ? <NewLink plural={plural} one={one} short={false} /> : <Button variant="outline" onClick={none === NONE_HERE ? () => { turn(FIRST) } : reset}>{t(none === NONE_HERE ? 'list.first' : 'list.reset')}</Button>}
             >
-              {t(none.hint, { one })}
+              {t(none.hint)}
             </Notice>
           </div>
         )}

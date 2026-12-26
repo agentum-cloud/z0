@@ -41,7 +41,7 @@ const main = (page: Page) => page.getByRole('main')
 /** The first invoice of somebody, by the button of the empty list that they come to when they have signed in. */
 async function firstInvoice(page: Page, number: string): Promise<void> {
   await expect(page).toHaveURL(/\/app\/invoices$/)
-  await expect(main(page)).toContainText('Create your first invoice, and it shows up here.')
+  await expect(main(page)).toContainText('Records show up here once they are made.')
   await main(page).getByRole('link', { name: 'New invoice' }).last().click()
   await fill([field(page, 'Number'), number], [field(page, 'Amount'), '150.00'])
   await field(page, 'Issued').fill('2026-01-15')
@@ -64,7 +64,7 @@ test('the owner signs in by the code of the inbox, approves an invoice and invit
   await menu(page).getByRole('list', { name: 'People' }).getByRole('link', { name: 'Users' }).click()
   await expect(main(page).getByRole('link', { name: owner })).toBeVisible()
   await menu(page).getByRole('list', { name: 'People' }).getByRole('link', { name: 'Invitations' }).click()
-  await expect(main(page)).toContainText('Create your first invitation, and it shows up here.')
+  await expect(main(page)).toContainText('Records show up here once they are made.')
   await main(page).getByRole('link', { name: 'New invitation' }).last().click()
   await fill([field(page, 'Email'), bob])
   await send(page, 'Create')
