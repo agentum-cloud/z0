@@ -98,7 +98,9 @@ func (t text) serve(w http.ResponseWriter, r *http.Request, name string) {
 	if t.packed != nil && takesGzip(r) {
 		body = t.packed
 		w.Header().Set("Content-Encoding", "gzip")
-		w.Header().Set("Content-Length", strconv.Itoa(len(body))) // the standard library leaves it out beside a Content-Encoding
+		if r.Header.Get("If-Match") == "" && r.Header.Get("If-Unmodified-Since") == "" { // (else the answer may be a 412, which has no body)
+			w.Header().Set("Content-Length", strconv.Itoa(len(body))) // the standard library leaves it out beside a Content-Encoding
+		}
 	}
 	http.ServeContent(w, r, name, time.Time{}, bytes.NewReader(body))
 }

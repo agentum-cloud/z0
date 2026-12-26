@@ -104,8 +104,8 @@ func TestCSSWritesNothingTheGrammarRefuses(t *testing.T) {
 	if !strings.Contains(css, "--background: #080f17;") || strings.Contains(css, "--primary: red") {
 		t.Errorf("the good values are not kept, or the bad one is:\n%s", css)
 	}
-	if got := strings.Count(css, "{"); got != 2 {
-		t.Errorf("%d rules, want 2 (:root and .dark)", got)
+	if got := strings.Count(css, "{"); got != 3 || strings.Count(css, "}") != 3 || !strings.Contains(css, "}\n\n@media not print {\n.dark {\n") {
+		t.Errorf("%d rules, want 3 (:root, and .dark where the page is not printed)", got)
 	}
 }
 

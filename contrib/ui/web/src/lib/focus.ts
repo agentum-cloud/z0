@@ -5,7 +5,16 @@
 const home = (): HTMLElement | null => document.querySelector<HTMLElement>('[data-home]') ?? document.querySelector<HTMLElement>('main [tabindex="-1"]')
 /** The actions of a record, wherever it is drawn now: a card has gone to another column. */
 const placeOf = (record: string): HTMLElement | undefined => [...document.querySelectorAll<HTMLElement>('[data-record]')].find((e) => e.dataset['record'] === record)
+/** Nothing has the focus. */
 const isNowhere = (): boolean => document.activeElement === null || document.activeElement === document.body
+
+/**
+ * For a panel that has closed, before it gives the focus back to its button (`onCloseAutoFocus`): not to a person who has put it elsewhere meanwhile. Radix gives
+ * it back a moment after the panel is gone, and on a busy machine the next button was pressed by then: its panel would see the focus go, and close.
+ */
+export function keepIfMoved(event: Event): void {
+  if (!isNowhere()) event.preventDefault()
+}
 
 /** The end of the watch over the button that has the focus now: there is one at a time. */
 let leave = (): void => undefined

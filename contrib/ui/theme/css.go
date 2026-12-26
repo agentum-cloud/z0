@@ -28,7 +28,7 @@ var shadowSizes = []struct {
 	{"2xl", []shadowLayer{{25, 50, -12, 2.5}}},
 }
 
-// CSS writes r as the stylesheet a page links: the tokens of the light mode in `:root` and those of the dark mode in `.dark`, as CSS
+// CSS writes r as the stylesheet a page links: the tokens of the light mode in `:root` and those of the dark mode in `.dark` (but on paper, which is light in either mode), as CSS
 // variables the bundle's `theme.css` maps to Tailwind's names. Only the closed set is written, each value after CheckToken (fonts are the
 // families the application hosts besides the two z0 ships) and in the form the grammar built, so that a value that is not valid is left out
 // and no value of r, whatever it holds, reaches the stylesheet as written. The shared tokens are written once, in `:root`; the shadows are
@@ -38,9 +38,9 @@ func CSS(r Resolved, fonts ...string) string {
 	var b strings.Builder
 	b.WriteString(":root {\n")
 	writeMode(&b, "light", r.Light, true, fonts)
-	b.WriteString("}\n\n.dark {\n")
+	b.WriteString("}\n\n@media not print {\n.dark {\n")
 	writeMode(&b, "dark", r.Dark, false, fonts)
-	b.WriteString("}\n")
+	b.WriteString("}\n}\n")
 	return b.String()
 }
 

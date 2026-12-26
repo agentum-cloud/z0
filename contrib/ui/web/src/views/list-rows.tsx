@@ -17,7 +17,7 @@ import { cn } from '../lib/cn'
 import { isDeleted } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import type { Column } from '../logic/columns'
-import { UUID, canName, clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, textOfName } from '../logic/fields'
+import { UUID, areMarked, canName, clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, textOfName } from '../logic/fields'
 import { type Labels, nameOfRecord } from '../logic/names'
 import { isNamed, labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import type { Row } from '../logic/rows'
@@ -43,14 +43,16 @@ interface RowsProps {
  * The place of a name that is still to be read: one line, and a width that no name changes (`contain`: what is in it is not counted), so that nothing moves when
  * the names come. A name that is longer is cut, with the button that shows the whole.
  */
-const HELD = 'min-w-32 contain-inline-size'
+const HELD = 'contain-inline-size'
+/** The least of it in a table, whose columns ask for room; a card has the width of the phone, and gives it what is left. */
+const IN_TABLE = 'min-w-32'
 
 /** The value of a field in a list. */
-function Cell({ field, row, labels }: { field: FieldDoc; row: Row; labels: Labels }): ReactNode {
+function Cell({ field, row, labels, marked, className }: { field: FieldDoc; row: Row; labels: Labels; marked: ReadonlySet<string>; className?: string }): ReactNode {
   const ref = refOf(field, row.item)
   if (ref !== undefined) {
     return (
-      <div className={HELD}>
+      <div className={cn(HELD, className)}>
         <RefName label={labelOf(labels, ref.href, ref.id)} />
       </div>
     )
@@ -58,21 +60,24 @@ function Cell({ field, row, labels }: { field: FieldDoc; row: Row; labels: Label
   const value = member(row.item, field.name)
   if (value === undefined || isEnum(field)) return <Value field={field} value={value} />
   // digits of one width: a column of dates is as wide at 11:11 as at 20:00, so what fits, fits at any hour
-  if (isNumber(field) || field.type === 'time' || field.type === 'date') return <span className="whitespace-nowrap tabular-nums">{formatValue(field, value)}</span>
+  if (isNumber(field) || field.type === 'time' || field.type === 'date') return <span className="whitespace-nowrap tabular-nums">{formatValue(field, value, marked.has(field.name))}</span>
   return <Cut text={formatValue(field, value)} />
 }
+
+/** The columns of whole numbers of which one has its thousands marked, and so all. */
+const useMarked = (drawn: readonly FieldDoc[], items: readonly object[]): ReadonlySet<string> => useMemo(() => new Set(drawn.filter((field) => areMarked(field, items)).map(({ name }) => name)), [drawn, items])
 
 /**
  * What a row is called: by the first of its `drawn` columns, whatever that is. Where it says nothing (it has no value yet, or is a record this person may not
  * see) by the next that can name something, a record or a text and no number, time or word of a closed list; else as its own page calls it.
  */
-function useNameOf({ drawn, fields, labels }: { drawn: readonly FieldDoc[]; fields: readonly FieldDoc[]; labels: Labels }): (row: Row) => string {
+function useNameOf({ drawn, fields, labels, marked }: { drawn: readonly FieldDoc[]; fields: readonly FieldDoc[]; labels: Labels; marked: ReadonlySet<string> }): (row: Row) => string {
   const hm = useHypermedia()
   return ({ item }) => {
     for (const field of drawn.filter((one, i) => i === 0 || one.type === 'ref' || canName(one))) {
       const ref = refOf(field, item)
       const label = ref === undefined ? undefined : labelOf(labels, ref.href, ref.id)
-      const text = label === undefined ? formatValue(field, member(item, field.name)) : label.state === 'unavailable' ? '' : textOfLabel(label)
+      const text = label === undefined ? formatValue(field, member(item, field.name), marked.has(field.name)) : label.state === 'unavailable' ? '' : textOfLabel(label)
       if (!isBlank(text) && !UUID.test(text)) return text
     }
     return textOfName(nameOfRecord(hm, fields, item))
@@ -80,11 +85,11 @@ function useNameOf({ drawn, fields, labels }: { drawn: readonly FieldDoc[]; fiel
 }
 
 /** The name of a record, which is its link: the link covers its row (`after:`), so a click anywhere in the row opens the record. */
-function Name({ name, held, row, plural, onOpen }: { name: string; held: boolean; row: Row } & Pick<RowsProps, 'plural' | 'onOpen'>) {
+function Name({ name, held, row, plural, onOpen, className }: { name: string; held: boolean; row: Row; className?: string } & Pick<RowsProps, 'plural' | 'onOpen'>) {
   const id = idOf(row.item)
   const deleted = isDeleted(row.item) // by an action of a moment ago: the row stays where it was until the list is read again, so that no other row is under the pointer
   return (
-    <span className={cn('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1', held && HELD)}>
+    <span className={cn('flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1', held && HELD, held && className)}>
       <Cut text={name} one={held}>
         {(short) =>
           id === undefined ? (
@@ -124,13 +129,14 @@ export function Cards({ plural, title, fields, rows, columns, visible, busy, onO
   const leads = drawn[0] !== undefined && isNamed(drawn[0])
   const items = useMemo(() => rows.map((row) => row.item), [rows])
   const labels = useRefLabels(drawn, items)
-  const nameOf = useNameOf({ drawn, fields, labels })
+  const marked = useMarked(drawn, items)
+  const nameOf = useNameOf({ drawn, fields, labels, marked })
   return (
     <ul aria-label={t('list.table', { plural: title })} aria-busy={busy} className="divide-y overflow-hidden rounded-lg border bg-card transition-opacity aria-busy:opacity-50">
       {rows.map((row) => {
         const few = others.filter((field) => hasMember(row.item, field.name)).slice(0, FEW)
         return (
-          <li key={row.key} className="relative flex flex-col gap-1.5 px-4 py-3 text-sm">
+          <li key={row.key} className="@container relative flex flex-col gap-1.5 px-4 py-3 text-sm">
             <div className="flex min-w-0 items-start justify-between gap-2 *:first:flex-1">
               <Name name={nameOf(row)} held={leads} row={row} plural={plural} onOpen={onOpen} />
               {/* (not into the line below, where the button of a text that is cut may be) */}
@@ -139,14 +145,15 @@ export function Cards({ plural, title, fields, rows, columns, visible, busy, onO
               </span>
             </div>
             {few.length > 0 && (
-              <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-baseline gap-x-3 gap-y-1">
+              // (with the text set large there is no room for a value beside its word, and it goes under it)
+              <dl className="grid items-baseline gap-x-3 gap-y-1 @min-[12rem]:grid-cols-[fit-content(40%)_minmax(0,1fr)]">
                 {few.map((field) => (
                   <div key={field.name} className="contents">
-                    <dt className="max-w-32 text-muted-foreground">
+                    <dt className="wrap-break-word text-muted-foreground">
                       <bdi>{fieldLabel(field)}</bdi>
                     </dt>
                     <dd className="min-w-0">
-                      <Cell field={field} row={row} labels={labels} />
+                      <Cell field={field} row={row} labels={labels} marked={marked} />
                     </dd>
                   </div>
                 ))}
@@ -194,7 +201,8 @@ export function Grid({ plural, title, fields, rows, columns, visible, busy, onOp
   const labels = useRefLabels(drawn, items) // of the columns that are drawn, and of no other
   const box = useRef<HTMLDivElement>(null)
   const fits = useFits(box)
-  const nameOf = useNameOf({ drawn, fields, labels })
+  const marked = useMarked(drawn, items)
+  const nameOf = useNameOf({ drawn, fields, labels, marked })
   return (
     // (a box that can scroll keeps the headers to itself, so there is none where the table fits)
     <div ref={box} className={cn('rounded-lg border bg-card', fits ? 'overflow-clip *:data-[slot=table-container]:overflow-visible' : 'overflow-hidden')}>
@@ -240,11 +248,11 @@ export function Grid({ plural, title, fields, rows, columns, visible, busy, onOp
                 i === 0 ? (
                   // (it says whose the other cells of the row are)
                   <TableHead key={field.name} scope="row" className={cn('h-11 p-2 pl-4 font-normal last:pr-4', isNumber(field) && 'pr-3 text-right')}>
-                    <Name name={nameOf(row)} held={isNamed(field)} row={row} plural={plural} onOpen={onOpen} />
+                    <Name className={IN_TABLE} name={nameOf(row)} held={isNamed(field)} row={row} plural={plural} onOpen={onOpen} />
                   </TableHead>
                 ) : (
                   <TableCell key={field.name} className={cn('h-11 last:pr-4', isNumber(field) && 'pr-3 text-right')}>
-                    <Cell field={field} row={row} labels={labels} />
+                    <Cell className={IN_TABLE} field={field} row={row} labels={labels} marked={marked} />
                   </TableCell>
                 ),
               )}

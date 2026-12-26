@@ -27,6 +27,8 @@ export interface Facet {
   readonly ops: ReadonlyMap<Op, FieldDoc>
   /** The least a number of the field may be, where it has one. */
   readonly minimum?: number
+  /** The field is what its record is called. */
+  readonly title?: true
 }
 
 /** What the address asks: each filter by the name of its parameter, the order, and the cursor of the page. */
@@ -67,7 +69,7 @@ export function searchable(fields: readonly FieldDoc[], control: Control | undef
       const param = params.get(field.name + SUFFIX[op])
       return param === undefined ? [] : [[op, param] as const]
     }))
-    return ops.size === 0 ? [] : [{ name: field.name, label: fieldLabel(field), kind: kindOf(field, ops), ops, ...(field.minimum === undefined ? {} : { minimum: field.minimum }) }]
+    return ops.size === 0 ? [] : [{ name: field.name, label: fieldLabel(field), kind: kindOf(field, ops), ops, ...(field.minimum === undefined ? {} : { minimum: field.minimum }), ...(field.title === true ? { title: true } : {}) }]
   })
   return { control, facets, sort: params.get('sort') }
 }
@@ -334,7 +336,7 @@ export function describe(facet: Facet, query: Query, nameOf: (facet: Facet, id: 
     const param = facet.ops.get(op) ?? facet.ops.get('eq')
     if (param === undefined) return text
     if (isEnum(param)) return words(text)
-    return param.type === 'bool' ? t(text === 'true' ? 'value.yes' : 'value.no') : formatValue(param, text)
+    return param.type === 'bool' ? t(text === 'true' ? 'value.yes' : 'value.no') : formatValue({ ...param, title: facet.title === true }, text)
   }
   const end = (op: Op): string | undefined => {
     const text = tests.get(op)

@@ -33,10 +33,11 @@ const shipped = documents.flatMap(({ file, value }) => tablesIn(value, file))
 const FIELDS = {
   quote: [{ name: 'status', type: 'string', options: ['draft', 'submitted', 'approved'] }, { name: 'discount_pct', type: 'int', label: 'Discount in %' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'text', type: 'string' }, { name: 'hold', type: 'bool' }],
   approval: [],
+  invoice: [{ name: 'number', type: 'int', title: true }, { name: 'total', type: 'int' }],
 }
 const terms = (resource: string | undefined): Terms => ({
   one: resource === undefined ? undefined : spaced(resource),
-  fieldsOf: (name) => (name === 'quote' ? FIELDS.quote : []),
+  fieldsOf: (name) => (name === 'quote' ? FIELDS.quote : name === 'invoice' ? FIELDS.invoice : []),
   many: (name) => `${spaced(name)}s`,
   listOf: (name) => `/${name}s`,
   acts: (name) => name === 'user',
@@ -203,6 +204,11 @@ describe('a comparison', () => {
     const sides = ['gt', 'gte', 'lt', 'lte', 'eq', 'ne'].map((op) => about({ field: 'discount_pct', [op]: 10 }))
     expect(sides).toEqual([' whose discount in % is above 10', ' whose discount in % is 10 or more', ' whose discount in % is below 10', ' whose discount in % is 10 or less', ' whose discount in % is 10', ' whose discount in % is not 10'])
     expect(says(parseJson('{"field":"discount_pct","gt":12345678901234567890.123}'))).toContain('above 12,345,678,901,234,567,890.123') // (every digit: no number of JavaScript holds it)
+  })
+
+  it('says the number a record is called by as its digits, and an amount with its thousands marked', () => {
+    const { rows } = said(permission({ all: [{ field: 'number', gt: 100234 }, { field: 'total', gt: 100234 }] }), 'invoice')
+    expect(rows.map(({ words }) => plain(words))).toEqual([expect.stringMatching(/number”? is above 100234.*total is above 100,234/)])
   })
 
   it('says an instant to the second, an empty field, a yes and a length of time', () => {

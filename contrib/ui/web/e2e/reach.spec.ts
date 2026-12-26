@@ -4,7 +4,7 @@
 // Nothing the page asks or says is out of reach: of an eye that follows a line while the page comes, of whoever sets the text large, uses the keyboard, a
 // contrast theme or a small phone, and on paper. The amounts are written as the person writes them.
 import type { Locator, Page } from '@playwright/test'
-import { call, expect, field, geometry, inLargeText, onPhone, open, screenOf, scrollToRow30, showList, showLongActions, showPhoneList, showRecord, test } from './page'
+import { call, expect, field, geometry, inLargeText, make, onPhone, open, restoreOf, screenOf, scrollToRow30, showList, showLongActions, showPhoneList, showRecord, test } from './page'
 
 const DESK = { width: 1440, height: 900 }
 const names = (page: Page) => page.locator('a[data-row]')
@@ -98,6 +98,8 @@ test('in a contrast theme the focus is seen on every kind of control, and the ch
   await showList(page)
   await seen(page.getByRole('button', { name: 'Columns' }))
   await seen(page.getByRole('searchbox'))
+  // a button that has a ground of its own and no edge is one by its edge here
+  expect(await page.getByRole('link', { name: 'New order' }).evaluate((e) => `${getComputedStyle(e).borderTopStyle} ${getComputedStyle(e).borderTopWidth}`)).toBe('solid 1px')
   await page.getByRole('button', { name: 'Columns' }).press('Enter')
   await expect(page.getByRole('menuitemcheckbox').first()).toBeFocused()
   expect(await line(page.getByRole('menuitemcheckbox').first())).toBe('solid 2px')
@@ -169,10 +171,14 @@ test('with the text at twice its size no word of a heading is broken and nothing
     const cut = await main.locator('button, a, h1, h2, label').evaluateAll((all) => all.filter((e) => e.getClientRects().length > 0 && getComputedStyle(e).overflowX !== 'visible' && e.scrollWidth > e.clientWidth + 1).map((e) => e.textContent))
     expect(cut).toEqual([])
   }
-  // the menu of a phone leaves a way back to the page
-  await showList(page)
-  await onPhone(page)
+  // a list on a phone has each name on its line and the button that shows the whole, and the menu leaves a way back to the page
+  await showPhoneList(page)
   await inLargeText(page)
+  const whole = page.getByRole('button', { name: /^Show the whole text/ })
+  await expect(whole.first()).toBeVisible()
+  await expect.poll(() => whole.evaluateAll((all) => all.filter((e) => e.getBoundingClientRect().right > window.innerWidth || e.getBoundingClientRect().left < 0).length)).toBe(0)
+  expect(await page.evaluate(() => document.documentElement.scrollWidth - document.documentElement.clientWidth)).toBe(0)
+  expect(await page.locator('dd span.truncate').evaluateAll((all) => Math.min(...all.filter((e) => e.scrollWidth > e.clientWidth).map((e) => e.clientWidth)))).toBeGreaterThan(150) // (room for a word of it at least)
   await page.getByRole('button', { name: 'Open or close the menu' }).click()
   await expect.poll(async () => (await page.getByRole('dialog').boundingBox())?.width ?? 0).toBeLessThanOrEqual(390 - 48)
 })
@@ -195,6 +201,52 @@ test('on paper a list and a record are their words, with no menu, no button and 
   await expect(page.getByRole('definition').first()).toBeVisible()
 })
 
+test('paper is light in the dark mode, and a long text is whole on it', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'dark' })
+  const long = 'Ngô Thị Bích Phương '.repeat(12).trim()
+  await page.route('**/app/api/orders?*', async (route) => {
+    const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+    const body = (await response.json()) as { _items: { contact: string }[] }
+    const [first] = body._items
+    if (first !== undefined) first.contact = long
+    await route.fulfill({ response, json: body })
+  })
+  await page.setViewportSize(DESK)
+  await showList(page)
+  const light = (of: 'color' | 'backgroundColor') =>
+    page.evaluate((name) => {
+      const canvas = document.createElement('canvas').getContext('2d')
+      if (canvas === null) return -1
+      canvas.fillStyle = getComputedStyle(document.body)[name]
+      canvas.fillRect(0, 0, 1, 1)
+      return canvas.getImageData(0, 0, 1, 1).data[0] ?? -1
+    }, of)
+  expect(await light('backgroundColor')).toBeLessThan(60)
+  await page.emulateMedia({ media: 'print', colorScheme: 'dark' })
+  expect(await light('backgroundColor')).toBeGreaterThan(200)
+  expect(await light('color')).toBeLessThan(100)
+  await expect(page.getByText(long, { exact: true })).toBeVisible()
+})
+
+test('a message that waits for the person lies on no button that turns the page', async ({ page }) => {
+  const { order } = await make(page)
+  await page.request.get('/login?as=lan')
+  await open(page, 'lan', '/orders')
+  await onPhone(page)
+  await page.getByRole('button', { name: `Actions: ${order.name}` }).click()
+  await page.getByRole('menuitem', { name: 'Delete…' }).click()
+  await page.getByRole('button', { name: `Delete ${order.name}` }).click()
+  await expect(restoreOf(page)).toBeVisible()
+  const gap = async () => {
+    await page.evaluate(() => {
+      window.scrollTo(0, 100_000)
+    })
+    const [foot, toast] = [await page.locator('[data-list] output').last().boundingBox(), await page.locator('[data-sonner-toast]').first().boundingBox()]
+    return (toast?.y ?? 0) - (foot?.y ?? 0) - (foot?.height ?? 0)
+  }
+  await expect.poll(gap).toBeGreaterThanOrEqual(0)
+})
+
 test.describe('of a person who writes 1.234,56', () => {
   test.use({ locale: 'de-DE' })
 
@@ -206,6 +258,10 @@ test.describe('of a person who writes 1.234,56', () => {
     await expect(page.getByRole('definition').filter({ hasText: '12.345.678,90' })).toBeVisible()
     await page.getByRole('link', { name: 'Edit' }).click()
     await expect(field(page, 'Amount claimed')).toHaveValue('12345678.90')
+    await field(page, 'Amount claimed').fill('12.500') // as it is shown to them: twelve thousand, and twelve and a half to the service
+    await page.getByRole('button', { name: 'Save' }).click()
+    await expect(field(page, 'Amount claimed')).toHaveAccessibleDescription(/“12\.500” can be read in two ways\. Write 12500 or 12,5\.$/)
+    expect((await call(page, 'GET', path)).body['amount']).toBe('12345678.90')
     await field(page, 'Amount claimed').fill('1250,5')
     await page.getByRole('button', { name: 'Save' }).click()
     await expect(page.getByRole('definition').filter({ hasText: '1.250,50' })).toBeVisible()
@@ -213,6 +269,7 @@ test.describe('of a person who writes 1.234,56', () => {
 
     await page.setViewportSize(DESK)
     await showList(page)
+    for (const total of await page.locator('tbody td.text-right').allInnerTexts()) expect(total).toMatch(/^\d{1,3}\.\d{3}$/) // (5.159 under 95.240)
     await page.getByRole('button', { name: 'Add filter' }).click()
     await page.getByRole('option', { name: 'Total' }).click()
     await page.getByLabel('From').fill('20000')

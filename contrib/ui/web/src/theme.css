@@ -3,7 +3,13 @@
 
 /* The names Tailwind knows the theme by. The values are CSS variables: the default set the bundle ships (`theme.default.css`) and the
    server's `/app/theme.css` over it; nothing here is a colour, a size or a font. */
-@custom-variant dark (&:is(.dark *));
+@custom-variant dark {
+  @media not print {
+    &:is(.dark *) {
+      @slot;
+    }
+  }
+}
 
 @theme {
   /* The default palette does not exist: `bg-red-500` compiles to nothing, so no class names a colour but the theme's. */

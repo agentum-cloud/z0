@@ -40,6 +40,34 @@ test('an order is found by its status, its customer and its day, with the mouse'
   await opened(page)
 })
 
+test('a filter that is opened a moment after another has closed stays open, on a busy machine too', async ({ page }) => {
+  await page.addInitScript(() => {
+    const real = window.setTimeout.bind(window)
+    Object.assign(window, { z0Late: 0 })
+    window.setTimeout = ((run: TimerHandler, ms = 0, ...rest: unknown[]) => real(run, ms === 0 ? (window as unknown as { z0Late: number }).z0Late : ms, ...rest)) as typeof window.setTimeout
+  })
+  await showList(page)
+  const late = (ms: number) => page.evaluate((by) => { Object.assign(window, { z0Late: by }) }, ms)
+  for (const [first, second] of [['Status', 'Customer'], ['Add filter', 'Status']] as const) {
+    await late(0)
+    await page.getByRole('button', { name: first }).first().click()
+    if (first === 'Status') await page.getByRole('option', { name: 'Shipped' }).click()
+    await expect(page.getByRole('dialog', { name: first })).toBeVisible()
+    await late(300) // what is to run at once runs a moment later
+    await page.keyboard.press('Escape')
+    await expect(page.getByRole('dialog', { name: first })).toHaveCount(0)
+    await chip(page, second).click()
+    const panel = page.getByRole('dialog', { name: second })
+    await expect(panel).toBeVisible()
+    await page.waitForTimeout(600) // (the moment has passed)
+    await panel.getByRole('combobox').fill('a')
+    await expect(panel.getByRole('combobox')).toHaveValue('a')
+    await expect(panel).toBeVisible()
+    await page.keyboard.press('Escape')
+    await expect(chip(page, second)).toBeFocused() // the button of a panel has the focus again when nobody took it
+  }
+})
+
 /** Presses Tab until the focus is on this control. */
 async function tabTo(page: Page, control: Locator): Promise<void> {
   for (let i = 0; i < 100; i++) {

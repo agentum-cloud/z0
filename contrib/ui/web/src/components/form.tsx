@@ -150,7 +150,7 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
   const [heard, setHeard] = useState('')
 
   // What the inputs hold is the form's; what is found wrong is said when a field is left, and goes when it is typed over.
-  const form = useForm<Record<string, Held>>({ defaultValues: start.values, resolver: useMemo(() => resolverOf(slots), [slots]), mode: 'onBlur', reValidateMode: 'onBlur', shouldFocusError: false })
+  const form = useForm<Record<string, Held>>({ defaultValues: start.values, resolver: useMemo(() => resolverOf(slots, first), [slots, first]), mode: 'onBlur', reValidateMode: 'onBlur', shouldFocusError: false })
   const { getValues, setValue, setError, setFocus, clearErrors, handleSubmit, reset } = form
 
   /** The request that was sent last, which `write` (logic/run.ts) keeps until it is done: sent again, it is the same one. */
@@ -246,14 +246,14 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
   const point = (field: string | undefined) => {
     if (field !== undefined) aim.current = () => { setFocus(field) }
   }
-  /** Leads to the first field that is wrong, and says how many are and what is wrong with that one: the focus may be in it already, and says nothing then. */
-  const lead = (faults: ReadonlyMap<string, string>) => {
+  /** Says how many fields are wrong and what is wrong with the first, and gives that one: the focus may be in it already, and says nothing then. */
+  const tell = (faults: ReadonlyMap<string, string>) => {
     const wrong = slots.filter(({ field }) => faults.has(field.name))
     const [begins] = wrong
-    if (begins === undefined) return
+    if (begins === undefined) return undefined
     const one = t('form.fault', { field: fieldLabel(begins.field), fault: faults.get(begins.field.name) ?? '' })
     setHeard(wrong.length === 1 ? one : `${t('form.faults', { count: wrong.length })} ${one}`)
-    point(begins.field.name)
+    return begins.field.name
   }
 
   /** The fields as they were at first, with nothing typed. */
@@ -328,8 +328,9 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
     if (trouble.kind === 'lost') setAt({ doc: at.doc, control: undefined }) // it is not sent from here again: it went with no key, and may have been done
     const { at: faults, rest } = placed(slots, trouble.problem, makes?.within)
     for (const [field, message] of faults) setError(field, { type: 'server', message })
-    if (faults.size === 0 || rest.length > 0) say({ kind: 'trouble', trouble, rest })
-    else lead(faults)
+    const wrong = tell(faults) // (beside the notice too: at its field alone nobody would hear it)
+    if (wrong === undefined || rest.length > 0) say({ kind: 'trouble', trouble, rest })
+    else point(wrong)
   }
 
   /** One send at a time, once the files that are on their way have arrived. */
@@ -342,7 +343,7 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
       await handleSubmit(
         () => send(more),
         (errors) => {
-          lead(new Map(Object.entries(errors).map(([of, error]) => [of, error?.message ?? ''])))
+          point(tell(new Map(Object.entries(errors).map(([of, error]) => [of, error?.message ?? '']))))
         },
       )()
     } finally {

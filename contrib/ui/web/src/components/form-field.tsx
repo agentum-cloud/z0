@@ -10,7 +10,7 @@ import { cn } from '../lib/cn'
 import { actionsOf } from '../logic/actions'
 import { partsOf, typedOf, unitsOf } from '../logic/duration'
 import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
-import { HALF, type Held, type Slot, hintOf, isSame, keysOfNumber, read } from '../logic/form'
+import { HALF, type Held, type Slot, faultOf, hintOf, isSame, keysOfNumber, read } from '../logic/form'
 import { labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import { type Doc, type FieldDoc, parseJson } from '../sdk'
 import { Choices } from './choices'
@@ -165,7 +165,7 @@ function Written({ slot, control, doc, collection, first, clash, onSending, onFa
     if (!typed.current) return
     typed.current = false
     onBlur()
-    const { fault } = read(slot, held)
+    const fault = faultOf(slot, held, first)
     if (fault !== undefined) onFault(fault)
   }
   const left = () => {

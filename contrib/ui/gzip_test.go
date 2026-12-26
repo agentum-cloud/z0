@@ -96,6 +96,15 @@ func TestTheTextsOfTheBundleGoOutInGzipAndTheAPIDoesNot(t *testing.T) {
 	if a := embedded.do("GET", all[2].target, "", encoding("gzip"), map[string]string{"Range": "bytes=0-9"}); a.status != 206 || len(a.body) != 10 || a.header.Get("Content-Length") != "10" {
 		t.Errorf("a range = %d with %d bytes, Content-Length %q", a.status, len(a.body), a.header.Get("Content-Length"))
 	}
+	// a condition that fails has no body, and does not say that one comes
+	for _, header := range []string{"If-Match", "If-Unmodified-Since"} {
+		for _, f := range all[1:] {
+			a := f.site.do("GET", f.target, "", encoding("gzip"), map[string]string{header: `"x"`})
+			if length := a.header.Get("Content-Length"); (a.status == 412) != (header == "If-Match") || a.status == 412 && (a.body != "" || length != "" && length != "0") || a.status == 200 && unzipped(t, a.body) != f.want {
+				t.Errorf("GET %s with %s = %d, %d bytes, Content-Length %q", f.target, header, a.status, len(a.body), length)
+			}
+		}
+	}
 	for target, headers := range map[string]map[string]string{"/app": navigation, "/app/api/ui_themes": fetch, "/app/api/": fetch} {
 		if a := embedded.do("GET", target, signedIn, headers, encoding("gzip")); a.status != 200 || a.header.Get("Content-Encoding") != "" {
 			t.Errorf("GET %s = %d, Content-Encoding %q; want none", target, a.status, a.header.Get("Content-Encoding"))

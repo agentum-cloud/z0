@@ -174,13 +174,13 @@ func TestTheHeadScriptCarriesTheNonceOfTheRequest(t *testing.T) {
 	}
 }
 
-// The stylesheet holds both modes and no media query, whatever the cookie: the class of the page decides, the one mechanism.
+// The stylesheet holds both modes and asks nothing of the device, whatever the cookie: the class of the page decides, the one mechanism, and paper is light.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestTheStylesheetIsTheSameForEveryMode(t *testing.T) {
 	s := newSite(t)
 	want := s.do("GET", "/app/theme.css", signedIn, stylesheet)
-	if want.status != 200 || !strings.Contains(want.body, ".dark {") || strings.Contains(want.body, "@media") || want.body != writerCSS(theme.Theme{}) {
+	if want.status != 200 || !strings.Contains(want.body, ".dark {") || strings.Contains(want.body, "prefers-color-scheme") || !strings.Contains(want.body, "@media not print {\n.dark {") || want.body != writerCSS(theme.Theme{}) {
 		t.Fatalf("the stylesheet of the mode system = %d:\n%s", want.status, want.body)
 	}
 	for _, cookie := range []string{light, signedIn + "; z0_mode=dark", signedIn + "; z0_mode=evil"} {

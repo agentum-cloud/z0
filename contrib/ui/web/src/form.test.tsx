@@ -302,6 +302,11 @@ describe('a new record', () => {
     await press('Create')
     expect((await screen.findByText('The month is closed.')).closest('[role="alert"]')).toBeTruthy()
     expect(faultOf(number)).toEqual(['false'])
+    errors = [{ code: 'unique_conflict', detail: 'x', field: '/number' }, { code: 'hook_refused', detail: 'The customer is on hold.' }]
+    await press('Create')
+    expect((await screen.findByText('The customer is on hold.')).closest('[role="alert"]')).toBeTruthy()
+    await waitFor(() => { expect(heard()).toBe('Number: Another record has this already. It has to be the only one.') }) // both are heard, and the focus is at the notice
+    await waitFor(() => { expect(document.activeElement?.contains(screen.getByText('The customer is on hold.'))).toBe(true) })
     expect(new Set(keys()).size).toBe(1) // it is the same request, and the service keeps no refusal under a key
     expect(value(number)).toBe('SO-1')
   })

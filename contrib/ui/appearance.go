@@ -54,10 +54,14 @@ func (u *UI) serveTheme(w http.ResponseWriter, r *http.Request, api http.Handler
 		return
 	}
 	res, fonts := u.resolve(r, api)
-	css, err := newText([]byte(theme.CSS(res, fonts...)))
-	if err != nil {
-		http.Error(w, "the theme cannot be written", http.StatusInternalServerError)
-		return
+	css := text{plain: []byte(theme.CSS(res, fonts...))}
+	if takesGzip(r) {
+		if last := u.styled.Load(); last != nil && bytes.Equal(last.plain, css.plain) {
+			css = *last
+		} else if packed, err := newText(css.plain); err == nil { // (else it goes out as it is)
+			u.styled.Store(&packed)
+			css = packed
+		}
 	}
 	h := w.Header()
 	h.Set("Content-Type", "text/css; charset=utf-8")
@@ -68,10 +72,11 @@ func (u *UI) serveTheme(w http.ResponseWriter, r *http.Request, api http.Handler
 }
 
 // initials are the letters of the mark of an application: the first of the first word of its name and of the last ("Northwind Orders" is "NO"), in capitals.
-// The mark at the head of the menu has the same (web/src/shell/menu.ts).
+// The mark at the head of the menu has the same (web/src/shell/menu.ts), but for what does not print: it is passed over here, for one such character makes an
+// image that no browser draws.
 func initials(name string) string {
 	name, _, _ = strings.Cut(name, "@")
-	words := strings.FieldsFunc(name, func(r rune) bool { return unicode.IsSpace(r) || strings.ContainsRune("._-", r) })
+	words := strings.FieldsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) || r == ' ' || strings.ContainsRune("._-", r) })
 	if len(words) > 2 {
 		words = []string{words[0], words[len(words)-1]}
 	}
@@ -91,6 +96,7 @@ func (u *UI) serveIcon(w http.ResponseWriter, r *http.Request, api http.Handler)
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
+	// ponytail: each load of a page reads the theme twice, for its stylesheet and here; keep what was read for a person a moment when that is measured to matter
 	res, _ := u.resolve(r, api)
 	mode := theme.Light
 	if modeOf(r) == modeDark {

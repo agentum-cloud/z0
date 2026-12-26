@@ -55,6 +55,7 @@
   --shadow-2xl-value: 0px 25px 50px -12px color-mix(in srgb, #000000 25%, transparent);
 }
 
+@media not print {
 .dark {
   --background: #080f17;
   --foreground: #f2f3f5;
@@ -101,4 +102,5 @@
   --shadow-lg-value: 0px 10px 15px -3px color-mix(in srgb, #000000 10%, transparent), 0px 4px 6px -4px color-mix(in srgb, #000000 10%, transparent);
   --shadow-xl-value: 0px 20px 25px -5px color-mix(in srgb, #000000 10%, transparent), 0px 8px 10px -6px color-mix(in srgb, #000000 10%, transparent);
   --shadow-2xl-value: 0px 25px 50px -12px color-mix(in srgb, #000000 25%, transparent);
+}
 }

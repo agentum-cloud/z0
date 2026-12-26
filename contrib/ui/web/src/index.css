@@ -148,6 +148,15 @@ search input[data-slot='input']:focus-visible {
   [data-slot='radio-group-indicator'] svg {
     fill: currentColor;
   }
+  /* (what is a button by its ground alone has an edge here) */
+  [data-size]:is([data-variant='default'], [data-variant='secondary'], [data-variant='destructive']) {
+    border: 1px solid ButtonBorder;
+  }
+}
+
+/* A toast that waits for the person lies over the foot of the page: a list ends so far above it that the buttons that turn its pages come out from under it. */
+html:has([data-sonner-toast]) [data-list] {
+  padding-bottom: 6rem;
 }
 
 /* A phone may draw the text at twice its size: the sheet of the menu is as wide as its text, and leaves a way back to the page. */
@@ -155,8 +164,12 @@ search input[data-slot='input']:focus-visible {
   max-width: calc(100vw - 3rem);
 }
 
-/* On paper there is nothing to press: a list and a record are their words. The names that sort a column are buttons and stay, without their arrows. */
+/* On paper there is nothing to press: a list and a record are their words. The names that sort a column are buttons and stay, without their arrows. The paper is
+   light in either mode: the values and the variant of the dark one are not for print (theme.default.css, theme.css). */
 @media print {
+  .dark {
+    color-scheme: light;
+  }
   aside,
   main > header,
   [data-over],

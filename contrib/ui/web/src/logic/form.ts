@@ -175,6 +175,18 @@ export function decimalOf(typed: string): { readonly text: string; readonly whol
   return { text: `${sign === '-' && /[1-9]/.test(whole + part) ? '-' : ''}${whole}${part === '' ? '' : `.${part}`}`, whole: whole === '0' ? '' : whole, part }
 }
 
+/**
+ * What is wrong with a decimal that this person may mean in two ways: where the comma is the point of their numbers, 12500 is shown to them as "12.500", and
+ * the same text is 12.5 to the service. `first` is what the input was given, which is the text of the service and has one meaning.
+ */
+export function twoWays(typed: string, first: string): string | undefined {
+  const plain = typed.trim()
+  const [, sign = '', whole = '', part = ''] = /^([+-]?)([1-9]\d{0,2})\.(\d{3})$/.exec(plain) ?? []
+  if (point !== ',' || whole === '' || plain === first) return undefined
+  const after = part.replace(/0+$/, '')
+  return t('check.two-ways', { typed: plain, whole: `${sign}${whole}${part}`, part: `${sign}${whole}${after === '' ? '' : `,${after}`}` })
+}
+
 /** Which of two exact numbers is the larger: a whole number, and a decimal as `decimalOf` writes it. */
 function compare(text: string, bound: number): number {
   const [whole = '', part = ''] = text.split('.')
@@ -298,11 +310,17 @@ export function read(slot: Slot, held: Held | undefined): Read {
   }
 }
 
+/** What is wrong with what a person has typed in a field, whose input held `first`; undefined when nothing is. */
+export function faultOf(slot: Slot, held: Held | undefined, first: Held | undefined): string | undefined {
+  const typed = slot.kind === 'decimal' && typeof held === 'string' ? twoWays(held, typeof first === 'string' ? first : '') : undefined
+  return typed ?? read(slot, held).fault
+}
+
 /** The check of a form, one for each operation: the rule of every field it writes. */
-export function resolverOf(slots: readonly Slot[]): Resolver<Record<string, Held>> {
+export function resolverOf(slots: readonly Slot[], first: Values = {}): Resolver<Record<string, Held>> {
   return (values) => {
     const errors = slots.flatMap((slot) => {
-      const message = slot.why === undefined ? read(slot, values[slot.field.name]).fault : undefined
+      const message = slot.why === undefined ? faultOf(slot, values[slot.field.name], first[slot.field.name]) : undefined
       return message === undefined ? [] : [[slot.field.name, { type: 'custom', message }] as const]
     })
     return errors.length === 0 ? { values, errors: {} } : { values: {}, errors: Object.fromEntries(errors) }

@@ -17,6 +17,7 @@ import { Popover, PopoverContent, PopoverTrigger } from '../components/ui/popove
 import { Sheet, SheetClose, SheetContent, SheetDescription, SheetFooter, SheetHeader, SheetTitle, SheetTrigger } from '../components/ui/sheet'
 import { Choices } from '../components/choices'
 import { t } from '../i18n'
+import { keepIfMoved } from '../lib/focus'
 import type { Basis } from '../logic/list'
 import type { Column } from '../logic/columns'
 import { fieldLabel } from '../logic/fields'
@@ -185,7 +186,8 @@ function Pill({ facet, filters, after, open, onOpen }: { facet: Facet; filters: 
             align="start"
             className={PANEL}
             onCloseAutoFocus={(event) => {
-              if (button.current !== null) return
+              keepIfMoved(event)
+              if (button.current !== null || event.defaultPrevented) return
               event.preventDefault() // the chip went with its panel, and the focus has to be somewhere
               after?.current?.focus()
             }}
@@ -248,7 +250,7 @@ function AddFilter({ ref, facets, filters }: { ref: RefObject<HTMLButtonElement 
           {t('filter.add')}
         </Button>
       </PopoverTrigger>
-      <PopoverContent aria-label={facet?.label ?? t('filter.add')} align="start" className={PANEL}>
+      <PopoverContent aria-label={facet?.label ?? t('filter.add')} align="start" className={PANEL} onCloseAutoFocus={keepIfMoved}>
         {facet === undefined ? (
           <div key="which" ref={focusFirst}>
             <Command label={t('filter.add')} className="bg-transparent">

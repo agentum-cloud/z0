@@ -41,11 +41,11 @@ const (
 // bundle is a built web app: the page (index.html) and the files it names, which the manifest of the build lists.
 type bundle struct {
 	fsys    fs.FS
-	page    string                          // index.html, with its placeholders; "" when the build has none
-	entry   string                          // the URL path of the script that starts the app
-	paths   map[string]string               // the URL path of each file served by its hashed name, to its name in fsys
-	notices bool                            // fsys has the notices file, served at noticesPath
-	texts   func() (map[string]text, error) // the scripts and the stylesheets by their names in fsys, read and packed at the first call (New) and kept
+	page    string            // index.html, with its placeholders; "" when the build has none
+	entry   string            // the URL path of the script that starts the app
+	paths   map[string]string // the URL path of each file served by its hashed name, to its name in fsys
+	notices bool              // fsys has the notices file, served at noticesPath
+	texts   map[string]text   // the scripts and the stylesheets by their names in fsys, read and packed when the bundle is
 }
 
 // embedded is the bundle this module ships. It is read and packed once for a program, however many interfaces are made of it, and is never changed.
@@ -185,8 +185,8 @@ func loadBundle(fsys fs.FS) (*bundle, error) {
 	if info, err := fs.Lstat(fsys, noticesName); err == nil && info.Mode().IsRegular() {
 		b.notices = true
 	}
-	b.texts = sync.OnceValues(func() (map[string]text, error) { return textsOf(fsys, b.paths) })
-	return b, nil
+	b.texts, err = textsOf(fsys, b.paths)
+	return b, err
 }
 
 // latinFont is what the path of the font of the interface begins with in every build, before the hash of its content: the letters of most languages, the one
@@ -229,12 +229,7 @@ func (b *bundle) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		if kind != "" {
 			w.Header().Set("Content-Type", kind)
 		}
-		texts, err := b.texts()
-		if err != nil { // (New has read them, and refused what cannot be read)
-			http.Error(w, "the file cannot be read", http.StatusInternalServerError)
-			return
-		}
-		if t, ok := texts[name]; ok {
+		if t, ok := b.texts[name]; ok {
 			t.serve(w, r, name)
 			return
 		}

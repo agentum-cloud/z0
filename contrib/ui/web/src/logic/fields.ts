@@ -93,11 +93,20 @@ const EXACT = new Intl.NumberFormat('en', { useGrouping: 'always', minimumFracti
  * thousands, a whole number from five digits on, so that a year stays 2026. It is for reading alone: an input, the address and what is sent hold the text of
  * the service.
  */
-export function numberText(text: string, isDecimal = text.includes('.')): string {
+export function numberText(text: string, always = text.includes('.')): string {
   const digits = /^-?\d+(?:\.(\d+))?$/.exec(text)
   const after = digits?.[1]?.length ?? 0
-  return EXACT && digits !== null && after <= MOST_DIGITS ? formatOf(isDecimal ? 'always' : 'min2', after).format(text as Intl.StringNumericLiteral) : text
+  return EXACT && digits !== null && after <= MOST_DIGITS ? formatOf(always ? 'always' : 'min2', after).format(text as Intl.StringNumericLiteral) : text
 }
+
+/** The digits of a number as the service sent it; one that no float holds comes from the SDK as an object that is its text. */
+const digitsOf = (value: unknown): string => (typeof value === 'string' ? value : JSON.stringify(value))
+
+/** Whether a whole number is the name of its record, as the number of an invoice is: then it is no amount, and is its digits wherever it is shown. */
+export const isNumberOfRecord = (field: Pick<FieldDoc, 'type' | 'title'>): boolean => field.type === 'int' && field.title === true
+
+/** Whether one of these whole numbers has its thousands marked: under each other all have then, 5,159 beside 95,240. */
+export const areMarked = (field: FieldDoc, docs: readonly object[]): boolean => field.type === 'int' && docs.some((doc) => /\d{5}/.test(digitsOf(member(doc, field.name))))
 
 /** A size in the unit a person reads: `1.5 MB`. */
 export function bytes(size: number): string {
@@ -215,18 +224,18 @@ export function exactValue(field: FieldDoc, value: unknown): string {
   return date.getTime() % 1000 === 0 && !/\.\d*[1-9]/.test(String(value)) ? TIME_EXACT.format(date) : String(value)
 }
 
-/** A value as text: a number with its thousands marked, Yes or No for a Bool, a time and a day in the language of the browser, a file as its name and size, another object as its JSON. */
-export function formatValue(field: FieldDoc, value: unknown): string {
+/** A value as text: a number with its thousands marked (`always`: a short whole number too), Yes or No for a Bool, a time and a day in the language of the browser, a file as its name and size, another object as its JSON. */
+export function formatValue(field: FieldDoc, value: unknown, always = false): string {
+  if (isNumber(field) && value !== undefined && value !== null && typeof value !== 'boolean') return isNumberOfRecord(field) ? digitsOf(value) : numberText(digitsOf(value), always || field.type === 'decimal')
   switch (typeof value) {
     case 'string': {
-      if (isNumber(field)) return numberText(value, field.type === 'decimal')
       const day = field.type === 'date' ? startOf(value) : undefined
       if (day !== undefined) return DAY.format(day)
       const date = field.type === 'time' ? new Date(value) : undefined
       return date === undefined || Number.isNaN(date.getTime()) ? value : TIME.format(date)
     }
     case 'number':
-      return isNumber(field) ? numberText(String(value), field.type === 'decimal') : String(value)
+      return String(value)
     case 'boolean':
       return t(value ? 'value.yes' : 'value.no')
     case 'object':

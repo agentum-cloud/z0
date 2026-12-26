@@ -285,6 +285,11 @@ describe('describe', () => {
     expect(said(name, address)).toBe(want)
   })
 
+  it('says the number a record is called by as its digits', () => {
+    const called = searchable(fields.map((one) => (one.name === 'total' ? { ...one, title: true } : one)), control)
+    expect(said('total', 'total_gte=100234', called)).toBe('from 100234')
+  })
+
   it('says days as days, an instant that is no edge of a day with its time, and every test the address holds', () => {
     const day = (y: number, m: number, d: number) => new Intl.DateTimeFormat(undefined, { dateStyle: 'medium' }).format(new Date(y, m, d))
     expect(said('due_on', 'due_on_gte=2026-12-01&due_on_lt=2026-12-06', made)).toBe(`${day(2026, 11, 1)} to ${day(2026, 11, 5)}`)

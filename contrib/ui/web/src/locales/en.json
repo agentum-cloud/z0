@@ -258,6 +258,7 @@
   "form.unknown-changed": "If you change anything first, it is another request: look in the list before that, or there may be two.",
   "check.required": "Fill this in.",
   "check.required-choice": "Choose one.",
+  "check.two-ways": "“{typed}” can be read in two ways. Write {whole} or {part}.",
   "check.type-int": "Write a whole number with no marks in it, such as 1200.",
   "check.type-decimal": "Write a number with no mark between the thousands, such as 1250.50.",
   "check.type-email": "Write one address, such as ada@example.com.",

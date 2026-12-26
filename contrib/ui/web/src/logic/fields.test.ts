@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { describe, expect, it, vi } from 'vitest'
-import type { FieldDoc } from '../sdk'
-import { canLead, canName, exactValue, formatValue, isBlank, nameText, numberText, recordName, textOfName, words } from './fields'
+import { type FieldDoc, parseJson } from '../sdk'
+import { areMarked, canLead, canName, exactValue, formatValue, isBlank, nameText, numberText, recordName, textOfName, words } from './fields'
 
 const ID = 'c51e9a7a-98ee-4cc8-b8d4-db0839f0ef9b'
 const field = (name: string, type: string, more: Partial<FieldDoc> = {}): FieldDoc => ({ name, type, ...more })
@@ -60,6 +60,23 @@ describe('a number', () => {
   ] as const)('of the type %s, %s, is "%s"', (type, value, want) => {
     expect(formatValue(field('x', type), value)).toBe(want)
     expect(exactValue(field('x', type), value)).toBe(want)
+  })
+
+  it('of a record that is called by it has its digits alone, in its name and in its field; a decimal is no such name', () => {
+    const invoice = field('number', 'int', { title: true })
+    expect([formatValue(invoice, 100234), formatValue(invoice, 100234, true), nameText([invoice], { number: 100234 })]).toEqual(['100234', '100234', '100234'])
+    expect(formatValue(field('rate', 'decimal', { title: true }), '100234.5')).toBe('100,234.5')
+  })
+
+  it('that no float holds is marked as the others are, digit by digit', () => {
+    expect(formatValue(field('serial', 'int'), parseJson('9007199254740993'))).toBe('9,007,199,254,740,993')
+  })
+
+  it('stands under others as they are: all have their thousands marked when one has', () => {
+    const total = field('total', 'int')
+    const docs = (...all: readonly unknown[]) => all.map((value) => ({ total: value }))
+    expect([areMarked(total, docs(5159, 95240)), areMarked(total, docs(2025, 2026)), areMarked(total, [{}]), areMarked(total, docs(-12000)), areMarked(field('total', 'decimal'), docs('95240'))]).toEqual([true, false, false, true, false])
+    expect([formatValue(total, 5159, true), formatValue(total, 12, true)]).toEqual(['5,159', '12'])
   })
 
   it('that is none, or has more digits than a browser formats, is as it is written', () => {

@@ -8,7 +8,7 @@ import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { type Day, addDays, dayOf, firstWeekday, startOf } from '../logic/days'
 import { words } from '../logic/fields'
-import { decimalOf, keysOfNumber } from '../logic/form'
+import { decimalOf, keysOfNumber, twoWays } from '../logic/form'
 import { type Facet, type Op, type Query, accepts, chosen, dayTests, daysOf, refChoices, testsOf } from '../logic/search'
 import { Choices } from './choices'
 import { Fault } from './fault'
@@ -178,7 +178,9 @@ function Span(props: EditorProps) {
     // (read as in a form: a person whose numbers have a comma for the point types one, and it is asked for with a point)
     const [a = '', b = ''] = [from, to].map((typed) => decimalOf(typed)?.text ?? typed.trim())
     const at = [...(a !== '' && !accepts(facet, 'gte', a) ? ['from' as const] : []), ...(b !== '' && !accepts(facet, upper, b) ? ['to' as const] : [])]
-    if (at.length > 0) setFault({ said: t(whole ? 'filter.whole-number' : 'filter.number'), at })
+    const twice = whole ? [] : ([['from', from, tests.get('gte')], ['to', to, tests.get(upper)]] as const).flatMap(([end, typed, first = '']) => { const said = twoWays(typed, first); return said === undefined ? [] : [{ said, at: [end] }] })
+    if (twice[0] !== undefined) setFault(twice[0])
+    else if (at.length > 0) setFault({ said: t(whole ? 'filter.whole-number' : 'filter.number'), at })
     else if (a !== '' && b !== '' && Number(a) > Number(b)) setFault({ said: t('filter.order-number'), at: ['from', 'to'] })
     else {
       onChange({ gte: a, [upper]: b })

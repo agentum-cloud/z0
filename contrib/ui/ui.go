@@ -14,6 +14,7 @@ import (
 	"runtime/debug"
 	"slices"
 	"strings"
+	"sync/atomic"
 
 	"golang.org/x/text/language"
 
@@ -51,6 +52,8 @@ type UI struct {
 	said    declared // what the application says of its screens, before it is checked
 	own     []string // the application's own resources: those of the schemas that are not the system's
 	hidden  []string // the resources that are left out of the menu
+
+	styled atomic.Pointer[text] // the last stylesheet of a theme that went out in gzip: nearly everybody has the same, so it is packed once
 
 	langs   []language.Tag // the languages the page may be in; the first is the default
 	matcher language.Matcher
@@ -153,9 +156,6 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 		if b, err = appBundle(u.files, b.page); err != nil {
 			err = fmt.Errorf("ui.New: Bundle: %w", err)
 		}
-	}
-	if err == nil {
-		_, err = b.texts() // now, and not at the first request
 	}
 	if err == nil {
 		u.bundle = b

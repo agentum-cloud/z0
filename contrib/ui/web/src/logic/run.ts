@@ -160,6 +160,8 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   const changes = changesOf(hm)
   /** The last toast about each record, by its `self`. */
   const told = new Map<string, string | number>()
+  /** The last one that offers a "Restore": it stays, so the next takes its place, and a person who deletes ten has one to put away. */
+  let offers: string | number | undefined
   let at: string | undefined
 
   /** The jobs without that of this record. */
@@ -190,7 +192,8 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     // each has an id of its own: one given to a toast whose button was just pressed goes with it, a moment later and unread
     const before = told.get(key)
     if (before !== undefined) toast.dismiss(before) // (with no id it takes every toast away)
-    told.set(key, toast.success(t(isOwn(action.name) ?`action.done-${action.name}` : 'action.done', { action: action.label, name: clip(name, 60) }), {
+    if (restore !== undefined && offers !== undefined) toast.dismiss(offers)
+    const id = toast.success(t(isOwn(action.name) ?`action.done-${action.name}` : 'action.done', { action: action.label, name: clip(name, 60) }), {
       ...(restore === undefined ? { duration: TOAST_MS } : STAYS),
       description: now === undefined || field === undefined || !hasMember(now, field.name) ? undefined : t('action.now', { field: fieldLabel(field), value: valueText(field, now) }),
       action:
@@ -202,7 +205,9 @@ export const runnerOf = perClient((hm: Hypermedia) => {
                 press({ ...target, doc: now }, restore, undefined)
               },
             },
-    }))
+    })
+    told.set(key, id)
+    if (restore !== undefined) offers = id
   }
 
   /** The record as it is now, for a person who has to know; undefined when it cannot be read. */

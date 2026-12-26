@@ -656,6 +656,20 @@ describe('the rows of a list', () => {
     expect(screen.getByText('Done: Pay SO-1')).toBeTruthy()
   })
 
+  it('leave one “Restore” to put away, that of the last record that was deleted', async () => {
+    open((a) => {
+      const of = rows._items.find((item) => a.path.includes(item.id))
+      return { body: { ...deleted, id: of?.id, number: of?.['number'], _links: of?._links } }
+    }, { path: '/orders' })
+    for (const name of ['SO-1', 'SO-2']) {
+      await choose(`Actions: ${name}`, 'Delete…')
+      await agree(`Delete ${name}`)
+      await screen.findByText(`${name} is deleted`)
+    }
+    await waitFor(() => { expect(screen.queryByText('SO-1 is deleted')).toBeNull() })
+    expect(screen.getByText('SO-2 is deleted')).toBeTruthy()
+  })
+
   it('run nothing from a key that is held down, which opens the menu and stops there', async () => {
     const { writes } = open(() => ({ body: paid }), { path: '/orders' })
     const menu = await button('Actions: SO-1')

@@ -144,7 +144,7 @@ export function List({ plural, title, one, at }: { plural: string; title: string
   const none = loaded.state === 'failed' || page === undefined || rows.length > 0 ? undefined : page.places.length > 1 || page.places[0]?.cursor !== '' ? NONE_HERE : filtered ? NONE_FOUND : NONE_YET
   const order = can === undefined || basis === undefined || rows.length === 0 ? undefined : sortText(can, basis.fields, query)
   return (
-    <section ref={root} className="flex min-w-0 flex-1 flex-col gap-4">
+    <section ref={root} data-list className="flex min-w-0 flex-1 flex-col gap-4">
       <Heading title={title} level={at === undefined ? 1 : 2}>
         {/* it is seldom the order of a column in sight, so no header can say it */}
         {order !== undefined && (

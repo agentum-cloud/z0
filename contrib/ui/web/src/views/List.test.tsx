@@ -210,11 +210,21 @@ describe('the rows', () => {
     expect(screen.getByRole('cell', { name: '10' })).toBeTruthy()
   })
 
+  it('have the whole numbers of a column written alike, and the number a record is called by as its digits', async () => {
+    const rows = [[100234, 5159, 2025], [100235, 95240, 2026]].map(([no, total, year], i) => ({ id: id(i), no, total, year }))
+    open(() => collectionOf('/bills', [{ name: 'no', type: 'int', title: true }, { name: 'total', type: 'int' }, { name: 'year', type: 'int' }], rows), '/bills')
+    await screen.findByRole('table')
+    expect(screen.getAllByRole('rowheader').map((cell) => cell.textContent)).toEqual(['100234', '100235'])
+    expect(screen.getAllByRole('cell').map((cell) => cell.textContent)).toEqual(['5,159', '2025', '95,240', '2026'])
+  })
+
   it('give the whole of a cut text to a button beside it, and only then draw one', async () => {
     const long = `${'Ngô Thị Bích Phương '.repeat(15)}end`
     open(() => collectionOf('/things', NAME, [{ id: id(1), name: long }, row(2)]), '/things')
     const link = await screen.findByRole('link', { name: /^Ngô/ })
-    expect(link.textContent).toBe(`${Array.from(long).slice(0, 200).join('')}…`)
+    const [seen, printed] = [...link.querySelectorAll('span')].map((one) => [one.className, one.textContent])
+    expect(seen).toEqual(['print:hidden', `${Array.from(long).slice(0, 200).join('')}…`])
+    expect(printed).toEqual(['hidden print:inline', long]) // (on paper there is no button to press)
     const [whole, ...others] = screen.getAllByRole('button', { name: /^Show the whole text: Ngô Thị Bích Phương .{1,30}…$/ }) // (each by its own text)
     expect(others).toEqual([])
     if (whole !== undefined) fireEvent.click(whole)
