@@ -460,6 +460,11 @@ describe('an agent that did it for somebody', () => {
     open(`/decision_versions/${THIRD}`, { rule: rule(), versions: [{ ...VERSIONS[0], created_kind: 'agent' }, ...VERSIONS.slice(1)] })
     await waitFor(() => { expect(main()).toContain('Written by Bob, an AI, ') })
   })
+
+  it('is said as it is written, with whoever it did it for, where the ids are of a sign-in outside the app', async () => {
+    open(`/approval_requests/${REQUEST}`, { rule: rule(), versions: VERSIONS, requests: [ofRule({ created_by: 'alice', created_via: 'alice\u200b-agent', created_kind: 'agent' })] })
+    await waitFor(() => { expect(main()).toContain('Asked by “alice”, through the agent “alice⟨U+200B⟩-agent”, ') })
+  })
 })
 
 describe('the vote of a second tab', () => {

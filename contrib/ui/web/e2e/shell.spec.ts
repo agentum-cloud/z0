@@ -123,7 +123,7 @@ test('signing out opens the page of the app that does it, and the app then asks 
   await showList(page)
   await person(page).click()
   await page.getByRole('menuitem', { name: 'Sign out' }).click()
-  await title(page, 'Signed out')
+  await title(page, 'Who are you?')
   await page.goto('/app/orders')
   await expect(page).toHaveURL(/\/login\?return=%2Fapp%2Forders$/)
 })

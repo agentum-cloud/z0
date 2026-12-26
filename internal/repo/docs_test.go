@@ -69,7 +69,7 @@ func TestGoBlocksAreTheExamples(t *testing.T) {
 		for _, b := range blocks {
 			found = found || b[1] == f
 		}
-		if !found && !strings.HasSuffix(names[i], "/product.go") && !strings.HasSuffix(names[i], "/customer.go") && !strings.HasSuffix(names[i], "/dev.go") { // more types, like order.go; the demo login
+		if !found && !strings.HasSuffix(names[i], "/product.go") && !strings.HasSuffix(names[i], "/customer.go") && !strings.HasSuffix(names[i], "/dev.go") && !strings.HasSuffix(names[i], "/screens.go") { // more types, like order.go; the demo login; the screens (docs/ui.md)
 			t.Errorf("docs/schema.md: no Go block is the bytes of %s", names[i])
 		}
 	}
@@ -429,6 +429,42 @@ func TestThePicturesAreTheirSource(t *testing.T) {
 			if !strings.Contains(order, call) {
 				t.Errorf("%s shows %s, which order.go does not say", base, call)
 			}
+		}
+	}
+}
+
+// TestEveryScreenIsShownInBothModes: a document that shows a picture of docs/screens (contrib/ui/web/scripts/pictures.sh makes them) shows the light and the
+// dark one, both are there, and no picture is there that no document shows.
+func TestEveryScreenIsShownInBothModes(t *testing.T) {
+	t.Parallel()
+	list, err := exec.CommandContext(t.Context(), "git", "-C", "../..", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.md").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	shown := map[string]bool{}
+	for _, doc := range strings.FieldsFunc(string(list), func(r rune) bool { return r == 0 }) {
+		here := map[string]bool{}
+		for _, m := range regexp.MustCompile(`(?:src|srcset)="([^"]*\bscreens/[^"]+)"`).FindAllStringSubmatch(read(t, doc), -1) {
+			here[filepath.ToSlash(filepath.Join(filepath.Dir(doc), m[1]))] = true
+		}
+		for file := range here {
+			shown[file] = true
+			if _, err := os.Stat("../../" + file); err != nil {
+				t.Errorf("%s shows %s, which is not there", doc, file)
+			}
+			other := strings.NewReplacer("-light.", "-dark.", "-dark.", "-light.").Replace(file)
+			if other == file || !here[other] {
+				t.Errorf("%s shows %s and not %s", doc, file, other)
+			}
+		}
+	}
+	files, err := os.ReadDir("../../docs/screens")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no picture: %v", err)
+	}
+	for _, f := range files {
+		if !shown["docs/screens/"+f.Name()] {
+			t.Errorf("no document shows docs/screens/%s", f.Name())
 		}
 	}
 }

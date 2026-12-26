@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { type Page, test as base, expect } from '@playwright/test'
 
 /**
- * The people of examples/orders/webui_test.go: alice owns every record the app begins with, carol reads two fields of an order and has no customer, dave may
+ * The testers of examples/orders/webui_test.go: alice wrote every record the app begins with, carol reads two fields of an order and has no customer, dave may
  * list nothing. lan owns what a test makes to change it (`make`), and nobody else reads it: the lists of the others hold what they held.
  */
 export type Who = 'alice' | 'carol' | 'dave' | 'lan'
@@ -57,7 +57,7 @@ export const leave = (page: Page) =>
     await page.goto('about:blank')
   }).toPass({ timeout: 10_000 })
 
-/** Signs in as `who` through the login of the test and opens `path` of the app. */
+/** Signs in as `who` through the login of the app and opens `path` of the app. */
 export async function open(page: Page, who: Who, path: string): Promise<void> {
   await page.goto(`/login?as=${who}&return=${encodeURIComponent(`/app${path}`)}`)
 }
@@ -534,7 +534,7 @@ export const SCREENS: readonly Screen[] = [
     show: async (page) => {
       const order = await shipped(page)
       await open(page, 'lan', `${order.path}/edit`)
-      // (the table of the browser tests has no row that keeps a paid order, so the document is given with no control)
+      // (the table of the browser tests lets lan edit what is paid, so the document is given with no control)
       await expect(field(page, 'Number')).toBeVisible()
       await page.route(`**/app/api${order.path}`, async (route) => {
         const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })

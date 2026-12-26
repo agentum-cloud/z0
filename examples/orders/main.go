@@ -35,7 +35,8 @@ func engine() ([]z0.Interface, []z0.Option, error) {
 	return schema.All, []z0.Option{z0.WithSeed(seed)}, nil
 }
 
-// options is the engine (the first start puts policy/seed.json in force) and, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go.
+// options is the engine (the first start puts policy/seed.json in force) and, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go
+// with the screens of screens.go, which need somebody signed in.
 // It reads the environment through getenv (os.Getenv in main), so a test gives it its own.
 func options(getenv func(string) string) ([]z0.Option, error) {
 	_, opts, err := engine()
@@ -49,5 +50,9 @@ func options(getenv func(string) string) ([]z0.Option, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(opts, login...), nil
+	pages, err := screens(schema.All, trialSession)
+	if err != nil {
+		return nil, err
+	}
+	return append(append(opts, login...), pages), nil
 }

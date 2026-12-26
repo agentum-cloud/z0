@@ -32,6 +32,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The menu of z0 UI has two levels under a heading and any icon of Lucide: `ui.Submenu` is an entry of a `ui.Menu` that opens, `ui.Icon` gives a resource its icon and `ui.PageIcon` a page of your own. `ui.Tones` gives the words of a status a colour of the theme. A name that is none stops the start, with the nearest there is; a person who may list nothing of a submenu has neither its label nor its icon in their page. `examples/erp` says all of it.
 - "Search" in the menu of z0 UI, ⌘K or Ctrl K, goes to a page by a part of its name.
 - "Approvals" stands first in the menu, with the number of the requests that wait for whoever looks.
+- `examples/orders` has the screens of z0 UI and a page to choose who you are, and the agent of Alice may ask for another rule, which waits for a person's yes. The README shows its screens.
 
 ### Changed
 
@@ -49,6 +50,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Fixed
 
+- z0 UI called whoever has an id of a sign-in outside the app, and an agent that goes by a word, "somebody you may not see". It says the id, between quotation marks, as in a rule.
 - z0 UI, of what a person could not reach: the headers of a list stay while it scrolls; the name of a record in a list has one line and does not move the rows when it comes; the long name of an action is read whole on a phone; the filter of a number takes a sign and a comma from the keys of a phone; the focus is a line of the full colour, and is seen in a contrast theme of the device; a word of a heading is not broken when the text is set large.
 - z0 UI, of what a person could not hear: a search that finds nothing, a choice that is not there, a copy that was refused. A fault of a form is said once, when the field is left, with the name of the field, and not at every letter.
 - A filter of z0 UI that was opened a moment after another had closed could close by itself on a busy machine.

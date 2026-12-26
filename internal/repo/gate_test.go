@@ -285,7 +285,7 @@ func fullGateRunsEveryStep(t *testing.T, runs [][]string) {
 	}
 }
 
-// TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app, the sign-in, the rules and a page of an app's own are tested in
+// TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app, the example of the README, the sign-in, the rules and a page of an app's own are tested in
 // Chromium and in WebKit; with one, in that one, and only it has to be installed. Each go test has the time limit of the other tests, said, and not
 // the ten minutes of go. The parts CI runs on machines of their own (check.yml) are, together, both browsers, once each.
 func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
@@ -303,6 +303,7 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 		return []string{
 			"node " + b, built,
 			b + " 7m examples/orders ^(TestTheAppInABrowser)$",
+			b + " 7m examples/orders ^(TestTheExampleInABrowser)$",
 			b + " 7m examples/identity ^(TestTheSignInInABrowser)$",
 			b + " 7m examples/erp ^(TestTheRulesInABrowser)$",
 			b + " 7m examples/ui-page ^(TestTheBoardInABrowser)$",

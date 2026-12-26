@@ -35,6 +35,10 @@ export default defineConfig({
     // It changes the theme of the app, which every page reads: after the others of its run, which are those of Chromium (each browser has an app of its own).
     { name: 'theme', testMatch: /theme\.spec\.ts$/, dependencies: ['chromium'], use: devices['Desktop Chrome'] },
     { name: 'pictures', testMatch: /\/pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    // The example of the README of z0, as it is: TestTheExampleInABrowser of examples/orders.
+    { name: 'orders', testMatch: /\/orders\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    { name: 'orders-webkit', testMatch: /\/orders\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
+    { name: 'readme-pictures', testMatch: /readme-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
     // The sign-in of contrib/identity: another app, TestTheSignInInABrowser of examples/identity. Firefox is run by hand (Z0_WEB_FIREFOX=1).
     { name: 'sign-in', testMatch: signIn, use: devices['Desktop Chrome'] },
     { name: 'sign-in-webkit', testMatch: signIn, use: { ...devices['Desktop Safari'], screenshot: 'off' } },

@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"slices"
 	"strings"
@@ -101,6 +103,67 @@ func TestTheTrialLoginIsOffByDefault(t *testing.T) {
 	for _, token := range []string{"alice", ""} {
 		if c, b, _ := a.do(here, token, "GET", "/customers", ""); c != 403 {
 			t.Errorf("token %q with no login configured: %d %s", token, c, b)
+		}
+	}
+}
+
+// The screens and their login are there with ORDERS_DEV_LOGIN alone. The page of the login offers the three people, signs in the one who is chosen and
+// nobody else, and leads to a page of the app and to no other place; as the bearer token does, the session serves a direct caller on this machine alone.
+func TestTheScreensComeWithTheTrialLogin(t *testing.T) {
+	t.Parallel()
+	off := newTrial(t, "")
+	for _, path := range []string{"/app", "/login", "/login?as=alice", "/logout"} {
+		if c, b, _ := off.do(here, "", "GET", path, ""); c != 404 {
+			t.Errorf("GET %s with no trial login: %d %s", path, c, b)
+		}
+	}
+	a := newTrial(t, "1")
+	get := func(remote, path, session string, hdr ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest("GET", "http://localhost"+path, nil)
+		r.RemoteAddr = remote
+		r.Header.Set("Sec-Fetch-Mode", "navigate")
+		r.Header.Set("Sec-Fetch-Dest", "document")
+		if session != "" {
+			r.AddCookie(&http.Cookie{Name: cookie, Value: session})
+		}
+		for i := 0; i+1 < len(hdr); i += 2 {
+			r.Header.Set(hdr[i], hdr[i+1])
+		}
+		w := httptest.NewRecorder()
+		a.app.ServeHTTP(w, r)
+		return w
+	}
+	for _, path := range []string{"/login", "/login?as=eve"} {
+		w := get(here, path, "")
+		for _, p := range people {
+			if !strings.Contains(w.Body.String(), "/login?as="+p.ID+"&amp;return=") {
+				t.Errorf("GET %s does not offer %s: %d", path, p.ID, w.Code)
+			}
+		}
+		if len(w.Result().Cookies()) != 0 {
+			t.Errorf("GET %s signs somebody in", path)
+		}
+	}
+	for back, want := range map[string]string{"": "/app", "/app/orders?status=new": "/app/orders?status=new", "https://evil.example": "/app", "//evil.example": "/app", "/apple": "/app"} {
+		w := get(here, "/login?as=bob&return="+url.QueryEscape(back), "")
+		if set := w.Result().Cookies(); w.Code != http.StatusSeeOther || w.Header().Get("Location") != want || len(set) != 1 || set[0].Value != "bob" || !set[0].HttpOnly || !set[0].Secure {
+			t.Errorf("bob signs in for %q: %d to %q %v, want %q", back, w.Code, w.Header().Get("Location"), set, want)
+		}
+	}
+	if w := get(here, "/logout", "bob"); w.Header().Get("Location") != "/login" || len(w.Result().Cookies()) != 1 || w.Result().Cookies()[0].MaxAge >= 0 {
+		t.Errorf("bob signs out: %d %v", w.Code, w.Header())
+	}
+	for _, p := range people {
+		if w := get(here, "/app", p.ID); w.Code != 200 || !strings.Contains(w.Body.String(), "Northwind Orders") {
+			t.Errorf("/app as %s: %d", p.ID, w.Code)
+		}
+	}
+	for _, path := range []string{"/app", "/login", "/login?as=alice"} {
+		if w := get("192.0.2.1:5000", path, "alice"); w.Code != 403 {
+			t.Errorf("GET %s from another machine: %d", path, w.Code)
+		}
+		if w := get(here, path, "alice", "X-Forwarded-For", "203.0.113.9"); w.Code != 403 {
+			t.Errorf("GET %s through a proxy: %d", path, w.Code)
 		}
 	}
 }

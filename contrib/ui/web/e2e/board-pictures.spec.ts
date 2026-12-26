@@ -46,3 +46,17 @@ for (const [name, show] of Object.entries(PICTURES)) {
     }
   }
 }
+
+// the one of docs/ui.md: `sh scripts/pictures.sh <folder> readme`
+test.describe(() => {
+  test.use({ viewport: { width: 1200, height: 660 }, deviceScaleFactor: 2 })
+  test('readme: the board', async ({ page }) => {
+    await showBoard(page)
+    for (const colorScheme of ['light', 'dark'] as const) {
+      await page.emulateMedia({ colorScheme })
+      await expect(page.locator('html')).toHaveClass(colorScheme)
+      await page.waitForLoadState('networkidle')
+      await page.screenshot({ path: `${folder}/board-${colorScheme}.png`, animations: 'disabled' })
+    }
+  })
+})

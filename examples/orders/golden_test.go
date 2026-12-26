@@ -27,7 +27,7 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 	}
 	p := z0.Principal{Actor: tok, Scopes: append(scopes, "orders:pay", "orders:ship", "orders:cancel"), Audience: []string{aud}}
 	switch tok {
-	case "ann", "bob":
+	case "ann", "bob", "carol":
 		p.Kind = z0.KindPerson
 	case "bot":
 		p.Kind = z0.KindAgent

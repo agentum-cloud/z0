@@ -37,7 +37,7 @@ require (
 	gopkg.in/yaml.v3 v3.0.1 // indirect
 )
 
-// The example builds against this checkout. In an app of your own, drop the lines. (contrib/ui is for the browser tests alone.)
+// The example builds against this checkout. In an app of your own, drop the lines.
 replace github.com/agentum-cloud/z0 => ../..
 
 replace github.com/agentum-cloud/z0/contrib/ui => ../../contrib/ui

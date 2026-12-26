@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -136,9 +137,7 @@ func TestNobodyPaysTheirOwnOrder(t *testing.T) {
 	pays(t, a, "bob", id)
 }
 
-// T2: alice's agent writes as alice, so it may not pay her order; and alice may not pay the order she had her agent write. Nor can the agent
-// take the row four-eyes out of the table first: its token holds no scope of the policy, to draft a version or to activate one alice drafted.
-// Bob pays both.
+// T2: alice's agent writes as alice, so it may not pay her order; and alice may not pay the order she had her agent write. Bob pays both.
 func TestTheAgentOfTheCreatorIsRefusedToo(t *testing.T) {
 	t.Parallel()
 	a, url := demo(t)
@@ -151,23 +150,116 @@ func TestTheAgentOfTheCreatorIsRefusedToo(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	without := func(rows []any) []any {
-		return slices.DeleteFunc(rows, func(r any) bool { return r.(map[string]any)["key"] == "four-eyes" })
-	}
-	if _, c, b := draft(t, a, "alice-agent", "order", without); c != 403 || !strings.Contains(b, "insufficient_scope") {
-		t.Errorf("alice-agent drafts the orders table without four-eyes: %d %s", c, b)
-	}
-	decision, c, version := draft(t, a, "alice", "order", without)
-	if c != 201 {
-		t.Fatalf("alice drafts the same table: %d %s", c, version)
-	}
-	if c, b := activate(t, a, "alice-agent", decision, version); c != 404 { // it lacks decisions:read too, so it is not told that the decision exists
-		t.Errorf("alice-agent activates the orders table without four-eyes: %d %s", c, b)
-	}
 	refused(t, a, url, "alice", drafted)
 	refused(t, a, url, "alice-agent", drafted)
 	pays(t, a, "bob", mine)
 	pays(t, a, "bob", drafted)
+}
+
+// withoutFourEyes is the rows of the orders table but the one that refuses a payment to whoever wrote the order.
+func withoutFourEyes(rows []any) []any {
+	return slices.DeleteFunc(rows, func(r any) bool { return r.(map[string]any)["key"] == "four-eyes" })
+}
+
+// alice's agent may ask for another rule and put none in force by itself: not its own version and not one of alice's, not with a request nobody has
+// answered, not by a vote of its own, and not once bob has rejected the request. The rule of before holds all the while. After a yes of bob it puts that one
+// version in force, by the request he approved, and no other.
+func TestWhatTheAgentAsksForWaitsForAPerson(t *testing.T) {
+	t.Parallel()
+	a, url := demo(t)
+	order, _, err := newOrder(a, "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	version := func(who string) (decision, id string) {
+		t.Helper()
+		decision, c, b := draft(t, a, who, "order", withoutFourEyes)
+		var v struct{ ID string }
+		if c != 201 || json.Unmarshal([]byte(b), &v) != nil {
+			t.Fatalf("%s drafts the orders table without four-eyes: %d %s", who, c, b)
+		}
+		return decision, v.ID
+	}
+	put := func(decision, version, request string) (int, string) {
+		t.Helper()
+		_, _, etag := a.do(here, "alice-agent", "GET", "/decisions/"+decision, "")
+		hdr := []string{"If-Match", etag}
+		if request != "" {
+			hdr = append(hdr, "Approval-Request", request)
+		}
+		c, b, _ := a.do(here, "alice-agent", "POST", "/decisions/"+decision+"/activate", `{"active_version_id":"`+version+`"}`, hdr...)
+		return c, b
+	}
+	waits := func(when, decision, version, request string) {
+		t.Helper()
+		if c, b := put(decision, version, request); c != 403 || !strings.Contains(b, `"row":"a-person-confirms"`) || !strings.Contains(b, `"approvable":true`) {
+			t.Errorf("%s, alice-agent puts the version in force: %d %s", when, c, b)
+		}
+	}
+	ask := func(decision, version string) (request string) {
+		t.Helper()
+		c, b, _ := a.do(here, "alice-agent", "POST", "/approval_requests", fmt.Sprintf(`{"operation":"activate_decision","record_id":%q,"input":{"active_version_id":%q},"expires_at":%q}`,
+			decision, version, time.Now().Add(time.Hour).UTC().Format(time.RFC3339)))
+		var r struct{ ID string }
+		if c != 201 || json.Unmarshal([]byte(b), &r) != nil {
+			t.Fatalf("alice-agent asks: %d %s", c, b)
+		}
+		return r.ID
+	}
+	vote := func(who, request, verdict string) (int, string) {
+		c, b, _ := a.do(here, who, "POST", "/approvals", `{"approval_request_id":"`+request+`","verdict":"`+verdict+`"}`)
+		return c, b
+	}
+
+	decision, alices := version("alice")
+	waits("of alice's version", decision, alices, "")
+	decision, its := version("alice-agent")
+	waits("with no request", decision, its, "")
+	request := ask(decision, its)
+	waits("with a request nobody has answered", decision, its, request)
+	if c, b := vote("alice-agent", request, "approve"); c != 403 || !strings.Contains(b, `"row":"approve-person-only"`) {
+		t.Errorf("alice-agent votes: %d %s", c, b)
+	}
+	if c, b := vote("bob", request, "reject"); c != 201 {
+		t.Fatalf("bob rejects: %d %s", c, b)
+	}
+	waits("after bob's no", decision, its, request)
+	refused(t, a, url, "alice", order)
+	refused(t, a, url, "alice-agent", order)
+
+	request = ask(decision, its)
+	if c, b := vote("bob", request, "approve"); c != 201 {
+		t.Fatalf("bob approves: %d %s", c, b)
+	}
+	if c, b := put(decision, alices, request); c != 409 {
+		t.Errorf("alice-agent puts another version in force than the one bob read: %d %s", c, b)
+	}
+	if c, b := put(decision, its, request); c != 200 {
+		t.Fatalf("after bob's yes: %d %s", c, b)
+	}
+	pays(t, a, "alice", order)
+}
+
+// The scopes of alice's agent: all of the application's own resources and no more of the policy than agentScopes, each of which the app has.
+func TestTheScopesOfTheAgent(t *testing.T) {
+	t.Parallel()
+	p, err := trialVerify(t.Context(), agent)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var policy []string
+	for _, s := range p.Scopes {
+		if resource, _, _ := strings.Cut(s, ":"); !slices.Contains([]string{"customers", "orders", "products"}, resource) {
+			policy = append(policy, s)
+		}
+	}
+	slices.Sort(policy)
+	if want := slices.Sorted(slices.Values(agentScopes)); !slices.Equal(policy, want) || !slices.Contains(p.Scopes, "orders:pay") {
+		t.Errorf("the agent holds of the policy %q, want %q; in all %q", policy, want, p.Scopes)
+	}
+	if p.Kind != z0.KindAgent || p.Actor != "alice" || p.Via != agent {
+		t.Errorf("the agent is %+v", p)
+	}
 }
 
 // What bob paid stays: once an order is paid, alice, who wrote it, and her agent are refused every edit of it (an edit beside the step ship

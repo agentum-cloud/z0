@@ -25,9 +25,9 @@ const fixtureDir = "../../contrib/ui/web/packages/sdk/src/__fixtures__"
 
 const vnd = "application/vnd.z0+json"
 
-// uiSeed is the policy of the app with the owner-only rows of an order (its row own: the demo's rows are left out, so the owner pays by
-// PATCH) plus one row that lets any person read an order with two fields, so a second reader meets a masked record. The orders of lan are hers alone:
-// the browser tests that change an order do it as her, and the lists the other tests count stay as they were made.
+// uiSeed is the policy of the app with what the browser tests and the fixtures need beside it. lan and ann do alone what takes two people: their orders are
+// theirs to pay, and to edit once they are paid. Nobody else reads the orders of lan, so the lists the browser tests count stay as they were made. carol reads
+// two fields of an order and does nothing with one, so there is a reader who meets a masked record.
 func uiSeed(t *testing.T) []byte {
 	t.Helper()
 	raw, err := os.ReadFile("policy/seed.json")
@@ -38,20 +38,23 @@ func uiSeed(t *testing.T) []byte {
 	if err := json.Unmarshal(raw, &tables); err != nil {
 		t.Fatal(err)
 	}
-	peek := `{"key":"peek","then":{"effect":"allow","fields":["number","status"]},"when":{"all":[` +
-		`{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"},{"field":"created_by","ne":"lan"}]}}`
+	const alone, notLans = `{"not":{"field":"$actor.id","in":["lan","ann","carol"]}}`, `{"field":"created_by","ne":"lan"}`
+	more := map[string][]string{"four-eyes": {alone}, "paid-stays": {alone}, "persons-read-and-pay": {notLans, `{"field":"$actor.id","ne":"carol"}`}}
 	for _, tb := range tables {
 		if tb["resource"] != "order" {
 			continue
 		}
 		table := tb["table"].(map[string]any)
 		table["outputs"] = append(table["outputs"].([]any), map[string]any{"name": "fields", "type": "list"})
-		var row map[string]any
-		if err := json.Unmarshal([]byte(peek), &row); err != nil {
-			t.Fatal(err)
+		for _, r := range table["rows"].([]any) {
+			row := r.(map[string]any)
+			for _, atom := range more[row["key"].(string)] {
+				when := row["when"].(map[string]any)
+				when["all"] = append(when["all"].([]any), json.RawMessage(atom))
+			}
 		}
-		own := slices.DeleteFunc(table["rows"].([]any), func(r any) bool { return r.(map[string]any)["key"] != "own" })
-		table["rows"] = append(own, row)
+		table["rows"] = append(table["rows"].([]any), json.RawMessage(`{"key":"peek","then":{"effect":"allow","fields":["number","status"]},"when":{"all":[`+
+			`{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"carol"},`+notLans+`]}}`))
 	}
 	out, err := json.Marshal(tables)
 	if err != nil {
@@ -270,8 +273,8 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 	r.do("patch-replay", "ann", "PATCH", "/orders/"+ids[0], `{"status":"paid","total":15}`, "If-Match", stale, "Idempotency-Key", "1d2c3b4a-5e6f-4a7b-8c9d-0e1f2a3b4c5d")
 	r.do("patch-412", "ann", "PATCH", "/orders/"+ids[0], `{"total":16}`, "If-Match", stale, "Idempotency-Key", "2e3d4c5b-6f7a-4b8c-9d0e-1f2a3b4c5d6e")
 	r.do("create-invalid", "ann", "POST", "/orders", `{"customer_id":"`+cust+`","total":-1,"contact":"nope","status":"lost"}`)
-	r.do("masked-record", "bob", "GET", "/orders/"+ids[0], "")
-	r.do("masked-list", "bob", "GET", "/orders?limit=2&sort=created_at", "")
+	r.do("masked-record", "carol", "GET", "/orders/"+ids[0], "")
+	r.do("masked-list", "carol", "GET", "/orders?limit=2&sort=created_at", "")
 	r.do("no-token", "", "GET", "/orders", "")
 
 	// the same app under a prefix, as contrib/ui and a proxy that keeps the path serve it: every href it writes holds the prefix

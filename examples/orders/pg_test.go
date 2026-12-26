@@ -16,13 +16,18 @@ import (
 )
 
 // TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs. "web" is the app of
-// webui_test.go, which has the two resources of the theme too.
+// webui_test.go, which has the resource claim and the two of the theme too; "psql" is the psql of readme_test.go. Any other value is the app itself.
 func TestMain(m *testing.M) {
 	switch os.Getenv("ORDERS_DDL") {
 	case "":
 		os.Exit(pgtest.Run(m))
 	case "web":
 		z0.Run(webSchemas) // exits
+	case "psql":
+		if err := psql(); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
 	default:
 		main() // exits
 	}

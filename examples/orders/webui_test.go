@@ -11,7 +11,6 @@ import (
 	"os"
 	"os/exec"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -60,19 +59,20 @@ var ownSchemas = append(slices.Clone(schema.All), claim{})
 // webSchemas are the resources of this app and the two of the theme, which the menu puts with the system's.
 var webSchemas = append(slices.Clone(ownSchemas), ui.UITheme{}, ui.UIAppearance{})
 
-// people are who signs in, by the name the test's login takes. alice owns every record and may change the theme and the policy. carol may read orders,
-// their number and status alone, and has no customer of her own. dave holds no scope of a list. lan has the scopes of alice and no record: a browser
-// test makes the ones it changes as her, and nobody else reads them.
-var people = map[string]z0.Principal{
+// testers are who signs in, by the name the login takes. alice wrote every record the app begins with and may change the theme and the policy, and bob paid
+// her orders. carol may read orders, their number and status alone, and has no customer of her own. dave holds no scope of a list. lan has the scopes of alice
+// and no record: a browser test makes the ones it changes as her, and nobody else reads them.
+var testers = map[string]z0.Principal{
 	"lan":   {Kind: z0.KindPerson, Claims: map[string]any{"name": "Trần Thị Lan", "email": "lan@example.com"}},
 	"alice": {Kind: z0.KindPerson, Claims: map[string]any{"name": "Ngô Thị Bích Phương", "email": "phuong@example.com"}},
+	"bob":   {Kind: z0.KindPerson},
 	"carol": {Kind: z0.KindPerson, Claims: map[string]any{"name": "Carol Díaz", "email": "carol@example.com"},
 		Scopes: []string{"orders:list", "orders:read", "customers:list", "customers:read"}},
 	"dave": {Kind: z0.KindPerson, Claims: map[string]any{"email": "dave@example.com"}, Scopes: []string{"orders:pay"}},
 }
 
 func webVerify(_ context.Context, token string) (z0.Principal, error) {
-	p, ok := people[token]
+	p, ok := testers[token]
 	if !ok {
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
@@ -87,37 +87,8 @@ func webVerify(_ context.Context, token string) (z0.Principal, error) {
 	return p, nil
 }
 
-// webLogin is the session of the test: /login?as=alice signs in with no question asked, and /end_session signs out. It is a test's, never an
-// application's: whoever asks is let in.
-func webLogin() z0.Option {
-	cookie := func(w http.ResponseWriter, value string, age int) {
-		http.SetCookie(w, &http.Cookie{Name: "__Host-z0_session", Value: value, Path: "/", MaxAge: age, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	}
-	page := func(w http.ResponseWriter, title string) {
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		_, _ = fmt.Fprintf(w, `<!doctype html><html lang="en"><title>%s</title><h1>%s</h1>`, title, title)
-	}
-	login := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		who, back := r.URL.Query().Get("as"), r.URL.Query().Get("return")
-		if _, ok := people[who]; !ok {
-			page(w, "Sign in")
-			return
-		}
-		cookie(w, who, 3600)
-		if !strings.HasPrefix(back, "/app") {
-			back = "/app"
-		}
-		http.Redirect(w, r, back, http.StatusSeeOther)
-	})
-	logout := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { cookie(w, "", -1); page(w, "Signed out") })
-	_, o := z0.WithPlugin(z0.Plugin{Name: "test_login", Routes: []z0.Route{
-		{Method: http.MethodGet, Path: "/login", ID: "get_login", Public: true, Handler: login},
-		{Method: http.MethodGet, Path: "/end_session", ID: "get_end_session", Public: true, Handler: logout},
-	}})
-	return o
-}
-
-// webApp serves this app with the pages of contrib/ui over TLS, on a database of its own with records a person would believe, and gives its address.
+// webApp serves the application with its screens and the resource claim over TLS, on a database of its own with records a person would believe, and gives its
+// address. Its login is the trial's, for the testers.
 func webApp(t *testing.T) string {
 	t.Helper()
 	ddl := exec.Command(os.Args[0], "ddl")
@@ -131,14 +102,15 @@ func webApp(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	u, err := ui.New(ownSchemas, ui.WithName("Northwind Orders"), ui.WithLogout("/end_session"),
-		ui.Resource("order", ui.Icon("shopping-cart"), ui.Tones("status", map[string]string{"new": "info", "paid": "success", "cancelled": "danger", "returned": "warning"})),
-		ui.Resource("customer", ui.Icon("users")), ui.Resource("product", ui.Icon("package")), ui.Resource("claim", ui.Icon("shield-alert")),
-		ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: webVerify, Login: "/login"}))
+	pages, err := screens(ownSchemas, z0.Session{Cookie: cookie, Verify: webVerify, Login: "/login"}, ui.Resource("claim", ui.Icon("shield-alert")))
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(webSchemas, u.Plugin(), webLogin(), z0.WithPool(pool), z0.WithSeed(uiSeed(t)), z0.WithSeed([]byte(claimSeed)), z0.WithSeed(ui.Seed()),
+	var who []person
+	for id := range testers {
+		who = append(who, person{ID: id})
+	}
+	app, err := z0.New(webSchemas, pages, loginRoutes(who), z0.WithPool(pool), z0.WithSeed(uiSeed(t)), z0.WithSeed([]byte(claimSeed)), z0.WithSeed(ui.Seed()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)), z0.WithAuth(aud, webVerify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
@@ -160,18 +132,18 @@ var (
 	goods = []string{"Oak desk, 160 cm", "Office chair with lumbar support", "Desk lamp", "Monitor arm for two screens of up to 32 inches each", "Whiteboard", "Filing cabinet", "Standing mat", "Notebook, A5, dotted"}
 )
 
-// fill makes the records through the API, as alice: 12 customers, 8 products and 200 orders, some of them paid and some shipped. website and
-// domain are left empty in most, as people leave them.
+// fill makes the records through the API: 12 customers, 8 products and 200 orders of alice's, some of them paid by bob and some shipped; the newest is new.
+// website and domain are left empty in most, as people leave them.
 func fill(t *testing.T, app http.Handler) {
 	t.Helper()
-	post := func(path string, body map[string]any, version ...int) (id string) {
+	as := func(who, path string, body map[string]any, version ...int) (id string) {
 		t.Helper()
 		b, err := json.Marshal(body)
 		if err != nil {
 			t.Fatal(err)
 		}
 		r := httptest.NewRequest(http.MethodPost, "http://localhost"+path, bytes.NewReader(b))
-		r.Header.Set("Authorization", "Bearer alice")
+		r.Header.Set("Authorization", "Bearer "+who)
 		r.Header.Set("Content-Type", "application/json")
 		for _, v := range version {
 			r.Header.Set("If-Match", fmt.Sprintf(`"%d"`, v))
@@ -180,16 +152,16 @@ func fill(t *testing.T, app http.Handler) {
 		app.ServeHTTP(w, r)
 		var rec struct{ ID string }
 		if w.Code >= 300 || json.Unmarshal(w.Body.Bytes(), &rec) != nil {
-			t.Fatalf("POST %s: %d %s", path, w.Code, w.Body)
+			t.Fatalf("%s: POST %s: %d %s", who, path, w.Code, w.Body)
 		}
 		return rec.ID
 	}
 	customers := make([]string, len(companies))
 	for i, name := range companies {
-		customers[i] = post("/customers", map[string]any{"name": name, "email": fmt.Sprintf("orders%d@example.com", i+1)})
+		customers[i] = as("alice", "/customers", map[string]any{"name": name, "email": fmt.Sprintf("orders%d@example.com", i+1)})
 	}
 	for i, title := range goods {
-		post("/products", map[string]any{"sku": fmt.Sprintf("NW-%04d", 1010+i*7), "title": title, "price": 1290 + i*i*730, "in_stock": i%3 != 0})
+		as("alice", "/products", map[string]any{"sku": fmt.Sprintf("NW-%04d", 1010+i*7), "title": title, "price": 1290 + i*i*730, "in_stock": i%3 != 0})
 	}
 	for i := range 200 {
 		order := map[string]any{
@@ -200,38 +172,59 @@ func fill(t *testing.T, app http.Handler) {
 			order["phone"] = "+84912345678"
 			order["website"] = "https://example.com/orders"
 		}
-		id := post("/orders", order)
-		if i%3 != 0 {
-			post("/orders/"+id+"/pay", map[string]any{}, 1)
+		id := as("alice", "/orders", order)
+		if i%3 == 0 || i == 199 {
+			continue
 		}
+		as("bob", "/orders/"+id+"/pay", map[string]any{}, 1)
 		if i%3 == 1 {
-			post("/orders/"+id+"/ship", map[string]any{}, 2)
+			as("alice", "/orders/"+id+"/ship", map[string]any{}, 2)
 		}
 	}
 }
 
-// TestTheAppInABrowser runs the browser tests of contrib/ui (contrib/ui/web/e2e, Playwright) against this app: `bin/check --web-e2e` sets
-// Z0_WEB_E2E, and any other run of this package skips it. A run is of one browser, on an app of its own: Chromium, with the tests of the theme after the
+// TestTheAppInABrowser runs the browser tests of contrib/ui (contrib/ui/web/e2e, Playwright) against this app and the resource claim: `bin/check --web-e2e`
+// sets Z0_WEB_E2E, and any other run of this package skips it. A run is of one browser, on an app of its own: Chromium, with the tests of the theme after the
 // others, or WebKit with Z0_WEB_BROWSER=webkit. Z0_UI_PICTURES=<folder> takes the pictures of the screens into that folder instead.
 func TestTheAppInABrowser(t *testing.T) {
 	t.Parallel()
+	inABrowser(t, webApp, "pictures", "webkit", "chromium", "theme")
+}
+
+// TestTheExampleInABrowser uses the example as README.md starts it, with nothing beside it (contrib/ui/web/e2e/orders.spec.ts): Alice, Bob and Alice's AI
+// come in by the login page, and Bob rejects what the AI asks for. It is run as TestTheAppInABrowser is; the pictures it takes are those of the README of z0.
+func TestTheExampleInABrowser(t *testing.T) {
+	t.Parallel()
+	inABrowser(t, func(t *testing.T) string {
+		srv := httptest.NewTLSServer(newTrial(t, "1").app)
+		t.Cleanup(srv.Close)
+		return srv.URL
+	}, "readme-pictures", "orders-webkit", "orders")
+}
+
+// inABrowser runs one of the Playwright projects pictures, webkit and chromium, the last of which may be several, on the address app gives.
+func inABrowser(t *testing.T, app func(*testing.T) string, pictures, webkit string, chromium ...string) {
+	t.Helper()
 	if os.Getenv("Z0_WEB_E2E") == "" {
 		t.Skip("the browser tests run under bin/check --web-e2e")
 	}
-	project := []string{"--project=chromium", "--project=theme"}
+	projects := chromium
 	switch {
 	case os.Getenv("Z0_UI_PICTURES") != "":
-		project = []string{"--project=pictures"}
+		projects = []string{pictures}
 	case os.Getenv("Z0_WEB_BROWSER") == "webkit":
-		project = []string{"--project=webkit"}
+		projects = []string{webkit}
 	}
-	args := append([]string{"exec", "playwright", "test"}, project...)
+	args := []string{"exec", "playwright", "test"}
+	for _, p := range projects {
+		args = append(args, "--project="+p)
+	}
 	if only := os.Getenv("Z0_WEB_E2E"); only != "1" { // a part of the title of the tests to run, for the one who writes them
 		args = append(args, "--grep", only)
 	}
 	cmd := exec.CommandContext(t.Context(), "pnpm", args...)
 	cmd.Dir = webDir
-	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+webApp(t))
+	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+app(t))
 	cmd.Stdout, cmd.Stderr = io.Writer(os.Stdout), os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("the browser tests: %v", err)
