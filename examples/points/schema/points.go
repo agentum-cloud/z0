@@ -1,12 +1,17 @@
-// Package schema declares cards that people collect points on.
+// Package schema declares cards of points.
 package schema
 
 import "github.com/agentum-cloud/z0"
 
-// Card is of the person who made it. It has no field for its points: they are the sum of its moves.
+// Card is the card of a person. It has no field for its points: they are the sum of its moves.
 type Card struct{ z0.Schema }
 
-func (Card) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(100).Title()} }
+func (Card) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("name").MaxLen(100).Title(),
+		z0.String("person").MaxLen(100).Filter().Comment("The id of its person's account."),
+	}
+}
 
 // PointMove is points that were given (above 0) or spent (below 0), and why.
 type PointMove struct{ z0.Schema }

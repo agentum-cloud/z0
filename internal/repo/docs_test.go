@@ -132,29 +132,40 @@ func TestTheFrontendDocIsTheExample(t *testing.T) {
 	}
 }
 
-// Each block of docs/balances.md is a file of examples/points, whole, whose tests run it (the request and its answer are held by
-// TestTheRequestOfThePage there, and the four lines of the mistake by nobody), and every file but a test is shown; stored/points.go by the two calls that
-// differ. An AI agent is sent there by AGENTS.md, so the page is within maxPage.
+// Each block of code of docs/balances.md is a file of examples/points, whole, whose tests run it, but one: the fields that keep a sum, for points and for money,
+// are those of the forms these tests run. The request of the page and its answer are held by TestTheRequestOfThePage there, and the four lines of the mistake by
+// nobody. An AI agent is sent to the page by AGENTS.md, so it is within maxPage.
 func TestTheBalancesPageIsTheExample(t *testing.T) {
 	t.Parallel()
 	doc, dir := read(t, "docs/balances.md"), "examples/points/"
-	var shown []string
-	for _, m := range regexp.MustCompile("(?s)```(go|json|sql)\n(.*?)```").FindAllStringSubmatch(doc, -1) {
-		shown = append(shown, m[2])
-	}
-	files := []string{"schema/points.go", "policy/seed.json", "stored/balance.sql", "stored/balance.json", "stored/check.sql"}
+	files := []string{"schema/points.go", "policy/seed.json", "", "stored/balance.sql", "stored/balance.json", "stored/check.sql"}
+	shown := regexp.MustCompile("(?s)```(?:go|json|sql)\n(.*?)```").FindAllStringSubmatch(doc, -1)
 	if len(shown) != len(files) {
 		t.Fatalf("docs/balances.md has %d blocks of code, want %d", len(shown), len(files))
 	}
 	for i, f := range files {
-		if shown[i] != read(t, dir+f) {
+		if f != "" && shown[i][1] != read(t, dir+f) {
 			t.Errorf("block %d of docs/balances.md is not %s%s", i+1, dir, f)
 		}
 	}
-	for _, m := range regexp.MustCompile("`(z0\\.\\w+\\([^`]*)`").FindAllStringSubmatch(doc[strings.Index(doc, "sum kept on the card"):], -1) {
-		if !strings.Contains(read(t, dir+"stored/points.go"), "\t"+m[1]+",") {
-			t.Errorf("docs/balances.md says %s, which stored/points.go does not", m[1])
+	points, money := read(t, dir+"schema/points.go")+read(t, dir+"stored/points.go"), read(t, dir+"points_test.go")
+	kept := strings.Split(strings.TrimSpace(shown[2][1]), "\n\n")
+	if len(kept) != 2 {
+		t.Fatalf("docs/balances.md keeps the sums\n%s\nwant those of points and of money", shown[2][1])
+	}
+	for i, form := range []string{points, money} {
+		lines := strings.Split(kept[i], "\n")
+		if len(lines) != 2 || !strings.Contains(lines[0], `("points"`) || !strings.Contains(lines[1], `("balance"`) {
+			t.Errorf("docs/balances.md keeps a sum by %q, want the field of a move and then that of its card", lines)
 		}
+		for _, line := range lines {
+			if !strings.Contains(form, line) {
+				t.Errorf("docs/balances.md says %s, which no form of the example does", line)
+			}
+		}
+	}
+	if part := `z0.To("card", Card{}).Part()`; !strings.Contains(doc, "`"+part+"`") || !strings.Contains(points, part) {
+		t.Errorf("docs/balances.md or the example does not say %s", part)
 	}
 	if n := utf8.RuneCountInString(doc); n >= maxPage {
 		t.Errorf("docs/balances.md has %d characters, want fewer than %d", n, maxPage)

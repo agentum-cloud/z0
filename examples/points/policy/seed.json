@@ -3,9 +3,10 @@
   "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
   "default": {"effect": "deny"},
   "rows": [
-    {"key": "own-card", "then": {"effect": "allow"}, "when": {"field": "created_by", "eq": {"ref": "$actor.id"}}},
-    {"key": "shop-reads", "then": {"effect": "allow"}, "when": {"all": [
-      {"field": "$request.action", "in": ["get", "list"]}, {"field": "$actor.owner", "eq": true}]}}
+    {"key": "own-card", "then": {"effect": "allow"}, "when": {"all": [
+      {"field": "$request.action", "in": ["get", "list"]}, {"field": "person", "eq": {"ref": "$actor.id"}}]}},
+    {"key": "shop", "then": {"effect": "allow"}, "when": {"all": [
+      {"field": "$request.action", "in": ["create", "get", "list"]}, {"field": "$actor.owner", "eq": true}]}}
   ]}},
  {"name": "points", "resource": "point_move", "table": {
   "hit": "PRIORITY",
@@ -15,22 +16,24 @@
     {"name": "balance", "value": {"sum": {"resource": "point_move", "field": "points",
       "where": {"field": "card_id", "eq": {"ref": "$record.card_id"}}}}},
     {"name": "mine", "value": {"count": {"resource": "card", "where": {"all": [
-      {"field": "id", "eq": {"ref": "$record.card_id"}}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}}}},
+      {"field": "id", "eq": {"ref": "$record.card_id"}}, {"field": "person", "eq": {"ref": "$actor.id"}}]}}}},
     {"name": "wrong", "value": {"sum": {"resource": "point_move", "field": "points", "where": {"all": [
       {"field": "id", "eq": {"ref": "$record.takes_back_id"}}, {"field": "card_id", "eq": {"ref": "$record.card_id"}}]}}}}
   ],
   "rows": [
     {"key": "moves-stay", "then": {"effect": "deny"}, "when": {"field": "$request.action", "in": ["delete", "erase"]}},
+    {"key": "shop-takes-back", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "create"},
+      {"field": "takes_back_id", "ne": null}, {"field": "$actor.owner", "eq": false}]}},
     {"key": "spend-your-own", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "create"},
-      {"field": "points", "lt": 0}, {"field": "takes_back_id", "eq": null}, {"field": "$input.mine", "lt": 1}]}},
+      {"field": "points", "lt": 0}, {"field": "$input.mine", "lt": 1}, {"field": "$actor.owner", "eq": false}]}},
     {"key": "take-back-whole", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "create"},
       {"field": "takes_back_id", "ne": null}, {"field": "points", "ne": {"-": [0, {"ref": "$input.wrong"}]}}]}},
     {"key": "not-enough-points", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "create"},
       {"field": "points", "lt": {"-": [0, {"ref": "$input.balance"}]}}]}},
-    {"key": "reads", "then": {"effect": "allow"}, "when": {"all": [{"field": "$request.action", "in": ["get", "list"]},
-      {"any": [{"field": "$input.mine", "gte": 1}, {"field": "$actor.owner", "eq": true}]}]}},
-    {"key": "holder-spends", "then": {"effect": "allow"}, "when": {"all": [{"field": "$request.action", "eq": "create"},
-      {"field": "points", "lt": 0}, {"field": "takes_back_id", "eq": null}, {"field": "$input.mine", "gte": 1}]}},
-    {"key": "shop-gives", "then": {"effect": "allow"}, "when": {"all": [{"field": "$request.action", "eq": "create"},
-      {"field": "$actor.owner", "eq": true}, {"any": [{"field": "points", "gt": 0}, {"field": "takes_back_id", "ne": null}]}]}}
+    {"key": "own-moves", "then": {"effect": "allow"}, "when": {"all": [
+      {"field": "$request.action", "in": ["get", "list"]}, {"field": "$input.mine", "gte": 1}]}},
+    {"key": "own-spends", "then": {"effect": "allow"}, "when": {"all": [{"field": "$request.action", "eq": "create"},
+      {"field": "points", "lt": 0}, {"field": "$input.mine", "gte": 1}]}},
+    {"key": "shop", "then": {"effect": "allow"}, "when": {"all": [
+      {"field": "$request.action", "in": ["create", "get", "list"]}, {"field": "$actor.owner", "eq": true}]}}
   ]}}]

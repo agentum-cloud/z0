@@ -1,7 +1,7 @@
 # AGENTS.md: writing an application on z0
 
-For an AI agent that writes an app on z0. It matches the version in the app's `go.mod`; the links are files beside it, in the directory
-`go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc -all github.com/agentum-cloud/z0` lists every public name.
+For an AI agent that writes one. It matches the version in the app's `go.mod`; the links are files beside it, in the directory
+`go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc -all github.com/agentum-cloud/z0` lists every name.
 [One small app](docs/start.md) shows every part.
 
 z0 serves the API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check for them.
@@ -124,7 +124,7 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 
 ## Test
 
-`Z0_TEST_PG` names a PostgreSQL 18 whose user may create databases (in `.env` of an app of `z0 init`). `z0.WithActor` sets no kind: to test a row on
+`Z0_TEST_PG` names a PostgreSQL 18 whose user may create databases (in `.env` after `z0 init`); with none, the tests fail. `z0.WithActor` sets no kind: to test a row on
 `$request.kind`, give `z0.WithAuth` a verifier of the test. In package `main`:
 
 ```go

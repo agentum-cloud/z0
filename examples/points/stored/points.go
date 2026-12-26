@@ -13,12 +13,9 @@ import (
 // Card is a card with the sum of its moves.
 type Card struct{ schema.Card }
 
-// Fields lists what a card holds.
-func (Card) Fields() []z0.Field {
-	return []z0.Field{
-		z0.String("name").MaxLen(100).Title(),
-		z0.Int("balance").Generated(), // the database writes it, and no request
-	}
+// Fields lists what a card holds: the balance is of the kind of the points, and no request writes it.
+func (c Card) Fields() []z0.Field {
+	return append(c.Card.Fields(), z0.Int("balance").Generated())
 }
 
 // PointMove is a move of such a card.
