@@ -3,10 +3,10 @@ module github.com/agentum-cloud/z0/examples/saas
 go 1.27.5
 
 require (
-	github.com/agentum-cloud/z0 v0.7.0
-	github.com/agentum-cloud/z0/contrib/audit v0.7.0
-	github.com/agentum-cloud/z0/contrib/identity v0.7.0
-	github.com/agentum-cloud/z0/contrib/mail v0.7.0
+	github.com/agentum-cloud/z0 v0.8.0
+	github.com/agentum-cloud/z0/contrib/audit v0.8.0
+	github.com/agentum-cloud/z0/contrib/identity v0.8.0
+	github.com/agentum-cloud/z0/contrib/mail v0.8.0
 	github.com/jackc/pgx/v5 v5.13.0
 )
 

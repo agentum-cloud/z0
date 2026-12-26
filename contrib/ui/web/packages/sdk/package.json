@@ -1,6 +1,6 @@
 {
   "name": "@agentum-cloud/z0-sdk",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "type": "module",
   "description": "The TypeScript client of a z0 API: transport, hypermedia, drafts and problems, with no React and no DOM.",
   "license": "Apache-2.0",

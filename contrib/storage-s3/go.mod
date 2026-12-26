@@ -3,7 +3,7 @@ module github.com/agentum-cloud/z0/contrib/storage-s3
 go 1.27.5
 
 require (
-	github.com/agentum-cloud/z0 v0.7.0
+	github.com/agentum-cloud/z0 v0.8.0
 	github.com/aws/aws-sdk-go-v2 v1.47.3
 	github.com/aws/aws-sdk-go-v2/config v1.33.9
 	github.com/aws/aws-sdk-go-v2/service/s3 v1.114.3

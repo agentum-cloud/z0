@@ -1,6 +1,6 @@
 {
   "name": "@agentum-cloud/z0-ui",
-  "version": "0.7.0",
+  "version": "0.8.0",
   "private": true,
   "type": "module",
   "description": "The interface of a z0 app as a library: its list, record, form and actions for a page of your own, and the Vite preset that builds it.",
