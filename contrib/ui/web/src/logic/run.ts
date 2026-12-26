@@ -265,15 +265,16 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   }
 
   /**
-   * What was made with a record and is in this one answer alone (the key of an API key): the members the record has not when it is read again. One that it
-   * had before is none: the record has gone on since the answer, as a run of a flow does.
+   * What was made with a record and is in this one answer alone (the key of an API key): the members the record has not when it is read again. One that
+   * had this value before is none: the record has gone on since the answer, as a run of a flow does. By the value and not the name: a secret that is made
+   * anew twice on one screen is shown twice.
    */
   async function showOnce(doc: Doc | undefined, fields: readonly FieldDoc[], before?: Doc): Promise<void> {
     if (doc === undefined) return
-    const known = new Set([...fields.map(({ name }) => name), ...Object.keys(before ?? {})])
+    const known = new Set(fields.map(({ name }) => name))
     const more = Object.keys(doc).flatMap((name): readonly (readonly [string, string])[] => {
       const value = member(doc, name)
-      return typeof value === 'string' && !known.has(name) && !isStamp(name) ? [[name, value]] : []
+      return typeof value === 'string' && !known.has(name) && !isStamp(name) && (before === undefined || member(before, name) !== value) ? [[name, value]] : []
     })
     if (more.length === 0) return
     const now = await readAgain(doc)

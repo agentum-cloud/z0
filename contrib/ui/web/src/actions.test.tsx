@@ -198,6 +198,21 @@ describe('an action that runs at once', () => {
   })
 })
 
+describe('a secret that an action makes anew', () => {
+  it('is shown each time, also when the answer of the time before is still on the screen', async () => {
+    const more = { ...order, _controls: { ...order._controls, regenerate: { method: 'POST', href: `/orders/${id}/regenerate` } } }
+    let version = 1
+    open(() => ({ body: { ...more, version: ++version, secret: `secret-${String(version)}` } }), { read: () => ({ ...more, version }) })
+    for (const secret of ['secret-2', 'secret-3']) {
+      await press('Regenerate')
+      const shown = await screen.findByRole('alertdialog', { name: 'Keep this now: SO-1' })
+      expect(within(shown).getByLabelText<HTMLInputElement>('Secret').value).toBe(secret)
+      fireEvent.click(within(shown).getByRole('button', { name: 'I have kept it' }))
+      await noDialog()
+    }
+  })
+})
+
 describe('an action that asks first', () => {
   it('says what will happen in the words of the application, where it has some, and in no others', async () => {
     open(() => ({ body: paid }), { read: () => ({ ...order, _controls: { ...order._controls, cancel: { ...order._controls.cancel, description: 'The customer is told, and the goods go back.' } } }) })
