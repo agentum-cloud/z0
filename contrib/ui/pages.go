@@ -151,7 +151,8 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	h.Set("Content-Language", lang)
 	h.Add("Vary", "Accept-Language")
 	h.Add("Content-Security-Policy", fmt.Sprintf(csp, nonce))
-	h.Set("Cross-Origin-Opener-Policy", "same-origin-allow-popups") // a site that opened this page has no hold of its window, and cannot send it elsewhere later
+	// No Cross-Origin-Opener-Policy: the pages of the sign-in cannot have one, for a client may open them in a window of its own, and where it differs WebKit gives
+	// the next page a process of its own; on Linux one step in thirty from here to the login then never ended.
 	h.Set("X-Content-Type-Options", "nosniff")
 	if c.Refused {
 		w.WriteHeader(http.StatusForbidden)

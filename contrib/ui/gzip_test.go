@@ -127,8 +127,8 @@ func TestTheHeadOfThePage(t *testing.T) {
 				t.Errorf("with the cookie %q the head has not one %s\n%s", cookie, want, head)
 			}
 		}
-		if got := a.header.Get("Cross-Origin-Opener-Policy"); got != "same-origin-allow-popups" {
-			t.Errorf("Cross-Origin-Opener-Policy %q", got)
+		if got := a.header.Get("Cross-Origin-Opener-Policy"); got != "" {
+			t.Errorf("Cross-Origin-Opener-Policy %q: the way from here to the login hangs in WebKit (pages.go)", got)
 		}
 		fonts := preloads.FindAllStringSubmatch(head, -1)
 		if len(fonts) != 1 {

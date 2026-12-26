@@ -44,7 +44,6 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - z0 UI opens in about a third of the time on a slow line: its scripts, its stylesheets and the theme go out in gzip, those of your own build (`ui.Bundle`) too, and the font is asked for at once. The answers of the API and the page are not compressed ([docs/ui.md](docs/ui.md#the-pages) says why).
 - z0 UI shows a number as the person writes one: a `Decimal` always with its thousands marked, an `Int` from five digits on, or in a list when another of its column is; an `Int` that is the `Title()` of its record is its digits. An input, the address and the exact list of an approval keep it as the API has it.
 - `GET /app/theme.css` has no `ETag` any more: every answer under the prefix is `no-store`, so no browser had a copy to ask about.
-- The pages of z0 UI send `Cross-Origin-Opener-Policy: same-origin-allow-popups`.
 - The entry of the menu a person is on has a bar and is bold, and so has what it is in while that is closed: it is seen in a contrast theme of the system too. The menu folded to its icons scrolls, and shows what is under an entry in a panel beside it. A long name takes a second line.
 - On a phone the menu of z0 UI has a button that closes it, the back button closes it before it leaves the page, and its rows are 44 pixels high for a finger.
 
