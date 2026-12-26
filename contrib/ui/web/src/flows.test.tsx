@@ -4,7 +4,7 @@
 // @vitest-environment jsdom
 // The runs of the flows and the settings, in the whole app, against a service that holds one run: every way it can stand, what is said where this person may not
 // see a part of it, and what a hostile text does. The way through a real app is e2e/flows.spec.ts.
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../testdata/config.golden.json'
@@ -384,6 +384,25 @@ describe('a step of which nobody knows', () => {
     await says('The flow goes on by itself in a moment.')
     await waitFor(() => { expect(main()).toContain('is done, and the flow has not gone on since.') }, { timeout: 5000 })
     expect(button('Try again')).not.toBeNull()
+  })
+
+  it('ends in the run as it is by then, and what the answer still had of the stop is not taken for something that is shown once', async () => {
+    let settled = false
+    const goes = (more: object) => ({ body: { _links: { self: { href: PAGE } }, _fields: [], ...run(more) } })
+    const { asked } = open(PAGE, { ...unknown, answers: (a) => {
+      if (a.path === `${PAGE}/settle`) {
+        settled = true
+        return goes({ incident_code: 'outcome_unknown', version: 4, settlement: { node: 'approve', landed: true } })
+      }
+      return a.path === PAGE && settled ? goes({ status: 'completed', version: 6, node: undefined, incident_code: undefined, _controls: {} }) : undefined
+    } })
+    fireEvent.click(await screen.findByRole('button', { name: 'It was done…' }))
+    const before = asked.length
+    await agree('It was done')
+    await waitFor(() => { expect(screen.queryByRole('alertdialog')).toBeNull() })
+    await act(() => new Promise((resolve) => setTimeout(resolve, 50)))
+    expect(asked.slice(before).map(({ path }) => path)).toContain(`${PAGE}/settle`)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
   })
 
   it('may still arrive for a minute after it was sent', async () => {

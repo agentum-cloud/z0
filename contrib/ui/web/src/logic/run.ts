@@ -264,10 +264,13 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     return { done: false, trouble: key === undefined ? { ...what, kind: 'lost' } : { ...what, kind, key } }
   }
 
-  /** What was made with a record and is in this one answer alone (the key of an API key): the members the record has not when it is read again. */
-  async function showOnce(doc: Doc | undefined, fields: readonly FieldDoc[]): Promise<void> {
+  /**
+   * What was made with a record and is in this one answer alone (the key of an API key): the members the record has not when it is read again. One that it
+   * had before is none: the record has gone on since the answer, as a run of a flow does.
+   */
+  async function showOnce(doc: Doc | undefined, fields: readonly FieldDoc[], before?: Doc): Promise<void> {
     if (doc === undefined) return
-    const known = new Set(fields.map(({ name }) => name))
+    const known = new Set([...fields.map(({ name }) => name), ...Object.keys(before ?? {})])
     const more = Object.keys(doc).flatMap((name): readonly (readonly [string, string])[] => {
       const value = member(doc, name)
       return typeof value === 'string' && !known.has(name) && !isStamp(name) ? [[name, value]] : []
@@ -283,7 +286,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     drop(job)
     say(job, now)
     giveBack(job.from, job.key)
-    if (job.action.makes === undefined) void showOnce(now, job.target.fields)
+    if (job.action.makes === undefined) void showOnce(now, job.target.fields, job.target.doc)
     job.action.then?.()
     done.set(job.target.doc)
   }

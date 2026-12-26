@@ -75,6 +75,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Fixed
 
+- z0 UI said "Keep this now" and gave the code of the incident to copy, when a run of a flow went on at once after a person had said that a step was done. What the page showed of a record before is no longer taken for something that is shown once.
 - z0 UI called whoever has an id that is no UUID "somebody you may not see", and an agent "an agent". It says a short id and an address of mail between quotation marks, and of the URL of a program the host. A long id that is neither is said as before.
 - z0 UI told the person whose agent had asked for an approval that somebody else has to give it. They may, and the page says when their yes does not count.
 - On a phone z0 UI follows the device from light to dark while its menu is closed.
