@@ -23,6 +23,12 @@ const UNKNOWN_KEY = 'Viewport argument key "interactive-widget" not recognized a
 export const test = base.extend<{ watch: Watch }>({
   watch: [
     async ({ page }, use) => {
+      // What has just come into sight hears the keyboard a moment later (24 ms were seen in WebKit), and nobody answers what they see in a tenth of a second.
+      const press = page.keyboard.press.bind(page.keyboard)
+      page.keyboard.press = async (...key) => {
+        await page.waitForTimeout(100)
+        await press(...key)
+      }
       const seen: string[] = []
       const forgiven: RegExp[] = []
       page.on('console', (message) => {
