@@ -13,8 +13,6 @@ import (
 )
 
 // Effect is what an [Operation] does to the world.
-//
-// Experimental: see docs/stability.md.
 type Effect string
 
 const (
@@ -68,8 +66,6 @@ func Columns(s Interface) ([]FieldInfo, error) {
 
 // Operation is one thing the API can do, read as data: the same row the routes, the OpenAPI description and the hypermedia controls
 // are made from.
-//
-// Experimental: see docs/stability.md.
 type Operation struct {
 	Resource   string   `json:"resource,omitempty"` // the resource's name ("order"), "" for batch
 	Name       string   `json:"name"`               // "update", "approve"; with the resource, the key "order.update"
@@ -100,8 +96,6 @@ type Operation struct {
 }
 
 // FormField is one field of the form of an [Operation]: an entry of the _fields of the hypermedia documents, with the same JSON names.
-//
-// Experimental: see docs/stability.md.
 type FormField struct {
 	Name        string   `json:"name"`
 	Type        string   `json:"type"`
@@ -131,8 +125,6 @@ type FormField struct {
 // Operations lists every operation of schemas, the batch included, ordered by path and method as the OpenAPI description lists
 // them. The schemas are checked as [New] checks them, with the same errors. The options are those of the app, [WithPlugin] chiefly: they add a
 // row (Route true, Scope "routes:<ID>") for each route behind the token that overrides no action, the one source of a route's scope.
-//
-// Experimental: see docs/stability.md.
 func Operations(schemas []Interface, opts ...Option) ([]Operation, error) {
 	rs, err := resources(schemas)
 	if err != nil {

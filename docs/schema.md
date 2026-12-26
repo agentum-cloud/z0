@@ -1664,7 +1664,6 @@ for _, o := range ops {
 | `read` | changes nothing |
 | `write` | changes records (a delete can be restored) |
 | `high_impact` | an action declared with `HighImpact()`, or a delete (and its erase) the schema lists in its method `HighImpact() []z0.Op`: only `z0.OpDelete`; another operation or an empty list refuses the start |
-| `external`, `pure` | defined and reserved, no declaration sets them yet: a call that leaves the transaction; and no authority, no write, no outside call, no clock |
 
 A delete can be restored, but an app may say its own is high impact: a posted document, a user. The row is the one source, and no other operation has a member:
 
@@ -1697,7 +1696,7 @@ A workflow designer, an admin screen or an agent draws every operation as a node
 |---|---|
 | `Label` | "Approve order", the summary of its OpenAPI operation |
 | `Description` | the action's `Comment`, else the resource's, else empty |
-| `Group` | the resource; empty for `batch` |
+| `Group` | the resource, as `Resource` says it; empty for `batch` |
 | `Fields` | the input form, as `z0.FormField`: the `_fields` entries the hypermedia control of the operation carries |
 | `InputSchema` | the JSON Schema of the body, absent when it has none; for a patch a field may be `null`, which removes it |
 | `OutputSchema` | the JSON Schema of the success answer: the record, a page of records, or the batch answer; absent for none |
@@ -1744,14 +1743,16 @@ A test makes the server answer every code and checks each against its row. `inva
 **`resources`** has, for each resource:
 
 - `actions`, the names a policy row uses: the name of every row, and `read` for a get and a list together;
-- `fields`, what a `Where` of a policy accepts: every declared field but a Secret, and the system columns `id`, `created_at`, `updated_at`, `created_by`, `updated_by`, `created_kind` and `created_via`. Each has:
-  - its `kind`, and its `enum` values;
-  - the comparisons its type takes: `eq`, `in`, and `gt`, `gte`, `lt`, `lte` for an Int, a Time, a Date and a Decimal;
+- `fields`, what a condition may read: every declared field but a Secret, and the system columns `id`, `version`, `created_at`, `updated_at`, `created_by`, `updated_by`, `created_kind` and `created_via`. Each has:
+  - its `name`, its `kind`, and the values of an Enum in `enum`;
+  - `cmps`, the comparisons its type takes: `eq`, `in`, and `gt`, `gte`, `lt`, `lte` for an Int, a Time, a Date and a Decimal;
   - `query: true` when the list's query string takes it too, that is a field declared `Filter()` or `id`, `created_at`, `updated_at`.
 
 Both are read from the code that checks them, never from a second list. A test builds a scope for every listed field and comparison on both stores.
 
-**Not in the catalogue**: the settings of a flow node (its place on a canvas, notes, retry, `on_error`), an icon, and the settings registry (`x-z0-settings`). These are Experimental, like the rest of the catalogue: the member names may change in a minor release.
+**Not in the catalogue**: the settings of a flow node (its place on a canvas, notes, retry, `on_error`), an icon, and the settings registry, which is `x-z0-settings` of `/openapi.json` ([settings.md](settings.md)).
+
+The names of the members, in Go and in the JSON, are promised, but for `Group` and `Outputs`; more may be added ([stability.md](stability.md)).
 
 ## 7. What is not public
 

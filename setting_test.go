@@ -13,6 +13,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"slices"
 	"strings"
 	"sync/atomic"
@@ -124,6 +125,35 @@ func TestAKeyOfTwoModulesIsRefused(t *testing.T) {
 	}
 	if _, err := pgNew(t, []Interface{Memo{}}, append(allowAllSeed([]Interface{Memo{}}), plugSettings(sMax, sDur, sOn, sTag, sFix))...); err != nil {
 		t.Fatalf("right declarations are refused: %v", err)
+	}
+}
+
+// A key of 100 characters and a qualifier of 64 are the longest there are, and are taken.
+func TestTheLongestKeyOfASettingIsTaken(t *testing.T) {
+	t.Parallel()
+	s := &Setting[bool]{Key: "t.api_2.a" + strings.Repeat("9_", 45) + "z"}
+	if err := s.declFault(); len(s.Key) != 100 || err != nil {
+		t.Errorf("a key of %d characters: %v", len(s.Key), err)
+	}
+	if err := CheckSetting(snapOf(t, nil, s), s.Key+"@"+strings.Repeat("a-9_", 16), json.RawMessage("true")); err != nil {
+		t.Errorf("a qualifier of 64 characters: %v", err)
+	}
+}
+
+// LookupSetting is the declaration of a key, whichever qualifier it carries, and false for a key nobody declared.
+func TestLookupSettingSaysTheDeclaration(t *testing.T) {
+	t.Parallel()
+	hidden := &Setting[bool]{Key: "t.api.hidden", Redacted: true}
+	ctx := snapOf(t, nil, sMax, hidden)
+	for key, want := range map[string]SettingInfo{
+		"t.api.max_page": {Key: "t.api.max_page", Live: true}, "t.api.max_page@acme": {Key: "t.api.max_page", Live: true}, "t.api.hidden": {Key: "t.api.hidden", Redacted: true},
+	} {
+		if got, ok := LookupSetting(ctx, key); !ok || got != want {
+			t.Errorf("%s: %+v %v, want %+v", key, got, ok, want)
+		}
+	}
+	if got, ok := LookupSetting(ctx, "t.api.nope"); ok {
+		t.Errorf("a key nobody declared: %+v", got)
 	}
 }
 
@@ -490,6 +520,11 @@ func TestCommittedOfTheSettingsResource(t *testing.T) {
 	ctx := withSettings(context.Background(), a.snap)
 	if v, err := sMax.Committed(ctx); v != 9 || err != nil || sMax.Get(ctx) != 50 {
 		t.Errorf("outside a Hook: %d %v (Get %d), want the stored 9 while the snapshot holds 50", v, err, sMax.Get(ctx))
+	}
+	// the Hook reads in the transaction of its write: what an operation of the same batch stored before it is there, and nowhere else yet
+	b2, ts := postgresApp(t, []Interface{Ovr{}, Peek{}}, plugSettings(sMax), plugSettingsResource("ovrs"))
+	if c, b := send(t, "POST", ts.URL+"/batch", `{"operations":[{"resource":"ovrs","op":"create","body":{"key":"t.api.max_page","value":"8"}},{"resource":"peeks","op":"create","body":{}}]}`, ""); c != 200 || !strings.Contains(b, `"tag":"8"`) {
+		t.Errorf("in a Hook of the batch that stores it: %d %s, want the 8 (Get %d)", c, b, sMax.Get(withSettings(context.Background(), b2.snap)))
 	}
 }
 
@@ -1099,16 +1134,16 @@ func TestCommittedReadsAnOutOfBoundsRowItsBoundsTake(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	release := func(s AnySetting) *httptest.Server {
+	release := func(s AnySetting) (*App, *httptest.Server) {
 		a, err := New(schemas, append(allowTables(schemas...), WithPool(pool), plugSettingsResource("bnd_ovrs"), plugSettings(s))...)
 		if err != nil {
 			t.Fatal(err)
 		}
 		ts := httptest.NewServer(a)
 		t.Cleanup(func() { ts.Close(); a.Close() })
-		return ts
+		return a, ts
 	}
-	wide := release(bndLimit)
+	a, wide := release(bndLimit)
 	c, b := send(t, "POST", wide.URL+"/bnd_ovrs", `{"key":"t.api.bnd","value":"50"}`, "")
 	var rec struct{ ID string }
 	if err := json.Unmarshal([]byte(b), &rec); c != 201 || err != nil {
@@ -1120,6 +1155,12 @@ func TestCommittedReadsAnOutOfBoundsRowItsBoundsTake(t *testing.T) {
 	}
 	if _, b := send(t, "POST", wide.URL+"/bnd_peeks", `{}`, ""); !strings.Contains(b, `"tag":"50"`) {
 		t.Errorf("Committed in a Hook of the wide release: %s, want the stored 50", b)
+	}
+	if v, err := bndLimit.Committed(withSettings(t.Context(), a.snap)); v != 50 || err != nil {
+		t.Errorf("Committed outside a Hook of the wide release: %d %v, want the stored 50", v, err)
+	}
+	if m, err := a.snap.src.load(t.Context()); string(m[bndLimit.Key]) != "50" || err != nil { // what each poll of the wide release reads
+		t.Errorf("the poll of the wide release reads %s %v, want the stored 50", m[bndLimit.Key], err)
 	}
 }
 
@@ -1274,7 +1315,7 @@ func TestWithoutSettingsAnAppAnswersTheDefaults(t *testing.T) {
 
 func TestOpenAPIListsTheSettings(t *testing.T) {
 	t.Parallel()
-	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(sMax, sDur, sOn, sTag))
+	_, ts := postgresApp(t, []Interface{Tuned{}}, plugSettings(sMax, sDur, sOn, &Setting[string]{Key: "t.api.mode", Default: "a", OneOf: []string{"a", "b"}, Live: true, Doc: "Which"}))
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]map[string]any `json:"x-z0-settings"`
@@ -1282,12 +1323,20 @@ func TestOpenAPIListsTheSettings(t *testing.T) {
 	if err := json.Unmarshal([]byte(b), &doc); err != nil || len(doc.S) != 12 { // the four and the eight of core
 		t.Fatalf("%v %v", err, doc.S)
 	}
-	d := fmt.Sprint(doc.S["t.api.wait"])
-	if !strings.Contains(d, "x-z0-unit:ms") || !strings.Contains(d, "maximum:60000") || !strings.Contains(d, "minimum:1000") || !strings.Contains(fmt.Sprint(doc.S["t.api.wait"]["default"]), "2000") {
-		t.Errorf("duration: %v", d)
-	}
-	if d := fmt.Sprint(doc.S["t.api.mode"]); !strings.Contains(d, "enum:[a b]") || !strings.Contains(d, "live:true") || strings.Contains(d, "scope:") { // no scope member: who may write a key is a row of the policy
-		t.Errorf("string: %v", d)
+	// every member there is, and no scope: who may write a key is a row of the policy
+	for key, want := range map[string]string{
+		"t.api.max_page": `{"schema":{"type":"integer","minimum":1,"maximum":100},"default":50,"live":true,"redacted":false,"description":""}`,
+		"t.api.wait":     `{"schema":{"type":"integer","minimum":1000,"maximum":60000,"x-z0-unit":"ms"},"default":2000,"live":true,"redacted":false,"description":""}`,
+		"t.api.on":       `{"schema":{"type":"boolean"},"default":true,"live":true,"redacted":false,"description":""}`,
+		"t.api.mode":     `{"schema":{"type":"string","enum":["a","b"]},"default":"a","live":true,"redacted":false,"description":"Which"}`,
+	} {
+		var w map[string]any
+		if err := json.Unmarshal([]byte(want), &w); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(doc.S[key], w) {
+			t.Errorf("%s: %v, want %v", key, doc.S[key], w)
+		}
 	}
 }
 

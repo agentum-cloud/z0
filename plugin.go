@@ -70,14 +70,15 @@ type Plugin struct {
 	// Routes are the routes the plugin serves itself, each declared with its operationId, its way of authenticating and its OpenAPI entry
 	// (Experimental): the one way to mount an http.Handler (see [Route]).
 	Routes []Route
-	// Settings register the plugin's settings (Experimental); every key begins with Name and a dot. A bad declaration or a key given twice, by
+	// Settings register the plugin's settings; every key begins with Name and a dot. A bad declaration or a key given twice, by
 	// one plugin or two, is refused by [New] and by [Run] (exit 2). Without a settings module every [Setting.Get] answers its default.
 	Settings []AnySetting
-	// SettingsResource says the resource named SettingsResource (its name or its plural) holds the overrides of the settings (Experimental):
-	// a String `key` that is Unique, a String `value` (the JSON text of the value) and an Enum `status` with `active`. Core reads the rows
-	// whose status is active, as itself with no rule, at the start and again every second, so a change of a Live setting applies on every
-	// instance within a second. Core writes the resource only, when it has a Bool `redacted`, at each start to stamp it on every row (whether
-	// the key is Redacted or not declared now); a module that stores the values for the API does the rest (contrib/settings).
+	// SettingsResource says the resource named SettingsResource (its name or its plural) holds the overrides of the settings: a String
+	// `key` that is Unique, a String `value` (the JSON text of the value) and an Enum `status` with `active`. Core reads the rows whose status is
+	// `active` or `out_of_bounds`, as itself with no rule, at the start and again every second, so a change of a Live setting applies on every
+	// instance within a second. Core writes the resource at each start alone, to stamp a Bool `redacted` it has (whether the key is Redacted or
+	// not declared now) and the status `out_of_bounds` it has (an active row whose value the declaration of now refuses, `active` again when it
+	// takes it); a module that stores the values for the API does the rest (contrib/settings).
 	SettingsResource string
 	// LoginMethods declare the methods of a login that the plugin writes into the amr of its tokens: the values a
 	// `$request.amr` cell of a permission table may name. A table whose cell names another (`$request.amr has "mfa "`, a typo) is refused at

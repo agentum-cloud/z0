@@ -43,7 +43,6 @@ import (
 // settings with one key, a bound that does not hold or a bad key refuse the start ([New], and [Run] with exit 2).
 //
 // [Setting.Get] never answers a value outside the bounds declared now, and never fails: where nothing is stored, it answers Default.
-// Experimental: see docs/stability.md.
 type Setting[T ~int | ~int64 | ~bool | ~string] struct {
 	Key      string
 	Default  T
@@ -125,7 +124,6 @@ func withPathDepth(rs []model.Resource) []model.Resource {
 var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll, flowEachMax, eraseAfter, keepFor, eraseSetMax}
 
 // AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithPlugin] takes it.
-// Experimental: see docs/stability.md.
 type AnySetting interface{ decl() settingDecl }
 
 // settingDecl is what the registry keeps of a *Setting[T], without its type.
@@ -362,7 +360,6 @@ func (s *Setting[T]) Get(ctx context.Context) T {
 // reads what this write writes. Elsewhere it reads the one row of the key in a read-only transaction of its own (REPEATABLE READ):
 // the value committed at that instant, which another transaction may change right after. A source that is not the settings resource is
 // read whole, once.
-// Experimental: see docs/stability.md.
 func (s *Setting[T]) Committed(ctx context.Context) (T, error) { return s.committedAt(ctx, s.Key) }
 
 // committedAt is Committed for the row of key, which is s.Key or s.Key with a qualifier ("module.area.name@q"): core reads the retention
@@ -416,7 +413,6 @@ func (e *settingFault) Error() string { return e.path + ": " + e.detail }
 // one. An unknown key and a value outside the bounds are refused, with the pointer /value. A key may carry a qualifier,
 // "module.area.name@q" (q of [a-z0-9_-], at most 64): it is checked against the declaration of the key without it. It needs the
 // context of a request of the app (the Hook's).
-// Experimental: see docs/stability.md.
 func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error {
 	snap := settingsFrom(ctx)
 	if snap == nil {
@@ -756,7 +752,6 @@ func settingsFrom(ctx context.Context) *settingSnap {
 }
 
 // SettingInfo is what a module that stores settings needs of a declaration: whether it applies at once, and whether its value is for every reader.
-// Experimental: see docs/stability.md.
 type SettingInfo struct {
 	Key      string // the declared key, without a qualifier
 	Live     bool
@@ -767,7 +762,6 @@ type SettingInfo struct {
 // LookupSetting is the declaration of key (a qualifier, "@q", is cut), false when the app declares none. It needs the context of a
 // request of the app (the Hook's or the Rule's). A module that stores values decides who sees a row by the declaration NOW, never by a copy
 // kept in the row.
-// Experimental: see docs/stability.md.
 func LookupSetting(ctx context.Context, key string) (SettingInfo, bool) {
 	snap := settingsFrom(ctx)
 	if snap == nil {

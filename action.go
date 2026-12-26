@@ -74,7 +74,6 @@ func (m Action) served() Action { m.m.Served = &model.Served{}; return m }
 // Comment says what the action does, in words, for people and agents. It is the description of its operation in OpenAPI and in the catalogue, and of
 // its control in the hypermedia document: with [Action.HighImpact], z0 UI, the explorer and an agent show it to a person before they say yes. So write
 // what happens to whom, in their words ("They are signed out everywhere"), and name no field, handler or flow. It is 1 to 500 characters.
-// Experimental: see docs/stability.md.
 func (m Action) Comment(text string) Action {
 	if p := commentProblem(text); p != "" {
 		m.bad = p

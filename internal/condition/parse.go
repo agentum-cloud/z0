@@ -39,7 +39,7 @@ const (
 )
 
 // Fault is one place of a document that fails: Field is a JSON Pointer (RFC 6901) to it ("" is the document), Code is stable and
-// Detail is for a person. The JSON of a Fault is an item of the errors of a 400 invalid_record.
+// Detail is for a person. The save of a flow answers each as an item of the errors of its 422.
 type Fault struct {
 	Field  string `json:"field,omitempty"`
 	Code   string `json:"code"`

@@ -29,19 +29,8 @@ type clockException struct {
 	Close  int
 }
 
-// The resets of v0.6.0 are the rows of v0.4.0 that v0.5.0 changed; they close at v0.8.0. The resets of v0.7.0 are the rows of v0.5.0 that v0.7.0
-// changes (the CHANGELOG line its row names); they close at v0.9.0.
+// The resets of v0.7.0 are the rows of v0.5.0 that v0.7.0 changed (the CHANGELOG line its row names); they close at v0.9.0.
 var clockExceptions = map[string]clockException{
-	"Comment of an action and of a schema":                                  {"Move became Action, whose own clock was reset", 8},
-	"Operations, Operation, Effect":                                         {"Op, Result and Sets are new; EffectExternal and EffectPure are gone", 8},
-	"Plugin.SettingsResource, LookupSetting, SettingInfo":                   {"SettingInfo lost Scope and HighImpact; DeclaredSettings is gone", 8},
-	"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting": {"Setting lost Scope and HighImpact; WithSettings is the field Settings of Plugin", 8},
-	"The fault codes of a condition":                                        {"four codes are gone", 8},
-	"The settings member of the OpenAPI document":                           {"a declaration lost scope and high_impact", 8},
-	"`GET /catalogue.json`":                                                 {"the compact view and the link of the entry are new", 8},
-	"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`":                                                                                                        {"the column state is status", 8},
-	"FormField (with its members Strict, Precision, Scale, Accept, MaxSize, Label, Title, List, MinItems, MaxItems), and the Operation members Label, Description, Group, Fields, Query, InputSchema, OutputSchema, Outputs": {"Query, List, MinItems and MaxItems are new", 8},
-
 	"Route, Plugin.Routes": {"a control and a row of the catalogue say what a route that overrides an action takes, an override that is a Form is refused, and NoControl and AsksRows are new", 9},
 	"Search, WithSearchFold, RefoldSearch, the `_contains` parameter and the folded column":                                  {"Search() finds any part of a text by _contains, where it found its first letters by _prefix, its index needs pg_trgm, and a fold must keep the parts of a text", 9},
 	"The options and the search of a Ref filter in the search control, and the OpenAPI member x-z0-options of its parameter": {"search names the _contains parameter, where it named the prefix one", 9},
@@ -67,8 +56,8 @@ var renamed = map[string]string{
 	"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting": "Setting, AnySetting, WithSettings, CheckSetting",
 	"File, MaxSize, Accept, Storage, Plugin.Storage":                        "File, MaxSize, Accept, Storage, WithStorage",
 	"Plugin.SettingsResource, LookupSetting, SettingInfo":                   "WithSettingsResource, LookupSetting, DeclaredSettings, SettingInfo",
-	"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`":                                                                                                        "`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_state_created_at_idx`",
-	"FormField (with its members Strict, Precision, Scale, Accept, MaxSize, Label, Title, List, MinItems, MaxItems), and the Operation members Label, Description, Group, Fields, Query, InputSchema, OutputSchema, Outputs": "FormField, and the Operation members Label, Description, Group, Fields, InputSchema, OutputSchema, Outputs",
+	"`z0_files`, `z0_file_chunks`":                                          "`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`",
+	"FormField, and the Operation members Label, Description, Fields, Query, InputSchema, OutputSchema": "FormField (with its members Strict, Precision, Scale, Accept, MaxSize, Label, Title, List, MinItems, MaxItems), and the Operation members Label, Description, Group, Fields, Query, InputSchema, OutputSchema, Outputs",
 }
 
 // deleted lists the rows Experimental at the newest tag whose surface is gone (its CHANGELOG line says so). A row that lost one of its names is
@@ -80,10 +69,11 @@ var deleted = []string{
 	"Action, Act, Action.Sets, Actions(), Action.Target", "Plugin.SettingsResource, LookupSetting, DeclaredSettings, SettingInfo",
 }
 
-// closed lists the rows Experimental at the newest tag that are Not promised now: a name of z0's own that the code still has. Closing a row ends its
-// clock as a delete does, so it is said here and never by the tier alone.
+// closed lists the rows Experimental at the newest tag, and the part of one that was split, that are Not promised now: a name of z0's own that the
+// code still has. Closing a row ends its clock as a delete does, so it is said here and never by the tier alone.
 var closed = []string{
 	"`z0.write`", "`z0_outbox_message_id_key`, the view outbox_messages", "`z0_outbox_instances`", "`z0_folds`", "`z0_outbox_revision`",
+	"`z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`",
 }
 
 // closedUnsaid lists the rows Experimental in was, the page at the newest tag, that are Not promised in now and not on the list, and those of the list that are not.
@@ -242,16 +232,6 @@ func rowOf(doc, name string) string {
 func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
 	t.Parallel()
 	want := map[string]int{
-		"Comment of an action and of a schema":                                  8,
-		"Operations, Operation, Effect":                                         8,
-		"Plugin.SettingsResource, LookupSetting, SettingInfo":                   8,
-		"Setting, Setting.Committed, AnySetting, Plugin.Settings, CheckSetting": 8,
-		"The fault codes of a condition":                                        8,
-		"The settings member of the OpenAPI document":                           8,
-		"`GET /catalogue.json`":                                                 8,
-		"`z0_files`, `z0_file_chunks`, `z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`":                                                                                                        8,
-		"FormField (with its members Strict, Precision, Scale, Accept, MaxSize, Label, Title, List, MinItems, MaxItems), and the Operation members Label, Description, Group, Fields, Query, InputSchema, OutputSchema, Outputs": 8,
-
 		"Route, Plugin.Routes": 9,
 		"Search, WithSearchFold, RefoldSearch, the `_contains` parameter and the folded column":                                  9,
 		"The options and the search of a Ref filter in the search control, and the OpenAPI member x-z0-options of its parameter": 9,

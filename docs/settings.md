@@ -2,7 +2,7 @@
 
 A **setting** is a choice of the product that an administrator may change: the page size at most, how long a request waits, whether a feature is on.
 
-Whoever owns the choice declares it once, in Go, with its type, its bounds, its default, and whether a change applies at once or at the next start. Code reads it with `Get`. Settings are Experimental ([stability](stability.md)).
+Whoever owns the choice declares it once, in Go, with its type, its bounds, its default, and whether a change applies at once or at the next start. Code reads it with `Get`. [stability](stability.md) says what is promised of them.
 
 ```go
 var MaxPage = &z0.Setting[int]{

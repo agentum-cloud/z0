@@ -378,7 +378,7 @@ func TestTheCommentOfANameSaysExperimentalWhereItsRowDoes(t *testing.T) {
 			n[cells[1]]++
 		}
 	}
-	if n["Promised"] < 120 || n["Experimental"] < 18 {
+	if n["Promised"] < 135 || n["Experimental"] < 10 {
 		t.Fatalf("the rows give %v names: the test reads too few", n)
 	}
 	for _, name := range slices.Sorted(maps.Keys(docs)) {

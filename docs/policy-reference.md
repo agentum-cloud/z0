@@ -582,7 +582,9 @@ A token with no scope of the resource gets the 404 of an absent id whatever the 
 
 A condition is a tree written as JSON: the `when` of every row is one. So a flow, a grant or a table can hold it as data, check it before it is published, and bind it to the values of one run.
 
-Its operators and inputs are Promised, its fault codes and the rest of a table Experimental ([stability.md](stability.md)). No Go name of z0 reads or judges one: z0 checks it when the table or the flow that holds it is saved, and binds it at every judgement.
+Its operators, its inputs and how it is judged are Promised, and the codes of its faults where a flow holds it; the rest of a table is Experimental ([stability.md](stability.md)).
+
+No Go name of z0 reads or judges one: z0 checks it when the table or the flow that holds it is saved, and binds it at every judgement.
 There is one evaluator: a bound condition is a filter of constants, which the Go check of a write and the SQL compiler of a list and a get judge alike.
 
 ### The grammar
@@ -768,7 +770,7 @@ It does not help when the record judged has no team. "Is there one" written as a
 
 A save of a decision version (a create) first resolves the flows a table names (`flow_ref_misplaced`, `unknown_flow`: the sources `$actor.id`, `$actor.via` and the stamps `created_by` and `updated_by`). Then it checks the table against the app and does one of two:
 
-- **it refuses it**: 422, every fault at its pointer;
+- **it refuses it**: 422 `hook_refused`, whose `detail` names the first fault, with the JSON Pointer of the row or the input it is in, and says how many more there are;
 - **it keeps it with its warnings**: `decision_version.warnings`, a list of `{field, code, detail}` (`field` a JSON Pointer, as a fault's). The save writes it (a client's value is replaced), and a GET, a list, the explorer and MCP show it.
 
 **The bounds** are counted for each action, at the worst the table can give it (["The ceiling of the core"](#what-a-policy-does-not-do)): 16 aggregates or lists that name the record judged (a correlated read), or read one that does.
@@ -820,13 +822,14 @@ So any `$request.token` atom, whatever it tests, silences `person_not_direct`: i
 
 ### What is refused when the document is read
 
-The error lists every fault, not the first, each at the JSON Pointer of the member at fault. Refused are:
+**A flow** that is refused has every fault, up to 20, in the `errors` of its 422 `hook_refused`: the code, and the JSON Pointer of the member at fault.
+**A table** has no `errors` yet: its `detail` names the first fault, by the pointer of the row or the input, and counts the rest. Refused are:
 
 - a document that is not JSON, or over 256 KiB, and a repeated member name;
 - two operators in one node, and an unknown member (`unknown_key`): `neq`, `nin`, `nor` (a `not` takes one condition), and `exists` (the node is gone);
 - an empty group or list, and an `in` or `not_in` of over 200 values;
 - a list, an object or `null` as a value (but the `null` of an `eq` or a `ne`);
-- a nesting deeper than 4, and more than 64 nodes.
+- a nesting deeper than 4, and more than 327 nodes.
 
 There is no function but the four operations, the aggregates and the built-in functions above (an app adds none), and no expression language.
 Any other computed value is the output of a step of a flow, a `Generated()` field or a Hook, and the condition compares it.
@@ -837,7 +840,7 @@ The canonical form z0 writes (members in a fixed order, no space) parses to the 
 {"all":[{"field":"amount","gt":{"ref":"$trigger.amount"}},{"field":"placed","gte":{"now":"-72h"}}]}
 ```
 
-A bad document and the body that says why (a 400 `invalid_record` carries the same `errors`):
+A bad document and its faults, as the `errors` of a flow name them (there each pointer begins with the place of the condition, `/definition/steps/0/when`):
 
 ```json
 {"errors":[{"field":"/all/0","code":"two_operators","detail":"a condition has one operator, not 2"},{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, intersects, subset, superset, all, any or not"},{"field":"/all/2/gte/now","code":"calendar_unit","detail":"\"-3d\" has a calendar unit: use hours, minutes and seconds (a day is 24h only on some days)"}]}
@@ -848,6 +851,8 @@ The codes of a document:
 - its form: `invalid_json`, `too_large`, `too_deep`, `too_many_nodes`, `too_many_members`, `duplicate_key`, `unknown_key`;
 - a node: `two_operators`, `missing_operator`, `missing_field`, `empty_group`, `empty_list`, `list_too_long`;
 - a value: `wrong_type`, `value_not_scalar`, `bad_reference`, `bad_duration`, `calendar_unit`, `bad_name`, `forbidden_character`.
+
+A save meets three of them before the condition is read: a body that is no JSON, or repeats a member name, is 400 `invalid_body`, and a text with a NUL is 400 `invalid_record`.
 
 ### The check, at the save
 

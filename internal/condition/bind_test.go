@@ -287,8 +287,18 @@ func TestNullBindsNull(t *testing.T) {
 		`{"field": "owner", "in": [{"ref": "$actor.owner"}, {"ref": "$trigger.owner"}]}`,
 		`{"any": [{"field": "region", "eq": {"ref": "$actor.region"}}]}`,
 	} {
-		if ok, err := judge(t, doc, e, rec); err != nil || ok {
-			t.Errorf("%s judges %v (%v) a record of zero values, want false", doc, ok, err)
+		// neither it nor its negation holds, of a record of zero values and of one whose fields are NULL too: a NULL equals no other
+		for _, c := range []string{doc, `{"not": ` + doc + `}`} {
+			for _, r := range []map[string]any{rec, {}} {
+				if ok, err := judge(t, c, e, r); err != nil || ok {
+					t.Errorf("%s judges %v (%v) the record %v, want false", c, ok, err, r)
+				}
+			}
+		}
+	}
+	for doc, want := range map[string]bool{`{"field": "region", "eq": null}`: true, `{"field": "region", "ne": null}`: false} { // the two that ask for it
+		if ok, err := judge(t, doc, e, map[string]any{}); err != nil || ok != want {
+			t.Errorf("%s of a NULL: %v (%v), want %v", doc, ok, err, want)
 		}
 	}
 	e = env(map[string]any{"owner": nil}, map[string]any{"owner": rec["owner"]}, nil)

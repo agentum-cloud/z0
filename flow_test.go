@@ -683,6 +683,70 @@ func TestSaveRefusals(t *testing.T) {
 	}
 }
 
+// TestTheFaultsOfAConditionOfAFlowAreInItsErrors: a save that is refused for a condition is a 422 whose errors have the code of the fault and
+// the pointer of the member at fault. A program tells the author by these words, so each is written out here.
+func TestTheFaultsOfAConditionOfAFlowAreInItsErrors(t *testing.T) {
+	t.Parallel()
+	_, save := definitionAppOf(t, RefundRequest{}, Payout{}, Fine{})
+	const atom = `{"field":"$input.amount","gt":0}`
+	members := ""
+	for c := 'a'; c < 'p'; c++ {
+		members += `,"m` + string(c) + `":1`
+	}
+	full := `{"any":[` + strings.Repeat(atom+",", 199) + atom + `]}`
+	for name, c := range map[string]struct{ when, code, at string }{
+		"a long text":       {`{"field":"$input.channel","eq":"` + strings.Repeat("x", 2000) + `"}`, "too_large", "/eq"},
+		"a deep tree":       {strings.Repeat(`{"all":[`, 5) + atom + strings.Repeat(`]}`, 5), "too_deep", "/all/0/all/0/all/0/all/0/all"},
+		"a wide tree":       {`{"all":[` + full + `,` + full + `]}`, "too_many_nodes", "/all/1/any/124"},
+		"many members":      {`{"field":"$input.amount","gt":0` + members + `}`, "too_many_members", ""},
+		"a wrong type":      {`{"all":1}`, "wrong_type", "/all"},
+		"an unknown member": {`{"field":"$input.amount","gt":0,"x":1}`, "unknown_key", "/x"},
+		"two operators":     {`{"field":"$input.amount","gt":0,"lt":1}`, "two_operators", ""},
+		"no operator":       {`{"field":"$input.amount"}`, "missing_operator", ""},
+		"no field":          {`{"gt":0}`, "missing_field", ""},
+		"an empty group":    {`{"any":[]}`, "empty_group", "/any"},
+		"an empty list":     {`{"field":"$input.channel","in":[]}`, "empty_list", "/in"},
+		"a long list":       {`{"field":"$input.channel","in":[` + strings.Repeat(`"a",`, 200) + `"a"]}`, "list_too_long", "/in"},
+		"a bad reference":   {`{"field":"$input.channel","eq":{"ref":"x"}}`, "bad_reference", "/eq/ref"},
+		"no duration":       {`{"field":"$input.created_at","gt":{"now":"soon"}}`, "bad_duration", "/gt/now"},
+		"a day":             {`{"field":"$input.created_at","gt":{"now":"-3d"}}`, "calendar_unit", "/gt/now"},
+		"a bad name":        {`{"field":"a.b","eq":1}`, "bad_name", "/field"},
+		"an unknown field":  {`{"field":"$input.nope","eq":1}`, "unknown_path", "/field"},
+		"another kind":      {`{"field":"$input.amount","gt":"x"}`, "kind_mismatch", "/gt"},
+		"a Secret":          {`{"field":"$input.pin","eq":"1"}`, "secret_field", "/field"},
+		"a list as a value": {`{"field":"$input.amount","gt":[1]}`, "value_not_scalar", "/gt"},
+		"no value of it":    {`{"field":"$input.status","eq":"nope"}`, "bad_value", "/eq"},
+		"in a group":        {`{"all":[` + atom + `,{"field":"$input.status","eq":"nope"}]}`, "bad_value", "/all/1/eq"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			code, body := save(`{` + onCreate + `"steps":[{"stepId":"w","delay":"1h","when":` + c.when + `}]}`)
+			conditionRefused(t, code, body, c.code, "/definition/steps/0/when"+c.at)
+		})
+	}
+	code, body := save(`{"trigger":{"type":"fine.create"},"steps":[{"stepId":"w","delay":"1h","when":{"field":"$input.price","gt":0.001}}]}`)
+	conditionRefused(t, code, body, "scale_exceeded", "/definition/steps/0/when/gt")
+	if code, body = save(`{` + onCreate + `"steps":[{"stepId":"w","delay":"1h","when":` + atom + `}]}`); code != 201 {
+		t.Errorf("the control: %d %s", code, body)
+	}
+}
+
+// Fine has a decimal, whose digits a condition may not pass.
+type Fine struct{ Schema }
+
+func (Fine) Fields() []Field { return []Field{Decimal("price", 8, 2)} }
+
+// conditionRefused says the save was refused with this one fault.
+func conditionRefused(t *testing.T, code int, body, want, pointer string) {
+	t.Helper()
+	var a struct {
+		Code   string
+		Errors []struct{ Code, Field string }
+	}
+	if err := json.Unmarshal([]byte(body), &a); err != nil || code != 422 || a.Code != "hook_refused" || len(a.Errors) != 1 || a.Errors[0].Code != want || a.Errors[0].Field != pointer {
+		t.Errorf("%d %.400s, want a 422 hook_refused with %s at %s", code, body, want, pointer)
+	}
+}
+
 // TestAnUnknownOperationIdListsTheCloseOnes: the refusal keeps its code and its pointer and says which ids a step may call that share the
 // most words with the one it gave (at most 12, only ones the save would accept); a caller the table refuses is told none of them.
 func TestAnUnknownOperationIdListsTheCloseOnes(t *testing.T) {

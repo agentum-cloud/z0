@@ -287,6 +287,96 @@ func TestTheCatalogueRouteRefusesWhatItDoesNotKnow(t *testing.T) {
 	}
 }
 
+// TestTheMembersOfTheCatalogueAreSpelled: the names a program reads, in Go and in the JSON, each written out here, so a rename of one is seen
+// by more than a file that is written anew. A member that is added is not in the list and passes.
+func TestTheMembersOfTheCatalogueAreSpelled(t *testing.T) {
+	t.Parallel()
+	for typ, want := range map[reflect.Type]string{
+		reflect.TypeFor[Operation](): "Resource resource Name name ID id Method method Path path Effect effect Op op Result result Scope scope From from To to Input input " +
+			"Sets sets Idempotent idempotent IfMatch if_match Errors errors Label label Description description Fields fields Query query InputSchema input_schema OutputSchema output_schema",
+		reflect.TypeFor[FormField](): "Name name Type type Required required Default default Options options List list MinItems minItems MaxItems maxItems MinLength minLength " +
+			"MaxLength maxLength Minimum minimum Maximum maximum WriteOnly writeOnly ReadOnly readOnly Immutable immutable Description description Strict strict " +
+			"Precision precision Scale scale Accept accept MaxSize maxSize Label label Title title",
+	} {
+		for pair := range slices.Chunk(strings.Fields(want), 2) {
+			f, ok := typ.FieldByName(pair[0])
+			if name, _, _ := strings.Cut(f.Tag.Get("json"), ","); !ok || name != pair[1] {
+				t.Errorf("%s.%s: there %v, in JSON %q, want %q", typ.Name(), pair[0], ok, name, pair[1])
+			}
+		}
+	}
+	if got := []Effect{EffectRead, EffectWrite, EffectHighImpact}; !slices.Equal(got, []Effect{"read", "write", "high_impact"}) {
+		t.Errorf("the words of an effect: %q", got)
+	}
+
+	opts := append(allowTables(Docket{}), withHandler(th("mailer", func(context.Context, http.Handler, Event) error { return nil })))
+	a, err := New([]Interface{Docket{}}, append(opts, pgStore(t, []Interface{Docket{}}, opts...))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	get := func(query string) (doc map[string][]map[string]any) {
+		t.Helper()
+		code, _, body := hdo(t, "GET", ts.URL+"/catalogue.json"+query, "")
+		if err := json.Unmarshal([]byte(body), &doc); code != 200 || err != nil {
+			t.Fatalf("%s: %d %v %.200s", query, code, err, body)
+		}
+		return doc
+	}
+	has := func(what string, m map[string]any, members string) {
+		t.Helper()
+		for _, name := range strings.Fields(members) {
+			if _, ok := m[name]; !ok {
+				t.Errorf("%s has no %q: %v", what, name, m)
+			}
+		}
+	}
+	doc := get("?resource=docket")
+	if len(doc) != 3 || len(doc["operations"]) == 0 || len(doc["problems"]) != len(rest.ProblemTable()) || len(doc["resources"]) != 1 {
+		t.Fatalf("the catalogue has %v", slices.Sorted(maps.Keys(doc)))
+	}
+	for _, p := range doc["problems"] {
+		has("a problem", p, "code status retry fix")
+	}
+	r := doc["resources"][0]
+	has("a resource", r, "name actions fields")
+	if acts := fmt.Sprint(r["actions"]); !strings.Contains(acts, "close") || !strings.Contains(acts, "read") {
+		t.Errorf("the actions a row may name: %v", r["actions"])
+	}
+	fields := map[string]map[string]any{}
+	for _, f := range r["fields"].([]any) {
+		f := f.(map[string]any)
+		fields[f["name"].(string)] = f
+	}
+	for name, want := range map[string]map[string]any{
+		"state":      {"name": "state", "kind": "string", "enum": []any{"open", "closed"}, "cmps": []any{"eq", "in"}},
+		"created_at": {"name": "created_at", "kind": "time", "cmps": []any{"eq", "gt", "gte", "lt", "lte"}, "query": true},
+	} {
+		if !reflect.DeepEqual(fields[name], want) {
+			t.Errorf("the field %s: %v, want %v", name, fields[name], want)
+		}
+	}
+
+	compact := get("?view=compact&resource=docket")
+	if len(compact) != 2 {
+		t.Errorf("the compact view has %v", slices.Sorted(maps.Keys(compact)))
+	}
+	rows := map[any]map[string]any{}
+	for _, o := range compact["operations"] {
+		rows[o["id"]] = o
+	}
+	has("the compact row of an action", rows["close_docket"], "id resource name method path effect from to")
+	has("the compact row of a create", rows["create_docket"], "input")
+	has("the compact row of a list", rows["list_dockets"], "query")
+	has("a compact resource", compact["resources"][0], "name href")
+
+	// what the app serves is there whole, core's outbox_message too, which Operations of the schemas leaves out
+	if ops := get("?resource=outbox_message")["operations"]; len(ops) == 0 {
+		t.Error("the catalogue lists no operation of outbox_message in an app with a handler")
+	}
+}
+
 // compactCatalogue is ?view=compact, as the tests read it.
 type compactCatalogue struct {
 	Operations []struct {
@@ -1351,6 +1441,23 @@ func TestANodeIsDrawnFromTheCatalogueRow(t *testing.T) {
 			}
 		}
 	}
+	var comps struct {
+		Components struct {
+			Schemas map[string]struct{ Description string }
+		}
+	}
+	if err := json.Unmarshal([]byte(doc), &comps); err != nil || comps.Components.Schemas["docket"].Description != "a case file" {
+		t.Errorf("the OpenAPI description of the record: %q %v", comps.Components.Schemas["docket"].Description, err)
+	}
+	_, _, made := hdo(t, "POST", ts.URL+"/dockets", `{"title":"x"}`)
+	var rec struct{ ID string }
+	_ = json.Unmarshal([]byte(made), &rec)
+	var record struct {
+		Controls map[string]struct{ Description string } `json:"_controls"`
+	}
+	if _, _, b := hdo(t, "GET", ts.URL+"/dockets/"+rec.ID, "", "Accept", "application/vnd.z0+json"); json.Unmarshal([]byte(b), &record) != nil || record.Controls["close"].Description != "close the case file" {
+		t.Errorf("the description of the control: %s", b)
+	}
 	for id, o := range ops {
 		if o.Label != summaries[id] {
 			t.Errorf("%s: label %q, OpenAPI summary %q", id, o.Label, summaries[id])
@@ -1438,9 +1545,33 @@ func TestTheFormIsTheFieldsOfTheHypermedia(t *testing.T) {
 	if len(ops["pay_purchase"].Fields) != 0 || len(ops["get_purchase"].Fields) != 0 {
 		t.Error("an operation with no body has no form")
 	}
+
+	// a resource whose fields carry every member there is: none is lost on the way to a FormField
+	ops = nodeOps(t, Dossier{}, DossierOwner{})
+	_, ts = postgresApp(t, []Interface{Dossier{}, DossierOwner{}}, allowTables(Dossier{}, DossierOwner{})...)
+	if code, _, b := hdo(t, "POST", ts.URL+"/dossiers", `{"name":"A","code":"c1","price":"12.50"}`); code != 201 || json.Unmarshal([]byte(b), &o) != nil {
+		t.Fatalf("a dossier: %d %s", code, b)
+	}
+	d.Fields, d.Controls = nil, nil
+	if _, _, doc = hdo(t, "GET", ts.URL+"/dossiers/"+o.ID, "", "Accept", "application/vnd.z0+json"); json.Unmarshal([]byte(doc), &d) != nil {
+		t.Fatalf("the dossier: %s", doc)
+	}
+	same("update_dossier", d.Fields)
+	for i, f := range ops["patch_dossier"].Fields { // a patch names what it changes: the same fields, and none is required
+		all := ops["update_dossier"].Fields[i]
+		if all.Required = false; !reflect.DeepEqual(f, all) {
+			t.Errorf("the patch has %+v, want %+v", f, all)
+		}
+	}
+	same("void_dossier", d.Controls["void"].Fields)
+	for _, member := range []string{"strict", "precision", "scale", "accept", "maxSize", "label", "title", "minLength", "maxLength", "minimum", "maximum", "writeOnly", "readOnly", "immutable", "description", "default", "options"} {
+		if !strings.Contains(doc, `"`+member+`":`) {
+			t.Errorf("no field of the dossier has %q: the comparison says nothing of it", member)
+		}
+	}
 }
 
-// TestACommentOnAMoveOrASchemaHasBounds: an empty one, and one over 500 characters, are refused when the schemas are read.
+// EmptyNote has a Comment of white space alone.
 type EmptyNote struct{ Schema }
 
 func (EmptyNote) Fields() []Field { return []Field{String("a")} }
@@ -1453,12 +1584,29 @@ func (LongMove) Actions() []Action {
 	return []Action{Act("finish").Sets("s", "b").From("a").Comment(strings.Repeat("x", 501))}
 }
 
+// Noted has the Comment that is tested, on itself and on its action.
+type Noted struct {
+	Schema
+	self, act string
+}
+
+func (Noted) Fields() []Field   { return []Field{Enum("s").Values("a", "b")} }
+func (n Noted) Comment() string { return n.self }
+func (n Noted) Actions() []Action {
+	return []Action{Act("finish").Sets("s", "b").From("a").Comment(n.act)}
+}
+
+// TestACommentOnAMoveOrASchemaHasBounds: an empty one, and one over 500 characters, are refused when the schemas are read; 500 characters are
+// taken, whatever their bytes.
 func TestACommentOnAMoveOrASchemaHasBounds(t *testing.T) {
 	t.Parallel()
-	for _, s := range []Interface{EmptyNote{}, LongMove{}} {
+	for _, s := range []Interface{EmptyNote{}, LongMove{}, Noted{self: "x"}, Noted{self: "x", act: " \n"}, Noted{act: "x"}, Noted{self: strings.Repeat("é", 501), act: "x"}} {
 		if _, err := Operations([]Interface{s}); err == nil || !strings.Contains(err.Error(), "Comment") {
 			t.Errorf("%T: %v", s, err)
 		}
+	}
+	if _, err := Operations([]Interface{Noted{self: strings.Repeat("é", 500), act: strings.Repeat("é", 500)}}); err != nil {
+		t.Errorf("a Comment of 500 characters: %v", err)
 	}
 }
 

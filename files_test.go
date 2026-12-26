@@ -53,7 +53,9 @@ func TestWithStorageKeepsTheBytesInTheStorageGiven(t *testing.T) {
 	v := func(context.Context, string) (Principal, error) {
 		return Principal{Actor: "ann", Audience: restAud}, nil
 	}
-	f := newAuth(t, v, []Interface{Claim{}}, plugStorage(spy))
+	var pool *pgxpool.Pool
+	_, look := WithPlugin(Plugin{Name: "look", Bind: func(h Host) error { pool = h.Pool; return nil }})
+	f := newAuth(t, v, []Interface{Claim{}}, plugStorage(spy), look)
 	req := httptest.NewRequest("POST", "/claims/receipt/upload", strings.NewReader("\x89PNG\r\n\x1a\n"))
 	req.Host = "localhost"
 	req.Header.Set("Authorization", "Bearer t")
@@ -62,6 +64,10 @@ func TestWithStorageKeepsTheBytesInTheStorageGiven(t *testing.T) {
 	f.app.ServeHTTP(w, req)
 	if w.Code != http.StatusCreated || spy.puts.Load() != 1 {
 		t.Fatalf("upload: %d %s, puts %d", w.Code, w.Body, spy.puts.Load())
+	}
+	var files, chunks int
+	if err := pool.QueryRow(t.Context(), `SELECT (SELECT count(*) FROM z0_files), (SELECT count(*) FROM z0_file_chunks)`).Scan(&files, &chunks); err != nil || files != 1 || chunks != 0 {
+		t.Errorf("%d rows of files and %d of bytes (%v), want the one row and no byte in the database", files, chunks, err)
 	}
 }
 

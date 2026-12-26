@@ -81,16 +81,20 @@ func TestFilesNoBytesAfterPending(t *testing.T) {
 	}
 }
 
-// the chunks of a file go with its row (ON DELETE CASCADE)
+// the bytes of a file are those of its chunks, and go with its row (ON DELETE CASCADE)
 func TestFilesCascade(t *testing.T) {
 	t.Parallel()
 	f, db := filesOver(t)
-	id := fileRow(t, db, model.FilePending)
-	if _, _, err := f.Put(t.Context(), id, bytes.NewReader(random(model.ChunkSize+5))); err != nil {
+	id, body := fileRow(t, db, model.FilePending), random(model.ChunkSize+5)
+	if _, _, err := f.Put(t.Context(), id, bytes.NewReader(body)); err != nil {
 		t.Fatal(err)
 	}
 	if n := chunks(t, db, id); n != 2 {
 		t.Fatalf("%d chunks, want 2", n)
+	}
+	var kept []byte
+	if err := db.QueryRow(t.Context(), `SELECT string_agg(data, '' ORDER BY seq) FROM z0_file_chunks WHERE file_id = $1`, id).Scan(&kept); err != nil || !bytes.Equal(kept, body) {
+		t.Fatalf("the chunks hold %d bytes that are not the %d of the file (%v)", len(kept), len(body), err)
 	}
 	if _, err := db.Exec(t.Context(), `DELETE FROM z0_files WHERE id = $1`, id); err != nil {
 		t.Fatal(err)
