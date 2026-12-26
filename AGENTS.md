@@ -38,8 +38,8 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 
 2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served. In CI: `go tool z0 generate -check ./z0/schema`.
 3. **`go run . migrate diff NAME`** writes the SQL. z0 never runs it: apply each file with the team's tool. It needs `Z0_DEV_DATABASE_URL`, an empty
-   scratch database, never `DATABASE_URL`. In an app of `z0 init`, run the commands of its `README.md`: `./z0/trail` is one, without which the
-   audit trail misses the new resource. On a database made by `go run . ddl`, first commit `go run . migrate diff initial`, marked as applied. Then `go run . migrate lint` and
+   scratch database, never `DATABASE_URL`. In an app of `z0 init`, run the commands of its `README.md`: without `./z0/trail` the audit
+   trail misses the new resource. On a database made by `go run . ddl`, first commit `go run . migrate diff initial`, marked as applied. Then `go run . migrate lint` and
    `go run . migrate check`. A rename is a drop and an add: the data is lost ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
 4. **Give it a permission table**, else every request to it is a 403 and the start warns `closed, no table`. It goes into the list of `policy/seed.json`:
 
