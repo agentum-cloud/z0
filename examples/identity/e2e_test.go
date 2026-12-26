@@ -1,12 +1,14 @@
 //go:build e2e
 
-// The end-to-end run of the example: it builds the app, starts it on a database of its own and reads its mail from its stdout, then walks
-// every flow of contrib/identity with HTTP and MCP. Run it with: go test -tags e2e -count=1 -v . (bin/check does, in about 3 s; the test fails when no PostgreSQL answers)
-// Z0_TEST_PG is a PostgreSQL where the test may make and drop a database (default postgres://z0:z0@127.0.0.1:5464/postgres).
+// The end-to-end run of the example: it builds the app, starts it on a database of its own and reads its mail from a real inbox, then walks
+// every flow of contrib/identity with HTTP and MCP. Run it with: go test -tags e2e -count=1 -v . (bin/check does; the test fails when no PostgreSQL answers)
+// Z0_TEST_PG is a PostgreSQL where the test may make and drop a database (default postgres://z0:z0@127.0.0.1:5464/postgres). The app sends its mail to a Mailpit
+// (Z0_TEST_SMTP, default 127.0.0.1:1025; its API Z0_TEST_MAILPIT, default http://127.0.0.1:8025; `docker compose -p z0-identity-example up -d mailpit`):
+// the tests are skipped when none answers, and fail when Z0_REQUIRE_MAIL is set (bin/check sets it).
 package main
 
 import (
-	"bufio"
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
@@ -31,45 +33,75 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// mailbox holds what the app printed as mail: "mail to=<address> purpose=<purpose> code=<code>".
-type mailbox struct {
-	mu   sync.Mutex
-	list []*struct {
-		to, purpose, code string
-		taken             bool
-	}
+// inbox reads the mail of a Mailpit (its API at api) that one app sent: a Mailpit is shared and keeps its mail until it stops, so each app of the tests has a
+// sender of its own.
+type inbox struct {
+	api, from string
+	seen      map[string]bool
 }
 
-func (m *mailbox) add(line string) {
-	f := map[string]string{}
-	for _, w := range strings.Fields(line)[1:] {
-		k, v, _ := strings.Cut(w, "=")
-		f[k] = v
-	}
-	m.mu.Lock()
-	m.list = append(m.list, &struct {
-		to, purpose, code string
-		taken             bool
-	}{f["to"], f["purpose"], f["code"], false})
-	m.mu.Unlock()
-}
-
-// take waits up to pgtest.Patience for a mail to this address for this purpose that no step has read yet, and returns its code.
-func (m *mailbox) take(t *testing.T, to, purpose string) string {
+// newInbox finds the Mailpit; server is its SMTP address.
+func newInbox(t *testing.T) (in *inbox, server string) {
 	t.Helper()
-	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		m.mu.Lock()
-		for _, x := range m.list {
-			if !x.taken && x.to == to && x.purpose == purpose {
-				x.taken = true
-				m.mu.Unlock()
-				return x.code
-			}
+	in = &inbox{api: cmp.Or(os.Getenv("Z0_TEST_MAILPIT"), "http://127.0.0.1:8025"), from: fmt.Sprintf("app%d@example.test", time.Now().UnixNano()), seen: map[string]bool{}}
+	res, err := http.Get(in.api + "/api/v1/info")
+	if err != nil {
+		if os.Getenv("Z0_REQUIRE_MAIL") != "" {
+			t.Fatalf("no Mailpit at %s: %v", in.api, err)
 		}
-		m.mu.Unlock()
+		t.Skipf("no Mailpit at %s: %v", in.api, err)
 	}
-	t.Fatalf("FAIL  no %s mail to %s", purpose, to)
+	_ = res.Body.Close()
+	return in, cmp.Or(os.Getenv("Z0_TEST_SMTP"), "127.0.0.1:1025")
+}
+
+func (in *inbox) get(t *testing.T, path string, v any) {
+	t.Helper()
+	res, err := http.Get(in.api + path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = res.Body.Close() }()
+	if err := json.NewDecoder(res.Body).Decode(v); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// take waits up to pgtest.Patience for a mail to the address with the subject that no step has read yet, and returns its text.
+func (in *inbox) take(t *testing.T, to, subject string) string {
+	t.Helper()
+	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
+		var list struct {
+			Messages []struct{ ID, Subject string }
+		}
+		in.get(t, "/api/v1/search?query="+url.QueryEscape("from:"+in.from+" to:"+to), &list)
+		for _, m := range list.Messages {
+			if m.Subject != subject || in.seen[m.ID] {
+				continue
+			}
+			in.seen[m.ID] = true
+			var msg struct{ Text string }
+			in.get(t, "/api/v1/message/"+m.ID, &msg)
+			return msg.Text
+		}
+	}
+	t.Fatalf("FAIL  no mail %q to %s in Mailpit", subject, to)
 	return ""
+}
+
+// code is the one 8-digit run of the text of the next mail with the subject.
+func (in *inbox) code(t *testing.T, to, subject string) string {
+	t.Helper()
+	return codeIn(t, in.take(t, to, subject))
+}
+
+func codeIn(t *testing.T, text string) string {
+	t.Helper()
+	found := regexp.MustCompile(`\b\d{8}\b`).FindAllString(text, -1)
+	if len(found) != 1 {
+		t.Fatalf("%d codes in the mail:\n%s", len(found), text)
+	}
+	return found[0]
 }
 
 type bearer struct{ tok string }
@@ -89,10 +121,11 @@ type logbuf struct {
 func (l *logbuf) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
 func (l *logbuf) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
-// startApp makes a database of its own, applies the migrations, builds the app and starts it with the extra environment (NAME=value);
-// it returns the app's address, the mail it printed (Z0_SMTP_ADDR=print), what it logged and the database. Everything is undone when t ends.
-func startApp(t *testing.T, extra ...string) (base string, mail *mailbox, logs *logbuf, db *pgx.Conn) {
+// startApp makes a database of its own, applies the migrations, builds the app and starts it; it returns the app's address, the inbox of its mail, what it
+// logged and the database. Everything is undone when t ends.
+func startApp(t *testing.T) (base string, mail *inbox, logs *logbuf, db *pgx.Conn) {
 	t.Helper()
+	mail, server := newInbox(t)
 	ctx := context.Background()
 	dbURL := pgtest.Scratch(t, "")
 	var err error
@@ -111,7 +144,7 @@ func startApp(t *testing.T, extra ...string) (base string, mail *mailbox, logs *
 		}
 	}
 
-	// the app, built and started as a user would, with its mail on stdout
+	// the app, built and started as a user would
 	dir := t.TempDir()
 	bin := filepath.Join(dir, "app")
 	if out, err := exec.Command("go", "build", "-o", bin, ".").CombinedOutput(); err != nil {
@@ -125,25 +158,14 @@ func startApp(t *testing.T, extra ...string) (base string, mail *mailbox, logs *
 	_ = l.Close()
 	base = "http://" + addr
 	app := exec.Command(bin)
-	app.Env = append(os.Environ(), "DATABASE_URL="+dbURL, "Z0_LISTEN="+addr, "Z0_RESOURCE="+base, "APP_KEK="+strings.Repeat("5a", 32))
-	app.Env = append(app.Env, extra...)
-	stdout, _ := app.StdoutPipe()
+	app.Env = append(os.Environ(), "DATABASE_URL="+dbURL, "Z0_LISTEN="+addr, "Z0_RESOURCE="+base, "APP_KEK="+strings.Repeat("5a", 32),
+		"SMTP_URL=smtp://"+server+"?tls=off", "MAIL_FROM=Notes <"+mail.from+">")
 	logs = &logbuf{}
-	app.Stderr = logs
+	app.Stdout, app.Stderr = logs, logs
 	if err := app.Start(); err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = app.Process.Kill(); _ = app.Wait() })
-	mail = &mailbox{}
-	go func() {
-		sc := bufio.NewScanner(stdout)
-		for sc.Scan() {
-			_, _ = fmt.Fprintln(logs, sc.Text())
-			if strings.HasPrefix(sc.Text(), "mail ") {
-				mail.add(sc.Text())
-			}
-		}
-	}()
 	for end := time.Now().Add(pgtest.Patience); ; time.Sleep(100 * time.Millisecond) {
 		if res, err := http.Get(base + "/healthz"); err == nil {
 			_ = res.Body.Close()
@@ -159,7 +181,7 @@ func startApp(t *testing.T, extra ...string) (base string, mail *mailbox, logs *
 func TestE2E(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	base, mail, _, db := startApp(t, "Z0_SMTP_ADDR=print") // the steps read the code from the app's stdout
+	base, mail, _, db := startApp(t)
 
 	do := func(method, path, token, ctype, body string) (int, string, http.Header) {
 		t.Helper()
@@ -238,7 +260,7 @@ func TestE2E(t *testing.T) {
 	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"verify","code":"00000000"}`, challenge, email))
 	is("a wrong code is invalid_code", c, 401, b)
 	has("invalid_code", b, "invalid_code")
-	code := mail.take(t, email, "verify")
+	code := mail.code(t, email, "Verify your email address")
 	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"verify","code":%q}`, challenge, email, code))
 	is("the right code verifies the address and logs in", c, 200, b)
 	acc, ref := login("login with the password", pw1, 200)
@@ -261,7 +283,7 @@ func TestE2E(t *testing.T) {
 	// a second user sees none of it
 	c, b, _ = do("POST", "/auth/signup", "", "", `{"client_id":"notes","email":"bob@example.com","password":"bob has a long password"}`)
 	is("a second user signs up", c, 202, b)
-	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"bob@example.com","purpose":"verify","code":%q}`, str(b, "challenge"), mail.take(t, "bob@example.com", "verify")))
+	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"bob@example.com","purpose":"verify","code":%q}`, str(b, "challenge"), mail.code(t, "bob@example.com", "Verify your email address")))
 	is("and proves the address", c, 200, b)
 	bob := str(b, "access_token")
 	c, b, _ = do("GET", "/notes", bob, "", "")
@@ -356,7 +378,7 @@ func TestE2E(t *testing.T) {
 	c, b, _ = do("POST", "/auth/otp", "", "", fmt.Sprintf(`{"email":%q,"purpose":"reset"}`, email))
 	is("forgot password: 202", c, 202, b)
 	challenge = str(b, "challenge")
-	code = mail.take(t, email, "reset")
+	code = mail.code(t, email, "Reset your password")
 	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"reset","code":%q,"password":"short"}`, challenge, email, code))
 	is("a reset with a short password is refused (the code is not used up)", c, 400, b)
 	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"reset","code":%q,"password":%q}`, challenge, email, code, pw2))
@@ -394,7 +416,7 @@ func TestE2E(t *testing.T) {
 	has("invalid_credentials", b, "invalid_credentials")
 	c, b, _ = do("POST", "/auth/password", acc3, "", fmt.Sprintf(`{"current":%q,"new":%q}`, pw2, pw3))
 	is("a stale session with the current password: 204", c, 204, b)
-	mail.take(t, email, "password_changed")
+	mail.take(t, email, "Your password was changed")
 	c, b, _ = do("GET", "/notes", accB, "", "")
 	is("the other sessions are dead", c, 401, b)
 	c, b, _ = do("GET", "/notes", acc3, "", "")
@@ -412,9 +434,9 @@ func TestE2E(t *testing.T) {
 	has("invalid_credentials on /email", b, "invalid_credentials")
 	c, b, _ = do("POST", "/auth/email", acc4, "", `{"email":"ann2@example.com"}`)
 	is("POST /email from a fresh session: 202", c, 202, b)
-	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"ann2@example.com","purpose":"change","code":%q}`, str(b, "challenge"), mail.take(t, "ann2@example.com", "change")))
+	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"ann2@example.com","purpose":"change","code":%q}`, str(b, "challenge"), mail.code(t, "ann2@example.com", "Confirm your new email address")))
 	is("the code sent to the new address changes the address: 204", c, 204, b)
-	mail.take(t, email, "email_changed")
+	mail.take(t, email, "Your email address was changed")
 
 	// a token is stored as its digest only
 	var n0 int
@@ -427,72 +449,11 @@ func TestE2E(t *testing.T) {
 	fmt.Printf("e2e: %d checks passed\n", n)
 }
 
-// inbox reads the mail of a Mailpit (its API at api) sent to one address.
-type inbox struct {
-	api, to string
-	seen    map[string]bool
-}
-
-func (in *inbox) get(t *testing.T, path string, v any) {
-	t.Helper()
-	res, err := http.Get(in.api + path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = res.Body.Close() }()
-	if err := json.NewDecoder(res.Body).Decode(v); err != nil {
-		t.Fatal(err)
-	}
-}
-
-// take waits up to pgtest.Patience for a mail to the address that no step has read yet, checks its subject, and returns its text.
-func (in *inbox) take(t *testing.T, subject string) string {
-	t.Helper()
-	for end := time.Now().Add(pgtest.Patience); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		var list struct {
-			Messages []struct{ ID, Subject string }
-		}
-		in.get(t, "/api/v1/search?query="+url.QueryEscape("to:"+in.to), &list)
-		for _, m := range list.Messages {
-			if in.seen[m.ID] {
-				continue
-			}
-			in.seen[m.ID] = true
-			var msg struct{ Text string }
-			in.get(t, "/api/v1/message/"+m.ID, &msg)
-			if m.Subject != subject {
-				t.Fatalf("the mail to %s has the subject %q, want %q", in.to, m.Subject, subject)
-			}
-			return msg.Text
-		}
-	}
-	t.Fatalf("no mail to %s in Mailpit", in.to)
-	return ""
-}
-
-// TestMail runs sign up, verify, login and a reset with the code read from a real inbox: the app sends with net/smtp to a Mailpit
-// (Z0_TEST_SMTP, default 127.0.0.1:1025; its API Z0_TEST_MAILPIT, default http://127.0.0.1:8025; `docker compose -p z0-identity-example up -d mailpit`).
-// Skipped when none answers, and a failure when Z0_REQUIRE_MAIL is set (bin/check sets it).
+// TestMail runs sign up, verify, login and a reset, and reads the mails as a person does: what they say, and that no code of them is in the app's log.
 func TestMail(t *testing.T) {
 	t.Parallel()
-	smtpAddr, api := os.Getenv("Z0_TEST_SMTP"), os.Getenv("Z0_TEST_MAILPIT")
-	if smtpAddr == "" {
-		smtpAddr = "127.0.0.1:1025"
-	}
-	if api == "" {
-		api = "http://127.0.0.1:8025"
-	}
-	if res, err := http.Get(api + "/api/v1/info"); err != nil {
-		if os.Getenv("Z0_REQUIRE_MAIL") != "" {
-			t.Fatalf("no Mailpit at %s: %v", api, err)
-		}
-		t.Skipf("no Mailpit at %s: %v", api, err)
-	} else {
-		_ = res.Body.Close()
-	}
-	base, _, logs, _ := startApp(t, "Z0_SMTP_ADDR="+smtpAddr)
-	email := fmt.Sprintf("ann%d@example.test", time.Now().UnixNano()) // one address per run: the inbox is shared and kept until Mailpit stops
-	in := &inbox{api: api, to: email, seen: map[string]bool{}}
+	base, mail, logs, _ := startApp(t)
+	const email = "ann@example.com"
 	post := func(path, body string) (int, string) {
 		t.Helper()
 		res, err := http.Post(base+path, "application/json", strings.NewReader(body))
@@ -513,17 +474,13 @@ func TestMail(t *testing.T) {
 		}
 		return m.Challenge
 	}
-	// the code is the one 8-digit run of the text; the text says what it is for and ends with the line the docs ask for
+	// the text says what the code is for and ends with the line the docs ask for
 	code := func(text, purpose string) string {
 		t.Helper()
 		if !strings.Contains(text, purpose) || !strings.HasSuffix(strings.TrimSpace(text), "If you did not ask for this, ignore this message.") {
 			t.Fatalf("the mail does not say what the code is for, or lacks the closing line:\n%s", text)
 		}
-		m := regexp.MustCompile(`\b\d{8}\b`).FindString(text)
-		if m == "" {
-			t.Fatalf("no code in the mail:\n%s", text)
-		}
-		return m
+		return codeIn(t, text)
 	}
 	const pw1, pw2 = "correct horse battery", "a new password 123"
 	login := func(password string) int {
@@ -535,7 +492,7 @@ func TestMail(t *testing.T) {
 	if c := login(pw1); c != 401 {
 		t.Fatalf("login before the address is proved: %d, want 401", c)
 	}
-	codes := []string{code(in.take(t, "Verify your email address"), "verify your email address")}
+	codes := []string{code(mail.take(t, email, "Verify your email address"), "verify your email address")}
 	if c, b := post("/auth/otp/verify", fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"verify","code":%q}`, ch, email, codes[0])); c != 200 {
 		t.Fatalf("verify: %d %s", c, b)
 	}
@@ -544,7 +501,7 @@ func TestMail(t *testing.T) {
 	}
 
 	ch = challenge("/auth/otp", fmt.Sprintf(`{"email":%q,"purpose":"reset"}`, email))
-	text := in.take(t, "Reset your password")
+	text := mail.take(t, email, "Reset your password")
 	if !strings.Contains(text, "Your passkeys and your authenticator app stay") {
 		t.Errorf("the mail of a reset does not say what stays:\n%s", text)
 	}

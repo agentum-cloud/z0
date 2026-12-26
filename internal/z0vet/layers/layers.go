@@ -5,7 +5,7 @@
 // imports a store or the migrations, and every package of the module is in the table. The table and the check are
 // internal/layerrule, the same that the test of the tree (internal/repo TestLayers) reads; this analyzer adds the position of the import.
 // It also keeps a module of contrib/ to the public face of the root module: the root package, storagetest and its own packages;
-// its tests may also import another module of contrib/, as an app that lists both does.
+// its tests may also import another module of contrib/, as an app that lists both does, and its code one that contribMayUse names.
 package layers
 
 import (
@@ -32,6 +32,12 @@ func init() {
 	Analyzer.Flags.StringVar(&module, "module", layerrule.Root, "the path of the module whose layer table is checked")
 }
 
+// contribMayUse are the modules of contrib/ whose code another one may import, by name. Every other pair stays apart, so that an application takes one
+// without the rest.
+var contribMayUse = map[string]string{
+	"identity": "mail", // MailText gives the words of the messages it writes for contrib/mail, in the types of mail.SMTP
+}
+
 // contribImports reports, in a package of a module of contrib/ (and in its tests), an import of a package of the root module other than the
 // root package, storagetest, pgtest from a test file, and the module's own: a module of contrib/ builds on the public face
 // only (Go's internal rule goes by the path, so such a module may import internal/ and build; only this notices).
@@ -45,7 +51,10 @@ func contribImports(pass *analysis.Pass, path string) {
 		for _, spec := range f.Imports {
 			p := importPath(spec)
 			sibling := test && strings.HasPrefix(p, module+"/contrib/") // a test assembles an app with another module (Go refuses its internal/)
-			scratch := test && p == module+"/pgtest"                    // a test makes its scratch database
+			if used, ok := contribMayUse[strings.TrimPrefix(own, module+"/contrib/")]; ok {
+				sibling = sibling || p == module+"/contrib/"+used
+			}
+			scratch := test && p == module+"/pgtest" // a test makes its scratch database
 			if strings.HasPrefix(p, module+"/") && p != module+"/storagetest" && p != own && !strings.HasPrefix(p, own+"/") && !sibling && !scratch {
 				pass.Reportf(spec.Pos(), "%s: a module of contrib/ imports only the root package and %s/storagetest of z0 (its public face), and %s/pgtest from a test", p, module, module)
 			}

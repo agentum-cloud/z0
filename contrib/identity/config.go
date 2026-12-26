@@ -44,7 +44,7 @@ type Config struct {
 	Issuer string
 }
 
-// The purposes of a [Message] that carries a code, which the text says how to use: PurposeVerify proves the address of a new user, PurposeReset sets
+// The purposes of a [Message] that carries a code, which the text ([Identity.MailText]) says how to use: PurposeVerify proves the address of a new user, PurposeReset sets
 // a new password for a forgotten one, PurposeChange proves the new address a user asked to change to (POST /otp/verify takes each by the same
 // word), and PurposeInvite is the token of an invitation (POST /invitations/accept). The text of a reset also says: your passkeys and
 // your authenticator stay, and one of them is asked for after the new password; delete any passkey you do not know.

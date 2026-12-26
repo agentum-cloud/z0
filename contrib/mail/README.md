@@ -1,12 +1,32 @@
 # contrib/mail
 
-The mail plugin of z0. Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)). z0 renders no mail and keeps no template: a module or a flow writes a record of the resource `mail`, and the handler named `mail` gives it to your `Transport`, which renders and sends it. The row ends `sent`, `dropped` or `failed` with its code wiped.
+The mail plugin of z0. Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)). A module or a flow writes a record of the resource `mail`, and the handler named `mail` gives it to your `Transport`, which sends it. The row ends `sent`, `dropped` or `failed` with its code wiped.
 
 ```go
-send := func(ctx context.Context, m mail.Message) error { /* SMTP, an API of a provider; render by m.Purpose */ return nil }
+send, err := mail.SMTP(os.Getenv("SMTP_URL"), os.Getenv("MAIL_FROM"), id.MailText("web"))
 _, mailPlugin := mail.New(send)
 z0.Run(schemas, mailPlugin, z0.WithSeed(seed) /* the two rows below */)
 ```
+
+## Any SMTP server
+
+`mail.SMTP(address, from, text)` is a `Transport` over an SMTP server, with the standard library alone.
+
+| `address` | |
+|---|---|
+| `smtps://user:password@smtp.example.com` | TLS from the first byte, port 465 when none is given |
+| `smtp://user:password@smtp.example.com` | STARTTLS, port 587 when none is given |
+| `smtp://127.0.0.1:1025` | an inbox on this machine: with no TLS when the server offers none |
+| `smtp://mailpit:1025?tls=off` | an inbox with a name (a compose file): never TLS |
+
+- **TLS is not a wish.** A server that offers none is an error, and nothing is sent to it, but at a loopback address or with `?tls=off`. The certificate is always checked, at a loopback address too. `tls=off` with a password is refused at the start, but for a loopback address.
+- The login is PLAIN, inside TLS; with no user there is none. LOGIN and XOAUTH2 are not there. A character such as `/ ? #` or `%` in the user or the password is written with its percent code (`%2F` for `/`).
+- `from` is `noreply@example.com` or `Notes <noreply@example.com>`: an address your server lets you send from.
+- `text` is `func(context.Context, mail.Message) (mail.Text, error)`: a `Subject` and a `Body` in plain text, by `m.Purpose` and, if you like, `m.Locale`. `contrib/identity` has the texts of its own messages, `id.MailText`. A `Text` with no subject or no body says that the purpose has none: the message is `failed` at once. No value of a message or a text can add a line to the header, or a recipient.
+- A wrong address or sender is an error at the start, which says what is wrong and never quotes the address.
+- One message has 60 seconds in all, so a server that goes silent holds nobody past the lease.
+- The `Message-ID` is made of `Message.ID`, so it is the same when a message is sent twice.
+- An error has the step and the server's number, `recipient: 451 4.7.1 come back later`, and is in the outbox row. The words of the server are left out once it has read the message, for they may repeat it.
 
 ## The resource
 
@@ -30,6 +50,7 @@ A row that lets a writer create a mail lets its holder make the app send any pur
 ## Delivery
 
 - At least once, 20 attempts, a 90 s lease. An error of the Transport is retried; the text is stored in the outbox row, so it must not hold the code. The last failure ends the row `failed`.
+- An error that wraps `mail.ErrPermanent` ends the row `failed` at once, and is logged: no other attempt can succeed. `SMTP` says so of a recipient the server refuses for good (a 5xx to it) and of a purpose with no text. A refused login, a 4xx, a 5xx elsewhere, and a 5xx to the recipient that says it is about something else (`5.7.1` relaying denied, `5.4.5` a quota, `5.1.8` the sender) are tried again: an operator repairs them, and nobody's mail is lost by it.
 - A crash between the send and the wipe sends twice. A provider that dedups does it by `Message.ID` (the record's id, the same at every redelivery).
 - A redelivery of an ended row sends nothing.
 - `Message.ExpiresIn` is the time left at the delivery (`expires_in` less the time since the create, rounded up to a second; the create's instant is that of the request that made it, also for a write in a goroutine after it). A message with none left (or an `expires_in` of 0 or less) is `dropped` and not sent; the time left never exceeds `expires_in`, whatever the clocks say.

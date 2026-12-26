@@ -20,7 +20,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
 // pgURL makes a database of its own and returns the address of it (the test fails when no PostgreSQL answers).
@@ -86,7 +85,10 @@ func startOn(t *testing.T, files []string, edit string) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, mailPlugin := mail.New(sender)
+	mailPlugin, err := mails(m)
+	if err != nil {
+		t.Fatal(err)
+	}
 	app, err := z0.New(types(), m.Plugin(), mailPlugin, pages, z0.WithSeed(seed), z0.WithPool(pool), z0.WithAuth("http://localhost:8080", m.Verify, m.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err == nil {

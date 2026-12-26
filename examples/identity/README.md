@@ -1,7 +1,7 @@
 # identity: users, login, API keys and a forgotten password in a z0 app, with screens
 
 A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/identity.md)), who work with their notes at `/app`: z0 UI ([docs/ui.md](../../docs/ui.md)) behind
-the module's sign-in. `main.go` is the whole app, about 120 lines and the mail:
+the module's sign-in. `main.go` is the whole app, about 150 lines:
 
 - `User`: the module's user with one more column (`display_name`), by embedding `identity.User` next to `z0.Schema`.
 - `Note`: a resource whose rows (`seed.json`) read the actor (you see and change your own notes only: `e2e_test.go` checks that a second user sees none).
@@ -11,7 +11,7 @@ the module's sign-in. `main.go` is the whole app, about 120 lines and the mail:
   turns the pages of the sign-in on and makes the app an authorization server; who may sign up is then a client's mode, so a sign-up names one, `notes`, a record of `seed.json`.
 - `identity.New`, then `z0.Run` with the module's `Plugin()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
   `/auth/otp`, `/auth/otp/verify`, `/token` and `/revoke` are the module's routes, `POST /users/{id}/change_password` and `/users/{id}/request_email_change` its overrides of two actions of `user`; a key is core's `POST /api_keys`.
-- The `mail` plugin (`contrib/mail`) with a transport function that sends the mail with `net/smtp` to a local Mailpit, so you read the codes in a web inbox with no account anywhere (`Z0_SMTP_ADDR=print` prints them to the terminal instead). A real server needs `smtp.PlainAuth` and TLS from your own configuration: the comment above `sender` says so.
+- The `mail` plugin (`contrib/mail`) with `mail.SMTP` and the module's texts, `id.MailText("notes")`. With no `SMTP_URL` it sends to a local Mailpit, so you read the codes in a web inbox with no account anywhere. A real server is `SMTP_URL=smtps://user:password@smtp.example.com` and `MAIL_FROM="Notes <noreply@example.com>"`, from your own configuration ([contrib/mail](../../contrib/mail/README.md)).
 
 It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no password library. There is no `.env`, and no secret in
 any file but the throwaway database of `compose.yaml`.
@@ -86,9 +86,9 @@ Stop it with Ctrl-C and `docker compose -p z0-identity-example down -v`.
 
 `go test -tags e2e -count=1 -v .` builds the app, starts it on a database of its own (`Z0_TEST_PG`, default `postgres://z0:z0@127.0.0.1:5464/postgres`,
 needs a PostgreSQL where it may make and drop a database; the one of `compose.yaml` is `Z0_TEST_PG=postgres://z0:z0@127.0.0.1:5480/postgres`),
-applies `z0/migrations` the way the commands above do, reads the mail from the app's stdout (`Z0_SMTP_ADDR=print`) and checks 78 steps: sign up, the code, the proof, login,
+applies `z0/migrations` the way the commands above do, reads the mail from Mailpit's API (`Z0_TEST_SMTP`, default `127.0.0.1:1025`, and `Z0_TEST_MAILPIT`, default `http://127.0.0.1:8025`; `docker compose -p z0-identity-example up -d mailpit`) and checks 79 steps: sign up, the code, the proof, login,
 a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, a key that holds `api_keys:create` and still cannot make a key, refresh rotation,
-revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. `TestMail` is the same sign up, verify, login and reset with the codes read from Mailpit's API (`Z0_TEST_SMTP`, default `127.0.0.1:1025`, and `Z0_TEST_MAILPIT`, default `http://127.0.0.1:8025`; `docker compose -p z0-identity-example up -d mailpit`), and checks that no code is in the app's log; it is skipped when no Mailpit answers, and `bin/check` (which sets `Z0_REQUIRE_MAIL`) fails instead. The first step that fails stops
+revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. `TestMail` reads what the mails of a sign up and a reset say, and checks that no code is in the app's log. Both are skipped when no Mailpit answers, and `bin/check` (which sets `Z0_REQUIRE_MAIL`) fails instead. The first step that fails stops
 the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when no PostgreSQL answers) and fails when the module's SQL file in the migration
 here is not the module's text of today.
 
@@ -131,7 +131,7 @@ done
 
 ## Production
 
-This is a demo. Before real users: a real mail transport; `Z0_RESOURCE` and `Z0_ALLOWED_HOSTS` set to your name; TLS in front (the tokens are bearer secrets);
+This is a demo. Before real users: `SMTP_URL` and `MAIL_FROM` of a real mail server; `Z0_RESOURCE` and `Z0_ALLOWED_HOSTS` set to your name; TLS in front (the tokens are bearer secrets);
 `Config.TrustedProxies` behind a proxy, or every client shares one address; a timer that calls `id.Prune`; the client `notes`, which lets
 anyone sign up and returns to `http://localhost:3000/callback`: change both; the roles of the database as in
 [docs/identity.md](../../docs/identity.md), "Operations".

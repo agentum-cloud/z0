@@ -261,7 +261,7 @@ An agent can also write the app with you. `z0 init` left an `AGENTS.md` that lea
 ## 7. Before you serve anyone
 
 1. **Sign-in.** Delete `dev.go` and its call in `main.go`. Then either connect the [identity provider](auth.md) you have, or add
-   [users, passkeys and API keys](identity.md) to the app. Begin with a new database, whose owner is a real account
+   [users, passkeys and API keys](identity.md) to the app, which mails its codes through [any SMTP server](identity.md#mail). Begin with a new database, whose owner is a real account
    (`go run . init --owner ID`): nobody is `ann` any more.
 2. **Rules.** `signed-in` now opens every invoice to every account that can sign in. Say who works with invoices ([policy](policy.md)).
 3. **Migrations.** Do not drop a database that holds data. `go run . migrate diff NAME` writes the SQL of a change; it needs an empty scratch

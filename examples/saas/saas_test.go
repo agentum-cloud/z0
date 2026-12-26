@@ -95,7 +95,7 @@ func start(t *testing.T, seed []byte) error {
 	}
 	defer id.Close()
 	auditPlugin := audit.Plugin()
-	_, mailPlugin := mail.New(sender)
+	_, mailPlugin := mail.New(func(context.Context, mail.Message) error { return nil })
 	app, err := z0.New(schemas(), append([]z0.Option{id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed)}, kek()...)...)
 	if err == nil {
 		app.Close()
@@ -109,6 +109,32 @@ func TestTheStartJudgesTheTables(t *testing.T) {
 	t.Parallel()
 	if err := start(t, seed); err != nil {
 		t.Fatalf("the start refuses seed.json: %v", err)
+	}
+}
+
+// A mail about a seat has the app's own words, with the id a person accepts, and every other mail the module's.
+func TestTheMailOfASeatIsTheAppsOwn(t *testing.T) {
+	t.Parallel()
+	lazy, err := pgxpool.New(t.Context(), "") // nothing here reads the database
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := identity.New(t.Context(), lazy, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer id.Close()
+	var got mail.Message
+	if err := seatMail(func(_ context.Context, m mail.Message) error { got = m; return nil })(t.Context(), "bea@example.com", "seat-1"); err != nil {
+		t.Fatal(err)
+	}
+	words := texts(id, resource)
+	seat, err := words(t.Context(), got)
+	if err != nil || got.To != "bea@example.com" || got.ID != "seat-1" || !strings.Contains(seat.Body, "accept the seat seat-1.") || !strings.Contains(seat.Body, resource) {
+		t.Errorf("%+v: %+v, %v", got, seat, err)
+	}
+	if verify, err := words(t.Context(), mail.Message{Purpose: identity.PurposeVerify, Code: "12345678"}); err != nil || !strings.Contains(verify.Body, "12345678") {
+		t.Errorf("%+v, %v", verify, err)
 	}
 }
 

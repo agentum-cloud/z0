@@ -47,14 +47,20 @@ type sink struct {
 	got  []mail.Message
 	ctxs []context.Context
 	err  error
+	next mail.Transport // where a message goes on to, nil: nowhere
 }
 
 func (s *sink) send(ctx context.Context, m mail.Message) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	s.got, s.ctxs = append(s.got, m), append(s.ctxs, ctx)
+	if s.next != nil {
+		return s.next(ctx, m)
+	}
 	return s.err
 }
+
+func (s *sink) through(next mail.Transport) { s.mu.Lock(); defer s.mu.Unlock(); s.next = next }
 
 func (s *sink) count() int { s.mu.Lock(); defer s.mu.Unlock(); return len(s.got) }
 

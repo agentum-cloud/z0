@@ -2,7 +2,7 @@
 
 A module of its own (`github.com/agentum-cloud/z0/contrib/identity`): z0 itself depends on no password library. It gives an
 application the table of its users, `POST /signup` and `POST /login` with an email and a password, and a throttle that stops
-guessing. Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)). [docs/identity.md](../../docs/identity.md) is the guide (install, the flows and their answers, security, operations) and `examples/identity` runs it end to end; this file holds the details. It renders no mail. It issues its own opaque tokens and API keys (below), or hands the login to a `TokenIssuer` of yours.
+guessing. Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)). [docs/identity.md](../../docs/identity.md) is the guide (install, the flows and their answers, security, operations) and `examples/identity` runs it end to end; this file holds the details. It issues its own opaque tokens and API keys (below), or hands the login to a `TokenIssuer` of yours.
 
 ```go
 id, err := identity.New(ctx, pool, identity.Config{
@@ -11,7 +11,9 @@ id, err := identity.New(ctx, pool, identity.Config{
     SignupOpen: true,          // off (the default): POST /signup answers 404; refused with Issuer: a client's mode decides (docs/identity.md "Sign-up modes of a client")
 })
 if err != nil { log.Fatal(err) }
-_, mailPlugin := mail.New(send) // contrib/mail, with your Transport: nobody can prove an address, so nobody can log in, without it (see Codes by mail)
+send, err := mail.SMTP(os.Getenv("SMTP_URL"), os.Getenv("MAIL_FROM"), id.MailText("web")) // the module's words through your SMTP server (see Codes by mail)
+if err != nil { log.Fatal(err) }
+_, mailPlugin := mail.New(send) // contrib/mail: nobody can prove an address, so nobody can log in, without it
 z0.Run(schema.All, id.Plugin(), mailPlugin, // the plugin brings the module's types; declare your own User, below, to add fields
     z0.WithSeed(seed), z0.WithPool(pool), z0.WithKeyEncryptionKey(kek), // docs/identity.md, "Install"
     z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()))
@@ -186,27 +188,13 @@ mail plugin (see below); the owner of a taken address gets a message with no cod
 
 ## Codes by mail
 
-The module renders no mail. It writes a record of the resource `mail` (the plugin [contrib/mail](../mail/README.md), listed in your app, with the two rows of
-docs/identity.md "The rows the module needs"), and the plugin's handler hands a `mail.Message{ID, To, Purpose, Ref, Code, Locale, ExpiresIn}` to the `Transport` you gave `mail.New`:
+The module writes each message as a record of the resource `mail` (the plugin [contrib/mail](../mail/README.md), listed in your app, with the two rows of
+docs/identity.md "The rows the module needs"), and the plugin's handler hands a `mail.Message{ID, To, Purpose, RecordID, Code, Locale, ExpiresIn}` to the `Transport` you gave `mail.New`:
+`mail.SMTP`, or a function of your own over the API of a provider. `id.MailText(client)` gives the words, in English, of every purpose; `client` is the `client_id` of the link in an
+invitation, which leads to the page of `Config.Issuer`. Words of your own, for one purpose or by `m.Locale`, are a function that calls it for the rest
+([docs/identity.md](../../docs/identity.md#mail)).
 
-```go
-send := func(ctx context.Context, m mail.Message) error {
-	switch m.Purpose {
-	case identity.PurposeVerify, identity.PurposeReset, identity.PurposeChange: // m.Code is 8 digits (identity.otp.digits), valid for m.ExpiresIn (10 minutes)
-		// the text MUST say what the code is for and carry "if you did not ask for this, ignore this message"; a reset's, and password_changed,
-		// also say: your passkeys and your authenticator stay, one of them is asked for after the new password, delete any passkey you do not know
-		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, m.Code)+"\n"+ignoreIfNotYou(m.Locale))
-	case identity.PurposeInvite: // m.Code is the token of the invitation, no digits: put it in the link to your page that calls POST /invitations/accept
-		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, acceptPage+"?token="+url.QueryEscape(m.Code)))
-	case identity.PurposeAccountExists, identity.PurposePasswordChanged, identity.PurposeEmailChanged, identity.PurposeLoginLinked, identity.PurposeAuthenticatorLocked,
-		identity.PurposeFactorAdded, identity.PurposeFactorRemoved, identity.PurposeFactorReset, identity.PurposeRecoveryCodeUsed: // no code
-		return mailer.Send(ctx, m.To, subject(m.Locale, m.Purpose), body(m.Locale, m.Purpose, ""))
-	}
-	return nil
-}
-```
-
-**The text of a verify, a reset and a change mail must say what the code is for and end with "if you did not ask for this, ignore this message":** anyone can make the module send a code to any address, and that line is what stops the owner of the address from reading it out to a stranger who asks for it (the one social path left). The module's handler writes the record in a goroutine **after** the commit that made the challenge, with a time limit of a minute. The answer to the
+**A text of your own for a verify, a reset or a change must, as the module's does, say what the code is for and end with "if you did not ask for this, ignore this message":** anyone can make the module send a code to any address, and that line is what stops the owner of the address from reading it out to a stranger who asks for it (the one social path left). The module's handler writes the record in a goroutine **after** the commit that made the challenge, with a time limit of a minute. The answer to the
 client never waits for it and never depends on it. A failed write and a panic are logged (the purpose and the error text, never the code or
 the address): a crash between the commit and the write loses one mail and the user asks again. From the write on, the plugin delivers with
 retries and wipes the code (`code` is a Secret: it is in no answer, event, audit row or outbox row). With no mail plugin no code is sent. Never log or store `m.Code`.

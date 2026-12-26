@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -86,12 +87,21 @@ func webApp(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var sent sync.Map // "<address> <purpose>": the code of the newest mail
-	_, mailPlugin := mail.New(func(_ context.Context, m mail.Message) error {
-		sent.Store(m.To+" "+m.Purpose, m.Code)
+	var sent sync.Map // "<address> <purpose>": the code of the newest mail, or the link of an invitation
+	text := id.MailText("notes")
+	_, mailPlugin := mail.New(func(ctx context.Context, m mail.Message) error {
+		about := m.Code
+		if m.Purpose == identity.PurposeInvite { // the link, as it stands in the mail
+			words, err := text(ctx, m)
+			if err != nil {
+				return err
+			}
+			about = regexp.MustCompile(`https://\S+`).FindString(words.Body)
+		}
+		sent.Store(m.To+" "+m.Purpose, about)
 		return nil
 	})
-	app, err := z0.New(types(), id.Plugin(), pages, mailPlugin, people(t, pool, base, &sent), z0.WithSeed(webSeed(t)), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
+	app, err := z0.New(types(), id.Plugin(), pages, mailPlugin, people(t, pool, &sent), z0.WithSeed(webSeed(t)), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +139,7 @@ func webApp(t *testing.T) string {
 // a flow that a rule has stopped, started by them, and answers its id. POST /test/mail answers what the newest mail to ?to= for ?purpose= is about, its
 // code or the link of an invitation, and 404 while there is none; POST /test/end ends the time of the invitation of ?email=. Whoever asks is answered:
 // it is never an application's.
-func people(t *testing.T, pool *pgxpool.Pool, base string, sent *sync.Map) z0.Option {
+func people(t *testing.T, pool *pgxpool.Pool, sent *sync.Map) z0.Option {
 	t.Helper()
 	answer := func(w http.ResponseWriter, r *http.Request, fn func(ctx context.Context) (string, error)) {
 		out, err := fn(r.Context())
@@ -172,14 +182,10 @@ func people(t *testing.T, pool *pgxpool.Pool, base string, sent *sync.Map) z0.Op
 	}
 	mailed := func(w http.ResponseWriter, r *http.Request) {
 		q := r.URL.Query()
-		code, ok := sent.Load(q.Get("to") + " " + q.Get("purpose"))
+		about, ok := sent.Load(q.Get("to") + " " + q.Get("purpose"))
 		if !ok {
 			http.NotFound(w, r)
 			return
-		}
-		about := code.(string)
-		if q.Get("purpose") == identity.PurposeInvite {
-			about = invitationLink(base, about)
 		}
 		_, _ = fmt.Fprint(w, about)
 	}

@@ -2,7 +2,8 @@
 
 People sign up (contrib/identity), make an org and become its admin, invite others by address, and build a department tree. An org is an
 `Immutable` edge on every record; core has no tenancy. Who may do what is `seed.json` (permission tables, put in force at the first start).
-Run it: `APP_KEK=<64 hex digits> DATABASE_URL=... go run . ` (the mail of a code and of an invite is printed to the terminal: a trial; `APP_KEK` is
+Run it: `APP_KEK=<64 hex digits> DATABASE_URL=... go run . ` (the mail of a code and of an invite goes to `SMTP_URL`, from `MAIL_FROM`; with neither set, to
+the Mailpit of the `compose.yaml` of z0, `docker compose -f ../../compose.yaml up -d mailpit`, whose inbox is http://127.0.0.1:8025; `APP_KEK` is
 the key encryption key, `z0.WithKeyEncryptionKey`, under which the mail codes and the signing keys are sealed at rest: keep it out of git). `go test ./...` needs the
 PostgreSQL of `Z0_TEST_PG`.
 

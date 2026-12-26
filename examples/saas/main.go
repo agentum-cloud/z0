@@ -39,10 +39,7 @@ func schemas() []z0.Interface {
 }
 
 func main() {
-	resource := os.Getenv("Z0_RESOURCE") // the address clients use: the audience of the tokens
-	if resource == "" {
-		resource = "http://localhost:8080"
-	}
+	resource := env("Z0_RESOURCE", "http://localhost:8080") // the address clients use: the audience of the tokens
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL")) // it connects at its first use: migrate and ddl never use it
 	if err != nil {
@@ -53,9 +50,13 @@ func main() {
 		log.Fatal(err)
 	}
 	defer id.Close()
-	_, mailPlugin := mail.New(sender)
+	send, err := mail.SMTP(env("SMTP_URL", "smtp://127.0.0.1:1025"), env("MAIL_FROM", "Notes for teams <noreply@example.test>"), texts(id, resource))
+	if err != nil {
+		log.Fatal(err)
+	}
+	_, mailPlugin := mail.New(send)
 	// the module's plugin brings its Private tables and its SQL file: migrate diff and ddl write both after the tables
-	opts := []z0.Option{id.Plugin(), audit.Plugin(), mailPlugin, z0.WithSeed(seed), inviteMail(mailInvite)}
+	opts := []z0.Option{id.Plugin(), audit.Plugin(), mailPlugin, z0.WithSeed(seed), inviteMail(seatMail(send))}
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
 		z0.Run(schemas(), opts...) // they read the declarations only
 		return
@@ -106,15 +107,31 @@ func inviteMail(mail func(ctx context.Context, to, member string) error) z0.Opti
 	return opt
 }
 
-// mailInvite prints the mail of an invite to the terminal of the app: a trial.
-func mailInvite(_ context.Context, to, member string) error {
-	_, err := fmt.Printf("mail to=%s invite=%s\n", to, member)
-	return err
+// purposeSeat is the app's own message: a seat in an org waits for the owner of the address.
+const purposeSeat = "seat"
+
+// seatMail sends the mail of an invite through the Transport of the mail plugin, with no record of it: there is no code in it to keep.
+func seatMail(send mail.Transport) func(ctx context.Context, to, member string) error {
+	return func(ctx context.Context, to, member string) error {
+		return send(ctx, mail.Message{ID: member, To: to, Purpose: purposeSeat, RecordID: member})
+	}
 }
 
-// sender is the Transport of the mail plugin: it prints the code to the terminal of the app, a trial. A real app sends mail (examples/identity
-// has an SMTP Transport); a code is a password for ten minutes, so never print with a real deployment.
-func sender(_ context.Context, m mail.Message) error {
-	_, err := fmt.Printf("mail to=%s purpose=%s code=%s\n", m.To, m.Purpose, m.Code)
-	return err
+// texts are the words of the mails: the module's, and the app's own for a seat. The module's invitations are not used here, so they need no client.
+func texts(id *identity.Identity, resource string) func(context.Context, mail.Message) (mail.Text, error) {
+	module := id.MailText("")
+	return func(ctx context.Context, m mail.Message) (mail.Text, error) {
+		if m.Purpose != purposeSeat {
+			return module(ctx, m)
+		}
+		return mail.Text{Subject: "You are invited to a team", Body: "You are invited to a team at " + resource + ". Sign up or sign in there with this address, and accept the seat " +
+			m.RecordID + ".\n\nIf you do not know who invited you, ignore this message.\n"}, nil
+	}
+}
+
+func env(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
 }

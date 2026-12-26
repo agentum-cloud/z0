@@ -45,8 +45,6 @@ var (
 	_      = os.Getenv
 	_, _   = hex.DecodeString("")
 )
-
-func send(context.Context, mail.Message) error { return nil }
 `
 
 // The program that a person copies to install the module, in docs/identity.md and in the README of the module, compiles as it stands.

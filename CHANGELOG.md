@@ -2,6 +2,29 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased
+
+### Breaking
+
+- The variables of `examples/identity` for its mail are `SMTP_URL` and `MAIL_FROM`; `Z0_SMTP_ADDR`, and its value `print`, are gone. `examples/saas` and `examples/erp` send their mail the same way and print none.
+
+### Added
+
+- An application sends its sign-in mails through any SMTP server with an address and a sender, and writes neither a transport nor a text (Experimental):
+
+  ```go
+  send, err := mail.SMTP(os.Getenv("SMTP_URL"), os.Getenv("MAIL_FROM"), id.MailText("web"))
+  _, mailPlugin := mail.New(send)
+  ```
+
+  - `mail.SMTP` ([contrib/mail](contrib/mail/README.md#any-smtp-server)) speaks STARTTLS (`smtp://`) or TLS from the first byte (`smtps://`), always checks the certificate, and sends nothing to a server with no TLS, but at a loopback address or with `?tls=off`.
+  - `(*Identity).MailText` ([docs/identity.md](docs/identity.md#mail)) gives the English subject and text of every message of `contrib/identity`. A function of your own changes one of them, or the language, and calls it for the rest.
+- `mail.ErrPermanent`: a `Transport` whose error wraps it ends the message `failed` at the first try, its code wiped, in place of 20 tries.
+
+### Changed
+
+- `contrib/identity` imports `contrib/mail`. An application that uses the first and not the second runs `go mod tidy`.
+
 ## v0.7.0 - 2026-12-26
 
 ### Breaking

@@ -61,6 +61,7 @@ One permission table per resource across every seed: a module's rows on another 
 ```
 export DATABASE_URL=postgres://...                           # an empty database of PostgreSQL 18
 go run . ddl | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1    # the DDL of the app, identity's tables and SQL file in it
+docker compose -f ../../compose.yaml up -d mailpit            # the inbox of its mail, http://127.0.0.1:8025; SMTP_URL and MAIL_FROM name another server
 export APP_KEK=$(openssl rand -hex 32)                       # keep it: the app does not start on this database with another one
 Z0_OWNER=you@example.com,partner@example.com go run . serve
 ```
@@ -68,7 +69,7 @@ Z0_OWNER=you@example.com,partner@example.com go run . serve
 ### Look at it: z0 UI at /app
 
 Open http://localhost:8080/app in Chrome or Firefox (Safari keeps no `Secure` cookie from `http://localhost`). The first start made the accounts of the two
-owners, with no password: press "Forgot your password?", type the address, and take the code from the terminal of the app, which prints its mails. Then look
+owners, with no password: press "Forgot your password?", type the address, and take the code from the inbox. Then look
 at **Rules** in the group "System" of the menu: each of the twenty cases is decided there, "Quote" and "Vendor bill" to begin with, in sentences made from
 `z0/app/<module>/seed`. An owner starts with the rules, the flows and the accounts, and with none of the records: the tables give those to the staff.
 

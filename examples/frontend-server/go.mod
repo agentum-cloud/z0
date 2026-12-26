@@ -10,6 +10,7 @@ require (
 
 require (
 	ariga.io/atlas v1.4.0 // indirect
+	github.com/agentum-cloud/z0/contrib/mail v0.7.0 // indirect
 	github.com/agext/levenshtein v1.2.1 // indirect
 	github.com/apparentlymart/go-textseg/v13 v13.0.0 // indirect
 	github.com/apparentlymart/go-textseg/v15 v15.0.0 // indirect
@@ -42,3 +43,5 @@ require (
 replace github.com/agentum-cloud/z0 => ../..
 
 replace github.com/agentum-cloud/z0/contrib/identity => ../../contrib/identity
+
+replace github.com/agentum-cloud/z0/contrib/mail => ../../contrib/mail

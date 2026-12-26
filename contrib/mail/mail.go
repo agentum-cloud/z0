@@ -2,14 +2,16 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package mail delivers the messages an app writes as records of the resource Mail (docs/plugins.md): a module or a flow creates a row, the
-// handler named mail hands it to the app's Transport (z0 renders no mail and keeps no template: the Transport renders and sends), and the
-// row ends sent, dropped or failed with its code wiped.
+// handler named mail hands it to the app's Transport, which gives it its words and sends it, and the row ends sent, dropped or failed with its code
+// wiped. [SMTP] is a Transport over any SMTP server; the words are a function of the app or of the module that writes the messages.
 package mail
 
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"time"
 
@@ -24,10 +26,15 @@ type Message struct {
 	ExpiresIn                               time.Duration
 }
 
-// A Transport sends m (SMTP, an API of a provider). It runs outside any transaction, at least once: a crash between the send and the wipe
-// of the code sends the message twice, so a provider that dedups does it by m.ID. An error is retried (20 attempts), then the row is failed.
-// Its text is stored in the outbox row: it must not hold the code.
+// A Transport sends m ([SMTP], or a function of the app over the API of a provider). It runs outside any transaction, at least once: a crash between the send and the wipe
+// of the code sends the message twice, so a provider that dedups does it by m.ID. An error is retried (20 attempts), then the row is failed;
+// one that wraps [ErrPermanent] fails the row at once. Its text is stored in the outbox row or logged: it must not hold the code.
 type Transport func(ctx context.Context, m Message) error
+
+// ErrPermanent is what the error of a [Transport] wraps when no other attempt can succeed: the recipient is refused for good, or the purpose has no
+// text. The row ends failed with its code wiped, and the error is logged. It is for a fault of this one message: what an operator can repair (a refused
+// login, a quota, a server that is down) is an error without it, or every message of that hour is lost.
+var ErrPermanent = errors.New("not to be tried again")
 
 // Mail is one message to send. Only the handler named mail changes it after the create; its rows of the policy admit who creates one (a module
 // writes it as itself, a flow as its principal) and who reads it, and with none the resource is closed. Code is a Secret: no answer, event,
@@ -39,13 +46,14 @@ const (
 	statusQueued  = "queued"
 	statusSent    = "sent"
 	statusDropped = "dropped" // mail.send.enabled was off at the delivery, or the code had run out
-	statusFailed  = "failed"  // the attempts are spent
+	statusFailed  = "failed"  // the attempts are spent, or the Transport said ErrPermanent
 )
 
 const tagNew = "new" // the tag of an event the handler takes: a message was created
 
 const (
 	attempts = 20
+	lease    = 90 * time.Second
 	maxLife  = 365 * 24 * 3600 // the most a code may be good for (a year): the seconds never overflow a Duration
 )
 
@@ -89,7 +97,7 @@ var enabled = &z0.Setting[bool]{Key: "mail.send.enabled", Default: true, Live: t
 func New(send Transport) (z0.Handler, z0.Option) {
 	var h z0.Handler
 	h, opt := z0.WithPlugin(z0.Plugin{Name: "mail", Schemas: []z0.Interface{Mail{}}, Settings: []z0.AnySetting{enabled}, Handler: z0.Handler{
-		Resources: []string{"mail"}, Attempts: attempts, Lease: 90 * time.Second,
+		Resources: []string{"mail"}, Attempts: attempts, Lease: lease,
 		Match: func(_ context.Context, r z0.Request) []string { // a create only: the handler's own patch is no new message
 			if r.Op == z0.OpCreate {
 				return []string{tagNew}
@@ -160,7 +168,11 @@ func deliver(ctx context.Context, h z0.Handler, send Transport, e z0.Event) erro
 	if err != nil || !due {
 		return err
 	}
-	if err := send(ctx, m); err != nil {
+	switch err := send(ctx, m); {
+	case errors.Is(err, ErrPermanent):
+		slog.ErrorContext(ctx, "mail: a message is not sent, and not tried again", "id", m.ID, "purpose", m.Purpose, "err", err)
+		return end(statusFailed)
+	case err != nil:
 		return fmt.Errorf("send %s: %w", m.ID, err)
 	}
 	return end(statusSent)

@@ -8,7 +8,6 @@ package main
 import (
 	"context"
 	"encoding/hex"
-	"fmt"
 	"log"
 	"os"
 	"slices"
@@ -23,10 +22,7 @@ import (
 //go:generate go run github.com/agentum-cloud/z0/cmd/z0 generate ./z0/app/...
 
 func main() {
-	resource := os.Getenv("Z0_RESOURCE") // the address clients use: the audience of the tokens and the issuer
-	if resource == "" {
-		resource = "http://localhost:8080"
-	}
+	resource := env("Z0_RESOURCE", "http://localhost:8080") // the address clients use: the audience of the tokens and the issuer
 	ctx := context.Background()
 	pool, err := pgxpool.New(ctx, os.Getenv("DATABASE_URL")) // it connects at its first use: migrate and ddl never use it
 	if err != nil {
@@ -37,7 +33,12 @@ func main() {
 		log.Fatal(err)
 	}
 	defer id.Close()
-	opts := append(slices.Clone(app.Seed), app.Plugins(id, sender)...)
+	// with neither variable set it is the Mailpit of the compose.yaml of z0; the staff join through the client erp-web of seed/identity.json
+	send, err := mail.SMTP(env("SMTP_URL", "smtp://127.0.0.1:1025"), env("MAIL_FROM", "ERP <noreply@example.test>"), id.MailText("erp-web"))
+	if err != nil {
+		log.Fatal(err)
+	}
+	opts := append(slices.Clone(app.Seed), app.Plugins(id, send)...)
 	if len(os.Args) > 1 && (os.Args[1] == "migrate" || os.Args[1] == "ddl") {
 		z0.Run(app.Schemas(id), opts...) // they read the declarations only
 		return
@@ -56,9 +57,9 @@ func kek() z0.Option {
 	return z0.WithKeyEncryptionKey(k)
 }
 
-// sender is the Transport of the mail plugin: it prints the message to the terminal of the app, a trial. A code is a password for ten minutes,
-// so a real deployment sends mail (examples/identity has an SMTP Transport) and never prints.
-func sender(_ context.Context, m mail.Message) error {
-	_, err := fmt.Printf("mail to=%s purpose=%s code=%s\n", m.To, m.Purpose, m.Code)
-	return err
+func env(name, def string) string {
+	if v := os.Getenv(name); v != "" {
+		return v
+	}
+	return def
 }
