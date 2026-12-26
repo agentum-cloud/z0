@@ -159,7 +159,7 @@ docker compose up
 When it says `serving`, open <http://localhost:8080/forgot> in Chrome or Firefox and give `owner@example.test`, the owner of this app. The code
 is in the inbox at <http://localhost:8025>: no mail leaves your machine. Choose a password, and sign in.
 
-Create an invoice and approve it. Then invite `bob@example.test` under System, Invitations, and open the link in his mail in a private window. He
+Create an invoice and approve it. Then invite `bob@example.test` under People, Invitations, and open the link in his mail in a private window. He
 does not see your invoice, and cannot approve his own. Both rules are rows of `policy/seed.json`.
 
 Now ask your coding agent there:
