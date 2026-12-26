@@ -5,7 +5,8 @@ application, and your table reads it. The code below is `examples/memberships`, 
 
 ## The words
 
-- **Actor**: the id of whoever acts. A write stamps it in `created_by`, and a row reads it as `$actor.id`. With `contrib/identity` one account is one ID: a person's sign-in at another provider acts as that account's id too, once the person linked it (`id.Linked`, [identity.md](identity.md), "Sign-in through another provider"), never as the provider's `sub`.
+- **Actor**: the id of whoever acts. A write stamps it in `created_by`, and a row reads it as `$actor.id`. With `contrib/identity` one account is one ID.
+  A person's sign-in at another provider acts as that account's id too, once the person linked it (`id.Linked`, [identity.md](identity.md), "Sign-in through another provider"), never as the provider's `sub`.
 - **Principal**: what a verified token says about the caller, the actor and more (`z0.PrincipalFrom`).
 - **Kind** of a principal: `person` (signed in with their own login), `agent` (an AI acting for a person, with a key that person made),
   `service` (a script or a job) or `unknown` (never a person). The issuer of the token sets it, not the caller

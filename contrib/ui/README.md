@@ -1,6 +1,8 @@
 # contrib/ui: the interface of a z0 application
 
-A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core gains no dependency. Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)). The guide is [docs/ui.md](../../docs/ui.md); this file holds the details.
+A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core gains no dependency. The guide is [docs/ui.md](../../docs/ui.md); this file holds the details.
+
+Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)).
 
 | Name | What it is |
 |---|---|
@@ -22,7 +24,11 @@ A module of its own (`github.com/agentum-cloud/z0/contrib/ui`) so that z0 core g
 | `Resource(name, opts...)` | how a resource is shown: `Columns(members...)` of its list, `Groups(Group(label, members...)...)` of its record and its form, `Icon(name)`, `Tones(field, tones)` for the colours of the words of an Enum, `Hidden()` for no entry in the menu. `New` refuses a name that is none, with the nearest there is. |
 | `(*UI).Plugin()` | what the application gives `z0.New`: `Plugin.Pages` at the prefix, and a public `Route` for the files of the bundle under `/app-assets/`. |
 
-The bundle is `dist/` (the build of `web/`, committed; `dist.hash` is the hash of its sources and `TestTheBundleIsTheBuildOfTheSources` fails when they moved on; `dist.sums` is the SHA-256 of each file, and `dist/THIRD-PARTY-NOTICES.txt`, written by the build from the lockfile, carries the licences of the code the bundle ships and is served at `/app-assets/THIRD-PARTY-NOTICES.txt`). The config of the page is `testdata/config.golden.json` on both sides. See [docs/ui.md](../../docs/ui.md), "The pages".
+The bundle is `dist/`, the build of `web/`, committed.
+
+- `dist.hash` is the hash of its sources, and `TestTheBundleIsTheBuildOfTheSources` fails when they moved on. `dist.sums` is the SHA-256 of each file.
+- `dist/THIRD-PARTY-NOTICES.txt`, written by the build from the lockfile, carries the licences of the code the bundle ships and is served at `/app-assets/THIRD-PARTY-NOTICES.txt`.
+- The config of the page is `testdata/config.golden.json` on both sides. See [docs/ui.md](../../docs/ui.md), "The pages".
 
 `lucide/` holds the drawings of the icons of Lucide and their licence; `node scripts/icons.mjs` in `web/` writes them from the package of the lockfile, and `pnpm run web` checks them.
 
@@ -32,6 +38,7 @@ The bundle is `dist/` (the build of `web/`, committed; `dist.hash` is the hash o
 
 `theme` is pure: no I/O, no SQL, no clock. A value of a theme is never copied into a stylesheet; the grammar parses it and the output is built again from what was parsed. The module itself writes no SQL and has no writer: a test keeps it so (it imports no database package and holds no query).
 
-The Hook of the theme is the one door, for a person and for an agent alike. Core records `created_kind` and `created_via` on every record; the pointer keeps its own `set_kind` and `set_via` (a Hook field, no SQL, no writer), because core records the kind and the agent of a creation only, not of a later write.
+The Hook of the theme is the one door, for a person and for an agent alike. Core records `created_kind` and `created_via` on every record.
+The pointer keeps its own `set_kind` and `set_via` (a Hook field, no SQL, no writer), because core records the kind and the agent of a creation only, not of a later write.
 
 The tests run in this module, on the PostgreSQL of `Z0_TEST_PG` (skipped when none answers): `cd contrib/ui && go test ./...`. `testdata/schema.sql` holds the tables z0 prints for the two resources.

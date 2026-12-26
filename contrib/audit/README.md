@@ -1,7 +1,8 @@
 # contrib/audit: the trail of every committed write
 
-A module of its own (`github.com/agentum-cloud/z0/contrib/audit`). Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)). Every committed write of a resource leaves one row
-of `audits` in its own transaction, written by a trigger this module prints; the guide is `docs/audit.md`.
+A module of its own (`github.com/agentum-cloud/z0/contrib/audit`). Every committed write of a resource leaves one row of `audits` in its own transaction, written by a trigger this module prints; the guide is `docs/audit.md`.
+
+Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)).
 
 ```go
 z0.Run(schema.All, append([]z0.Option{audit.Plugin()}, myOptions...)...)

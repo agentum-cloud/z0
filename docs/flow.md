@@ -63,11 +63,14 @@ definition is made again at the activation (`past_deadline` is a 422 at `/active
 A request of 50 is paid at once; one of 150 waits for its approval and is paid once; after 72 hours it is an incident.
 `examples/refund` runs this on PostgreSQL, with its rows; `examples/erp` runs the twenty cases of an ERP as flows and rows.
 
-- **trigger**: `type` is `<resource>.<operation or action>`; `criteria` reads the record as `$input`, which is also `$new`
-  (the row the write left; not on a `delete`), and the row the write replaced as `$old` (not on a `create`); `fields` (for `update` and `patch`)
-  starts only when one of them changed. A `delete` trigger's run starts from the deleted record, which the flow's account reads as a client's get of a deleted record does (the table asked as for a live record, then with `IncludeDeleted`): a table that refuses it makes no run, as for an update whose record the flow cannot read. A start by hand and a date follow no write, so `$old` is undetermined there (and a date trigger refuses `$old` at save, `unknown_path`): a flow whose criteria need it
-  is refused 422 `criteria_not_met`. A flow that starts when an amount crosses a level reads both rows ("A threshold" below). With no trigger only a person starts it, and its run has no `$input`: the save types `$input` by the trigger's resource, so a flow with no trigger names no `$input` (its steps read what they need by their own calls). A trigger has exactly one of `type`, `schedule` and `at`: the
-  last two are "Schedules" and "Dates" below.
+- **trigger**: exactly one of `type`, `schedule` and `at`: the last two are "Schedules" and "Dates" below. `type` is `<resource>.<operation or action>`.
+  - **`criteria`** reads the record as `$input`, which is also `$new` (the row the write left; not on a `delete`), and the row the write replaced as `$old` (not on a `create`). A flow that starts when an amount crosses a level reads both rows ("A threshold" below).
+  - **`fields`** (for `update` and `patch`) starts only when one of them changed.
+  - **A `delete` trigger's run** starts from the deleted record, which the flow's account reads as a client's get of a deleted record does (the table asked as for a live record, then with `IncludeDeleted`).
+    A table that refuses it makes no run, as for an update whose record the flow cannot read.
+  - **A start by hand and a date follow no write**, so `$old` is undetermined there (and a date trigger refuses `$old` at save, `unknown_path`): a flow whose criteria need it is refused 422 `criteria_not_met`.
+  - **With no trigger only a person starts it**, and its run has no `$input`.
+    The save types `$input` by the trigger's resource, so a flow with no trigger names no `$input` (its steps read what they need by their own calls).
 - **a call**: `operationId`, `parameters`, `requestBody` (values, below), `outputs` (the only thing a step
   keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
   A step calls no upload, download or batch (the save refuses it, `not_supported`); a list is a list step's or an `each`'s (below).
@@ -193,11 +196,17 @@ must be able to read the record, and the run's input (of a flow with a trigger: 
 (a field hidden from either is absent from the input, from the answer and from every later read, and a criterion on it is undetermined, so its
 value tells nothing); a record the starter cannot read answers as one that is not there, and one the flow's own account may not read is 422
 `flow_not_allowed` (an answer of its own: the starter may read it, the flow may not).
-When a write triggers a run, the engine first reads the record as the flow's account with the chain the run will have. That run does not exist yet, so
-the read has no token kind (`$request.token` is empty, so [the direct row](policy-reference.md#the-direct-row) fails) and carries the claim `trigger_key`: a table that admits the flow's
-reads only on `$request.token eq run` refuses it, and the trigger then makes no run (one line in the log). A step's `call` is sent as the run, whose token is `run` (`$request.token eq run`), and never passes [the direct row](policy-reference.md#the-direct-row). Only the engine gives that token: z0 drops a `token_kind` `run` and the claims `run_id`, `key`, `node` and `trigger_key` from every token a verifier accepts, so `$request.token eq run` always means a run of the engine. A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says. While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second
-trigger makes none. A run keeps the version it started with, though another is activated.
 
+**When a write triggers a run**, the engine first reads the record as the flow's account with the chain the run will have. That run does not exist yet, so the read has no token kind (`$request.token` is empty, so [the direct row](policy-reference.md#the-direct-row) fails) and carries the claim `trigger_key`.
+**A table that admits the flow's reads only on `$request.token eq run` refuses it**, and the trigger then makes no run (one line in the log).
+
+**A step's `call`** is sent as the run, whose token is `run` (`$request.token eq run`), and never passes [the direct row](policy-reference.md#the-direct-row).
+Only the engine gives that token: z0 drops a `token_kind` `run` and the claims `run_id`, `key`, `node` and `trigger_key` from every token a verifier accepts. So `$request.token eq run` always means a run of the engine.
+
+**One run for a record.** A run copies the flow's `one_run_per_record` in the transaction that makes it, whatever the engine's request says.
+While it is set, a flow has one live run (`running`, `paused`, `incident`, `compensating`) for a record, and a second trigger makes none.
+
+A run keeps the version it started with, though another is activated.
 Each call is one request with the key `Idempotency-Key` = run, step, try: an answer that is lost is sent again under the same key, so the
 effect is made once. A refused call is an incident, with the steps already done kept on their rows; a call that no rule allows is never sent.
 
@@ -432,14 +441,20 @@ run (Experimental; from `incident`; `POST /flow_runs/{id}/settle` with `If-Match
 
 ## Who may act on a run
 
-The first tables open the acts on a stopped run to an owner in person ("The seven resources"), and nothing else is open until an app adds the rows. Each of `pause`, `resume`, `retry`, `terminate`, `compensate` and `settle` is a
-row of the table of `flow_runs` that names the action in `$request.action`; for a token, the scope is `flow_runs:<action>`, and it covers the cancel of the run's open waits that `compensate` and `terminate` make inside (no `flow_waits` scope is asked of the token; the rows of `flow_waits` still judge each write). **An action needs a `patch`
-row as well**, and `flow_runs:patch` for a token, whenever its Hook writes more than the status: `pause` and `resume` write `paused_at`, `retry` and
-`compensate` the run's `try` (`compensate` also the mark that it compensates), and any action that leaves `paused` clears `paused_at`. A write that is an
-action and edits another field asks the table twice, as the action and as a patch ([policy-reference.md](policy-reference.md#the-action-and-the-request-id)); name both. The
-`patch` row opens no field: with it a person still cannot change `status`, `try`, `plan`, `planned`, `compensation_started` or `paused_at` directly (only the
-engine writes them), and a body sent with an action is ignored. The table is asked first, so a caller no row admits learns nothing of the run's
-state: the same 403 (or the 404 of a run it may not read) whatever the state.
+The first tables open the acts on a stopped run to an owner in person ("The seven resources"), and nothing else is open until an app adds the rows.
+Each of `pause`, `resume`, `retry`, `terminate`, `compensate` and `settle` is a row of the table of `flow_runs` that names the action in `$request.action`.
+
+For a token, the scope is `flow_runs:<action>`. It covers the cancel of the run's open waits that `compensate` and `terminate` make inside: no `flow_waits` scope is asked of the token, and the rows of `flow_waits` still judge each write.
+
+**An action needs a `patch` row as well**, and `flow_runs:patch` for a token, whenever its Hook writes more than the status:
+
+- `pause` and `resume` write `paused_at`, and any action that leaves `paused` clears it;
+- `retry` and `compensate` write the run's `try`, and `compensate` also the mark that it compensates.
+
+A write that is an action and edits another field asks the table twice, as the action and as a patch ([policy-reference.md](policy-reference.md#the-action-and-the-request-id)); name both.
+
+- **The `patch` row opens no field.** With it a person still cannot change `status`, `try`, `plan`, `planned`, `compensation_started` or `paused_at` directly (only the engine writes them), and a body sent with an action is ignored.
+- **The table is asked first**, so a caller no row admits learns nothing of the run's state: the same 403 (or the 404 of a run it may not read) whatever the state.
 
 ```json
 {"key": "ops-compensate", "when": {"all": [{"field": "$actor.id", "eq": "admin"}, {"field": "$request.action", "in": ["compensate", "patch"]}]}, "then": {"effect": "allow"}}

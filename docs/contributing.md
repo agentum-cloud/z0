@@ -56,23 +56,40 @@ the lockfile and sets `Z0_WEB=1`, which makes a missing `node_modules` a failure
 the archive of `@agentum-cloud/z0-sdk` in a folder outside the repository and runs the program of its README. It asks the npm registry, so `bin/check` leaves it out; run
 it after a change of the SDK.
 
-`bin/check --web-e2e` opens a real app in a browser: the resources of `examples/orders` with the pages of `contrib/ui`, over TLS, on the PostgreSQL of the
-tests. Playwright uses it in Chromium and then in WebKit, each with an app of its own (`bin/check --web-e2e webkit` is one of them alone), as four people of different rights (`contrib/ui/web/e2e`); what a test changes, it has made as one of them, whose records the others do not read. Every screen, light and dark, must
-have no violation of its `Content-Security-Policy`, no error in the console, nothing that axe finds, no sideways scroll at 320 pixels or at 200 %
-zoom, no control under 24 pixels or over another. Every link and button that a screen draws is found and clicked, and one that does nothing fails;
-and the keyboard opens and closes what the mouse does. Then `examples/orders` is used as its README starts it, by Alice, Bob and Alice's AI. Then `examples/identity` is opened the same way, and people sign in: with a password, a code, a
-passkey (Chromium has an authenticator made of software), over an old session and after one was ended elsewhere. In `examples/erp`, two owners read, ask for, approve and put in force a change of a rule. Last, in `examples/ui-page`, a page of an application's own is used, which is built first from the packed packages. It takes about nine minutes once the
-servers of `compose.yaml` run and the browsers are installed:
+`bin/check --web-e2e` opens a real app in a browser: the resources of `examples/orders` with the pages of `contrib/ui`, over TLS, on the PostgreSQL of the tests.
+
+- **The browsers.** Playwright uses it in Chromium and then in WebKit, each with an app of its own (`bin/check --web-e2e webkit` is one of them alone).
+- **The people.** Four people of different rights (`contrib/ui/web/e2e`). What a test changes, it has made as one of them, whose records the others do not read.
+- **What every screen must have, light and dark:** no violation of its `Content-Security-Policy`, no error in the console, nothing that axe finds, no sideways scroll at 320 pixels or at 200 % zoom, no control under 24 pixels or over another.
+- Every link and button that a screen draws is found and clicked, and one that does nothing fails; and the keyboard opens and closes what the mouse does.
+
+Then the other examples are used:
+
+1. `examples/orders` as its README starts it, by Alice, Bob and Alice's AI.
+2. `examples/identity`, where people sign in: with a password, a code, a passkey (Chromium has an authenticator made of software), over an old session and after one was ended elsewhere.
+3. `examples/erp`, where two owners read, ask for, approve and put in force a change of a rule.
+4. `examples/ui-page`, a page of an application's own, which is built first from the packed packages.
+
+It takes about nine minutes once the servers of `compose.yaml` run and the browsers are installed:
 
 ```sh
 cd contrib/ui/web && pnpm install --frozen-lockfile && pnpm exec playwright install chromium webkit
 ```
 
-Where they are missing the step says so and is skipped, unless `Z0_WEB=1`. The full `bin/check` runs it after the tests, and CI runs each
-browser on a machine of its own. `Z0_TEST_TIMEOUT` is the time each of its `go test` has, as for the other tests (40 minutes; CI gives 90). Playwright's WebKit is not Safari: look at a release there too. `sh scripts/pictures.sh <folder>`, in the same folder, takes a picture of each
-screen at 390, 768 and 1440 pixels, light and dark, with `identity` after the folder one of each page of the sign-in, with `erp` one of the rules and the approvals, and with `ui-page` one of a page of an application's own (after `pnpm run consumer --write`). `sh scripts/pictures.sh ../../../docs/screens readme` makes the pictures of the
-README and of `docs/ui.md` anew, after a change of what they show; it needs `cwebp`. Firefox is not in the gate: with it
-installed, `Z0_WEB_E2E=1 Z0_WEB_FIREFOX=1 go test -run TestTheSignInInABrowser .` in `examples/identity` signs in there. Look at the pictures after a change of what is drawn: no test sees that a page is ugly.
+Where they are missing the step says so and is skipped, unless `Z0_WEB=1`. The full `bin/check` runs it after the tests, and CI runs each browser on a machine of its own.
+
+- `Z0_TEST_TIMEOUT` is the time each of its `go test` has, as for the other tests (40 minutes; CI gives 90).
+- **Playwright's WebKit is not Safari**: look at a release there too. Firefox is not in the gate: with it installed, `Z0_WEB_E2E=1 Z0_WEB_FIREFOX=1 go test -run TestTheSignInInABrowser .` in `examples/identity` signs in there.
+
+**Look at the pictures after a change of what is drawn: no test sees that a page is ugly.** `sh scripts/pictures.sh <folder>`, in the same folder, takes a picture of each screen at 390, 768 and 1440 pixels, light and dark.
+
+| After the folder | The pictures |
+|---|---|
+| `identity` | each page of the sign-in |
+| `erp` | the rules and the approvals |
+| `ui-page` | a page of an application's own (after `pnpm run consumer --write`) |
+
+`sh scripts/pictures.sh ../../../docs/screens readme` makes the pictures of the README and of `docs/ui.md` anew, after a change of what they show; it needs `cwebp`.
 
 A release of the two npm packages, `@agentum-cloud/z0-sdk` and `@agentum-cloud/z0-ui`, goes to npm by `.github/workflows/publish-sdk.yml`, run by hand on the tag of the release
 (`gh workflow run publish-sdk.yml --ref v0.7.0`): it stages the two archives, and a maintainer approves each on npmjs.com with a second factor, the

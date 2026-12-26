@@ -40,7 +40,10 @@ is special about your business.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/declare-once-dark.svg">
-  <img src="docs/diagrams/declare-once-light.svg" width="830" alt="Declare once. On the left you declare an order: its number, status, total and contact, and what can be done to it: pay, ship, cancel and return. From that z0 serves an API with OpenAPI 3.1, links and actions in answers (HATEOAS), and tools for AI agents through an MCP server. Also included: a policy engine that takes your rules as data, a workflow engine that takes your steps as data, and sign-in with OIDC for people and AI. Under both stand the screens: lists, forms and approvals, on a desk and a phone. Rules and workflows are changed through the same API and MCP.">
+  <img src="docs/diagrams/declare-once-light.svg" width="830" alt="Declare once. On the left you declare an order: its number, status, total and contact, and what can be done to it: pay, ship, cancel and return.
+From that z0 serves an API with OpenAPI 3.1, links and actions in answers (HATEOAS), and tools for AI agents through an MCP server.
+Also included: a policy engine that takes your rules as data, a workflow engine that takes your steps as data, and sign-in with OIDC for people and AI.
+Under both stand the screens: lists, forms and approvals, on a desk and a phone. Rules and workflows are changed through the same API and MCP.">
 </picture>
 
 | You get | What it does for you |
@@ -60,7 +63,9 @@ Rules and workflows are data, so a person, or an AI with a person's yes, changes
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/one-model-dark.svg">
-  <img src="docs/diagrams/one-model-light.svg" width="830" alt="One data model. A refund request holds an amount of 150, asked by Ann, status new. The same record feeds a rule and a workflow. The rule: a manager approves, never the one who asked. The workflow has four steps, each with an operation the API already has: Ann asks for a refund; over 100, it waits for a manager; the refund is paid; the customer gets mail. Rules are checked at every step.">
+  <img src="docs/diagrams/one-model-light.svg" width="830" alt="One data model. A refund request holds an amount of 150, asked by Ann, status new. The same record feeds a rule and a workflow.
+The rule: a manager approves, never the one who asked. The workflow has four steps, each with an operation the API already has: Ann asks for a refund; over 100, it waits for a manager; the refund is paid; the customer gets mail.
+Rules are checked at every step.">
 </picture>
 
 Often data, permissions and automation are three systems, glued together. In z0 they are one model:
@@ -120,7 +125,8 @@ for a person's yes, so Bob reads what would change:
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screens/rule-asked-dark.webp">
-  <img src="docs/screens/rule-asked-light.webp" width="830" alt="What Bob reads: Put Order, version 2, in force? Asked by alice, through the agent alice-agent. What changes: 1 line. Four eyes is taken away: now somebody who asks to pay an order that they wrote, or had an agent write, is refused; after, there is no such line any more. At the foot are the buttons Approve and Reject.">
+  <img src="docs/screens/rule-asked-light.webp" width="830" alt="What Bob reads: Put Order, version 2, in force? Asked by alice, through the agent alice-agent. What changes: 1 line.
+Four eyes is taken away: now somebody who asks to pay an order that they wrote, or had an agent write, is refused; after, there is no such line any more. At the foot are the buttons Approve and Reject.">
 </picture>
 
 **Out of the box, one owner can still remove this rule alone,** in person. [One more rule](docs/policy.md#approvals) asks a second person

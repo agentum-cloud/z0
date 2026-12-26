@@ -73,10 +73,13 @@ authentik leaves PyJWT's `JWT` ([source](https://github.com/goauthentik/authenti
 - `WithRequireTokenType("at+jwt")` is the strict form of RFC 9068: only that `typ` passes, an absent one too is refused. Use it when your provider sends it.
 - **What it cannot catch**: an ID token that the provider issues for exactly this audience, with a `JWT` header and none of those claims, is accepted. Only `WithRequireTokenType`
   closes that, and only where the provider issues `at+jwt`. An ID token is not an access token for your API, whatever this check says.
-- `WithIDTokens()` turns the two checks above off. **With it an ID token can authenticate a caller: use it only for an IdP whose ID tokens are told so (the `typ` `id_token+jwt`, or a
-  `nonce`, `at_hash` or `c_hash`: Google, Apple, Microsoft), and only where that IdP gives no JWT access token for the API** (OpenID Connect and RFC 9700 advise against an ID token as a
-  bearer token). **Set the audience (`WithAudience`) and the login client (`WithLoginClient`): `New` refuses `WithIDTokens()` without either** (an ID token's `aud` is the client ID of an app; without the check the ID token of any client of the provider would pass), and the check runs before a `WithClaims` mapper, so a mapper that sets `Audience` never widens it. Such an ID token with no `azp`, `client_id`, declared claim, `appid` or `cid`, whose one `aud` is the login client, is taken as issued to the login client: turn the option on only for a provider that signs no access token of that shape. Keycloak's `Refresh` and `Logout` tokens have
-  `typ` in the payload, not the header; they are not JWTs a client sends to an API, and `WithClaims` can refuse them if you want.
+- `WithIDTokens()` turns the two checks above off. **With it an ID token can authenticate a caller.** Use it only for an IdP that gives no JWT access token for the API, and whose ID tokens are told so.
+  They are told by the `typ` `id_token+jwt`, or a `nonce`, `at_hash` or `c_hash`: Google, Apple, Microsoft. OpenID Connect and RFC 9700 advise against an ID token as a bearer token.
+  - **Set the audience (`WithAudience`) and the login client (`WithLoginClient`): `New` refuses `WithIDTokens()` without either.**
+    An ID token's `aud` is the client ID of an app; without the check the ID token of any client of the provider would pass. It runs before a `WithClaims` mapper, so a mapper that sets `Audience` never widens it.
+  - Such an ID token with no `azp`, `client_id`, declared claim, `appid` or `cid`, whose one `aud` is the login client, is taken as issued to the login client.
+    So turn the option on only for a provider that signs no access token of that shape.
+- Keycloak's `Refresh` and `Logout` tokens have `typ` in the payload, not the header. They are not JWTs a client sends to an API, and `WithClaims` can refuse them if you want.
 
 The key set is cached and asked for again when a token has a key the cache does not hold (a rotation), **at most once per 10 s**
 (`WithKeyRefresh`): a client that sends random `kid`s makes one request per interval, not one per request. The price is that a key that
@@ -90,9 +93,18 @@ or `http` on `localhost`, `127.0.0.1` or `::1`.
 
 ## Errors
 
-A token it refuses (bad signature, wrong algorithm or issuer, expired, not yet valid, not a JWT) is an error that wraps `z0.ErrInvalidToken`:
-z0 answers 401. A key set that cannot be had (the provider is down, a timeout, a response over 1 MiB, the request's own deadline, an answer that is not a key set, or a key set with no key for
-signatures of the allowed algorithms and curves, `{"keys":[]}` included; an RSA key of fewer than 2048 bits is skipped like any key that is not usable) is an error that does not: z0 answers 503 (its text holds at most 200 bytes of the answer), never 401 and never anonymous. During an outage the keys already cached still verify. No error text holds the token or a claim.
+| The fault | The error | z0 answers |
+|---|---|---|
+| a token it refuses: bad signature, wrong algorithm or issuer, expired, not yet valid, not a JWT | wraps `z0.ErrInvalidToken` | 401 |
+| a key set that cannot be had | does not | 503, never 401 and never anonymous |
+
+A key set cannot be had when:
+
+- the provider is down, there is a timeout, or the request's own deadline has passed;
+- the response is over 1 MiB, or the answer is not a key set;
+- it has no key for signatures of the allowed algorithms and curves, `{"keys":[]}` included. An RSA key of fewer than 2048 bits is skipped like any key that is not usable.
+
+During an outage the keys already cached still verify. No error text holds the token or a claim; that of a 503 holds at most 200 bytes of the answer.
 
 ## The Principal
 
@@ -105,7 +117,12 @@ signatures of the allowed algorithms and curves, `{"keys":[]}` included; an RSA 
 | `Kind` | `z0.KindUnknown`, unless `WithKindClaim(name)` is given: then the string value of that claim when it is exactly `person`, `agent` or `service` |
 | `CheckScopes` | true, except for a token issued to the client of `WithLoginClient` ("Scopes: checked by default, except the login client") |
 
-**The kind.** An access token says nothing of whether a person, an AI or a machine holds it, so by default every principal of this verifier is `z0.KindUnknown`, and a Rule that needs a person (`req.Kind != z0.KindPerson`) refuses all of them until you say which claim carries the kind. `WithKindClaim("z0_kind")` reads a claim of that name (Keycloak: a hardcoded or user-attribute mapper on the client scope; Auth0: a namespaced claim added by an Action) and takes its value only when it is the word `person`, `agent` or `service`; a missing claim, a number or any other word stays unknown, never an error. A provider that says it in other words (`"human"`, `"user"`) is mapped by `WithClaims`, which runs after and may set `p.Kind`. z0 knows only the kind the token declares: see docs/auth.md "Who is calling".
+**The kind.** An access token says nothing of whether a person, an AI or a machine holds it. So by default every principal of this verifier is `z0.KindUnknown`, and a Rule that needs a person (`req.Kind != z0.KindPerson`) refuses all of them until you say which claim carries the kind.
+
+- `WithKindClaim("z0_kind")` reads a claim of that name and takes its value only when it is the word `person`, `agent` or `service`. A missing claim, a number or any other word stays unknown, never an error.
+  In Keycloak it is a hardcoded or user-attribute mapper on the client scope; in Auth0 a namespaced claim added by an Action.
+- A provider that says it in other words (`"human"`, `"user"`) is mapped by `WithClaims`, which runs after and may set `p.Kind`.
+- z0 knows only the kind the token declares: see docs/auth.md "Who is calling".
 
 What is specific to a provider is one function, `WithClaims(func(claims map[string]any, p z0.Principal) (z0.Principal, error))`: it gets the
 `Principal` made above and returns the one to use; an error refuses the token. `Example` in `example_test.go` builds the scopes from
@@ -119,11 +136,26 @@ when the principal's `token_kind` is a login kind and no agent or flow acts for 
 (`WithLoginClient`, the one reading of `azp` and `client_id`), never the token of a client acting for the person. It never matches through identity's
 `Linked`, which strips `token_kind` on purpose: the token would otherwise open the module's own account routes (docs/identity.md).
 
-- Keycloak: the default client scope `roles` has mappers that add the realm roles and the client roles to the token ([Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)); in a default realm they are `realm_access.roles` and `resource_access.<client>.roles`, but the claim names are the mappers' own: check yours (and see the `Example`).
-- Keycloak: a realm import that lists its own `clientScopes` gets none of the built-in ones, `basic` included, so the tokens carry no `sub` and are refused (401): keep a `basic` scope with the `oidc-sub-mapper` (see `examples/oidc-keycloak/realm.json`).
-- Entra ID: `scp` is a space separated string of delegated scopes and `roles` an array of application permissions, and in a v2.0 token `aud` is always the client ID of the API, not an address ([access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)): map `Audience` as for Google. A token is v2.0 only when the app manifest sets `requestedAccessTokenVersion` to 2 (null and 1 give v1.0 tokens, whose `iss` is `https://sts.windows.net/<tenant id>/`; [access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)). The `common` discovery document says the issuer `https://login.microsoftonline.com/{tenantid}/v2.0`, a template: `New` refuses it, because its `issuer` is not the address asked for; use the tenant's own address.
-- Auth0: `scope` is a string, the `permissions` claim comes with the `access_token_authz` dialect ([token profiles](https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles)), and a custom claim is added with a namespaced key in an Action ([custom claims](https://auth0.com/docs/secure/tokens/json-web-tokens/create-custom-claims)).
-- Google: only its ID tokens can be verified, their `aud` is the client ID of the app, and their `iss` is `https://accounts.google.com` **or** `accounts.google.com` ([OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)): the exact check of `iss` refuses the second form, so use the issuer `https://accounts.google.com` and accept that. Its access tokens are not documented as JWTs: check the page before you rely on them. For the audience, `WithAudience(clientID)` and `WithLoginClient(clientID)` (both required with `WithIDTokens()`) and a `WithClaims` that sets `Audience` to your `resource` (tested: `TestAnIDTokenWithTheClientIDAsAudience`, and `TestIDTokensNeedTheAudienceOfTheClient` for the refusal). Once its pair is linked (`docs/identity.md`, "Sign-in through another provider"), such an ID token also authenticates as a bearer, as the account the link names. An ID token is not an access token for your API; use one only when that is what your clients send, and then with `WithIDTokens()`, since a Google ID token may carry a `nonce` or `at_hash`.
+- **Keycloak**
+  - The default client scope `roles` has mappers that add the realm roles and the client roles to the token ([Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)).
+    In a default realm they are `realm_access.roles` and `resource_access.<client>.roles`, but the claim names are the mappers' own: check yours (and see the `Example`).
+  - A realm import that lists its own `clientScopes` gets none of the built-in ones, `basic` included, so the tokens carry no `sub` and are refused (401).
+    Keep a `basic` scope with the `oidc-sub-mapper` (see `examples/oidc-keycloak/realm.json`).
+- **Entra ID**
+  - `scp` is a space separated string of delegated scopes and `roles` an array of application permissions.
+  - In a v2.0 token `aud` is always the client ID of the API, not an address ([access token claims reference](https://learn.microsoft.com/en-us/entra/identity-platform/access-token-claims-reference)): map `Audience` as for Google.
+  - A token is v2.0 only when the app manifest sets `requestedAccessTokenVersion` to 2. Null and 1 give v1.0 tokens, whose `iss` is `https://sts.windows.net/<tenant id>/` ([access tokens](https://learn.microsoft.com/en-us/entra/identity-platform/access-tokens)).
+  - **Use the tenant's own address.** The `common` discovery document says the issuer `https://login.microsoftonline.com/{tenantid}/v2.0`, a template: `New` refuses it, because its `issuer` is not the address asked for.
+- **Auth0**: `scope` is a string, and the `permissions` claim comes with the `access_token_authz` dialect ([token profiles](https://auth0.com/docs/secure/tokens/access-tokens/access-token-profiles)).
+  A custom claim is added with a namespaced key in an Action ([custom claims](https://auth0.com/docs/secure/tokens/json-web-tokens/create-custom-claims)).
+- **Google**
+  - Only its ID tokens can be verified, and their `aud` is the client ID of the app. Its access tokens are not documented as JWTs: check the page before you rely on them.
+  - Their `iss` is `https://accounts.google.com` **or** `accounts.google.com` ([OpenID Connect](https://developers.google.com/identity/openid-connect/openid-connect)).
+    The exact check of `iss` refuses the second form, so use the issuer `https://accounts.google.com` and accept that.
+  - For the audience give `WithAudience(clientID)` and `WithLoginClient(clientID)` (both required with `WithIDTokens()`) and a `WithClaims` that sets `Audience` to your `resource`.
+    Tested: `TestAnIDTokenWithTheClientIDAsAudience`, and `TestIDTokensNeedTheAudienceOfTheClient` for the refusal.
+  - Once its pair is linked (`docs/identity.md`, "Sign-in through another provider"), such an ID token also authenticates as a bearer, as the account the link names.
+  - An ID token is not an access token for your API. Use one only when that is what your clients send, and then with `WithIDTokens()`, since a Google ID token may carry a `nonce` or `at_hash`.
 
 ## Two issuers
 

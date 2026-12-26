@@ -76,7 +76,8 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   app's pool, `Host.Scopes` the names of all its scopes, those of a plugin that is listed later among them. A plugin that needs either takes it here, so
   whoever lists it hands it neither. `ddl` and `migrate` read the declarations alone and call no `Bind`: what a declaration needs is known before. An error
   refuses the start and names the plugin.
-- `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage`, `Start` and `Prune` (the plugin's hourly job: the app's loop that purges the Idempotency-Keys calls it every hour on every instance, with the context of the app; an error is one line on stderr and the next hour tries again): what each brings is said at the field, in the Go documentation of `z0.Plugin`.
+- `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage`, `Start` and `Prune`: what each brings is said at the field, in the Go documentation of `z0.Plugin`.
+  `Prune` is the plugin's hourly job: the app's loop that purges the Idempotency-Keys calls it every hour on every instance, with the context of the app. An error is one line on stderr, and the next hour tries again.
 
 `WithPlugin` returns the plugin's `Handler` and the `Option`. The `Handler` is the handle of `z0.AsHandler`: the capability to write as the
 plugin, so only the code that holds it can.

@@ -24,7 +24,13 @@ every request is checked on its own token. The `mcp` command verifies `Z0_TOKEN`
 
 ## 2. Two tools
 
-The server's `instructions` (what an agent reads first) are the constant `Instructions` in `internal/mcp/server.go`. They tell an agent that a control with `high_impact: true` (hypermedia.md §6) has a large effect, which its `description` says where the action has a `Comment`, and to ask the person before it runs one, or before it sends that operation in a batch (the `batch` control itself carries no mark; in the OpenAPI document its high-impact variants have `x-z0-high-impact`); `open` shows the member as the document has it. They also name the entry's `catalogue` link, which lists every operation (operationId, method, the names of its input and search fields, no schema; about 200 bytes a row), and each resource's href in it opens the full rows of that resource: the whole `/catalogue.json` is over the answer limit (40,000 characters) for an app of any size. An app of over about 200 operations reaches the limit in the compact list too: its client reads the rows of one resource by `/catalogue.json?view=compact&resource=<name>`. This is advice to the agent: the server asks nobody and refuses nothing because of the mark.
+The server's `instructions` (what an agent reads first) are the constant `Instructions` in `internal/mcp/server.go`. This is advice to the agent: the server asks nobody and refuses nothing because of the mark. They tell an agent:
+
+- **that a control with `high_impact: true`** ([hypermedia.md](hypermedia.md) §6) has a large effect, which its `description` says where the action has a `Comment`. `open` shows the member as the document has it.
+- **to ask the person before it runs one**, or before it sends that operation in a batch. The `batch` control itself carries no mark; in the OpenAPI document its high-impact variants have `x-z0-high-impact`.
+- **where every operation is listed**: the entry's `catalogue` link (operationId, method, the names of its input and search fields, no schema; about 200 bytes a row).
+  Each resource's href in it opens the full rows of that resource: the whole `/catalogue.json` is over the answer limit (40,000 characters) for an app of any size.
+  An app of over about 200 operations reaches the limit in the compact list too: its client reads the rows of one resource by `/catalogue.json?view=compact&resource=<name>`.
 
 ### `open` (read-only, not open-world)
 
@@ -47,6 +53,7 @@ session, so a GET of it answers 405.
 | `approval_request` | optional: the id of an `approval_request` the write cites ([policy-reference.md](policy-reference.md), "Approvals"); sent as the header `Approval-Request` on the read of `href`, so the control the votes unlock is in the document, and on the write. A request is run by the account that made it: an `/mcp` sign-in acts as an agent, so it runs a request an agent made, not one a person made over REST |
 
 It opens `href` again, finds the control, and sends it as hypermedia.md §2 says, with these rules:
+
 1. The control must be in the document now; if not, nothing is sent: "not offered now".
 2. A control with `If-Match` and no `version` is refused. `If-Match` is the agent's `version`, never the one it has just read,
    which would defeat the check; if the document has no `If-Match` and the agent gave a `version`, it is refused too.
@@ -55,7 +62,8 @@ It opens `href` again, finds the control, and sends it as hypermedia.md §2 says
    `Idempotency-Key` (it is only ever the agent's `key`). The control's `href` passes §3, and its method is GET, POST, PUT, PATCH or DELETE.
 4. A GET control sends a query string made from the values with `url.Values`; a field the document does not list is refused. A `list` field takes its values as one string, `"a,b,c"`.
 5. It follows no redirect: a 3xx answer is an error and nothing is sent to its `Location`.
-6. A string of `input` that is a cut copy of the field just read (that is longer than 2,000 characters, begins with its first 2,000 and is not the whole field followed by more) is refused, with the advice to leave the field out of a patch, or send its whole new text: the field was cut in what the agent read. An edit inside those first 2,000 characters is not caught.
+6. A string of `input` that is a cut copy of the field just read is refused, with the advice to leave the field out of a patch, or send its whole new text: the field was cut in what the agent read.
+   A cut copy is longer than 2,000 characters, begins with the field's first 2,000 and is not the whole field followed by more. An edit inside those first 2,000 characters is not caught.
 
 A `run` sent again with the same `key`, `input` and `version` gets the first answer and writes nothing; with another `version` it is another request,
 `key_reused`. Rule 1 comes first:

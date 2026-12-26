@@ -474,6 +474,84 @@ func TestEveryScreenIsShownInBothModes(t *testing.T) {
 	}
 }
 
+// maxLine is the most characters of a line of prose: a longer one holds more facts than a reader finds in it. It is cut into sentences of their own, a
+// list or a table, and not wrapped.
+const maxLine = 300
+
+// longLines is the lines of a Markdown page (their numbers, from 1) that are over maxLine. Not counted are a fenced block, a row of a table and the
+// address of a link. A fence that nothing closes would hide the rest of the page, so its own line is one of them.
+func longLines(doc string) (long []int) {
+	address := regexp.MustCompile(`\]\([^) ]*`)
+	fence, opened := "", 0
+	for i, line := range strings.Split(doc, "\n") {
+		text := strings.TrimSpace(line)
+		mark := text[:len(text)-len(strings.TrimLeft(text, "`"))]
+		switch {
+		case fence != "":
+			if text == mark && len(mark) >= len(fence) {
+				fence = ""
+			}
+		case len(mark) >= 3 && !strings.Contains(text[len(mark):], "`"): // (with one it is code in a line of prose)
+			fence, opened = mark, i+1
+		case strings.HasPrefix(text, "| ") && strings.HasSuffix(text, "|"):
+		case utf8.RuneCountInString(address.ReplaceAllString(line, "](")) > maxLine:
+			long = append(long, i+1)
+		}
+	}
+	if fence != "" {
+		long = append(long, opened)
+	}
+	return long
+}
+
+// TestNoLineOfThePagesIsLong: the pages of docs/, the README, AGENTS.md and the READMEs of contrib/ hold no line of prose over maxLine.
+func TestNoLineOfThePagesIsLong(t *testing.T) {
+	t.Parallel()
+	list, err := exec.CommandContext(t.Context(), "git", "-C", "../..", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+		"README.md", "AGENTS.md", ":(glob)docs/*.md", ":(glob)contrib/**/README.md").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	pages := strings.FieldsFunc(string(list), func(r rune) bool { return r == 0 })
+	if len(pages) < 30 || !slices.Contains(pages, "docs/identity.md") || !slices.Contains(pages, "contrib/identity/oidc/README.md") {
+		t.Fatalf("%d pages: %q", len(pages), pages)
+	}
+	for _, page := range pages {
+		for _, n := range longLines(read(t, page)) {
+			t.Errorf("%s:%d: a line of over %d characters (or a fence that nothing closes): a sentence for each fact, a list where they are alike, a table where they have the same columns", page, n, maxLine)
+		}
+	}
+}
+
+func TestALongLineIsFound(t *testing.T) {
+	t.Parallel()
+	fits, long := strings.Repeat("é", maxLine), strings.Repeat("é", maxLine+1)
+	for doc, want := range map[string][]int{
+		fits:                                     nil,
+		"a\n" + long:                             {2},
+		"- " + fits:                              {1},
+		"> " + fits:                              {1},
+		"# " + fits:                              {1},
+		"| " + long + " |":                       nil,
+		"|" + long:                               {1},
+		"| no row: " + long:                      {1},
+		"[a](" + long + ")":                      nil,
+		"[" + long + "](a)":                      {1},
+		"[a](b \"" + long + "\")":                {1},
+		"```sh\n" + long + "\n```":               nil,
+		"  ```\n" + long + "\n  ```":             nil,
+		"```\n```\n" + long:                      {3},
+		"````\n```\n" + long + "\n````\n" + long: {5},
+		"```\n```sh\n" + long + "\n```\n" + long: {5},
+		"```a``` " + long:                        {1},
+		"a\n```\n" + long:                        {2},
+	} {
+		if got := longLines(doc); !slices.Equal(got, want) {
+			t.Errorf("%.40q: %d, want %d", doc, got, want)
+		}
+	}
+}
+
 // TestTheRootHasOneTestFileForEachSubject: GitHub lists every file of the root above the README, so a new test goes into the file of its subject,
 // not into a file of its own (docs/contributing.md).
 func TestTheRootHasOneTestFileForEachSubject(t *testing.T) {

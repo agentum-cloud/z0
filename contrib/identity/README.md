@@ -1,8 +1,11 @@
 # contrib/identity: users, passwords and a login throttle for a z0 application
 
-A module of its own (`github.com/agentum-cloud/z0/contrib/identity`): z0 itself depends on no password library. It gives an
-application the table of its users, `POST /signup` and `POST /login` with an email and a password, and a throttle that stops
-guessing. Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)). [docs/identity.md](../../docs/identity.md) is the guide (install, the flows and their answers, security, operations) and `examples/identity` runs it end to end; this file holds the details. It issues its own opaque tokens and API keys (below), or hands the login to a `TokenIssuer` of yours.
+A module of its own (`github.com/agentum-cloud/z0/contrib/identity`): z0 itself depends on no password library. It gives an application the table of its users, `POST /signup` and `POST /login` with an email and a password, and a throttle that stops guessing.
+It issues its own opaque tokens and API keys (below), or hands the login to a `TokenIssuer` of yours.
+
+[docs/identity.md](../../docs/identity.md) is the guide (install, the flows and their answers, security, operations) and `examples/identity` runs it end to end; this file holds the details.
+
+Tagged with each minor release of z0, and by itself for a fix. A name may change in any minor release, with a line in the CHANGELOG, and no clock runs for it until v1.0.0 ([stability](../../docs/stability.md)).
 
 ```go
 id, err := identity.New(ctx, nil, identity.Config{ // nil: the pool of the application
@@ -46,10 +49,26 @@ the app compares the database with the declarations and with the module's SQL fi
 
 ## Users
 
-The resource `users` (declared by the module, in `public`): `email` (core's `z0.Email`, kept in lower case, unique, `Filter`: what a login matches),
-`email_verified_at`, `disabled_at`, `mfa_confirmed_at` (the module's, read-only: set when a second factor is confirmed), and the state of the second factor as Generated fields kept by a trigger: `recovery_codes_left`, `authenticator_confirm_until` and `authenticator_locked_until` (instants: one that has passed means not pending, not locked). Each write of the table by the module's handler leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user"); `CreateUser` needs the context of a request of the app for it (a handler's, a public path's or `App.Context`; not a Hook's: a `Do` inside a Hook is refused) and makes the user as the module's handler, so the row `identity-writes-user` judges it (its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row; [docs/identity.md](../../docs/identity.md), "The rows the module needs"). `email`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable`: the API never sets them. An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it. The module's first table lets a person `GET` their own record and the owners all, and an owner in person end or open an account; the API never creates, changes or deletes users, in REST, batch or MCP. The module writes
-the table through its own pool; `id.CreateUser(ctx, email, true)` (the last argument: the address is verified) makes a user the way the API would have
-(UUID v4, version 1, timestamps), so the API reads it like any other row. The password hash is **not** a column of any resource.
+The resource `users` is declared by the module, in `public`:
+
+| Field | What it is |
+|---|---|
+| `email` | core's `z0.Email`, kept in lower case, unique, `Filter`: what a login matches |
+| `email_verified_at`, `disabled_at`, `mfa_confirmed_at` | the module's, read-only; the last is set when a second factor is confirmed |
+| `recovery_codes_left`, `authenticator_confirm_until`, `authenticator_locked_until` | the state of the second factor, Generated fields kept by a trigger. The last two are instants: one that has passed means not pending, not locked |
+
+`email`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable`: the API never sets them. The password hash is **not** a column of any resource.
+
+**Who reads and writes.** The module's first table lets a person `GET` their own record and the owners all, and an owner in person end or open an account. The API never creates, changes or deletes users, in REST, batch or MCP.
+
+**`id.CreateUser(ctx, email, true)`** (the last argument: the address is verified) makes a user the way the API would have (UUID v4, version 1, timestamps), so the API reads it like any other row.
+
+- It needs the context of a request of the app: a handler's, a public path's or `App.Context`; not a Hook's, for a `Do` inside a Hook is refused.
+- It makes the user as the module's handler, so the row `identity-writes-user` judges it.
+  Its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row ([docs/identity.md](../../docs/identity.md), "The rows the module needs").
+
+The module writes the table through its own pool. Each write by its handler leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user").
+An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it.
 
 **Add fields** by embedding: `type User struct { z0.Schema; identity.User }` with your own `Fields`. A
 struct that embeds only `identity.User` has no `z0.Schema` in it, and `z0 generate` skips it without a word: always hold both.
@@ -92,9 +111,18 @@ when it is used, so a lowered limit refuses the families past it at their next r
 any query; otherwise one indexed `SELECT` by the digest, in the autocommit of the pool: no cache (a revoke stops a token at once), no wait for
 an open write transaction, and a pool or context error is returned as it is (z0 answers 503, never anonymous). A token is valid while its row
 is not revoked or expired and its user is not disabled or deleted (one statement: disabling a user stops all their tokens and keys).
-`Claims["token_kind"]` is `"access"` or `"key"` (`"session"` at the pages of the application, `Identity.Session`), `Claims["token_id"]` the id of the row. `Principal.Kind` and `Principal.Via` are the ones the row stores (`principal_kind`, `via`): a login is `z0.KindPerson` with no `Via`, and a row with any other word is refused; for a key it is the key's own `agent` or `service`
-(and an agent key sets `Principal.Via` to the key's id), and `z0.KindUnknown` for a key made before the kind existed (a NULL `kind`): it must be made again, see "Upgrading from v0.3.0" in docs/identity.md. A key's `last_used_at` is written at most once a
-minute, never waiting for a lock, so a hot key is not a hot row. **WithAuth's issuer**: `id.Issuer()` is `Resource + Prefix`; the module
+
+`Claims["token_kind"]` is `"access"` or `"key"` (`"session"` at the pages of the application, `Identity.Session`), `Claims["token_id"]` the id of the row. `Principal.Kind` and `Principal.Via` are the ones the row stores (`principal_kind`, `via`), and a row with any other word is refused:
+
+| Token | Kind | `Via` |
+|---|---|---|
+| a login's | `z0.KindPerson` | none |
+| a key | the key's own `agent` or `service` | of an agent key, the key's id |
+| a key made before the kind existed (a NULL `kind`) | `z0.KindUnknown`: it must be made again, see "Upgrading from v0.3.0" in docs/identity.md | none |
+
+A key's `last_used_at` is written at most once a minute, never waiting for a lock, so a hot key is not a hot row.
+
+**WithAuth's issuer**: `id.Issuer()` is `Resource + Prefix`; the module
 serves no RFC 8414 metadata there, so a client that tries to discover an authorization server finds none until a module for that exists.
 Next to an identity provider (the package [`oidc`](oidc/README.md)), dispatch on the prefix and never fall through, so an outage of one side is not a 503 of the other. The provider's token acts as the account a link names, never as a string of its own: wrap its verifier with `id.Linked`:
 
@@ -115,12 +143,19 @@ family with the parent's scopes and audiences, never more, and **copies `auth_ti
 again after it was used: inside the grace (`WithReuseGrace`, 10 s, at most 60) it is only refused and the family lives; after
 it, the whole family is revoked (the signal of a stolen token). The grace is for two refreshes that race: it never returns the pair of an
 answer that was lost, so a client refreshes one at a time (single flight) and logs in again when it lost an answer. An access token or a key at `/token` is `invalid_grant`.
-Send no `Authorization` header to `/token` or `/revoke`: the token goes in the form, and a header there is a client's `Basic` or it is 401 `invalid_client`; a public client names itself by `client_id` in the form or by `Basic` with an empty password (not one of a metadata document, which sends no header), and a secret from it is 401 (without `Config.Issuer`, `{Prefix}/revoke` ignores it).
+
+**Send no `Authorization` header to `/token` or `/revoke`**: the token goes in the form, and a header there is a client's `Basic` or it is 401 `invalid_client`.
+A public client names itself by `client_id` in the form or by `Basic` with an empty password (not one of a metadata document, which sends no header), and a secret from it is 401 (without `Config.Issuer`, `{Prefix}/revoke` ignores it).
 
 `POST {Prefix}/revoke` (and `POST /revoke` with `Config.Issuer`), form body `token=...`: 200 `{}` for a token that is none or unknown (RFC 7009), 400 `invalid_request` for a missing or empty token. A client authenticates
 as at `/token` (`client_id`, and its secret) and revokes only the tokens it was issued (a token issued to another party is 400 `unauthorized_client` and untouched); a request that names no client revokes a login's token or key. A refresh
 token ends its family, an access token of a client that token only, one of a login its family; a key is deleted. It answers 503 when the write failed. With
-the provider on, core's `GET /oauth_grants?expand=oauth_client` and `DELETE /oauth_grants/{id}` list and end the person's consents, and `GET /account` is the page for the same (docs/identity.md). A person ends their other logins with `POST /users/{id}/end_other_sessions` (the module's first route override; the app's `user` table needs the row `identity-own-user`, which admits `change_password` and `request_email_change` too), and the page ends a session as the handler `identity` for the person: its row is one of `session` (`$request.handler` `identity`, kind `person`), and `$request.auth_age` is not set there.
+
+**With the provider on**, core's `GET /oauth_grants?expand=oauth_client` and `DELETE /oauth_grants/{id}` list and end the person's consents, and `GET /account` is the page for the same (docs/identity.md).
+
+- A person ends their other logins with `POST /users/{id}/end_other_sessions`. The app's `user` table needs the row `identity-own-user`, which admits `change_password` and `request_email_change` too.
+- The page ends a session as the handler `identity` for the person: its row is one of `session` (`$request.handler` `identity`, kind `person`), and `$request.auth_age` is not set there.
+
 The revoke route is public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
 and its body is a declared form (the members of RFC 7009 §2.1, each bounded; an unnamed member is ignored, an over-long one is 400 `invalid_request`) of at most 16 KiB; the query string is never read.
 
@@ -131,22 +166,38 @@ any kind, a connector's token, a refresh token, an IdP token or a `z0.Do` of a m
 login must be of the last 10 minutes whatever the table says (a row `login-required` below, on `$request.auth_age`, may only tighten it): an
 older session, **a refreshed one included** (a refresh copies `auth_time` and never renews it), gets the 401 step-up
 `insufficient_user_authentication`, held until the rows allow, so a stolen session cannot mint a key that outlives it. The key's user is the
-caller's (the Hook sets the edge `actor_id`): a body that names it is a 422 `hook_refused` (`generated`). Its scopes and audiences are within the caller's token: the trigger `api_keys_minter_check` refuses more in the write's transaction (422), and so it does a minter whose token is gone. `WithMaxKeyTTL(d)` (the default of the live setting `identity.api_key.max_ttl`: 90 days; `0` is no cap, and then a key may never expire) caps the life: a key
-with no `expires_at` gets `now + d` (and the rows judge it with that end), one that asks for later is a 422. The trigger reads the caller's token inside the write's transaction, so a revoke or a reset
-that committed first stops it. The claims `token_kind` and `token_id` are trusted only because the row they name has the actor of the
+caller's (the Hook sets the edge `actor_id`): a body that names it is a 422 `hook_refused` (`generated`).
+
+**Within the caller's token.** The trigger `api_keys_minter_check` refuses scopes and audiences beyond it in the write's transaction (422), and a minter whose token is gone. It reads the caller's token inside that transaction, so a revoke or a reset that committed first stops it.
+
+**The life.** `WithMaxKeyTTL(d)` caps it: the default of the live setting `identity.api_key.max_ttl`, 90 days; `0` is no cap, and then a key may never expire.
+A key with no `expires_at` gets `now + d` (and the rows judge it with that end), one that asks for later is a 422.
+
+The claims `token_kind` and `token_id` are trusted only because the row they name has the actor of the
 Principal (the trigger): a Principal of another verifier (an identity provider copies every claim of its JWT) that carries them gets no key. How many live keys a user may hold is the row `key-limit`. The create and the activate are
 core's routes, so `/openapi.json` lists them with the scopes `api_keys:create` and `api_keys:activate`. The row records `minted_by_session`, the session (the family of tokens) that made it: **informational**; revoking that session (a
 logout, a reuse alarm) does **not** revoke the key. Delete the key to stop it.
 
-The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI): under the usual rows of `api_key` a user reads and lists their **own**, and renames (`name`) and deletes them with a token that holds `api_keys:patch` or `api_keys:delete` (a key with only `notes:read` cannot change its owner's keys: 403, core's check); with no policy the resource is closed; the
-API changes nothing else of a key and restores none, so a deleted key stays deleted. `scopes` and `audience` are lists separated by
-spaces. The key itself is in no column of it (the column `digest` is its hex SHA-256).
+The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI). Under the usual rows of `api_key` a user reads and lists their **own**, and renames (`name`) and deletes them.
+
+- That takes a token that holds `api_keys:patch` or `api_keys:delete`: a key with only `notes:read` cannot change its owner's keys (403, core's check). With no policy the resource is closed.
+- The API changes nothing else of a key and restores none, so a deleted key stays deleted.
+- `scopes` and `audience` are lists separated by spaces. The key itself is in no column of it (the column `digest` is its hex SHA-256).
 
 **The first tables** come with the module, in force from the first start; `tables.go` has each row with its reason, and [docs/identity.md](../../docs/identity.md#the-first-tables) what they let through. An entry of
 the application's seed marked `extend` adds rows to one, and a table of its own takes the place of one.
 The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end).
 
-The app's hourly prune (the `Prune` of the module's plugin: nothing to call, no cron) deletes, one statement for each table, the tokens that have expired, and marks the expired keys, and any key, link or grant at or below its owner's cut (a backstop: every cut deletes them in its own transaction), deleted as a z0 delete does, a new version and the row kept; the unused registered clients are deleted by the engine as the module (a provider's prune needs a row for it, which the module's table has), and the client metadata documents nothing stands on are erased at once; it never deletes a live token. It also ends the session records whose family has lapsed, and runs the scheduled rotation of the signing keys (`identity.signing_key.rotate_every`). A client's delete ends its secret and every live grant of it (cascades, whatever their number). A user's delete ends their sessions, links, keys and grants, each judged by its own rows (docs/identity.md, "Deleting a user").
+**The app's hourly prune** (the `Prune` of the module's plugin: nothing to call, no cron) never deletes a live token. It:
+
+- ends the tokens that have expired, one statement for each table;
+- deletes, as a z0 delete does (a new version and the row kept), the expired keys, and any key, link or grant at or below its owner's cut. That is a backstop: every cut deletes them in its own transaction;
+- deletes the unused registered clients, by the engine as the module (a provider's prune needs a row for it, which the module's table has);
+- erases at once the client metadata documents nothing stands on;
+- ends the session records whose family has lapsed;
+- runs the scheduled rotation of the signing keys (`identity.signing_key.rotate_every`).
+
+A client's delete ends its secret and every live grant of it (cascades, whatever their number). A user's delete ends their sessions, links, keys and grants, each judged by its own rows (docs/identity.md, "Deleting a user").
 
 **For flows that ask for a recent login** (a password change, a mail change): a key's Principal has no `auth_time` and no `amr`, so treat a missing `auth_time` as stale and refuse `Claims["token_kind"] == "key"`.
 
@@ -156,13 +207,59 @@ here and wired by the password reset and change flows.
 
 ## Provider keys, JWKS and the first user
 
-`Config.Issuer` (with the app's `z0.WithKeyEncryptionKey`, under which core seals the private keys), `WithSigningAlgorithms`, `WithJWKSMaxAge` and `WithRetiredKeyWindow` turn on the signing keys (resource `SigningKey`, table `signing_keys`, migrations `20261203000003` and `20261203000004`), `/.well-known/jwks.json`, the RFC 8414 document, `Identity.Sign`; through the API, `POST /signing_keys` and the actions `rotate` and `retire` (only as the step of a rotate), held by the trigger of `signing_keys` and the horizon `identity.signing_horizon` (migrations `20261212000000` to `20261214000000` and `20261216000000`; settings `identity.signing_key.jwks_max_age`, `identity.signing_key.retired_window` and `identity.signing_key.rotate_every`, which makes the hourly prune rotate on a schedule; 0 is off). There is no operator and no command (`identity.AddUser` and `cmd/z0identity` are gone): the first person of a closed app is the owner the deploy declares by address (`Z0_OWNER`, `init --owner`), made by the start, unverified, through the engine; the rest is an admin's rows (`admin-writes-clients`, and the admin's actions: [docs/identity.md](../../docs/identity.md), "There is no operator"). The guide is [docs/identity.md](../../docs/identity.md#the-provider-keys-the-jwks-and-the-first-user); the JOSE code (RS256 and ES256 on the standard library, a verifier whose algorithm the caller pins and the key decides) is `internal/jose`.
+`Config.Issuer` (with the app's `z0.WithKeyEncryptionKey`, under which core seals the private keys), `WithSigningAlgorithms`, `WithJWKSMaxAge` and `WithRetiredKeyWindow` turn on the signing keys, `/.well-known/jwks.json`, the RFC 8414 document and `Identity.Sign`.
+The guide is [docs/identity.md](../../docs/identity.md#the-provider-keys-the-jwks-and-the-first-user).
+
+- **The keys** are the resource `SigningKey`, table `signing_keys`, migrations `20261203000003` and `20261203000004`.
+- **Through the API**: `POST /signing_keys` and the actions `rotate` and `retire` (only as the step of a rotate).
+  The trigger of `signing_keys` and the horizon `identity.signing_horizon` hold them (migrations `20261212000000` to `20261214000000` and `20261216000000`).
+- **The settings**: `identity.signing_key.jwks_max_age`, `identity.signing_key.retired_window` and `identity.signing_key.rotate_every`, which makes the hourly prune rotate on a schedule; 0 is off.
+- **The JOSE code** (RS256 and ES256 on the standard library, a verifier whose algorithm the caller pins and the key decides) is `internal/jose`.
+
+**There is no operator and no command** (`identity.AddUser` and `cmd/z0identity` are gone).
+The first person of a closed app is the owner the deploy declares by address (`Z0_OWNER`, `init --owner`), made by the start, unverified, through the engine.
+The rest is an admin's rows (`admin-writes-clients`, and the admin's actions: [docs/identity.md](../../docs/identity.md), "There is no operator").
 
 ## The authorization server
 
-With `Config.Issuer`, `id.Session()` is the session of the pages of your application: `ui.New(schema.All, ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"))` puts the module's sign-in in front of z0 UI (docs/identity.md, "The pages of your application"). The module serves the pages for a forgotten password (`/forgot`), the link of an invitation (`/invitation?token=&client_id=`) and a person's own account (`/account`, `/account/password`) too.
+With `Config.Issuer`, `id.Session()` is the session of the pages of your application. This puts the module's sign-in in front of z0 UI (docs/identity.md, "The pages of your application"):
 
-With `Config.Issuer` the module also serves `GET /authorize`, `/login`, `/consent` (pages, replaceable with `WithPageHandler`) and `POST /token` at the host root for the clients of the resources `OAuthClient` (`oauth_clients`) and `OAuthGrant` (`oauth_grants`); the migrations are `20261204000000`, `20261204000001` and `20261204000002` (the last two `atlas:txmode none`). `trusted`, `pkce_required` false and a `person` ceiling are judged by the rows of the app, and a confidential client's secret is the row of the Digest resource `OAuthClientSecret` (`oauth_client_secrets`: z0 draws and shows it once, the action `regenerate` keeps the old one for `identity.client.secret_overlap`, 1 hour by default; the app lists the resource beside the others); the deploy declares such a client as a seed record (`{"name", "resource": "oauth_client", "record"}` of `z0.WithSeed`: the module makes it once, at the first install; a client made through the API is public in the shipped rows). A machine is a confidential client with an `actor`, made through the API: it gets tokens by `client_credentials` ([docs/identity.md](../../docs/identity.md) "Machines"); a person's `regenerate` of the secret row replaces a secret. A resource server is a confidential client with a `resource` (an https address): tokens may be issued for it, and it asks about them at `POST /introspect` (RFC 7662; docs/identity.md); a client asks a multi-factor login with `acr_values` (RFC 9470: the `acr` claim, `acr_values_supported`, the error `unmet_authentication_requirements`, `amr`, `auth_time` and `acr` at `/introspect` for a token of a login; migration `20261215000000`); `POST /logout` ends the browser session, as does `GET` and `POST /end_session` (OpenID Connect RP-Initiated Logout 1.0: [docs/identity.md](../../docs/identity.md) "Logout"); the settings are `identity.provider.code_ttl`, `identity.provider.request_ttl`, `identity.browser.idle_ttl`, `identity.browser.absolute_ttl`, `identity.throttle.attempts`, `identity.throttle.window`, `identity.provider.authorize_rate` and the caps of a public client's tokens `identity.token.public_access_ttl`, `public_idle_ttl`, `public_absolute_ttl`. Two constraints are declared by the resources and found by `migrate check` by what they enforce: `signing_keys_one_live` (a deferred exclusion constraint: one active and one next key for each algorithm, checked at commit so that a rotate can retire and activate in one transaction; written by hand, migration `20261213000000`) and the unique index of `oauth_grants` on a person, a client and a resource (one live grant for each; a consent is for one resource: the migrations `20261219000000` to `20261219000002` revoke a live grant of several resources, who consents again, build it and drop the index of the pair, `oauth_grants_one_live`); keep them. A second next key is answered 409 `unique_conflict`; migrations `20261212000000` and `20261213000000` also keep a key row from ever being deleted and its `published_until` from changing. Two settings-gated ways, both off by default, let a client make itself known: `POST /register` (RFC 7591: `identity.registration.*`) and a `client_id` that is an https address read as a Client ID Metadata Document (`identity.client_metadata.*`, the migration `20261205000000`); see "Clients that make themselves known" in [docs/identity.md](../../docs/identity.md). The whole description, with what is not supported, is [docs/identity.md](../../docs/identity.md) "The authorization server".
+```go
+ui.New(schema.All, ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"))
+```
+
+The module serves the pages for a forgotten password (`/forgot`), the link of an invitation (`/invitation?token=&client_id=`) and a person's own account (`/account`, `/account/password`) too.
+
+With `Config.Issuer` the module also serves `GET /authorize`, `/login`, `/consent` (pages, replaceable with `WithPageHandler`) and `POST /token` at the host root, for the clients of the resources `OAuthClient` (`oauth_clients`) and `OAuthGrant` (`oauth_grants`).
+The whole description, with what is not supported, is [docs/identity.md](../../docs/identity.md) "The authorization server".
+
+**The kinds of client:**
+
+- **Declared by the deploy**, as a seed record (`{"name", "resource": "oauth_client", "record"}` of `z0.WithSeed`): the module makes it once, at the first install. A client made through the API is public in the shipped rows.
+  `trusted`, `pkce_required` false and a `person` ceiling are judged by the rows of the app.
+- **Confidential.** Its secret is the row of the Digest resource `OAuthClientSecret` (`oauth_client_secrets`), which the app lists beside the others. z0 draws and shows it once.
+  A person's `regenerate` replaces it and keeps the old one for `identity.client.secret_overlap`, 1 hour by default.
+- **A machine** is a confidential client with an `actor`, made through the API: it gets tokens by `client_credentials` ([docs/identity.md](../../docs/identity.md) "Machines").
+- **A resource server** is a confidential client with a `resource` (an https address): tokens may be issued for it, and it asks about them at `POST /introspect` (RFC 7662; docs/identity.md).
+- **One that makes itself known**, by two settings-gated ways, both off by default: `POST /register` (RFC 7591: `identity.registration.*`),
+  and a `client_id` that is an https address read as a Client ID Metadata Document (`identity.client_metadata.*`, the migration `20261205000000`). See "Clients that make themselves known" in [docs/identity.md](../../docs/identity.md).
+
+**A multi-factor login** is asked with `acr_values` (RFC 9470): the `acr` claim, `acr_values_supported`, the error `unmet_authentication_requirements`,
+and `amr`, `auth_time` and `acr` at `/introspect` for a token of a login; migration `20261215000000`.
+
+**The end of a browser session**: `POST /logout`, and `GET` and `POST /end_session` (OpenID Connect RP-Initiated Logout 1.0: [docs/identity.md](../../docs/identity.md) "Logout").
+
+**The settings**: `identity.provider.code_ttl`, `identity.provider.request_ttl`, `identity.browser.idle_ttl`, `identity.browser.absolute_ttl`, `identity.throttle.attempts`, `identity.throttle.window`, `identity.provider.authorize_rate`,
+and the caps of a public client's tokens `identity.token.public_access_ttl`, `public_idle_ttl`, `public_absolute_ttl`.
+
+**The migrations** are `20261204000000`, `20261204000001` and `20261204000002` (the last two `atlas:txmode none`). `20261212000000` and `20261213000000` keep a key row from ever being deleted and its `published_until` from changing.
+
+**Keep two constraints.** The resources declare them, and `migrate check` finds them by what they enforce:
+
+- `signing_keys_one_live`, a deferred exclusion constraint: one active and one next key for each algorithm, checked at commit so that a rotate can retire and activate in one transaction.
+  It is written by hand, migration `20261213000000`. A second next key is answered 409 `unique_conflict`.
+- the unique index of `oauth_grants` on a person, a client and a resource: one live grant for each, for a consent is for one resource.
+  The migrations `20261219000000` to `20261219000002` revoke a live grant of several resources, who consents again, build it and drop the index of the pair, `oauth_grants_one_live`.
 
 ## Login and signup
 
@@ -178,9 +275,11 @@ first with someone else's address and a password of their own would own the acco
 application already knows belongs to the user. `AllowUnverifiedLogin` removes that protection: turn it on only when no one can sign up with an address they do not own. A user your application makes with
 `CreateUser` has **no password**: it cannot log in with one (the answer is the same 401) until a later flow sets one.
 
-`POST /signup` (only with `SignupOpen`, or, with the provider, through a client whose mode is `open`, named by the `client_id` of the body; otherwise 404 `no_such_path`; the body carries a password or another provider's `proof`, exactly one): 202 `{"challenge","expires_in"}` for a new address **and** for a taken one, the
-same statements and the same time, no second user, no change to the first. The new user is unverified, and gets a verify code through the
-mail plugin (see below); the owner of a taken address gets a message with no code (`account_exists`).
+`POST /signup` answers 202 `{"challenge","expires_in"}` for a new address **and** for a taken one, with the same statements and the same time, no second user and no change to the first.
+
+- **When it is there**: only with `SignupOpen` or, with the provider, through a client whose mode is `open`, named by the `client_id` of the body. Otherwise it is 404 `no_such_path`.
+- The body carries a password or another provider's `proof`, exactly one.
+- The new user is unverified, and gets a verify code through the mail plugin (see below). The owner of a taken address gets a message with no code (`account_exists`).
 
 ## Codes by mail
 
@@ -190,10 +289,15 @@ docs/identity.md "The rows the module needs"), and the plugin's handler hands a 
 invitation, which leads to the page of `Config.Issuer`. Words of your own, for one purpose or by `m.Locale`, are a function that calls it for the rest
 ([docs/identity.md](../../docs/identity.md#mail)).
 
-**A text of your own for a verify, a reset or a change must, as the module's does, say what the code is for and end with "if you did not ask for this, ignore this message":** anyone can make the module send a code to any address, and that line is what stops the owner of the address from reading it out to a stranger who asks for it (the one social path left). The module's handler writes the record in a goroutine **after** the commit that made the challenge, with a time limit of a minute. The answer to the
-client never waits for it and never depends on it. A failed write and a panic are logged (the purpose and the error text, never the code or
-the address): a crash between the commit and the write loses one mail and the user asks again. From the write on, the plugin delivers with
-retries and wipes the code (`code` is a Secret: it is in no answer, event, audit row or outbox row). With no mail plugin no code is sent. Never log or store `m.Code`.
+**A text of your own for a verify, a reset or a change must, as the module's does, say what the code is for and end with "if you did not ask for this, ignore this message".**
+Anyone can make the module send a code to any address, and that line is what stops the owner of the address from reading it out to a stranger who asks for it (the one social path left).
+
+The module's handler writes the record in a goroutine **after** the commit that made the challenge, with a time limit of a minute.
+
+- The answer to the client never waits for it and never depends on it.
+- A failed write and a panic are logged: the purpose and the error text, never the code or the address. A crash between the commit and the write loses one mail and the user asks again.
+- From the write on, the plugin delivers with retries and wipes the code (`code` is a Secret: it is in no answer, event, audit row or outbox row).
+- With no mail plugin no code is sent. **Never log or store `m.Code`.**
 
 A code is 8 digits (`identity.otp.digits`) from `crypto/rand`, valid 10 minutes (`identity.otp.ttl`), bound to a 256-bit **challenge** that the client holds. The table keeps two
 digests (SHA-256 of the challenge, SHA-256 of the challenge and the code): a dump of it is of no use. Sends are throttled before
@@ -210,28 +314,42 @@ and `/email`, and the same for an address that has no user. A later send never c
   the address, revokes **every** token and key, ends every other open code and answers a login, or 401 `mfa_required` for a user with a second factor: an authenticator and the passkeys stay; `change` swaps the address of the user who
   asked for it (stored in lower case, as core's Email keeps it; 204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
   the proof, and the code is spent.
-- `POST /users/{id}/change_password` (Bearer, an access token of the module: a key, a token issued to a client or a refresh token is refused; `{id}` is the caller's own, any other is 404; an override of the action `change_password`, judged by the row `identity-own-user`) `{"current"?,"new"}`: needs the current
-  password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale; 401
-  `insufficient_user_authentication`, the step-up of RFC 9470 with `max_age="600"`). It sets `credentials_changed_at` as a reset does (Lean `credReset`), so the user's API keys, OAuth grants and links to other providers' sign-ins made before it end; it revokes the user's **other** sessions (the caller's family stays), ends the user's open codes, tells the
-  address (`password_changed`) and answers 204. The authenticator and the passkeys stay as second factors, as at a reset. A user with no password sets one this way when the login is fresh.
+- `POST /users/{id}/change_password` `{"current"?,"new"}` answers 204. It is an override of the action `change_password`, judged by the row `identity-own-user`.
+  - Bearer, an access token of the module: a key, a token issued to a client or a refresh token is refused. `{id}` is the caller's own, any other is 404.
+  - It needs the current password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale).
+    Else it is 401 `insufficient_user_authentication`, the step-up of RFC 9470 with `max_age="600"`. A user with no password sets one this way when the login is fresh.
+  - It sets `credentials_changed_at` as a reset does (Lean `credReset`), so the user's API keys, OAuth grants and links to other providers' sign-ins made before it end.
+  - It revokes the user's **other** sessions (the caller's family stays), ends the user's open codes and tells the address (`password_changed`). The authenticator and the passkeys stay as second factors, as at a reset.
 - `POST /users/{id}/request_email_change` (Bearer, access token; the override of `request_email_change`, the same row and the same id rule) `{"email","current"?}`, the same freshness rule: 202 `{"challenge","expires_in"}` whether the new
   address is free or taken (for a taken one the row has no user and no mail is sent). The code goes to the NEW address; `POST /otp/verify`
   with purpose `change` completes it, but only while the session that asked for it is alive.
-- `POST /users/{id}/begin_link` and `POST /users/{id}/link` (Bearer, an access token of the person's own login, as `change_password`; the overrides of the actions `begin_link` and `link`, judged by the rows; 404 until `Linked` was called): `begin_link` `{"current"?}` answers 202 `{"challenge","expires_in"}`, the nonce once; `link` `{"proof","current"?}` verifies the provider's token (`proof`; any provider given to `Linked`) and answers 201 `{"login_identity_id"}` of the new `login_identity`, then mails the address (`login_linked`). A refused proof is 401 `invalid_proof`, a pair that is linked already 409 `unique_conflict`, a person with no row that lets them get their own user 403 (`begin_link` still answers 202). Both want the current password or a login within the last 10 minutes.
+- `POST /users/{id}/begin_link` and `POST /users/{id}/link` are the overrides of the actions `begin_link` and `link`, judged by the rows; 404 until `Linked` was called.
+  - Bearer, an access token of the person's own login, as `change_password`. Both want the current password or a login within the last 10 minutes.
+  - `begin_link` `{"current"?}` answers 202 `{"challenge","expires_in"}`, the nonce once.
+  - `link` `{"proof","current"?}` verifies the provider's token (`proof`; any provider given to `Linked`) and answers 201 `{"login_identity_id"}` of the new `login_identity`, then mails the address (`login_linked`).
+  - A refused proof is 401 `invalid_proof`, a pair that is linked already 409 `unique_conflict`. The person needs no row that lets them get their own user: the module writes the link as its handler for them.
 
 **The pre-hijack.** Whoever signs up with someone else's address and a password of their own must not keep an account the owner then
 proves. So the proof of an address that was not verified, by any code except the one the sign-up answered and except a change of address (the one who asks for it is logged in and proves the NEW address, so a change clears nothing and ends only the other open codes), deletes the password set before
 it, revokes every token and key and ends the open codes. The sign-up's own challenge (held only by whoever signed up, who set the
 password) keeps the password: that is the honest path. A reset replaces the password anyway.
 
-**Invitations:** `Invitation{}` (in `Resources()`) and the mail plugin; the inviter creates a record, the module mails the token, the seed flow `identity_invitation` expires an unanswered invitation, and `POST {Prefix}/invitations/accept {token}` makes the verified user (204, no session, no role). The app adds the row `mail` create for `{"flow":"identity_invitation"}` and its own rows for who creates, reads and revokes: docs/identity.md, "Invitations".
+**Invitations:** `Invitation{}` (in `Resources()`) and the mail plugin (docs/identity.md, "Invitations").
+
+- The inviter creates a record, the module mails the token, and the seed flow `identity_invitation` expires an unanswered invitation.
+- `POST {Prefix}/invitations/accept {token}` makes the verified user (204, no session, no role).
+- The module's first table has the row by which it mails and the rows by which an owner creates, reads and revokes one. Whoever else may is a row of yours.
 
 **Not built:** login by code, roles, just-in-time user creation, rate limiting in front of the module.
 
 ## The second factor
 
-TOTP and recovery codes, asked on every path that ends in a login. A person manages their factor with four overrides of the user, `POST /users/{id}/enrol_authenticator`, `confirm_authenticator`, `remove_authenticator` and `regenerate_recovery_codes` (only a person's own login; `confirm_authenticator` and `regenerate_recovery_codes` answer `recovery_codes`), and reads its state on the user. The routes, the answers, `amr`, the written deviations and the admin's reset of a factor (`reset_factors`) are in
-[docs/identity.md](../../docs/identity.md#the-second-factor).
+TOTP and recovery codes, asked on every path that ends in a login.
+
+A person manages their factor with four overrides of the user, `POST /users/{id}/enrol_authenticator`, `confirm_authenticator`, `remove_authenticator` and `regenerate_recovery_codes`, and reads its state on the user.
+Only a person's own login may; `confirm_authenticator` and `regenerate_recovery_codes` answer `recovery_codes`.
+
+The routes, the answers, `amr`, the written deviations and the admin's reset of a factor (`reset_factors`) are in [docs/identity.md](../../docs/identity.md#the-second-factor).
 
 There is no command: the end of a person's sessions is the admin's action `end_sessions` (with `reset_factors`, `disable` and `enable`: `POST /users/{id}/{action}`, judged by the admin's rows), and the rewrap after a change
 of the app's key encryption key is core's `rewrap` command (the second factors and the signing keys are both core's Secrets); both, the lockout, the security events and the cryptographic inventory are in [docs/identity.md](../../docs/identity.md).
@@ -240,10 +358,19 @@ of the app's key encryption key is core's `rewrap` command (the second factors a
 
 Each attempt writes one row per key to `identity.attempt` in a statement of its own (a blind insert, committed before anything else of the attempt), and then a read-only transaction
 counts the rows of each key in the window (`at >= now() - window`, closed); the attempt is admitted iff the count is at most the limit, so
-under any interleaving at most the limit are judged. Keys: (email, address) 5 per 15 minutes; address 50 per 15 minutes (an IPv4 address as is,
-an IPv6 cut to its /64); account 100 per hour, charged only for an attempt that passed the first two, so a stranger already refused
-cannot use up the owner's budget. A refused attempt costs no hash; a good login is counted like a bad one while it is judged (the row is written before the password is known), and once its password is verified the success deletes the rows it wrote, by their ids (one statement at `READ COMMITTED`): a success is not counted, and a failure never takes a row back. The two reads of a login (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing (a
-`DEFERRABLE` read would wait for every open serializable write of the whole server, and a `SERIALIZABLE` one would fill PostgreSQL's SSI conflict pool under a flood).
+under any interleaving at most the limit are judged.
+
+| Key | Limit |
+|---|---|
+| (email, address) | 5 per 15 minutes |
+| address (an IPv4 address as is, an IPv6 cut to its /64) | 50 per 15 minutes |
+| account | 100 per hour, charged only for an attempt that passed the first two, so a stranger already refused cannot use up the owner's budget |
+
+- **A success is not counted.** A good login is counted like a bad one while it is judged (the row is written before the password is known). Once its password is verified the success deletes the rows it wrote, by their ids (one statement at `READ COMMITTED`).
+  A failure never takes a row back. A refused attempt costs no hash.
+- **The two reads of a login** (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing.
+  A `DEFERRABLE` read would wait for every open serializable write of the whole server, and a `SERIALIZABLE` one would fill PostgreSQL's SSI conflict pool under a flood.
+
 The module chooses the isolation of each transaction for its case, and each choice names the anomaly it rules out and has a test. A write that decides by
 reading across rows (an issue of tokens, a redemption or rotation, a revoke, a sign-up, a credential change: they read the table of session, the
 family, the grant, the user) is `SERIALIZABLE`, retried after a serialization failure or a deadlock and once after a unique or exclusion violation. A

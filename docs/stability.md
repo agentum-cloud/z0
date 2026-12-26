@@ -2,9 +2,17 @@
 
 **Frozen at v0.1.0 (2026-11-29).** The owner froze this file with the first tag. What it lists as Promised changes only as the rule below says.
 
-This file lists what z0 promises not to break, and how firmly. The rule: before v1.0.0 a Promised item changes only in a minor release, under Breaking in CHANGELOG.md, never in a patch; after v1.0.0 only in a major; an Experimental item may change in any minor with a line in the release notes and must be promoted or deleted within two minors; anything not listed is not promised. An Experimental row whose name turns out to be z0's own business is deleted by the tier Not promised, not by taking it off the page: the code still has the name, and the row says what to lean on in its place. The rows added after v0.1.0 start their two minors at v0.3.0; a row whose clock was reset says so and why in its text. The rule is checked by `internal/repo/age_test.go`. The Go API is not promised before v1.0.0, except the Go names this file lists as Promised. Each Breaking item goes into CHANGELOG.md.
+This file lists what z0 promises not to break, and how firmly. The rule, which `internal/repo/age_test.go` checks:
+
+- **A Promised item**, before v1.0.0, changes only in a minor release, under Breaking in CHANGELOG.md, never in a patch; after v1.0.0 only in a major. Each Breaking item goes into CHANGELOG.md.
+- **An Experimental item** may change in any minor with a line in the release notes and must be promoted or deleted within two minors.
+- **Anything not listed is not promised.** The Go API is not promised before v1.0.0, except the Go names this file lists as Promised.
+
+An Experimental row whose name turns out to be z0's own business is deleted by the tier Not promised, not by taking it off the page: the code still has the name, and the row says what to lean on in its place.
+The rows added after v0.1.0 start their two minors at v0.3.0; a row whose clock was reset says so and why in its text.
 
 A thing is Promised when all of these hold:
+
 1. something outside the process depends on it (an operator, a client, a trigger, a user's migration);
 2. it is documented (what the documents tell a user to type or read is in by force);
 3. it is a mechanism, not an accident: no incidental order, text or number;
@@ -12,9 +20,11 @@ A thing is Promised when all of these hold:
 5. it can grow without breaking a reader that ignores what it does not know;
 6. its removal can be signalled (a string cannot be deprecated, so strings are fixed before the first tag).
 
-Out by default: error `detail` texts, log wording, the order of members, tuning numbers, test-only variables, the content of the internal tables, the bytes of generated DDL and diffs, the lint rules, dependency versions. A number a row states may be raised in any release and lowered only as the row's tier allows.
+Out by default: error `detail` texts, log wording, the order of members, tuning numbers, test-only variables, the content of the internal tables, the bytes of generated DDL and diffs, the lint rules, dependency versions.
+A number a row states may be raised in any release and lowered only as the row's tier allows.
 
-A name in backticks in the first column is checked by `internal/repo/stability_test.go` against the code, both ways: a surface of the code with no row fails it, and so does a row whose name is gone. A name in plain words is not checked; "Rows the test cannot see" says which they are. Every name in Pinned by is a test of the module (the test checks it).
+A name in backticks in the first column is checked by `internal/repo/stability_test.go` against the code, both ways: a surface of the code with no row fails it, and so does a row whose name is gone.
+A name in plain words is not checked; "Rows the test cannot see" says which they are. Every name in Pinned by is a test of the module (the test checks it).
 
 ## 1 Operator contract
 
@@ -49,7 +59,9 @@ A name in backticks in the first column is checked by `internal/repo/stability_t
 
 ## 2 Database contract
 
-What an operator, a trigger, a row-level policy or a migration of the user reads. A new column or table is an addition only under the rule in "How additions are treated". The start refuses a database that lacks a table, an index, a view or a trigger of z0's, so the DDL of each, of the Not promised ones too, changes in a minor release only, listed under `### Database`.
+What an operator, a trigger, a row-level policy or a migration of the user reads. A new column or table is an addition only under the rule in "How additions are treated".
+
+The start refuses a database that lacks a table, an index, a view or a trigger of z0's. So the DDL of each, of the Not promised ones too, changes in a minor release only, listed under `### Database`.
 
 | Surface | Tier | Pinned by | Note |
 |---|---|---|---|
@@ -308,15 +320,26 @@ The wire rows of authentication (`Authorization`, `WWW-Authenticate`, `Retry-Aft
 
 ## 7 Unstable by declaration
 
-Error `detail` texts, the wording of logs and of usage, the limits no row states, the output of `z0 init`, the text and the codes of `migrate check` and `migrate lint` (a finding is exit 1 and starts with `file:line `), the order of JSON members and of `Allow`, the HTML and headers of the explorer, the bytes of `migrate diff` and of the DDL, the content of the internal tables, the instructions and descriptions of the MCP tools, `info.title` and `info.version`, test variables, the tuning numbers (deadlines, the limits, the lease, the purge period, the cache values).
+- Texts: error `detail` texts, the wording of logs and of usage, the instructions and descriptions of the MCP tools, `info.title` and `info.version`.
+- Outputs: that of `z0 init`, the text and the codes of `migrate check` and `migrate lint` (a finding is exit 1 and starts with `file:line `), the bytes of `migrate diff` and of the DDL.
+- The order of JSON members and of `Allow`, the HTML and headers of the explorer, the content of the internal tables, test variables.
+- The limits no row states, and the tuning numbers: deadlines, the limits, the lease, the purge period, the cache values.
 
 ## 8 Inherited
 
-z0 promises nothing that its dependencies decide: the Atlas version and its lint rules, pgx, the MCP SDK (the protocol revisions are the SDK's, an unknown one is answered with its latest), the plural rule of go-openapi/inflect (its result for the words in `TestNamesAndPluralsAreFixed` is promised, the others may change with the library: declare `Plural()`). Two versions are promised as rules: z0 needs the Go version of the `go` line of its go.mod and raises it only in a minor; z0 is tested on PostgreSQL 18 and drops a version only in a minor. The `contrib/*` modules have a go.mod and a version of their own; section 9 says what they promise.
+z0 promises nothing that its dependencies decide:
+
+- the Atlas version and its lint rules, and pgx;
+- the MCP SDK: the protocol revisions are the SDK's, an unknown one is answered with its latest;
+- the plural rule of go-openapi/inflect. Its result for the words in `TestNamesAndPluralsAreFixed` is promised, the others may change with the library: declare `Plural()`.
+
+Two versions are promised as rules. z0 needs the Go version of the `go` line of its go.mod and raises it only in a minor. z0 is tested on PostgreSQL 18 and drops a version only in a minor.
+The `contrib/*` modules have a go.mod and a version of their own; section 9 says what they promise.
 
 ## 9 Modules (contrib/identity, contrib/mail, contrib/settings, contrib/audit, contrib/ui, contrib/storage-s3)
 
-A module has its own `go.mod`, its own tags and tests that run in the module, so this file cannot pin them: its rows say Not promised, with the tests that hold them in the note. A name of a module may change in any minor release, with a line in CHANGELOG.md, and no clock runs for it until v1.0.0: "Experimental" in a note says that.
+A module has its own `go.mod`, its own tags and tests that run in the module, so this file cannot pin them: its rows say Not promised, with the tests that hold them in the note.
+A name of a module may change in any minor release, with a line in CHANGELOG.md, and no clock runs for it until v1.0.0: "Experimental" in a note says that.
 
 | Surface | Tier | Pinned by | Note |
 |---|---|---|---|
@@ -355,9 +378,12 @@ A module has its own `go.mod`, its own tags and tests that run in the module, so
 ## How additions are treated
 
 Additions are minor releases; a client ignores what it does not know.
+
 - A response member (a record, a problem, an `Event`, a document): may be added; a new top-level member of a document starts with `_`; no new member is needed to run an existing control.
 - A problem code: only for a situation that had none; a situation keeps its code and status.
-- A column: a minor may add a NULL or DEFAULT column to a `z0_` table, listed in CHANGELOG under `### Database`; the start check then refuses the new binary until the operator has run `migrate diff` and applied it, so the operator migrates BEFORE deploying; an old binary on the new database only warns. No new column on a user's table in a minor. Removing, renaming, retyping or a NOT NULL column with no default is Breaking.
+- A column: a minor may add a NULL or DEFAULT column to a `z0_` table, listed in CHANGELOG under `### Database`.
+  - The start check then refuses the new binary until the operator has run `migrate diff` and applied it, **so the operator migrates BEFORE deploying**; an old binary on the new database only warns.
+  - No new column on a user's table in a minor. Removing, renaming, retyping or a NOT NULL column with no default is Breaking.
 - A table: required only by an app that turns its feature on (as `z0_outbox`).
 - An environment variable: defaults to today's behaviour; an unknown `Z0_` variable is ignored; the accepted values may grow.
 - A command or a flag: may be added, never removed in a minor.
@@ -368,19 +394,37 @@ Additions are minor releases; a client ignores what it does not know.
 
 ## Deprecation
 
-None before the first tag: a thing is renamed. After it, a Promised thing is marked deprecated (a Go name by `// Deprecated: use X`), works for two minor releases and six months, and is then removed under a Breaking section of the changelog. The waiting time is for Promised items alone: an Experimental one may be changed or removed in any minor release, with a line in CHANGELOG.md.
+None before the first tag: a thing is renamed. After it, a Promised thing is marked deprecated (a Go name by `// Deprecated: use X`), works for two minor releases and six months, and is then removed under a Breaking section of the changelog.
+The waiting time is for Promised items alone: an Experimental one may be changed or removed in any minor release, with a line in CHANGELOG.md.
 
 ## The ladder
 
 - **v0.1.0** (2026-11-29): this file, frozen.
-- **v0.2.0**, the identity module (users, passwords, email OTP, social login): mounted by an option, under a path the app picks, token-only (an authorization server issuing bearer tokens); new tables and codes by the additions rule; `Via` opt-in; field hiding as "any member but `id` and `version` may be absent"; the auth block (`WithAuth`, `Z0_TOKEN`, `insufficient_scope`) is promoted or deleted.
+- **v0.2.0**, the identity module (users, passwords, email OTP, social login): mounted by an option, under a path the app picks, token-only (an authorization server issuing bearer tokens); new tables and codes by the additions rule; `Via` opt-in;
+  field hiding as "any member but `id` and `version` may be absent"; the auth block (`WithAuth`, `Z0_TOKEN`, `insufficient_scope`) is promoted or deleted.
 - **v0.7.0**: the Experimental rows of v0.5.0 and before are settled: promoted, or closed as z0's own business; the clock of four starts again (`Search()`, a route that overrides an action, the choices of a reference filter, `settle`), and what stays from v0.6.0 is due at v0.8.0.
-- **v1.0.0** checklist: no Experimental row left (the two-minor clock respected: a row Experimental at 0.1.0 is settled by 0.3.0); one stored-bytes test per persisted format (`z0_idempotency.value`, the outbox rows, the cursor excepted); a named subset of the Go API promised with `apidiff` in `bin/check`; the deprecation process used once; no Breaking for two minors.
+- **v1.0.0** checklist:
+  - no Experimental row left (the two-minor clock respected: a row Experimental at 0.1.0 is settled by 0.3.0);
+  - one stored-bytes test per persisted format (`z0_idempotency.value`, the outbox rows, the cursor excepted);
+  - a named subset of the Go API promised with `apidiff` in `bin/check`;
+  - the deprecation process used once; no Breaking for two minors.
 
 ## Rows the test cannot see
 
-Plain-word rows, not checked against the code: the exit codes, signals, output streams, the naming rule of the tables, the `z0_` reservation, the system columns, the column types, unique indexes, foreign keys, the start check, the actor string, record members, the document grammar, the control names, reserved names, list defaults, the meaning of a write, OpenAPI names, the action strings, the `Request` and `Event` members, the rule vocabulary, `WithMiddleware`, `WithAuth` and its four names, the metadata paths, `WithPlugin`, Hook, the schema DSL (its optional methods), the Go API, the log lines, the range filters, the reserved field prefix, the authentication in OpenAPI, InsufficientScope. A name built at run time, passed through a variable or declared in another package is not seen by the test (a header, a route or a flag given that way); an environment variable read by such a name is an error. The explorer's headers are found through a local `h := w.Header()`. The test lists what the code lets it find: the commands, flags, variables, routes, headers, query names and suffixes, codes, the control and action words of the operations table, the MCP tools, `z0_` and `z0.` names in string literals, the media type, `atlas.sum`.
+Plain-word rows, not checked against the code:
+
+- the program: the exit codes, signals, output streams, the log lines;
+- the database: the naming rule of the tables, the `z0_` reservation, the system columns, the column types, unique indexes, foreign keys, the start check, the reserved field prefix;
+- the documents: the actor string, record members, the document grammar, the control names, reserved names, list defaults, the range filters, the meaning of a write, OpenAPI names, the authentication in OpenAPI, the action strings, the metadata paths;
+- the Go names: the `Request` and `Event` members, the rule vocabulary, `WithMiddleware`, `WithAuth` and its four names, `WithPlugin`, Hook, InsufficientScope, the schema DSL (its optional methods), the Go API.
+
+**What the test lists** is what the code lets it find: the commands, flags, variables, routes, headers, query names and suffixes, codes, the control and action words of the operations table, the MCP tools, `z0_` and `z0.` names in string literals, the media type, `atlas.sum`.
+
+**What it does not see**: a name built at run time, passed through a variable or declared in another package (a header, a route or a flag given that way). An environment variable read by such a name is an error. The explorer's headers are found through a local `h := w.Header()`.
 
 ## Rows without a pinning test
 
-The bytes of a cursor: not promised across releases (docs/hypermedia.md), so no test holds them; a cursor of another shape answering 400 `invalid_query` is pinned (TestACursorOfAnotherShapeIsInvalidQuery). The stored bytes a new release must read are held as v0.1.0 fixtures and never regenerated: the kept answer of an Idempotency-Key (`internal/rest/testdata/kept`) and the rows of `z0_outbox` (`internal/postgres/testdata/outbox-v0.1.0.sql`, read since v0.4.0 after the conversion SQL of docs/outbox.md). The Go and PostgreSQL versions, the `contrib/*` versions are promised in section 8 as rules and have no test of this module.
+- **The bytes of a cursor**: not promised across releases ([hypermedia.md](hypermedia.md)), so no test holds them. A cursor of another shape answering 400 `invalid_query` is pinned (TestACursorOfAnotherShapeIsInvalidQuery).
+- **The stored bytes a new release must read** are held as v0.1.0 fixtures and never regenerated: the kept answer of an Idempotency-Key (`internal/rest/testdata/kept`) and the rows of `z0_outbox`
+  (`internal/postgres/testdata/outbox-v0.1.0.sql`, read since v0.4.0 after the conversion SQL of [outbox.md](outbox.md)).
+- **The Go and PostgreSQL versions, the `contrib/*` versions** are promised in section 8 as rules and have no test of this module.
