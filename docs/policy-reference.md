@@ -6,8 +6,14 @@ reads, the fault codes, the warnings of a save, the bounds and what a policy doe
 
 ## The table
 
-An app gives its first tables as a JSON list of `{"name", "resource", "table"}` to `z0.WithSeed(data)` (the examples keep it in
-`policy/seed.json`); a table that does not check against the app stops the start. A row for the owners reads `$actor.owner` (["What a table sees of the request"](#what-a-table-sees-of-the-request)) and names no id. `WithSeed` may be given more than once (the app's own tables and those of a module that keeps a resource of its own, as `contrib/identity` does for `session`): the entries are taken in the order given, and a resource or a name given twice stops the start (exit 2), naming both entries. One table is no second one: the application's own (`WithSeed`) of a resource a plugin gives a table for (`Plugin.Seed`) takes its place. An entry marked `"extend": true` is no second table: its `table` holds `inputs` and `rows` alone, appended in the order given to the table of its resource that another entry gives (a plugin's, a module's) or, with none, to core's own for the owners; so a module adds its rows to `contrib/identity`'s `invitation`. A row key or an input name that table, or an extend of it before, already holds, an extend with no table to extend and an extend's table with any other member stop the start (exit 2), naming both sources. A seed document is read as a table is: a member given twice, or a name not written exactly (`Rows`), stops the start. The merged table goes in force at the first install with the seed's flows, and the `reason` of its version names each extending entry with its counts (`rows added by the seed entries "people-invitation" (4 rows), "people-session" (1 row, 1 input)`), never cut: extends of one table whose names pass the reason's 500 characters stop the start (exit 2), naming them. A later start whose merged table changed saves it as a draft, and one that drops every extend of a table offers the table without them, a plugin's or core's alike ([The first policy](#the-first-policy)). Without the mark an app's entry of a resource core seeds replaces core's table whole. A seed is the first table of a resource only; a later change is a new version. A plugin's resource that is new to an application that runs starts with its first table in force ([plugins.md](plugins.md#the-first-tables-of-a-plugin)); a table for a new resource of the application itself is a draft there. A seed may also hold first records, `{"name", "resource", "record"}`, of a resource a plugin declares in its `Schemas` (identity's static clients): made once at the first install, in the declaration's transaction, as that plugin's handler, judged by the seed's own tables, never by the live ones; a record that names a Secret or Digest field, or a resource no plugin declares, stops the start (exit 2). A record is first data: one added by a later release is never made, and each later start logs every record of the seed as first-install data, so it is made through the API. The example table is the posts table of [policy.md](policy.md#a-permission-table).
+An app gives its first tables as a JSON list of `{"name", "resource", "table"}` to `z0.WithSeed(data)`; the examples keep it in `policy/seed.json`. The example table here is the posts table of [policy.md](policy.md#a-permission-table).
+
+- A table that does not check against the app stops the start.
+- **A seed is the first table of a resource only.** A later change is a new version.
+- A row for the owners reads `$actor.owner` (["What a table sees of the request"](#what-a-table-sees-of-the-request)) and names no id.
+- What several documents may say of one resource, the mark `extend` and first records are under ["A seed document"](#a-seed-document), below.
+
+The parts of a table:
 
 - `hit` is `PRIORITY`, `outputs` the `effect` (`deny`, `allow`) and optionally `fields`, `default` `{"effect": "deny"}`. `inputs` is an ordered
   list of named values a row reads as `$input.name`: an expression, an aggregate of another resource or a list ([Conditions as
@@ -24,27 +30,79 @@ An app gives its first tables as a JSON list of `{"name", "resource", "table"}` 
 - A table is checked when it is saved, against the app: names, closed domains, the comparison each kind takes and the
   bounds ([What a policy does not do](#what-a-policy-does-not-do)). Every fault is in the error with its JSON pointer and a code.
 
-A refusal of a table says why: the 403, over REST, `/batch` and `/mcp`, is the problem with `code` `forbidden` (`undetermined` when the table
-could not be computed), `decision` (the table) and `row` (the row's key), and one line of the log (`z0: refused`) names them with the request
-id and `version_id`, which the client sees only in `near` (below). They are public text, never a value of a record or of an input, so name a deny row for what the caller must do
-(`needs-two-approvals`). A write to a record the actor cannot get is 404 and a visitor 401, whatever the row says.
+**A refusal of a table says why.** The 403, over REST, `/batch` and `/mcp`, is the problem with these members:
 
-When no deny row fired (or could not be judged), the 403 also carries `near`, whether or not an allow row is true on the record: `row` is the allow row of this request with the fewest told top-level conditions
-that are false or unknown (table order breaks a tie), `version_id` the version of the table, and `failed` the JSON Pointers into its `table`, one for each such
-condition (`/rows/2/when/all/1`; an `any` group counts as one), so the caller reads the condition in the version and repairs the request. One rule says what is
-told: **a condition is told only if the caller could compute its truth by reads it may already make**, and `near` (whether it is there, its `row`, its `failed`) is
-a function of told conditions only, that is, of nothing but what the 403 says without it (`code`, `decision`, `row`, step-up) and the told facts, the decision whether to name included. The caller must be able to get the version (else there is no `near`). A condition that reads a field of the record the
-caller's get does not show (directly, or through `$old`, or `$new` on an update or a patch), or another resource whose list is not unfiltered for the caller (`all`,
-no field hidden), or `$request.writers`, is not told: it is not judged, counted or named, whatever its value. A row of the request is a candidate unless a
-condition on the request alone (the action, the actor, the token) rules it out, or it lists fields and the write changes another. No value is ever sent, no
-count, price or bound. `near` is computed only for a caller who may be told, with up to two reads of the record for each told condition that reads data, and
-there is no cap; never for the probe of a control in a hypermedia document. A deny row that fired, a step-up 401 and a visitor's 401 carry no `near`; on
-`/batch` and `/mcp` it is at the top level of the problem, as `row` is.
+| Member | What it is |
+|---|---|
+| `code` | `forbidden`, or `undetermined` when the table could not be computed |
+| `decision` | the table |
+| `row` | the row's key |
+
+One line of the log (`z0: refused`) names them with the request id and `version_id`, which the client sees only in `near` (below).
+They are public text, never a value of a record or of an input, so name a deny row for what the caller must do (`needs-two-approvals`).
+A write to a record the actor cannot get is 404 and a visitor 401, whatever the row says.
+
+### Which condition to repair: `near`
+
+When no deny row fired (or could not be judged), the 403 also carries `near`, whether or not an allow row is true on the record. So the caller reads the condition in the version and repairs the request.
+
+| Member | What it is |
+|---|---|
+| `row` | the allow row of this request with the fewest told top-level conditions that are false or unknown; table order breaks a tie |
+| `version_id` | the version of the table |
+| `failed` | the JSON Pointers into its `table`, one for each such condition: `/rows/2/when/all/1`; an `any` group counts as one |
+
+**A condition is told only if the caller could compute its truth by reads it may already make.** One that is not told is not judged, counted or named, whatever its value. A condition is not told when it reads:
+
+- a field of the record the caller's get does not show, directly, or through `$old`, or `$new` on an update or a patch;
+- another resource whose list is not unfiltered for the caller (`all`, no field hidden);
+- `$request.writers`.
+
+So `near` (whether it is there, its `row`, its `failed`) is a function of nothing but the told facts and what the 403 says without it (`code`, `decision`, `row`, step-up), the decision whether to name included.
+
+- The caller must be able to get the version, else there is no `near`.
+- A row of the request is a candidate unless a condition on the request alone (the action, the actor, the token) rules it out, or it lists fields and the write changes another.
+- No value is ever sent, no count, price or bound.
+- It is computed only for a caller who may be told, with up to two reads of the record for each told condition that reads data, and there is no cap. It is never computed for the probe of a control in a hypermedia document.
+- A deny row that fired, a step-up 401 and a visitor's 401 carry no `near`. On `/batch` and `/mcp` it is at the top level of the problem, as `row` is.
 
 A table is the one judge, and nothing in Go ranks above it.
 
-A check no table can say stays a [Hook](schema.md#hooks): its error is the 422 `hook_refused`, `z0.InsufficientScope` asks for a
-scope, `z0.ErrAsRule` refuses a create, an update or a patch as the table does. A module asks the table a question with `z0.Allowed` and gets yes or no; a no that `errors.Is` `z0.ErrUndetermined` says no row decided (the rows are silent on the request, or the resource has no table in force) and one that is only `z0.ErrForbidden` says a deny row refused. The 403 of the API is the same either way.
+### What stays a Hook
+
+A check no table can say stays a [Hook](schema.md#hooks). Its error is the 422 `hook_refused`, `z0.InsufficientScope` asks for a scope, and `z0.ErrAsRule` refuses a create, an update or a patch as the table does.
+
+A module asks the table a question with `z0.Allowed` and gets yes or no. The 403 of the API is the same for either no:
+
+- one that `errors.Is` `z0.ErrUndetermined` says no row decided: the rows are silent on the request, or the resource has no table in force;
+- one that is only `z0.ErrForbidden` says a deny row refused.
+
+### A seed document
+
+`WithSeed` may be given more than once: the app's own tables and those of a module that keeps a resource of its own, as `contrib/identity` does for `session`.
+
+**One table for a resource.** The entries are taken in the order given, and a resource or a name given twice stops the start (exit 2), naming both entries.
+
+- One table is no second one: the application's own (`WithSeed`) of a resource a plugin gives a table for (`Plugin.Seed`) takes its place.
+- Without the mark `extend` an app's entry of a resource core seeds replaces core's table whole.
+- A seed document is read as a table is: a member given twice, or a name not written exactly (`Rows`), stops the start.
+- A plugin's resource that is new to an application that runs starts with its first table in force ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). A table for a new resource of the application itself is a draft there.
+
+**An entry marked `"extend": true` adds rows to another's table.** Its `table` holds `inputs` and `rows` alone.
+They are appended, in the order given, to the table of its resource that another entry gives (a plugin's, a module's) or, with none, to core's own for the owners.
+So a module adds its rows to `contrib/identity`'s `invitation`.
+
+- These stop the start (exit 2), naming both sources: a row key or an input name that table, or an extend of it before, already holds; an extend with no table to extend; an extend's table with any other member.
+- The merged table goes in force at the first install with the seed's flows. The `reason` of its version names each extending entry with its counts, never cut:
+  `rows added by the seed entries "people-invitation" (4 rows), "people-session" (1 row, 1 input)`.
+  Extends of one table whose names pass the reason's 500 characters stop the start (exit 2), naming them.
+- A later start whose merged table changed saves it as a draft. One that drops every extend of a table offers the table without them, a plugin's or core's alike ([The first policy](#the-first-policy)).
+
+**A seed may also hold first records**, `{"name", "resource", "record"}`, of a resource a plugin declares in its `Schemas` (identity's static clients).
+
+- They are made once at the first install, in the declaration's transaction, as that plugin's handler, judged by the seed's own tables, never by the live ones.
+- A record that names a Secret or Digest field, or a resource no plugin declares, stops the start (exit 2).
+- **A record added by a later release is never made**: make it through the API. Each later start logs every record of the seed as first-install data.
 
 ## Closed by default
 
@@ -72,85 +130,161 @@ the MCP `initialize` and `tools/list`.
 
 ## The first policy
 
-z0 ships no policy templates (`z0 init` writes one first table, for its example resource). The owners are declared by the deploy: `Z0_OWNER` (a comma list), or `<app> init --owner OWNER` (after `<app> ddl`, needs `DATABASE_URL`) for one OWNER. The
-start declares the set once; the first step of a start is that declaration, committed before anything else of the start runs, so a start
-refused after it (a Need on a table that is in force and lacks its row, a `Plugin.Start` error) keeps it, and a redeploy of the same set writes nothing. A first install that leaves a handler's Need unmet is refused
-before it, by the start and by `init --owner` alike, and nothing is written. A set is the ids trimmed,
-sorted and without duplicates; a set that was declared before leaves the owners as they are and, when it is not the last one declared (an old release
-running beside a new one), the start says so on stderr. A set never declared before is a hand-over: core's tables (the two
-decision resources, the seven of the flows, the two approval resources and, in an app with a handler, `outbox_message`) are put in force again from code for the new owners (the table of the app's `z0.WithSeed`
-where it gives one, core's otherwise), so what the old owners wrote of them through the API ends with their set (the versions the old owners made stay as versions; none is in force unless it is the one the new tables activate), and every other table, from the app's `WithSeed` or written through the
-API, stays as it is. The check of a handler's Needs proves that a row exists, not that it admits every record, so the owner lookup's create of a NEW address is judged by the app's own `WithSeed` table of `user`, never by the live one that the old owners can edit; an app that ships none, or one that denies the create, hands over only to an existing user (who is not asked of the table), and that user repairs the live table. A hand-over names a new owner when the old one cannot get in; a departing owner who still has access and acts against the new one is handled by the organisation, since co-owners in the app are peers. `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2). Nothing else writes the owners: the
-force commands (`policy force-activate`, `settings force`) are gone. OWNER is the actor id as given unless a module turns it into one
-(`Plugin.OwnerKey and Plugin.OwnerResolve`: `contrib/identity` finds or makes the verified user of an email address). The first tables of core let the owners, by a row on `$actor.owner`, manage
-the two decision resources, the seven of the flows ([flow.md](flow.md): the owners author and activate flows, start a run by hand and read what the engine writes) and the two approval resources, and nothing else. One yes is asked: the row `a-person-confirms` on `activate` of `decision` and of `flow` ([below](#a-person-confirms-what-an-ai-puts-in-force)). An app's own table lets the owners do more by such a row of its own, as `examples/identity` does for its users and invitations; a hand-over moves it with no edit (until
-`init --owner` has run nobody may change a table, and the app's own seed tables are in force from the first start).
-`scopes` are the words no operation names that a `$request.scopes` atom may test. Plain example tables are the `policy/seed.json` files of `examples/` and the files of `internal/decision/apptest/testdata/examples`; copy one and change the resources and the ids.
+z0 ships no policy templates (`z0 init` writes one first table, for its example resource).
 
-**Seed flows.** A seed document carries flows beside tables: an entry `{"name", "title", "definition"}` (the title, what a person calls the flow, may be left out; the definition is a flow's, [flow.md](flow.md)). At the first install the start makes the flow once, with its name and title alone, before any table, saves each definition as a version after the tables, and activates it (the `activate` action of the flow, with the new version as `active_version_id`) only when every resource it calls (a step, its `compensate`, an `each` and its body) has a table of that start (the app's and the modules' seeds, and core's tables for the owners); a flow that calls a resource nobody seeded keeps a version that is not in force, for the owners to activate once the table is there. A table of the same start may name a seed flow `{"flow": "<name>"}` and stores its id, and a flow named twice by the seed stops the start (exit 2). A flow is found by its name, which is its key, and is never made a second time: a later start whose seed has changed (an entry of an app's or a module's document, never core's own tables but one an entry extends, or whose version in force an entry extended, merged) saves the new table or definition as a new version of the same decision or flow, not in force, once. The one table a later start puts in force is the first one of a plugin's resource the application has not served before ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). The version in force is never touched. The start compares each entry with every live version of the decision or flow, so an entry some version already holds is not saved again (the newest 500 versions are compared: a seed version past them, or one an owner deleted, is offered once more at the next start). A flow an owner renamed is no longer the seed's, so the next start makes a flow of the seed's name again, with a version that is not in force, and leaves the renamed one as it is. An entry a later start cannot save as a draft (it names a table the owners renamed or deleted) is logged and skipped: what the owners do with their data never stops a start. The first table of a plugin's new resource is no draft: one that does not check, or cannot be saved, refuses the start, with nothing written.
+**The owners are declared by the deploy**: `Z0_OWNER` (a comma list), or `<app> init --owner OWNER` for one OWNER, after `<app> ddl` (it needs `DATABASE_URL`).
+
+- OWNER is the actor id as given unless a module turns it into one (`Plugin.OwnerKey and Plugin.OwnerResolve`): `contrib/identity` finds or makes the verified user of an email address.
+- `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2).
+- Until `init --owner` has run nobody may change a table, and the app's own seed tables are in force from the first start.
+- Nothing else writes the owners: the force commands (`policy force-activate`, `settings force`) are gone.
+
+**What the first tables of core let the owners do**, by a row on `$actor.owner`, and nothing else: they manage the two decision resources, the seven of the flows and the two approval resources.
+Of the flows ([flow.md](flow.md)) they author and activate, start a run by hand and read what the engine writes.
+One yes is asked: the row `a-person-confirms` on `activate` of `decision` and of `flow` ([below](#a-person-confirms-what-an-ai-puts-in-force)).
+An app's own table lets the owners do more by such a row of its own, as `examples/identity` does for its users and invitations, and a hand-over moves it with no edit.
+
+**Tables to copy**: the `policy/seed.json` files of `examples/` and the files of `internal/decision/apptest/testdata/examples`. Copy one and change the resources and the ids. `scopes` are the words no operation names that a `$request.scopes` atom may test.
+
+### Declaring the owners, and a hand-over
+
+A set of owners is the ids trimmed, sorted and without duplicates. The start declares a set once: a redeploy of the same set writes nothing.
+
+**A set never declared before is a hand-over.**
+
+- **Core's tables** are put in force again from code for the new owners: the two decision resources, the seven of the flows, the two approval resources and, in an app with a handler, `outbox_message`.
+  Where the app's `z0.WithSeed` gives one, that table is taken in place of core's.
+- So what the old owners wrote of them through the API ends with their set. Their versions stay as versions; none is in force unless it is the one the new tables activate.
+- **Every other table**, from the app's `WithSeed` or written through the API, stays as it is.
+
+**A set that was declared before** leaves the owners as they are. When it is not the last one declared, because an old release runs beside a new one, the start says so on stderr.
+
+**When the declaration is written.** It is the first step of a start, committed before anything else of the start runs.
+So a start refused after it keeps it: for a Need on a table that is in force and lacks its row, or for a `Plugin.Start` error.
+A first install that leaves a handler's Need unmet is refused before it, by the start and by `init --owner` alike, and nothing is written.
+
+**A new owner whose address is new.** The check of a handler's Needs proves that a row exists, not that it admits every record.
+So the owner lookup's create of a NEW address is judged by the app's own `WithSeed` table of `user`, never by the live one that the old owners can edit.
+An app that ships none, or one that denies the create, hands over only to an existing user (who is not asked of the table), and that user repairs the live table.
+
+**What a hand-over is for.** It names a new owner when the old one cannot get in. A departing owner who still has access and acts against the new one is handled by the organisation, since co-owners in the app are peers.
+
+### Seed flows
+
+A seed document carries flows beside tables: an entry `{"name", "title", "definition"}`. The title, what a person calls the flow, may be left out. The definition is a flow's ([flow.md](flow.md)).
+
+**At the first install** the start makes the flow once, with its name and title alone, before any table, and saves each definition as a version after the tables.
+It activates it (the `activate` action of the flow, with the new version as `active_version_id`) only when every resource it calls has a table of that start: the app's and the modules' seeds, and core's tables for the owners.
+What it calls is a step, its `compensate`, an `each` and its body.
+A flow that calls a resource nobody seeded keeps a version that is not in force, for the owners to activate once the table is there.
+
+- A table of the same start may name a seed flow `{"flow": "<name>"}` and stores its id.
+- A flow named twice by the seed stops the start (exit 2).
+
+**A later start whose seed has changed** saves the new table or definition as a new version of the same decision or flow, not in force, once. **The version in force is never touched.**
+
+- It saves an entry of an app's or a module's document. Of core's own tables it saves only one that an entry extends, or whose version in force an entry extended, merged.
+- The one table a later start puts in force is the first one of a plugin's resource the application has not served before ([plugins.md](plugins.md#the-first-tables-of-a-plugin)).
+  It is no draft: one that does not check, or cannot be saved, refuses the start, with nothing written.
+- The start compares each entry with every live version of the decision or flow, so an entry some version already holds is not saved again.
+  The newest 500 versions are compared: a seed version past them, or one an owner deleted, is offered once more at the next start.
+- **A flow is found by its name**, which is its key, and is never made a second time. A flow an owner renamed is no longer the seed's:
+  the next start makes a flow of the seed's name again, with a version that is not in force, and leaves the renamed one as it is.
+- An entry a later start cannot save as a draft (it names a table the owners renamed or deleted) is logged and skipped: what the owners do with their data never stops a start.
+
+### Changing a table
 
 | Resource | What it is |
 |---|---|
 | `decision` | one decision table; with `resource` (unique, fixed) it is the permission table of that resource |
 | `decision_version` | the table, immutable: a version is created, read and deleted, never changed, and has no status. It is in force when `decision.active_version_id` names it |
+
 The two approval resources, `approval_request` and `approval`, are core's too (see "Approvals" below).
 
-After the first start a table changes through the API like any record: a new version is created, and `POST /decisions/{id}/activate` with `If-Match` (the revision of the decision) and `{"active_version_id": "<version>"}` puts it in force. A version is never edited, and only `activate` on the decision moves `active_version_id` (a PATCH or PUT of it is 400 `immutable`; no `If-Match` is 428, a stale one 412). The version named must be a version of that decision and not the one already in force (422), and a version in force is not deleted (409 `referenced`). `activate` is
-judged by the table in force before it, never by the candidate, as an action of `decision`. A rollback is the activation of an older version. The first tables of the two resources have this deny row: a permission
-table is never deleted (`keep-the-permission-tables`). One owner is enough: a person who activates in person is asked for nobody's yes. An activation that needs another actor is a deny row on `activate` of `decision` that counts the votes of a cited request (see "Approvals" below).
+After the first start a table changes through the API like any record:
 
-**Evaluate.** `POST /decisions/{id}/evaluate` computes a table and writes nothing. It needs a token; who may ask is a row of the table of `decision`
-on the action `evaluate` (a token whose scopes are checked needs `decisions:evaluate`). With no `version_id` it answers on the version in force:
-`{"record_id", "action"}` for a permission table, `{"inputs"}` for a value table. With one it computes that version on what the body
-gives (`action`, `record`, `old`, `new`, `inputs`), and reads no data. The answer is `{"effect", "version_id", "row"}`, or `{"outputs", ...}` for a value table; `row` is the key that decided, or `default`. A table that
-cannot be computed is 422 `undetermined`. `$request.writers` is not read. Grant `evaluate` only to who may learn the outputs: the computed inputs read data as the real request
-does, and an answer can tell something of records the caller cannot get.
+1. Create a new version. A version is never edited.
+2. `POST /decisions/{id}/activate` with `If-Match` (the revision of the decision) and `{"active_version_id": "<version>"}` puts it in force. No `If-Match` is 428, a stale one 412.
 
-**A value table** (no `resource`) has `hit` `FIRST` or `PRIORITY`, `outputs` (`{"name", "type"}` of `int`, `decimal`, `string` or `bool`, or
-`{"name", "values"}`, a closed list a `PRIORITY` table ranks), `inputs`, rows and an optional `default`. An input is computed (`{"name",
-"value"}`) or given by the caller of `evaluate` (`{"name", "type"}`: `int`, `decimal`, `string`, `bool`, `time` as RFC 3339, compared at the
-microsecond it is stored at, `date` as `2006-01-02`, or `id`, the text of a UUID, which takes `eq` and `in` only; a value of another form is
-400 `inputs/<name>: a time is required`). A row's `then` gives each output a literal of its type, or, for an output with no `values`, a term of
-the table's inputs, as a DMN output entry is: `{"+": [{"*": [{"-": [{"ref": "$input.gross"}, 10000]}, 0.2]}, 1500]}`. One rule tells the two
-apart: an object is a term of the [value grammar](#conditions-as-data), and a literal is never an object, so a `then` cannot be misread (a flow
-step writes an object as itself `{"literal": ...}`, and a `json` field of a step takes that form alone, no term and no reference,
-[flow.md](flow.md#the-definition)). A term reads `$input.<name>` alone, and its kind fits
-the output's type (`wrong_type`: an `int` takes a whole term, with no division and no fraction). The winner's terms are computed once it is
-chosen: one that cannot be computed, or computes NULL, makes the table 422 `undetermined` with that row's key, never the default and never a
-later row. The `default` stays literals. The reads of each row's output terms count with its `when` in the 16 reads a save allows, every
-row's: a table that needs more takes what it reads as an input the caller gives, computed by a flow step before it.
+- Only `activate` on the decision moves `active_version_id`: a PATCH or PUT of it is 400 `immutable`.
+- The version named must be a version of that decision and not the one already in force (422), and a version in force is not deleted (409 `referenced`).
+- **`activate` is judged by the table in force before it, never by the candidate**, as an action of `decision`. A rollback is the activation of an older version.
+- A permission table is never deleted: the first tables of the two resources have that deny row (`keep-the-permission-tables`).
+- One owner is enough: a person who activates in person is asked for nobody's yes.
+  An activation that needs another actor is a deny row on `activate` of `decision` that counts the votes of a cited request (see "Approvals" below).
+
+### Trying a table: evaluate
+
+`POST /decisions/{id}/evaluate` computes a table and writes nothing. It needs a token. Who may ask is a row of the table of `decision` on the action `evaluate`; a token whose scopes are checked needs `decisions:evaluate`.
+
+| The body | What is computed |
+|---|---|
+| no `version_id`: `{"record_id", "action"}` for a permission table, `{"inputs"}` for a value table | the version in force |
+| a `version_id` | that version, on what the body gives (`action`, `record`, `old`, `new`, `inputs`); it reads no data |
+
+The answer is `{"effect", "version_id", "row"}`, or `{"outputs", ...}` for a value table. `row` is the key that decided, or `default`. A table that cannot be computed is 422 `undetermined`. `$request.writers` is not read.
+
+**Grant `evaluate` only to who may learn the outputs**: the computed inputs read data as the real request does, and an answer can tell something of records the caller cannot get.
+
+### A value table
+
+It has no `resource`. Its members are `hit` (`FIRST` or `PRIORITY`), `outputs`, `inputs`, rows and an optional `default`, of literals.
+
+- **An output** is `{"name", "type"}` of `int`, `decimal`, `string` or `bool`, or `{"name", "values"}`, a closed list a `PRIORITY` table ranks.
+- **An input** is computed (`{"name", "value"}`) or given by the caller of `evaluate` (`{"name", "type"}`).
+  Its types are `int`, `decimal`, `string`, `bool`, `time` as RFC 3339 (compared at the microsecond it is stored at), `date` as `2006-01-02`, and `id`, the text of a UUID, which takes `eq` and `in` only.
+  A value of another form is 400 `inputs/<name>: a time is required`.
+- **A row's `then`** gives each output a literal of its type or, for an output with no `values`, a term of the table's inputs, as a DMN output entry is:
+  `{"+": [{"*": [{"-": [{"ref": "$input.gross"}, 10000]}, 0.2]}, 1500]}`.
+
+**A term or a literal.** An object is a term of the [value grammar](#conditions-as-data), and a literal is never an object, so a `then` cannot be misread.
+A flow step writes an object as itself `{"literal": ...}`, and a `json` field of a step takes that form alone, no term and no reference ([flow.md](flow.md#the-definition)).
+
+- A term reads `$input.<name>` alone, and its kind fits the output's type (`wrong_type`: an `int` takes a whole term, with no division and no fraction).
+- The winner's terms are computed once it is chosen. One that cannot be computed, or computes NULL, makes the table 422 `undetermined` with that row's key, never the default and never a later row.
+- The reads of each row's output terms count with its `when` in the 16 reads a save allows, every row's.
+  A table that needs more takes what it reads as an input the caller gives, computed by a flow step before it.
+
+### Rows the code asks for
 
 What some rows must say, because the code asks them:
 
 - **The trial row.** An allow row for a request with NO actor (`$actor.present` false) that is no visitor (`$request.anonymous` false)
   is the open door of a trial on one machine. An app with no login whose rows admit such a request listens only on
   loopback; elsewhere it refuses to start unless `Z0_ALLOW_NO_SIGN_IN=1` says so (the start check of [auth.md](auth.md) asks the rows).
-- **Confirm by a person.** A row that wants a person who acts for themselves tests the kind (`person`) and the documented direct row
-  ([below](#the-direct-row)): an empty chain and a token kind that a person's own login makes, so a person acting through an agent, an
-  agent, a service and a request with no actor are each refused. A kind row is not a proof of sign-in (see [what a table sees of the
-  request](#what-a-table-sees-of-the-request)). Only a verifier sets the token kind: a principal that code builds and passes to `z0.As`
-  or `z0.AsHandlerFor` has its `token_kind`, `auth_time` and `amr` dropped, so a write made that way never passes the direct row and
-  has no `$request.amr` or `$request.auth_age`.
-- **The hide row** (an example the app writes, `examples/settings-approval`; no start check asks for it). An app that holds the settings resource and wants a Redacted value read and written by few adds, on `setting`, a deny row for every action on a record whose `redacted` is true, its condition sparing the actors who may reveal it (a deny row wins over every allow row). No scope shows a Redacted value: the scopes of the module are the Catalogue's. The column `redacted` is never written by a client: core stamps it on every row at each start from the
-  declarations of that release, and the module at each write; true for a key that is Redacted or not declared.
-- **The keys of `contrib/identity`.** A key is core's create of `api_keys` (`POST /api_keys`), judged by the rows of `api_key` with the
-  caller's own credentials, so the rows see the caller's kind, token and agent chain. Whatever the rows say, a key never makes a key, a caller
-  reached through an agent never mints, a caller that is not a person mints only a key of its own kind (the Hook of `APIKey` refuses it) and
-  a key stays within its minter's token (a trigger); the
-  members of a key the verifier reads cannot be changed by a row (a Hook refuses it). The key limit is the deny row `key-limit`; the fresh login of a mint is the module's, a row `login-required` on `$request.auth_age` may only tighten it.
-- **The OAuth clients and consent.** `trusted`, `pkce_required` false and the `person` ceiling of an `oauth_client` are judged by the rows
-  (the `register` row states the safe values in its conditions; an admin's row lists the `fields` a patch may change), the secrets of a client are the
-  module's alone (the Hook's field code `module_only`), and the deploy gives the three in the seed record of a static client (docs/identity.md, "Static clients are seed records"; the command `z0identity client add|set` is gone). Consent is a create of `oauth_grants` asked with `z0.Allowed`,
-  by the actor of the browser session, with the kind of that session lowered to the client's ceiling, before the consent page and
-  before a trusted client skips it. What a token of the grant may be is the lower of the client's ceiling and the session's kind, taken
-  by the provider at every issue, so a row cannot widen it. The rows of `examples/identity/testdata/seed.json` are an example.
+- **Confirm by a person.** A row that wants a person who acts for themselves tests the kind (`person`) and the documented direct row ([below](#the-direct-row)): an empty chain and a token kind that a person's own login makes.
+  So a person acting through an agent, an agent, a service and a request with no actor are each refused. A kind row is not a proof of sign-in (see [what a table sees of the request](#what-a-table-sees-of-the-request)).
+  Only a verifier sets the token kind. A principal that code builds and passes to `z0.As` or `z0.AsHandlerFor` has its `token_kind`, `auth_time` and `amr` dropped,
+  so a write made that way never passes the direct row and has no `$request.amr` or `$request.auth_age`.
+- **The hide row** (an example the app writes, `examples/settings-approval`; no start check asks for it). It is for an app that holds the settings resource and wants a Redacted value read and written by few.
+  - Add, on `setting`, a deny row for every action on a record whose `redacted` is true, its condition sparing the actors who may reveal it (a deny row wins over every allow row).
+  - No scope shows a Redacted value: the scopes of the module are the Catalogue's.
+  - The column `redacted` is never written by a client. Core stamps it on every row at each start from the declarations of that release, and the module at each write; true for a key that is Redacted or not declared.
+- **The keys of `contrib/identity`.** A key is core's create of `api_keys` (`POST /api_keys`), judged by the rows of `api_key` with the caller's own credentials, so the rows see the caller's kind, token and agent chain. Whatever the rows say:
+  - a key never makes a key, and a caller reached through an agent never mints;
+  - a caller that is not a person mints only a key of its own kind (the Hook of `APIKey` refuses it);
+  - a key stays within its minter's token (a trigger), and no row changes the members of a key the verifier reads (a Hook refuses it).
+
+  The key limit is the deny row `key-limit`. The fresh login of a mint is the module's; a row `login-required` on `$request.auth_age` may only tighten it.
+- **The OAuth clients.** `trusted`, `pkce_required` false and the `person` ceiling of an `oauth_client` are judged by the rows: the `register` row states the safe values in its conditions, and an admin's row lists the `fields` a patch may change.
+  - The secrets of a client are the module's alone (the Hook's field code `module_only`).
+  - The deploy gives the three in the seed record of a static client ([identity.md](identity.md), "Static clients are seed records"; the command `z0identity client add|set` is gone).
+- **The consent** is a create of `oauth_grants`, judged for the user of the browser session, with the kind of that session lowered to the client's ceiling, a trusted client's too.
+  What a token of the grant may be is the lower of the client's ceiling and the session's kind, taken by the provider at every issue, so a row cannot widen it.
+  The rows of `examples/identity/testdata/seed.json` are an example.
 
 ### A person confirms what an AI puts in force
 
-The first tables of `decision` and `flow` have one more deny row, `a-person-confirms`. An `activate` by whoever is no person is refused unless the
-request it cites (["Approvals"](#approvals)) has a yes of a person: by an agent (whoever comes through `/mcp` with a person's login is one), a key, a service, a token that acts through an agent or a client
-(`$actor.via`), and a handler as itself. So an AI drafts a version, makes an `approval_request` for `activate_decision` or `activate_flow`, a person approves it, and the AI runs it with the citation. The person may be
-the owner whose AI it is: the row counts the approving votes of persons and does not ask `by_author`. A person's own `activate` is as it was. What a flow or a handler does cites nothing, so it cannot activate. The row as it stands is in `internal/decision/seeds/decisions.json`:
+The first tables of `decision` and `flow` have one more deny row, `a-person-confirms`. An `activate` by whoever is no person is refused unless the request it cites (["Approvals"](#approvals)) has a yes of a person. No person is:
+
+- an agent: whoever comes through `/mcp` with a person's login is one;
+- a key, or a service;
+- a token that acts through an agent or a client (`$actor.via`);
+- a handler as itself.
+
+So an AI drafts a version and makes an `approval_request` for `activate_decision` or `activate_flow`. A person approves it, and the AI runs it with the citation.
+The person may be the owner whose AI it is: the row counts the approving votes of persons and does not ask `by_author`. A person's own `activate` needs no yes.
+What a flow or a handler does cites nothing, so it cannot activate. The row as it stands is in `internal/decision/seeds/decisions.json`:
 
 ```json
 {"name": "confirmations", "value": {"count": {"resource": "approval", "where": {"all": [
@@ -161,11 +295,10 @@ the owner whose AI it is: the row counts the approving votes of persons and does
   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.confirmations", "lt": 1}]}]}}
 ```
 
-- **A caller of no kind is not asked for a yes.** The kind is `unknown` in an app with no sign-in, with a middleware that calls `z0.WithActor`, and for a token whose verifier leaves `Principal.Kind` empty
-  (`contrib/identity/oidc` without `WithKindClaim`). In an app where every caller is unknown nobody could give the yes, and a row that asked for it would shut the owner out for good; a table cannot see
-  whether that is so. The same holds where only some are: beside `contrib/identity`, whose logins are persons and vote, a token of an outside provider given to `id.Linked` with no kind claim, or a key
-  made before keys had a kind, activates alone. So an AI that comes with such a token passes for its owner, on `/mcp` too. Name the kind ([auth.md](auth.md#with-an-openid-connect-provider)), and the row
-  holds from the next request.
+- **A caller of no kind is not asked for a yes, so an AI that comes with such a token passes for its owner, on `/mcp` too.** Name the kind ([auth.md](auth.md#with-an-openid-connect-provider)), and the row holds from the next request.
+  - The kind is `unknown` in an app with no sign-in, with a middleware that calls `z0.WithActor`, and for a token whose verifier leaves `Principal.Kind` empty (`contrib/identity/oidc` without `WithKindClaim`).
+  - In an app where every caller is unknown nobody could give the yes, and a row that asked for it would shut the owner out for good. A table cannot see whether that is so.
+  - The same holds where only some are. Beside `contrib/identity`, whose logins are persons and vote, two activate alone: a token of an outside provider given to `id.Linked` with no kind claim, and a key made before keys had a kind.
 - **An owner who wants an AI to do it alone** puts a version of the table without the row in force.
 - **Whoever the table of `approval` lets vote may say the yes.** Core's own lets the owners. An app that opens the votes to more people for approvals of its own should keep these two operations to its owners there.
 - **An app that runs already** keeps the tables it has: a start changes none of them, and a hand-over puts the new ones in force. To have the row, an owner saves a version of the tables of `decision` and `flow` with
@@ -174,17 +307,17 @@ the owner whose AI it is: the row counts the approving votes of persons and does
 
 ## What each operation does
 
-- **get, update, patch, delete, restore of an id**: the record is looked up and tested against what the table allows for that
-  operation. A record outside it, one that is not there and, for update, patch and delete, one that is deleted
-  all answer 404 with the same body: nobody learns that an invisible record exists. A visible record whose operation the
-  table denies answers 403. Restoring a live record that is visible says ok and changes nothing. A write to an id reads the
-  record first: an id with no record answers 404 and the table is not asked. A get of a deleted record asks the table twice, first as for a
-  live one, then with `IncludeDeleted` set; a refusal of the second is a 404.
-- **a refusal of a record the actor cannot get**: a write to an id that the table refuses (it denies, the new record is outside what it
-  allows, or the merged record is not valid) answers 404, like an absent id, when the actor cannot
-  *get* the record, which means that a GET of it would return it: the table is asked once more for a live record
-  (as a get, without `IncludeDeleted`) and twice more for a deleted one (as a get, then with `IncludeDeleted`). It is a 403 (or the 400 of an invalid patch) only for a record the actor can get. A create
-  has no record to hide and is always 403 (or the 422 of its hook, or the 403 `insufficient_scope` of a hook that asks for scopes).
+- **get, update, patch, delete, restore of an id**: the record is looked up and tested against what the table allows for that operation.
+  - A record outside it, one that is not there and, for update, patch and delete, one that is deleted all answer 404 with the same body: nobody learns that an invisible record exists.
+  - A visible record whose operation the table denies answers 403.
+  - Restoring a live record that is visible says ok and changes nothing.
+  - A write to an id reads the record first: an id with no record answers 404 and the table is not asked.
+  - A get of a deleted record asks the table twice, first as for a live one, then with `IncludeDeleted` set; a refusal of the second is a 404.
+- **a refusal of a record the actor cannot get**: a write to an id that the table refuses answers 404, like an absent id, when a GET of the record would not return it.
+  - The table refuses when it denies, when the new record is outside what it allows, or when the merged record is not valid.
+  - To know it the table is asked once more for a live record (as a get, without `IncludeDeleted`) and twice more for a deleted one (as a get, then with `IncludeDeleted`).
+  - It is a 403 (or the 400 of an invalid patch) only for a record the actor can get.
+  - A create has no record to hide and is always 403, or the 422 of its hook, or the 403 `insufficient_scope` of a hook that asks for scopes.
 - **list**: what the table allows is ANDed to the filters of the query before the page is cut, so a page is never short of the records
   it should hold. What a list returns, a get returns under the same table. The cursor is bound to the filters including the
   table's: when a table changes, the cursors made before it stop working.
@@ -200,83 +333,108 @@ the owner whose AI it is: the row counts the approving votes of persons and does
 
 ## The fields a read shows
 
-An allow row of a permission table may list `fields`: what a get of a record it allows shows. A record shows the union of the `fields`
-of the get's allow rows true on it (a row with no `fields` gives every field; `created_by` and `updated_by` are fields a row may name),
-and a field shown by none is absent from the answer, never `null`. The id, the version and the other stamps are always shown. The OpenAPI document is made before anyone asks, so the schema of an answer (`<name>`) requires no declared field, only `id`, `version`, `created_at` and `updated_at`; the body of a replace (`<name>_replace`) and of a create (`<name>_create`) require what the server needs the body to say: a field that is not Optional, has no Default and is set by no Hook (a Secret is required in a create only). The mask
-is the get's on every read path: a list shows of each record what a get of it shows, an expanded edge is masked by its target's get (a
-hidden edge expands nothing), the answer of a write shows what a get of the record shows now, and an idempotent replay is masked by the
-get's rows at the replay, not by those of the first answer. The controls of a hypermedia document are probed on the masked record, so a
-row whose condition reads a hidden field offers as if the field were empty.
+An allow row of a permission table may list `fields`: what a get of a record it allows shows.
 
-A guarded field the mask hides on a record is outside the writes of that caller, so no answer of a write tells a value it cannot read
-(Lean `MaskWrite.noninterference_any_order`). A guarded field is one whose stored value some check of a write reads to decide: a Strict
-field, an Enum an action moves (a PATCH that makes an edge is that action), an Immutable, HookSet, Generated or File field, and the field and
-`Input` of an action `Only` gives a module; z0 derives the set from what each check declares, never from a list. A write (PATCH, PUT, a
-`/batch` patch or update, MCP, `Tx.Patch`, `Tx.Update`) whose body names one is the 400 `unknown_field` of a member that is no field,
-whatever the value, before every other check; a replace that leaves it out keeps its stored value, a required one too and one off its
-Default, so a GET then a PUT of what it showed is not refused for it. Only the action's route, `Tx.Action` or its `/batch` operation moves a hidden
-Strict field or one an action `Sets`. Any other field the mask hides is one the caller may write, as it writes a shown one (a PUT that leaves it out
-gives it its Default, or none), but for a Secret and a field z0 makes (a digest, its hint), which a write that leaves it out keeps. The mask is the one the answer of the write shows: the get's on the stored record, every field when no get
-row shows it. An action the request names writes its `Input` as the action's row allows, shown or not; a Hook's Writer, a step and a
-handler's own write see every field.
+- A record shows the union of the `fields` of the get's allow rows true on it. A row with no `fields` gives every field; `created_by` and `updated_by` are fields a row may name.
+- A field shown by none is absent from the answer, never `null`. The id, the version and the other stamps are always shown.
+- **The mask is the get's on every read path.** A list shows of each record what a get of it shows. An expanded edge is masked by its target's get, and a hidden edge expands nothing.
+  The answer of a write shows what a get of the record shows now, and an idempotent replay is masked by the get's rows at the replay, not by those of the first answer.
+- The controls of a hypermedia document are probed on the masked record, so a row whose condition reads a hidden field offers as if the field were empty.
 
-Where the caller's mask hides a field, a write judges it by where its value came from, never by comparing the value with the stored one:
-Check skips a hidden field a PATCH leaves out (its value is the store's), so a stored value that breaks a limit raised since survives a write
-by a caller who cannot see the field, as a Secret's does; a value the body sends is checked whatever is stored. The field changes when, and
-only when, the body names it (or the Hook changes it): a row that lists `fields` counts it, a `Ref` asks the token's `<target>:read`
-(below, "Scopes") and the depth of a self edge is checked, for a value sent again as for a new one.
+**In the OpenAPI document**, which is made before anyone asks:
 
-What the masked write does not hide. A row whose condition reads a field the caller's get hides (`$old.f`, `$new.f`, or `f` in a write
-row) answers by that field: every answer tells its principals whether the condition holds, one bit, never the value; a save warns such a
-row (`reads_hidden`, below). A `z0.Unique`, a CHECK or a probe key over a hidden field and a field the caller writes answers 409 by the hidden
-value. An action's `From` reads its field: the action's route, its `action_refused` and its control tell the invoker the state its mask
-hides. A Secret is a class of its own: a write that names it writes it, one that leaves it out keeps it. The ETag is the version, never a
-hash of the content, so `If-Match` tells nothing hidden.
+| Schema | What it requires |
+|---|---|
+| of an answer (`<name>`) | no declared field, only `id`, `version`, `created_at` and `updated_at` |
+| of the body of a replace (`<name>_replace`) and of a create (`<name>_create`) | what the server needs the body to say: a field that is not Optional, has no Default and is set by no Hook (a Secret is required in a create only) |
 
-A row that lists `fields` for a patch or an action is asked the fields the write changes and no others: a hook-set field (no body
-writes one), and, for an action, its own field and its `Input` (the action is judged as the action) are not counted. A field the write
-changes that the row does not list refuses it. So a caller whose update row lists fields, and whose mask hides a field the caller may write
-that the list leaves out, can never PUT the record, only PATCH it: a PUT writes every such field (one it leaves out takes its Default), so it
-counts that field as changed whatever the value, while a PATCH that leaves it out keeps it. That is the intended answer. A hidden guarded
-field, a Secret and a field z0 makes are kept by a PUT that leaves them out, so they never block it.
+### A write that names a hidden field
 
-The `patch` control of a hypermedia document also says which fields the person may change: `writable` ([hypermedia.md](hypermedia.md#6-controls)),
-the fields a patch body may name (not a generated, immutable, hook-set, digest or strict field, nor a hint), in the order of the schema,
-that a true allow row of the patch gives and the get shows (a row that lists no `fields` gives every one). It comes from the one
-evaluation of the probe: no extra rule call, and at most one read per distinct limiting-row or mask condition that reads data, per record.
-It is a hint, never a permission: the patch is judged again, so a deny row, a row that reads `$new` or a
-hook can still refuse a listed field, and a field the list leaves out passes when nothing refuses it. The member is absent only when
-nothing limits a field: a true allow row of the patch and one of the get list no `fields`, and the mask hides nothing on the record
-(beside a mask that hides a field the member is a list, never absent). It is `[]` when the probe has no verdict (a row that cannot be
-judged, a token without the scope, a step-up, a rule that failed): the control stays and offers no field. A control the probe denies for
-sure is left out, with no member; a table that leaves a row undecided on the record keeps the control, with `[]`.
+**A guarded field the mask hides on a record is outside the writes of that caller**, so no answer of a write tells a value it cannot read (Lean `MaskWrite.noninterference_any_order`).
 
-A hidden field reads as empty wherever a client names it, so neither a filter, a sort nor a cursor tests its value: a filter on it
-matches no record that hides it (`?rank=3` finds none of them; nor does a search, `?name_contains=a` on a `Search()` field: an empty page; the
-filters on a hidden field are byte-safe, not timing-safe: the time of an answer may grow with the hidden records whose value holds the
-text, and whether a list ends in time or in the 503 `timeout` may too), except a filter an empty field passes, which matches every record that hides it whatever its value (`?rank_ne=3`,
-`?note_null=true`; `?note_null=false` matches none of them), a sort places such a record as NULL (last ascending, first descending,
-records of one value by id, on both stores), and a cursor made on such a record holds `null`, never the value. The mask is the same
-condition in the statement of the list and in the answer, so pages over hidden values return every record once. A page's byte bound
-weighs each record as masked, so how many records a page holds does not depend on a hidden value either. On PostgreSQL the list selects
-a hidden value as NULL, so it never leaves the database; a mask condition not expressible in SQL hides its field on every record (fail
-closed: no value is read to be judged after).
+A guarded field is one whose stored value some check of a write reads to decide. z0 derives the set from what each check declares, never from a list:
 
-A row's condition may read a field that the row does not show: a row `rank eq 3` that shows only `title` lists exactly the records of
-rank 3, so the list tells the rank it hides. The mask hides values from the answer and from the client's filters, not what the rows'
-own conditions select (no Lean law covers this case): a field that must not be learned at all is read by no condition of a row that
+- a Strict field, and an Enum an action moves (a PATCH that makes an edge is that action);
+- an Immutable, HookSet, Generated or File field;
+- the field and `Input` of an action `Only` gives a module.
+
+A write (PATCH, PUT, a `/batch` patch or update, MCP, `Tx.Patch`, `Tx.Update`) whose body names one is the 400 `unknown_field` of a member that is no field, whatever the value, before every other check.
+A replace that leaves it out keeps its stored value, a required one too and one off its Default, so a GET then a PUT of what it showed is not refused for it.
+Only the action's route, `Tx.Action` or its `/batch` operation moves a hidden Strict field or one an action `Sets`.
+
+**Any other field the mask hides is one the caller may write**, as it writes a shown one: a PUT that leaves it out gives it its Default, or none. A Secret and a field z0 makes (a digest, its hint) are kept by a write that leaves them out.
+
+**Which mask.** The one the answer of the write shows: the get's on the stored record, every field when no get row shows it.
+An action the request names writes its `Input` as the action's row allows, shown or not. A Hook's Writer, a step and a handler's own write see every field.
+
+**A hidden field is judged by where its value came from**, never by comparing the value with the stored one.
+
+- Check skips a hidden field a PATCH leaves out (its value is the store's). So a stored value that breaks a limit raised since survives a write by a caller who cannot see the field, as a Secret's does.
+- A value the body sends is checked whatever is stored.
+- The field changes when, and only when, the body names it (or the Hook changes it), for a value sent again as for a new one.
+  A row that lists `fields` counts it, a `Ref` asks the token's `<target>:read` (below, "Scopes"), and the depth of a self edge is checked.
+
+**What the masked write does not hide:**
+
+- **A row whose condition reads a field the caller's get hides** (`$old.f`, `$new.f`, or `f` in a write row) answers by that field.
+  Every answer tells its principals whether the condition holds, one bit, never the value. A save warns such a row (`reads_hidden`, below).
+- **A `z0.Unique`, a CHECK or a probe key** over a hidden field and a field the caller writes answers 409 by the hidden value.
+- **An action's `From`** reads its field: the action's route, its `action_refused` and its control tell the invoker the state its mask hides.
+- A Secret is a class of its own: a write that names it writes it, one that leaves it out keeps it.
+- The ETag is the version, never a hash of the content, so `If-Match` tells nothing hidden.
+
+### A row that lists `fields` for a write
+
+A row that lists `fields` for a patch or an action is asked the fields the write changes and no others, and a changed field it does not list refuses the write.
+Not counted are a hook-set field (no body writes one) and, for an action, its own field and its `Input` (the action is judged as the action).
+
+**A caller whose mask hides a field that the list leaves out can never PUT the record, only PATCH it.** A PUT writes every field the caller may write (one it leaves out takes its Default), so it counts that field as changed whatever the value.
+A PATCH that leaves it out keeps it. That is the intended answer. A hidden guarded field, a Secret and a field z0 makes are kept by a PUT that leaves them out, so they never block it.
+
+**`writable`.** The `patch` control of a hypermedia document also says which fields the person may change ([hypermedia.md](hypermedia.md#6-controls)).
+They are the fields a patch body may name, in the order of the schema, that a true allow row of the patch gives and the get shows. A row that lists no `fields` gives every one.
+Not among them are a generated, immutable, hook-set, digest or strict field, nor a hint.
+
+- **It is a hint, never a permission.** The patch is judged again, so a deny row, a row that reads `$new` or a hook can still refuse a listed field, and a field the list leaves out passes when nothing refuses it.
+- **Absent** only when nothing limits a field: a true allow row of the patch and one of the get list no `fields`, and the mask hides nothing on the record.
+  Beside a mask that hides a field the member is a list, never absent.
+- **`[]`** when the probe has no verdict: a row that cannot be judged, a token without the scope, a step-up, a rule that failed. The control stays and offers no field.
+  A table that leaves a row undecided on the record keeps the control, with `[]`. A control the probe denies for sure is left out, with no member.
+- It comes from the one evaluation of the probe: no extra rule call, and at most one read per distinct limiting-row or mask condition that reads data, per record.
+
+### A hidden field in a list
+
+A hidden field reads as empty wherever a client names it, so neither a filter, a sort nor a cursor tests its value.
+
+- **A filter** matches no record that hides the field: `?rank=3` finds none of them, nor does a search, `?name_contains=a` on a `Search()` field: an empty page.
+  A filter an empty field passes matches every record that hides it, whatever its value: `?rank_ne=3`, `?note_null=true` (`?note_null=false` matches none of them).
+- **A sort** places such a record as NULL: last ascending, first descending, records of one value by id, on both stores.
+- **A cursor** made on such a record holds `null`, never the value.
+- **A page's byte bound** weighs each record as masked, so how many records a page holds does not depend on a hidden value either.
+
+**The filters on a hidden field are byte-safe, not timing-safe.** The time of an answer may grow with the hidden records whose value holds the text, and whether a list ends in time or in the 503 `timeout` may too.
+
+The mask is the same condition in the statement of the list and in the answer, so pages over hidden values return every record once.
+On PostgreSQL the list selects a hidden value as NULL, so it never leaves the database. A mask condition not expressible in SQL hides its field on every record (fail closed: no value is read to be judged after).
+
+**A row's condition may read a field that the row does not show.** A row `rank eq 3` that shows only `title` lists exactly the records of rank 3, so the list tells the rank it hides.
+The mask hides values from the answer and from the client's filters, not what the rows' own conditions select (no Lean law covers this case).
+So a field that must not be learned at all is read by no condition of a row that may show the record.
 may show the record.
 
 ## What a table sees of a write
 
-A resource may declare a `Hook()` ([schema.md](schema.md#hooks)). It runs after the new record is built and before the table, so
-the table sees the record the hook left: a hook that fills the owner from the actor is judged as filled.
-A hook that returns an error refuses the write with a 422 `hook_refused` and its text, where the actor can get the record, and
-with the 404 of any refusal where not (the text is then not sent). A hook that returns `z0.InsufficientScope` (wrapped or not)
-refuses with the 403 `insufficient_scope`, the `scope` member and the challenge where the actor can get the record (and on a create),
-the 404 where not; a scope the challenge cannot carry is the 403 `forbidden`, logged. The hook is not asked about an absent id. On a delete and a restore it is asked
-too, to refuse only. A resource that is closed still runs its hook on a create, and the answer to a create its hook refuses is a 422, not the
-403 of the closed resource. A record that fails its fields after the hook is the 400 `invalid_record` of any record that fails them (a 404 where the actor cannot get it).
+A resource may declare a `Hook()` ([schema.md](schema.md#hooks)). It runs after the new record is built and before the table, so the table sees the record the hook left: a hook that fills the owner from the actor is judged as filled.
+
+| The hook returns | Where the actor can get the record | Where not |
+|---|---|---|
+| an error | 422 `hook_refused` and its text | the 404 of any refusal (the text is not sent) |
+| `z0.InsufficientScope` (wrapped or not) | 403 `insufficient_scope`, the `scope` member and the challenge; on a create too | 404 |
+
+- A scope the challenge cannot carry is the 403 `forbidden`, logged.
+- The hook is not asked about an absent id. On a delete and a restore it is asked too, to refuse only.
+- A resource that is closed still runs its hook on a create, and the answer to a create its hook refuses is a 422, not the 403 of the closed resource.
+- A record that fails its fields after the hook is the 400 `invalid_record` of any record that fails them (a 404 where the actor cannot get it).
 
 A row reads the record as `$old.f` (as it is stored, read raw) and `$new.f` (what the write would leave):
 
@@ -299,36 +457,44 @@ in the form a client sees: an `Int` is a number, a `Time` and a `Date` are strin
 A table that reads another record in a write conflicts with a concurrent write of that record (the transaction runs again): that is the
 invariant holding.
 
-A `Generated` field ([schema.md](schema.md#generated)) has its value from the database after the table judges a write, so the record a
-write is judged on holds the old value (or none, on a create). A row that may judge a write (any action but get, list, a read, delete,
-erase and restore: `$request.action` decides) and reads such a field is refused at save, code `kind` at `/rows/<j>/when`: the field bare,
-`$record.f` or `$new.f` (a value, or the field of an atom, in the `where` of a read too), or an input that reads one of them, directly or
-through another input. `$old.f` reads the stored value and is saved, and so is a get or list row. A table in force that a deploy makes such
-(a field turned `Generated`) closes its resource at start, as a field the release dropped does (Lean `Seams.judge_sees_stored`).
+**A `Generated` field** ([schema.md](schema.md#generated)) has its value from the database after the table judges a write, so the record a write is judged on holds the old value (or none, on a create).
+A row that may judge a write and reads such a field is refused at save, code `kind` at `/rows/<j>/when`.
 
-A Hook that writes other records through `z0.WriterFrom(ctx)` ([schema.md](schema.md#hooks)) makes each write be judged as a write of its own, by
-the table of its resource, for the actor of the write that asked for it: a person who may submit an invoice and may not write the ledger gets the 403
-of the line, and the submit writes nothing. No row can tell that a write was asked for by another (`z0.Request.Outer` is not an atom), and
-the action of the inner write is its operation unless it is itself an action. Under a handler's write (its `api`, or `z0.Do` with `z0.AsHandler`) the inner write keeps the handler's name, so a row that names `$request.handler` admits what the Hooks of the resources it writes write too (the `check` warning `handler_alone`), and a write of another party is refused by its own row. The delete of an OAuth client of `contrib/identity` is the example: its Hook
-deletes each grant of the client as an inner write, so a person who deletes a client needs a row of the grant's table that lets them delete those grants
-(the rows cannot tell that the delete of a client asked for it), and with no such row the delete of the client is refused ([identity.md](identity.md), "A client's delete ends every live grant of it").
+- A row may judge a write for any action but get, list, a read, delete, erase and restore: `$request.action` decides.
+- It reads the field bare, as `$record.f` or `$new.f` (a value, or the field of an atom, in the `where` of a read too), or by an input that reads one of them, directly or through another input.
+- `$old.f` reads the stored value and is saved, and so is a get or list row.
+- A table in force that a deploy makes such (a field turned `Generated`) closes its resource at start, as a field the release dropped does (Lean `Seams.judge_sees_stored`).
+
+### A write that a Hook asks for
+
+A Hook that writes other records through `z0.WriterFrom(ctx)` ([schema.md](schema.md#hooks)) makes each write be judged as a write of its own, by the table of its resource, for the actor of the write that asked for it.
+A person who may submit an invoice and may not write the ledger gets the 403 of the line, and the submit writes nothing.
+
+- **No row can tell that a write was asked for by another** (`z0.Request.Outer` is not an atom). The action of the inner write is its operation unless it is itself an action.
+- **Under a handler's write** (its `api`, or `z0.Do` with `z0.AsHandler`) the inner write keeps the handler's name.
+  So a row that names `$request.handler` admits what the Hooks of the resources it writes write too (the `check` warning `handler_alone`), and a write of another party is refused by its own row.
+- **The delete of an OAuth client** of `contrib/identity` is an example: its Hook deletes each grant of the client as an inner write.
+  So a person who deletes a client needs a row of the grant's table that lets them delete those grants; with none the delete of the client is refused ([identity.md](identity.md), "A client's delete ends its secret and every live grant of it").
 
 ## The action and the request id
 
-`$request.action` is the name of the action (`z0.Act`) when the write is one, else the operation (`get`, `list`, `create`,
-`update`, `patch`, `delete`, `restore`): the route `POST /orders/{id}/pay` makes it `pay`, and so does a PATCH that makes the same edge, so a
-row that gates `pay` cannot be skipped by `PATCH {"status":"paid"}`. It is set after the Hook, before the table, and it is the action the final record
-makes (an action with a target before one with none), as a PATCH of the same body is: the no-target route `reopen` whose body ends in `paid`, where `pay` is a
-declared edge, asks the table, the scope check and the outbox about `pay`, never `reopen`. The name of a route is only a check: a route with a target needs the record to be
-in its `From`, a no-target route that the write changes the field; a Hook that turns the route's value into another leaves the route judged by that `From` alone,
-and the action is the one the Hook's record makes. The version is judged after the table on every write, an action route too: a stale `If-Match` on a record whose table
-denies the action is a 403, not a 412. The control of an action in a document is asked with the same action, `$new` equal to `$old` with the field set to where the action
-goes and the input fields left out (an absent input is unknown: allow when some value would pass); only a denial, or a record the table leaves out, hides the control.
-A write that is an action and edits another field asks the table twice, as the action and then as a patch, and both must allow. `Request.ID` is the id of the request (a UUID version 4),
-the same for every item of a `/batch`, in `Event.RequestID` and the `X-Request-Id` header of the answer: one id from the request to the approval and the outbox event.
-An action and an operation share one namespace by design: a row names the act by one string, so a grant for an action called `list` would be the grant of the list. An action may therefore not
-take the name of any operation (`get list create update patch delete restore`), nor `read`, `search`, `batch`, `mcp` or `healthz`; the list is built from the action
-constants, and a test fails when one is added and not reserved.
+`$request.action` is the name of the action (`z0.Act`) when the write is one, else the operation: `get`, `list`, `create`, `update`, `patch`, `delete` or `restore`.
+The route `POST /orders/{id}/pay` makes it `pay`, and so does a PATCH that makes the same edge. So a row that gates `pay` cannot be skipped by `PATCH {"status":"paid"}`.
+
+**It is the action the final record makes**, set after the Hook and before the table (an action with a target before one with none), as a PATCH of the same body is.
+The no-target route `reopen` whose body ends in `paid`, where `pay` is a declared edge, asks the table, the scope check and the outbox about `pay`, never `reopen`.
+
+- **The name of a route is only a check.** A route with a target needs the record to be in its `From`, a no-target route that the write changes the field.
+  A Hook that turns the route's value into another leaves the route judged by that `From` alone, and the action is the one the Hook's record makes.
+- **A write that is an action and edits another field** asks the table twice, as the action and then as a patch, and both must allow.
+- **The version is judged after the table** on every write, an action route too: a stale `If-Match` on a record whose table denies the action is a 403, not a 412.
+- **The control of an action** in a document is asked with the same action, `$new` equal to `$old` with the field set to where the action goes and the input fields left out.
+  An absent input is unknown: allow when some value would pass. Only a denial, or a record the table leaves out, hides the control.
+
+**The names an action may not take.** An action and an operation share one namespace by design: a row names the act by one string, so a grant for an action called `list` would be the grant of the list.
+Reserved are every operation (`get list create update patch delete restore`) and `read`, `search`, `batch`, `mcp` and `healthz`. The list is built from the action constants, and a test fails when one is added and not reserved.
+
+**`Request.ID`** is the id of the request (a UUID version 4), the same for every item of a `/batch`, in `Event.RequestID` and the `X-Request-Id` header of the answer: one id from the request to the approval and the outbox event.
 
 ## The visitor
 
@@ -336,11 +502,14 @@ A request with no `Authorization` header is a **visitor** when the app gives `z0
 Such a request has `$request.anonymous` true, no actor and no `Principal`; any other request has it false, and an empty actor alone is not a visitor (the
 stdio `mcp` command and an app with no middleware have it too).
 
-A visitor reads only through an allow row marked `"anonymous": true` (a boolean member of the row, on an allow row of a permission table only: a deny row and a value-table row refuse it). A row that is not marked, even one with
-no condition or one that reads `$request.anonymous`, admits a signed-in caller and never a visitor, so the opt-in is visible in the data; the two decision resources have no marked row. A deny row
-still fires for a visitor. A table that does not admit the visitor answers 401 with the challenge, never 403. A visitor's write has no route (401); a module may ask one through `z0.Allowed` with the zero
-`Principal` (identity's dynamic registration does), and only a marked row admits it. z0 ships no such row for a write. A row for the published posts of the
-posts table ([policy.md](policy.md#a-permission-table)):
+**A visitor reads only through an allow row marked `"anonymous": true`**, so the opt-in is visible in the data. A row that is not marked, even one with no condition or one that reads `$request.anonymous`, admits a signed-in caller and never a visitor.
+
+- The mark is a boolean member of an allow row of a permission table only: a deny row and a value-table row refuse it. The two decision resources have no marked row.
+- A deny row still fires for a visitor.
+- A table that does not admit the visitor answers 401 with the challenge, never 403.
+- A visitor's write has no route (401). A module may ask one through `z0.Allowed` with the zero `Principal` (identity's dynamic registration does), and only a marked row admits it. z0 ships no such row for a write.
+
+A row for the published posts of the posts table ([policy.md](policy.md#a-permission-table)):
 
 ```json
 {"key": "visitor-published", "anonymous": true, "when": {"all": [{"field": "$request.anonymous", "eq": true}, {"field": "$request.action", "in": ["get", "list"]}, {"field": "status", "eq": "published"}]}, "then": {"effect": "allow"}}
@@ -351,22 +520,117 @@ and gets 404 for a draft, a visitor's write is 401, a bad token is 401, an autho
 
 ## Scopes
 
-z0 derives the scope names from the schema, so they are typed once: for each resource one for each operation of its catalogue: `<plural>:read` (a get), `:list`, `:create`, `:update` (a PUT), `:patch`, `:delete`, `:restore`, `:<name>` of every declared action (`orders:pay`), of every read row core declares that is no list or get (`decisions:evaluate`) and of a Digest's `activate` and `regenerate`, and `:upload_<field>`, `:download_<field>` and `:open_<field>` for a File field. The Scope column of `z0.Operations` is the one source. `z0.Scopes(schema.All)` lists them (the OpenAPI description of the bearer scheme does too); a module that mints tokens takes its allowed scopes from that list instead of a second typed one. A plugin's route behind the token that overrides no action has a scope too, `routes:<ID>` (its operationId; there is no Scope field): it is a row of `z0.Operations(schemas, plugin)` (`route: true`, no resource; the catalogue leaves it out), so the Scope column stays the one source; `z0.Scopes(schemas, plugin)` lists it, the OpenAPI description of the route and of the bearer scheme name it, a token without it, checked or not, is refused before the handler (403 `insufficient_scope`: a route has no permission table behind it, so its scope is its only gate), and a token that holds it is checked as one that holds any name of the catalogue.
+z0 derives the scope names from the schema, so they are typed once: one for each operation of the catalogue of a resource.
 
-The check of a token's scopes by z0 is **automatic when the token carries a name the catalogue knows**: the names the schemas derive and the ones they declare (`Scopes() []string`). A token that holds none (`openid profile email offline_access` are protocol scopes, outside the catalogue; so is a token of an IdP whose names are its own, or one with no scope) is judged by the table alone, so the check never refuses what the IdP's own names would, unless its verifier sets `CheckScopes`: `contrib/identity/oidc` sets it on every outside token but one issued to the app's login client (`oidc.WithLoginClient`). The verifier may also ask for the check whatever the token holds, by setting `Principal.CheckScopes` on the `Principal` it returns: `return z0.Principal{Actor: sub, Scopes: scopes, Audience: aud, CheckScopes: true}, nil`; a token so marked that holds no name of the catalogue is refused. A request with no `Principal` is not checked. It runs **after the table, and only when it allowed**: a denial is a `403 forbidden` and its control stays hidden, so the probe never offers an action to a token whose user the table refuses; a token that lacks the scope is refused with `403 insufficient_scope` naming those it lacks (and a record the actor cannot get is a 404, and the control stays in the document so a client can step up). A scope the schema does not derive (`openid`) counts for nothing. A row may also read the scopes of the token (`$request.scopes has`), checked or not.
+| Scope | The operation |
+|---|---|
+| `<plural>:read` | a get |
+| `:list`, `:create`, `:patch`, `:delete`, `:restore` | the operation of that name |
+| `:update` | a PUT |
+| `:<name>` | every declared action (`orders:pay`), every read row core declares that is no list or get (`decisions:evaluate`), and a Digest's `activate` and `regenerate` |
+| `:upload_<field>`, `:download_<field>`, `:open_<field>` | a File field's |
+| `routes:<ID>` | a plugin's route behind the token that overrides no action, by its operationId |
 
-- A request needs the scope of what it is: `read` (a get), `list`, `create`, `update` (a PUT), `patch`, `delete`, `restore`, and for an action its name, by the route or by a write that makes the edge. An action and another edit need the action's scope and `update` (a PUT) or `patch` (a PATCH). The reads an action's own route makes of the records its record already names are covered by its scope. **One action, one scope for the edges:** a `Ref` the client's body names and the write changes (a create, a PUT or a PATCH body, an action's Input, a `/batch` item, an MCP `run`) asks the token `<target plural>:read` as well as the rows of the target; a `Ref` a Hook fills, one the body sends again unchanged, and a Hook's own write ask the rows of the target alone (a create and a restore ask the rows of every `Ref`); a `Ref` an update or a patch of a live record keeps (left out of the body and unchanged) asks nothing ([schema.md](schema.md), "Edges"). A `Ref` the caller's get hides changes when the body names it: sent again, it asks `<target plural>:read` too, so the answer does not say whether the guess was the stored target. The set of names is the body's, taken before the Hook runs, so no Hook adds to it.
-- **One challenge names every scope.** A refusal names, once each, every built-in scope the token lacks, so one step-up is enough; the scopes a `Hook` asks for with `z0.InsufficientScope` come in a challenge of their own, because the hook runs before the table. If that is more than 32, it is a plain `403 forbidden`: a challenge is never cut short.
-- A scope admits an operation only by its exact name `<plural>:<op>`: no scope implies another. A token that pays and reads an order holds `orders:pay` and `orders:read`; a create answers 201 with its record, and reading it again needs `<plural>:read`. A write refused on a record the rows hide from the actor answers the 404 of an absent id; the read the write makes to find its record is covered by its own scope, so a token holding the scope of the write and not `<plural>:read` still writes. A token that passes the scope check for every ask of the write is told what the rows say; any other reads under `<plural>:read`, so it is told which scope it lacks (403) only when it holds `:read` and the rows let it get the record, and a token with no scope of the resource gets the 404 of an absent id whatever the state of the record. No scope reads a Secret, which is in no answer.
-- A key's scope narrows what the key may do: a key with only `notes:read` is checked automatically (it holds a name of the catalogue, and the identity module sets `CheckScopes` for every key), so its delete is `403 insufficient_scope`. A scope never grants what the table denies. A token that holds no name of the catalogue and has no `CheckScopes` is judged by the table alone, or by a row that reads `$request.scopes`.
+- **`z0.Scopes(schema.All)` lists them**, and so does the OpenAPI description of the bearer scheme. A module that mints tokens takes its allowed scopes from that list instead of a second typed one.
+- The one source is the Scope column of `z0.Operations`.
+- **A plugin's route** has no Scope field. It is a row of `z0.Operations(schemas, plugin)` (`route: true`, no resource; the catalogue leaves it out), and `z0.Scopes(schemas, plugin)` lists its scope. The OpenAPI description of the route and of the bearer scheme name it.
+  A route has no permission table behind it, **so its scope is its only gate**: a token without it, checked or not, is refused before the handler (403 `insufficient_scope`).
+  A token that holds it is checked as one that holds any name of the catalogue.
+
+### When a token's scopes are checked
+
+**Automatically when the token carries a name the catalogue knows**: the names the schemas derive and the ones they declare (`Scopes() []string`). A request with no `Principal` is not checked.
+
+- **A token that holds none** is judged by the table alone, or by a row that reads `$request.scopes`, so the check never refuses what the IdP's own names would.
+  `openid profile email offline_access` are protocol scopes, outside the catalogue; so is a token of an IdP whose names are its own, or one with no scope.
+- **The verifier may ask for the check whatever the token holds**, by `Principal.CheckScopes` on the `Principal` it returns: `return z0.Principal{Actor: sub, Scopes: scopes, Audience: aud, CheckScopes: true}, nil`.
+  A token so marked that holds no name of the catalogue is refused.
+  `contrib/identity/oidc` sets it on every outside token but one issued to the app's login client (`oidc.WithLoginClient`), and the identity module for every key.
+- **A scope never grants what the table denies.** The check runs after the table, and only when it allowed: a denial is a `403 forbidden` and its control stays hidden, so the probe never offers an action to a token whose user the table refuses.
+- **A token that lacks the scope** is refused with `403 insufficient_scope` naming those it lacks. A record the actor cannot get is a 404. The control stays in the document so a client can step up.
+- A scope the schema does not derive (`openid`) counts for nothing. A row may also read the scopes of the token (`$request.scopes has`), checked or not.
+
+### Which scope a request needs
+
+**The scope of what it is, by its exact name `<plural>:<op>`: no scope implies another.** A key with only `notes:read` has its delete refused, `403 insufficient_scope`. A token that pays and reads an order holds `orders:pay` and `orders:read`.
+A create answers 201 with its record, and reading it again needs `<plural>:read`. No scope reads a Secret, which is in no answer.
+
+- **An action** needs its name, by the route or by a write that makes the edge. An action and another edit need the action's scope and `update` (a PUT) or `patch` (a PATCH).
+  The reads an action's own route makes of the records its record already names are covered by its scope.
+- **The read a write makes to find its record** is covered by its own scope, so a token holding the scope of the write and not `<plural>:read` still writes.
+- **One challenge names every scope.** A refusal names, once each, every built-in scope the token lacks, so one step-up is enough.
+  The scopes a `Hook` asks for with `z0.InsufficientScope` come in a challenge of their own, because the hook runs before the table.
+  If that is more than 32, it is a plain `403 forbidden`: a challenge is never cut short.
+
+**One action, one scope for the edges.** What a `Ref` of a write asks ([schema.md](schema.md), "Edges"):
+
+| The `Ref` | What is asked |
+|---|---|
+| the client's body names it and the write changes it: a create, a PUT or a PATCH body, an action's Input, a `/batch` item, an MCP `run` | the token for `<target plural>:read`, and the rows of the target |
+| a `Ref` a Hook fills, one the body sends again unchanged, and a Hook's own write | the rows of the target alone |
+| any, at a create and a restore | the rows |
+| one an update or a patch of a live record keeps, left out of the body and unchanged | nothing |
+| one the caller's get hides, which the body names, sent again too | the token for `<target plural>:read` as well, so the answer does not say whether the guess was the stored target |
+
+The set of names is the body's, taken before the Hook runs, so no Hook adds to it.
+
+**What a refused write tells.** One refused on a record the rows hide from the actor answers the 404 of an absent id. A token that passes the scope check for every ask of the write is told what the rows say.
+Any other reads under `<plural>:read`: it is told which scope it lacks (403) only when it holds `:read` and the rows let it get the record.
+A token with no scope of the resource gets the 404 of an absent id whatever the state of the record.
 
 ## Conditions as data
 
-A condition is a tree written as JSON, so that a flow, a grant or a table can hold it as data, check it before it is published and bind it to the values of one run: the `when` of every row is one. Its operators and inputs are Promised, its fault codes and the rest of a table Experimental ([stability.md](stability.md)). No Go name of z0 reads or judges one: z0 checks it when the table or the flow that holds it is saved, and binds it at every judgement. There is one evaluator: a bound condition is a filter of constants, which the Go check of a write and the SQL compiler of a list and a get judge alike.
+A condition is a tree written as JSON: the `when` of every row is one. So a flow, a grant or a table can hold it as data, check it before it is published, and bind it to the values of one run.
 
-**The grammar.** One node is one object. An atom has the field and exactly one operator: `{"field": "amount", "gt": 500}`, with `eq`, `ne`, `in`, `not_in` (a list of 1 to 200 values), `gt`, `gte`, `lt`, `lte`, `has`, `lacks` and, between sets, `intersects`, `subset`, `superset` (["Sets"](#sets)). `"eq": null` asks that the field is empty and `"ne": null` that it holds a value. The field is a field of the record, `$old.f` or `$new.f` (the record before and after a write, NULL when absent), `$request.f` or `$actor.f` (a value of the environment), `$input.x` (a named input, below) or, inside the `where` of an aggregate, a field of the related record. `has` and `lacks` read a set, whose kind is `[]` and the kind of its members (`[]string`): only a slot holds one, no record field (a text field that holds a chain of ids is read as one by the set operators, ["Sets"](#sets)). `{"all": [...]}` and `{"any": [...]}` group nodes (never empty), and `{"not": node}` negates one node. A value is a JSON literal, `{"ref": "$trigger.amount"}`, `{"now": "-72h"}`, arithmetic, `{"+": [a, b]}` with `-`, `*` and `/` (two operands, each a value), or a function (below): numbers are exact (a decimal, never a float), a division is cut at 12 decimal places, `x / 0` cannot be computed and `x / null` is NULL; a comparison with a value that cannot be computed is NULL (never TRUE, even for `eq null`). One ceiling: a number past 1003 characters (what a `Decimal` takes, reached only by chains of multiplications) cannot be computed in Go, which a get and a write use, while PostgreSQL computes on, so a list may show a record that a get or a write refuses. A reference names a whole value of a slot (`$trigger.f`, `$actor.f`, `$input.f`, `$request.f`, `$steps.<name>.f`): no deeper path. `now` is the instant of the run plus a fixed duration of hours, minutes and seconds, and a day, a month or a year is refused, because they are not a fixed length. A decimal is read as a decimal, never a float (`1.0` and `1.00` are one value), an instant as an instant in any zone, a string as its bytes in Unicode NFC.
+Its operators and inputs are Promised, its fault codes and the rest of a table Experimental ([stability.md](stability.md)). No Go name of z0 reads or judges one: z0 checks it when the table or the flow that holds it is saved, and binds it at every judgement.
+There is one evaluator: a bound condition is a filter of constants, which the Go check of a write and the SQL compiler of a list and a get judge alike.
 
-**Functions.** A value may be `{"name": [arguments]}`, one list with as many values as the function takes; an argument is any value, and a function may be the argument of another. A `null` in gives NULL out, but an argument outside the function's domain cannot be computed, even beside a NULL. A text holding U+0000 or invalid UTF-8 cannot be computed on (PostgreSQL holds neither). A text argument is a `String`, a number argument an Int or a Decimal.
+### The grammar
+
+One node is one object.
+
+| Node | Form |
+|---|---|
+| an atom: the field and exactly one operator | `{"field": "amount", "gt": 500}` |
+| a group, never empty | `{"all": [...]}`, `{"any": [...]}` |
+| a negation of one node | `{"not": node}` |
+
+**The operators** are `eq`, `ne`, `in`, `not_in` (a list of 1 to 200 values), `gt`, `gte`, `lt`, `lte`, `has`, `lacks` and, between sets, `intersects`, `subset`, `superset` (["Sets"](#sets)).
+
+- `"eq": null` asks that the field is empty and `"ne": null` that it holds a value.
+- `has` and `lacks` read a set, whose kind is `[]` and the kind of its members (`[]string`). Only a slot holds one, no record field; a text field that holds a chain of ids is read as one by the set operators (["Sets"](#sets)).
+
+**The field** is one of:
+
+- a field of the record;
+- `$old.f` or `$new.f`, the record before and after a write, NULL when absent;
+- `$request.f` or `$actor.f`, a value of the environment;
+- `$input.x`, a named input (below);
+- inside the `where` of an aggregate, a field of the related record.
+
+**A value** is one of:
+
+- a JSON literal;
+- `{"ref": "$trigger.amount"}`, a whole value of a slot (`$trigger.f`, `$actor.f`, `$input.f`, `$request.f`, `$steps.<name>.f`): no deeper path;
+- `{"now": "-72h"}`, the instant of the run plus a fixed duration of hours, minutes and seconds. A day, a month or a year is refused, because they are not a fixed length;
+- arithmetic, `{"+": [a, b]}` with `-`, `*` and `/`: two operands, each a value;
+- a function (below).
+
+**How values compute:**
+
+- Numbers are exact: a decimal is read as a decimal, never a float (`1.0` and `1.00` are one value). A division is cut at 12 decimal places.
+- An instant is compared as an instant in any zone, a string as its bytes in Unicode NFC.
+- `x / 0` cannot be computed and `x / null` is NULL. A comparison with a value that cannot be computed is NULL (never TRUE, even for `eq null`).
+- **One ceiling.** A number past 1003 characters (what a `Decimal` takes, reached only by chains of multiplications) cannot be computed in Go, which a get and a write use, while PostgreSQL computes on.
+  So a list may show a record that a get or a write refuses.
+
+### Functions
+
+A value may be `{"name": [arguments]}`, one list with as many values as the function takes. An argument is any value, and a function may be the argument of another.
+
+- A `null` in gives NULL out, but an argument outside the function's domain cannot be computed, even beside a NULL.
+- A text holding U+0000 or invalid UTF-8 cannot be computed on (PostgreSQL holds neither).
+- A text argument is a `String`, a number argument an Int or a Decimal.
 
 | function | value |
 |---|---|
@@ -381,17 +645,80 @@ A condition is a tree written as JSON, so that a flow, a grant or a table can ho
 
 A function that takes a text takes an `Email` too (its stored, lower-case text, so PostgreSQL and Go compute the same answer) and gives a `String`; an `Email` compared with a `String` stays `kind_mismatch`.
 
-The eight above `fold` stand over a field of the record as well (`round`, `trim`, `length`, `abs`, `concat`, `min`, `max`, `split_part`): PostgreSQL computes them with the answers of Go. `fold` and `date` have no SQL twin: Go computes them when the condition is bound, so their arguments are literals, `ref`s and `now`, never a field of the record (`kind_mismatch` at save). `date` is for the places a flow judges a condition (`when`, `end`, `criteria`, `until`) and is refused in a permission table (`kind_mismatch`). The zone database is the one the binary carries (`time/tzdata`), so a zone means the same on every host.
+**Over a field of the record** stand the eight above `fold`: `round`, `trim`, `length`, `abs`, `concat`, `min`, `max` and `split_part`. PostgreSQL computes them with the answers of Go.
 
-**Inputs and aggregates.** The `inputs` of a table are an ordered list of named values, `[{"name": "approvals", "value": ...}]`, and `$input.approvals` reads one; an input reads only the inputs before it. A value is an expression, or one aggregate over another resource: `{"count": {"resource": "refund_approvals", "where": cond}}`, or `{"sum" | "min" | "max" | "mean" | "median": {"resource": r, "field": f, "where": cond}}`. An aggregate or a list (below) stands only in the value of an input, never in a row. In its `where` a plain field is a field of the related resource and `{"ref": "$record.f"}` a field of the record judged: `{"field": "refund_id", "eq": {"ref": "$record.id"}}` (the value of `eq`, `gt`, `gte`, `lt` or `lte` only; both fields declared, not Secret and of one kind; a NULL on either side matches nothing; an order needs an int, a decimal, a time or a date). It reads the live records of `resource` as the store holds them, not through the rule of that resource, and `where` is judged in three values for each record: FALSE leaves a record out, TRUE takes it, and a record whose `where` cannot be computed makes the whole aggregate not computable (never "no match"). `count` and `sum` of nothing are 0, whether the resource holds no record or none whose `where` is TRUE, so a deny row `sum gt L` with `L ≥ 0` does not fire over nothing, and an allow row `sum lte L` matches; `min`, `max`, `mean` and `median` of nothing, and any of them or a `sum` over a NULL, cannot be computed (never the aggregate of the rest); `mean` is the sum over the count and `median` the mean of the two middle values, cut at 12 places. Aggregates and lists count together in the bounds of a scope (["The ceiling of the core"](#what-a-policy-does-not-do)). An aggregate or list over `outbox_message` is refused at save: its rows are the outbox's, which no SERIALIZABLE transaction reads (docs/outbox.md). The bind inlines each input, so a list and a get run an aggregate as a correlated subquery in the statement of the scope and a write on the stored and the new record in Go, one read of the transaction for each aggregate.
+**`fold` and `date` have no SQL twin.** Go computes them when the condition is bound, so their arguments are literals, `ref`s and `now`, never a field of the record (`kind_mismatch` at save).
+`date` is for the places a flow judges a condition (`when`, `end`, `criteria`, `until`) and is refused in a permission table (`kind_mismatch`).
+The zone database is the one the binary carries (`time/tzdata`), so a zone means the same on every host.
 
-**Lists.** The value of an input may be a list of the records or ids of another resource. It is read in two places only: on the right of `in` or `not_in`, as `{"field": "folder", "in": {"ref": "$input.ancestors"}}` (not inside a literal list), and as the `from` of a later `path`. Anywhere else it is refused (`value_not_scalar`).
+### Inputs and aggregates
 
-- `{"values": {"resource": r, "field": f, "where": cond}}` is the value of `f` in every live record of `r` that `where` takes, empty values left out. `f` is not Secret, a JSON or a file.
-- `{"path": {"resource": r, "edge": e, "from": v}}` is `from` and every ancestor of it along the self edge `e` of `r`. `from` is an id (a value, such as `{"ref": "$record.folder"}`) or a list input of ids. A soft-deleted record is walked too: deleting a folder does not take away what is above it. With `"down": true` the path goes the other way: `from` and every descendant of it, the rows that point at one reached (`parent_id = id`), soft-deleted ones too; a self edge only, so `down` with a `key` is refused (`kind_mismatch`). `r` is in the downward walk from `x` exactly when `x` is in the upward walk from `r`; the lists differ only where a record's own field is empty: `department_id in $input.managed_down` is NULL when `department_id` is NULL (as `NULL in` any list with members), where the upward form counts the grants above it and reads 0 over nothing.
-- With `"key": k` the resource is a join resource: a step goes from a row's `k` to its `edge`, both pointing to one resource, through live rows only, so deleting (unlinking) a row removes what came through it.
+The `inputs` of a table are an ordered list of named values, `[{"name": "approvals", "value": ...}]`, and `$input.approvals` reads one. An input reads only the inputs before it. A value is an expression, or one aggregate over another resource:
 
-An empty `from` is the empty list. A `from` or a `values` that cannot be computed makes the list not computable, which is not the empty list: `in` and `not_in` are NULL. `NULL in` an empty list is FALSE and `NULL not_in` TRUE; against a list with members both are NULL. A cycle stops. A walk goes at most K steps from its start, K the setting `z0.policy.path_depth` (default 64, 1 to 1024, read at the start): a chain of exactly K steps is computed, and when the walk finds an id not seen before K + 1 steps away the whole list is not computable, never the shorter list: `in` and `not_in` are NULL, so a deny row refuses and an allow row grants nothing. A cycle within K computes. A table deeper than K, or a lower K later, fails closed on reads. A write that sets a self edge (a create, an update, a patch, a named action) is refused `422 chain_too_deep`, the detail naming the field and no number (the caller may not read the records above the new parent, and K or a depth would measure them; the refusal itself still tells that the sum passes K), when the walk from the deepest record of the subtree it moves would pass K: the steps above the new parent, plus one, plus the height of the subtree must be at most K, both read inside the write's SERIALIZABLE transaction (two actions that are each within K alone and together pass it are not both kept: one is retried and refused). With a cycle the sum is an upper bound, so a write may be refused whose walk would compute. A join resource (`key`) is checked the same way when it declares the unique pair of its two edges, `z0.Unique("child", "parent")` as the many-to-many recipe of [schema](schema.md) does: a create, a restore or a change of either edge that makes a live link is refused when the steps above its parent, plus one, plus the height below its child pass K (live links only; where walks meet, the sum is an upper bound too). A `path` with a `key` walks only a resource that declares that pair, in either order: over two edges to one resource with no unique pair, an event such as `transfers(from, to)`, the save refuses it `kind_mismatch`, the detail naming the `z0.Unique` to declare, so the depth check of a write covers every walk a table can make. Like an aggregate, a list reads the records as the store holds them, not through their rule, and `where` reads `$record` and the inputs before it, lists included.
+- `{"count": {"resource": "refund_approvals", "where": cond}}`
+- `{"sum" | "min" | "max" | "mean" | "median": {"resource": r, "field": f, "where": cond}}`
+
+An aggregate or a list (below) stands only in the value of an input, never in a row.
+
+**Its `where`.** A plain field is a field of the related resource, and `{"ref": "$record.f"}` a field of the record judged: `{"field": "refund_id", "eq": {"ref": "$record.id"}}`.
+`$record.f` is the value of `eq`, `gt`, `gte`, `lt` or `lte` only. Both fields are declared, not Secret and of one kind; an order needs an int, a decimal, a time or a date; a NULL on either side matches nothing.
+
+**It reads the live records of `resource` as the store holds them**, not through the rule of that resource. `where` is judged in three values for each record: FALSE leaves a record out, TRUE takes it,
+and a record whose `where` cannot be computed makes the whole aggregate not computable, never "no match".
+
+| Aggregate | Over nothing (no record, or none whose `where` is TRUE) | Over a NULL |
+|---|---|---|
+| `count` | 0 | it reads no field |
+| `sum` | 0 | cannot be computed, never the aggregate of the rest |
+| `min`, `max`, `mean`, `median` | cannot be computed | cannot be computed |
+
+- So a deny row `sum gt L` with `L ≥ 0` does not fire over nothing, and an allow row `sum lte L` matches.
+- `mean` is the sum over the count and `median` the mean of the two middle values, cut at 12 places.
+- Aggregates and lists count together in the bounds of a scope (["The ceiling of the core"](#what-a-policy-does-not-do)).
+- An aggregate or list over `outbox_message` is refused at save: its rows are the outbox's, which no SERIALIZABLE transaction reads ([outbox.md](outbox.md)).
+- The bind inlines each input. A list and a get run an aggregate as a correlated subquery in the statement of the scope, and a write on the stored and the new record in Go, one read of the transaction for each aggregate.
+
+### Lists
+
+The value of an input may be a list of the records or ids of another resource. It is read in two places only, and anywhere else is refused (`value_not_scalar`):
+
+- on the right of `in` or `not_in`, as `{"field": "folder", "in": {"ref": "$input.ancestors"}}` (not inside a literal list);
+- as the `from` of a later `path`.
+
+**`{"values": {"resource": r, "field": f, "where": cond}}`** is the value of `f` in every live record of `r` that `where` takes, empty values left out. `f` is not Secret, a JSON or a file.
+
+**`{"path": {"resource": r, "edge": e, "from": v}}`** is `from` and every ancestor of it along the self edge `e` of `r`. `from` is an id (a value, such as `{"ref": "$record.folder"}`) or a list input of ids.
+A soft-deleted record is walked too: deleting a folder does not take away what is above it.
+
+- **With `"down": true`** the path goes the other way: `from` and every descendant of it, the rows that point at one reached (`parent_id = id`), soft-deleted ones too. It is for a self edge only, so `down` with a `key` is refused (`kind_mismatch`).
+  `r` is in the downward walk from `x` exactly when `x` is in the upward walk from `r`. The lists differ only where a record's own field is empty:
+  `department_id in $input.managed_down` is NULL when `department_id` is NULL (as `NULL in` any list with members), where the upward form counts the grants above it and reads 0 over nothing.
+- **With `"key": k`** the resource is a join resource. A step goes from a row's `k` to its `edge`, both pointing to one resource, through live rows only, so deleting (unlinking) a row removes what came through it.
+  It walks only a resource that declares the unique pair of its two edges, in either order: `z0.Unique("child", "parent")`, as the many-to-many recipe of [schema](schema.md) does.
+  Over two edges to one resource with no unique pair, an event such as `transfers(from, to)`, the save refuses it `kind_mismatch`, the detail naming the `z0.Unique` to declare.
+
+**What an empty or a broken list answers:**
+
+| The list | `in` | `not_in` | `NULL in` | `NULL not_in` |
+|---|---|---|---|---|
+| empty (an empty `from` is the empty list) | FALSE | TRUE | FALSE | TRUE |
+| with members | by the members | by the members | NULL | NULL |
+| not computable, because a `from` or a `values` cannot be computed | NULL | NULL | NULL | NULL |
+
+Like an aggregate, a list reads the records as the store holds them, not through their rule, and `where` reads `$record` and the inputs before it, lists included.
+
+**How deep a walk goes.** At most K steps from its start, K the setting `z0.policy.path_depth` (default 64, 1 to 1024, read at the start). A cycle stops, and a cycle within K computes. A chain of exactly K steps is computed.
+**When the walk finds an id not seen before K + 1 steps away the whole list is not computable, never the shorter list**, so a deny row refuses and an allow row grants nothing.
+A table deeper than K, or a lower K later, fails closed on reads.
+
+**A write that would make a chain too deep is refused `422 chain_too_deep`.** It is a write that sets a self edge: a create, an update, a patch or a named action.
+
+- The steps above the new parent, plus one, plus the height of the subtree it moves must be at most K. Both are read inside the write's SERIALIZABLE transaction:
+  two actions that are each within K alone and together pass it are not both kept, and one is retried and refused.
+- The detail names the field and no number. The caller may not read the records above the new parent, and K or a depth would measure them; the refusal itself still tells that the sum passes K.
+- With a cycle the sum is an upper bound, so a write may be refused whose walk would compute.
+- **A join resource (`key`)** that declares the unique pair is checked the same way, so the check covers every walk a table can make.
+  A create, a restore or a change of either edge that makes a live link is refused when the steps above its parent, plus one, plus the height below its child pass K. Only live links count, and where walks meet the sum is an upper bound too.
 
 ```json
 [
@@ -402,40 +729,102 @@ An empty `from` is the empty list. A `from` or a `values` that cannot be compute
 
 The `ne null` matters: without it one live grant with no `user` leaves `mine` not computable for every request ("What makes a `where` uncomputable", below). A field declared required needs none.
 
-**A path over a join resource needs an index on its key edge.** z0 declares one for every edge (`z0.To`), so a database that matches `migrate diff` has it, and the start only warns when it is missing. Without it every step of the walk scans the whole join table (measured on 10,000 links, a list of 1,000 records: 3.8 s against 31 ms). A walk goes by rounds and extends each id once, in the round that first meets it, so a dense graph reads each link once (100 nodes linked each to each, 9,900 links, K = 64: 3 ms, against 137 ms when an id was walked again at each depth); a chain 64 deep takes under 1 ms. A self edge walks up by the primary key, and down by the index z0 makes on the edge's column: a full one, since a walk and the depth check of a write read deleted rows too (with a live index alone every step scanned the table: 480 ms against 0.65 ms down 65 steps of 200,000 rows). After a bulk load, run `ANALYZE` on the walked table: with statistics from before the load PostgreSQL may scan the whole table at every step (a chain of 4,000: 910 ms against 3 ms), and under SERIALIZABLE such a scan conflicts with every write of the table.
+**What a walk costs.** Each number is of one run.
 
-**What makes a `where` uncomputable.** The `where` of an aggregate or of `values` is judged for every live record, in three values (below). One record for which it is neither TRUE nor FALSE makes the whole input not computable, a `count` and a list included; it is never "no match". A rule that reads it then refuses (an allow does not match, a deny fires). The usual causes:
+- **A path over a join resource needs an index on its key edge.** z0 declares one for every edge (`z0.To`), so a database that matches `migrate diff` has it, and the start only warns when it is missing.
+  Without it every step of the walk scans the whole join table: on 10,000 links, a list of 1,000 records took 3.8 s against 31 ms.
+- **A walk goes by rounds and extends each id once**, in the round that first meets it, so a dense graph reads each link once.
+  100 nodes linked each to each, 9,900 links, K = 64: 3 ms, against 137 ms when an id was walked again at each depth. A chain 64 deep takes under 1 ms.
+- **A self edge** walks up by the primary key, and down by the index z0 makes on the edge's column. It is a full one, since a walk and the depth check of a write read deleted rows too.
+  With a live index alone every step scanned the table: 480 ms against 0.65 ms, down 65 steps of 200,000 rows.
+- **After a bulk load, run `ANALYZE` on the walked table.** With statistics from before the load PostgreSQL may scan the whole table at every step (a chain of 4,000: 910 ms against 3 ms),
+  and under SERIALIZABLE such a scan conflicts with every write of the table.
+
+### What makes a `where` uncomputable
+
+The `where` of an aggregate or of `values` is judged for every live record, in three values (below).
+**One record for which it is neither TRUE nor FALSE makes the whole input not computable**, a `count` and a list included; it is never "no match". A rule that reads it then refuses: an allow does not match, a deny fires. The usual causes:
 
 - a field of the related record that is empty, compared with anything but `eq null` or `ne null`;
 - a value compared with that is empty or cannot be computed: a field of `$record` that the record judged leaves empty, a division by zero, an input or a list that cannot be computed;
 - `in` or `not_in` of a list holding a NULL that matches nothing, or of a list that cannot be computed.
 
-FALSE still decides an `all` and TRUE an `any`. So `{"all": [{"field": "team_id", "ne": null}, {"field": "team_id", "eq": {"ref": "$record.team_id"}}]}` leaves out the rows with no team instead of refusing; it does not help when the record judged has no team. "Is there one" written as a `count` of 1 or more is refused by one such record too, even beside a record that matches.
+FALSE still decides an `all` and TRUE an `any`. So this leaves out the rows with no team instead of refusing:
 
-**What a save refuses and what it warns.** A save of a decision version (a create) first resolves the flows a table names (`flow_ref_misplaced`, `unknown_flow`: the sources `$actor.id`, `$actor.via` and the stamps `created_by` and `updated_by`), then checks the table against the app and either refuses it (422, every fault at its pointer) or keeps it with its warnings: `decision_version.warnings`, a list of `{field, code, detail}` (`field` a JSON Pointer, as a fault's) that the save writes (a client's value is replaced) and a GET, a list, the explorer and MCP show.
+```json
+{"all": [{"field": "team_id", "ne": null}, {"field": "team_id", "eq": {"ref": "$record.team_id"}}]}
+```
 
-- The bounds are counted for each action, at the worst the table can give it (["The ceiling of the core"](#what-a-policy-does-not-do)): 16 aggregates or lists that name the record judged (a correlated read), or read one that does.
-- A read (an aggregate or `values`) that no index narrows: narrowed means a top-level conjunct of its `where` is `F eq v`, `v` a constant or a `$record` field, and `F` leads an index z0 declares (the id, an edge, a `Unique()`, a `Filter()` or `Sort()` field, the first name of an `Indexes()` entry, `z0.Fields` included); `in` does not narrow. A correlated one runs once for each record of a list, so it is refused `unindexed_read` at its input, the detail naming the resource and the field and how to declare the index (`z0.Fields(...)` in `Indexes()`). One that reads only the caller and the request runs once a request: a warning `unindexed_read`. The check asks the function the store narrows the SQL by, so the two agree. A `path` is narrowed by its walk; one with a `key` is refused unless the resource it walks declares the unique pair of its key and edge (above).
-- A list binds the members of each uncorrelated list its scope tests, so PostgreSQL answers each branch of an `any` of allow rows by its own index: when the column of each branch leads an index, a list reads index entries in proportion to the actor's matches plus one page, not the table. An allow row of a get or a list that tests `F in` such a list, where `F` leads no index, warns `unindexed_read` at its `when`. z0 claims this work bound; it does not claim to close timing channels (planner statistics, shared buffers).
-- `null_unguarded`, a warning only: a field that can be empty (an `Optional()` field with no `Default`, or a system column such as `created_via`) compared with anything but `eq null` or `ne null` in the `where` of a read (also a `$record.f` that can be empty) or in the `when` of a deny row, with nothing beside it that decides the empty case (`F ne null` in an `all` around it, `F eq null` in an `any`). A NULL never lifts a deny row (it refuses), so what is lost is access, without notice. An allow row is never warned. In the `where` of a read a deny row reads, `ne null` is no plain fix: it leaves the empty records out of the read and may lift the deny; the warning says so.
-- `person_not_direct`, a warning only: an allow row on a high-impact action (one with no `$request.action` covers every action) whose `when` names the kind `person` and has no `$request.token` atom. A delegation or a flow run of that person passes it too; add [the direct row](#the-direct-row) (`not (via intersects via)` and `$request.token in [session, access, key, oauth]`) if only the person's own login may.
-- `handler_alone`, a warning only: an allow row whose `when` names `$request.handler` and has no `$request.action` atom: every Hook of the resources the handler writes runs with it ("A module's rows" below).
-- `reads_hidden`, a warning only: a row that may judge a patch or an update and reads a field (`$old.f`, `$new.f` or `f`) that some get or list row of the same table leaves out of its `fields`, or a get row that reads a field its own `fields` leave out. Such a row tells its principals that field's bit with every answer ("The fields a read shows"). Refusing it is no rule of z0: a clerk may edit the customers that are not VIP without seeing the flag, and learns only that bit. It is a scan of the atoms over every caller, so it may warn where the caller who reads the field sees it.
-- `write_after_decided`, a warning only: "a write allowed after the deciding state". An allow row that may judge a patch, an update or a delete
-  of a resource whose actions move a field `f` from their `From`, with no atom on `f` (`$old.f`, or `f`, which a write is judged by on the
-  record it finds as well as on the one it leaves; `$new.f` only when `f` is `Strict`, so only an action moves it and a write leaves it as it is), holds at a sink of `f`, a state some action leads to and none leads out of (paid,
-  cancelled, locked): the record can be written after the state that decided it. Not warned: a write that deny rows with such an atom
-  on a state field freeze, each sink of that field kept by a deny row that may hold there on that write (one frozen row,
-  `{"field": "$old.status", "ne": "new"}` on update and patch, or one row for paid and one for cancelled; `{"field": "$old.status", "eq": "new"}`
-  and `"eq": null` hold at no sink and freeze nothing, nor does a field with no sink), a write that a deny row refuses at every state (`$request.action eq delete`
-  alone: no record is ever deleted), a row one of whose top-level conjuncts (the row's
-  `when`, or a member of its `all`) is `$request.handler` (a module's code; inside an `any` or a `not` it is not), and the actions (each is
-  guarded by its own `From`). Name the states the row allows in, `{"field": "$old.status", "in": [...]}` (a create has no `$old`: put it beside
-  the create in an `any`), or add the frozen deny row. A state reached before the sink that still decides (approved, then paid) is intent, not
-  in the graph, and is not seen.
-- `person_not_direct` and `handler_alone` are a scan of the row's atoms, not an analysis of its `all` and `any`: a row that names the atom anywhere is not warned. That holds for `person_not_direct` too: any `$request.token` atom, whatever it tests, silences it, so it does not prove the row asks for a login.
+It does not help when the record judged has no team. "Is there one" written as a `count` of 1 or more is refused by one such record too, even beside a record that matches.
 
-**What is refused when the document is read.** The error lists every fault, not the first, each at the JSON Pointer of the member at fault. The refused: a document that is not JSON, a repeated member name, two operators in one node, an unknown member, `neq`, `nin` and `nor` (an unknown member, `unknown_key`: a `not` takes one condition), an empty group or list, an `in` or `not_in` of over 200 values, a list, an object or `null` as a value (but the `null` of an `eq` or a `ne`), a nesting deeper than 4, more than 64 nodes, an `exists` (the node is gone: an unknown member, `unknown_key`), a document over 256 KiB. There is no function but the four operations, the aggregates and the built-in functions above (an app adds none), and no expression language: any other computed value is the output of a step of a flow, a `Generated()` field or a Hook, and the condition compares it. The canonical form z0 writes (members in a fixed order, no space) parses to the same condition:
+### What a save refuses and what it warns
+
+A save of a decision version (a create) first resolves the flows a table names (`flow_ref_misplaced`, `unknown_flow`: the sources `$actor.id`, `$actor.via` and the stamps `created_by` and `updated_by`). Then it checks the table against the app and does one of two:
+
+- **it refuses it**: 422, every fault at its pointer;
+- **it keeps it with its warnings**: `decision_version.warnings`, a list of `{field, code, detail}` (`field` a JSON Pointer, as a fault's). The save writes it (a client's value is replaced), and a GET, a list, the explorer and MCP show it.
+
+**The bounds** are counted for each action, at the worst the table can give it (["The ceiling of the core"](#what-a-policy-does-not-do)): 16 aggregates or lists that name the record judged (a correlated read), or read one that does.
+
+**`unindexed_read`**: a read (an aggregate or `values`) that no index narrows.
+
+- **Narrowed** means that a top-level conjunct of its `where` is `F eq v`, `v` a constant or a `$record` field, and `F` leads an index z0 declares; `in` does not narrow.
+  Such an index is on the id, an edge, a `Unique()`, a `Filter()` or `Sort()` field, or the first name of an `Indexes()` entry, `z0.Fields` included.
+- **A correlated one is refused** at its input, because it runs once for each record of a list. The detail names the resource and the field and how to declare the index (`z0.Fields(...)` in `Indexes()`).
+- **One that reads only the caller and the request is a warning**: it runs once a request.
+- **An allow row of a get or a list** that tests `F in` an uncorrelated list, where `F` leads no index, warns at its `when`.
+- The check asks the function the store narrows the SQL by, so the two agree. A `path` is narrowed by its walk; one with a `key` is refused unless the resource it walks declares the unique pair of its key and edge (above).
+
+A list binds the members of each uncorrelated list its scope tests, so PostgreSQL answers each branch of an `any` of allow rows by its own index.
+When the column of each branch leads an index, a list reads index entries in proportion to the actor's matches plus one page, not the table.
+z0 claims this work bound; it does not claim to close timing channels (planner statistics, shared buffers).
+
+These are warnings only:
+
+- **`null_unguarded`**: a field that can be empty, compared with anything but `eq null` or `ne null`, with nothing beside it that decides the empty case (`F ne null` in an `all` around it, `F eq null` in an `any`).
+  - Such a field is an `Optional()` one with no `Default`, or a system column such as `created_via`.
+  - It is warned in the `where` of a read (also a `$record.f` that can be empty) and in the `when` of a deny row. An allow row is never warned.
+  - A NULL never lifts a deny row (it refuses), so what is lost is access, without notice.
+  - **In the `where` of a read a deny row reads, `ne null` is no plain fix**: it leaves the empty records out of the read and may lift the deny. The warning says so.
+- **`person_not_direct`**: an allow row on a high-impact action (one with no `$request.action` covers every action) whose `when` names the kind `person` and has no `$request.token` atom. A delegation or a flow run of that person passes it too.
+  If only the person's own login may, add [the direct row](#the-direct-row) (`not (via intersects via)` and `$request.token in [session, access, key, oauth]`).
+- **`handler_alone`**: an allow row whose `when` names `$request.handler` and has no `$request.action` atom. Every Hook of the resources the handler writes runs with it ("A module's rows" below).
+- **`reads_hidden`**: a row that may judge a patch or an update and reads a field (`$old.f`, `$new.f` or `f`) that some get or list row of the same table leaves out of its `fields`, or a get row that reads a field its own `fields` leave out.
+  - Such a row tells its principals that field's bit with every answer ("The fields a read shows").
+  - Refusing it is no rule of z0: a clerk may edit the customers that are not VIP without seeing the flag, and learns only that bit.
+  - It is a scan of the atoms over every caller, so it may warn where the caller who reads the field sees it.
+- **`write_after_decided`**, "a write allowed after the deciding state": the record can be written after the state that decided it (paid, cancelled, locked).
+  - It is an allow row that may judge a patch, an update or a delete, of a resource whose actions move a field `f` from their `From`, with no atom on `f`, and that holds at a sink of `f`: a state some action leads to and none leads out of.
+  - An atom on `f` is `$old.f`, or `f`, which a write is judged by on the record it finds as well as on the one it leaves. `$new.f` is one only when `f` is `Strict`, so only an action moves it and a write leaves it as it is.
+  - **The fix**: name the states the row allows in, `{"field": "$old.status", "in": [...]}` (a create has no `$old`: put it beside the create in an `any`), or add the frozen deny row.
+  - A state reached before the sink that still decides (approved, then paid) is intent, not in the graph, and is not seen.
+
+`write_after_decided` does not warn:
+
+- a write that deny rows with such an atom on a state field freeze, each sink of that field kept by a deny row that may hold there on that write.
+  One frozen row, `{"field": "$old.status", "ne": "new"}` on update and patch, or one row for paid and one for cancelled.
+  `{"field": "$old.status", "eq": "new"}` and `"eq": null` hold at no sink and freeze nothing, nor does a field with no sink;
+- a write that a deny row refuses at every state (`$request.action eq delete` alone: no record is ever deleted);
+- a row one of whose top-level conjuncts (the row's `when`, or a member of its `all`) is `$request.handler`, a module's code; inside an `any` or a `not` it is not;
+- the actions: each is guarded by its own `From`.
+
+`person_not_direct` and `handler_alone` are a scan of the row's atoms, not an analysis of its `all` and `any`: a row that names the atom anywhere is not warned.
+So any `$request.token` atom, whatever it tests, silences `person_not_direct`: it does not prove the row asks for a login.
+
+### What is refused when the document is read
+
+The error lists every fault, not the first, each at the JSON Pointer of the member at fault. Refused are:
+
+- a document that is not JSON, or over 256 KiB, and a repeated member name;
+- two operators in one node, and an unknown member (`unknown_key`): `neq`, `nin`, `nor` (a `not` takes one condition), and `exists` (the node is gone);
+- an empty group or list, and an `in` or `not_in` of over 200 values;
+- a list, an object or `null` as a value (but the `null` of an `eq` or a `ne`);
+- a nesting deeper than 4, and more than 64 nodes.
+
+There is no function but the four operations, the aggregates and the built-in functions above (an app adds none), and no expression language.
+Any other computed value is the output of a step of a flow, a `Generated()` field or a Hook, and the condition compares it.
+
+The canonical form z0 writes (members in a fixed order, no space) parses to the same condition:
 
 ```json
 {"all":[{"field":"amount","gt":{"ref":"$trigger.amount"}},{"field":"placed","gte":{"now":"-72h"}}]}
@@ -447,21 +836,91 @@ A bad document and the body that says why (a 400 `invalid_record` carries the sa
 {"errors":[{"field":"/all/0","code":"two_operators","detail":"a condition has one operator, not 2"},{"field":"/all/1","code":"missing_operator","detail":"a condition has one of eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, intersects, subset, superset, all, any or not"},{"field":"/all/2/gte/now","code":"calendar_unit","detail":"\"-3d\" has a calendar unit: use hours, minutes and seconds (a day is 24h only on some days)"}]}
 ```
 
-The codes of a document: `invalid_json`, `too_large`, `too_deep`, `too_many_nodes`, `too_many_members`, `duplicate_key`, `unknown_key`, `two_operators`, `missing_operator`, `missing_field`, `empty_group`, `empty_list`, `list_too_long`, `wrong_type`, `value_not_scalar`, `bad_reference`, `bad_duration`, `calendar_unit`, `bad_name`, `forbidden_character`.
+The codes of a document:
 
-**The check, at the save.** The save says whether the condition can ever be judged. It knows the fields, and the kind of each, of the record the atoms test, of every slot (`$trigger`, `$actor`, `$input`, `$request`, `$steps.<name>`) and of the resource an aggregate asks. Checked: every field and reference is declared (`unknown_path`), a reference has the kind of the field it is compared with (but `$actor.id`, a string, may be compared with a reference field) and the operator suits that kind (`kind_mismatch`: `in` and `not_in` on a record's field only if it is an id, a reference, an enum, an `Email` (a list of literals, each read as its stored lower-case form at save and refused `kind_mismatch` if it is not an address, so `email in ["Ann@X.com"]` matches `ann@x.com`), `created_by`, `updated_by`, `created_kind` or `created_via`; `has` and `lacks` only on a set, and a set takes no other comparison but `eq null` and `ne null` and the set operators of ["Sets"](#sets) (`intersects`, `subset`, `superset`, `eq`, `ne`, and `in` and `not_in` over a set value); `gt`, `gte`, `lt`, `lte` only on an integer, an instant, a date or a decimal), a literal fits (`scale_exceeded`: a decimal literal of more fraction digits than the field's scale; `bad_value`, in the tables and the flows z0 saves: a text that is no value of the Enum field it is compared with), a Secret field is neither tested nor referenced (`secret_field`). A flow passes no inputs, so it has no aggregate: it judges the record in hand and never reads the store (its `input` is its own slot).
+- its form: `invalid_json`, `too_large`, `too_deep`, `too_many_nodes`, `too_many_members`, `duplicate_key`, `unknown_key`;
+- a node: `two_operators`, `missing_operator`, `missing_field`, `empty_group`, `empty_list`, `list_too_long`;
+- a value: `wrong_type`, `value_not_scalar`, `bad_reference`, `bad_duration`, `calendar_unit`, `bad_name`, `forbidden_character`.
 
-**The bind, at every judgement.** z0 reads every reference from its slot and every `now` as the instant of the judgement plus its offset, and gets a filter of constants (and of the aggregates of the inputs, inlined). The instant is the one of the request or of the transaction; a transaction that the database runs again keeps it, so a window `placed > now-72h AND placed <= now` has one edge. The condition is bound again for every judgement, in the transaction that judges: a bound filter is never kept. A fault of the bind is an error of the run, which stops, and never a filter that is false: an undeclared path (`unknown_path`), a value of another kind than the field's, checked again on the value found because a release may have changed a type (`kind_mismatch`), a Secret as the field or the reference, read from the declaration given now (`secret_field`), an object or a list as a value (`value_not_scalar`: a value is never read as a condition), a decimal literal with more fraction digits than the scale (`scale_exceeded`, never rounded; a value read from a reference is compared as the number it is). A reference to a step that did not run (skipped, disabled, or failed and continued) is no fault: it is undetermined, a NULL, so inside `all` with a FALSE member the whole is FALSE, inside `any` with a TRUE member it is TRUE, and otherwise undetermined. A NULL is never the zero value of Go.
+### The check, at the save
 
-**Three values.** A condition is TRUE, FALSE or NULL, as in SQL, and a get, a list or a flow keeps what is TRUE. A comparison with an empty field or a NULL value is NULL (`eq null` and `ne null` are never NULL). `all` is FALSE if one part is, TRUE if all are, else NULL; `any` is TRUE if one part is, FALSE if all are, else NULL. `in` is TRUE if a value matches, else NULL if the list holds a NULL; `not_in` is its negation. `has` of an empty set is FALSE and `lacks` TRUE; of a NULL set both are NULL. `not` of TRUE is FALSE, of FALSE TRUE and of NULL NULL (as `NOT` in SQL), so `not` never turns a NULL into an answer: an allow row on `not c` does not match when `c` is NULL, and a deny row on it fires. The set operators of ["Sets"](#sets) are three-valued the same way. The bind folds an atom on `$request` or `$actor` into a constant and simplifies `all`, `any` and `not`. On a deny row a NULL denies: only FALSE lets the record through.
+The save says whether the condition can ever be judged. It knows the fields, and the kind of each, of the record the atoms test, of every slot (`$trigger`, `$actor`, `$input`, `$request`, `$steps.<name>`) and of the resource an aggregate asks.
 
-What fills the slots of a flow's condition: the trigger record read again through the table of its resource as the principal that runs, `$steps` with outputs that passed the table, `$input` from whoever started the run ([flow.md](flow.md)).
+| Code | What is checked |
+|---|---|
+| `unknown_path` | every field and reference is declared |
+| `kind_mismatch` | a reference has the kind of the field it is compared with (but `$actor.id`, a string, may be compared with a reference field), and the operator suits that kind |
+| `scale_exceeded` | a decimal literal has no more fraction digits than the field's scale |
+| `bad_value` | in the tables and the flows z0 saves: a text compared with an Enum field is a value of it |
+| `secret_field` | a Secret field is neither tested nor referenced |
 
-**A record in hand.** The Go check of a write judges the stored record and the new one as a store holds them: a string for text, a decimal, an instant, a date, an id and an enum, a number for an Int, a bool. A value of another shape in a field the condition reads is a fault that names the field, never a panic and never a false. An allow row on `{"field": "region", "eq": "x"}` lets its caller list and read the orders of region x alone.
+**Which operator suits which kind:**
+
+- `in` and `not_in` on a record's field: only an id, a reference, an enum, an `Email`, `created_by`, `updated_by`, `created_kind` or `created_via`.
+  The list of an `Email` is of literals, each read as its stored lower-case form at save and refused `kind_mismatch` if it is not an address, so `email in ["Ann@X.com"]` matches `ann@x.com`.
+- `has` and `lacks`: only a set. A set takes no other comparison but `eq null` and `ne null` and the set operators of ["Sets"](#sets) (`intersects`, `subset`, `superset`, `eq`, `ne`, and `in` and `not_in` over a set value).
+- `gt`, `gte`, `lt`, `lte`: only an integer, an instant, a date or a decimal.
+
+A flow passes no inputs, so it has no aggregate: it judges the record in hand and never reads the store (its `input` is its own slot).
+
+### The bind, at every judgement
+
+z0 reads every reference from its slot and every `now` as the instant of the judgement plus its offset, and gets a filter of constants (and of the aggregates of the inputs, inlined).
+
+- **The instant** is the one of the request or of the transaction. A transaction that the database runs again keeps it, so a window `placed > now-72h AND placed <= now` has one edge.
+- **The condition is bound again for every judgement**, in the transaction that judges: a bound filter is never kept.
+
+**A fault of the bind is an error of the run, which stops, and never a filter that is false:**
+
+- an undeclared path (`unknown_path`);
+- a value of another kind than the field's, checked again on the value found because a release may have changed a type (`kind_mismatch`);
+- a Secret as the field or the reference, read from the declaration given now (`secret_field`);
+- an object or a list as a value (`value_not_scalar`: a value is never read as a condition);
+- a decimal literal with more fraction digits than the scale (`scale_exceeded`, never rounded; a value read from a reference is compared as the number it is).
+
+**A reference to a step that did not run** (skipped, disabled, or failed and continued) is no fault: it is undetermined, a NULL.
+So inside `all` with a FALSE member the whole is FALSE, inside `any` with a TRUE member it is TRUE, and otherwise undetermined. A NULL is never the zero value of Go.
+
+### Three values
+
+A condition is TRUE, FALSE or NULL, as in SQL, and a get, a list or a flow keeps what is TRUE. **On a deny row a NULL denies: only FALSE lets the record through.**
+
+| | Answers |
+|---|---|
+| a comparison with an empty field or a NULL value | NULL (`eq null` and `ne null` are never NULL) |
+| `all` | FALSE if one part is, TRUE if all are, else NULL |
+| `any` | TRUE if one part is, FALSE if all are, else NULL |
+| `not` | of TRUE FALSE, of FALSE TRUE, of NULL NULL (as `NOT` in SQL) |
+| `in` | TRUE if a value matches, else NULL if the list holds a NULL; `not_in` is its negation |
+| `has`, `lacks` | of an empty set FALSE and TRUE; of a NULL set both are NULL |
+
+`not` never turns a NULL into an answer: an allow row on `not c` does not match when `c` is NULL, and a deny row on it fires. The set operators of ["Sets"](#sets) are three-valued the same way.
+The bind folds an atom on `$request` or `$actor` into a constant and simplifies `all`, `any` and `not`.
+
+**The slots of a flow's condition** are filled by three: the trigger record, read again through the table of its resource as the principal that runs; `$steps` with outputs that passed the table; and `$input` from whoever started the run ([flow.md](flow.md)).
+
+**A record in hand.** The Go check of a write judges the stored record and the new one as a store holds them: a string for text, a decimal, an instant, a date, an id and an enum, a number for an Int, a bool.
+A value of another shape in a field the condition reads is a fault that names the field, never a panic and never a false. An allow row on `{"field": "region", "eq": "x"}` lets its caller list and read the orders of region x alone.
 
 ### Sets
 
-A set is a list of texts (ids, scopes, login methods, token kinds) with no order and no repeat. Its sources are the slots that are sets (`$actor.via`, `$request.writers`, `$request.scopes`, `$request.amr`), a text field that holds a chain of ids (`created_via`: a text field on the left of a set operator is read split at the separator core writes, which a client cannot send; in an aggregate's `where` the system chain column `created_via` is NULL for a direct write and reads as the empty set), the field `writers` of a resource whose schema has `Writers()` (a set of each writer and each agent they acted through; a NULL column is a NULL set; a row may name it, a client's filter or sort may not), and the values below. In the `where` of an aggregate, `{"ref": "$row.f"}` is a member of a set that names a field `f` of the aggregated row (a text or a set field; outside an aggregate's `where` it is refused), as `$actor.id` names the actor's: `{"field": "created_via", "intersects": {"set": [{"ref": "$row.created_by"}, {"ref": "$row.writers"}]}}`. The left of an atom in the `where` stays a field of the row, so "the actor is one of the accounts of the row" is written as two atoms, `created_by in {"set": [$actor.id, $actor.via]}` and `created_via intersects` the same set, under an `any`. A NULL set, or a set with a NULL member, is NULL: every operator is three-valued, so an allow row on it does not match and a deny row fires.
+A set is a list of texts (ids, scopes, login methods, token kinds) with no order and no repeat. Its sources are:
+
+- **the slots that are sets**: `$actor.via`, `$request.writers`, `$request.scopes`, `$request.amr`;
+- **a text field that holds a chain of ids**, `created_via`, on the left of a set operator. It is read split at the separator core writes, which a client cannot send.
+  In an aggregate's `where` the system chain column `created_via` is NULL for a direct write and reads as the empty set;
+- **the field `writers`** of a resource whose schema has `Writers()`: a set of each writer and each agent they acted through. A NULL column is a NULL set. A row may name it, a client's filter or sort may not;
+- the values below.
+
+**A NULL set, or a set with a NULL member, is NULL**: every operator is three-valued, so an allow row on it does not match and a deny row fires.
+
+**In the `where` of an aggregate** `{"ref": "$row.f"}` is a member of a set that names a field `f` of the aggregated row (a text or a set field), as `$actor.id` names the actor's. Outside an aggregate's `where` it is refused:
+
+```json
+{"field": "created_via", "intersects": {"set": [{"ref": "$row.created_by"}, {"ref": "$row.writers"}]}}
+```
+
+The left of an atom in the `where` stays a field of the row. So "the actor is one of the accounts of the row" is written as two atoms under an `any`: `created_by in {"set": [$actor.id, $actor.via]}`, and `created_via intersects` the same set.
 
 | operator | TRUE when |
 |---|---|
@@ -474,21 +933,101 @@ A set is a list of texts (ids, scopes, login methods, token kinds) with no order
 - **Emptiness** is `{"field": "$request.writers", "eq": {"set": []}}`: TRUE for a known empty set, NULL for a NULL one.
 - **Disjoint** is `{"not": {"field": "a", "intersects": {"ref": "b"}}}`: no second name. An empty set does not intersect itself, so `not (via intersects via)` on `$actor.via` says "the request came through no agent".
 
-A value that is a set stands on the right of a set operator and as a member of another set: `{"set": [a, b]}` (each member a text, a `ref` to a text or to a set, flattened into it, or another set value; at most 200), `{"union": [a, b]}`, `{"intersection": [a, b]}`, `{"difference": [a, b]}` (two sets), and `{"size": a}`, the number of distinct members of `a`, a number that `eq`, `gt`, `gte`, `lt` and `lte` compare (NULL for a NULL set). `{"field": "$actor.id", "in": {"union": [{"ref": "$request.writers"}, {"set": ["root"]}]}}` is NULL when `$request.writers` is NULL, whatever the id. The literal members are checked at save against the domain of the field they meet (a scope the catalogue does not know is refused, as for `has`), a set operand that is no set or an operation of other than two sets is `wrong_type` or `kind_mismatch` at its pointer, and each set value is a node of the bounds. SQL runs the same operators with PostgreSQL's array operators (`&&`, `<@`, `@>`), each operand bound once so a nested value does not grow the statement as a power of its depth.
+**A value that is a set** stands on the right of a set operator and as a member of another set:
+
+| Value | What it is |
+|---|---|
+| `{"set": [a, b]}` | each member a text, a `ref` to a text or to a set, flattened into it, or another set value; at most 200 |
+| `{"union": [a, b]}`, `{"intersection": [a, b]}`, `{"difference": [a, b]}` | of two sets |
+| `{"size": a}` | the number of distinct members of `a`, a number that `eq`, `gt`, `gte`, `lt` and `lte` compare; NULL for a NULL set |
+
+- `{"field": "$actor.id", "in": {"union": [{"ref": "$request.writers"}, {"set": ["root"]}]}}` is NULL when `$request.writers` is NULL, whatever the id.
+- The literal members are checked at save against the domain of the field they meet: a scope the catalogue does not know is refused, as for `has`.
+- A set operand that is no set or an operation of other than two sets is `wrong_type` or `kind_mismatch` at its pointer. Each set value is a node of the bounds.
+- SQL runs the same operators with PostgreSQL's array operators (`&&`, `<@`, `@>`), each operand bound once so a nested value does not grow the statement as a power of its depth.
 
 ## Approvals
 
-The model is in [policy.md](policy.md), "Approvals", and the grants example in [policy-example.md](policy-example.md). A write that needs the approval of another actor is a deny row over a count of votes on a request. Core has two resources for it. An `approval_request` names one operation of the catalogue (`operation`), the record it applies to (`record_id`), the `input` the run must send and an `expires_at`; core stamps the `resource`, the `record_version` of the target it was made for and `authors` (the requester and the chain it acts through, and the makers of the records of an Immutable resource that the input names by an edge; never the writers of the target). It is `open`, then `used` by the one run it allows or `cancelled` (the action `cancel`; a client never sets `used`). An `approval` is a vote, immutable: `verdict` `approve` or `reject`, an optional `reason`, the edge `approval_request`, and `by_author`, which core sets when the voter's account is one of the request's `authors`. An account has one live vote per request (a person and their agent are one account, the actor with the chain it came through); deleting the vote withdraws it while the request is `open`. The `input` shows a member that no answer may hold, a `Secret` field or the `value` of a Redacted setting, as `true` ("set"); core keeps the one-way digest of its value in `secrets` (core's SHA-256 digest, a Secret field of the request, in no answer, filter or event, and sealed at rest under the key encryption key with the rest of `secrets`, [schema.md](schema.md#secret)) and the run is refused (409) when its body has another value, leaves the member out, or `secrets` holds no digest of it. A request that hides nothing keeps `secrets` NULL and needs no key. The `input` of a replace (PUT) is what the write makes: a `Default` its body leaves out is in it, and a field with a `Default` whose stored value a check reads (the field of an action, an `Input` of an action `Only` gives a module, an `Immutable` or `Strict` one), which the PUT gives by the caller's mask, must be named (its stored value keeps it), else 422 `required` at `/input/<field>`; a caller whose table hides the field sends a PATCH, since a PUT that names it is `unknown_field`. Which members are hidden is decided when the request is made: a request made before a release marks its key Redacted keeps the value readable. The `record_id` is stored in its canonical lower-case form, and a vote or a withdrawal that the table refuses to the caller is refused the same whatever the request is.
+The model is in [policy.md](policy.md), "Approvals", and the grants example in [policy-example.md](policy-example.md). A write that needs the approval of another actor is a deny row over a count of votes on a request. Core has two resources for it.
 
-A run **cites** the request: the header `Approval-Request: <id>` on a write (a `/batch` item carries the member `approval_request`, a top-level header there is 400 `invalid_header`; the MCP `run` takes the member too). In the write's own transaction core checks that the request is `open` and unexpired, that its operation, resource and record are the run's, that the target's `version` is still `record_version`, that the prepared body equals `input`, and that the request was made by the same actor, via and kind; otherwise the answer is 409 `approval_refused`, the same for a foreign request, and the detail names nothing. Then the table in force judges the write with `$request.approval_request` bound to the citation (NULL when there is none, and for a `z0.Do`, `Tx.Action` or flow step, which cite nothing, but the first write of an override's first `Do`, below), and when the write commits the request is marked `used` in that same transaction: a second run is 409, and a write that fails and rolls back leaves it `open`. A read with the header binds it too, so the controls of a record show what the votes unlock; a get binds it for the record the request names and for the principal that made it (actor, via and kind) alone, and a list binds none. The citation is also bound to the resource and the principal of the write: a question a Hook asks inside it for another resource, another record (a citation of a create, which has no record, binds no question about a stored one) or another principal meets `$request.approval_request` NULL. The citation widens nothing: the token's scope and every other row still apply. An action a module serves itself (an override, docs/plugins.md) is cited the same way on its route and on MCP (a module's override runs on its route and on MCP, not in `/batch`): its handler's first `Do`, as the request's own principal, must begin with the action itself on its record, and that one write binds the request and marks it used (anything else is refused with nothing written; later writes cite nothing). Core's actions on the outbox bind the request in a SERIALIZABLE transaction of their own that reads no outbox row, against the row's `revision` (docs/outbox.md).
+**An `approval_request`** names one operation and is `open`, then `used` by the one run it allows, or `cancelled` (the action `cancel`; a client never sets `used`).
 
-**What waits for the approval of others is said** (Experimental). When the table refuses a write now and would allow it to one approved run, the hypermedia document of the record lists the write in `_approvable` (`name`, `operation`: what a request names, and `fields`: what the `input` takes), and its 403, on every route, says `"approvable": true`. Over MCP a `run` of it, which sends nothing without a control, answers that it waits for the approval of others, and which operation to ask for (not for a create, whose list says nothing of it). It grants nothing. To know it, core asks the whole table once more as for a run whose request the others have approved: a request is cited, the count of its approving votes is met where the vote of somebody else can be one of them, and whatever else reads the approval is unknown. So a person whom no vote lets in (the writer of the record, where four eyes are asked) is told nothing, and an unusual row can make the word missing and never false. The word is missing too where it would tell the person something that they may not read: a row that hangs on a hidden field, or on a list they may not read whole. How many records name the person (a count whose one test of them is that a field is `$actor.id`, as the count of their own memberships) is no such thing, and a test of any other field of those records is. Three things follow for who writes a table:
+| Member | What it is | Who sets it |
+|---|---|---|
+| `operation` | one operation of the catalogue | the requester |
+| `record_id` | the record it applies to, stored in its canonical lower-case form | the requester |
+| `input` | what the run must send | the requester |
+| `expires_at` | its end | the requester |
+| `resource`, `record_version` | the resource, and the version of the target it was made for | core |
+| `authors` | the requester and the chain it acts through, and the makers of the records of an Immutable resource that the input names by an edge; never the writers of the target | core |
+
+**An `approval`** is a vote, immutable: `verdict` `approve` or `reject`, an optional `reason`, the edge `approval_request`, and `by_author`, which core sets when the voter's account is one of the request's `authors`.
+
+- **An account has one live vote per request.** A person and their agent are one account: the actor with the chain it came through. Deleting the vote withdraws it while the request is `open`.
+- A vote or a withdrawal that the table refuses to the caller is refused the same whatever the request is.
+
+#### The `input` of a request
+
+**What no answer may hold** (a `Secret` field, or the `value` of a Redacted setting) the `input` shows as `true` ("set"). Core keeps the one-way digest of its value in `secrets`:
+core's SHA-256 digest, a Secret field of the request, in no answer, filter or event, and sealed at rest under the key encryption key with the rest of `secrets` ([schema.md](schema.md#secret)).
+
+- The run is refused (409) when its body has another value, leaves the member out, or `secrets` holds no digest of it.
+- A request that hides nothing keeps `secrets` NULL and needs no key.
+- **Which members are hidden is decided when the request is made**: one made before a release marks its key Redacted keeps the value readable.
+
+**Of a replace (PUT)** the `input` is what the write makes: a `Default` its body leaves out is in it.
+Some fields with a `Default` must be named, because the PUT gives them by the caller's mask and the stored value would keep them; else 422 `required` at `/input/<field>`.
+They are the ones whose stored value a check reads: the field of an action, an `Input` of an action `Only` gives a module, an `Immutable` or `Strict` one.
+A caller whose table hides the field sends a PATCH, since a PUT that names it is `unknown_field`.
+
+#### The run that cites it
+
+A run **cites** the request: the header `Approval-Request: <id>` on a write. A `/batch` item carries the member `approval_request` (a top-level header there is 400 `invalid_header`), and the MCP `run` takes the member too.
+
+In the write's own transaction core checks that:
+
+- the request is `open` and unexpired, and was made by the same actor, via and kind;
+- its operation, resource and record are the run's, and the target's `version` is still `record_version`;
+- the prepared body equals `input`.
+
+Otherwise the answer is 409 `approval_refused`, the same for a foreign request, and the detail names nothing.
+
+Then the table in force judges the write with `$request.approval_request` bound to the citation. When the write commits the request is marked `used` in that same transaction: a second run is 409, and a write that fails and rolls back leaves it `open`.
+
+**The citation widens nothing**: the token's scope and every other row still apply.
+
+- `$request.approval_request` is NULL when there is no citation, and for a `z0.Do`, `Tx.Action` or flow step, which cite nothing, but the first write of an override's first `Do` (below).
+- **A read with the header binds it too**, so the controls of a record show what the votes unlock. A get binds it for the record the request names and for the principal that made it (actor, via and kind) alone, and a list binds none.
+- **It is bound to the resource and the principal of the write.** A question a Hook asks inside it meets NULL when it is for another resource, another record or another principal.
+  A citation of a create, which has no record, binds no question about a stored one.
+- **An action a module serves itself** (an override, [plugins.md](plugins.md)) is cited the same way on its route and on MCP; it does not run in `/batch`.
+  Its handler's first `Do`, as the request's own principal, must begin with the action itself on its record. That one write binds the request and marks it used.
+  Anything else is refused with nothing written; later writes cite nothing.
+- **Core's actions on the outbox** bind the request in a SERIALIZABLE transaction of their own that reads no outbox row, against the row's `revision` ([outbox.md](outbox.md)).
+
+#### What waits for the approval of others is said
+
+(Experimental.) When the table refuses a write now and would allow it to one approved run, three places say so:
+
+- the hypermedia document of the record lists the write in `_approvable`: `name`, `operation` (what a request names) and `fields` (what the `input` takes);
+- its 403, on every route, says `"approvable": true`;
+- over MCP a `run` of it, which sends nothing without a control, answers that it waits for the approval of others, and which operation to ask for (not for a create, whose list says nothing of it).
+
+**It grants nothing.** To know it, core asks the whole table once more as for a run whose request the others have approved: a request is cited, the count of its approving votes is met where the vote of somebody else can be one of them, and whatever else reads the approval is unknown.
+So a person whom no vote lets in (the writer of the record, where four eyes are asked) is told nothing, and an unusual row can make the word missing and never false.
+
+**It is missing too where it would tell the person something that they may not read**: a row that hangs on a hidden field, or on a list they may not read whole.
+How many records name the person is no such thing: a count whose one test of them is that a field is `$actor.id`, as the count of their own memberships. A test of any other field of those records is.
+
+Three things follow for who writes a table:
 
 - a rule that asks both for votes and for a second factor (or a new sign-in) says neither, until one of the two is there;
 - votes that are tested against a list read from records (an approval by a member of a team, say) give no word, though the votes work;
 - the word is in the document of one record read by itself, and in the answer of a write, never in a list, which would ask the table twice for each row. A create has no record, so only its 403 says it.
 
 A read that cites the request has the control once the votes allow it, and the control has `Approval-Request` among its `headers`, so a client runs it as any other.
+
+#### Four eyes, and a person who confirms
 
 The four-eyes row is data (the example table `internal/decision/apptest/testdata/examples/decisions-four-eyes.json`): an `activate` of a `decision` is refused unless a cited request has an approving vote that is not by an author.
 
@@ -501,7 +1040,13 @@ The four-eyes row is data (the example table `internal/decision/apptest/testdata
   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}
 ```
 
-The `eq null` atom makes an uncited run a 403 `needs-approval` and not a 403 `undetermined`. The same shape protects a payment (`refund_order` on an order) or a setting (`PATCH /settings/{id}` of a key that needs it): change the `$request.action` and the resource. Four-eyes and "the AI proposes, a person confirms" are two policies, two rows of data: for a refund an agent asked for, replace the `by_author` atom of the input by `{"field": "created_kind", "eq": "person"}`, and the person who owns the agent may confirm it (the agent's own vote is refused by `approve-person-only`). That row also lets a person confirm a request that same person made; that is intended, since four-eyes is the other row, and a deny row limited to the runs of an agent (`$request.kind ne person`) is where "a person confirms" is the policy:
+The `eq null` atom makes an uncited run a 403 `needs-approval` and not a 403 `undetermined`. The same shape protects a payment (`refund_order` on an order) or a setting (`PATCH /settings/{id}` of a key that needs it): change the `$request.action` and the resource.
+
+**Four-eyes and "the AI proposes, a person confirms" are two policies, two rows of data.** For a refund an agent asked for, replace the `by_author` atom of the input by `{"field": "created_kind", "eq": "person"}`.
+The person who owns the agent may then confirm it; the agent's own vote is refused by `approve-person-only`.
+
+That row also lets a person confirm a request that same person made. That is intended, since four-eyes is the other row.
+Where "a person confirms" is the policy, use a deny row limited to the runs of an agent (`$request.kind ne person`):
 
 ```json
 {"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
@@ -509,11 +1054,17 @@ The `eq null` atom makes an uncited run a 403 `needs-approval` and not a 403 `un
   {"field": "verdict", "eq": "approve"}, {"field": "created_kind", "eq": "person"}]}}}}
 ```
 
-The first tables of `approval_request` and `approval` (`approval-requests-access`, `approvals-access`) let the owners read, create, cancel, vote and withdraw, refuse a vote by a caller that is not a person (`approve-person-only`) and a withdrawal of another's vote (`withdraw-own-only`); an app may remove or change the rows. A hand-over cancels every open request.
+**The first tables** of `approval_request` and `approval` (`approval-requests-access`, `approvals-access`) let the owners read, create, cancel, vote and withdraw. They refuse a vote by a caller that is not a person (`approve-person-only`) and a withdrawal of another's vote (`withdraw-own-only`).
+An app may remove or change the rows. A hand-over cancels every open request.
 
 **The approvals of a table.** An activation of a `decision` (or a `flow`) is a cited write like any other: the row above on `activate` of the parent is what asks for another actor.
 
-**An erase is as high impact as a delete.** Where a resource lists `OpDelete` in `HighImpact()`, its `erase` is high impact too (one row source, no second list); no Hook runs on an erase, because the record passed it on its delete, and a hold on it is a row on `$request.action eq erase`: a table that never names `erase` admits none, since it is closed by default. A restore and an erase act on a deleted record, so an approval request for `restore_<resource>` or `erase_<resource>` names a deleted record (a live one is `unknown_reference`), judged by the requester's rows as their own get that includes deleted records would be, and its `record_version` is that record's: a restore and a delete in between move it, and the citation is refused.
+**An erase is as high impact as a delete.** Where a resource lists `OpDelete` in `HighImpact()`, its `erase` is high impact too (one row source, no second list).
+
+- No Hook runs on an erase, because the record passed it on its delete. A hold on it is a row on `$request.action eq erase`; a table that never names `erase` admits none, since it is closed by default.
+- A restore and an erase act on a deleted record, so an approval request for `restore_<resource>` or `erase_<resource>` names a deleted record; a live one is `unknown_reference`.
+  It is judged by the requester's rows as their own get that includes deleted records would be.
+- Its `record_version` is that record's: a restore and a delete in between move it, and the citation is refused.
 
 ## Own, shared or covered by a grant
 
@@ -534,36 +1085,36 @@ In a list and a get the scope is one SQL statement, with a correlated subquery o
 cursor of a page binds the shape of the scope, so a grant given to one reader never breaks the cursor of another.
 
 - **Soft delete.** An aggregate reads live records only: a deleted `Grant` grants nothing, a restored one grants again.
-- **A list is a scan.** A list the caller sees none of is answered by judging every record of the table: a path in the scope walks up to K
-  steps for each. Measured on PostgreSQL (10,000 approvals, a caller who manages an unrelated department, K = 64): 0.05 s for a chain 5 deep
-  and 0.6 s to 3.6 s for chains 64 deep, varying with the load of the machine (one walk of a record gives both its members and whether the
-  chain is within K); one that sees them all, or a get, costs a few milliseconds. `z0.store.list_timeout` (5 s) cancels a read past it,
-  answered 503 `timeout` with `Retry-After: 30`: the same read would time out again at once, so the caller narrows it or sends it later. Narrow the scope by a condition on an indexed field of the record (`z0.Fields` declares the index) so that the
-  database reads few records. The numbers are tuning, not promised.
-- **A write.** What the table allows of a create, an update and a patch is tested on the new record, and of a get, an update, a patch and a delete on the
-  stored one (`$old`). Without an aggregate that is a comparison in Go with no read; each aggregate of the tree costs one read of the
-  transaction (`Aggregate` over the live records that match its `where`), in the order of the tree and stopping at the first condition that
-  decides it, so keep the aggregates of a write table few and put the cheap conditions first. The same holds for the controls of a
-  document: the probe asks the table for each record of the page and each write control it would draw, so a page of 200 records with 4
-  controls and a write scope of 16 aggregates (the bound) is up to 12,800 reads in one GET (a page of 50 with 3 controls and one aggregate, 150). The
-  memo of a probe shares only equal reads (the same aggregate over the same filter), and the reads of an aggregate are of other records each time. Keep the write scope of a
-  resource that is drawn in lists to one aggregate. There is no memo in a write: an item of `/batch` sees the grants the item before it wrote.
+- **A list is a scan.** A list the caller sees none of is answered by judging every record of the table: a path in the scope walks up to K steps for each.
+  - **Narrow the scope by a condition on an indexed field of the record** (`z0.Fields` declares the index), so that the database reads few records.
+  - Measured on PostgreSQL (10,000 approvals, a caller who manages an unrelated department, K = 64): 0.05 s for a chain 5 deep and 0.6 s to 3.6 s for chains 64 deep, varying with the load of the machine.
+    One walk of a record gives both its members and whether the chain is within K. One that sees them all, or a get, costs a few milliseconds. The numbers are tuning, not promised.
+  - `z0.store.list_timeout` (5 s) cancels a read past it, answered 503 `timeout` with `Retry-After: 30`: the same read would time out again at once, so the caller narrows it or sends it later.
+- **A write.** What the table allows of a create, an update and a patch is tested on the new record, and of a get, an update, a patch and a delete on the stored one (`$old`).
+  Without an aggregate that is a comparison in Go with no read. Each aggregate of the tree costs one read of the transaction (`Aggregate` over the live records that match its `where`), in the order of the tree and stopping at the first condition that decides it.
+  **So keep the aggregates of a write table few and put the cheap conditions first.** There is no memo in a write: an item of `/batch` sees the grants the item before it wrote.
+- **The controls of a document.** The same holds: the probe asks the table for each record of the page and each write control it would draw.
+  A page of 200 records with 4 controls and a write scope of 16 aggregates (the bound) is up to 12,800 reads in one GET; a page of 50 with 3 controls and one aggregate, 150.
+  The memo of a probe shares only equal reads (the same aggregate over the same filter), and the reads of an aggregate are of other records each time.
+  **Keep the write scope of a resource that is drawn in lists to one aggregate.**
 - **Raw.** An aggregate reads the records as the store holds them: the table of the counted resource does not apply, so a `Grant` the actor may not
   list still counts, and a `Grant` whose table hides it is not a hole.
-- **Cost.** Index the `Ref` (`Filter()` on the edge's field gives the index `(doc_id, created_at, id)`) and the fields the filters name (the
-  index `(grantee, created_at, id)`). On 100,000 documents and 100,000 grants (1,000 grantees), a reader's first page of 51 ran in 0.3 ms: the planner reads
-  the grantee's grants into a hash and scans the documents in order. An `any` cannot use the index of one of its branches for the order, so a
-  reader who sees almost nothing scans the whole table before it can say so: 8 ms at 100,000 rows, linear in the table.
+- **Cost.** Index the `Ref` (`Filter()` on the edge's field gives the index `(doc_id, created_at, id)`) and the fields the filters name (the index `(grantee, created_at, id)`).
+  On 100,000 documents and 100,000 grants (1,000 grantees), a reader's first page of 51 ran in 0.3 ms: the planner reads the grantee's grants into a hash and scans the documents in order.
+  An `any` cannot use the index of one of its branches for the order. So a reader who sees almost nothing scans the whole table before it can say so: 8 ms at 100,000 rows, linear in the table.
 
 ## Separation of duties: the writers of a record
 
-A resource whose schema has `Writers() bool` returning true keeps the distinct writers (`z0.Author{Actor, Via}`) that created or changed the record, or a part of it
-(an edge with `Part()`: the lines of an order, the options of a line), and a row reads them as `$request.writers` on an update, a patch, a delete and a restore (NULL on a
-create, a get and a list; the hook gets them as `Request.Writers`). When an AI agent acts for a person, the write is recorded as `{Actor: person, Via: agent}`, apart from the
-person's own writes (`{Actor: person}`): the person is responsible and the agent is the instrument. `$request.writers` is the set of the ids of the writers and of the agents they acted through;
-the requester's own side of it is the set `{"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}`: the requester and every id of the chain they act through (the agent, for an
-agent's own request; for a flow run, the run's starter), the ids between the two ends included. `intersects` of the two sets is the question, so no agent behind a person
-goes unseen (the names `$actor.writer` and `$actor.writer_via`, which named only the first and the last id, are gone: a save refuses them as unknown).
+A resource whose schema has `Writers() bool` returning true keeps the distinct writers (`z0.Author{Actor, Via}`) that created or changed the record, or a part of it (an edge with `Part()`: the lines of an order, the options of a line).
+A row reads them as `$request.writers` on an update, a patch, a delete and a restore. It is NULL on a create, a get and a list. The hook gets them as `Request.Writers`.
+
+When an AI agent acts for a person, the write is recorded as `{Actor: person, Via: agent}`, apart from the person's own writes (`{Actor: person}`): the person is responsible and the agent is the instrument.
+
+- **`$request.writers`** is the set of the ids of the writers and of the agents they acted through.
+- **The requester's own side** of it is the set `{"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}`: the requester and every id of the chain they act through, the ids between the two ends included.
+  That is the agent for an agent's own request, and the run's starter for a flow run.
+- **`intersects` of the two sets is the question**, so no agent behind a person goes unseen.
+  The names `$actor.writer` and `$actor.writer_via`, which named only the first and the last id, are gone: a save refuses them as unknown.
 
 **The default, strict.** An AI write counts as the write of the person it acts for. The approver is none of the writers: the person who had an agent
 write is a writer, and another person approves. The agent that wrote is a writer too, and so is the agent the approver acts through:
@@ -579,9 +1130,10 @@ agent edits a line, Carol submits, Ana is refused and Dan approves. `TestTheAppr
 There is no row for a relaxation (the person who instructed an agent approving the agent's draft): the set cannot say that every writer is an agent of the approver.
 A company of one person that lets a writer approve leaves the row out, and the set is still kept.
 
-z0 takes the `Via` from `Principal.Via` (a string) and records no other fact of a principal; the kind is not stored. A row reads `$request.kind` and `$actor.via`; nothing here makes only a person approve, since z0 cannot tell a person from an AI that holds
-the person's token ([auth.md](auth.md) "Who is calling"). An anonymous write (no actor) adds nobody. The set is the record of who wrote, not a promise that the
-approval is bound to the lines: that is the version (`Part()`, [relations.md](relations.md#a-part-of-a-whole)), which an approval carries as its If-Match.
+z0 takes the `Via` from `Principal.Via` (a string) and records no other fact of a principal; the kind is not stored. An anonymous write (no actor) adds nobody.
+A row reads `$request.kind` and `$actor.via`. Nothing here makes only a person approve, since z0 cannot tell a person from an AI that holds the person's token ([auth.md](auth.md) "Who is calling").
+
+The set is the record of who wrote, not a promise that the approval is bound to the lines: that is the version (`Part()`, [relations.md](relations.md#a-part-of-a-whole)), which an approval carries as its If-Match.
 
 **Records written before the resource kept writers.** The set holds the writers from the moment the resource opted in (or a `Part()` edge
 was added): an older row has NULL, and a NULL never lifts a deny row, so the row above refuses an approval of it to everyone. A table that needs the whole
@@ -599,39 +1151,122 @@ WHERE orders.id = w.id AND orders.z0_writers IS NULL;
 
 ## What a table sees of the request
 
-A row can name these sources of a request, besides `action` (the action, else the operation), `anonymous`, `kind` (`person`, `agent`, `service` or `unknown`), `at` and `writers`:
+A row can name these sources of a request. Every one of these atoms is judged once in Go, never in SQL.
 
-- `$request.handler`: the Name of the handler whose `api` made the request, or the name of the module that wrote as itself, the empty string (not NULL) when there is none, never NULL (so a deny row on one handler does not refuse a person). The reference `{"ref": "$request.handler"}` is NULL when there is none, so a record field compared with it matches nothing, a stored `""` included. It takes the comparisons of a string (`eq`, `ne`, `in`, `not_in`), like `$actor.id`. A name must be one the catalogue knows, beside its scopes: the Name of a handler the app registers (`z0.WithPlugin`, `z0_flow` among them). An unknown one (`z0_identty`) is refused when the version is saved, as an unknown scope is; a version in force whose handler has left the code stays in force, and the start warns `unknown_handler`. A Name beginning with `z0_` is core's alone (a contrib module's handler has a plain name, `identity`): every `WithPlugin` of one is refused at assembly. The example `internal/decision/apptest/testdata/examples/flow-approval.json` has a row `engine` (`handler` `z0_flow`, the actions `get`, `list`, `create`, `update` and `patch`: it deletes and restores nothing) in its tables for `flow_run`, `flow_step` and `flow_wait`, so the bookkeeping of the flow engine is not buried by closed by default; a client, another handler and the effect of a flow `call` (sent without the mark) are not let in by it.
+| Source | What it is |
+|---|---|
+| `$request.action` | the action, else the operation |
+| `$request.anonymous` | whether the request is a visitor's |
+| `$request.kind` | `person`, `agent`, `service` or `unknown`; never NULL |
+| `$request.at` | the instant |
+| `$request.writers` | the writers of the record ("Separation of duties") |
+| `$request.handler` | the handler that wrote, or `""` |
+| `$request.token` | the kind of the token |
+| `$request.scopes` | the scopes of the token |
+| `$request.amr` | how the login was proven |
+| `$request.auth_age` | the age of the login, in seconds |
+| `$actor.id`, `$actor.via` | who asks, and the agents they act through |
+| `$actor.owner` | whether the actor is an owner of the app |
+| `$actor.present` | true when the request has an actor, false when it has none, never NULL: test it for "not signed in" (`$request.anonymous` says "a visitor") |
 
-- `$request.token`: the kind of the token the request carries, one of `session`, `access`, `key`, `oauth`, `delegation` or `run`; NULL when there is no token, or the issuer set a kind outside the list (so a row that tests it fails closed). contrib/identity sets `access` on a login's token and on a token issued to a client alike (a row tells the two apart by `$actor.via` or the kind, never by the token) and `key` on a key; `session` for a person's own browser: at the pages of the application (`Identity.Session`), and on the question the consent page asks; `run` is set by core's flow driver, never by a verifier. `oauth` and `delegation` are words for an app's own verifier; contrib/identity/oidc never copies a `token_kind` claim from an outside issuer, so an outside token reads NULL (and a deny row on it refuses).
-- `$request.scopes`: the scopes of the token, a set. A token with no scopes has the known empty set; no token has NULL. The set takes `has` and `lacks` of ONE literal scope, the set operators of ["Sets"](#sets), and `eq null` and `ne null`; `has` and `lacks` stand only on a set; a scope must be one the catalogue knows: those of the operations of the schemas, and the ones the schemas declare in `Scopes() []string` (for example `notes:write` of a `Note` that declares it). An unknown scope name is refused when the version is saved.
-- `$request.amr`: how the login of the token was proven (RFC 8176), a set of method names (contrib/identity writes `pwd`, `email`, `otp` and `mfa`); `has` and `lacks` of one name, and `eq null` and `ne null`. The names are closed by the modules that declare them with `Plugin.LoginMethods` (contrib/identity declares its four): a version that names another (`has "mfa "`, a typo) is refused at save, like a scope no resource declares, and one already in force that names one closes its resource at the next start. While no module declares any, the names are an open string (an app on an outside issuer alone: the methods are that issuer's own), so a version that names another is saved. NULL for a request with no token and for a token that says nothing of it (a key, an outside issuer's token); a `client_credentials` token has the known empty set. contrib/identity sets it on its login tokens and on the browser session the consent question is asked for.
-- `$request.auth_age`: the whole seconds from the login of the token (`auth_time`) to the request, an int (`lt`, `lte`, `gt`, `gte`); NULL when the token has no `auth_time`. A `client_credentials` token has one, the time it was issued, so a row that means a person's fresh login asks `amr` or the kind too, never the age alone. `auth_time` is read as contrib/identity sets it (`int64`) and as an outside issuer's claim decodes from JSON (`float64`, `json.Number`; a fraction of a second is dropped); `amr` only as a `[]string`, so an outside token's decoded `amr` (`[]any`) is NULL and a verifier that means it sets that type. An action for a person with a fresh second factor is a row of data: `internal/decision/apptest/testdata/examples/confirm-mfa.json`.
+**A row that allows the kind `unknown` admits a caller with no sign-in too**, the anonymous visitor included: a request with no kind reads as `unknown`.
+Add an atom on `$request.anonymous` or `$actor.present` when a row is for the signed-in. A visitor is admitted only by a row marked `"anonymous": true`, whatever the row reads.
 
-**Step-up.** When a table refuses a request (`forbidden`, never `undetermined`) whose token has a non-empty `amr`, core asks the same
-table again, on the same record, with one fact changed at a time: `amr` `pwd otp mfa`, then a login of age 0, then both. If one allows,
-the answer is `401 insufficient_user_authentication` (RFC 9470) with the `decision` and the `row` of the refusal and a challenge that asks
-for it (`acr_values="http://schemas.openid.net/pape/policies/2007/06/multi-factor"`, `max_age="0"`, or both); else the plain 403. The
-re-ask only reads, and no table output asks for it. A key (`amr` NULL) and a `client_credentials` token (`amr` empty) never get a
-challenge. A row on the request alone challenges a list and a get; a row on a record field is a filter (the record is absent from a list
-and a get of it is 404, with no challenge); a write the re-ask lifts on a record the caller reads is the 401, and its control stays in
-`_controls`. Over `/mcp` a lifted refusal stays the plain 403. To require MFA, write a row on the table of `session` (the login), never a
-deny on every table: a deny on every table locks out keys and agents (they never carry `amr mfa`) and leaves a person with no factor no way
-to enrol one, where a row on `session` makes the login ask for the enrolment ([identity.md](identity.md), "A forced enrolment"; the pages
-show `mfa_enrol`). A row on `amr` without `auth_age` lets an agent through for the whole life of its token. A row on `otp` rather than on
-`mfa` also accepts a mail login with a recovery code (`["email","otp"]`: mailbox plus a recovery code, no authenticator). A person who lost
-the factor is let back by an admin's reset (the action `reset_factors` of `user`; the command `z0identity mfa reset` is gone); a table that shuts out everyone but the owners is replaced through the API by an owner, and one that shuts the owners out too is replaced by declaring a set of owners that was never declared before ("The first policy"), which puts core's tables back in force.
-- `$actor.id`: the id of the actor, NULL with no actor (then folded). It takes `eq`, `ne`, `in` and `not_in` (a list of 1 to 200 ids); against constants it is judged once.
-  A flow is named by `{"flow": "<name>"}` where an id may stand (the value of `eq` and `ne`, a member of `in` and `not_in`); the save replaces it with the id of the live flow of that name, so the table holds the id and the judge never sees a name (a rename moves nothing; a flow deleted and made again of the same name inherits nothing). A name no flow has, or a flow the saver may not `get`, is `unknown_flow` (one answer for both); the object anywhere else is `flow_ref_misplaced`. The stamps `created_by` and `updated_by` (and `$old.` and `$new.` of them) take it the same way: a run writes as its flow, so "a run of flow F wrote this record" is `{"field": "created_by", "eq": {"flow": "F"}}`, which no other service client matches (`created_kind eq service` would). A `WithSeed` table names a seed flow by its name, as an API save does, and the start judges by it resolved (the owner resolve, the seed records); a name no flow of the store has keeps that table closed there, and at the first install the save of the table refuses it (`unknown_flow`), so the start stops.
-- `$actor.via`: the ids an actor acts through, a set (`has` and `lacks`, and the set operators of ["Sets"](#sets); `{"flow": "<name>"}` stands as a value of `has` and `lacks`, as above). A person acting for themselves has the empty set, a person acting through an agent has the agent's id; with no actor it is NULL.
-  It is also the list of an `in` or a `not_in`: `{"field":"created_by","in":{"ref":"$actor.via"}}` ("the record was created by an agent this
-  request came through"). As a list it is never NULL: with no agent, and with no actor, it is `[]`, where `in` is false and `not_in`
-  true even on an empty field; on a non-empty list an empty field is neither (a deny row on it refuses). Both stores judge it alike.
-- `$actor.owner`: whether the actor is an owner of the app now: its id is one of the set declared last (`Z0_OWNER`, `<app> init --owner`; ["The first policy"](#the-first-policy)). `{"field": "$actor.owner", "eq": true}` in a row, in an input or in the `where` of one. It names nobody, so no table is edited at a hand-over: the old owner's next request is refused by such a row and the new owner's is served, a session opened before included. It is a fact and no role: what an owner may do is what your rows say.
-  The actor is asked, as `$actor.id` is: an agent that acts for an owner is one, and the run of a flow, a service and a visitor are not (add [the direct row](#the-direct-row) for the owner in person). It is false with no actor and when nobody was ever declared, and NULL when the set cannot be read: then an allow row on it grants nothing and a deny row on it refuses.
-  It is read when the request is judged, in the transaction of the request, and is kept in no compiled table, no token and no run. A write that was judged before a hand-over committed may commit after it, as the one that came first; the same write begun after it is judged by the new set.
-- `$actor.present`: true when the request has an actor, false when it has none, never NULL; test it for "not signed in" (`$request.anonymous` says "a visitor").
-The kind of the caller is never NULL: a request with no kind reads as `unknown`. A row that allows `unknown` therefore also admits a caller with no sign-in, the anonymous visitor included; add an atom on `$request.anonymous` or `$actor.present` when a row is for the signed-in (a visitor is admitted only by a row marked `"anonymous": true`, whatever the row reads). Every one of these atoms is judged once in Go, never in SQL.
+### The handler of a request
+
+`$request.handler` is the Name of the handler whose `api` made the request, or the name of the module that wrote as itself. It is the empty string (not NULL) when there is none, so a deny row on one handler does not refuse a person.
+
+- It takes the comparisons of a string (`eq`, `ne`, `in`, `not_in`), like `$actor.id`.
+- The reference `{"ref": "$request.handler"}` is NULL when there is none, so a record field compared with it matches nothing, a stored `""` included.
+- **A name must be one the catalogue knows**, beside its scopes: the Name of a handler the app registers (`z0.WithPlugin`, `z0_flow` among them). An unknown one (`z0_identty`) is refused when the version is saved, as an unknown scope is.
+  A version in force whose handler has left the code stays in force, and the start warns `unknown_handler`.
+- A Name beginning with `z0_` is core's alone (a contrib module's handler has a plain name, `identity`): every `WithPlugin` of one is refused at assembly.
+- **The bookkeeping of the flow engine needs a row**, or closed by default buries it. The example `internal/decision/apptest/testdata/examples/flow-approval.json` has a row `engine` in its tables for `flow_run`, `flow_step` and `flow_wait`:
+  `handler` `z0_flow`, the actions `get`, `list`, `create`, `update` and `patch` (it deletes and restores nothing).
+  It lets in no client, no other handler and not the effect of a flow `call`, which is sent without the mark.
+
+### The token and the login
+
+**`$request.token`** is the kind of the token the request carries. It is NULL when there is no token, or the issuer set a kind outside the list, so a row that tests it fails closed.
+
+| Kind | Who sets it |
+|---|---|
+| `access` | contrib/identity, on a login's token and on a token issued to a client alike: a row tells the two apart by `$actor.via` or the kind, never by the token |
+| `key` | contrib/identity, on a key |
+| `session` | contrib/identity, for a person's own browser: at the pages of the application (`Identity.Session`), and on the question the consent page asks |
+| `run` | core's flow driver, never a verifier |
+| `oauth`, `delegation` | an app's own verifier |
+
+contrib/identity/oidc never copies a `token_kind` claim from an outside issuer, so an outside token reads NULL, and a deny row on it refuses.
+
+**`$request.scopes`** is a set. A token with no scopes has the known empty set; no token has NULL.
+
+- It takes `has` and `lacks` of ONE literal scope, the set operators of ["Sets"](#sets), and `eq null` and `ne null`. `has` and `lacks` stand only on a set.
+- A scope must be one the catalogue knows: those of the operations of the schemas, and the ones the schemas declare in `Scopes() []string` (for example `notes:write` of a `Note` that declares it). An unknown scope name is refused when the version is saved.
+
+**`$request.amr`** is how the login of the token was proven (RFC 8176), a set of method names. It takes `has` and `lacks` of one name, and `eq null` and `ne null`.
+
+- contrib/identity writes `pwd`, `email`, `otp`, `hwk` and `mfa`, on its login tokens and on the browser session the consent question is asked for.
+- NULL for a request with no token and for a token that says nothing of it (a key, an outside issuer's token). A `client_credentials` token has the known empty set.
+- **The names are closed by the modules that declare them** with `Plugin.LoginMethods` (contrib/identity declares its five). A version that names another (`has "mfa "`, a typo) is refused at save, like a scope no resource declares.
+  One already in force that names one closes its resource at the next start.
+- While no module declares any, the names are an open string (an app on an outside issuer alone: the methods are that issuer's own), so a version that names another is saved.
+
+**`$request.auth_age`** is the whole seconds from the login of the token (`auth_time`) to the request, an int (`lt`, `lte`, `gt`, `gte`). It is NULL when the token has no `auth_time`.
+
+- **A row that means a person's fresh login asks `amr` or the kind too, never the age alone**: a `client_credentials` token has an `auth_time`, the time it was issued.
+- An action for a person with a fresh second factor is a row of data: `internal/decision/apptest/testdata/examples/confirm-mfa.json`.
+- `auth_time` is read as contrib/identity sets it (`int64`) and as an outside issuer's claim decodes from JSON (`float64`, `json.Number`; a fraction of a second is dropped).
+- `amr` is read only as a `[]string`, so an outside token's decoded `amr` (`[]any`) is NULL, and a verifier that means it sets that type.
+
+### Step-up
+
+**When a stronger or fresher login would be allowed, the refusal asks for it.** The answer is `401 insufficient_user_authentication` (RFC 9470) with the `decision` and the `row` of the refusal, and a challenge:
+`acr_values="http://schemas.openid.net/pape/policies/2007/06/multi-factor"`, `max_age="0"`, or both.
+Else it is the plain 403.
+
+To know it, when a table refuses a request (`forbidden`, never `undetermined`) whose token has a non-empty `amr`, core asks the same table again, on the same record, with one fact changed at a time: `amr` `pwd otp mfa`, then a login of age 0, then both.
+The re-ask only reads, and no table output asks for it.
+
+- **To require MFA, write a row on the table of `session` (the login), never a deny on every table.** A deny on every table locks out keys and agents (they never carry `amr mfa`) and leaves a person with no factor no way to enrol one.
+  A row on `session` makes the login ask for the enrolment ([identity.md](identity.md), "A forced enrolment"; the pages show `mfa_enrol`).
+- **A row on `amr` without `auth_age` lets an agent through** for the whole life of its token.
+- **A row on `otp` rather than on `mfa` also accepts a mail login with a recovery code**: `["email","otp"]`, mailbox plus a recovery code, no authenticator.
+- A key (`amr` NULL) and a `client_credentials` token (`amr` empty) never get a challenge. Over `/mcp` a lifted refusal stays the plain 403.
+- A row on the request alone challenges a list and a get. A row on a record field is a filter: the record is absent from a list and a get of it is 404, with no challenge.
+  A write the re-ask lifts on a record the caller reads is the 401, and its control stays in `_controls`.
+
+**The way back in.** A person who lost the factor is let back by an admin's reset (the action `reset_factors` of `user`; the command `z0identity mfa reset` is gone).
+A table that shuts out everyone but the owners is replaced through the API by an owner.
+One that shuts the owners out too is replaced by declaring a set of owners that was never declared before ("The first policy"), which puts core's tables back in force.
+
+### The actor
+
+**`$actor.id`** is the id of the actor, NULL with no actor (then folded). It takes `eq`, `ne`, `in` and `not_in` (a list of 1 to 200 ids); against constants it is judged once.
+
+**A flow is named by `{"flow": "<name>"}`** where an id may stand: the value of `eq` and `ne`, a member of `in` and `not_in`. The save replaces it with the id of the live flow of that name, so the table holds the id and the judge never sees a name.
+
+- A rename moves nothing; a flow deleted and made again of the same name inherits nothing.
+- A name no flow has, or a flow the saver may not `get`, is `unknown_flow` (one answer for both). The object anywhere else is `flow_ref_misplaced`.
+- The stamps `created_by` and `updated_by` (and `$old.` and `$new.` of them) take it the same way. A run writes as its flow, so "a run of flow F wrote this record" is `{"field": "created_by", "eq": {"flow": "F"}}`.
+  No other service client matches it, as `created_kind eq service` would.
+- **A `WithSeed` table** names a seed flow by its name, as an API save does, and the start judges by it resolved (the owner resolve, the seed records). A name no flow of the store has keeps that table closed there.
+  At the first install the save of the table refuses it (`unknown_flow`), so the start stops.
+
+**`$actor.via`** is the ids an actor acts through, a set: `has` and `lacks`, and the set operators of ["Sets"](#sets). `{"flow": "<name>"}` stands as a value of `has` and `lacks`, as above.
+A person acting for themselves has the empty set, a person acting through an agent has the agent's id; with no actor it is NULL.
+
+- It is also the list of an `in` or a `not_in`: `{"field":"created_by","in":{"ref":"$actor.via"}}` ("the record was created by an agent this request came through").
+- As a list it is never NULL: with no agent, and with no actor, it is `[]`, where `in` is false and `not_in` true even on an empty field. On a non-empty list an empty field is neither (a deny row on it refuses). Both stores judge it alike.
+
+**`$actor.owner`** is whether the actor is an owner of the app now: its id is one of the set declared last (`Z0_OWNER`, `<app> init --owner`; ["The first policy"](#the-first-policy)).
+`{"field": "$actor.owner", "eq": true}` stands in a row, in an input or in the `where` of one. It is a fact and no role: what an owner may do is what your rows say.
+
+- **It says who the actor is, not who asks.** An agent that acts for an owner is one, and the run of a flow, a service and a visitor are not. Add [the direct row](#the-direct-row) for the owner in person.
+- **It names nobody, so no table is edited at a hand-over.** The old owner's next request is refused by such a row and the new owner's is served, a session opened before included.
+- It is false with no actor and when nobody was ever declared, and NULL when the set cannot be read: then an allow row on it grants nothing and a deny row on it refuses.
+- It is read when the request is judged, in the transaction of the request, and is kept in no compiled table, no token and no run.
+  A write that was judged before a hand-over committed may commit after it, as the one that came first; the same write begun after it is judged by the new set.
 
 ### The direct row
 
@@ -642,17 +1277,50 @@ There is no `$actor.direct` (and no `$actor.writer` or `$actor.writer_via`: a ro
   {"field": "$request.token", "in": ["session", "access", "key", "oauth"]}]}
 ```
 
-The first conjunct says the chain of agents is empty (an empty set does not intersect itself), the second that the token kind is one a person's own login makes. A row that is true for these and no other request: an agent acting for the person fails the first; a flow run (token kind `run`), the engine's own reads (a principal with claims but no `token_kind`), a principal that code passes to `z0.As` or `z0.AsHandlerFor` (both drop `token_kind`, `auth_time` and `amr`: only a verifier sets them), a `delegation`, a kind outside the list and a request with no token kind fail the second, whatever the chain (so the verifier of an app whose rows use it sets `token_kind` on a login); with no actor the first is NULL, so an allow row is not kept. Test it where a person must act in person, beside `$request.kind eq person`, because the kind is the token's and a person who acts through an agent keeps it, and a machine passes both conjuncts: a `client_credentials` token (no Via, token `access`) and a service key (no Via, token `key`). A deny row says it the other way round, the `any` of the two negations: `{"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}}, {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}` fires for every request that is not a direct login, and for one it cannot judge (a NULL denies).
+- **The first conjunct** says the chain of agents is empty: an empty set does not intersect itself.
+- **The second** says that the token kind is one a person's own login makes. Only a verifier sets it, so the verifier of an app whose rows use it sets `token_kind` on a login.
+
+**Test it beside `$request.kind eq person`** where a person must act in person. The kind is the token's, and a person who acts through an agent keeps it.
+And a machine passes both conjuncts: a `client_credentials` token (no Via, token `access`) and a service key (no Via, token `key`).
+
+What it refuses:
+
+| Request | Fails |
+|---|---|
+| an agent acting for the person | the first |
+| a flow run (token kind `run`), a `delegation`, a kind outside the list, a request with no token kind | the second, whatever the chain |
+| the engine's own reads: a principal with claims but no `token_kind` | the second |
+| a principal that code passes to `z0.As` or `z0.AsHandlerFor`: both drop `token_kind`, `auth_time` and `amr` | the second |
+| one with no actor | the first is NULL, so an allow row is not kept |
+
+A deny row says it the other way round, the `any` of the two negations. It fires for every request that is not a direct login, and for one it cannot judge (a NULL denies):
+
+```json
+{"any": [{"field": "$actor.via", "intersects": {"ref": "$actor.via"}},
+  {"field": "$request.token", "not_in": ["session", "access", "key", "oauth"]}]}
+```
 
 ### A module's rows
 
-A module of the app may write core's resources as its handler itself (`z0.Do(ctx, z0.AsHandler(m), ...)`, [outbox.md](outbox.md) "A module's own writes"), and that handler has only the authority the rows give it. Its request has no actor, the kind `unknown` and `$request.handler` the name the handler was registered under, so a row that admits it names the handler and never the kind: a row on `$request.kind eq service` does not admit it, and a table that has no row for it refuses it. The app registers it with `z0.WithPlugin(z0.Plugin{Name: name, Handler: z0.Handler{Needs: needs}})`, which lists in `Need{Resource, Op}` each write the handler makes (Op is a write operation, the name of an action of the resource, which a row asks by that name: `Need{"invoice", "approve"}`, or `get`: the read of a record as the handler, which check A of a handler's write makes of the target of an edge it names, `Need{"user", z0.OpGet}`; a name that is none of them is refused at assembly); the start of the app (`New`, `Run`) asks the table in force of each Need and refuses to run, naming every one with no row, for example:
+A module of the app may write core's resources as its handler itself (`z0.Do(ctx, z0.AsHandler(m), ...)`, [outbox.md](outbox.md) "A module's own writes"), and that handler has only the authority the rows give it.
+
+**A row that admits it names the handler and never the kind.** Its request has no actor, the kind `unknown`, and `$request.handler` the name the handler was registered under.
+A row on `$request.kind eq service` does not admit it, and a table that has no row for it refuses it.
+
+**The start asks for the rows.** The app registers the handler with `z0.WithPlugin(z0.Plugin{Name: name, Handler: z0.Handler{Needs: needs}})`, which lists in `Need{Resource, Op}` each write the handler makes. Op is one of:
+
+- a write operation;
+- the name of an action of the resource, which a row asks by that name: `Need{"invoice", "approve"}`;
+- `get`, the read of a record as the handler, which check A of a handler's write makes of the target of an edge it names: `Need{"user", z0.OpGet}`.
+
+A name that is none of them is refused at assembly. The start of the app (`New`, `Run`) asks the table in force of each Need and refuses to run, naming every one with no row, for example:
 
 ```text
 the handler "ledger" has no row: no row of the table of invoice admits it to create; write one for $request.handler = "ledger"
 ```
 
-The same check is asked when a version of a table is activated, in the activation's transaction, on the version being activated: an activation that would leave a registered handler's Need with no row (or with a row that denies it) is refused with a 422 that names the handler and the Need, and the table in force stays. So no owner can put in force a table that stops the next start (the check asks with no record, so a deny that names a field of the record is not seen: see the hand-over in the owners section).
+**An activation asks too**, in its transaction, on the version being activated. One that would leave a registered handler's Need with no row (or with a row that denies it) is refused with a 422 that names the handler and the Need, and the table in force stays.
+So no owner can put in force a table that stops the next start. The check asks with no record, so a deny that names a field of the record is not seen ("Declaring the owners, and a hand-over").
 
 The row that fixes it, for a module `ledger` that creates and updates `invoice`:
 
@@ -660,100 +1328,168 @@ The row that fixes it, for a module `ledger` that creates and updates `invoice`:
 {"key": "ledger", "when": {"all": [{"field": "$request.handler", "eq": "ledger"}, {"field": "$request.action", "in": ["create", "update"]}]}, "then": {"effect": "allow"}}
 ```
 
-The check reads the table without a record, so a row that needs one (a condition on a field) counts as present; a deny row that matches is reported as "denied". A write the rows refuse later (a row removed or a deny row added after the start) fails the `Do` with `ErrForbidden` and is logged with the module, the resource and the operation; on a record the rows do not let the module read it fails with `ErrNotFound` (as for a person: a caller who may not read a record is not told it exists) and is logged the same way, at warning level. A name is the module's alone: `WithPlugin` of the same name, two modules of one name and the flow engine's name are refused at the start. A row must name its handler: with no `$request.handler` atom it does not tell a handler from a client.
+**Write the rows of a module for each resource and each action it writes, never on `$request.handler` alone**: a row on the handler alone lets every Hook that runs in its `Do` write anything the row covers.
+And a row must name its handler: with no `$request.handler` atom it does not tell a handler from a client.
 
-The writes a Hook asks for (its `Writer`) inside a module's `Do` are the module's own: they keep its mark, are judged under the same rows, and have the write that asked for them as `Outer`. A Hook of another resource, a third party's too, that asks for a write the module has no row for is refused, and the `Do` fails with `ErrForbidden`. So write the rows of a module for each resource and each action it writes, never on `$request.handler` alone: a row on the handler alone lets every Hook that runs in its `Do` write anything the row covers. (The writes a Hook asks for inside a handler's `api` call are judged unmarked, as before.)
+- **What the check sees.** It reads the table without a record, so a row that needs one (a condition on a field) counts as present. A deny row that matches is reported as "denied".
+- **A write the rows refuse later** (a row removed or a deny row added after the start) fails the `Do` with `ErrForbidden` and is logged with the module, the resource and the operation.
+  On a record the rows do not let the module read it fails with `ErrNotFound`, as for a person (a caller who may not read a record is not told it exists), and is logged the same way, at warning level.
+- **A name is the module's alone**: `WithPlugin` of the same name, two modules of one name and the flow engine's name are refused at the start.
+- **The writes a Hook asks for** (its `Writer`) inside a module's `Do` are the module's own: they keep its mark, are judged under the same rows, and have the write that asked for them as `Outer`.
+  A Hook of another resource, a third party's too, that asks for a write the module has no row for is refused, and the `Do` fails with `ErrForbidden`.
+  The writes a Hook asks for inside a handler's `api` call are judged unmarked.
 
 ### A fact a module checked itself
 
-A module that checks a fact with its own code (a code it sent, a one-time password it verified) writes the result as itself, and no table decides it: `Handler.Confirms` lists the actions of the handler's `Only` that confirm such a fact (`z0.Need{Resource, Op: action}`). The handler's own write of one is admitted before any row is asked, so no row, allow or deny, and no `Need` for it; the app's tables stay about people. It is admitted only when all of these hold: the write is a PATCH of that action (a route to it, `Tx.Action`, or a PATCH whose edge is that action; a PUT that makes the edge goes to the rows); its `Only` owner is the request's handler; nobody is behind the request (no actor, no agent, the kind `unknown`, and not a visitor: `AsHandlerFor` with a person, an agent or the empty principal goes to the rows); it is an outer write (a Hook's write inside the module's `Do` goes to the rows); and the record holds no effect of another action of the resource (another action's Input or edge goes to the rows). A missing record is still 404, and the version, the key check of `Only` and the check of the token still run. An action of `Only` that is not in `Confirms` (an administrator's `disable`, an `invite`) is judged by the rows as before, so give it a row and list it in `Needs`. New refuses a `Confirms` entry that is a write operation, or is not in the same handler's `Only`.
+A module that checks a fact with its own code (a code it sent, a one-time password it verified) writes the result as itself, and no table decides it.
+`Handler.Confirms` lists the actions of the handler's `Only` that confirm such a fact (`z0.Need{Resource, Op: action}`). The handler's own write of one is admitted before any row is asked, so it needs no row, allow or deny, and no `Need`. The app's tables stay about people.
+
+It is admitted only when all of these hold, and else goes to the rows:
+
+- **The write is a PATCH of that action**: a route to it, `Tx.Action`, or a PATCH whose edge is that action. A PUT that makes the edge is not.
+- Its `Only` owner is the request's handler.
+- **Nobody is behind the request**: no actor, no agent, the kind `unknown`, and not a visitor. `AsHandlerFor` with a person, an agent or the empty principal is not.
+- It is an outer write: a Hook's write inside the module's `Do` is not.
+- The record holds no effect of another action of the resource, its Input or its edge.
+
+What stays:
+
+- A missing record is still 404, and the version, the key check of `Only` and the check of the token still run.
+- An action of `Only` that is not in `Confirms` (an administrator's `disable`, an `invite`) is judged by the rows, so give it a row and list it in `Needs`.
+- New refuses a `Confirms` entry that is a write operation, or is not in the same handler's `Only`.
 
 ### The record in an aggregate
 
-A condition in the `where` of an aggregate may compare with a field of the record asked, `{"field": "team_id", "eq": {"ref": "$record.team_id"}}`, so "a member of the team of this record" is an input of data: `{"name": "member", "value": {"count": {"resource": "membership", "where": {"all": [{"field": "team_id", "eq": {"ref": "$record.team_id"}}, {"field": "user", "eq": {"ref": "$actor.id"}}, {"field": "active", "eq": true}]}}}}`, read by the row as `{"field": "$input.member", "gte": 1}`. The reference is the value of a comparison (`eq`, `gt`, `gte`, `lt`, `lte`), the related field on the left, nothing else (not an `in`, a row or an input that reads no record); the field exists on the resource and is of the kind of the related field, and a Secret field is refused. An order needs an int, a decimal, a time or a date on both sides: `{"field": "approval_limit", "gte": {"ref": "$record.amount"}}` is "a seat whose limit covers this amount". Two decimals are compared as the numbers they are, whatever the scale of each column. A NULL on either side matches nothing: a record with no team is read by nobody, a membership with no team grants nothing, and a seat with no limit approves nothing. A list and a get run it as one correlated subquery in the statement of the scope, so a record the rule refuses can be neither counted, filtered nor ordered. A create judges the new record; an update, a patch and a named action judge the new record and the stored one (a patch is the stored record merged with the patch); a delete and a restore the stored one; each item of a `/batch` is judged on what the items before it wrote, in the same transaction, which is also where the related records are read. The aggregate counts as one in the bounds.
+A condition in the `where` of an aggregate may compare with a field of the record asked. So "a member of the team of this record" is an input of data, read by the row as `{"field": "$input.member", "gte": 1}`:
 
-`{"ref": "$actor.id"}` is also the value of `eq` or `in` against a reference field, `id` included (`record.id eq $actor.id`: the record the actor is). An actor id that is a UUID is compared in lower case, as a reference is stored. One that is not a UUID names no record: it is bound as the nil UUID, which no record holds, so an allow row matches nothing and a deny row still fires on a NULL reference. A client may choose the id of a create, except on a resource that declares `Actor()` (a flow, a user, a key: z0 draws their ids, so no record of another resource can wear an actor's id); so `record.id eq $actor.id` names the actor's record on those resources, and on any other only where create of that resource is the provisioner's, or its create row says `id eq $actor.id`.
+```json
+{"name": "member", "value": {"count": {"resource": "membership", "where": {"all": [
+  {"field": "team_id", "eq": {"ref": "$record.team_id"}}, {"field": "user", "eq": {"ref": "$actor.id"}}, {"field": "active", "eq": true}]}}}}
+```
+
+- **Where it stands.** The reference is the value of a comparison (`eq`, `gt`, `gte`, `lt`, `lte`), the related field on the left, nothing else: not an `in`, a row or an input that reads no record.
+- **The field** exists on the resource and is of the kind of the related field, and a Secret field is refused. An order needs an int, a decimal, a time or a date on both sides:
+  `{"field": "approval_limit", "gte": {"ref": "$record.amount"}}` is "a seat whose limit covers this amount". Two decimals are compared as the numbers they are, whatever the scale of each column.
+- **A NULL on either side matches nothing**: a record with no team is read by nobody, a membership with no team grants nothing, and a seat with no limit approves nothing.
+- **A list and a get** run it as one correlated subquery in the statement of the scope, so a record the rule refuses can be neither counted, filtered nor ordered. The aggregate counts as one in the bounds.
+
+**Which record is judged:**
+
+| The write | The record |
+|---|---|
+| a create | the new one |
+| an update, a patch and a named action | the new one and the stored one (a patch is the stored record merged with the patch) |
+| a delete and a restore | the stored one |
+| an item of a `/batch` | what the items before it wrote, in the same transaction, which is also where the related records are read |
+
+**`{"ref": "$actor.id"}` against a reference field** is also the value of `eq` or `in`, `id` included (`record.id eq $actor.id`: the record the actor is).
+
+- An actor id that is a UUID is compared in lower case, as a reference is stored. One that is not a UUID names no record: it is bound as the nil UUID, which no record holds, so an allow row matches nothing and a deny row still fires on a NULL reference.
+- **A client may choose the id of a create**, except on a resource that declares `Actor()` (a flow, a user, a key): z0 draws their ids, so no record of another resource can wear an actor's id.
+  So `record.id eq $actor.id` names the actor's record on those resources. On any other it does only where create of that resource is the provisioner's, or its create row says `id eq $actor.id`.
 
 ## What stays code and why
 
 A policy kept as data leaves no rule of who may do what in Go. What remains is mechanism, each part with the reason it cannot be a row:
 
-- **Fail closed**: a resource with no table in force is closed (403 over every road); a table that cannot be computed refuses; a head that cannot be read refuses. The reason is that a missing or broken table must never read as permission. With no version in force every resource is closed, and the way in is the first tables. The assembly gives every resource the one judge before the app serves, so no public way of building an app (`z0.New`, `z0.Run`, a public `Route`, the batch, MCP and the named actions) reaches a resource with no table.
-- **Attenuation of a key**: a key's scopes and audiences stay within its minter's at the mint, its kind is never above its minter's and never `person`, a minter reached through an agent never mints (the chain is not recorded on the key), and a key never makes a key. The rows of `api_key` say who may mint; the code only limits what a row can grant, because a row that could widen a key beyond its maker would make the mint a way round every other row. The fresh login of a mint (a login older than 10 minutes gets the 401 step-up) is the module's too.
-- **The question of a settings write**: the Hook of the settings resource asks the rows about a write first (`z0.ErrAsRule`) and answers the same 403 for every key, so the answer does not tell which keys are Redacted or exist. Who may write which key, and who reveals a Redacted value, are rows; the scope of a write is the one core derives for the operation.
-- **The first tables and the order of an activation**: `activate` is judged by the table in force before it, never by the candidate, and the first tables are put in force by the seed at start; a table cannot say this about itself.
-- **The actions of other modules** (`cancel` of an `approval_request`, for one) are ordinary actions judged by the rows of their resource: `$request.action` is the action's name, whatever the route (the edits the hook makes with it are asked as the action), and a deny row that fires on it refuses it. Who may cancel, how many votes count, who must be apart from whom and whether the caller is a person acting for themselves are rows, never the module's code. A deny row that cannot be decided (a NULL) denies; a resource no table names is closed, so with no table in force nobody acts.
+- **Fail closed**, because a missing or broken table must never read as permission.
+  - A resource with no table in force is closed (403 over every road), a table that cannot be computed refuses, and a head that cannot be read refuses.
+  - With no version in force every resource is closed, and the way in is the first tables.
+  - The assembly gives every resource the one judge before the app serves. So no public way of building an app (`z0.New`, `z0.Run`, a public `Route`, the batch, MCP and the named actions) reaches a resource with no table.
+- **Attenuation of a key.** The rows of `api_key` say who may mint; the code only limits what a row can grant, because a row that could widen a key beyond its maker would make the mint a way round every other row.
+  - A key's scopes and audiences stay within its minter's at the mint, and its kind is never above its minter's and never `person`.
+  - A minter reached through an agent never mints (the chain is not recorded on the key), and a key never makes a key.
+  - The fresh login of a mint (a login older than 10 minutes gets the 401 step-up) is the module's too.
+- **The question of a settings write**: the Hook of the settings resource asks the rows about a write first (`z0.ErrAsRule`) and answers the same 403 for every key, so the answer does not tell which keys are Redacted or exist.
+  Who may write which key, and who reveals a Redacted value, are rows; the scope of a write is the one core derives for the operation.
+- **The first tables and the order of an activation**: `activate` is judged by the table in force before it, never by the candidate, and the first tables are put in force by the seed at start. A table cannot say this about itself.
+- **The actions of other modules** (`cancel` of an `approval_request`, for one) are ordinary actions judged by the rows of their resource, never the module's code.
+  `$request.action` is the action's name, whatever the route (the edits the hook makes with it are asked as the action), and a deny row that fires on it refuses it.
+  Who may cancel, how many votes count, who must be apart from whom and whether the caller is a person acting for themselves are rows.
+  A deny row that cannot be decided (a NULL) denies. A resource no table names is closed, so with no table in force nobody acts.
 - **The start probe is a snapshot**: the check of a no-user request runs once at start, against the version then in force. An activation while a no-auth app is serving can open it with no restart; run an app that serves the public behind `WithAuth`.
 
 ## What a policy does not do
 
-- **The ceiling of the core: a bounded tree of conditions.** What a table allows for an action is an AND of conditions, and `any` (OR) and
-  `all` (AND) nest inside it, up to 4 levels, 327 conditions (every node of the tree, an `any` and an `all` too) and 16 aggregates or lists that name the record judged, or read one that does, for each action (a read of nothing but the actor and the request counts only its conditions; a read used in several places counts once, but one whose copies written out, each input it reads in full at each use, pass 327 nodes is refused too; a `path` walks at most K steps, `z0.policy.path_depth`, default 64; a permission table has no row limit: its rows are bounded by these, for each action, and its document by 256 KiB, the document as saved, each number counted as the store writes it, its exponent written out (`1e999` counts 1,000 bytes), so neither the judge nor an evaluate measures the stored version again; a value table has no row limit either: its document is bounded by 256 KiB, and the reads its rows make by 16 reads and 327 conditions counted at save over all its rows (each row with its inputs written out in full, its distinct reads, nested ones and those of nothing but the caller's inputs too, and, for a row that reads, all its conditions; a read two rows share counts in each, as an evaluate asks it for each row), so a price list of literal rows saves at any length; within 256 KiB a table cannot bind PostgreSQL's 65,535 parameters of a statement (327 rows of a 200-value `in` take 284,136 bytes), and a statement over them, a scope with its filters, is refused 422 `too_many_parameters` by the store; this is the one statement of these bounds, and the numbers are tuning, not promises); a table that needs more is refused when it is saved. A `not` is a node and a level, as an `any` is, and three-valued like SQL: `not` of a NULL is NULL, so a NULL is outside
-  what an allow row keeps, and a deny row fires on it too. A set value counts as a node. There are no per-grant
-  attributes either: "does grant A cover grant B" is a question for your own code, not a runtime need of the core. See "Own, shared
-  or covered by a grant".
-- **Accepted disclosures.** A delete counts every live record that names the one deleted, the ones the actor cannot see
-  too, so a 409 `referenced` can tell that an invisible record exists (check B). A create that carries an id of its own,
-  which exists outside the actor's reach, answers 409 `unique_conflict`. Both stay.
-  A `Unique()` field, a one-to-one edge or a unique tuple (`Indexes()`) tells an actor the same: a create, an update, a patch or a
-  restore with a value, or a pair, that a record they cannot see holds answers 409 `unique_conflict`, and any other value is
-  accepted. A `Unique()` value is global. For a value that is unique within a company, declare a unique tuple that includes the company
-  (`Indexes()` with the edge to it): it works today, and the per-company index costs little (30 MB against 21 MB at 1,000,000 rows, at the same speed).
-  A record whose edge names a target that has left the actor's reach can still be read, patched and deleted: a write that keeps the edge
-  reads nothing of the target, and one that names it answers 400 `unknown_reference`, as for an absent target
+- **The ceiling of the core: a bounded tree of conditions.** What a table allows for an action is an AND of conditions, and `any` (OR) and `all` (AND) nest inside it. A table that needs more is refused when it is saved.
+  This is the one statement of these bounds, and the numbers are tuning, not promises.
+
+  | For each action | At most |
+  |---|---|
+  | levels of nesting | 4 |
+  | conditions: every node of the tree, an `any` and an `all` too, a `not`, and a set value | 327 |
+  | aggregates or lists that name the record judged, or read one that does | 16 |
+  | steps of a `path` | K, `z0.policy.path_depth`, default 64 |
+
+  - **What counts.** A read of nothing but the actor and the request counts only its conditions. A read used in several places counts once, but one whose copies written out, each input it reads in full at each use, pass 327 nodes is refused too.
+  - **A permission table has no row limit**: its rows are bounded by these, for each action, and its document by 256 KiB.
+    That is the document as saved, each number counted as the store writes it, its exponent written out (`1e999` counts 1,000 bytes), so neither the judge nor an evaluate measures the stored version again.
+  - **A value table has no row limit either.** Its document is bounded by 256 KiB, and the reads its rows make by 16 reads and 327 conditions, counted at save over all its rows, so a price list of literal rows saves at any length.
+    Each row counts with its inputs written out in full: its distinct reads, nested ones and those of nothing but the caller's inputs too, and, for a row that reads, all its conditions. A read two rows share counts in each, as an evaluate asks it for each row.
+  - **The parameters of a statement.** Within 256 KiB a table cannot bind PostgreSQL's 65,535 (327 rows of a 200-value `in` take 284,136 bytes). A statement over them, a scope with its filters, is refused 422 `too_many_parameters` by the store.
+  - A `not` is three-valued like SQL: `not` of a NULL is NULL, so a NULL is outside what an allow row keeps, and a deny row fires on it too.
+  - There are no per-grant attributes: "does grant A cover grant B" is a question for your own code, not a runtime need of the core. See "Own, shared or covered by a grant".
+- **Accepted disclosures.** These stay:
+  - A delete counts every live record that names the one deleted, the ones the actor cannot see too, so a 409 `referenced` can tell that an invisible record exists (check B).
+  - A create that carries an id of its own, which exists outside the actor's reach, answers 409 `unique_conflict`.
+  - A `Unique()` field, a one-to-one edge or a unique tuple (`Indexes()`) tells an actor the same.
+    A create, an update, a patch or a restore with a value, or a pair, that a record they cannot see holds answers 409 `unique_conflict`, and any other value is accepted.
+  - **A `Unique()` value is global.** For a value that is unique within a company, declare a unique tuple that includes the company (`Indexes()` with the edge to it).
+    The per-company index costs little: 30 MB against 21 MB at 1,000,000 rows, at the same speed.
+- **A record whose edge names a target that has left the actor's reach** can still be read, patched and deleted. A write that keeps the edge reads nothing of the target, and one that names it answers 400 `unknown_reference`, as for an absent target
   ([relations.md](relations.md#a-target-that-leaves-the-scope)).
 - **A table cannot tell a deleted record from a live one.** No row field says `include_deleted`, and `deleted_at` is not in the
   vocabulary of a resource: the rows that judge a live record judge a deleted one, by its other fields. So a list with
   `include_deleted` and a get agree on every record (what a list shows, a get answers 200, and what it leaves out, a get refuses
   as it refuses an absent id), and a table cannot hide the trash from an actor who may read the live records.
-- **A write answers with the whole record.** A table that allows a write on more records than it allows a get lets the actor read what
-  they changed: a patch of a record they cannot get answers 200 with it. Keep what a write is allowed inside what a get is allowed:
-  otherwise the status of a write (200 or 400 against 404) gives the record away, not only the body it returns, and a
-  record the actor cannot get is no longer indistinguishable from an absent id.
+- **A write answers with the whole record. Keep what a write is allowed inside what a get is allowed.** A table that allows a write on more records than it allows a get lets the actor read what they changed: a patch of a record they cannot get answers 200 with it.
+  Then the status of a write (200 or 400 against 404) gives the record away, not only the body it returns, and a record the actor cannot get is no longer indistinguishable from an absent id.
 - **A closed resource answers GET 403 but a write to an id 404.** A resource with no table while another has one, and a table
   that denies everything, refuse a get, a list and a create with 403; a patch, an update, a delete or a restore of an id
   answers 404, since the actor can get nothing there (the same as an absent id).
-- **A restore asks the table as a restore.** It is asked with the action `restore` and `IncludeDeleted` false, `$old` the deleted record
-  and `$new` none; the record it makes live is not tested again. If the table refuses it, the answer is 403 when
-  a GET of the deleted record would return it (the get with `IncludeDeleted` shows it), else 404, as for an id that is
-  not there: a table that refuses every read of deleted records makes a deleted record as absent for a restore, an update, a
-  patch and a delete. A restore that the table allows on a record the actor cannot read still reveals it (200 against 404):
-  keep what a write is allowed inside what a get is allowed.
+- **A restore asks the table as a restore**: with the action `restore` and `IncludeDeleted` false, `$old` the deleted record and `$new` none. The record it makes live is not tested again.
+  - If the table refuses it, the answer is 403 when a GET of the deleted record would return it (the get with `IncludeDeleted` shows it), else 404, as for an id that is not there.
+    So a table that refuses every read of deleted records makes a deleted record as absent for a restore, an update, a patch and a delete.
+  - A restore that the table allows on a record the actor cannot read still reveals it (200 against 404): keep what a write is allowed inside what a get is allowed.
 - **A table that reads can leak through its answer.** An aggregate reads raw: a table whose answer differs for a user
   because of a record that user cannot see (a membership of someone else's) shows that record's existence by the answer.
 - **Malformed bodies are answered first.** A body that is not valid for the resource (a missing field, a value of the wrong
   type) is a 400 before any table is asked, also on a closed resource: the 403 is for a request that is valid.
-- **A document offers a control only when the table would not deny it now.** For each record a hypermedia document draws (a get, a
-  list, an `_embedded` target, and the answer of a write, in a snapshot taken after its commit), the table is asked, read-only and
-  in the snapshot of the read, for each of its write controls: `update` and `patch` with `$new` equal to `$old` (a control that is
-  absent means the table denies the unchanged write, so a row that denies by what `$new` changes may hide an edit it would
-  allow), `delete` and `restore` as the table sees them, and `create` of the collection with no `$new`. A denial, or a record the table leaves out, leaves the control out; an error and `InsufficientScope` keep it, so a client that sends the request gets the 403 that carries the
-  step-up. The offer is no promise: the probe runs no Hook, so a control that a hook would refuse (with a 422, or with the 403 of `z0.InsufficientScope`) is offered, and a hook, a unique index, a stale version or the clock can still
-  refuse the write. The table is asked once for each control of each record, and each aggregate a row reads is a read. Measured
-  on a local PostgreSQL 18 over HTTP on a laptop that was not idle (load average about 9), one run of `TestHypermediaListCost`
-  (`-args -listcost=postgres`, internal/decision/apptest), a table of one allow row (the actor made the record) and a resource of six
-  fields with three or four write controls per record: a hypermedia list of 20 records takes 11 ms and one of 200 takes 133 ms; the
-  plain JSON list of the same test took 0.9 and 3.8 ms (the figures of one run on a loaded machine; the 200-row list was timed over
-  10 runs and moved between 84 and 133 ms in two runs). In a CPU profile of the whole measured run, the one read of the stored record
-  that the controls of a record share (a PostgreSQL round trip each, so it grows with the latency to the database) is about 29% of the
-  samples and the field mask about 10%; the rest was not split further. The judge builds the vocabulary of a resource once, at
-  assembly, not for each question: before that a list of 20 took 21 ms and one of 200 took 216 ms (the same test and machine; figures
-  of other schemas, such as the 1.9 and 3.8 ms of an earlier plain JSON bench, are not comparable). A plain JSON read asks nothing, and a document with controls never answers 304 on its version tag. <!-- ponytail: one read per distinct peer record per list; a batched read of the peers would make it one per list -->
-- **An idempotent replay shows only what a GET would.** A write repeated with the same `Idempotency-Key` of the
-  same actor and the same request, its `If-Match` version included (a different one is `422 key_reused`, decided first) is sent its stored answer only if a
-  GET of that record by the actor would be answered now: the table is asked once as a get (once for each resource of a
-  `/batch`), a denial, an error, or a resource with no table is `403 forbidden`, and a stored
-  record outside what it allows is `404`, the answer of a GET of an absent id. In a batch every record is tested by
-  the table of its own resource and one refusal refuses the whole replay, without saying which item. A refusal keeps the key,
-  so the replay answers again once the actor may get the record. The stored snapshot is tested, no row is read: a record that
-  was deleted or moved since still replays its first answer, so that a client that lost the answer to a create does not create
-  twice. The table asked is the get's, so under a table that allows the write and denies the get (a write-only resource)
-  the replay of an answer that shows a record is `403` at once.
-  An answer that shows no record is sent as it was kept: for the `204` of a delete asked in plain JSON the table is not asked,
-  so an actor who may no longer get or delete the record still learns that their own delete was done. A token whose scopes
-  are checked and that lacks the delete scope of the resource is `403 insufficient_scope`. The same delete asked in hypermedia shows the record and is tested as above. A delete inside a `/batch` keeps no
-  record, and nothing is asked for it.
-  No hook, field check or write row runs on a replay.
+- **A document offers a control only when the table would not deny it now.** For each record a hypermedia document draws, the table is asked for each of its write controls, read-only and in the snapshot of the read.
+  A document draws a get, a list, an `_embedded` target, and the answer of a write, in a snapshot taken after its commit.
+
+  | Control | What is asked |
+  |---|---|
+  | `update`, `patch` | `$new` equal to `$old`. An absent control means the table denies the unchanged write, so a row that denies by what `$new` changes may hide an edit it would allow |
+  | `delete`, `restore` | as the table sees them |
+  | `create` of the collection | with no `$new` |
+
+  - A denial, or a record the table leaves out, leaves the control out. An error and `InsufficientScope` keep it, so a client that sends the request gets the 403 that carries the step-up.
+  - **The offer is no promise.** The probe runs no Hook, so a control that a hook would refuse (with a 422, or with the 403 of `z0.InsufficientScope`) is offered, and a hook, a unique index, a stale version or the clock can still refuse the write.
+  - The table is asked once for each control of each record, and each aggregate a row reads is a read. A plain JSON read asks nothing, and a document with controls never answers 304 on its version tag.
+    <!-- ponytail: one read per distinct peer record per list; a batched read of the peers would make it one per list -->
+- **What the controls cost.** One run of `TestHypermediaListCost` (`-args -listcost=postgres`, internal/decision/apptest), on a local PostgreSQL 18 over HTTP, on a laptop that was not idle (load average about 9).
+  The table has one allow row (the actor made the record), and the resource six fields with three or four write controls per record.
+
+  | A list of | Hypermedia | Plain JSON |
+  |---|---|---|
+  | 20 records | 11 ms | 0.9 ms |
+  | 200 records | 133 ms; it moved between 84 and 133 ms in two runs of 10 | 3.8 ms |
+
+  - The one read of the stored record that the controls of a record share is about 29% of the samples of a CPU profile, and the field mask about 10%; the rest was not split further. The read is a PostgreSQL round trip each, so it grows with the latency to the database.
+  - The judge builds the vocabulary of a resource once, at assembly, not for each question. Before that a list of 20 took 21 ms and one of 200 took 216 ms (the same test and machine).
+    Figures of other schemas, such as the 1.9 and 3.8 ms of an earlier plain JSON bench, are not comparable.
+- **An idempotent replay shows only what a GET would.** A write repeated with the same `Idempotency-Key` of the same actor and the same request is sent its stored answer only if a GET of that record by the actor would be answered now.
+  The same request has the same `If-Match` version too: a different one is `422 key_reused`, decided first.
+  - The table is asked once as a get (once for each resource of a `/batch`). A denial, an error, or a resource with no table is `403 forbidden`, and a stored record outside what it allows is `404`, the answer of a GET of an absent id.
+  - In a batch every record is tested by the table of its own resource, and one refusal refuses the whole replay, without saying which item.
+  - A refusal keeps the key, so the replay answers again once the actor may get the record.
+  - **The stored snapshot is tested, no row is read.** A record that was deleted or moved since still replays its first answer, so that a client that lost the answer to a create does not create twice.
+  - The table asked is the get's, so under a table that allows the write and denies the get (a write-only resource) the replay of an answer that shows a record is `403` at once.
+  - **An answer that shows no record is sent as it was kept.** For the `204` of a delete asked in plain JSON the table is not asked, so an actor who may no longer get or delete the record still learns that their own delete was done.
+    A token whose scopes are checked and that lacks the delete scope of the resource is `403 insufficient_scope`.
+    The same delete asked in hypermedia shows the record and is tested as above. A delete inside a `/batch` keeps no record, and nothing is asked for it.
+  - No hook, field check or write row runs on a replay.
 - **The anonymous actor has one key space.** Every unauthenticated client is the actor `""`, so two of them that send the
   same `Idempotency-Key` with the same request share one stored answer, if the table for `""` allows it.
 - **A policy is not authentication.** The actor is what `WithActor` put in the context. An application that does not call it
