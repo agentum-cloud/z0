@@ -432,38 +432,6 @@ func TestOffDropsAndWipes(t *testing.T) {
 	}
 }
 
-// A message whose exchange waits for a silent server holds no other person's: that one is sent meanwhile.
-func TestASlowMessageHoldsNoOther(t *testing.T) {
-	t.Parallel()
-	g := newRig(t, rowMail, rowWriter)
-	begun, release := make(chan struct{}, 1), make(chan struct{})
-	g.sink.through(func(_ context.Context, m mail.Message) error {
-		if m.To == "slow@example.com" {
-			begun <- struct{}{}
-			<-release
-		}
-		return nil
-	})
-	free := sync.OnceFunc(func() { close(release) })
-	defer free()
-	slow := g.write(msg("slow@example.com"))
-	select {
-	case <-begun:
-	case <-time.After(pgtest.Patience):
-		t.Fatal("the first message was not handed over")
-	}
-	if s := g.ends(g.write(msg("ann@example.com"))); s != "sent" {
-		t.Errorf("the message beside a slow one ended %s", s)
-	}
-	if s, _ := g.row(slow); s != "queued" {
-		t.Errorf("the slow message is %s while it is sent", s)
-	}
-	free()
-	if s := g.ends(slow); s != "sent" {
-		t.Errorf("the slow message ended %s", s)
-	}
-}
-
 // The exchange with a server and the end of the row after it fit into the lease with some room, so no other instance takes the message meanwhile.
 func TestAnExchangeFitsIntoTheLease(t *testing.T) {
 	t.Parallel()

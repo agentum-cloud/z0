@@ -53,10 +53,9 @@ const tagNew = "new" // the tag of an event the handler takes: a message was cre
 
 const (
 	attempts = 20
-	// runners is how many messages are sent at once: one that waits for a silent server does not hold the others (TestASlowMessageHoldsNoOther).
-	runners = 4                //mutant:equivalent const-swap five do the same
-	lease   = 90 * time.Second //mutant:equivalent const-swap how it stands to an exchange is what counts: TestAnExchangeFitsIntoTheLease
-	ending  = 10 * time.Second // what the end of a row may take, after a send that used up its lease too
+	lease    = 90 * time.Second //mutant:equivalent const-swap how it stands to an exchange is what counts: TestAnExchangeFitsIntoTheLease
+	// ending is what the end of a row may take, after a send that used up its lease too.
+	ending  = 10 * time.Second //mutant:equivalent const-swap a second more changes nothing that a test could see: TestAnExchangeFitsIntoTheLease
 	maxLife = 365 * 24 * 3600  // the most a code may be good for (a year): the seconds never overflow a Duration
 )
 
@@ -100,7 +99,7 @@ var enabled = &z0.Setting[bool]{Key: "mail.send.enabled", Default: true, Live: t
 func New(send Transport) (z0.Handler, z0.Option) {
 	var h z0.Handler
 	h, opt := z0.WithPlugin(z0.Plugin{Name: "mail", Schemas: []z0.Interface{Mail{}}, Settings: []z0.AnySetting{enabled}, Handler: z0.Handler{
-		Resources: []string{"mail"}, Attempts: attempts, Runners: runners, Lease: lease,
+		Resources: []string{"mail"}, Attempts: attempts, Lease: lease, // (no Runners: one at a time, or an older code may come after a newer one)
 		Match: func(_ context.Context, r z0.Request) []string { // a create only: the handler's own patch is no new message
 			if r.Op == z0.OpCreate {
 				return []string{tagNew}

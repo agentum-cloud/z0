@@ -24,7 +24,7 @@ z0.Run(schemas, mailPlugin, z0.WithSeed(seed) /* the two rows below */)
 - `from` is `noreply@example.com` or `Notes <noreply@example.com>`: an address your server lets you send from.
 - `text` is `func(context.Context, mail.Message) (mail.Text, error)`: a `Subject` and a `Body` in plain text, by `m.Purpose` and, if you like, `m.Locale`. `contrib/identity` has the texts of its own messages, `id.MailText`. A `Text` with no subject or no body says that the purpose has none: the message is `failed` at once. No value of a message or a text can add a line to the header, or a recipient.
 - A wrong address or sender is an error at the start, which says what is wrong and never quotes the address.
-- One message has 60 seconds in all, and four are sent at a time, so one that waits for a silent server does not hold the others. A handler of your own that calls the `Transport` needs a `Lease` above a minute (`examples/saas`).
+- Messages are sent one after another in the order they were written, so an older code does not come after a newer one unless it had to be tried again. One has 60 seconds in all, which is what a server that goes silent holds those behind it for. A handler of your own that calls the `Transport` needs a `Lease` above a minute (`examples/saas`).
 - A recipient outside ASCII goes to a server that offers `SMTPUTF8` and is an error at any other.
 - The `Message-ID` is made of `Message.ID`, so it is the same when a message is sent twice.
 - An error has the step and the server's number, `recipient: 451 4.7.1 come back later`, and is in the outbox row. The words of the server are left out once it has read the message, for they may repeat it.

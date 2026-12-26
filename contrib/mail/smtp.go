@@ -37,7 +37,7 @@ type Text struct{ Subject, Body string }
 const exchange = 60 * time.Second //mutant:equivalent const-swap how it stands to the lease is what counts: TestAnExchangeFitsIntoTheLease
 
 // farewell is how long the server has for its answer to QUIT: the message is taken by then, and its row waits to be ended.
-const farewell = 5 * time.Second
+const farewell = 5 * time.Second //mutant:equivalent const-swap a second more is no other behaviour
 
 // SMTP is a [Transport] that sends through the SMTP server at address, from the sender from, what text says of each message.
 //
