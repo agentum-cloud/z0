@@ -304,6 +304,7 @@ Where to go next:
 | You want to | Read |
 |---|---|
 | connect records: customers, lines, owners | [Relations](relations.md) |
+| count points, stock or money | [Keep a balance right](balances.md) |
 | ask a second person before a rule changes | [Approvals](policy.md#approvals) |
 | send mail or call a service after a save | [Outbox](outbox.md) |
 | sign people in through a provider you have | [Sign-in through another provider](identity.md#sign-in-through-another-provider) |

@@ -2,7 +2,7 @@
 
 For an AI agent that writes an app on z0. It matches the version in the app's `go.mod`; the links are files beside it, in the directory
 `go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc -all github.com/agentum-cloud/z0` lists every public name.
-[One small app](docs/start.md) shows every part once.
+[One small app](docs/start.md) shows every part.
 
 z0 serves the API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check for them.
 
@@ -34,13 +34,14 @@ func (Payment) Actions() []z0.Action {
 func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule to ask
 ```
 
-   Declare no `owner`: z0 writes who made a record in `created_by`, whatever the body says. A name in a body that is no field is a 400: do not strip it.
+   A number people add to and take from (points, stock, money) is no field: [keep its moves](docs/balances.md).
+   Declare no `owner`: z0 writes who made a record in `created_by`. A name in a body that is no field is a 400: do not strip it.
 
 2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served. In CI: `go tool z0 generate -check ./z0/schema`.
 3. **`go run . migrate diff NAME`** writes the SQL. z0 never runs it: apply each file with the team's tool. It needs `Z0_DEV_DATABASE_URL`, an empty
    scratch database, never `DATABASE_URL`. In an app of `z0 init`, run the commands of its `README.md`: without `./z0/trail` the audit
    trail misses the new resource. On a database made by `go run . ddl`, first commit `go run . migrate diff initial`, marked as applied. Then `go run . migrate lint` and
-   `go run . migrate check`. A rename is a drop and an add: the data is lost ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
+   `go run . migrate check`. A rename loses the data ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
 4. **Give it a permission table**, else every request to it is a 403 and the start warns `closed, no table`. It goes into the list of `policy/seed.json`:
 
 ```json
@@ -83,8 +84,8 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 ```
 
 - **"Not whoever wrote it"** is a row too, with `Writers()` on the resource. The first row refuses a refund to whoever wrote the payment, their
-  agent included ([writers](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record)). The table above lets nobody else refund:
-  whoever may needs a row to `get` and `refund` it, like the second:
+  agent included ([writers](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record)). Whoever may refund
+  needs a row to `get` and `refund`, like the second:
 
 ```json
 {"rows": [{"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "refund"},
@@ -123,7 +124,7 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 
 ## Test
 
-`Z0_TEST_PG` names a PostgreSQL 18 whose user may create databases (in `.env` of an app of `z0 init`); with none, the tests fail. `z0.WithActor` sets no kind: to test a row on
+`Z0_TEST_PG` names a PostgreSQL 18 whose user may create databases (in `.env` of an app of `z0 init`). `z0.WithActor` sets no kind: to test a row on
 `$request.kind`, give `z0.WithAuth` a verifier of the test. In package `main`:
 
 ```go

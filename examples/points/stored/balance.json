@@ -1,0 +1,2 @@
+{"name": "balance", "value": {"sum": {"resource": "card", "field": "balance",
+  "where": {"field": "id", "eq": {"ref": "$record.card_id"}}}}}

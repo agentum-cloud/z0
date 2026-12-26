@@ -132,6 +132,35 @@ func TestTheFrontendDocIsTheExample(t *testing.T) {
 	}
 }
 
+// Each block of docs/balances.md is a file of examples/points, whole, whose tests run it (the request and its answer are held by
+// TestTheRequestOfThePage there, and the four lines of the mistake by nobody), and every file but a test is shown; stored/points.go by the two calls that
+// differ. An AI agent is sent there by AGENTS.md, so the page is within maxPage.
+func TestTheBalancesPageIsTheExample(t *testing.T) {
+	t.Parallel()
+	doc, dir := read(t, "docs/balances.md"), "examples/points/"
+	var shown []string
+	for _, m := range regexp.MustCompile("(?s)```(go|json|sql)\n(.*?)```").FindAllStringSubmatch(doc, -1) {
+		shown = append(shown, m[2])
+	}
+	files := []string{"schema/points.go", "policy/seed.json", "stored/balance.sql", "stored/balance.json", "stored/check.sql"}
+	if len(shown) != len(files) {
+		t.Fatalf("docs/balances.md has %d blocks of code, want %d", len(shown), len(files))
+	}
+	for i, f := range files {
+		if shown[i] != read(t, dir+f) {
+			t.Errorf("block %d of docs/balances.md is not %s%s", i+1, dir, f)
+		}
+	}
+	for _, m := range regexp.MustCompile("`(z0\\.\\w+\\([^`]*)`").FindAllStringSubmatch(doc[strings.Index(doc, "sum kept on the card"):], -1) {
+		if !strings.Contains(read(t, dir+"stored/points.go"), "\t"+m[1]+",") {
+			t.Errorf("docs/balances.md says %s, which stored/points.go does not", m[1])
+		}
+	}
+	if n := utf8.RuneCountInString(doc); n >= maxPage {
+		t.Errorf("docs/balances.md has %d characters, want fewer than %d", n, maxPage)
+	}
+}
+
 // LICENSE is the unmodified standard text of Apache-2.0: its heading, and 201 lines.
 func TestLicenseIsApache(t *testing.T) {
 	t.Parallel()

@@ -24,7 +24,7 @@ var Layer = map[string]int{
 	"internal/versionlife": 1, "internal/postgres": 2, "internal/migrate": 2, "internal/decision": 2, "internal/flow": 2, "internal/approval": 2,
 	"internal/rest": 3, "internal/outbox": 3, "internal/explorer": 3, "internal/testdb": 3, "internal/mcp": 0, "pgtest": 0,
 	"internal/flow/driver": 4, ".": 5, "storagetest": 6,
-	"cmd/z0": 6, "examples/policy": 6, "internal/decision/fixture": 6, "internal/decision/apptest": 7, "internal/decision/apptest/company": 7, "internal/decision/apptest/prop": 8, "internal/repo": 8,
+	"cmd/z0": 6, "examples/policy": 6, "examples/points/schema": 6, "examples/points/stored": 7, "examples/points": 8, "internal/decision/fixture": 6, "internal/decision/apptest": 7, "internal/decision/apptest/company": 7, "internal/decision/apptest/prop": 8, "internal/repo": 8,
 }
 
 // Leaves are the packages that no package imports but the facade (and tests): the stores and the migrations are chosen in one place,

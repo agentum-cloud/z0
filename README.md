@@ -235,7 +235,7 @@ written, **work, but may change** before 1.0 ("Experimental" in [stability](docs
 ## More
 
 - [Start](docs/start.md), [data](docs/schema.md), [rules](docs/policy.md), [workflows](docs/flow.md), [AI agents](docs/mcp.md),
-  [sign-in](docs/identity.md), [operating](docs/operating.md), [plugins](docs/plugins.md), [relations](docs/relations.md),
+  [sign-in](docs/identity.md), [operating](docs/operating.md), [balances](docs/balances.md), [plugins](docs/plugins.md), [relations](docs/relations.md),
   [evaluating](docs/evaluating.md), [front ends](docs/frontend.md), [third party](THIRD_PARTY.md).
 - [Report a security problem](SECURITY.md), [contribute](CONTRIBUTING.md).
 - License: [Apache-2.0](LICENSE).

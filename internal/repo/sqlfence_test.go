@@ -29,6 +29,7 @@ var sqlHomes = []string{
 	"contrib/identity/identity.sql",           // the module's one SQL file: identity.SQL()
 	"examples/erp/z0/app/finance/finance.sql", // the ERP example's finance module: finance.Plugin()
 	"examples/erp/z0/app/ops/ops.sql",         // the ERP example's ops module: ops.Plugin()
+	"examples/points/stored/balance.sql",      // what docs/balances.md gives an application for a migration of its own: a stored sum
 	"contrib/audit/sql.go",                    // the trail's trigger and function, made of the app's schemas (audit.SQL)
 	"internal/model/outbox.go",                // core's own: the revision of an outbox row
 }
