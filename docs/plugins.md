@@ -11,67 +11,7 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
 - `Schemas`: the plugin's resources. They join the app's list after the app's own and before core's, so the app lists only its own. A type of
   the app that embeds one of them replaces it, under the same name (the plugin's code finds its resource by that name and stays its owner);
   one of another name is refused at the start, exit 2, naming both types.
-- `Routes`: the routes the plugin serves itself, each a `z0.Route{Method, Path, ID, Summary, Public, Authorization, CrossOrigin, CrossSite, Form,
-  Body,
-  Answer, Status, NoControl, AsksRows, Calls, Handler}`. It is the one way to mount an `http.Handler`: the route has its operationId, its way of authenticating and
-  its OpenAPI entry, declared once. A path is exact and served by its method (another method is 405 with `Allow`, HEAD is served by GET); one
-  public GET route may end in `{name...}` and serve every clean path below its prefix (a bundle of files). A route whose ID, method and path are
-  those of an action of the plugin's `Handler.Only` is that action's *override*: core authenticates, refuses a token without the action's scope
-  (403 `insufficient_scope`) and an `Idempotency-Key` (400), and calls the handler, which writes with `z0.Do`, so the rows
-  judge it. The handler's `Do` is the row's own operation: core asked the action's scope once, so a `Do` as the request's own actor and `Via`
-  (`z0.As` or `z0.AsHandlerFor` of `PrincipalFrom(ctx)`, also in a goroutine over the same context) asks no scope of the token for its writes,
-  which the rows of their resources judge (a deny row still refuses; rows keep reading `$request.scopes`); a `Do` as another actor or `Via`, a
-  question of `z0.Allowed`, and a route that overrides no action (an upload, a download and an open carry no mark either) stay held to the
-  scope of each write. The mark keys on the actor and the `Via` alone, so a `Principal` the module builds with them is covered too, whatever its
-  scopes. A `Do` whose writes the request body names (the resource, the id or the fields) widens the action's scope to whatever the rows allow
-  that actor: keeping the writes to the row's own operation is the module's duty, core never checks it. A Hook's `z0.Allowed(ctx, ...,
-  PrincipalFrom(ctx))` inside such a `Do` stays checked against the token's scopes and so fails closed (403 `insufficient_scope`); a Hook that
-  asks a question of its own principal inside an override's `Do` must not rely on the cover. **An owner judges its caller by asking `z0.Allowed` inside its own `Do`.** A
-  handler's row for `$request.handler` admits its write for whoever it acts for, so an override that acts for its caller (an administrator's act on
-  another's record) first asks the action itself: `z0.Allowed(dtx.Context(), req, PrincipalFrom(r.Context()))` inside the `Do` of
-  `z0.AsHandlerFor(h, that principal)`. That one question passes the claim of `Only` and the rows judge it unmarked, as the caller's own request,
-  with the login's claims (`$request.auth_age`, `$request.amr`, the token). The login is the one the request's verifier gave, which the `Do`
-  records as it starts: the question must name that principal (the same actor, kind and via, and any login claim it carries the same), and the
-  claims a module puts in a `Principal` are never judged; a `Do` off a request records none, so a row that reads the login refuses. Its refusal
-  is answered by `z0.WriteInsufficientScope` (the 403
-  `insufficient_scope`, or the 401 step-up of a login too old) or by the module. Anywhere else (another context, a Hook, another principal) an
-  action of `Only` stays refused to every question (z0-laws `ModuleWrite.only_owner_asks`; identity's `reset_factors` is the example).
-  **REST and MCP reach the override alike.** The
-  document of the record offers the action's control to a token that holds the action's scope (and to one z0 does not check), never to a
-  visitor, and by the question of the rows only when the route says `AsksRows` (below; the `Only` claim refuses a client's own question): MCP's `run` runs the route in process, with
-  the caller's `RemoteAddr` and `X-Forwarded-For` (stdio: `127.0.0.1`), so it gets what REST gets, the module's limits by address included. A
-  module's override runs on its route and on MCP, not in `/batch`: a batch item of the action is refused 400 `invalid_batch`, since its handler may
-  commit a refusal of its own (a count of failed codes) that a batch would roll back (core's actions on the outbox are the exception, see
-  [outbox.md](outbox.md)).
-  **What a client is told of the override is what its `Route` says.** The control and the row of the catalogue have the fields of its `Body`, so
-  declare every member the handler reads, and say `"idempotent": false`: the route takes no key, so a client that lost the answer cannot send it
-  again as a safe try, and no flow calls it (the save of a definition that does is refused, `not_supported`). The control also carries the
-  `If-Match` of the record, and the OpenAPI operation asks for it: compare it with the `version` of the record inside the handler's `Do`, after the
-  rows have answered, and answer 428 for none or `*` and 412 for another version. Core cannot do it for the handler, whose transaction reads the
-  record.
-  **`AsksRows` is for a handler that asks the rows this very action, on the record of the path, as the caller** (`z0.Allowed` with
-  `z0.PrincipalFrom`, inside its `Do`, before it writes), as `reset_factors` of `contrib/identity` does. Core then asks them the same question. The
-  document offers the control where they say yes, or a no that a stronger login would lift, so nobody sees a button that always answers 403; and the
-  route is refused before the handler is called: 404 for a record that is not there or that the caller may not read, then the 403, or the 401 that
-  asks for the stronger login. The handler still asks in its `Do`, for what changed in between. Both questions read a cited `Approval-Request` as a get
-  reads one, and the first write alone uses it. The start refuses the mark on a route with a `Body` or with `NoControl`. Without the mark the
-  control stands on the scope alone: a handler whose rows name it (`$request.handler`) may work where the caller's own question would be refused.
-  An override reads JSON (no `Form`) and answers a control with 204, or with a z0 Hypermedia document: another JSON answer is one z0 UI cannot read.
-  **`NoControl` is for a step of a page or a program**, such as a mailed code or the answer of an authenticator: no document offers it, for a
-  person or an agent, so MCP does not run it. Its route, its scope and its rows stay as they are, and the catalogue lists it, with
-  `if_match` false: no document gives its caller a version.
-  **Four eyes on an override.** An `Approval-Request` (the header, MCP's `approval_request`) is carried to the handler's
-  first `Do`: that `Do` must be as the request's own actor and `Via`, and its first write must be the action itself on its record
-  (`tx.Action(resource, id, action, body)`, with the body the request holds); that write binds the request (the rows count its votes) and the
-  request is marked used in its transaction. Any other first write, or a first `Do` as another principal, is refused with nothing written, an
-  error that matches `z0.ErrForbidden` (core's own routes answer 409 `approval_refused`); a later write and a later `Do` cite nothing, so a
-  second write of the action is judged with no request. A route behind the token that overrides no action needs the scope `routes:<ID>` from every token, one z0
-  does not check against the catalogue too (403 `insufficient_scope` before the handler; listed by `z0.Scopes(schemas, plugin)`); core answers the CORS preflight of a
-  `CrossOrigin` route itself and no handler sees a preflight. A `CrossSite` route (a form another site posts as a top-level navigation, such as an OAuth
-  authorization request) only skips the origin check: core answers no preflight for it and sets no CORS header; a route is never both. A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form
-  (each member once, text only) and runs the same check as a JSON body. `Body` and `Answer` are `z0.Body` values: the fields, written with the schema builders, give
-  the check, the size bound of the read and the OpenAPI schema. The start refuses a route with no or a bad ID, an ID or a (method, path) given
-  twice, a core path, an unknown `Calls` entry, a bad body and an override of an action the plugin does not own.
+- `Routes`: the routes the plugin serves itself, the one way to mount an `http.Handler`. See ["Routes"](#routes), below.
 - `Bind`: called once with the app's own `z0.Host`, when the app has opened its database and before the owners, the first tables and any `Start`. `Host.Pool` is the
   app's pool, `Host.Scopes` the names of all its scopes, those of a plugin that is listed later among them. A plugin that needs either takes it here, so
   whoever lists it hands it neither. `ddl` and `migrate` read the declarations alone and call no `Bind`: what a declaration needs is known before. An error
@@ -81,6 +21,90 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
 
 `WithPlugin` returns the plugin's `Handler` and the `Option`. The `Handler` is the handle of `z0.AsHandler`: the capability to write as the
 plugin, so only the code that holds it can.
+
+## Routes
+
+A `z0.Route` declares, once, the route's operationId, its way of authenticating and its OpenAPI entry:
+`z0.Route{Method, Path, ID, Summary, Public, Authorization, CrossOrigin, CrossSite, Form, Body, Answer, Status, NoControl, AsksRows, Calls, Handler}`.
+
+- **The path** is exact and served by its method: another method is 405 with `Allow`, and HEAD is served by GET. One public GET route may end in `{name...}` and serve every clean path below its prefix (a bundle of files).
+- **`Body` and `Answer`** are `z0.Body` values: the fields, written with the schema builders, give the check, the size bound of the read and the OpenAPI schema.
+  A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form (each member once, text only) and runs the same check as a JSON body.
+- **The scope.** A route behind the token that overrides no action needs the scope `routes:<ID>` from every token, one z0 does not check against the catalogue too: 403 `insufficient_scope` before the handler. `z0.Scopes(schemas, plugin)` lists it.
+- **`CrossOrigin`**: core answers the CORS preflight itself, and no handler sees one.
+- **`CrossSite`** is for a form another site posts as a top-level navigation, such as an OAuth authorization request. It only skips the origin check: core answers no preflight for it and sets no CORS header. A route is never both.
+
+**The start refuses** a route with no or a bad ID, an ID or a (method, path) given twice, a core path, an unknown `Calls` entry, a bad body, and an override of an action the plugin does not own.
+
+### A route that takes the place of an action
+
+A route whose ID, method and path are those of an action of the plugin's `Handler.Only` is that action's *override*. Core authenticates, refuses a token without the action's scope (403 `insufficient_scope`) and an `Idempotency-Key` (400), and calls the handler.
+The handler writes with `z0.Do`, so the rows judge it.
+
+**REST and MCP reach it alike.** The document of the record offers the action's control to a token that holds the action's scope (and to one z0 does not check), never to a visitor.
+The question of the rows decides it only when the route says `AsksRows` (below); the `Only` claim refuses a client's own question.
+
+- MCP's `run` runs the route in process, with the caller's `RemoteAddr` and `X-Forwarded-For` (stdio: `127.0.0.1`). So it gets what REST gets, the module's limits by address included.
+- **It does not run in `/batch`**: a batch item of the action is refused 400 `invalid_batch`, since its handler may commit a refusal of its own (a count of failed codes) that a batch would roll back.
+  Core's actions on the outbox are the exception ([outbox.md](outbox.md)).
+
+**What a client is told of it is what its `Route` says.**
+
+- The control and the row of the catalogue have the fields of its `Body`, so declare every member the handler reads.
+- They say `"idempotent": false`: the route takes no key, so a client that lost the answer cannot send it again as a safe try, and no flow calls it (the save of a definition that does is refused, `not_supported`).
+- It reads JSON (no `Form`) and answers a control with 204, or with a z0 Hypermedia document: another JSON answer is one z0 UI cannot read.
+
+**Check `If-Match` in the handler.** The control carries the `If-Match` of the record, and the OpenAPI operation asks for it.
+Compare it with the `version` of the record inside the handler's `Do`, after the rows have answered, and answer 428 for none or `*` and 412 for another version. Core cannot do it for the handler, whose transaction reads the record.
+
+### The scope of the writes it makes
+
+The handler's `Do` is the row's own operation. Core asked the action's scope once, so a `Do` as the request's own actor and `Via` asks no scope of the token for its writes. The rows of their resources judge them: a deny row still refuses, and rows keep reading `$request.scopes`.
+Such a `Do` is `z0.As` or `z0.AsHandlerFor` of `PrincipalFrom(ctx)`, also in a goroutine over the same context.
+
+**Keeping the writes to the row's own operation is the module's duty; core never checks it.** A `Do` whose writes the request body names (the resource, the id or the fields) widens the action's scope to whatever the rows allow that actor.
+
+- **Held to the scope of each write** stay a `Do` as another actor or `Via`, a question of `z0.Allowed`, and a route that overrides no action. An upload, a download and an open carry no mark either.
+- **The mark keys on the actor and the `Via` alone**, so a `Principal` the module builds with them is covered too, whatever its scopes.
+- **A Hook's `z0.Allowed(ctx, ..., PrincipalFrom(ctx))` inside such a `Do`** stays checked against the token's scopes and so fails closed (403 `insufficient_scope`).
+  A Hook that asks a question of its own principal inside an override's `Do` must not rely on the cover.
+
+### An owner asks the rows about its caller
+
+**An owner judges its caller by asking `z0.Allowed` inside its own `Do`.** A handler's row for `$request.handler` admits its write for whoever it acts for.
+So an override that acts for its caller (an administrator's act on another's record) first asks the action itself: `z0.Allowed(dtx.Context(), req, PrincipalFrom(r.Context()))` inside the `Do` of `z0.AsHandlerFor(h, that principal)`.
+
+- **That one question passes the claim of `Only`**, and the rows judge it unmarked, as the caller's own request, with the login's claims (`$request.auth_age`, `$request.amr`, the token).
+- **The login is the one the request's verifier gave**, which the `Do` records as it starts. The question must name that principal: the same actor, kind and via, and any login claim it carries the same.
+  The claims a module puts in a `Principal` are never judged. A `Do` off a request records none, so a row that reads the login refuses.
+- **Its refusal** is answered by `z0.WriteInsufficientScope` (the 403 `insufficient_scope`, or the 401 step-up of a login too old) or by the module.
+- Anywhere else (another context, a Hook, another principal) an action of `Only` stays refused to every question (z0-laws `ModuleWrite.only_owner_asks`; identity's `reset_factors` is the example).
+
+### `AsksRows`: a button only for whom it works
+
+It is for a handler that asks the rows this very action, on the record of the path, as the caller (`z0.Allowed` with `z0.PrincipalFrom`, inside its `Do`, before it writes), as `reset_factors` of `contrib/identity` does. Core then asks them the same question:
+
+- **The document** offers the control where they say yes, or a no that a stronger login would lift, so nobody sees a button that always answers 403.
+- **The route** is refused before the handler is called: 404 for a record that is not there or that the caller may not read, then the 403, or the 401 that asks for the stronger login.
+
+The handler still asks in its `Do`, for what changed in between. Both questions read a cited `Approval-Request` as a get reads one, and the first write alone uses it.
+
+- The start refuses the mark on a route with a `Body` or with `NoControl`.
+- Without the mark the control stands on the scope alone: a handler whose rows name it (`$request.handler`) may work where the caller's own question would be refused.
+
+### `NoControl`: a step of a page or a program
+
+It is for a mailed code or the answer of an authenticator. No document offers it, for a person or an agent, so MCP does not run it.
+Its route, its scope and its rows stay as they are, and the catalogue lists it, with `if_match` false: no document gives its caller a version.
+
+### Four eyes on an override
+
+An `Approval-Request` (the header, MCP's `approval_request`) is carried to the handler's first `Do`.
+
+- **That `Do` must be as the request's own actor and `Via`, and its first write must be the action itself on its record**: `tx.Action(resource, id, action, body)`, with the body the request holds.
+  That write binds the request (the rows count its votes), and the request is marked used in its transaction.
+- **Any other first write, or a first `Do` as another principal**, is refused with nothing written, an error that matches `z0.ErrForbidden` (core's own routes answer 409 `approval_refused`).
+- A later write and a later `Do` cite nothing, so a second write of the action is judged with no request.
 
 ## The pattern
 

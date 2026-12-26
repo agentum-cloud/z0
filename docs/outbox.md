@@ -279,7 +279,7 @@ The module's own tables are written through `tx.SQL()` in the same transaction.
 `tx.CreateIfAbsentOn(resource, key, rec)` is the same call for a resource with several keys: `key` names the one to go by with the names of its columns, comma separated, in any order.
 The other keys are not looked at: a record whose other key is taken ends the Do with the database's unique violation, as a `tx.Create` does.
 
-**A taken key is not told by the work.** It leaves the store as it was (no new version, no update trigger, no outbox row), yet issues the statements a free key issues:
+**A taken key costs the same statements as a free one.** It leaves the store as it was (no new version, no update trigger, no outbox row), yet issues the statements a free key issues:
 the same judge, Hook and checks, one statement for the key and one for the outbox rows, the `Match` of each handler run on the record to make.
 So a sign-up that answers the same for a taken and a free address, to the statement, does it with this call, and only the module learns `made`.
 

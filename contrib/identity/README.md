@@ -83,29 +83,42 @@ refused.** Accepting them needs NFC and a decision on punycode; it is left until
 
 ## Passwords
 
-argon2id, the OWASP floor `m=19456 t=2 p=1`, 16 bytes of salt, 32 of key, as a PHC string in `password.hash`. The parameters are
-constants, not options. A stored hash is read with the parameters it carries, but only inside ceilings (memory 1 GiB, time 10,
-threads 16, salt and key sizes bounded): a hostile string is refused without being computed. A good login with a hash made with other
-parameters writes a new one (compare-and-swap, in a transaction of its own). A new password has at least `identity.password.min_length` (8) **characters**, at most 1024 bytes, no composition rule, and is not one of the 3000 most common ones.
-The hash is made before any transaction (a retried transaction would repeat it), at most 8 at a time; a request that finds no free slot in a
-second answers 503. An unknown email, a user with no password and a disabled user verify a dummy hash: same answer, same time class.
+argon2id, the OWASP floor `m=19456 t=2 p=1`, 16 bytes of salt, 32 of key, as a PHC string in `password.hash`. The parameters are constants, not options.
+
+- **A new password** has at least `identity.password.min_length` (8) **characters**, at most 1024 bytes, no composition rule, and is not one of the 3000 most common ones.
+- **A stored hash** is read with the parameters it carries, but only inside ceilings (memory 1 GiB, time 10, threads 16, salt and key sizes bounded): a hostile string is refused without being computed.
+  A good login with a hash made with other parameters writes a new one (compare-and-swap, in a transaction of its own).
+- **When it is made.** Before any transaction (a retried transaction would repeat it), at most 8 at a time; a request that finds no free slot in a second answers 503.
+- **An unknown email**, a user with no password and a disabled user verify a dummy hash: same answer, same time class.
 
 ## Tokens and keys
 
-Three kinds, told apart by the prefix: `z0at_` access (1 hour), `z0rt_` refresh (30 days unused, 90 days from the login) and `z0k_` key (a
-token a user makes for a script or an MCP client), each followed by 32 random bytes in base64url. Only `sha256` of the whole token is stored.
-`POST /login` answers `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}`; the token names `Config.Resource`
-and `Config.Resource/mcp` in its audience, and carries every scope of the application, taken when it opens, or the ones of `WithScopes(...)` (with `WithScopes()` of no name a login has no scope to give, so no key can be made). They
-become `Principal.Scopes` as they are, so a row reads them as `$request.scopes` and z0 never checks them for you. The row also keeps
-`auth_time` (the login) and `amr` (how it was proven: `["pwd"]`, `["email"]`, `["pwd","otp","mfa"]`, `["email","otp"]`), in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
+Three kinds, told apart by the prefix, each followed by 32 random bytes in base64url. Only `sha256` of the whole token is stored.
 
-The lifetimes (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defaults of the settings `identity.token.access_ttl`, `identity.token.idle_ttl`,
-`identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Plugin()` declares: with `contrib/settings` wired, a stored value
-changes them live and wins over the option; without it the options are the values. A refresh token is judged against the idle and absolute limits in force
-when it is used, so a lowered limit refuses the families past it at their next refresh and does not end them (docs/identity.md, "A limit is judged at the use of a refresh token"). The account settings are declared the same way:
-`identity.signup.open` (without the provider only), `identity.login.allow_unverified`, `identity.otp.ttl`, `identity.otp.attempts`, `identity.otp.digits`, `identity.otp.send_rate`,
-`identity.password.min_length`, `identity.mfa.login_ttl`, `identity.mfa.login_max_failures`, `identity.mfa.confirm_ttl`, `identity.invitation.ttl`, `identity.proof.max_age` (with the provider only) and `identity.api_key.max_ttl`
-(defaults and bounds: docs/identity.md, "Account settings").
+| Prefix | What it is |
+|---|---|
+| `z0at_` | access (1 hour) |
+| `z0rt_` | refresh (30 days unused, 90 days from the login) |
+| `z0k_` | a key: a token a user makes for a script or an MCP client |
+
+`POST /login` answers `{"access_token","token_type":"Bearer","expires_in","refresh_token","scope"}`.
+
+- **The audience** names `Config.Resource` and `Config.Resource/mcp`.
+- **The scopes** are every scope of the application, taken when it opens, or the ones of `WithScopes(...)` (with `WithScopes()` of no name a login has no scope to give, so no key can be made).
+  They become `Principal.Scopes` as they are, so a row reads them as `$request.scopes` and z0 never checks them for you.
+- **The login.** The row keeps `auth_time` and `amr`, how it was proven: `["pwd"]`, `["email"]`, `["pwd","otp","mfa"]`, `["email","otp"]`. They are in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
+
+**The lifetimes** (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defaults of the settings `identity.token.access_ttl`, `identity.token.idle_ttl`, `identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Plugin()` declares.
+With `contrib/settings` wired, a stored value changes them live and wins over the option; without it the options are the values.
+
+A refresh token is judged against the idle and absolute limits in force when it is used. So a lowered limit refuses the families past it at their next refresh and does not end them (docs/identity.md, "A limit is judged at the use of a refresh token").
+
+**The account settings** are declared the same way (defaults and bounds: docs/identity.md, "Account settings"):
+
+- `identity.signup.open` (without the provider only), `identity.login.allow_unverified`, `identity.password.min_length`;
+- `identity.otp.ttl`, `identity.otp.attempts`, `identity.otp.digits`, `identity.otp.send_rate`;
+- `identity.mfa.login_ttl`, `identity.mfa.login_max_failures`, `identity.mfa.confirm_ttl`;
+- `identity.invitation.ttl`, `identity.proof.max_age` (with the provider only) and `identity.api_key.max_ttl`.
 
 **Verify** (`id.Verify`, a `z0.Verifier`) takes an access token or a key. A refresh token and a token with another prefix are refused before
 any query; otherwise one indexed `SELECT` by the digest, in the autocommit of the pool: no cache (a revoke stops a token at once), no wait for
@@ -136,13 +149,14 @@ verify := func(ctx context.Context, t string) (z0.Principal, error) {
 
 A person makes the link themselves (`POST /users/{id}/begin_link`, then `POST /users/{id}/link`): "Sign-in through another provider" in [docs/identity.md](../../docs/identity.md). Call `Linked` before the app runs: until then both routes answer 404.
 
-`POST {Prefix}/token`, form body `grant_type=refresh_token&refresh_token=...[&resource=...]`: 200 as the login, `Cache-Control: no-store`; a
-refusal is 400 `{"error":"invalid_grant"}` (`invalid_target` for a `resource` that is not an audience of the token; the token is then not
-used up). One transaction, one conditional `UPDATE`: of eight clients that refresh one token at once, one wins. The new pair is in the same
-family with the parent's scopes and audiences, never more, and **copies `auth_time` and `amr`** (a refresh is not a login). A token presented
-again after it was used: inside the grace (`WithReuseGrace`, 10 s, at most 60) it is only refused and the family lives; after
-it, the whole family is revoked (the signal of a stolen token). The grace is for two refreshes that race: it never returns the pair of an
-answer that was lost, so a client refreshes one at a time (single flight) and logs in again when it lost an answer. An access token or a key at `/token` is `invalid_grant`.
+`POST {Prefix}/token`, form body `grant_type=refresh_token&refresh_token=...[&resource=...]`: 200 as the login, `Cache-Control: no-store`.
+A refusal is 400 `{"error":"invalid_grant"}` (`invalid_target` for a `resource` that is not an audience of the token; the token is then not used up). An access token or a key at `/token` is `invalid_grant`.
+
+- **The new pair** is in the same family with the parent's scopes and audiences, never more, and **copies `auth_time` and `amr`** (a refresh is not a login).
+- **One transaction, one conditional `UPDATE`**: of eight clients that refresh one token at once, one wins.
+- **A token presented again after it was used**: inside the grace (`WithReuseGrace`, 10 s, at most 60) it is only refused and the family lives; after it, the whole family is revoked (the signal of a stolen token).
+  Only an authenticated confidential client has that grace: a public client's family and a login's end at once.
+- **The grace never returns the pair of an answer that was lost.** It is for two refreshes that race, so a client refreshes one at a time (single flight) and logs in again when it lost an answer.
 
 **Send no `Authorization` header to `/token` or `/revoke`**: the token goes in the form, and a header there is a client's `Basic` or it is 401 `invalid_client`.
 A public client names itself by `client_id` in the form or by `Basic` with an empty password (not one of a metadata document, which sends no header), and a secret from it is 401 (without `Config.Issuer`, `{Prefix}/revoke` ignores it).
@@ -159,14 +173,15 @@ token ends its family, an access token of a client that token only, one of a log
 The revoke route is public (no `Authorization`), described in `/openapi.json` (with a token, like every path under `WithAuth`),
 and its body is a declared form (the members of RFC 7009 §2.1, each bounded; an unnamed member is ignored, an over-long one is 400 `invalid_request`) of at most 16 KiB; the query string is never read.
 
-A key is made by core's create, `POST /api_keys` `{"name","kind":"agent"|"service","scopes":"a b","audience":"x y","expires_at"?}` (`scopes` and `audience` are strings, the names separated by spaces), and a pending one is
-activated by `POST /api_keys/{id}/activate`: 201 `{"id","digest","prefix","kind","status",...}`; **the key is in the member `digest` of this answer only**. `kind` is required (a missing one is a 422 naming `/kind`, `person` or
-another word a 400): the person who mints says whether the key is for an AI agent or a machine service. The Hook of `APIKey` wants an **access** token of a person's own login (a key of
-any kind, a connector's token, a refresh token, an IdP token or a `z0.Do` of a module cannot make one: 403, after the rows). Its
-login must be of the last 10 minutes whatever the table says (a row `login-required` below, on `$request.auth_age`, may only tighten it): an
-older session, **a refreshed one included** (a refresh copies `auth_time` and never renews it), gets the 401 step-up
-`insufficient_user_authentication`, held until the rows allow, so a stolen session cannot mint a key that outlives it. The key's user is the
-caller's (the Hook sets the edge `actor_id`): a body that names it is a 422 `hook_refused` (`generated`).
+A key is made by core's create, `POST /api_keys` `{"name","kind":"agent"|"service","scopes":"a b","audience":"x y","expires_at"?}` (`scopes` and `audience` are strings, the names separated by spaces), and a pending one is activated by `POST /api_keys/{id}/activate`.
+The answer is 201 `{"id","digest","prefix","kind","status",...}`; **the key is in the member `digest` of this answer only**.
+
+- **`kind` is required** (a missing one is a 422 naming `/kind`, `person` or another word a 400): the person who mints says whether the key is for an AI agent or a machine service.
+- **The Hook of `APIKey` wants an access token of a person's own login.** A key of any kind, a connector's token, a refresh token, an IdP token or a `z0.Do` of a module cannot make one: 403, after the rows.
+  An agent or a service with an access token of its own makes a key of its own kind alone, `pending` until a person activates it.
+- **The login must be of the last 10 minutes** whatever the table says (a row `login-required` below, on `$request.auth_age`, may only tighten it).
+  An older session, **a refreshed one included** (a refresh copies `auth_time` and never renews it), gets the 401 step-up `insufficient_user_authentication`, held until the rows allow. So a stolen session cannot mint a key that outlives it.
+- **The key's user is the caller's** (the Hook sets the edge `actor_id`): a body that names it is a 422 `hook_refused` (`generated`).
 
 **Within the caller's token.** The trigger `api_keys_minter_check` refuses scopes and audiences beyond it in the write's transaction (422), and a minter whose token is gone. It reads the caller's token inside that transaction, so a revoke or a reset that committed first stops it.
 
@@ -307,13 +322,13 @@ and `/email`, and the same for an address that has no user. A later send never c
 - `POST /otp` `{"email","purpose":"verify"|"reset"}`: 202 `{"challenge","expires_in"}` for **every** address. Only a user who can use
   the code gets the mail (`verify`: an unverified user; `reset`: any live user); for any other address the same row is made with no
   user, so no code can complete it. A verify code can never log in a user who is verified.
-- `POST /otp/verify` `{"challenge","email","purpose","code"}` and, for a reset, `"password"` (a new one: see Passwords): ONE statement counts and
-  judges the guess (at most 3 judged per challenge, one success, bound to the challenge, the address and exactly the purpose). Every
-  refusal (wrong, used, expired, another address or purpose, no user) is the same 401 `invalid_code`; 429 after 5 guesses of a pair.
-  `verify` marks the address verified and answers a login (200 with a pair of tokens, method `email`; 401 `mfa_required` for a user with a second factor); `reset` sets the password, verifies
-  the address, revokes **every** token and key, ends every other open code and answers a login, or 401 `mfa_required` for a user with a second factor: an authenticator and the passkeys stay; `change` swaps the address of the user who
-  asked for it (stored in lower case, as core's Email keeps it; 204, no session) and tells the **old** address; if another user has the address by then it is a 409 `email_taken`, after
-  the proof, and the code is spent.
+- `POST /otp/verify` `{"challenge","email","purpose","code"}` and, for a reset, `"password"` (a new one: see Passwords).
+  - **The guess.** ONE statement counts and judges it: at most 3 judged per challenge, one success, bound to the challenge, the address and exactly the purpose.
+    Every refusal (wrong, used, expired, another address or purpose, no user) is the same 401 `invalid_code`; 429 after 5 guesses of a pair.
+  - **`verify`** marks the address verified and answers a login: 200 with a pair of tokens, method `email`; 401 `mfa_required` for a user with a second factor.
+  - **`reset`** sets the password, verifies the address, revokes **every** token and key, ends every other open code and answers a login, or 401 `mfa_required` for a user with a second factor: an authenticator and the passkeys stay.
+  - **`change`** swaps the address of the user who asked for it (stored in lower case, as core's Email keeps it; 204, no session) and tells the **old** address.
+    If another user has the address by then it is a 409 `email_taken`, after the proof, and the code is spent.
 - `POST /users/{id}/change_password` `{"current"?,"new"}` answers 204. It is an override of the action `change_password`, judged by the row `identity-own-user`.
   - Bearer, an access token of the module: a key, a token issued to a client or a refresh token is refused. `{id}` is the caller's own, any other is 404.
   - It needs the current password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale).
@@ -371,18 +386,21 @@ under any interleaving at most the limit are judged.
 - **The two reads of a login** (the count and the account) are `REPEATABLE READ READ ONLY`: one snapshot, taken after the insert committed, and they wait for nothing.
   A `DEFERRABLE` read would wait for every open serializable write of the whole server, and a `SERIALIZABLE` one would fill PostgreSQL's SSI conflict pool under a flood.
 
-The module chooses the isolation of each transaction for its case, and each choice names the anomaly it rules out and has a test. A write that decides by
-reading across rows (an issue of tokens, a redemption or rotation, a revoke, a sign-up, a credential change: they read the table of session, the
-family, the grant, the user) is `SERIALIZABLE`, retried after a serialization failure or a deadlock and once after a unique or exclusion violation. A
-page or a count that writes nothing (this count, `GET /account`, and `GET /jwks` when the max-age it announces is the one last seen) is `REPEATABLE READ READ ONLY`.
-A write that reads nothing it decides by is `READ COMMITTED`, begun by name and run again after a deadlock: the logout (one end of the session's
-token by its digest), the touch of a browser session (one conditional update that re-checks the session on the row's latest version, after the table of `session` was asked in a read of its own) and the
-store of an authorization request (a blind insert of a fresh digest). A token, a code or a key that is no row at all (a
-guess) begins no transaction: one point read says so, and the miss is counted. The writes of this table run below `SERIALIZABLE`: the insert, the delete that takes a success's rows back and the prune each run
-as one statement at `READ COMMITTED`, with `synchronous_commit` on for the insert. The insert reads nothing, so there is no read-then-write anomaly
-for `SERIALIZABLE` to rule out, and run at `SERIALIZABLE` a flood of them made PostgreSQL abort other users' writes as pivots (40001) while a long
-transaction was open. Nothing reads the table at `SERIALIZABLE` (a test keeps it so, as for `z0_outbox`). Rows older than two
-hours are deleted by a goroutine every minute; `Close` stops it.
+The module chooses the isolation of each transaction for its case, and each choice names the anomaly it rules out and has a test.
+
+| Transaction | Isolation |
+|---|---|
+| a write that decides by reading across rows: an issue of tokens, a redemption or rotation, a revoke, a sign-up, a credential change. They read the table of session, the family, the grant, the user | `SERIALIZABLE`, retried after a serialization failure or a deadlock and once after a unique or exclusion violation |
+| a page or a count that writes nothing: this count, `GET /account`, and `GET /jwks` when the max-age it announces is the one last seen | `REPEATABLE READ READ ONLY` |
+| a write that reads nothing it decides by: the logout, the touch of a browser session, the store of an authorization request | `READ COMMITTED`, begun by name and run again after a deadlock |
+| the writes of the table of this throttle | `READ COMMITTED`, one statement each |
+
+- **The logout** is one end of the session's token by its digest, and the store of an authorization request a blind insert of a fresh digest.
+  **The touch of a browser session** is one conditional update that re-checks the session on the row's latest version, after the table of `session` was asked in a read of its own.
+- **A token, a code or a key that is no row at all** (a guess) begins no transaction: one point read says so, and the miss is counted.
+- **The writes of this table** are the insert, the delete that takes a success's rows back and the prune, with `synchronous_commit` on for the insert. The insert reads nothing, so there is no read-then-write anomaly for `SERIALIZABLE` to rule out.
+  Run at `SERIALIZABLE` a flood of them made PostgreSQL abort other users' writes as pivots (40001) while a long transaction was open. Nothing reads the table at `SERIALIZABLE` (a test keeps it so, as for `z0_outbox`).
+- Rows older than two hours are deleted by a goroutine every minute; `Close` stops it.
 
 The address is `RemoteAddr`. Behind a reverse proxy set `Config.TrustedProxies`: for a request that arrives from one of them the address is
 the first hop of `X-Forwarded-For`, from the right, that is not a proxy. Without it a header is never read.

@@ -1359,7 +1359,7 @@ The agent sends the key as `Authorization: Bearer`.
 
 ### A refresh token used twice
 
-**A used token presented again revokes its whole family**, the pair the last refresh gave included. A thief and the owner look alike, so a person whose two tabs refresh together signs in again (RFC 9700 4.14.2, ASVS 5.0 V10.4.5).
+**A used token presented again revokes its whole family**, the pair the last refresh gave included, but for the short grace of an authenticated confidential client. A thief and the owner look alike, so a person whose two tabs refresh together signs in again (RFC 9700 4.14.2, ASVS 5.0 V10.4.5).
 
 - For a public client and for a login's family there is no grace at all, because nobody was authenticated. It holds in the same instant too, and when two refreshes race: the one that loses finds the token used and ends the family.
 - An authenticated confidential client has a grace of 10 seconds (`reuse_grace`, at most 60): inside it the second use is only refused, and after it the family is revoked.
@@ -1548,7 +1548,7 @@ A client is a record of the resource `oauth_clients` (`OAuthClient`). Who may re
 | `kind_ceiling` | the most a token of the client may be: `person`, `agent` or `service` |
 | the authentication method | `none`, `client_secret_basic` or `client_secret_post` |
 
-**There is no client tool.** The command `z0identity client add|set|secret` and the functions `AddClient`, `SetClient` and `RotateClientSecret` are gone. A client is made in one of three ways:
+**There is no client tool.** The command `z0identity client add|set|secret` and the functions `AddClient`, `SetClient` and `RotateClientSecret` are gone. Beside a client that makes itself known (below), one is made in three ways:
 
 - **by an admin's rows, through the API**: public, never trusted, with PKCE. The shipped row `register` judges `token_endpoint_auth_method` `none`, PKCE, no `resource`, no `actor_id`, not `trusted`, and an `agent` or `service` ceiling;
 - **by a person, through the API**, when it is a confidential client;

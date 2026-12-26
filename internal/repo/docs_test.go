@@ -474,37 +474,66 @@ func TestEveryScreenIsShownInBothModes(t *testing.T) {
 	}
 }
 
-// maxLine is the most characters of a line of prose: a longer one holds more facts than a reader finds in it. It is cut into sentences of their own, a
-// list or a table, and not wrapped.
-const maxLine = 300
+// maxLine and maxParagraph are the most characters of a line of prose, and of a paragraph once its lines are joined as a page shows it: a longer one holds
+// more facts than a reader finds in it. It is cut into sentences of their own, a list or a table, and not wrapped.
+const maxLine, maxParagraph = 300, 700
 
-// longLines is the lines of a Markdown page (their numbers, from 1) that are over maxLine. Not counted are a fenced block, a row of a table and the
-// address of a link. A fence that nothing closes would hide the rest of the page, so its own line is one of them.
-func longLines(doc string) (long []int) {
-	address := regexp.MustCompile(`\]\([^) ]*`)
-	fence, opened := "", 0
+// prose is the paragraphs of a Markdown page, each by the number of its first line, from 1: an item of a list and a heading are one each. Left out are a
+// fenced block and a row of a table. unclosed is the line of a fence that nothing closes, which would hide the rest of the page, or 0.
+func prose(doc string) (paragraphs map[int][]string, unclosed int) {
+	paragraphs = map[int][]string{}
+	starts := regexp.MustCompile(`^([-*+]|\d+\.|#+) `)
+	fence, first := "", 0 // the fence we are in, and the first line of the paragraph we are in
 	for i, line := range strings.Split(doc, "\n") {
-		text := strings.TrimSpace(line)
+		text := strings.TrimSpace(strings.TrimLeft(strings.TrimSpace(line), "> "))
 		mark := text[:len(text)-len(strings.TrimLeft(text, "`"))]
 		switch {
 		case fence != "":
 			if text == mark && len(mark) >= len(fence) {
-				fence = ""
+				fence, unclosed = "", 0
 			}
 		case len(mark) >= 3 && !strings.Contains(text[len(mark):], "`"): // (with one it is code in a line of prose)
-			fence, opened = mark, i+1
-		case strings.HasPrefix(text, "| ") && strings.HasSuffix(text, "|"):
-		case utf8.RuneCountInString(address.ReplaceAllString(line, "](")) > maxLine:
-			long = append(long, i+1)
+			fence, first, unclosed = mark, 0, i+1
+		case text == "", strings.HasPrefix(text, "| ") && strings.HasSuffix(text, "|"):
+			first = 0
+		default:
+			if first == 0 || starts.MatchString(text) {
+				first = i + 1
+			}
+			paragraphs[first] = append(paragraphs[first], line)
+			if strings.HasPrefix(text, "#") {
+				first = 0
+			}
 		}
 	}
-	if fence != "" {
-		long = append(long, opened)
-	}
-	return long
+	return paragraphs, unclosed
 }
 
-// TestNoLineOfThePagesIsLong: the pages of docs/, the README, AGENTS.md and the READMEs of contrib/ hold no line of prose over maxLine.
+// longLines is the lines of a Markdown page that are over maxLine, the first lines of the paragraphs over maxParagraph, and the line of a fence that
+// nothing closes. The address of a link is not counted. A block of HTML, which begins with a tag alone on its line, is no paragraph: its lines alone count.
+func longLines(doc string) (long []int) {
+	address, tag := regexp.MustCompile(`\]\([^) ]*`), regexp.MustCompile(`^\s*</?[a-z][^<>]*>\s*$`)
+	size := func(text string) int { return utf8.RuneCountInString(address.ReplaceAllString(text, "](")) }
+	paragraphs, unclosed := prose(doc)
+	if unclosed > 0 {
+		long = append(long, unclosed)
+	}
+	for first, lines := range paragraphs {
+		for i, line := range lines {
+			if size(line) > maxLine {
+				long = append(long, first+i)
+			}
+		}
+		if size(strings.Join(strings.Fields(strings.Join(lines, " ")), " ")) > maxParagraph && !tag.MatchString(lines[0]) {
+			long = append(long, first)
+		}
+	}
+	slices.Sort(long)
+	return slices.Compact(long)
+}
+
+// TestNoLineOfThePagesIsLong: the pages of docs/, the README, AGENTS.md and the READMEs of contrib/ hold no line of prose over maxLine and no
+// paragraph over maxParagraph.
 func TestNoLineOfThePagesIsLong(t *testing.T) {
 	t.Parallel()
 	list, err := exec.CommandContext(t.Context(), "git", "-C", "../..", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
@@ -518,7 +547,7 @@ func TestNoLineOfThePagesIsLong(t *testing.T) {
 	}
 	for _, page := range pages {
 		for _, n := range longLines(read(t, page)) {
-			t.Errorf("%s:%d: a line of over %d characters (or a fence that nothing closes): a sentence for each fact, a list where they are alike, a table where they have the same columns", page, n, maxLine)
+			t.Errorf("%s:%d: a line of over %d characters, a paragraph of over %d, or a fence that nothing closes: a sentence for each fact, a list where they are alike, a table where they have the same columns", page, n, maxLine, maxParagraph)
 		}
 	}
 }
@@ -526,6 +555,7 @@ func TestNoLineOfThePagesIsLong(t *testing.T) {
 func TestALongLineIsFound(t *testing.T) {
 	t.Parallel()
 	fits, long := strings.Repeat("é", maxLine), strings.Repeat("é", maxLine+1)
+	half := strings.Repeat("é", maxParagraph/3) // with two spaces between them, three are a paragraph that is too long
 	for doc, want := range map[string][]int{
 		fits:                                     nil,
 		"a\n" + long:                             {2},
@@ -545,6 +575,15 @@ func TestALongLineIsFound(t *testing.T) {
 		"```\n```sh\n" + long + "\n```\n" + long: {5},
 		"```a``` " + long:                        {1},
 		"a\n```\n" + long:                        {2},
+		half + "\n" + half:                       nil,
+		"a\n\n" + half + "\n" + half + "\n  " + half + "é":    {3},
+		"- " + half + "\n  " + half + "\n  " + half + "é":     {1},
+		"> " + half + "\n> " + half + "\n> " + half + "é":     {1},
+		half + "\n- " + half + "\n- " + half + "\n1. " + half: nil,
+		half + "\n" + half + "\n\n" + half + "\n" + half:      nil,
+		"<picture>\n" + half + "\n" + half + "\n" + half:      nil,
+		"<b>a</b> " + half + "\n" + half + "\n" + half:        {1},
+		"<picture>\n" + long:                                  {2},
 	} {
 		if got := longLines(doc); !slices.Equal(got, want) {
 			t.Errorf("%.40q: %d, want %d", doc, got, want)

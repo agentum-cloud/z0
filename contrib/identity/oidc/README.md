@@ -21,15 +21,19 @@ Every token of the issuer is held to its scopes (`Principal.CheckScopes`): it pa
 act with the person's whole authority. The setup the specifications prefer needs nothing more: give every client of the API, the app's own login
 client included, the API's scopes at the IdP.
 
-`WithLoginClient(id)` names the one exception, the app's own login client at this issuer: a token issued to it is the person's own login, judged by
-the rows alone. The client is read from the signed claims, before any `WithClaims` mapper: `azp`, else `client_id` (RFC 9068 2.2), and the claim the
-IdP names its client with when it has its own, declared as `WithLoginClient(id, "cid")` (Okta) or `WithLoginClient(id, "appid")` (Entra v1), from the
-IdP's documentation. Each of those that is present must be a string naming `id`, and one must be; with none present, only an ID token under
-`WithIDTokens` whose one `aud` is `id` and which carries no `appid` or `cid`. A claim that is not a string (`null` too), two that disagree or none:
-checked. `aud` membership (Keycloak's audience resolve puts the login client into third-party tokens), the kind claim and the scope names never
-exempt, and a vendor claim that was not declared is never read. `New` refuses an empty id, an empty or second claim, a registered or protocol claim
-(`aud`, `sub`, `iss`, `exp`, `nbf`, `iat`, `jti`, `azp`, `client_id`, `scope`, `scp`, `nonce`, `at_hash`, `c_hash`) or the `WithKindClaim` name as the
-claim, and `WithIDTokens()` without `WithLoginClient`.
+`WithLoginClient(id)` names the one exception, the app's own login client at this issuer: a token issued to it is the person's own login, judged by the rows alone.
+
+**How the client is read.** From the signed claims, before any `WithClaims` mapper: `azp`, else `client_id` (RFC 9068 2.2), and the claim the IdP names its client with when it has its own, declared from the IdP's documentation:
+`WithLoginClient(id, "cid")` (Okta) or `WithLoginClient(id, "appid")` (Entra v1).
+
+- **Each of those that is present must be a string naming `id`, and one must be.** With none present, only an ID token under `WithIDTokens` whose one `aud` is `id` and which carries no `appid` or `cid`.
+- **Checked** is a token with a claim that is not a string (`null` too), two that disagree, or none.
+- `aud` membership (Keycloak's audience resolve puts the login client into third-party tokens), the kind claim and the scope names never exempt, and a vendor claim that was not declared is never read.
+
+**`New` refuses** `WithIDTokens()` without `WithLoginClient`, and in it:
+
+- an empty id, an empty or second claim, or the `WithKindClaim` name as the claim;
+- a registered or protocol claim: `aud`, `sub`, `iss`, `exp`, `nbf`, `iat`, `jti`, `azp`, `client_id`, `scope`, `scp`, `nonce`, `at_hash`, `c_hash`.
 
 **Harden the login client at the IdP.** The exemption assumes every token naming it came from a person's interactive login: make it a confidential
 client, or a web client with https redirects only; give it no `client_credentials` grant (a service account), no device grant, no password grant
@@ -42,13 +46,13 @@ outside the catalogue (`role:admin`, as the `Example` does) or into `Claims`, ne
 
 ## What it checks
 
-- The signature, against the key set of the provider (`jwks_uri` of the discovery document, or `WithJWKS(url)` for a provider
-  without one), with the algorithms `RS256`, `ES256` and `EdDSA`; `WithAlgorithms` changes the list. Only asymmetric algorithms
-  exist here: `none` and `HS256` are refused, and `New` refuses a list that names them (a token signed with the public key as an HMAC secret is
-  refused for the same reason). The algorithm is checked before any key is looked at. A key of the set that names an `alg` verifies that
-  algorithm only (`contrib/oidc` ignored it). An RSA key that names none verifies every `RS*` and `PS*` algorithm of the list, a written
-  deviation from RFC 8725 section 3.1 (one algorithm per key), since `alg` is optional in a JWK; the default list has one, `RS256`. A PSS signature has a salt as long as its hash (RFC 7518). A key is never taken from the token
-  (`jwk`, `jku`, `x5u`, `x5c`), and a `crit` header or a nested token (`cty` `JWT`) is refused.
+- **The signature**, against the key set of the provider: `jwks_uri` of the discovery document, or `WithJWKS(url)` for a provider without one.
+  - **The algorithms** are `RS256`, `ES256` and `EdDSA`; `WithAlgorithms` changes the list. Only asymmetric algorithms exist here: `none` and `HS256` are refused, and `New` refuses a list that names them (a token signed with the public key as an HMAC secret is refused for the same reason).
+    The algorithm is checked before any key is looked at.
+  - **A key of the set that names an `alg`** verifies that algorithm only (`contrib/oidc` ignored it).
+    An RSA key that names none verifies every `RS*` and `PS*` algorithm of the list, a written deviation from RFC 8725 section 3.1 (one algorithm per key), since `alg` is optional in a JWK; the default list has one, `RS256`.
+  - A PSS signature has a salt as long as its hash (RFC 7518).
+  - **A key is never taken from the token** (`jwk`, `jku`, `x5u`, `x5c`), and a `crit` header or a nested token (`cty` `JWT`) is refused.
 - `iss` equal to `issuer` to the last character (a trailing slash too), and the discovery document must say the same `issuer`.
 - `exp` (required) and `nbf`, with a clock skew of 30 s (`WithClockSkew`, at most 5 minutes).
 - `sub`: a string of at most 255 bytes, not only white space, with no control character and no U+FFFD (what the JSON decoder makes of bytes that are not
@@ -65,11 +69,10 @@ Entra says its `typ` is always `JWT` ([header claims](https://learn.microsoft.co
 Keycloak sends `JWT` unless the client has "Use at+jwt as access token header type", off by default ([release notes](https://www.keycloak.org/docs/latest/release_notes/index.html));
 authentik leaves PyJWT's `JWT` ([source](https://github.com/goauthentik/authentik/blob/main/authentik/providers/oauth2/models.py)). The documentation of ZITADEL, Okta and Google does not say (I found nothing): check a token of yours. A default that required `at+jwt` would refuse the real tokens of most providers, so:
 
-- **By default** a `typ` that is absent, `JWT`, `at+jwt` or `application/at+jwt` (any case) passes, and a `typ` of `logout+jwt`, `secevent+jwt`, `refresh+jwt`, `dpop+jwt` or
-  `id_token+jwt` is refused, before any key is fetched. Where the header does not tell, the claims do: a token with a `nonce`, `at_hash` or `c_hash` and **no** `scope` or `scp`
-  is taken for an ID token and refused as an invalid token (an access token has a scope; some providers have put a `nonce` in access tokens, which is why the scope matters).
-  **Any other `typ` passes too** (`foo+jwt`, `JOSE`, `application/jwt`, one with a trailing space): the deny list catches only the exact forms a provider signs, and only the
-  provider signs them.
+- **By default** a `typ` that is absent, `JWT`, `at+jwt` or `application/at+jwt` (any case) passes, and a `typ` of `logout+jwt`, `secevent+jwt`, `refresh+jwt`, `dpop+jwt` or `id_token+jwt` is refused, before any key is fetched.
+  - **Where the header does not tell, the claims do.** A token with a `nonce`, `at_hash` or `c_hash` and **no** `scope` or `scp` is taken for an ID token and refused as an invalid token.
+    An access token has a scope; some providers have put a `nonce` in access tokens, which is why the scope matters.
+  - **Any other `typ` passes too** (`foo+jwt`, `JOSE`, `application/jwt`, one with a trailing space): the deny list catches only the exact forms a provider signs, and only the provider signs them.
 - `WithRequireTokenType("at+jwt")` is the strict form of RFC 9068: only that `typ` passes, an absent one too is refused. Use it when your provider sends it.
 - **What it cannot catch**: an ID token that the provider issues for exactly this audience, with a `JWT` header and none of those claims, is accepted. Only `WithRequireTokenType`
   closes that, and only where the provider issues `at+jwt`. An ID token is not an access token for your API, whatever this check says.
@@ -81,15 +84,17 @@ authentik leaves PyJWT's `JWT` ([source](https://github.com/goauthentik/authenti
     So turn the option on only for a provider that signs no access token of that shape.
 - Keycloak's `Refresh` and `Logout` tokens have `typ` in the payload, not the header. They are not JWTs a client sends to an API, and `WithClaims` can refuse them if you want.
 
-The key set is cached and asked for again when a token has a key the cache does not hold (a rotation), **at most once per 10 s**
-(`WithKeyRefresh`): a client that sends random `kid`s makes one request per interval, not one per request. The price is that a key that
-rotates in is found at the first token after the interval. A cache hit alone would accept a key the provider removed until a token with an
-unknown `kid` came, so a key set read longer ago than the max age (`WithKeyMaxAge`, default 1 hour, zero or less refused) is read again
-by the next token, under the same interval and single flight, and then the token is verified with what is known. A request that fails
-leaves the old set in use (an outage of the provider does not refuse tokens) and is tried again at the interval: the window in which a
-removed key still verifies is the max age, plus the outage if the provider is down then. `Cache-Control` of the answer is not read. The discovery document and the key set are read up to 1 MiB, never through a redirect (a redirect is an outage), with a client
-that has a timeout of 10 s (`WithHTTPClient` gives another; it is copied, never changed). `issuer` and the key set are `https`,
-or `http` on `localhost`, `127.0.0.1` or `::1`.
+**The key set is cached.** It is asked for again when a token has a key the cache does not hold (a rotation), **at most once per 10 s** (`WithKeyRefresh`): a client that sends random `kid`s makes one request per interval, not one per request.
+The price is that a key that rotates in is found at the first token after the interval.
+
+**A key the provider removed.** A cache hit alone would accept it until a token with an unknown `kid` came.
+So a key set read longer ago than the max age (`WithKeyMaxAge`, default 1 hour, zero or less refused) is read again by the next token, under the same interval and single flight, and then the token is verified with what is known.
+
+**A request that fails** leaves the old set in use (an outage of the provider does not refuse tokens) and is tried again at the interval.
+So the window in which a removed key still verifies is the max age, plus the outage if the provider is down then. `Cache-Control` of the answer is not read.
+
+**How they are read.** The discovery document and the key set are read up to 1 MiB, never through a redirect (a redirect is an outage), with a client that has a timeout of 10 s (`WithHTTPClient` gives another; it is copied, never changed).
+`issuer` and the key set are `https`, or `http` on `localhost`, `127.0.0.1` or `::1`.
 
 ## Errors
 
@@ -128,13 +133,13 @@ What is specific to a provider is one function, `WithClaims(func(claims map[stri
 `Principal` made above and returns the one to use; an error refuses the token. `Example` in `example_test.go` builds the scopes from
 Keycloak's `realm_access.roles`.
 
-**The direct row.** The documented direct row of core's `docs/policy-reference.md` (`not ($actor.via intersects $actor.via)` and `$request.token in [session, access, key, oauth]`;
-a high-impact setting confirmed by the person who is logged in, a consent a person gives for themselves) is true only
-when the principal's `token_kind` is a login kind and no agent or flow acts for them. The verifier strips every issuer's
-`token_kind` (above) and sets none, so with no more than this a person who logs in through an outside provider never passes it and such a row never matches
-(it fails closed). To use one, have `WithClaims` set `p.Claims["token_kind"] = "access"` when `!p.CheckScopes`: the token of the login client
-(`WithLoginClient`, the one reading of `azp` and `client_id`), never the token of a client acting for the person. It never matches through identity's
-`Linked`, which strips `token_kind` on purpose: the token would otherwise open the module's own account routes (docs/identity.md).
+**The direct row.** The documented direct row of core's `docs/policy-reference.md` is `not ($actor.via intersects $actor.via)` and `$request.token in [session, access, key, oauth]`.
+It is for a high-impact setting confirmed by the person who is logged in, or a consent a person gives for themselves. It is true only when the principal's `token_kind` is a login kind and no agent or flow acts for them.
+
+**A person who logs in through an outside provider never passes it** with no more than this, and such a row never matches (it fails closed): the verifier strips every issuer's `token_kind` (above) and sets none.
+
+To use one, have `WithClaims` set `p.Claims["token_kind"] = "access"` when `!p.CheckScopes`: the token of the login client (`WithLoginClient`, the one reading of `azp` and `client_id`), never the token of a client acting for the person.
+It never matches through identity's `Linked`, which strips `token_kind` on purpose: the token would otherwise open the module's own account routes (docs/identity.md).
 
 - **Keycloak**
   - The default client scope `roles` has mappers that add the realm roles and the client roles to the token ([Server Administration Guide](https://www.keycloak.org/docs/latest/server_admin/index.html)).
@@ -159,11 +164,12 @@ when the principal's `token_kind` is a login kind and no agent or flow acts for 
 
 ## Two issuers
 
-`New` is one issuer. For two, make two verifiers and give `z0.WithAuth` a function of your own that tries the first and, on an error that wraps
-`z0.ErrInvalidToken`, the second (any other error is an outage: return it). The `sub` of two providers is not told apart by itself: wrap each verifier with identity's `Linked` (`id.Linked(idp)`), which looks the pair (`iss`, `sub`) up in the
-links of the accounts and acts as the account's id, so two providers never meet in `created_by`, and a pair with no link is `z0.ErrInvalidToken`.
-The module keeps every verifier given to `Linked` for the proofs of a link ("Sign-in through another provider" in `docs/identity.md`) and accepts a proof when one
-of them verifies it, so a person can link a pair of each provider. Pass every issuer to `WithAuth`, which lists them in its metadata document.
+`New` is one issuer. For two, make two verifiers and give `z0.WithAuth` a function of your own that tries the first and, on an error that wraps `z0.ErrInvalidToken`, the second. Any other error is an outage: return it. Pass every issuer to `WithAuth`, which lists them in its metadata document.
+
+**The `sub` of two providers is not told apart by itself.** Wrap each verifier with identity's `Linked` (`id.Linked(idp)`), which looks the pair (`iss`, `sub`) up in the links of the accounts and acts as the account's id.
+So two providers never meet in `created_by`, and a pair with no link is `z0.ErrInvalidToken`.
+
+The module keeps every verifier given to `Linked` for the proofs of a link ("Sign-in through another provider" in `docs/identity.md`) and accepts a proof when one of them verifies it, so a person can link a pair of each provider.
 
 ## What it does not do
 

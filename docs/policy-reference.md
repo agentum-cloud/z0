@@ -1221,7 +1221,7 @@ contrib/identity/oidc never copies a `token_kind` claim from an outside issuer, 
 
 ### Step-up
 
-**When a stronger or fresher login would be allowed, the refusal asks for it.** The answer is `401 insufficient_user_authentication` (RFC 9470) with the `decision` and the `row` of the refusal, and a challenge:
+**When a stronger or fresher login would be allowed, the refusal asks for it**, of a token that says how its login was proven, and not over `/mcp`. The answer is `401 insufficient_user_authentication` (RFC 9470) with the `decision` and the `row` of the refusal, and a challenge:
 `acr_values="http://schemas.openid.net/pape/policies/2007/06/multi-factor"`, `max_age="0"`, or both.
 Else it is the plain 403.
 

@@ -70,14 +70,13 @@ minutes before you kill it.** It waits up to 35 seconds for the requests, then u
 that are running, then it leaves the registry of instances. A program killed before that leaves its message claimed until the lease ends, and
 the message is delivered a second time ([outbox.md](outbox.md)).
 
-**A rolling deploy** has the old and the new instances on one database for a while. A table in force that names a field the old ones do not know
-closes its resource on them, so put a policy with a new field in force only when no old instance is left. A release whose
-handler needs a row the table in force lacks does not start, and the release that runs refuses a row that names a handler it does not know. So it takes
-two releases: the first registers the handler with no `Needs`, an owner puts the table with its row in force, and the second lists the `Needs`.
-A plugin that is new to the application, or that gains a resource, needs one release: it brings the first table of its own resources
-([plugins.md](plugins.md#the-first-tables-of-a-plugin)).
-And keep one instance up: the timers of
-flows, the schedules, the mail and every other handler run inside the program, so nothing of it happens while none runs.
+**A rolling deploy** has the old and the new instances on one database for a while.
+
+- **Put a policy with a new field in force only when no old instance is left**: a table in force that names a field the old ones do not know closes its resource on them.
+- **A handler that needs a row the table in force lacks takes two releases.** A release whose handler needs such a row does not start, and the release that runs refuses a row that names a handler it does not know.
+  So the first registers the handler with no `Needs`, an owner puts the table with its row in force, and the second lists the `Needs`.
+- **A plugin that is new to the application, or that gains a resource, needs one release**: it brings the first table of its own resources ([plugins.md](plugins.md#the-first-tables-of-a-plugin)).
+- **Keep one instance up**: the timers of flows, the schedules, the mail and every other handler run inside the program, so nothing of it happens while none runs.
 
 ## Behind a pooler
 
@@ -98,12 +97,12 @@ a pooler in transaction mode is fine (`TestThroughPgBouncer` and `TestStoreThrou
 
 ## Other programs on the same PostgreSQL server
 
-**A SERIALIZABLE transaction left open anywhere on the server, in another database too, can make z0's writes fail.** PostgreSQL remembers
-each finished SERIALIZABLE transaction until all those that ran beside it have ended, in one table for the whole server whose size follows
-`max_connections`. When it is full, PostgreSQL sums the old ones up and cancels transactions that conflict with nothing (`40001`, "Canceled
-on identification as a pivot"). z0 runs them again for two seconds, then answers 409 `contention` or 503 `timeout`, until the long one ends.
-So another program that needs SERIALIZABLE keeps its transactions short (`transaction_timeout` on its role), and a long report runs
-`READ ONLY DEFERRABLE`. READ COMMITTED transactions do not do this, however long.
+**A SERIALIZABLE transaction left open anywhere on the server, in another database too, can make z0's writes fail.** z0 runs them again for two seconds, then answers 409 `contention` or 503 `timeout`, until the long one ends.
+
+So another program that needs SERIALIZABLE keeps its transactions short (`transaction_timeout` on its role), and a long report runs `READ ONLY DEFERRABLE`. READ COMMITTED transactions do not do this, however long.
+
+The reason: PostgreSQL remembers each finished SERIALIZABLE transaction until all those that ran beside it have ended, in one table for the whole server whose size follows `max_connections`.
+When it is full, PostgreSQL sums the old ones up and cancels transactions that conflict with nothing (`40001`, "Canceled on identification as a pivot").
 
 ## The key encryption key
 

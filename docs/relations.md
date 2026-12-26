@@ -140,22 +140,24 @@ An order that also keeps its writers (`Writers() bool`, [schema.md](schema.md#wr
 
 ## Deleting
 
-A record that a live record names cannot be deleted: 409 `referenced` (restrict, the default): delete the children, then the parent; a parent with more than 100 dependants cannot go in one atomic call, so
-delete the children in batches first. An
-edge declared `z0.To(...).Cascade()` deletes the children with the parent instead, each by its own delete, in the parent's transaction
-([schema.md](schema.md), "Edges"). The children of an edge have no cap on their number, so one request's cascade is bounded by its depth (more
-than 4 levels is 409 `referenced`) and by its time: the request's 30-second deadline cancels the statement, and a cascade that runs past it
-fails whole and deletes nothing. A restore of the parent does not restore the children, and restoring a child whose parent is deleted is 400
-`unknown_reference`. The count of a delete sees records the actor cannot (an accepted disclosure, [policy-reference.md](policy-reference.md#what-a-policy-does-not-do)).
+**A record that a live record names cannot be deleted**: 409 `referenced` (restrict, the default). Delete the children, then the parent. A parent with more than 100 dependants cannot go in one atomic call, so delete the children in batches first.
+
+**An edge declared `z0.To(...).Cascade()`** deletes the children with the parent instead, each by its own delete, in the parent's transaction ([schema.md](schema.md), "Edges").
+There is no cap on their number, so one request's cascade is bounded by two things:
+
+- its depth: more than 4 levels is 409 `referenced`;
+- its time: the request's 30-second deadline cancels the statement, and a cascade that runs past it fails whole and deletes nothing.
+
+A restore of the parent does not restore the children, and restoring a child whose parent is deleted is 400 `unknown_reference`.
+The count of a delete sees records the actor cannot (an accepted disclosure, [policy-reference.md](policy-reference.md#what-a-policy-does-not-do)).
 
 ## A target that leaves the scope
 
-When the target of a record's edge leaves the actor's scope, a PATCH of another field and an action on the record still commit: a write
-judges only the edges it names ([schema.md](schema.md), "Edges"), and an edge it keeps is live while the record names it, since the target
-cannot be deleted meanwhile. The record keeps the target; the answer reads nothing of it. A write that names the edge (a PUT, which sends
-every field; a PATCH that sends the target again or a new one), a Hook that moves it, and a restore of the record are judged, and a target
-the actor cannot get answers 400 `unknown_reference` at the field, hidden, deleted or absent alike. To name it again, bring the target back
-into the scope, or write as an actor who has it.
+When the target of a record's edge leaves the actor's scope, a PATCH of another field and an action on the record still commit. A write judges only the edges it names ([schema.md](schema.md), "Edges"), and an edge it keeps is live while the record names it, since the target cannot be deleted meanwhile.
+The record keeps the target; the answer reads nothing of it.
+
+**Judged are** a write that names the edge (a PUT, which sends every field; a PATCH that sends the target again or a new one), a Hook that moves it, and a restore of the record. A target the actor cannot get answers 400 `unknown_reference` at the field, hidden, deleted or absent alike.
+To name it again, bring the target back into the scope, or write as an actor who has it.
 
 ## Tenancy through an edge
 

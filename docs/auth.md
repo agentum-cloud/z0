@@ -58,13 +58,20 @@ z0.Run(schema.All, z0.WithAuth("https://api.example.com", verify, issuer))
 **Name the kind.** Give each client a fixed claim at the provider: `person` for the application people sign in with, `agent` for an AI's. Without it every caller is `unknown`, a row about persons does not
 do what it says, and an AI passes for its owner, on `/mcp` too: it puts a rule in force with nobody's yes ([policy-reference.md](policy-reference.md#a-person-confirms-what-an-ai-puts-in-force)).
 
-It checks the signature (RS256, ES256 and EdDSA; never `none` or HS256) against the key set of the provider, `iss` exactly, `exp` and `nbf` (30 s of skew) and
-a `sub`, which becomes the actor (text without control characters or only white space). It refuses the tokens of other kinds that it can tell: a `typ` of `logout+jwt`,
-`secevent+jwt`, `refresh+jwt`, `dpop+jwt` or `id_token+jwt` in the header, and a token with a `nonce`, `at_hash` or `c_hash` and no scope, which is an ID token; a provider that issues
-`at+jwt` (RFC 9068) can have it required with `WithRequireTokenType`. `aud` is carried as `Principal.Audience` and z0 checks it; `scope` or `scp` become `Scopes`; `Claims` holds every claim, so a hook
-reads `groups` or `org_id` with `PrincipalFrom`. A bad token is `ErrInvalidToken` (401); a key set that does not answer, or holds no key to verify with, is not (503). The key set is asked for again at
-most once per 10 s. An opaque access token is refused: it needs introspection, which is not done. The options, the claim names of each provider and two issuers at once:
-`contrib/identity/oidc/README.md`. `examples/oidc-keycloak` runs it against a real Keycloak (docker compose and a realm with scopes, audiences and a tenant claim) and checks every path of this document with `e2e.sh`.
+**What it checks**: the signature (RS256, ES256 and EdDSA; never `none` or HS256) against the key set of the provider, `iss` exactly, `exp` and `nbf` (30 s of skew) and a `sub`, which becomes the actor (text without control characters or only white space).
+
+**What it refuses**: the tokens of other kinds that it can tell.
+
+- A `typ` of `logout+jwt`, `secevent+jwt`, `refresh+jwt`, `dpop+jwt` or `id_token+jwt` in the header.
+- A token with a `nonce`, `at_hash` or `c_hash` and no scope, which is an ID token. A provider that issues `at+jwt` (RFC 9068) can have it required with `WithRequireTokenType`.
+- An opaque access token: it needs introspection, which is not done.
+
+**What it carries**: `aud` as `Principal.Audience`, and z0 checks it; `scope` or `scp` become `Scopes`; `Claims` holds every claim, so a hook reads `groups` or `org_id` with `PrincipalFrom`.
+
+A bad token is `ErrInvalidToken` (401); a key set that does not answer, or holds no key to verify with, is not (503). The key set is asked for again at most once per 10 s.
+
+The options, the claim names of each provider and two issuers at once: `contrib/identity/oidc/README.md`.
+`examples/oidc-keycloak` runs it against a real Keycloak (docker compose and a realm with scopes, audiences and a tenant claim) and checks every path of this document with `e2e.sh`.
 
 ## Users, passwords and API keys
 
@@ -141,13 +148,14 @@ The handler of the request sends the CORS headers of its answer.
 
 ## Pages: a session cookie under one prefix
 
-`Plugin{Pages: pages, PagesPrefix: "/app", Session: z0.Session{Cookie: "__Host-sid", Verify: verify, Login: "/login"}}` serves the pages of a user
-interface at `/app` as the people of `WithAuth`. It adds one way to carry an identity, and only under the prefix: a request with no
-`Authorization` header is read by its session cookie, which `Verify` turns into a `Principal` through the admission of a bearer (the
-audience, the kind lowered to a person at most). `Verify` must accept only a token made for a browser session, never an access token or an
-API key. The API, `/mcp` and every path outside the prefix take a bearer token only and never read the cookie; the handler there sees none. The one exception is a public `Route`, which
-no credential reaches and which gets the request as the browser sent it: a login and a logout need the cookie. The preflight of a `CrossOrigin` route
-reaches the `WithMiddleware` functions without the session cookie too.
+`Plugin{Pages: pages, PagesPrefix: "/app", Session: z0.Session{Cookie: "__Host-sid", Verify: verify, Login: "/login"}}` serves the pages of a user interface at `/app` as the people of `WithAuth`.
+
+It adds one way to carry an identity, and only under the prefix. A request with no `Authorization` header is read by its session cookie, which `Verify` turns into a `Principal` through the admission of a bearer (the audience, the kind lowered to a person at most).
+
+- **`Verify` must accept only a token made for a browser session**, never an access token or an API key.
+- **The API, `/mcp` and every path outside the prefix** take a bearer token only and never read the cookie; the handler there sees none.
+  The one exception is a public `Route`, which no credential reaches and which gets the request as the browser sent it: a login and a logout need the cookie.
+- The preflight of a `CrossOrigin` route reaches the `WithMiddleware` functions without the session cookie too.
 
 - The cookie is read only for a request from the same origin (`Sec-Fetch-Site` is `same-origin` or `none`) or a top-level navigating `GET` or
   `HEAD` (`Sec-Fetch-Mode: navigate` and exactly one `Sec-Fetch-Dest: document`: a request for an `iframe`, `frame`, `embed` or `object` is
@@ -169,17 +177,18 @@ reaches the `WithMiddleware` functions without the session cookie too.
 
 ## Public routes of a module
 
-A `z0.Route{Method: "POST", Path: "/auth/login", ID: "login", Public: true, Handler: h}` of `Plugin.Routes` serves `h` at that exact path and method with no token: a module's login and token endpoints are
-called before the client has one. The paths are exact (`/auth/token/`, `//auth/token`, a prefix and another case are paths like any other,
-so 401 with `WithAuth`, 404 without). The request runs inside the Host and Origin check (a foreign Host is 403, so is a cross-site browser
-write) and the 30 second deadline, outside `WithAuth` and inside every `WithMiddleware` (the first given is the outermost, as for the
-other paths): a rate limiter, an access log or a request id covers the login too. A middleware sees the request with no `Authorization`
-header and no actor from z0, so one that needs a `Principal` must let a public path through (below); one that adds an `Authorization`
-header or sets an actor with `WithActor` is not heard, z0 removes both before `h`, which gets no actor or principal either, as `/healthz`
-does, and checks what it needs itself. The one exception: `Authorization: true` on a public route gives its handler, and
-only it, the `Authorization` header as the client sent it, for a route that checks credentials of its own (an OAuth token endpoint with
-`client_secret_basic`). z0 makes no principal and no actor from it, and the API still takes `Bearer` only. A browser can send Basic
-credentials by itself, so `h` never takes them as the proof of which person asks. `Authorization` on a route that is not public is refused.
+A `z0.Route{Method: "POST", Path: "/auth/login", ID: "login", Public: true, Handler: h}` of `Plugin.Routes` serves `h` at that exact path and method with no token: a module's login and token endpoints are called before the client has one.
+The paths are exact: `/auth/token/`, `//auth/token`, a prefix and another case are paths like any other, so 401 with `WithAuth`, 404 without.
+
+**`h` gets no actor and no principal**, as `/healthz` does, and checks what it needs itself.
+
+- **Where it runs.** Inside the Host and Origin check (a foreign Host is 403, so is a cross-site browser write) and the 30 second deadline, outside `WithAuth`, and inside every `WithMiddleware` (the first given is the outermost, as for the other paths).
+  So a rate limiter, an access log or a request id covers the login too.
+- **A middleware** sees the request with no `Authorization` header and no actor from z0, so one that needs a `Principal` must let a public path through (below).
+  One that adds an `Authorization` header or sets an actor with `WithActor` is not heard: z0 removes both before `h`.
+- **The one exception: `Authorization: true`** on a public route gives its handler, and only it, the `Authorization` header as the client sent it.
+  It is for a route that checks credentials of its own (an OAuth token endpoint with `client_secret_basic`). z0 makes no principal and no actor from it, and the API still takes `Bearer` only. `Authorization` on a route that is not public is refused.
+- **A browser can send Basic credentials by itself**, so `h` never takes them as the proof of which person asks.
 
 A middleware that answers early (a 429, a 503) is honoured: `h` is not reached. The same function serves the API and the public routes, so a constructor runs once. Without `WithAuth` it is a mounted route.
 
@@ -283,13 +292,12 @@ func (Ledger) Hook() z0.Hook {
 
 **A request with no principal** (the `mcp` command on stdio has none) asks nothing of this hook, so the table must refuse it, never allow it because no scope was found to check.
 
-It refuses like any refusal: nothing is written and nothing changes. Only the shape of the 403 differs, for a
-record the actor can get and a create: the code `insufficient_scope`, a `scope` member (the scopes, separated by
-spaces) and, with `WithAuth`, `WWW-Authenticate: Bearer error="insufficient_scope", scope="ledgers:write",
-resource_metadata="<the metadata document of the path>"` and `Cache-Control: no-store`, so that an MCP client can ask the
-authorization server for the scope and try again. Name every scope the operation needs: one challenge carries them all, with
-the built-in scopes the token lacks ([policy-reference.md](policy-reference.md) "Scopes"). Without
-`WithAuth` the body only: there is no token to step up.
+It refuses like any refusal: nothing is written and nothing changes. Only the shape of the 403 differs, for a record the actor can get and a create, so that an MCP client can ask the authorization server for the scope and try again:
+
+- the code `insufficient_scope`, and a `scope` member (the scopes, separated by spaces);
+- with `WithAuth`, `Cache-Control: no-store` and `WWW-Authenticate: Bearer error="insufficient_scope", scope="ledgers:write", resource_metadata="<the metadata document of the path>"`. Without it the body only: there is no token to step up.
+
+**Name every scope the operation needs**: one challenge carries them all, with the built-in scopes the token lacks ([policy-reference.md](policy-reference.md) "Scopes").
 
 - A write to a record the rows hide from the actor answers the 404 of an absent id, whatever the hook answered: the reason is shown
   only after that. Whether the actor can get the record is the rows' to say: the read a write makes to find its record is covered

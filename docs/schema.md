@@ -883,13 +883,11 @@ A method `Immutable() bool` that returns true declares a resource whose records 
 - `New` refuses an Immutable resource that declares an action or a `Digest` field, since the one write of either is a patch and could never run.
 - The rule is one predicate, `Resource.Changes(op)`, which the catalogue and the engine both read.
 
-A method `NoRestore() bool` that returns true declares a resource whose deleted records never come back: the catalogue has
-no restore row for it, so there is no restore route (its path answers 404), scope, OpenAPI operation, control, `/batch` restore, `/mcp`
-tool, flow step or approval of one, and `z0.Do`'s `Tx.Restore` and a Hook's Writer refuse it with a Go error that says the resource is
-NoRestore. It is a mark of the schema, not a row: no table can reopen it. Every other operation stays. An Immutable and a Private
-resource are NoRestore too. `z0.Allowed` answers no to a restore of a NoRestore resource, whatever a row says. Identity's user, API
-key, invitation, client, client secret, grant and signing key declare it (its session and login identity are Immutable): a revoked
-credential stays revoked.
+A method `NoRestore() bool` that returns true declares a resource whose deleted records never come back. It is a mark of the schema, not a row: no table can reopen it. Every other operation stays.
+
+- **The catalogue has no restore row for it**, so there is no restore route (its path answers 404), scope, OpenAPI operation, control, `/batch` restore, `/mcp` tool, flow step or approval of one.
+- `z0.Do`'s `Tx.Restore` and a Hook's Writer refuse it with a Go error that says the resource is NoRestore. `z0.Allowed` answers no to a restore of it, whatever a row says.
+- **Who declares it.** Identity's user, API key, invitation, client, client secret, grant and signing key: a revoked credential stays revoked. An Immutable and a Private resource are NoRestore too, as identity's session and login identity, which are Immutable.
 
 ### Private resources
 
@@ -1037,12 +1035,11 @@ The contract:
   	}
   }
   ```
-  - *When.* A call checks what it can at once (the resource exists, the body is valid, the caps below) and **queues** the write. The queue
-    runs after the write of the hook is stored, in the order of the calls, in the same transaction and as the same actor (and the same
-    agent, instant and request id). A `Create` answers the id the record gets: the one in `rec`, else a new UUID version 4.
-    A `Patch` of an edge is an action, as a client's patch is: `req.Action` of the hook of the inner resource names it, as it does for a raw
-    `PATCH` of a client; there is no `Action` method and no bulk one (a loop). A body may hold Go numbers (`int`, `int64`, `float64`...): they
-    are read as a JSON body would carry them. The Writer may be used from goroutines of the hook: its calls are serialized.
+  - *When.* A call checks what it can at once (the resource exists, the body is valid, the caps below) and **queues** the write.
+    The queue runs after the write of the hook is stored, in the order of the calls, in the same transaction and as the same actor (and the same agent, instant and request id).
+    - A `Create` answers the id the record gets: the one in `rec`, else a new UUID version 4.
+    - A `Patch` of an edge is an action, as a client's patch is: `req.Action` of the hook of the inner resource names it, as it does for a raw `PATCH` of a client. There is no `Action` method and no bulk one (a loop).
+    - A body may hold Go numbers (`int`, `int64`, `float64`...): they are read as a JSON body would carry them. The Writer may be used from goroutines of the hook: its calls are serialized.
   - *What it runs through.* Each write goes through the code a client's write does, and nothing is skipped: the Hook of its resource (which may write in turn), its table, its actions and `Strict`, the `Part` bump of its parents, its writers set and its outbox message.
     - The table asks the actor for the right to the ledger line, not only to the invoice, so a row of the ledger line can ask `$request.scopes has "ledger_lines:create"`. The token's scope names stay in `$request.scopes` for a row that asks for one.
     - **The scope of the token is checked once, for the action the client asked, and that scope covers the writes the action makes inside.** A token that holds `invoices:submit` submits, ledger line included, and needs no `ledger_lines:create`.
@@ -1369,11 +1366,15 @@ Install it once with `go get -tool github.com/agentum-cloud/z0/cmd/z0`; `z0 init
 A new resource is a new file, then `go generate ./...`. Forgetting `go generate` is silent: `serve` starts without the new
 resource. In CI, `go tool z0 generate -check [dir]` writes nothing and exits 1 when the file is out of date.
 
-`go tool z0 generate z0/app/...` lists the exported schema types of every module package under `z0/app`, qualified by package, in
-`app.All`, and `app.Seed`: one `z0.WithSeed` per `<module>/seed/*.json` file, in path order, each under a comment that names its file.
-Run it as `z0.Run(app.All, app.Seed...)`. A resource or a name seeded twice stops the start (an entry marked `"extend": true` adds rows to
-another's table instead, [policy-reference.md](policy-reference.md#the-table)), and the error's "WithSeed i, entry k"
-is the i-th comment of `Seed` counting from the first `WithSeed` of the app that holds data, when `app.Seed` comes first. Two module packages of one name are refused; plugins stay outside `app.All` (`z0.Run(app.All, x.Plugin())`).
+`go tool z0 generate z0/app/...` is for an app of modules. Run its result as `z0.Run(app.All, app.Seed...)`. It lists:
+
+- in `app.All`, the exported schema types of every module package under `z0/app`, qualified by package;
+- in `app.Seed`, one `z0.WithSeed` per `<module>/seed/*.json` file, in path order, each under a comment that names its file.
+
+A resource or a name seeded twice stops the start; an entry marked `"extend": true` adds rows to another's table instead ([policy-reference.md](policy-reference.md#a-seed-document)).
+The error's "WithSeed i, entry k" is the i-th comment of `Seed`, counting from the first `WithSeed` of the app that holds data, when `app.Seed` comes first.
+
+Two module packages of one name are refused. Plugins stay outside `app.All`: `z0.Run(app.All, x.Plugin())`.
 
 ## 5. Migrations and the check at start
 

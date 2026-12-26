@@ -114,14 +114,15 @@ edge (§3.2) in the document of each record returned, under `_embedded`, named f
   "_embedded": { "customer": { "id": "0e5e…", "name": "Ada", "_links": { … }, "_controls": { … } } } }
 ```
 
-The embedded record is an entry of the list of its own resource (§3.3, with no `_embedded`: one hop). The link is there only when the actor can **get** the target: the table of the target's resource is asked once for each edge, as
-for a get. For a record whose edge is empty, or whose target is deleted or hidden from the actor, or for all of them when
-that rule refuses, the member is left out, never an error. At most 4 edges,
-each once; a name that is no edge, a path (`customer.name`), a repeated name and `expand` in plain JSON (which has no
-`_embedded`) are `400` `invalid_query`. The targets count in the 8 MiB
-of a page (§3.3): a page with `expand` holds the first records of the page without it, and `next` continues after the last.
-The `ETag` of an answer with `expand` names the source record, for `If-Match`; it does not cover `_embedded`.
-One record takes `expand` too, with no control.
+The embedded record is an entry of the list of its own resource (§3.3, with no `_embedded`: one hop).
+
+The link is there only when the actor can **get** the target: the table of the target's resource is asked once for each edge, as for a get.
+For a record whose edge is empty, or whose target is deleted or hidden from the actor, or for all when that rule refuses, the member is left out, never an error.
+
+At most 4 edges, each once. A name that is no edge, a path (`customer.name`), a repeated name and `expand` in plain JSON (which has no `_embedded`) are `400` `invalid_query`.
+
+The targets count in the 8 MiB of a page (§3.3): a page with `expand` holds the first records of the page without it, and `next` continues after the last.
+The `ETag` of an answer with `expand` names the source record, for `If-Match`; it does not cover `_embedded`. One record takes `expand` too, with no control.
 
 ## 4. System fields
 
@@ -233,14 +234,13 @@ The client builds the query string from its values as `application/x-www-form-ur
 
 ### 6.2 Batch
 
-The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON. An operation has
-`resource` (the plural, as the entry lists it: `/orders` is `orders`), `op` (`create`, `update`, `patch`, `delete`, `restore` or `erase`),
-`body` (all but `delete`, `restore` and `erase`) and, for all but `create`, the `id` of the record and `if_match`, its version. Each
-operation does what the control of the same name does, in order, so one may name a record an earlier one made (the
-other way round is `unknown_reference`). The answer is
-`{"results": [{"op", "status", "record"}]}`, one per operation, with the status the operation would answer with alone.
-All the operations are done or none: a fault is one problem with the status of the first operation at fault and, in
-`errors`, one item for each, with its `index`. A create may carry its `id` (§4) here too. The batch takes an `Idempotency-Key` as a create does (§2.3).
+The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON. An operation has `resource` (the plural, as the entry lists it: `/orders` is `orders`), `op` (`create`, `update`, `patch`, `delete`, `restore` or `erase`),
+`body` (all but `delete`, `restore` and `erase`) and, for all but `create`, the `id` of the record and `if_match`, its version.
+
+Each does what the control of the same name does, in order, so one may name a record an earlier one made (the other way round is `unknown_reference`). A create may carry its `id` (§4) here too. The batch takes an `Idempotency-Key` as a create does (§2.3).
+
+The answer is `{"results": [{"op", "status", "record"}]}`, one per operation, with the status it would answer with alone.
+**All the operations are done or none**: a fault is one problem with the status of the first operation at fault and, in `errors`, one item for each, with its `index`.
 
 ## 7. Errors
 
