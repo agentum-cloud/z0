@@ -43,7 +43,7 @@ type inbox struct {
 // newInbox finds the Mailpit; server is its SMTP address.
 func newInbox(t *testing.T) (in *inbox, server string) {
 	t.Helper()
-	in = &inbox{api: cmp.Or(os.Getenv("Z0_TEST_MAILPIT"), "http://127.0.0.1:8025"), from: fmt.Sprintf("app%d@example.test", time.Now().UnixNano()), seen: map[string]bool{}}
+	in = &inbox{api: cmp.Or(os.Getenv("Z0_TEST_MAILPIT"), "http://127.0.0.1:8025"), from: fmt.Sprintf("%s%d@example.test", strings.ToLower(t.Name()), time.Now().UnixNano()), seen: map[string]bool{}}
 	res, err := http.Get(in.api + "/api/v1/info")
 	if err != nil {
 		if os.Getenv("Z0_REQUIRE_MAIL") != "" {
