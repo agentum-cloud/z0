@@ -48,6 +48,15 @@ export const test = base.extend<{ watch: Watch }>({
 
 export { expect }
 
+/**
+ * Leaves the page, before its session is taken away: what it still reads ends with it, and nothing is asked with no session. It may be on its way to
+ * another page (a session that ended leads to the login), which would cross the next one.
+ */
+export const leave = (page: Page) =>
+  expect(async () => {
+    await page.goto('about:blank')
+  }).toPass({ timeout: 10_000 })
+
 /** Signs in as `who` through the login of the test and opens `path` of the app. */
 export async function open(page: Page, who: Who, path: string): Promise<void> {
   await page.goto(`/login?as=${who}&return=${encodeURIComponent(`/app${path}`)}`)
@@ -822,10 +831,7 @@ export async function pressEveryControl(page: Page, watch: Watch, screen: Screen
         Storage.prototype.setItem = () => undefined
       })
       .catch(() => undefined) // (the first page has no storage, and one on its way to another has no script)
-    // and the page may be on its way to another (a session that ended leads to the login): it is left first, or that way crosses the next one
-    await expect(async () => {
-      await page.goto('about:blank')
-    }).toPass({ timeout: 10_000 })
+    await leave(page)
     await page.context().clearCookies()
     await page.setViewportSize(desk) // the screens of a phone leave the window small
     await screen.show(page, watch)

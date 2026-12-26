@@ -313,6 +313,22 @@ test('a browser that cannot make a passkey is offered none, and is told so where
   await expect(page.getByRole('button')).toHaveCount(0)
 })
 
+test('a browser with no JSON of WebAuthn of its own makes a passkey, as it signs in with one', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium has a virtual authenticator')
+  await page.addInitScript(() => {
+    for (const [of, name] of [[PublicKeyCredential, 'parseCreationOptionsFromJSON'], [PublicKeyCredential, 'parseRequestOptionsFromJSON'], [PublicKeyCredential.prototype, 'toJSON']] as const) Reflect.deleteProperty(of, name)
+  })
+  await authenticator(page)
+  const who = await person(page)
+  await signIn(page, who)
+  await makePasskey(page)
+  await signOut(page)
+  await page.goto('/app/notes')
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+  await heading(page, 'Notes')
+  expect(await page.evaluate(() => [Reflect.has(PublicKeyCredential, 'parseCreationOptionsFromJSON'), Reflect.has(PublicKeyCredential.prototype, 'toJSON')])).toEqual([false, false])
+})
+
 test('the recovery codes are copied, sign in, and are made again', async ({ page, watch }) => {
   watch.forgive(/401/)
   await page.addInitScript(() => {

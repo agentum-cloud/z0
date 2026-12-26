@@ -4,7 +4,7 @@
 // What the browser tests of the rules and the approvals share: the people of examples/erp/web_test.go, what they do through the API as programs of theirs
 // do, and the screens.
 import type { Browser, Locator, Page } from '@playwright/test'
-import { type Screen, choose, expect, test } from './page'
+import { type Screen, choose, expect, leave, test } from './page'
 import { password } from './people'
 
 /** Every person of that app has this one. */
@@ -17,7 +17,7 @@ const mailOf = (who: Who) => `${who}@example.com`
 
 /** Signs in, whoever was signed in before, and opens `path` of the app. */
 export async function open(page: Page, who: Who, path: string): Promise<void> {
-  await page.waitForLoadState('networkidle') // (what a page still asks for would be asked by nobody)
+  await leave(page)
   await page.context().clearCookies()
   await page.goto(`/app${path}`)
   await password(page, { id: '', email: mailOf(who) }, PASSWORD)
