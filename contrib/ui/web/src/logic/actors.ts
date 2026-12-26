@@ -11,7 +11,7 @@ import { t } from '../i18n'
 import type { Doc } from '../sdk'
 import { useCatalogue } from './catalogue'
 import { UUID, SHORT, hasMember, member, textOf } from './fields'
-import { look, reveal, shown } from './looks'
+import { look, quote } from './looks'
 import { labelOf, pathOf, useLabels } from './refs'
 import type { IdPart } from './words'
 
@@ -50,7 +50,6 @@ export const isAgent = (doc: Doc): boolean => member(doc, 'created_kind') === 'a
 /** The longest id that a person may know somebody by; what is longer is made by a machine, or by whoever wants to say something with it. */
 const MOST_OF_AN_ID = 24
 const ADDRESS = /^[\w.+-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i
-const QUOTES = /[“”]/g
 
 /**
  * How an id that is no UUID is said: of another sign-in ("alice"), or of an agent, which may be the id of a program that somebody registered. A stranger may have
@@ -60,7 +59,7 @@ const QUOTES = /[“”]/g
 function outside(id: string): string | undefined {
   const host = /^https?:\/\//i.test(id) && URL.canParse(id) ? new URL(id).host : undefined
   const said = host ?? (Array.from(id).length <= MOST_OF_AN_ID || ADDRESS.test(id) ? id : undefined)
-  return said === undefined ? undefined : `“${reveal(said).replace(QUOTES, shown)}”`
+  return said === undefined ? undefined : quote(said)
 }
 
 const same = (text: string): Pick<Called, 'text' | 'start'> => ({ text, start: text })

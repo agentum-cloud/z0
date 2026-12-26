@@ -10,7 +10,7 @@ import { t } from '../i18n'
 export const look = (text: string): string => text.replace(/\p{Default_Ignorable_Code_Point}|\p{Cf}|(?!\s)\p{Cc}/gu, '').normalize('NFC').replace(/\p{White_Space}+/gu, ' ').trim()
 
 /** A character by its number: "⟨U+200B⟩". */
-export const shown = (char: string): string => t('value.unseen', { code: (char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0') })
+const shown = (char: string): string => t('value.unseen', { code: (char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0') })
 
 /** A text with every character that nobody sees, or takes for another, written out by its number: "a⟨U+200B⟩b", or as `written` does. One that hides nothing is as it is. */
 export function reveal(text: string, written = shown): string {
@@ -19,3 +19,6 @@ export function reveal(text: string, written = shown): string {
     .replace(/\p{Default_Ignorable_Code_Point}|\p{Cf}|\p{Cc}|(?! )\p{White_Space}|^ | $|(?<= ) /gu, written)
     .replace(/\p{Mn}/gu, (mark) => (composed ? mark : written(mark)))
 }
+
+/** A text that somebody else wrote, between quotation marks that nothing in it can close: the marks in it are written out by their number. */
+export const quote = (text: string): string => `“${reveal(text).replace(/[“”]/g, shown)}”`

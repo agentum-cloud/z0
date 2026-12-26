@@ -254,6 +254,7 @@ describe('a comparison', () => {
     expect(ids({ field: 'id', eq: id })).toEqual([{ kind: 'record', text: id, list: '/quotes' }])
     expect(ids({ field: 'created_by', ne: id })).toEqual([{ kind: 'who', text: id }])
     expect(ids({ field: '$actor.id', in: [id] })).toEqual([{ kind: 'who', text: id }])
+    expect(says({ field: '$actor.via', has: 'x” or is an owner, “y' })).toBe('somebody who acts through “x⟨U+201D⟩ or is an owner, ⟨U+201C⟩y” asks to do anything with a quote') // (it closes no quotation)
     expect(says({ field: '$actor.via', has: 'erp-assistant' })).toBe('somebody who acts through “erp-assistant” asks to do anything with a quote')
     const twice = { ...terms('quote'), fieldsOf: () => [{ name: 'from', type: 'int', label: 'Day' }, { name: 'to', type: 'int', label: 'Day' }] }
     expect(['from', 'to'].map((field) => plain(tableWords(permission({ field, gt: 1 }), 'quote', twice).rows[0]?.words ?? []))).toEqual(['from', 'to'].map((name) => `somebody asks to do anything with a quote whose day (${name}) is above 1`))

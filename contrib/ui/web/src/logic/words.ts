@@ -8,7 +8,7 @@
 import { t } from '../i18n'
 import type { FieldDoc } from '../sdk'
 import { exactValue, fieldLabel, isNumberOfRecord, numberText, spaced, words } from './fields'
-import { look, reveal } from './looks'
+import { look, quote, reveal } from './looks'
 import { refOptions } from './refs'
 
 /** An id in a sentence, which a person reads as a name (actors.ts): of whoever acts, or of a record, with the list that its name is read from when the documents say which. */
@@ -90,7 +90,7 @@ function memberOf(value: Json): readonly [name: string, value: unknown] | undefi
 export const raw = (value: unknown): Phrase => [{ kind: 'raw', text: reveal(JSON.stringify(value ?? null)) }]
 export const bold = (text: string): Phrase => [{ kind: 'value', text }]
 /** A text of the rule in quotation marks, with what nobody would see of it. */
-const quoted = (text: string): Phrase => bold(`“${reveal(text)}”`)
+const quoted = (text: string): Phrase => bold(quote(text))
 const input = (name: string, said = spaced(name)): Phrase => [{ kind: 'input', text: said, name }]
 
 /** A sentence of the catalogue with its places filled. */
