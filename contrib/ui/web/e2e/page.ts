@@ -128,6 +128,7 @@ export async function pick(page: Page, label: string, part: string, name: string
     await box.fill(part) // (WebKit moves the focus a moment after a panel has opened, and what a test types at that moment goes nowhere: people.ts, fill)
     await expect(box).toHaveValue(part, { timeout: 500 })
   }).toPass({ timeout: 10_000 })
+  await expect(page.getByRole('listbox')).toHaveAttribute('aria-busy', 'false') // (the choices of before stand there until those of the text come, and what is pressed would move away)
   await page.getByRole('option', { name }).click()
   await expect(box).toHaveCount(0)
 }
