@@ -531,6 +531,7 @@
   "approval.no-yours": "You asked for this, so somebody else has to approve it.",
   "approval.no-author": "You wrote what this is about, so your vote would not count. Somebody else has to approve it.",
   "approval.wrote": "You made or changed this {one}. Where the rule wants the yes of somebody who did not, yours does not count.",
+  "approval.your-agent": "Your agent asked for this, and you may say yes to it. Where the rule wants the yes of somebody else, yours does not count.",
   "approval.no-right": "You may not vote on this.",
   "approval.yours-what": "Once it is approved, do it yourself where it is done. It can be done once.",
   "approval.go": "Go to where it is done",

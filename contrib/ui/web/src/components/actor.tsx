@@ -4,6 +4,7 @@
 // Who did or may do something, and which record, by name. A screen says once which ids it speaks of, and the names of all of them are read together.
 import { Fragment, type ReactNode, createContext, use } from 'react'
 import { t } from '../i18n'
+import { cn } from '../lib/cn'
 import { type Names, isAgent, makerOf, throughOf, useNames, who } from '../logic/actors'
 import type { IdPart } from '../logic/words'
 import type { Doc } from '../sdk'
@@ -20,7 +21,7 @@ export function Actors({ ids, children }: { ids: readonly IdPart[]; children: Re
 /** What an id is called. `start` begins a sentence. */
 export function Id({ part, start = false }: { part: IdPart; start?: boolean }) {
   const called = use(NamesContext)(part)
-  return <bdi className={called.isName === true ? 'font-medium' : undefined}>{start ? called.start : called.text}</bdi>
+  return <bdi className={cn('wrap-anywhere', called.isName === true && 'font-medium')}>{start ? called.start : called.text}</bdi>
 }
 
 /** Whoever made a record, and that they did it through an agent, or are one: "Kim, through the agent Helper". `always`: one of this kind is always somebody's. */

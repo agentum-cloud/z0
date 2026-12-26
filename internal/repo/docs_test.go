@@ -4,6 +4,7 @@
 package repo
 
 import (
+	"bytes"
 	"cmp"
 	"encoding/json"
 	"fmt"
@@ -434,27 +435,31 @@ func TestThePicturesAreTheirSource(t *testing.T) {
 }
 
 // TestEveryScreenIsShownInBothModes: a document that shows a picture of docs/screens (contrib/ui/web/scripts/pictures.sh makes them) shows the light and the
-// dark one, both are there, and no picture is there that no document shows.
+// dark one, each to whom it is for, both are there and not the same, and no picture is there that no document shows.
 func TestEveryScreenIsShownInBothModes(t *testing.T) {
 	t.Parallel()
 	list, err := exec.CommandContext(t.Context(), "git", "-C", "../..", "ls-files", "-z", "--cached", "--others", "--exclude-standard", "*.md").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
+	pair := regexp.MustCompile(`<source media="\(prefers-color-scheme: dark\)" srcset="([^"]*\bscreens/[^"]+)">\s*<img src="([^"]*\bscreens/[^"]+)"`)
 	shown := map[string]bool{}
 	for _, doc := range strings.FieldsFunc(string(list), func(r rune) bool { return r == 0 }) {
-		here := map[string]bool{}
-		for _, m := range regexp.MustCompile(`(?:src|srcset)="([^"]*\bscreens/[^"]+)"`).FindAllStringSubmatch(read(t, doc), -1) {
-			here[filepath.ToSlash(filepath.Join(filepath.Dir(doc), m[1]))] = true
+		text := read(t, doc)
+		pairs := pair.FindAllStringSubmatch(text, -1)
+		if n := strings.Count(text, `screens/`); n != 2*len(pairs) {
+			t.Errorf("%s names docs/screens %d times, and shows %d pictures as a dark source and a light image", doc, n, len(pairs))
 		}
-		for file := range here {
-			shown[file] = true
-			if _, err := os.Stat("../../" + file); err != nil {
-				t.Errorf("%s shows %s, which is not there", doc, file)
+		for _, m := range pairs {
+			dark, light := filepath.ToSlash(filepath.Join(filepath.Dir(doc), m[1])), filepath.ToSlash(filepath.Join(filepath.Dir(doc), m[2]))
+			if !strings.Contains(dark, "-dark.") || strings.Replace(dark, "-dark.", "-light.", 1) != light {
+				t.Errorf("%s shows %s in dark and %s in light", doc, dark, light)
 			}
-			other := strings.NewReplacer("-light.", "-dark.", "-dark.", "-light.").Replace(file)
-			if other == file || !here[other] {
-				t.Errorf("%s shows %s and not %s", doc, file, other)
+			shown[dark], shown[light] = true, true
+			a, errA := os.ReadFile("../../" + dark)
+			b, errB := os.ReadFile("../../" + light)
+			if errA != nil || errB != nil || bytes.Equal(a, b) {
+				t.Errorf("%s shows %s and %s: %v, %v, the same: %t", doc, dark, light, errA, errB, bytes.Equal(a, b))
 			}
 		}
 	}

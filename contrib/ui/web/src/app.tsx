@@ -11,7 +11,7 @@ import { MeContext } from './logic/actors'
 import { HypermediaContext, markedAs } from './logic/client'
 import { PersonContext, dropDraftOfOthers } from './logic/drafts'
 import { words } from './logic/fields'
-import { applyMode, readMode } from './logic/mode'
+import { applyMode, readMode, watchDevice } from './logic/mode'
 import { onesOf, saidOf, titlesOf } from './logic/names'
 import { LoginContext } from './logic/step-up'
 import { type Said, TitleContext } from './logic/title'
@@ -77,6 +77,7 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   useEffect(() => {
     document.title = `${trail.title} · ${config.name}`
   }, [trail.title, config.name])
+  useEffect(() => watchDevice(), [])
   useEffect(() => passHeldKeysOver(document), [])
   useEffect(() => passSecondPressOver(document, onPersonsStep), [])
   useEffect(() => {

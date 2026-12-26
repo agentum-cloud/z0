@@ -7,6 +7,8 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"net/url"
+	"path"
 	"slices"
 	"strings"
 	"sync"
@@ -75,23 +77,29 @@ var loginPage = template.Must(template.New("login").Parse(`<!doctype html><html 
 <ul>{{range .People}}<li><a href="/login?as={{.ID}}&amp;return={{$.Return}}">{{.Name}}</a>, who {{.Does}}</li>{{end}}</ul></html>
 `))
 
+// pageOf is the page of this app that an address names, with what it asks, and /app for any other place: of an address of another host the path alone is left.
+func pageOf(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || path.Clean(u.Path) != u.Path || !strings.HasPrefix(u.Path+"/", "/app/") {
+		return "/app"
+	}
+	return (&url.URL{Path: u.Path, RawQuery: u.RawQuery}).String()
+}
+
 // loginRoutes are the two pages of the trial: /login offers these people and signs in the one who is chosen, /logout ends the session.
 func loginRoutes(people []person) z0.Option {
 	set := func(w http.ResponseWriter, value string, age int) {
 		http.SetCookie(w, &http.Cookie{Name: cookie, Value: value, Path: "/", MaxAge: age, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
 	}
 	login := func(w http.ResponseWriter, r *http.Request) {
-		who, back := r.URL.Query().Get("as"), r.URL.Query().Get("return")
-		if back != "/app" && !strings.HasPrefix(back, "/app/") { // a page of this app, and no other place
-			back = "/app"
-		}
+		who, back := r.URL.Query().Get("as"), pageOf(r.URL.Query().Get("return"))
 		if !slices.ContainsFunc(people, func(p person) bool { return p.ID == who }) {
 			w.Header().Set("Content-Type", "text/html; charset=utf-8")
 			_ = loginPage.Execute(w, map[string]any{"People": people, "Return": back})
 			return
 		}
 		set(w, who, 8*3600)
-		http.Redirect(w, r, back, http.StatusSeeOther) // #nosec G710 -- back is /app or a path under it (above), so it stays on this host
+		http.Redirect(w, r, back, http.StatusSeeOther) // #nosec G710 -- back is /app or a path under it (pageOf), so it stays on this host
 	}
 	logout := func(w http.ResponseWriter, r *http.Request) {
 		set(w, "", -1)
@@ -124,7 +132,8 @@ var errNotHere = errors.New("the trial login serves only a caller on this machin
 func thisMachineOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil || !net.ParseIP(host).IsLoopback() || r.Header.Get("Forwarded") != "" || r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "" {
+		forwarded := slices.ContainsFunc([]string{"Forwarded", "X-Forwarded-For", "X-Real-IP"}, func(h string) bool { return len(r.Header.Values(h)) > 0 }) // an empty one too
+		if err != nil || !net.ParseIP(host).IsLoopback() || forwarded {
 			http.Error(w, errNotHere.Error(), http.StatusForbidden)
 			return
 		}

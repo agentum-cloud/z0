@@ -20,7 +20,7 @@ identity) app=identity test=TestTheSignInInABrowser ;;
 erp) app=erp test=TestTheRulesInABrowser only=rules-pictures ;;
 flows) app=erp test=TestTheRulesInABrowser only=flows-pictures ;;
 menu) app=erp test=TestTheRulesInABrowser only=menu-pictures ;;
-ui-page) app=ui-page test=TestTheBoardInABrowser ;;
+ui-page) app=ui-page test=TestTheBoardInABrowser only='(light|dark)$' ;; # (not the one of the README)
 readme) app=orders test=TestTheExampleInABrowser only=readme: ;;
 *) usage ;;
 esac

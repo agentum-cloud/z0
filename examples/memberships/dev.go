@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"slices"
 	"sync"
 
 	"github.com/agentum-cloud/z0"
@@ -49,7 +50,8 @@ var errNotHere = errors.New("the trial login serves only a caller on this machin
 func thisMachineOnly(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		host, _, err := net.SplitHostPort(r.RemoteAddr)
-		if err != nil || !net.ParseIP(host).IsLoopback() || r.Header.Get("Forwarded") != "" || r.Header.Get("X-Forwarded-For") != "" || r.Header.Get("X-Real-IP") != "" {
+		forwarded := slices.ContainsFunc([]string{"Forwarded", "X-Forwarded-For", "X-Real-IP"}, func(h string) bool { return len(r.Header.Values(h)) > 0 }) // an empty one too
+		if err != nil || !net.ParseIP(host).IsLoopback() || forwarded {
 			http.Error(w, errNotHere.Error(), http.StatusForbidden)
 			return
 		}

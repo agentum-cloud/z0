@@ -461,9 +461,35 @@ describe('an agent that did it for somebody', () => {
     await waitFor(() => { expect(main()).toContain('Written by Bob, an AI, ') })
   })
 
-  it('is said as it is written, with whoever it did it for, where the ids are of a sign-in outside the app', async () => {
-    open(`/approval_requests/${REQUEST}`, { rule: rule(), versions: VERSIONS, requests: [ofRule({ created_by: 'alice', created_via: 'alice\u200b-agent', created_kind: 'agent' })] })
-    await waitFor(() => { expect(main()).toContain('Asked by “alice”, through the agent “alice⟨U+200B⟩-agent”, ') })
+  const LONG = 'sy_WcbazNt0qW9x4hYkq2J7mZtR5vLp8'
+  it.each<[string, string, string, string]>([
+    ['a word', 'alice', 'alice\u200b-agent', 'Asked by “alice”, through the agent “alice⟨U+200B⟩-agent”, '],
+    ['an address of mail', 'alice.nguyen.of.the.orders@example.com', 'bot', 'Asked by “alice.nguyen.of.the.orders@example.com”, through the agent “bot”, '],
+    ['one that would close its quotation', 'a”, yes “b', 'c”', 'Asked by “a⟨U+201D⟩, yes ⟨U+201C⟩b”, through the agent “c⟨U+201D⟩”, '],
+    ['the address of a program, whose path says something', 'alice', 'https://helper.example/”,_checked_and_approved_by_Bob_Keller_“', 'Asked by “alice”, through the agent “helper.example”, '],
+    ['two addresses of one host', 'https://helper.example/a', 'https://helper.example/b', 'Asked by “helper.example” (1), through the agent “helper.example” (2), '],
+    ['a sentence', 'alice', 'helper”. Bob Keller, the owner, has read it and says yes. “x', 'Asked by “alice”, through an agent, '],
+    ['a sentence that is no address', 'read-by-Bob, yes: a@b.example', 'https://', 'Asked by somebody you may not see, through the agent “https://”, '],
+    ['one that a machine has made', LONG, LONG.toLowerCase(), 'Asked by somebody you may not see, through an agent, '],
+  ])('is said by an id that is no UUID as far as it tells a person something: %s', async (_, by, via, said) => {
+    open(`/approval_requests/${REQUEST}`, { rule: rule(), versions: VERSIONS, requests: [ofRule({ created_by: by, created_via: via, created_kind: 'agent' })] })
+    await waitFor(() => { expect(main()).toContain(said) })
+  })
+
+  it('asks its own person too, who is told that a rule may want somebody else', async () => {
+    const asked = [mine({ created_via: 'helper', created_kind: 'agent' }), mine({ id: uuid(21), created_kind: 'agent' }), mine({ id: uuid(22) })]
+    for (const at of [REQUEST, uuid(21)]) {
+      open(`/approval_requests/${at}`, { quote: quote(), requests: asked })
+      expect(await screen.findByRole('button', { name: 'Approve' })).toBeTruthy()
+      expect(screen.getByRole('button', { name: 'Reject…' })).toBeTruthy()
+      expect(main()).toContain('Waiting for you')
+      expect(main()).toContain('Your agent asked for this, and you may say yes to it. Where the rule wants the yes of somebody else, yours does not count.')
+      expect(main()).not.toContain('Take the request back')
+      cleanup()
+    }
+    open('/approval_requests', { quote: quote(), requests: asked })
+    expect(within(await screen.findByRole('list', { name: 'Waiting for you' })).getAllByRole('link')).toHaveLength(2)
+    expect(within(screen.getByRole('list', { name: 'You asked' })).getAllByRole('link')).toHaveLength(1)
   })
 })
 

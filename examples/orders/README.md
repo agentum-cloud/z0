@@ -35,7 +35,7 @@ Sign out at the foot of the menu, be Bob, and open the order: he has "Pay", and 
 
 **`ORDERS_DEV_LOGIN=1` is a trial login with no password,** for your own machine and never for a deployment: whoever chooses a name is that person, and the name is their bearer token too. It refuses to start
 unless `Z0_LISTEN` is empty or a loopback address, and it refuses every request from another machine and every request that carries `Forwarded`, `X-Forwarded-For` or `X-Real-IP`. A proxy or a tunnel on this
-machine that adds none of them is not seen: never put one in front of it. Without the variable there is no login, no page and no open mode: every request is refused. Put [`contrib/identity`](../../docs/identity.md)
+machine that adds none of them is not seen: never put one in front of it. Without the variable there is no login and no page of the app, and no open mode: every request for a record is refused. Put [`contrib/identity`](../../docs/identity.md)
 or your own sign-in in its place before you serve anyone.
 
 ## Hiding the button is not what stops her
@@ -49,7 +49,7 @@ ORDER=$(as alice localhost:8080/orders -d "{\"number\": \"SO-1\", \"customer_id\
 as alice -X POST localhost:8080/orders/$ORDER/pay -H 'If-Match: "1"' | jq .
 ```
 
-The answer is 403, and names the row that refused: `four-eyes`. `alice-agent`, Alice's AI, gets the same, over MCP (`/mcp`) too: what it writes is hers. Give the command `bob`, and the order is paid.
+The answer is 403, and names the row that refused: `four-eyes`. `alice-agent`, Alice's AI, is refused too, and over MCP (`/mcp`) it is not offered the payment: what it writes is hers. Give the command `bob`, and the order is paid.
 
 ## Alice's AI asks to change the rule
 
@@ -77,7 +77,7 @@ put this one version in force, once, by the same `activate` with the header `App
 
 The token of the agent has the scopes of the customers, the orders and the products, and of the policy six: to find a rule, read it, write a version, try to put it in force and ask. It has none to vote.
 
-**An owner is not asked.** Alice and Bob are the owners of the rules (`Z0_OWNER`), and out of the box each of them can put in force, alone and in person, a version without `four-eyes`, and then pay their own
+**An owner is not asked.** Alice may say yes to what her own AI asks for, and her screen tells her so. Alice and Bob are the owners of the rules (`Z0_OWNER`), and out of the box each of them can put in force, alone and in person, a version without `four-eyes`, and then pay their own
 order. That a second person must say yes to that as well is a row too, on `activate` of a `decision` ([Approvals](../../docs/policy.md#approvals)).
 
 ## The rules

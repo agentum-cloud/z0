@@ -175,6 +175,32 @@ func TestTheTrialLoginStartsWhereItIsAskedForAlone(t *testing.T) {
 	}
 }
 
+// The trial login serves a direct caller on this machine alone: a request with a forwarding header is not one, whatever its first line holds. It leads to a page
+// of the app and to no other place.
+func TestTheTrialLoginServesThisMachineAndLeadsToThisApp(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		remote string
+		lines  []string
+		want   int
+	}{"direct": {"127.0.0.1:5000", nil, 200}, "another machine": {"192.0.2.1:5000", nil, 403}, "a proxy": {"127.0.0.1:5000", []string{"192.0.2.1"}, 403}, "an empty line first": {"127.0.0.1:5000", []string{"", "192.0.2.1"}, 403}} {
+		r, w := httptest.NewRequest("GET", "/", nil), httptest.NewRecorder()
+		r.RemoteAddr = c.remote
+		for _, line := range c.lines {
+			r.Header.Add("X-Forwarded-For", line)
+		}
+		thisMachineOnly(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {})).ServeHTTP(w, r)
+		if w.Code != c.want {
+			t.Errorf("%s: %d, want %d", name, w.Code, c.want)
+		}
+	}
+	for address, want := range map[string]string{"/app/board": "/app/board", "/app/repairs?status=ready": "/app/repairs?status=ready", "": "/app", "//evil.example": "/app", "/app/../logout": "/app", "/app/%2e%2e/logout": "/app"} {
+		if got := pageOf(address); got != want {
+			t.Errorf("a login for %q leads to %q, want %q", address, got, want)
+		}
+	}
+}
+
 // TestTheBoardInABrowser uses the board with a browser (contrib/ui/web/e2e/board.spec.ts, Playwright): `bin/check --web-e2e` builds the board, sets
 // Z0_WEB_E2E, and any other run of this package skips it. A run is of one browser: Chromium, or WebKit with Z0_WEB_BROWSER=webkit. Z0_UI_PICTURES=<folder> takes the pictures instead.
 func TestTheBoardInABrowser(t *testing.T) {

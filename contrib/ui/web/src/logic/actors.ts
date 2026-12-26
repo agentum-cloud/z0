@@ -4,14 +4,14 @@
 // Who an id is, and which record. `created_by`, the authors of a request and the ids in a rule are ids of people, of flows, of keys: of the resources whose
 // records act, which the catalogue names. A field that names a record has its list. The names are read from the lists this person may open, as those of any
 // record that is named (refs.ts). An id that none of them gives is somebody, or a record, they may not see, and is said to be one; two of them on one screen
-// never read the same, so nobody takes one for the other. An id that is none of z0's comes from a sign-in outside the app, or names an agent by its word: no list
-// has it, and it is said as it is written, between quotation marks, as a rule says it.
+// never read the same, so nobody takes one for the other. An id that is no UUID has no list:
+// it is said itself where it tells a person something (`outside`).
 import { createContext, use, useMemo } from 'react'
 import { t } from '../i18n'
 import type { Doc } from '../sdk'
 import { useCatalogue } from './catalogue'
 import { UUID, SHORT, hasMember, member, textOf } from './fields'
-import { look, reveal } from './looks'
+import { look, reveal, shown } from './looks'
 import { labelOf, pathOf, useLabels } from './refs'
 import type { IdPart } from './words'
 
@@ -47,6 +47,22 @@ export const makerOf = (doc: Doc, always = false): IdPart => who(!hasMember(doc,
 const HIDDEN = '?'
 export const isAgent = (doc: Doc): boolean => member(doc, 'created_kind') === 'agent'
 
+/** The longest id that a person may know somebody by; what is longer is made by a machine, or by whoever wants to say something with it. */
+const MOST_OF_AN_ID = 24
+const ADDRESS = /^[\w.+-]+@[a-z\d-]+(?:\.[a-z\d-]+)+$/i
+const QUOTES = /[“”]/g
+
+/**
+ * How an id that is no UUID is said: of another sign-in ("alice"), or of an agent, which may be the id of a program that somebody registered. A stranger may have
+ * chosen it, so it stands between quotation marks that nothing in it can close. Of the address of a program it is the host, for the path may say anything.
+ * Undefined for a long one that is neither, which tells nobody anything.
+ */
+function outside(id: string): string | undefined {
+  const host = /^https?:\/\//i.test(id) && URL.canParse(id) ? new URL(id).host : undefined
+  const said = host ?? (Array.from(id).length <= MOST_OF_AN_ID || ADDRESS.test(id) ? id : undefined)
+  return said === undefined ? undefined : `“${reveal(said).replace(QUOTES, shown)}”`
+}
+
 const same = (text: string): Pick<Called, 'text' | 'start'> => ({ text, start: text })
 const both = (key: string, places?: Readonly<Record<string, string | number>>): Pick<Called, 'text' | 'start'> => ({ text: t(key, places), start: t(`${key}-start`, places) })
 
@@ -78,7 +94,8 @@ export function useNames(parts: readonly IdPart[]): Names {
       const list = listFor(part, me)
       if (kind === 'who' && id === '') return { state: 'known', ...both('actor.app') }
       if (id === me.id) return { state: 'known', ...both('actor.me') }
-      if (kind === 'who' && id !== HIDDEN && !UUID.test(id)) return { state: 'known', isName: true, ...same(`“${reveal(id)}”`) }
+      const said = kind === 'who' && id !== HIDDEN && !UUID.test(id) ? outside(id) : undefined
+      if (said !== undefined) return { state: 'known', isName: true, ...same(said) }
       const from = kind === 'who' ? (others.has(id) ? actors : []) : list !== undefined ? [list] : []
       const found = from.map((path) => ({ path, label: labelOf(labels, path, id) }))
       const known = found.find(({ label }) => label.state === 'known')
@@ -98,7 +115,8 @@ export function useNames(parts: readonly IdPart[]): Names {
       const nth = part.kind === 'who' ? strangers.indexOf(part.text) : 0
       if (nth > 0) return { state: 'unseen', ...(nth === 1 ? both('actor.unseen-other') : both('actor.unseen-more', { n: nth + 1 })) }
       if (one.state !== 'known' || (named.get(look(one.text))?.size ?? 0) < 2) return one
-      const id = part.text.slice(0, SHORT)
+      // (two ids that are no UUID, as two addresses of one host, are numbered: the first characters of both are the same)
+      const id = UUID.test(part.text) ? part.text.slice(0, SHORT) : String([...(named.get(look(one.text)) ?? [])].indexOf(part.text) + 1)
       return { state: 'known', isName: true, text: t('actor.twice', { name: one.text, id }), start: t('actor.twice', { name: one.start, id }) }
     }
   }, [me, others, actors, labels, catalogue, parts])

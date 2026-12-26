@@ -68,9 +68,9 @@ export async function tryIt(page: Page, { rule, version, request }: Wish): Promi
   return asAI(page, 'POST', `/decisions/${rule}/activate`, { active_version_id: version }, { 'If-Match': `"${String(now)}"`, 'Approval-Request': request })
 }
 
-/** Bob opens the request, and the page has said what it changes. */
-export async function readWish(page: Page, { request }: Wish): Promise<void> {
-  await enter(page, 'Bob Keller', `/approval_requests/${request}`)
+/** Bob, or who is named, opens the request, and the page has said what it changes. */
+export async function readWish(page: Page, { request }: Wish, who: Who = 'Bob Keller'): Promise<void> {
+  await enter(page, who, `/approval_requests/${request}`)
   await expect(page.getByRole('button', { name: 'Approve' })).toBeVisible()
   await expect(page.getByText('Loading')).toHaveCount(0)
 }

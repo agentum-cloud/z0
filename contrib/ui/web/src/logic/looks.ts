@@ -9,7 +9,8 @@ import { t } from '../i18n'
 /** A text as it looks: without what draws nothing, its spaces as one, its accents composed. */
 export const look = (text: string): string => text.replace(/\p{Default_Ignorable_Code_Point}|\p{Cf}|(?!\s)\p{Cc}/gu, '').normalize('NFC').replace(/\p{White_Space}+/gu, ' ').trim()
 
-const shown = (char: string): string => t('value.unseen', { code: (char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0') })
+/** A character by its number: "⟨U+200B⟩". */
+export const shown = (char: string): string => t('value.unseen', { code: (char.codePointAt(0) ?? 0).toString(16).toUpperCase().padStart(4, '0') })
 
 /** A text with every character that nobody sees, or takes for another, written out by its number: "a⟨U+200B⟩b", or as `written` does. One that hides nothing is as it is. */
 export function reveal(text: string, written = shown): string {

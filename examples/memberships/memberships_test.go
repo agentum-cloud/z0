@@ -338,7 +338,7 @@ func TestTheTrialLoginServesOnlyThisMachine(t *testing.T) {
 			req.Header.Set("Authorization", "Bearer "+user)
 		}
 		for i := 0; i+1 < len(hdr); i += 2 {
-			req.Header.Set(hdr[i], hdr[i+1])
+			req.Header.Add(hdr[i], hdr[i+1])
 		}
 		w := httptest.NewRecorder()
 		a.app.ServeHTTP(w, req)
@@ -351,6 +351,7 @@ func TestTheTrialLoginServesOnlyThisMachine(t *testing.T) {
 	}{
 		{"127.0.0.1:5000", "admin", nil, 200}, {"[::1]:5000", "admin", nil, 200}, {"127.0.0.1:5000", "mona", nil, 403}, {"127.0.0.1:5000", "", nil, 401},
 		{"127.0.0.1:5000", "eve", nil, 401}, {"192.0.2.1:5000", "admin", nil, 403}, {"127.0.0.1:5000", "admin", []string{"X-Forwarded-For", "192.0.2.1"}, 403},
+		{"127.0.0.1:5000", "admin", []string{"X-Forwarded-For", "", "X-Forwarded-For", "192.0.2.1"}, 403}, {"127.0.0.1:5000", "admin", []string{"Forwarded", ""}, 403}, {"127.0.0.1:5000", "admin", []string{"X-Real-IP", ""}, 403},
 	} {
 		if got := do(c.remote, c.user, c.hdr...); got != c.want {
 			t.Errorf("%s as %q %v: %d, want %d", c.remote, c.user, c.hdr, got, c.want)

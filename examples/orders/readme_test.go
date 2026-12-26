@@ -58,10 +58,11 @@ func TestTheReadmeRuns(t *testing.T) {
 		t.Fatal(err)
 	}
 	stubs := t.TempDir()
-	in := fmt.Sprintf("#!/bin/sh\nexport DATABASE_URL='%s' Z0_LISTEN=%s\n", pgtest.Scratch(t, ""), at)
+	const written = "postgres://localhost/orders" // the database of the README, for which the test has one of its own
+	in := fmt.Sprintf("#!/bin/sh\n[ \"$DATABASE_URL\" = "+written+" ] || { echo \"DATABASE_URL is '$DATABASE_URL'\" >&2; exit 1; }\nexport DATABASE_URL='%s' Z0_LISTEN=%s\n", pgtest.Scratch(t, ""), at)
 	for name, body := range map[string]string{
-		"createdb": "#!/bin/sh\n",
-		"psql":     in + "ORDERS_DDL=psql exec '" + self + "'\n",
+		"createdb": "#!/bin/sh\n[ \"$*\" = orders ]\n",
+		"psql":     in + "[ \"$1\" = " + written + " ] || exit 1\nORDERS_DDL=psql exec '" + self + "'\n",
 		"go":       in + `[ "$1 $2" = "run ." ] || exit 2; shift 2` + "\nORDERS_DDL=1 exec '" + self + `' "$@"` + "\n",
 	} {
 		if err := os.WriteFile(filepath.Join(stubs, name), []byte(body), 0o755); err != nil {
@@ -70,7 +71,7 @@ func TestTheReadmeRuns(t *testing.T) {
 	}
 	sh := func(block string) *exec.Cmd {
 		cmd := exec.CommandContext(t.Context(), "sh", "-e", "-c", block)
-		cmd.Env = []string{"PATH=" + stubs + ":" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")} // nothing of the test's own: what the app needs, the block says
+		cmd.Env = []string{"PATH=" + stubs + ":" + os.Getenv("PATH"), "HOME=" + os.Getenv("HOME")} // what the app needs, the block says: the stubs take another database and another port alone
 		return cmd
 	}
 	var said bytes.Buffer

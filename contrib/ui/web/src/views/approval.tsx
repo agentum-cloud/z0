@@ -25,7 +25,7 @@ import { cn } from '../lib/cn'
 import { useIsMobile } from '../lib/use-mobile'
 import { type Action, consequences } from '../logic/actions'
 import { MeContext, makersOf, useNames } from '../logic/actors'
-import { type Asked, OWN, REQUESTS, type Standing, VOTES, type Vote, askedOf, createOf, isActivate, isOpen, overOf, questionOf, standingOf, thingOf, voteOf } from '../logic/approvals'
+import { type Asked, OWN, REQUESTS, type Standing, VOTES, type Vote, askedOf, createOf, isActivate, isOfMyAgent, isOpen, overOf, questionOf, standingOf, thingOf, voteOf } from '../logic/approvals'
 import { type Operation, useResource } from '../logic/catalogue'
 import { changesOf, latest, versionOf } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
@@ -248,10 +248,11 @@ function whyNot({ asked, record, version, rule, votes }: ApprovalRead, me: strin
     const change = version === undefined || rule === undefined ? 'unread-version' : changeOfVersion(rule, version)
     if (typeof change === 'string') return t(`approval.no-${change}`)
   }
-  if (asked.by === me) return t('approval.no-yours')
+  const ofMyAgent = isOfMyAgent(asked, me)
+  if (asked.by === me && !ofMyAgent) return t('approval.no-yours')
   const own = votes?.items.map(voteOf).find((vote) => vote.by === me)
   if (own !== undefined) return t(own.approves ? 'approval.you-approved' : 'approval.you-rejected')
-  if (asked.authors.includes(me)) return t('approval.no-author')
+  if (!ofMyAgent && asked.authors.includes(me)) return t('approval.no-author')
   return votes === undefined || createOf(votes.controls) === undefined ? t('approval.no-right') : undefined
 }
 
@@ -373,7 +374,8 @@ function Whole({ read, title, again }: { read: ApprovalRead; title: string; agai
   const none = whyNot(now, me.id, sends.operation)
   const why = none ?? (shown.state === 'blind' ? shown.why : undefined)
   const to = whereOf(now)
-  const yours = asked.by === me.id && isOpen(asked)
+  const ofMyAgent = isOfMyAgent(asked, me.id)
+  const yours = asked.by === me.id && !ofMyAgent && isOpen(asked)
   // (whether the vote of whoever wrote the record counts is the rule's to say, and no document says it of a vote that was not given yet)
   const wrote = record !== undefined && version === undefined && [textOf(record, 'created_by'), textOf(record, 'updated_by')].includes(me.id)
   const reason = version === undefined ? '' : reasonOf(version)
@@ -442,7 +444,7 @@ function Whole({ read, title, again }: { read: ApprovalRead; title: string; agai
           <CardContent>{now.votes === undefined ? <p className="text-sm text-muted-foreground">{t('approval.votes-unread')}</p> : <Votes votes={votes} open={isOpen(asked)} />}</CardContent>
         </Card>
         {yours && <Yours read={now} thing={thing} to={to} />}
-        {none === undefined && shown.state !== 'pending' && <Verdict read={now} title={question.replace(/\?$/, '')} thing={thing} shown={shown.state} hint={wrote ? t('approval.wrote', { one: spaced(asked.resource) }) : undefined} again={again} />}
+        {none === undefined && shown.state !== 'pending' && <Verdict read={now} title={question.replace(/\?$/, '')} thing={thing} shown={shown.state} hint={ofMyAgent ? t('approval.your-agent') : wrote ? t('approval.wrote', { one: spaced(asked.resource) }) : undefined} again={again} />}
       </article>
     </Named>
   )

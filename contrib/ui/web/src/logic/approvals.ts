@@ -7,6 +7,7 @@
 import { t } from '../i18n'
 import { type Approvable, type Control, type Doc, type FieldDoc, type WriteMethod, canonicalJson, isWrite } from '../sdk'
 import type { Action } from './actions'
+import { isAgent, throughOf } from './actors'
 import { versionOf } from './changes'
 import { type Name, isTold, member, spaced, textOf, textOfName, words } from './fields'
 import { HOLDS_VERSIONS } from './words'
@@ -62,6 +63,9 @@ export function askedOf(doc: Doc): Asked {
 
 /** Whether a request can still be voted on and used: it is open, and its time is not over. */
 export const isOpen = ({ status, until }: Asked, now = Date.now()): boolean => status === 'open' && Date.parse(until) > now
+
+/** Whether an agent of this person asked. What an AI asks for waits for the yes of a person, and that may be theirs: it is not their own request. */
+export const isOfMyAgent = ({ by, doc }: Asked, me: string): boolean => by === me && (throughOf(doc).length > 0 || isAgent(doc))
 
 /** Why nobody may vote on a request any more; undefined while they may. */
 export function overOf(asked: Asked, now = Date.now()): string | undefined {
@@ -153,7 +157,8 @@ export type Standing = 'forYou' | 'yours' | 'others' | 'done'
 /** `votes` are those on the request; `mayVote`, that the rules let this person vote; `isUnseen`, that they may not read the record it is about. */
 export function standingOf(asked: Asked, me: string, { votes, mayVote, isUnseen }: { readonly votes: readonly Vote[]; readonly mayVote: boolean; readonly isUnseen: boolean }): Standing {
   if (!isOpen(asked)) return 'done'
-  if (asked.by === me) return 'yours'
+  const ofMyAgent = isOfMyAgent(asked, me)
+  if (asked.by === me && !ofMyAgent) return 'yours'
   if (votes.some((vote) => vote.by === me)) return 'done'
-  return mayVote && !asked.untold && !asked.authors.includes(me) && !isUnseen ? 'forYou' : 'others' // (what they wrote themselves, or may not read, is not theirs to approve: its page says so)
+  return mayVote && !asked.untold && (ofMyAgent || !asked.authors.includes(me)) && !isUnseen ? 'forYou' : 'others' // (what they wrote themselves, or may not read, is not theirs to approve: its page says so)
 }

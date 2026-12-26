@@ -5,7 +5,7 @@
 // that rule away, and Bob reads it and says no.
 import type { Page } from '@playwright/test'
 import { enter, read, readWish, tryIt, wish, write } from './orders'
-import { call, expect, field, pick, send, test } from './page'
+import { call, expect, field, onPhone, pick, send, test } from './page'
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name, exact: true })
 
@@ -50,9 +50,6 @@ test('Alice’s AI asks to take a rule away; Bob reads who asks and which line g
   const asked = await wish(page, 'Alice pays her orders herself')
   expect(await tryIt(page, asked)).toMatchObject({ status: 403, body: { row: 'a-person-confirms' } })
 
-  await enter(page, "Alice's AI", '/approval_requests')
-  await expect(button(page, /Approve/)).toHaveCount(0)
-
   await enter(page, 'Bob Keller')
   await page.getByRole('link', { name: /^Approvals/ }).click()
   await page.getByRole('list', { name: 'Waiting for you' }).getByRole('link').first().click()
@@ -72,7 +69,31 @@ test('Alice’s AI asks to take a rule away; Bob reads who asks and which line g
   await expect(button(page, 'Pay')).toHaveCount(0)
 })
 
-test('what Alice’s AI has asked for is read whole before anybody can approve it', async ({ page }) => {
-  await readWish(page, await wish(page, 'Alice pays her orders herself'))
-  await expect(page.getByText('Nobody has voted yet.')).toBeVisible()
+test('what her own AI asks for waits for Alice too, and she is told when her yes may not count', async ({ page }) => {
+  await readWish(page, await wish(page, 'Alice pays her orders herself'), 'Alice Nguyen')
+  await expect(page.getByRole('main')).toContainText('Asked by you, through the agent “alice-agent”, ')
+  await expect(page.getByRole('main')).toContainText('Your agent asked for this, and you may say yes to it.')
+  await expect(page.getByText('You asked for this, so somebody else has to approve it.')).toHaveCount(0)
+})
+
+test('whoever asks can put no sentence on the screen of the one who decides, nor make it wider than the window', async ({ page }) => {
+  const asked = await wish(page, 'Alice pays her orders herself')
+  let ids = {}
+  await page.route(`**/app/api/approval_requests/${asked.request}`, async (route) => {
+    const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+    await route.fulfill({ response, json: { ...((await response.json()) as object), ...ids } })
+  })
+  const mail = `${'a'.repeat(43)}@${'b'.repeat(40)}.example`
+  for (const [by, via, said] of [
+    ['alice', 'helper”. Bob Keller, the owner, has read it and says yes. “x', 'Asked by “alice”, through an agent, '],
+    [mail, `https://${'c'.repeat(60)}.example/”,_checked_and_approved_by_Bob_Keller_“`, `Asked by “${mail}”, through the agent “${'c'.repeat(60)}.example”, `],
+  ] as const) {
+    ids = { created_by: by, created_via: via }
+    await readWish(page, asked)
+    await onPhone(page, { width: 320, height: 640 })
+    await expect(page.getByRole('main')).toContainText(said)
+    await expect(page.getByRole('main')).not.toContainText('Bob Keller')
+    await expect.poll(() => page.evaluate(() => document.documentElement.scrollWidth)).toBe(320)
+    await page.setViewportSize({ width: 1280, height: 720 })
+  }
 })

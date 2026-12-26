@@ -119,6 +119,17 @@ test('the theme is chosen at the foot of the sidebar, holds at once and after a 
   await expect(html).toHaveClass('dark')
 })
 
+test('on a phone the page follows the device with the menu closed', async ({ page }) => {
+  await page.emulateMedia({ colorScheme: 'light' })
+  await showList(page)
+  await onPhone(page)
+  await expect(page.locator('html')).toHaveClass('light')
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await expect(page.locator('html')).toHaveClass('dark')
+  await page.emulateMedia({ colorScheme: 'light' })
+  await expect(page.locator('html')).toHaveClass('light')
+})
+
 test('signing out opens the page of the app that does it, and the app then asks to sign in', async ({ page }) => {
   await showList(page)
   await person(page).click()

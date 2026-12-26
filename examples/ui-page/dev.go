@@ -7,6 +7,8 @@ import (
 	"html/template"
 	"net"
 	"net/http"
+	"net/url"
+	"path"
 	"slices"
 	"strings"
 
@@ -44,18 +46,24 @@ var loginPage = template.Must(template.New("login").Parse(`<!doctype html><html 
 <ul>{{range .People}}<li><a href="/login?as={{.ID}}&amp;return={{$.Return}}">{{.Name}}</a>, who {{.Does}}</li>{{end}}</ul></html>
 `))
 
-func login(w http.ResponseWriter, r *http.Request) {
-	who, back := r.URL.Query().Get("as"), r.URL.Query().Get("return")
-	if back != "/app" && !strings.HasPrefix(back, "/app/") { // a page of this app, and no other place
-		back = "/app"
+// pageOf is the page of this app that an address names, with what it asks, and /app for any other place: of an address of another host the path alone is left.
+func pageOf(address string) string {
+	u, err := url.Parse(address)
+	if err != nil || path.Clean(u.Path) != u.Path || !strings.HasPrefix(u.Path+"/", "/app/") {
+		return "/app"
 	}
+	return (&url.URL{Path: u.Path, RawQuery: u.RawQuery}).String()
+}
+
+func login(w http.ResponseWriter, r *http.Request) {
+	who, back := r.URL.Query().Get("as"), pageOf(r.URL.Query().Get("return"))
 	if _, err := trialVerify(r.Context(), who); err != nil {
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		_ = loginPage.Execute(w, map[string]any{"People": people, "Return": back})
 		return
 	}
 	http.SetCookie(w, &http.Cookie{Name: cookie, Value: who, Path: "/", MaxAge: 8 * 3600, Secure: true, HttpOnly: true, SameSite: http.SameSiteLaxMode})
-	http.Redirect(w, r, back, http.StatusSeeOther) // #nosec G710 -- back is /app or a path under it (above), so it stays on this host
+	http.Redirect(w, r, back, http.StatusSeeOther) // #nosec G710 -- back is /app or a path under it (pageOf), so it stays on this host
 }
 
 func logout(w http.ResponseWriter, r *http.Request) {

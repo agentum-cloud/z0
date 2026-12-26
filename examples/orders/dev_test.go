@@ -56,6 +56,10 @@ func (a trial) do(remote, token, method, path, body string, hdr ...string) (int,
 		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	for i := 0; i+1 < len(hdr); i += 2 {
+		if i > 0 && hdr[i] == hdr[i-2] {
+			req.Header.Add(hdr[i], hdr[i+1])
+			continue
+		}
 		req.Header.Set(hdr[i], hdr[i+1])
 	}
 	w := httptest.NewRecorder()
@@ -83,12 +87,15 @@ func TestTheTrialLogin(t *testing.T) {
 		hdr           []string
 		want          int
 	}{
-		"no token":          {here, "", nil, 401},
-		"an unknown user":   {here, "eve", nil, 401},
-		"another machine":   {"192.0.2.1:5000", "alice", nil, 403},
-		"a proxy on a host": {here, "alice", []string{"X-Forwarded-For", "203.0.113.9"}, 403},
-		"Forwarded":         {here, "alice", []string{"Forwarded", "for=203.0.113.9"}, 403},
-		"X-Real-IP":         {here, "alice", []string{"X-Real-IP", "203.0.113.9"}, 403},
+		"no token":           {here, "", nil, 401},
+		"an unknown user":    {here, "eve", nil, 401},
+		"another machine":    {"192.0.2.1:5000", "alice", nil, 403},
+		"a proxy on a host":  {here, "alice", []string{"X-Forwarded-For", "203.0.113.9"}, 403},
+		"an empty line":      {here, "alice", []string{"X-Forwarded-For", "", "X-Forwarded-For", "203.0.113.9"}, 403},
+		"an empty Forwarded": {here, "alice", []string{"Forwarded", ""}, 403},
+		"an empty X-Real-IP": {here, "alice", []string{"X-Real-IP", ""}, 403},
+		"Forwarded":          {here, "alice", []string{"Forwarded", "for=203.0.113.9"}, 403},
+		"X-Real-IP":          {here, "alice", []string{"X-Real-IP", "203.0.113.9"}, 403},
 	} {
 		if got, _, _ := a.do(c.remote, c.token, "GET", "/customers", "", c.hdr...); got != c.want {
 			t.Errorf("%s: %d, want %d", name, got, c.want)
@@ -144,7 +151,8 @@ func TestTheScreensComeWithTheTrialLogin(t *testing.T) {
 			t.Errorf("GET %s signs somebody in", path)
 		}
 	}
-	for back, want := range map[string]string{"": "/app", "/app/orders?status=new": "/app/orders?status=new", "https://evil.example": "/app", "//evil.example": "/app", "/apple": "/app"} {
+	for back, want := range map[string]string{"": "/app", "/app/orders?status=new": "/app/orders?status=new", "https://evil.example": "/app", "//evil.example": "/app", "/apple": "/app",
+		"/app/../logout": "/app", "/app/%2e%2e/logout": "/app", "/app//orders": "/app", "https://evil.example/app/orders": "/app/orders", `/app/\evil.example`: "/app/%5Cevil.example"} {
 		w := get(here, "/login?as=bob&return="+url.QueryEscape(back), "")
 		if set := w.Result().Cookies(); w.Code != http.StatusSeeOther || w.Header().Get("Location") != want || len(set) != 1 || set[0].Value != "bob" || !set[0].HttpOnly || !set[0].Secure {
 			t.Errorf("bob signs in for %q: %d to %q %v, want %q", back, w.Code, w.Header().Get("Location"), set, want)

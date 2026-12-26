@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ChevronsUpDown, CircleUser, LogOut, type LucideIcon, Monitor, Moon, Sun } from 'lucide-react'
-import { use, useEffect, useState } from 'react'
+import { use, useState } from 'react'
 import { Avatar, AvatarFallback } from '../components/ui/avatar'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '../components/ui/sidebar'
@@ -10,7 +10,7 @@ import type { UserConfig } from '../config'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { dropDraftForGood } from '../logic/drafts'
-import { MODES, type Mode, readMode, setMode, watchDevice } from '../logic/mode'
+import { MODES, type Mode, readMode, setMode } from '../logic/mode'
 import { PrefixContext } from '../router'
 import { initials } from './menu'
 import { tip } from './tip'
@@ -37,7 +37,6 @@ export function Person({ user, account, logout }: { user: UserConfig; account: s
   const { isMobile } = useSidebar()
   const prefix = use(PrefixContext)
   const [mode, setChosen] = useState<Mode>(readMode)
-  useEffect(() => watchDevice(), [])
   const choose = (value: string) => {
     const next = MODES.find((m) => m === value)
     if (next === undefined) return
