@@ -1,5 +1,4 @@
 # {{.Name}} on your own machine: docker compose up. The two services named trial-* are for this alone, and every port is this machine's only.
-name: {{.Name}}
 services:
   app:
     build:
@@ -9,7 +8,6 @@ services:
     env_file: .env
     environment:
       DATABASE_URL: postgres://app:${DB_PASSWORD}@trial-db:5432/app
-      Z0_LISTEN: ":8080"
     depends_on:
       trial-db: {condition: service_healthy}
       trial-inbox: {condition: service_started}
@@ -30,6 +28,8 @@ services:
       retries: 120
   trial-inbox: # takes every mail and sends none on
     image: {{.Mailpit}}
+    environment:
+      MP_ALLOWED_HOSTS: localhost # no other page of your browser reads the codes
     ports: ["127.0.0.1:${INBOX_PORT:-8025}:8025"]
 volumes:
   data:

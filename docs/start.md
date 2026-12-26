@@ -13,11 +13,11 @@ cd shop
 docker compose up
 ```
 
-The first start takes a minute or two: it fetches the images and compiles the app. When it says `serving`, open <http://localhost:8080/app> in Chrome or
-Firefox (Safari keeps no sign-in from `http://localhost`).
+The first start takes a minute or two: it fetches the images and compiles the app. Is a port taken? Change it in `.env`.
 
-You are Ann, who owns this app. Her address is `owner@example.test`, and she has no password yet. Press **Forgot your password?**, give the address, and
-take the code from the inbox at <http://localhost:8025>: every mail of the app ends there, and none leaves your machine. Choose a password and sign in.
+You are Ann, who owns this app, and she has no password yet. When it says `serving`, open <http://localhost:8080/forgot> in Chrome or Firefox (Safari
+keeps no sign-in from `http://localhost`), give `owner@example.test`, and take the code from the inbox at <http://localhost:8025>: every mail of the app
+ends there, and none leaves your machine. Choose a password, and sign in. From then on the app is at <http://localhost:8080/app>.
 
 Create an invoice under **Invoices**, and press **Approve**.
 
@@ -80,13 +80,16 @@ The database must learn of it. In a second terminal, in the directory `shop`:
 
 ```sh
 (set -a; . ./.env; go run . migrate diff cancel)
+go run ./z0/trail > z0/migrations/$(date -u +%Y%m%d%H%M%S)_cancel_trail.sql
+(set -a; . ./.env; go run . migrate hash)
 ```
 
-That wrote a file of SQL into `z0/migrations`. Read it. z0 never runs it: you do, and then you start the new app.
+That wrote two files of SQL into `z0/migrations`: what changes in the tables, and the triggers that keep [who changed what](audit.md). Read them.
+z0 never runs them: you do, and then you start the new app.
 
 ```sh
-cat z0/migrations/*_cancel.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1
-docker compose up --build --detach app
+cat z0/migrations/*_cancel*.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1
+docker compose up --build --force-recreate --detach app
 ```
 
 ## 3. Say who may do it
@@ -277,14 +280,15 @@ An agent can also write the app with you. `z0 init` left an `AGENTS.md` that lea
 
 ## 7. Before you serve anyone
 
-1. **The address.** The `Dockerfile` is for a server as it is; `compose.yaml` is for your own machine. A server sets `PUBLIC_URL`, the one address of the
-   app, its own mail server, sender, owner, key and database: `.env.example` says what each is. At any address but your own machine the start refuses
-   the inbox and the owner of the trial.
+1. **The address.** The `Dockerfile` is for a server as it is, behind a proxy that ends TLS; `compose.yaml` is for your own machine. A server sets
+   `PUBLIC_URL`, the one address of the app, the addresses of the proxy, its own mail server, sender, owner, key and database: `.env.example` says what
+   each is. At any address but your own machine the start refuses the inbox and the owner of the trial.
 2. **Rules.** `signed-in` now opens every invoice to every account that can sign in. Say who works with invoices ([policy](policy.md)).
    Nobody gets an account without an [invitation](identity.md#invitations), until you say so.
-3. **Migrations.** What you did in step 2 is the whole way: `migrate diff NAME` writes a file, you read it, and the tool of your team applies it before the
-   new app starts. `go run . migrate lint` says what it does to the data. The [guide](../AGENTS.md#add-a-resource) has the rest.
-4. **Tests.** Test the refusals too. The [guide](../AGENTS.md) has a whole test to copy.
+3. **Migrations.** What you did in step 2 is the whole way: `migrate diff NAME` writes a file, you read it, and the tool of your team applies it, with the
+   triggers, before the new app starts. The first rule of a new resource waits until Ann puts it in force, under **Rules**. `go run . migrate lint` says what it does to the data. The [guide](../AGENTS.md#add-a-resource) has the rest.
+4. **Tests.** Test the refusals too. The [guide](../AGENTS.md) has a whole test to copy, and `.env` the database it runs on:
+   `(set -a; . ./.env; go test ./...)`.
 5. **The server.** TLS, host names, time limits and stopping: [operating an app](operating.md).
 6. **The limits.** z0 is before 1.0 and has had no outside audit. It enforces the rules you write; it cannot know that you wrote the right
    ones. Read [what it does not protect](threat-model.md) and [what may still change](stability.md).

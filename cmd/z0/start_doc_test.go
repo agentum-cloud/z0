@@ -70,8 +70,8 @@ func (s shell) run(block string) string {
 }
 
 // theDatabaseLearns is the two commands of the page that Docker runs, here in the words of the page: TestAStrangerStartsAnApplication runs them so.
-const theDatabaseLearns = `cat z0/migrations/*_cancel.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1
-docker compose up --build --detach app`
+const theDatabaseLearns = `cat z0/migrations/*_cancel*.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1
+docker compose up --build --force-recreate --detach app`
 
 // blocksOf is the fenced blocks of a page: the language and the text of each.
 func blocksOf(page string) [][2]string {
@@ -93,8 +93,7 @@ func TestTheStartPageRuns(t *testing.T) {
 	blocks := blocksOf(text(t, "../..", "docs/start.md"))
 	m, owner, in := madeShop(t), ownerOf(t), gateInbox()
 	dsn, over := m.database(t), map[string]string{"Z0_OWNER": owner}
-	env := strings.Replace(text(t, m.dir, ".env"), variables(t, m.dir)["Z0_DEV_DATABASE_URL"], pgtest.Scratch(t, ""), 1)
-	put(t, filepath.Join(m.dir, ".env"), env)
+	m.add(t, "Z0_DEV_DATABASE_URL="+pgtest.Scratch(t, ""))
 
 	// step 1: the owner's first sign-in and first invoice, by the sentences of the page
 	url, stop := m.start(t, m.exe(), dsn, "", over)
@@ -140,22 +139,24 @@ func TestTheStartPageRuns(t *testing.T) {
 			}
 		case b[1] == theDatabaseLearns:
 			learnt = true
-			files, err := filepath.Glob(filepath.Join(m.dir, "z0", "migrations", "*_cancel.sql"))
-			if err != nil || len(files) != 1 {
-				t.Fatalf("the page's migrate diff wrote %q (%v) and said %q", files, err, printed)
+			files, err := filepath.Glob(filepath.Join(m.dir, "z0", "migrations", "*_cancel*.sql"))
+			if err != nil || len(files) != 2 {
+				t.Fatalf("the page wrote the migrations %q (%v) and said %q", files, err, printed)
 			}
 			db, err := pgx.Connect(t.Context(), dsn)
 			if err != nil {
 				t.Fatal(err)
 			}
-			sql, err := os.ReadFile(files[0])
-			if err == nil {
-				_, err = db.Exec(t.Context(), string(sql))
+			for _, f := range files {
+				sql, err := os.ReadFile(f)
+				if err == nil {
+					_, err = db.Exec(t.Context(), string(sql))
+				}
+				if err != nil {
+					t.Fatalf("%s: %v", f, err)
+				}
 			}
 			_ = db.Close(t.Context())
-			if err != nil {
-				t.Fatal(err)
-			}
 			exe := filepath.Join(m.dir, "app")
 			m.goRun(t, "build", "-o", exe, ".")
 			_, stop = m.start(t, exe, dsn, url[strings.LastIndex(url, ":")+1:], over)

@@ -90,6 +90,7 @@ func TestInitExitCodes(t *testing.T) {
 		say    string
 	}{
 		"a full directory":         {map[string]string{"shop/notes.txt": "mine"}, []string{"shop"}, "shop is not empty"},
+		"an empty repository":      {map[string]string{"shop/.git/HEAD": "ref: refs/heads/main\n"}, []string{"shop"}, "call init in it, with no name"},
 		"a file of that name":      {map[string]string{"shop": "mine"}, []string{"shop"}, "shop"},
 		"capitals":                 {nil, []string{"Shop"}, "cannot be the name"},
 		"a digit first":            {nil, []string{"1shop"}, "cannot be the name"},
@@ -289,8 +290,8 @@ func TestInitHere(t *testing.T) {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	for file, want := range map[string]string{
-		"main.go": `"example.com/a/v2/z0/schema"`, "deploy.go": "https://my-shop.example.com", "compose.yaml": "name: my-shop\n", ".env": "\nZ0_OWNER=lan@example.com\n",
-		"README.md": "# My shop\n", "go.mod": "module example.com/a/v2 // ours\n", "notes.txt": "mine",
+		"main.go": `"example.com/a/v2/z0/schema"`, "deploy.go": "https://my-shop.example.com", "compose.yaml": "# my-shop on your own machine", ".env": "\nZ0_OWNER=lan@example.com\n",
+		".env.example": "\nCOMPOSE_PROJECT_NAME=my-shop\n", "README.md": "# My shop\n", "go.mod": "module example.com/a/v2 // ours\n", "notes.txt": "mine",
 	} {
 		if !strings.Contains(text(t, dir, file), want) {
 			t.Errorf("%s does not say %q:\n%s", file, want, text(t, dir, file))
@@ -299,6 +300,31 @@ func TestInitHere(t *testing.T) {
 	one, other := variables(t, dir), variables(t, madeShop(t).dir)
 	if one["APP_KEK"] == other["APP_KEK"] || one["DB_PASSWORD"] == other["DB_PASSWORD"] {
 		t.Error("two applications have the same key")
+	}
+	if name := one["COMPOSE_PROJECT_NAME"]; !regexp.MustCompile(`^my-shop-[0-9a-f]{4}$`).MatchString(name) || strings.Contains(text(t, dir, "compose.yaml"), "\nname:") {
+		t.Errorf("the project of docker compose is %q: another application of the name would take its database", name)
+	}
+}
+
+// TestTheDatabaseReadsTheMigrations: whatever the umask of who calls init, the migrations are for everybody to read, for in the container the user of the
+// database is somebody else; the keys are for their owner alone.
+func TestTheDatabaseReadsTheMigrations(t *testing.T) {
+	t.Parallel()
+	c := initIn(t, t.TempDir(), nil, "shop")
+	c.Path, c.Args = "/bin/sh", append([]string{"sh", "-c", `umask 077; exec "$0" "$@"`, c.Path}, c.Args[1:]...)
+	if out, code := said(c); code != 0 {
+		t.Fatalf("exit %d\n%s", code, out)
+	}
+	for file, want := range map[string]fs.FileMode{"z0/migrations": 0o755, "z0/migrations/*": 0o644, ".env": 0o600} {
+		found, err := filepath.Glob(filepath.Join(c.Dir, "shop", file))
+		if err != nil || len(found) == 0 {
+			t.Fatalf("no %s (%v)", file, err)
+		}
+		for _, f := range found {
+			if info, err := os.Stat(f); err != nil || info.Mode().Perm() != want {
+				t.Errorf("%s: %v, %v; want %v", f, info.Mode(), err, want)
+			}
+		}
 	}
 }
 
@@ -338,6 +364,9 @@ func TestTheImagesArePinned(t *testing.T) {
 		t.Errorf("the application is built with Go %s, and the go.mod of z0 says another (%v)", goVersion, err)
 	}
 	dir := madeShop(t).dir
+	if _, tag, _ := strings.Cut(mailpitImage, "mailpit:v"); !strings.HasPrefix(tag, "1.") || !strings.Contains(text(t, dir, "compose.yaml"), "MP_ALLOWED_HOSTS: localhost") {
+		t.Error("the inbox answers a page of another site, whose name is made this machine's")
+	}
 	images := regexp.MustCompile(`(?m)^(?:FROM| +image:) (\S+)`).FindAllStringSubmatch(text(t, dir, "Dockerfile")+text(t, dir, "compose.yaml"), -1)
 	pinned := regexp.MustCompile(`^[a-z/]+:v?\d+\.\d+[.\d]*@sha256:[0-9a-f]{64}$`)
 	for _, m := range images {

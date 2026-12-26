@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net"
 	"net/http"
 	"os"
@@ -69,8 +70,8 @@ func proxy(t *testing.T, v string) http.Handler {
 }
 
 // TestAStrangerStartsAnApplication: the three commands of docs/start.md, in an empty directory, by somebody who has Go and Docker and nothing of z0: go gets
-// it from the archives of its modules. Two things differ from the page: `latest` is this checkout, and the ports are free ones, for this machine
-// may use those of the page. Then the first minutes, a second start, a new beginning, and what is in the image. bin/check asks for it: it takes minutes.
+// it from the archives of its modules. Two things differ from the page: `latest` is this checkout, and the ports are free ones. Beside it a second
+// application of the same name. Then the first minutes, a second start, a new beginning, what is in the image, and the image alone, as on a server. bin/check asks for it: it takes minutes.
 func TestAStrangerStartsAnApplication(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("Z0_TEST_DOCKER") == "" {
@@ -101,131 +102,228 @@ func TestAStrangerStartsAnApplication(t *testing.T) {
 	t.Cleanup(func() { _ = srv.Close() })
 	_, port, _ := net.SplitHostPort(ln.Addr().String())
 
-	project, dir := "z0-init-test-"+randomHex(4), t.TempDir()
+	dir := t.TempDir()
 	cache, err := exec.Command("go", "env", "GOMODCACHE").Output()
 	if err != nil {
 		t.Fatal(err)
 	}
-	stranger := func(in string, proxies string) func(line string) *exec.Cmd {
-		return func(line string) *exec.Cmd {
-			c := exec.CommandContext(t.Context(), "sh", "-c", line)
-			c.Dir = in
-			c.Env = append(os.Environ(), "GOFLAGS=-modcacherw", "GOMODCACHE="+filepath.Join(dir, "modules"), "GONOSUMDB="+repo+","+repo+"/*", "GOPROXY="+proxies, "COMPOSE_PROJECT_NAME="+project)
-			return c
+	const next = ",https://proxy.golang.org"
+	m := machine{t: t, dir: dir, commands: threeCommands(t, "docs/start.md"),
+		goFrom:     "http://" + ln.Addr().String() + ",file://" + strings.TrimSpace(string(cache)) + "/cache/download" + next,
+		dockerFrom: "http://" + net.JoinHostPort(host, port) + next}
+
+	// two applications of one name, side by side: the second is made and started while the first is
+	one := m.make("one")
+	if mod := text(t, one.dir, "go.mod"); strings.Count(mod, repo) != 2+len(modules) || strings.Count(mod, " "+version) != 1+len(modules) || strings.Contains(mod, "replace") {
+		t.Errorf("go.mod does not hold the release that made it, alone:\n%s", mod)
+	}
+	one.up()
+	two := m.make("two")
+	two.up()
+	one.serves()
+	ann, bob, invoice := firstMinutes(t, one.api, one.inbox, one.owner)
+	two.serves()
+	lan := two.api.owner(two.inbox, two.owner, "eleven red umbrellas")
+	if list := two.api.want(200, lan.token, "GET", "/invoices", ""); strings.Contains(list, "A-1") {
+		t.Errorf("the second application of the name has the records of the first: %s", list)
+	}
+	two.stop()
+	two.docker("docker compose down --volumes") // which begins again, for the second alone
+	if left, err := exec.Command("docker", "volume", "ls", "--quiet", "--filter", "label=com.docker.compose.project="+two.project).Output(); err != nil || len(left) != 0 {
+		t.Errorf("a new beginning finds the volume %s (%v)", left, err)
+	}
+	one.api.want(200, ann.token, "GET", invoice, "")
+
+	one.stop()
+	one.up() // the same people and records
+	one.serves()
+	one.api.want(200, one.api.signIn(one.owner, ann.password).token, "GET", invoice, "")
+	bob = one.api.signIn(bob.email, bob.password)
+	one.api.want(404, bob.token, "GET", invoice, "")
+	// a change of the resource, by the commands of the page: the database takes a second migration, and the container the new image (Compose 2.38 with a
+	// new Buildx builds it and leaves the old container running, but for --force-recreate)
+	mine := "/invoices/" + member(t, one.api.want(201, bob.token, "POST", "/invoices", strings.Replace(anInvoice, "A-1", "B-2", 1)), "id")
+	for _, b := range blocksOf(text(t, "../..", "docs/start.md")) {
+		if strings.HasPrefix(b[1], "// Package schema") {
+			put(t, filepath.Join(one.dir, "z0", "schema", "invoice.go"), b[1]+"\n")
+		} else if strings.Contains(b[1], "_cancel*.sql") || strings.Contains(b[1], "migrate diff") {
+			one.docker(b[1])
 		}
 	}
-	const next = ",https://proxy.golang.org"
-	work := filepath.Join(dir, "work")
+	one.serves()
+	bob = one.api.signIn(bob.email, bob.password) // a token holds the actions there were when it was made
+	one.api.want(200, bob.token, "POST", mine+"/cancel", `{}`, "If-Match", `"1"`)
+
+	for name, want := range map[string]int{"localhost": 200, "evil.example": 403} { // a page of another site, whose name is made this machine's
+		api{t, string(one.inbox)}.want(want, "", "GET", "/api/v1/messages", "", "Host", name)
+	}
+	thePorts(t, one.docker)
+	theImage(t, one.project+"-app", variables(t, one.dir)["APP_KEK"])
+	theServer(t, one)
+	one.stop()
+}
+
+// machine is where the stranger works.
+type machine struct {
+	t                  *testing.T
+	dir                string
+	commands           []string // the three of the page
+	goFrom, dockerFrom string   // GOPROXY here, and in a build of Docker
+}
+
+// trial is one application that the three commands made.
+type trial struct {
+	machine
+	dir, project, owner string
+	api                 api
+	inbox               inbox
+	run                 *exec.Cmd // docker compose up, which goes on until it is stopped
+	ended               chan struct{}
+	log                 string
+	begun               time.Time
+}
+
+func (m machine) command(in, proxies, line string) *exec.Cmd {
+	c := exec.CommandContext(m.t.Context(), "sh", "-c", line)
+	c.Dir = in
+	c.Env = append(os.Environ(), "GOFLAGS=-modcacherw", "GOMODCACHE="+filepath.Join(m.dir, "modules"), "GONOSUMDB="+repo+","+repo+"/*", "GOPROXY="+proxies)
+	return c
+}
+
+// make is the first command, in a directory of its own, and .env with free ports, for this machine may use those of the page, and an owner of its own.
+func (m machine) make(name string) *trial {
+	t := m.t
+	t.Helper()
+	work := filepath.Join(m.dir, name)
 	if err := os.Mkdir(work, 0o755); err != nil {
 		t.Fatal(err)
 	}
-	goThere := stranger(work, "http://"+ln.Addr().String()+",file://"+strings.TrimSpace(string(cache))+"/cache/download"+next)
-	commands := threeCommands(t, "docs/start.md")
 	begun := time.Now()
-	out, code := said(goThere(commands[0]))
+	out, code := said(m.command(work, m.goFrom, m.commands[0]))
 	if code != 0 {
-		t.Fatalf("%s: exit %d\n%s", commands[0], code, out)
+		t.Fatalf("%s: exit %d\n%s", m.commands[0], code, out)
 	}
-	t.Logf("%s: %s\n%s", commands[0], time.Since(begun).Round(time.Second), out)
-	shop := filepath.Join(work, "shop")
-	if mod := text(t, shop, "go.mod"); strings.Count(mod, repo) != 2+len(modules) || strings.Count(mod, " "+version) != 1+len(modules) || strings.Contains(mod, "replace") {
-		t.Errorf("go.mod does not hold the release that made it, alone:\n%s", mod)
+	t.Logf("%s: %s\n%s", m.commands[0], time.Since(begun).Round(time.Second), out)
+	a := &trial{machine: m, dir: filepath.Join(work, "shop"), owner: name + "-" + ownerOf(t)}
+	env := strings.Replace(text(t, a.dir, ".env"), "owner@example.test", a.owner, 1)
+	for _, port := range []string{"8080", "8025", "5433"} {
+		if strings.Count(env, port) != 1 {
+			t.Errorf(".env says the port %s %d times, and whoever changes it changes one", port, strings.Count(env, port))
+		}
+		env = strings.Replace(env, port, freePort(t), 1)
 	}
-
-	// the port of the page is taken here, maybe
-	ports, owner := map[string]string{"8080": freePort(t), "8025": freePort(t), "5433": freePort(t)}, ownerOf(t)
-	env := strings.Replace(text(t, shop, ".env"), "owner@example.test", owner, 1)
-	for was, is := range ports {
-		env = strings.ReplaceAll(env, was, is)
-	}
-	put(t, filepath.Join(shop, ".env"), env)
-	key := variables(t, shop)["APP_KEK"]
-
-	docker := stranger(shop, "http://"+net.JoinHostPort(host, port)+next)
-	// up is the third command, which goes on until it is stopped, and the first minutes on what it serves
-	up := func() (stop func()) {
-		t.Helper()
-		log, err := os.Create(filepath.Join(dir, "up-"+randomHex(2)))
-		if err != nil {
-			t.Fatal(err)
-		}
-		c := docker("exec " + commands[2])
-		c.Stdout, c.Stderr = log, log
-		if err := c.Start(); err != nil {
-			t.Fatal(err)
-		}
-		ended := make(chan struct{})
-		go func() { _ = c.Wait(); close(ended) }()
-		begun := time.Now()
-		for !answered("http://localhost:" + ports["8080"] + "/healthz") {
-			select {
-			case <-ended:
-				t.Fatalf("%s ended:\n%s", commands[2], text(t, "", log.Name()))
-			case <-time.After(200 * time.Millisecond):
-			}
-			if time.Since(begun) > 15*time.Minute {
-				t.Fatalf("%s serves nothing:\n%s", commands[2], text(t, "", log.Name()))
-			}
-		}
-		t.Logf("%s: %s", commands[2], time.Since(begun).Round(time.Second))
-		return func() {
-			t.Helper()
-			if err := c.Process.Signal(os.Interrupt); err != nil { // Ctrl-C
-				t.Fatal(err)
-			}
-			select {
-			case <-ended:
-			case <-time.After(3 * time.Minute):
-				t.Fatalf("Ctrl-C does not end %s:\n%s", commands[2], text(t, "", log.Name()))
-			}
-			if strings.Contains(text(t, "", log.Name()), key) {
-				t.Error("the log holds the key")
-			}
-		}
-	}
+	put(t, filepath.Join(a.dir, ".env"), env)
+	is := variables(t, a.dir)
+	a.project, a.api, a.inbox = is["COMPOSE_PROJECT_NAME"], api{t, is["PUBLIC_URL"]}, inbox("http://localhost:"+is["INBOX_PORT"])
 	t.Cleanup(func() {
-		c := docker("docker compose down --volumes --rmi local --remove-orphans --timeout 5")
-		c.Cancel = nil
-		clean := exec.Command("sh", "-c", c.Args[2]) // (the context of the test has ended by now)
-		clean.Dir, clean.Env = c.Dir, c.Env
+		clean := exec.Command("docker", "compose", "down", "--volumes", "--rmi", "local", "--remove-orphans", "--timeout", "5") // (the context of the test has ended by now)
+		clean.Dir = a.dir
 		if out, err := clean.CombinedOutput(); err != nil {
 			t.Errorf("docker compose down: %v\n%s", err, out)
 		}
 	})
-	a, in := api{t, "http://localhost:" + ports["8080"]}, inbox("http://localhost:"+ports["8025"])
-	stop := up()
-	ann, bob, invoice := firstMinutes(t, a, in, owner)
-	stop()
+	return a
+}
 
-	stop = up() // the same people and records
-	a.want(200, a.signIn(owner, ann.password).token, "GET", invoice, "")
-	bob = a.signIn(bob.email, bob.password)
-	a.want(404, bob.token, "GET", invoice, "")
-	// a change of the resource, by the commands of the page: the database takes a second migration
-	mine := "/invoices/" + member(t, a.want(201, bob.token, "POST", "/invoices", strings.Replace(anInvoice, "A-1", "B-2", 1)), "id")
-	for _, b := range blocksOf(text(t, "../..", "docs/start.md")) {
-		if strings.HasPrefix(b[1], "// Package schema") {
-			put(t, filepath.Join(shop, "z0", "schema", "invoice.go"), b[1]+"\n")
-		} else if strings.Contains(b[1], "_cancel.sql") || strings.Contains(b[1], "migrate diff") {
-			if out, code := said(docker(b[1])); code != 0 {
-				t.Fatalf("%s: exit %d\n%s", b[1], code, out)
-			}
+// docker runs commands of a page in the application.
+func (a *trial) docker(lines string) string {
+	a.t.Helper()
+	out, code := said(a.command(a.dir, a.dockerFrom, lines))
+	if code != 0 {
+		a.t.Fatalf("%s: exit %d\n%s", lines, code, out)
+	}
+	return out
+}
+
+// up begins the third command.
+func (a *trial) up() {
+	a.t.Helper()
+	log, err := os.CreateTemp(a.machine.dir, "up-")
+	if err != nil {
+		a.t.Fatal(err)
+	}
+	c, ended := a.command(a.dir, a.dockerFrom, "exec "+a.commands[2]), make(chan struct{})
+	c.Stdout, c.Stderr = log, log
+	if err := c.Start(); err != nil {
+		a.t.Fatal(err)
+	}
+	go func() { _ = c.Wait(); close(ended) }()
+	a.run, a.ended, a.log, a.begun = c, ended, log.Name(), time.Now()
+}
+
+// serves waits until the application answers.
+func (a *trial) serves() {
+	t := a.t
+	t.Helper()
+	for !answered(a.api.base + "/healthz") {
+		select {
+		case <-a.ended:
+			t.Fatalf("%s ended:\n%s", a.commands[2], text(t, "", a.log))
+		case <-time.After(200 * time.Millisecond):
+		}
+		if time.Since(a.begun) > 15*time.Minute {
+			t.Fatalf("%s serves nothing:\n%s", a.commands[2], text(t, "", a.log))
 		}
 	}
-	answers(t, a.base, func() string { out, _ := said(docker("docker compose logs app")); return out })
-	bob = a.signIn(bob.email, bob.password) // a token holds the actions there were when it was made
-	a.want(200, bob.token, "POST", mine+"/cancel", `{}`, "If-Match", `"1"`)
+	t.Logf("%s in %s: %s", a.commands[2], a.project, time.Since(a.begun).Round(time.Second))
+}
 
-	theImage(t, project+"-app", key)
-	thePorts(t, docker)
-	stop()
-
-	if out, code := said(docker("docker compose down --volumes")); code != 0 {
-		t.Fatalf("docker compose down --volumes: exit %d\n%s", code, out)
+// stop is Ctrl-C.
+func (a *trial) stop() {
+	t := a.t
+	t.Helper()
+	if err := a.run.Process.Signal(os.Interrupt); err != nil {
+		t.Fatal(err)
 	}
-	stop = up() // from the beginning
-	a.want(401, "", "POST", "/auth/login", `{"email":"`+owner+`","password":"`+ann.password+`"}`)
-	stop()
+	select {
+	case <-a.ended:
+	case <-time.After(3 * time.Minute):
+		t.Fatalf("Ctrl-C does not end %s:\n%s", a.commands[2], text(t, "", a.log))
+	}
+	if strings.Contains(text(t, "", a.log), variables(t, a.dir)["APP_KEK"]) {
+		t.Error("the log holds the key")
+	}
+}
+
+// theServer is the image without its compose file, with a database of its own and no variable but those that .env.example says a server sets: it answers
+// beyond its container, and behind a proxy it knows its visitors apart.
+func theServer(t *testing.T, a *trial) {
+	t.Helper()
+	const name = "shop.example.com"
+	is := variables(t, a.dir)
+	server := map[string]string{"PUBLIC_URL": "https://" + name, "TRUSTED_PROXIES": "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16", // (how Docker's bridge shows this machine)
+		"Z0_OWNER": "lan@example.com", "APP_KEK": randomHex(32), "SMTP_URL": "smtps://shop:none@smtp.example.com", "MAIL_FROM": "Shop <noreply@example.com>",
+		"DATABASE_URL": "postgres://app:" + is["DB_PASSWORD"] + "@trial-db:5432/server"}
+	_, listed, _ := strings.Cut(text(t, a.dir, ".env.example"), "a server sets these, and DATABASE_URL")
+	set := []string{"DATABASE_URL"}
+	for _, m := range regexp.MustCompile(`(?m)^(\w+)=`).FindAllStringSubmatch(listed, -1) {
+		set = append(set, m[1])
+	}
+	slices.Sort(set)
+	if ours := slices.Sorted(maps.Keys(server)); !slices.Equal(set, ours) {
+		t.Fatalf(".env.example says that a server sets %q, and this one has %q", set, ours)
+	}
+	a.docker("docker compose exec -T trial-db createdb -U app server && cat z0/migrations/*.sql | docker compose exec -T trial-db psql -q -U app -d server -v ON_ERROR_STOP=1 -1")
+	container := a.project + "-server"
+	args := []string{"run", "--detach", "--name", container, "--network", a.project + "_default", "--publish", "127.0.0.1::8080"}
+	for k, v := range server {
+		args = append(args, "--env", k+"="+v)
+	}
+	defer func() { _ = exec.Command("docker", "rm", "--force", container).Run() }()
+	if out, err := exec.Command("docker", append(args, a.project+"-app")...).CombinedOutput(); err != nil {
+		t.Fatalf("docker run: %v\n%s", err, out)
+	}
+	at, err := exec.Command("docker", "port", container, "8080/tcp").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	site := api{t, "http://" + strings.TrimSpace(string(at))}
+	answers(t, site.base, func() string { out, _ := said(exec.Command("docker", "logs", container)); return out })
+	site.want(200, "", "GET", "/login?return=/app", "", "Host", name)
+	site.want(403, "", "GET", "/login?return=/app", "", "Host", "www.example.com")
+	if got := site.crowd("Host", name); got != http.StatusUnauthorized {
+		t.Errorf("behind a proxy, after the wrong passwords of a stranger, somebody else is answered %d, want 401", got)
+	}
 }
 
 func answered(address string) bool {
@@ -281,14 +379,10 @@ func theImage(t *testing.T, image, key string) {
 }
 
 // thePorts are three, and Docker gives each to this machine alone.
-func thePorts(t *testing.T, docker func(string) *exec.Cmd) {
+func thePorts(t *testing.T, docker func(string) string) {
 	t.Helper()
-	out, err := docker("docker compose ps --format json").Output()
-	if err != nil {
-		t.Fatal(err)
-	}
 	var open []string
-	for d := json.NewDecoder(bytes.NewReader(out)); ; {
+	for d := json.NewDecoder(strings.NewReader(docker("docker compose ps --format json"))); ; {
 		var c struct {
 			Service    string
 			Publishers []struct {

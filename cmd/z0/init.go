@@ -136,7 +136,7 @@ func (s starter) create(ctx context.Context) (err error) {
 		return refusal(fmt.Sprintf("--module %s: go.mod says %s", s.module, module))
 	}
 	key, password := randomHex(32), randomHex(16)
-	values := map[string]string{"Name": name, "Title": title(name), "Module": module, "Owner": owner, "Key": key, "Password": password,
+	values := map[string]string{"Name": name, "Title": title(name), "Module": module, "Owner": owner, "Key": key, "Password": password, "Suffix": randomHex(2),
 		"Golang": goImage, "Postgres": postgresImage, "Mailpit": mailpitImage}
 	for _, f := range written {
 		if err := write(dir, f.path, f.template, f.mode, values); err != nil {
@@ -162,8 +162,8 @@ func (s starter) create(ctx context.Context) (err error) {
 	if s.dir != "" {
 		say(s.out, "    cd "+s.dir)
 	}
-	say(s.out, "    docker compose up\n\nThen open http://localhost:8080/app in Chrome or Firefox. You are "+owner+
-		": press \"Forgot your password?\", and the code is in the inbox at http://localhost:8025. README.md says the rest.")
+	say(s.out, "    docker compose up\n\nThen open http://localhost:8080/forgot in Chrome or Firefox, give "+owner+
+		", and take the code from the inbox at http://localhost:8025. Choose a password, and sign in. README.md says the rest.")
 	return nil
 }
 
@@ -206,8 +206,16 @@ func (s starter) migrate(ctx context.Context, dir, key string) error {
 			return err
 		}
 	}
-	_, err = ask(app, "migrate", "hash")
-	return err
+	if _, err := ask(app, "migrate", "hash"); err != nil {
+		return err
+	}
+	// whatever the umask: in the container the user of the database, who is somebody else, reads them
+	return filepath.WalkDir(migrations, func(path string, f fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		return os.Chmod(path, map[bool]fs.FileMode{true: 0o755, false: 0o644}[f.IsDir()]) // #nosec G302 -- SQL of the project, no secret in it
+	})
 }
 
 // claim says that dir can take the application, makes it when it is not there, and gives what puts it back as it was.
@@ -223,7 +231,7 @@ func (s starter) claim(dir string) (undo func() error, err error) {
 		if in, err := os.ReadDir(dir); err != nil {
 			return nil, err
 		} else if len(in) > 0 {
-			return nil, refusal(s.dir + " is not empty: nothing written")
+			return nil, refusal(s.dir + " is not empty: nothing written. If it holds a .git or a go.mod alone, call init in it, with no name")
 		}
 	}
 	tops := map[string]bool{}

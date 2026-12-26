@@ -24,7 +24,8 @@ var seed []byte
 
 func main() {
 	d := must(deployment())
-	id := must(identity.New(context.Background(), nil, identity.Config{Prefix: "/auth", Resource: d.url, Issuer: d.url}, identity.WithAppName(name)))
+	id := must(identity.New(context.Background(), nil, identity.Config{Prefix: "/auth", Resource: d.url, Issuer: d.url, TrustedProxies: d.proxies},
+		identity.WithAppName(name)))
 	_, mails := mail.New(must(mail.SMTP(d.smtp, d.from, id.MailText(clientID))))
 	screens := must(ui.New(schema.All, ui.WithName(name), ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account")))
 	z0.Run(schema.All,

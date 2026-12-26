@@ -93,14 +93,20 @@ func text(t *testing.T, dir, file string) string {
 	return string(b)
 }
 
-// variables is what .env gives a program.
+// variables is what .env gives a program, as a shell and docker compose read it: a line may name one that stands before it.
 func variables(t *testing.T, dir string) map[string]string {
 	t.Helper()
 	env := map[string]string{}
 	for _, m := range regexp.MustCompile(`(?m)^(\w+)="?([^"\n]*)"?$`).FindAllStringSubmatch(text(t, dir, ".env"), -1) {
-		env[m[1]] = m[2]
+		env[m[1]] = os.Expand(m[2], func(name string) string { return env[name] })
 	}
 	return env
+}
+
+// add puts a line at the end of .env, where it stands before one of the same name.
+func (m made) add(t *testing.T, line string) {
+	t.Helper()
+	put(t, filepath.Join(m.dir, ".env"), text(t, m.dir, ".env")+line+"\n")
 }
 
 // database is a new one with the migrations of the application, as the PostgreSQL of its compose file applies them.
@@ -232,6 +238,23 @@ func member(t testing.TB, body, name string) string {
 		t.Fatalf("no %s in %s (%v)", name, body, err)
 	}
 	return fmt.Sprint(m[name])
+}
+
+// crowd is a stranger behind a proxy who tries passwords for people who are none, until they are told to wait: then somebody else, at another address
+// behind the same proxy, signs in with a wrong password of their own, and crowd gives what that one is answered.
+func (a api) crowd(hdr ...string) int {
+	a.t.Helper()
+	try := func(client, email string) int {
+		code, _, _ := a.do("", "POST", "/auth/login", `{"email":"`+email+`","password":"not the password"}`, append([]string{"X-Forwarded-For", client}, hdr...)...)
+		return code
+	}
+	for i := range 60 {
+		if try("203.0.113.9", fmt.Sprintf("nobody-%d@example.com", i)) == http.StatusTooManyRequests {
+			return try("198.51.100.7", "somebody@example.com")
+		}
+	}
+	a.t.Fatal("60 wrong passwords from one address, and nobody is told to wait")
+	return 0
 }
 
 // inbox is a Mailpit: the one of the gate, or that of a compose file.

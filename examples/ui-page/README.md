@@ -59,7 +59,7 @@ one does:
 
 ```sh
 pnpm run build
-cd .. && docker compose up --build
+cd .. && docker compose up --build --force-recreate
 ```
 
 Commit `web/dist` with the sources, and whoever works on the Go side alone needs no Node; or leave it out of git, as this example does, with one file in it so that `go build` finds the folder.

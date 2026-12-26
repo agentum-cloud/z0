@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log"
 	"net"
+	"net/netip"
 	"net/url"
 	"os"
 	"strings"
@@ -16,6 +17,7 @@ import (
 type deploy struct {
 	url, smtp, from string
 	key             []byte
+	proxies         []netip.Prefix
 }
 
 // deployment reads the environment. PUBLIC_URL is the one address of the application: no request ever says it. A value of the trial at any address but
@@ -23,20 +25,51 @@ type deploy struct {
 func deployment() (deploy, error) {
 	d := deploy{url: os.Getenv("PUBLIC_URL"), smtp: os.Getenv("SMTP_URL"), from: os.Getenv("MAIL_FROM")}
 	u, err := url.Parse(d.url)
-	if err != nil || u.Hostname() == "" {
-		return d, errors.New("PUBLIC_URL is not set to an address: give the one people open, such as https://{{.Name}}.example.com")
+	if err != nil || u.Hostname() == "" || d.url != u.Scheme+"://"+u.Host {
+		return d, errors.New("PUBLIC_URL is the address people open: a scheme and a host with nothing after them, no slash either, such as https://{{.Name}}.example.com")
 	}
-	if u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() {
-		for variable, trial := range map[string]string{"SMTP_URL": "tls=off", "MAIL_FROM": "@example.test", "Z0_OWNER": "@example.test"} {
-			if strings.Contains(os.Getenv(variable), trial) {
-				return d, fmt.Errorf("%s has the value of the trial (%s), and PUBLIC_URL is not this machine: give the one of the deployment", variable, trial)
-			}
-		}
+	if hosts := os.Getenv("Z0_ALLOWED_HOSTS"); hosts != "" && hosts != u.Hostname() {
+		return d, errors.New("Z0_ALLOWED_HOSTS says something else than PUBLIC_URL, which is the one address: take it away")
 	}
 	if d.key, err = hex.DecodeString(os.Getenv("APP_KEK")); err != nil || len(d.key) != 32 {
 		return d, errors.New("APP_KEK is not a key of 64 hex digits: openssl rand -hex 32 makes one, and it must stay the same")
 	}
+	for _, p := range strings.FieldsFunc(os.Getenv("TRUSTED_PROXIES"), func(r rune) bool { return r == ',' || r == ' ' }) {
+		network, err := netip.ParsePrefix(p)
+		if one, oneErr := netip.ParseAddr(p); oneErr == nil {
+			network, err = netip.PrefixFrom(one, one.BitLen()), nil
+		}
+		if err != nil {
+			return d, fmt.Errorf("TRUSTED_PROXIES is a list of addresses such as 10.0.0.5 or 10.0.0.0/24, and %q is none", p)
+		}
+		d.proxies = append(d.proxies, network)
+	}
+	if u.Hostname() != "localhost" && !net.ParseIP(u.Hostname()).IsLoopback() {
+		if err := d.elsewhere(u.Scheme); err != nil {
+			return d, err
+		}
+	}
 	return d, os.Setenv("Z0_ALLOWED_HOSTS", u.Hostname())
+}
+
+// elsewhere is what another machine than one's own needs.
+func (d deploy) elsewhere(scheme string) error {
+	if scheme != "https" {
+		return errors.New("PUBLIC_URL begins with https, but on your own machine: a proxy in front of the application ends TLS")
+	}
+	var trial []string
+	for _, v := range [][2]string{{"{{"}}"SMTP_URL", "tls=off"}, {"MAIL_FROM", "@example.test"}, {"Z0_OWNER", "@example.test"{{"}}"}} {
+		if strings.Contains(os.Getenv(v[0]), v[1]) {
+			trial = append(trial, v[0]+" ("+v[1]+")")
+		}
+	}
+	if len(trial) > 0 {
+		return fmt.Errorf("PUBLIC_URL is not this machine, and a value of the trial is still there: %s", strings.Join(trial, ", "))
+	}
+	if len(d.proxies) == 0 {
+		log.Print("TRUSTED_PROXIES is empty: behind a proxy every visitor has the address of the proxy, so the wrong passwords of one stranger keep everybody out")
+	}
+	return nil
 }
 
 const clientID = "web"

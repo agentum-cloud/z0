@@ -11,5 +11,6 @@ FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /app /app
 USER 65532:65532
+ENV Z0_LISTEN=:8080
 EXPOSE 8080
 ENTRYPOINT ["/app"]

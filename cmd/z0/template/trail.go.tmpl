@@ -1,8 +1,5 @@
-// Command trail prints the triggers by which contrib/audit keeps who changed what, one for each resource. After a new resource, behind the
-// migration that makes its table:
-//
-//	go run ./z0/trail > z0/migrations/$(date -u +%Y%m%d%H%M%S)_trail.sql
-//	(set -a; . ./.env; go run . migrate hash)
+// Command trail prints the triggers by which contrib/audit keeps who changed what, one for each resource. README.md runs it with every
+// change of a resource, behind the migration of the tables: what it prints may be applied again and again.
 package main
 
 import (

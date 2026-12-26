@@ -6,10 +6,11 @@ An application on [z0](https://github.com/agentum-cloud/z0).
 docker compose up
 ```
 
-Open <http://localhost:8080/app> in Chrome or Firefox (Safari keeps no sign-in from `http://localhost`). You are `{{.Owner}}`: press "Forgot your
-password?", and the code is in the inbox at <http://localhost:8025>. Everybody else comes by an invitation of yours.
+The first time, open <http://localhost:8080/forgot> in Chrome or Firefox (Safari keeps no sign-in from `http://localhost`), give `{{.Owner}}`, and
+take the code from the inbox at <http://localhost:8025>. Choose a password, and sign in. From then on it is <http://localhost:8080/app>, and
+everybody else comes by an invitation of yours.
 
-`docker compose down` stops it and keeps the people and the records. `docker compose down -v` begins again.
+`docker compose down` stops it and keeps the people and the records. `docker compose down -v` begins again. Is a port taken? Change it in `.env`.
 
 | | |
 |---|---|
@@ -25,14 +26,20 @@ The database reads `z0/migrations` once, when it is new. A later file is yours t
 ```sh
 go generate ./...
 (set -a; . ./.env; go run . migrate diff more)
-cat z0/migrations/*_more.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1
-docker compose up --build --detach app
+go run ./z0/trail > z0/migrations/$(date -u +%Y%m%d%H%M%S)_more_trail.sql
+(set -a; . ./.env; go run . migrate hash)
+cat z0/migrations/*_more*.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1
+docker compose up --build --force-recreate --detach app
 ```
 
-Read the file before the third line. A new resource needs a rule too, and a trigger for its [trail](https://github.com/agentum-cloud/z0/blob/main/docs/audit.md) of
-changes: `z0/trail/main.go` says how.
+Read the files before the fifth line. The second file has the triggers that keep [who changed what](https://github.com/agentum-cloud/z0/blob/main/docs/audit.md).
+
+**A new resource needs a rule in `policy/seed.json` too.** A database that is running keeps it closed until an owner puts the rule in force: on the
+screen under System, Rules.
+
+The tests make databases of their own beside that of the application: `(set -a; . ./.env; go test ./...)`, while it runs.
 
 ## Before you serve anyone
 
-The `Dockerfile` is for a server as it is, `compose.yaml` is not. The first part of `.env.example` lists what a server sets; the start refuses a value of
-this trial there. Then read [operating an app](https://github.com/agentum-cloud/z0/blob/main/docs/operating.md).
+The `Dockerfile` is for a server as it is, behind a proxy that ends TLS; `compose.yaml` is not. The second part of `.env.example` lists what a server
+sets, and the start refuses a value of this trial there. Then read [operating an app](https://github.com/agentum-cloud/z0/blob/main/docs/operating.md).

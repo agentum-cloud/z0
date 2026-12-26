@@ -38,8 +38,8 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 
 2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served. In CI: `go tool z0 generate -check ./z0/schema`.
 3. **`go run . migrate diff NAME`** writes the SQL. z0 never runs it: apply each file with the team's tool. It needs `Z0_DEV_DATABASE_URL`, an empty
-   scratch database, never `DATABASE_URL`. `z0 init` made the first file, and `README.md` has the commands; on a database made by `go run . ddl`,
-   commit `go run . migrate diff initial` before you change the schema, and mark it as applied. Then `go run . migrate lint` and
+   scratch database, never `DATABASE_URL`. In an app of `z0 init`, run the commands of its `README.md`: `./z0/trail` is one, without which the
+   audit trail misses the new resource. On a database made by `go run . ddl`, first commit `go run . migrate diff initial`, marked as applied. Then `go run . migrate lint` and
    `go run . migrate check`. A rename is a drop and an add: the data is lost ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
 4. **Give it a permission table**, else every request to it is a 403 and the start warns `closed, no table`. It goes into the list of `policy/seed.json`:
 
@@ -102,7 +102,7 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 - A step of a record is a declared action. `refund` is `POST /payments/{id}/refund`, with its own scope (`payments:refund`), and rows read its
   name in `$request.action`. A PATCH that makes the same step *is* that action. `Strict()` leaves no other way
   ([actions](docs/schema.md#actions)).
-- `HighImpact()` marks what pays, deletes, sends outside or cannot be taken back, so a client asks its person first. It refuses nothing.
+- `HighImpact()` marks what cannot be taken back, so a client asks its person first. It refuses nothing.
 - An edge `invoice` makes the field `invoice_id`: do not declare it. A body that names a record the caller cannot get is a 400
   `unknown_reference`.
 - A check no row can say is a [Hook](docs/schema.md#hooks). It runs in the transaction and may run again: no mail, no HTTP call. Those go in a
@@ -123,7 +123,7 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 
 ## Test
 
-`Z0_TEST_PG` names a PostgreSQL 18 whose user may create databases; with none, the tests fail. `z0.WithActor` sets no kind: to test a row on
+`Z0_TEST_PG` names a PostgreSQL 18 whose user may create databases (in `.env` of an app of `z0 init`); with none, the tests fail. `z0.WithActor` sets no kind: to test a row on
 `$request.kind`, give `z0.WithAuth` a verifier of the test. In package `main`:
 
 ```go

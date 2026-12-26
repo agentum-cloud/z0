@@ -28,7 +28,7 @@ docker compose up
 | `z0/schema/invoice.go`, `z0/schema/schemas_gen.go` | one resource with one action, and the generated list |
 | `policy/seed.json` | the first permission table: people reach the invoices they created, an owner reaches all, and only an owner approves |
 | `z0/migrations/`, `z0/trail/` | the SQL of the tables, and the command that prints the triggers of the [audit trail](audit.md) |
-| `compose.yaml`, `.env` | the trial on your own machine: PostgreSQL, an inbox and the application, each on `127.0.0.1` alone; its keys, made for it |
+| `compose.yaml`, `.env` | the trial on your own machine: PostgreSQL, an inbox and the application, each on `127.0.0.1` alone; its ports, its keys and the name of its containers, made for it |
 | `Dockerfile`, `.env.example` | the image, for a server too, and what a server sets |
 | `README.md`, `AGENTS.md`, `.gitignore`, `.dockerignore` | how it runs; where an AI agent finds the [guide](../AGENTS.md) of the z0 version in `go.mod`; `.env` left out of git and of the image |
 

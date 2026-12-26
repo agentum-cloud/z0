@@ -124,24 +124,31 @@ func TestTheStartIsRefused(t *testing.T) {
 	t.Parallel()
 	m := madeShop(t)
 	server := map[string]string{"PUBLIC_URL": "https://shop.example.com", "SMTP_URL": "smtps://u:p@smtp.example.com", "MAIL_FROM": "Shop <noreply@example.com>", "Z0_OWNER": "lan@example.com"}
+	const unproxied = "TRUSTED_PROXIES is empty"
 	for name, c := range map[string]struct {
 		over map[string]string // beside .env, or beside server
 		at   map[string]string
-		want string
+		want []string
 	}{
-		"no address":                       {map[string]string{"PUBLIC_URL": ""}, nil, "PUBLIC_URL"},
-		"an address that is a name":        {map[string]string{"PUBLIC_URL": "shop.example.com"}, nil, "PUBLIC_URL"},
-		"no key":                           {map[string]string{"APP_KEK": ""}, nil, "APP_KEK"},
-		"half a key":                       {map[string]string{"APP_KEK": strings.Repeat("0", 32)}, nil, "APP_KEK"},
-		"no mail server":                   {map[string]string{"SMTP_URL": ""}, nil, "SMTP server"},
-		"the .env of the trial":            {map[string]string{"PUBLIC_URL": "https://shop.example.com", "SMTP_URL": "smtp://trial-inbox:1025?tls=off"}, nil, "has the value of the trial"},
-		"the inbox of the trial":           {map[string]string{"SMTP_URL": "smtp://trial-inbox:1025?tls=off"}, server, "SMTP_URL"},
-		"the sender of the trial":          {map[string]string{"MAIL_FROM": "Shop <noreply@example.test>"}, server, "MAIL_FROM"},
-		"the owner of the trial":           {map[string]string{"Z0_OWNER": "lan@example.com, owner@example.test"}, server, "Z0_OWNER"},
-		"the trial, at a name like it":     {map[string]string{"PUBLIC_URL": "https://localhost.example.com"}, nil, "has the value of the trial"},
-		"plain http to another machine":    {map[string]string{"PUBLIC_URL": "http://shop.example.com"}, server, "https"},
-		"a deployment, with a database":    {nil, server, "connect"},
-		"this machine by its number, also": {map[string]string{"PUBLIC_URL": "http://127.0.0.1:8080"}, nil, "connect"},
+		"no address":                       {map[string]string{"PUBLIC_URL": ""}, nil, []string{"PUBLIC_URL is"}},
+		"an address that is a name":        {map[string]string{"PUBLIC_URL": "shop.example.com"}, nil, []string{"PUBLIC_URL is"}},
+		"an address with a slash":          {map[string]string{"PUBLIC_URL": "http://localhost:8080/"}, nil, []string{"PUBLIC_URL is", "no slash"}},
+		"an address with a path":           {map[string]string{"PUBLIC_URL": "http://localhost:8080/shop"}, nil, []string{"PUBLIC_URL is"}},
+		"an address with a user":           {map[string]string{"PUBLIC_URL": "https://a@shop.example.com"}, server, []string{"PUBLIC_URL is"}},
+		"another name beside it":           {map[string]string{"Z0_ALLOWED_HOSTS": "shop.example.com,www.example.com"}, server, []string{"Z0_ALLOWED_HOSTS"}},
+		"no key":                           {map[string]string{"APP_KEK": ""}, nil, []string{"APP_KEK"}},
+		"half a key":                       {map[string]string{"APP_KEK": strings.Repeat("0", 32)}, nil, []string{"APP_KEK"}},
+		"no mail server":                   {map[string]string{"SMTP_URL": ""}, nil, []string{"SMTP server"}},
+		"the .env of the trial":            {map[string]string{"PUBLIC_URL": "https://shop.example.com", "SMTP_URL": "smtp://trial-inbox:1025?tls=off"}, nil, []string{"SMTP_URL (tls=off), MAIL_FROM (@example.test), Z0_OWNER (@example.test)"}},
+		"the inbox of the trial":           {map[string]string{"SMTP_URL": "smtp://trial-inbox:1025?tls=off"}, server, []string{"still there: SMTP_URL (tls=off)\n"}},
+		"the sender of the trial":          {map[string]string{"MAIL_FROM": "Shop <noreply@example.test>"}, server, []string{"still there: MAIL_FROM"}},
+		"the owner of the trial":           {map[string]string{"Z0_OWNER": "lan@example.com, owner@example.test"}, server, []string{"still there: Z0_OWNER"}},
+		"the trial, at a name like it":     {map[string]string{"PUBLIC_URL": "https://localhost.example.com"}, nil, []string{"value of the trial"}},
+		"plain http to another machine":    {map[string]string{"PUBLIC_URL": "http://shop.example.com"}, server, []string{"PUBLIC_URL begins with https"}},
+		"a proxy by its name":              {map[string]string{"TRUSTED_PROXIES": "10.0.0.5, proxy"}, server, []string{"TRUSTED_PROXIES", `"proxy"`}},
+		"a deployment, with a database":    {nil, server, []string{"connect", unproxied}},
+		"a deployment, behind a proxy":     {map[string]string{"TRUSTED_PROXIES": "10.0.0.5, 10.1.0.0/16,fd00::1", "Z0_ALLOWED_HOSTS": "shop.example.com"}, server, []string{"connect"}},
+		"this machine by its number, also": {map[string]string{"PUBLIC_URL": "http://127.0.0.1:8080"}, nil, []string{"connect"}},
 	} {
 		over := map[string]string{}
 		for _, more := range []map[string]string{c.at, c.over} {
@@ -152,12 +159,29 @@ func TestTheStartIsRefused(t *testing.T) {
 		cmd := exec.Command(m.exe())
 		cmd.Dir, cmd.Env = m.dir, m.environment(t, "postgres://nobody@127.0.0.1:1/none?connect_timeout=5", over)
 		out, code := said(cmd)
-		if code == 0 || !strings.Contains(out, c.want) {
+		if code == 0 || slices.ContainsFunc(c.want, func(want string) bool { return !strings.Contains(out, want) }) {
 			t.Errorf("%s: exit %d, want a refusal that says %q:\n%s", name, code, c.want, out)
+		}
+		if strings.Contains(out, unproxied) != slices.Contains(c.want, unproxied) {
+			t.Errorf("%s: what the start says of the proxy:\n%s", name, out)
 		}
 		if key := variables(t, m.dir)["APP_KEK"]; strings.Contains(out, key) {
 			t.Errorf("%s: the refusal shows the key", name)
 		}
+	}
+}
+
+// TestBehindAProxy: the application knows its visitors apart when TRUSTED_PROXIES names the proxy, so a stranger who tries passwords is told to wait and
+// nobody else is. Without it they are one visitor, which is why the start says so.
+func TestBehindAProxy(t *testing.T) {
+	t.Parallel()
+	m := madeShop(t)
+	for proxies, want := range map[string]int{"127.0.0.1": 401, "": 429} {
+		site, stop := m.start(t, m.exe(), m.database(t), "", map[string]string{"Z0_OWNER": ownerOf(t), "TRUSTED_PROXIES": proxies})
+		if got := (api{t, site}).crowd(); got != want {
+			t.Errorf("TRUSTED_PROXIES=%q: after the wrong passwords of a stranger somebody else is answered %d, want %d", proxies, got, want)
+		}
+		stop()
 	}
 }
 
@@ -198,8 +222,23 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	} {
 		put(t, filepath.Join(m.dir, name), content)
 	}
-	m.goRun(t, "generate", "./...")
-	exe := filepath.Join(m.dir, "app")
+	// README.md of the application has the commands that take a change to the database, for one that is called more
+	m.add(t, "Z0_DEV_DATABASE_URL="+dev)
+	exe, done := filepath.Join(m.dir, "app"), false
+	for _, b := range blocksOf(text(t, m.dir, "README.md")) {
+		lines, docker, found := strings.Cut(strings.ReplaceAll(b[1], "more", "payment"), "\ncat ")
+		if !found {
+			continue
+		}
+		if done = true; !strings.HasPrefix(docker, "z0/migrations/*_payment*.sql | docker compose exec") {
+			t.Fatalf("what the database gets: cat %s", docker)
+		}
+		newShell(t, m.dir).run("set -e\n" + lines)
+	}
+	files, err := filepath.Glob(filepath.Join(m.dir, "z0", "migrations", "*_payment*.sql"))
+	if err != nil || len(files) != 2 || !done {
+		t.Fatalf("the commands of README.md wrote %q, %v", files, err)
+	}
 	m.goRun(t, "build", "-o", exe, ".")
 	app := func(args ...string) string {
 		t.Helper()
@@ -211,7 +250,7 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		}
 		return strings.TrimSpace(out)
 	}
-	file := text(t, m.dir, app("migrate", "diff", "payment"))
+	file, trail := text(t, "", files[0]), text(t, "", files[1])
 	if n := strings.Count(file, "CREATE TABLE"); n != 1 || !strings.Contains(file, `CREATE TABLE "payments"`) {
 		t.Fatalf("the migration after the first makes %d tables, want payments alone:\n%s", n, file)
 	}
@@ -219,9 +258,8 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, err = db.Exec(t.Context(), file)
-	_ = db.Close(t.Context())
-	if err != nil {
+	defer func() { _ = db.Close(context.WithoutCancel(t.Context())) }()
+	if _, err := db.Exec(t.Context(), file+trail); err != nil {
 		t.Fatal(err)
 	}
 	app("migrate", "lint")
@@ -301,6 +339,10 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		activate(id, member(t, a.want(201, ann.token, "POST", "/decision_versions", string(body)), "id"))
 	}
 	pay(201, bob, bob)
+	var kept int
+	if err := db.QueryRow(t.Context(), `SELECT count(*) FROM audits WHERE resource = 'payment' AND op = 'create'`).Scan(&kept); err != nil || kept != 1 {
+		t.Errorf("the trail of the new resource has %d rows (%v), want the payment", kept, err)
+	}
 	var more struct{ Inputs, Rows []any }
 	var entries []json.RawMessage
 	if err := errors.Join(json.Unmarshal([]byte(blocks["json"][1]), &more), json.Unmarshal([]byte(seed), &entries)); err != nil {

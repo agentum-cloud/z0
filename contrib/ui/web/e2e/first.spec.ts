@@ -45,9 +45,8 @@ async function newInvoice(page: Page, number: string): Promise<void> {
 }
 
 test('the owner signs in by the code of the inbox, approves an invoice and invites somebody, who may not', async ({ page, browser, watch }) => {
-  await page.goto('/app')
+  await page.goto('/forgot')
   await expect(page).toHaveTitle(/Shop/)
-  await page.getByRole('link', { name: 'Forgot your password?' }).click()
   await fill([page.getByLabel('Email'), owner])
   await page.getByRole('button', { name: 'Send the code' }).click()
   await reset(page, await mailed(page, owner, /\b\d{8}\b/), PASSWORD)
