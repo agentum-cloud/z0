@@ -310,10 +310,12 @@ func (u *UI) checkMenus(errs *faults, given []string, links map[string]linkConfi
 	for _, i := range u.said.icons {
 		groups.icons[i[0]] = i[1]
 	}
-	place := func(where, label, name string) { // name is said to be a resource that stands in label
+	place := func(where, label, name string, inMenu bool) { // name is said to be a resource that stands in label
 		_, listed := links[name]
 		group, twice := groups.of[name]
 		switch {
+		case !slices.Contains(given, name) && inMenu:
+			errs.add(where, "%q is no resource New was given, and no Submenu%s", name, nearest(name, slices.Concat(given, submenus)))
 		case !slices.Contains(given, name):
 			errs.add(where, "New was given no resource %q%s", name, nearest(name, given))
 		case !slices.Contains(u.own, name):
@@ -341,7 +343,7 @@ func (u *UI) checkMenus(errs *faults, given []string, links map[string]linkConfi
 		menus = append(menus, m.label)
 		for _, name := range m.names {
 			if !slices.Contains(submenus, name) {
-				place(where, m.label, name)
+				place(where, m.label, name, true)
 				continue
 			}
 			if menu, twice := within[name]; twice {
@@ -375,7 +377,7 @@ func (u *UI) checkMenus(errs *faults, given []string, links map[string]linkConfi
 				errs.add(where, "%q is a Submenu, and there is none in another: name it in a Menu", name)
 				continue
 			}
-			place(where, m.label, name)
+			place(where, m.label, name, false)
 		}
 	}
 	labels := slices.Concat(menus, submenus)

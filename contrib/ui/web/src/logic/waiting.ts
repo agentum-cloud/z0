@@ -10,8 +10,8 @@ import { REQUESTS, VOTES, type Vote, askedOf, createOf, standingOf, voteOf } fro
 import { useHypermedia } from './client'
 import { textOf } from './fields'
 import { namesOf } from './names'
-import { labelOf, readLabels } from './refs'
-import { pathsOf } from './rule-read'
+import { labelOf, namesIn, readLabels } from './refs'
+import { pathsOf, recordsOf } from './rule-read'
 import { runnerOf } from './run'
 import { createStore, perClient } from './store'
 
@@ -39,27 +39,40 @@ async function count(hm: Hypermedia, me: Me): Promise<number | undefined> {
     for (const doc of given.data.items) votes.set(textOf(doc, 'approval_request_id'), [...(votes.get(textOf(doc, 'approval_request_id')) ?? []), voteOf(doc)])
     const waits = open.filter((asked) => standingOf(asked, me.id, { votes: votes.get(asked.id) ?? [], mayVote: true, isUnseen: false }) === 'forYou')
     if (waits.length === 0) continue
-    // one about a record they may not read is not theirs to approve
-    const [paths, names, wanted] = [await pathsOf(hm).get(), namesOf(hm), new Map<string, Set<string>>()]
-    for (const { resource, record } of waits) {
-      const path = paths.get(resource)
-      if (path !== undefined && record !== undefined && me.lists.has(path)) wanted.set(path, (wanted.get(path) ?? new Set()).add(record))
-    }
-    names.add(await readLabels(hm, wanted, names.get(), new AbortController().signal))
+    // one about a record they may not read is not theirs to approve; when a list could not be read, nobody can say which those are
+    const [paths, names] = [await pathsOf(hm).get(), namesOf(hm)]
+    let isRead = paths.size > 0
+    const fresh = await readLabels(hm, recordsOf(waits, paths, me.lists), namesIn(names.get()), new AbortController().signal, () => {
+      isRead = false
+    })
+    if (!isRead) return undefined
+    names.add(fresh)
     found += waits.filter(({ resource, record }) => record === undefined || labelOf(names.get(), paths.get(resource) ?? '', record).state !== 'unavailable').length
   }
   return Math.min(found, MOST_WAITING + 1)
 }
 
+/** A vote, and a request, by the address of what was acted on. */
+const isAbout = (doc: Doc | undefined): boolean => /\/approval(?:_request)?s\//.test(link(doc ?? { _links: {} }, 'self') ?? '')
+
 const waitingOf = perClient((hm) => {
   const { get, set, subscribe } = createStore<number | undefined>(undefined)
+  const { done } = runnerOf(hm)
   let at = -Infinity
   let last = 0
+  // Here, and not where the number is drawn: on a phone nothing draws it while a person votes. What was known, or is on its way, is of before the vote.
+  done.subscribe(() => {
+    if (!isAbout(done.get())) return
+    at = -Infinity
+    last++
+    set(undefined)
+  })
   return {
     get,
     subscribe,
+    done,
     /** Reads it when what is known is old, or `now`. */
-    ask(me: Me, now: boolean) {
+    ask(me: Me, now = false) {
       if (!now && Date.now() - at < FRESH_MS) return
       at = Date.now()
       const mine = ++last
@@ -75,28 +88,24 @@ const waitingOf = perClient((hm) => {
   }
 })
 
-/** A vote, and a request, by the address of what was acted on. */
-const isAbout = (doc: Doc | undefined): boolean => /\/approval(?:_request)?s\//.test(link(doc ?? { _links: {} }, 'self') ?? '')
-
 /** The number of the requests that wait for this person; undefined while nobody can say. It is read as a page is opened, once in a minute at most, and at once on the page of the approvals, after a vote and when the person comes back to the tab. */
 export function useWaiting(path: string): number | undefined {
   const hm = useHypermedia()
   const me = use(MeContext)
   const waiting = waitingOf(hm)
-  const { done } = runnerOf(hm)
   useEffect(() => {
     waiting.ask(me, path === REQUESTS)
   }, [waiting, me, path])
   useEffect(
     () =>
-      done.subscribe(() => {
-        if (isAbout(done.get())) waiting.ask(me, true)
+      waiting.done.subscribe(() => {
+        waiting.ask(me) // (at once after a vote: what was known is forgotten)
       }),
-    [waiting, me, done],
+    [waiting, me],
   )
   useEffect(() => {
     const back = () => {
-      if (document.visibilityState === 'visible') waiting.ask(me, false)
+      if (document.visibilityState === 'visible') waiting.ask(me)
     }
     document.addEventListener('visibilitychange', back)
     return () => {

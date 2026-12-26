@@ -5,11 +5,13 @@
 // the menu, and searches no records.
 import { X } from 'lucide-react'
 import { use, useEffect, useRef, useState } from 'react'
+import { NoneFound } from '../components/none-found'
 import { Button } from '../components/ui/button'
-import { Command, CommandEmpty, CommandInput, CommandItem, CommandList } from '../components/ui/command'
+import { Command, CommandInput, CommandItem, CommandList } from '../components/ui/command'
 import { Dialog, DialogClose, DialogContent, DialogTitle } from '../components/ui/dialog'
 import { useSidebar } from '../components/ui/sidebar'
 import { t } from '../i18n'
+import { keepIfMoved } from '../lib/focus'
 import { PrefixContext, navigate, toHref } from '../router'
 import { focusContent } from './content'
 import { type Found, findPlaces } from './menu'
@@ -54,6 +56,8 @@ export function Finder({ places, open, onOpen }: FinderProps) {
         }}
         // (a dialog that no button of its own opens gives the focus to nothing)
         onCloseAutoFocus={(event) => {
+          keepIfMoved(event)
+          if (event.defaultPrevented) return
           event.preventDefault()
           if (gone.current) focusContent()
           else if (from.current instanceof HTMLElement) from.current.focus()
@@ -94,7 +98,7 @@ function Pages({ places, onGone }: { places: readonly Found[]; onGone: () => voi
   }
   return (
     <Command label={t('shell.search-title')} shouldFilter={false} value={marked} onValueChange={setAt} className="bg-transparent **:data-[slot=command-input-wrapper]:h-12">
-      <CommandInput placeholder={t('shell.search-hint')} value={typed} onValueChange={setTyped} className="mr-8 h-12 min-w-0" />
+      <CommandInput placeholder={t('shell.search-hint')} value={typed} onValueChange={setTyped} className="mr-8 h-12 min-w-0 text-base md:text-sm" />
       <CommandList label={t('shell.search-title')} className="max-h-[min(24rem,60svh)] p-1">
         {found.map(({ path, label, icon, within }) => (
           <CommandItem
@@ -111,8 +115,7 @@ function Pages({ places, onGone }: { places: readonly Found[]; onGone: () => voi
           </CommandItem>
         ))}
       </CommandList>
-      {/* beside the list and not in it: a list of options holds options */}
-      <CommandEmpty>{t('shell.search-none')}</CommandEmpty>
+      <NoneFound text={t('shell.search-none')} />
     </Command>
   )
 }

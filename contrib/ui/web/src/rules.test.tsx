@@ -889,6 +889,35 @@ describe('the approvals', () => {
     await waitFor(() => { expect([inMenu().textContent, inMenu().getAttribute('aria-label')]).toEqual(['Approvals 1', 'Approvals 1 waits for you']) })
   })
 
+  it('have a new number after a vote on a phone too, where nothing draws the menu meanwhile', async () => {
+    window.innerWidth = 390
+    const votes: Json[] = []
+    open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request(), request({ id: uuid(24) })], votes, write: () => { votes.push({ id: uuid(61), approval_request_id: REQUEST, verdict: 'approve', created_by: ME, created_at: NOW }); return { status: 201, body: { id: uuid(61), _links: {} } } } })
+    const said = async (name: string) => {
+      fireEvent.click(screen.getByRole('button', { name: 'Open or close the menu' }))
+      expect(await screen.findByRole('link', { name })).toBeTruthy()
+      fireEvent.click(screen.getByRole('button', { name: 'Close the menu' }))
+      await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    }
+    await screen.findByRole('button', { name: 'Approve' })
+    await said('Approvals 2 wait for you')
+    fireEvent.click(screen.getByRole('button', { name: 'Approve' }))
+    await screen.findByText('You approved it.')
+    await said('Approvals 1 waits for you')
+  })
+
+  it('have no number while a list they are about cannot be read, and theirs when it can again', async () => {
+    let isDown = true
+    const answers = ({ path, query }: Asked) => (isDown && path === '/quotes' && query.has('id_in') ? problemOf(503, 'Service Unavailable', 'no', 'unavailable') : undefined)
+    const { asked } = open('/customers', { quote: quote(), requests: [request(), request({ id: uuid(24), record_id: uuid(70) })], answers })
+    await waitFor(() => { expect(asked.some(({ path, query }) => path === '/quotes' && query.has('id_in'))).toBe(true) })
+    await new Promise((settle) => { setTimeout(settle, 20) })
+    expect(inMenu().getAttribute('aria-label')).toBeNull()
+    isDown = false
+    fireEvent.click(inMenu())
+    await waitFor(() => { expect(inMenu().getAttribute('aria-label')).toBe('Approvals 1 waits for you') }) // (the other is about a record they may not read)
+  })
+
   it('are counted to twenty, by pages and no further, and once for the pages of a minute', async () => {
     const all = Array.from({ length: 60 }, (_, i) => request({ id: uuid(200 + i) }))
     const page = (from: number) => ({ answers: ({ path, query }: Asked) => (path === '/approval_requests' && query.get('limit') === '50' ? collectionOf('/approval_requests', [], all.slice(from, from + 50), '/approval_requests?cursor=2') : undefined) })

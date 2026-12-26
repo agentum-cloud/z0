@@ -25,7 +25,7 @@ import { cn } from '../lib/cn'
 import { useIsMobile } from '../lib/use-mobile'
 import { type Action, consequences } from '../logic/actions'
 import { MeContext, makersOf, useNames } from '../logic/actors'
-import { type Asked, OWN, REQUESTS, VOTES, type Vote, askedOf, createOf, isActivate, isOpen, overOf, questionOf, thingOf, voteOf } from '../logic/approvals'
+import { type Asked, OWN, REQUESTS, type Standing, VOTES, type Vote, askedOf, createOf, isActivate, isOpen, overOf, questionOf, standingOf, thingOf, voteOf } from '../logic/approvals'
 import { type Operation, useResource } from '../logic/catalogue'
 import { changesOf, latest, versionOf } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
@@ -34,7 +34,7 @@ import { type Name, SHORT, clip, exactValue, fieldLabel, fieldOf, hasMember, isE
 import { useLoad } from '../logic/load'
 import { type Labels, nameOfRecord } from '../logic/names'
 import { labelOf, refOf, useLabels, useRefLabels } from '../logic/refs'
-import { type ApprovalRead, type ApprovalsRead, changeOfVersion, holderOf, nameOf, readApproval, readApprovals } from '../logic/rule-read'
+import { type ApprovalRead, type ApprovalsRead, changeOfVersion, holderOf, nameOf, readApproval, readApprovals, recordsOf } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { aboutOf, declarationOf } from '../logic/settings'
 import { PENDING, type Shown, type Side, blind, isVague, shownOf } from '../logic/shown'
@@ -515,15 +515,7 @@ const ofTable = /^[a-z\d]+(?:[-_][a-z\d]+)*$/
 function Parts({ read: { open, over, votes, mayVote, paths, versions, more } }: { read: ApprovalsRead }) {
   const me = use(MeContext)
   const everybody = useMemo(() => makersOf([...open, ...over].map((asked) => asked.doc)), [open, over])
-  const wanted = useMemo(() => {
-    const ids = new Map<string, Set<string>>()
-    for (const { resource, record } of [...open, ...over]) {
-      const path = paths.get(resource)
-      if (path === undefined || record === undefined || !me.lists.has(path)) continue
-      ids.set(path, (ids.get(path) ?? new Set<string>()).add(record))
-    }
-    return ids
-  }, [open, over, paths, me.lists])
+  const wanted = useMemo(() => recordsOf([...open, ...over], paths, me.lists), [open, over, paths, me.lists])
   const labels = useLabels(wanted)
   const declared = useDeclared([...open, ...over].some(({ resource }) => resource === 'setting'))
   const labelFor = ({ resource, record }: Asked) => (record === undefined ? undefined : labelOf(labels, paths.get(resource) ?? '', record))
@@ -563,12 +555,7 @@ function Parts({ read: { open, over, votes, mayVote, paths, versions, more } }: 
     if (own !== undefined) return t(own.approves ? 'approval.you-approved' : 'approval.you-rejected')
     return all.length === 0 ? undefined : t('approval.tally', { yes: all.filter((vote) => vote.approves).length, no: all.filter((vote) => !vote.approves).length })
   }
-  const placeOf = (asked: Asked): 'forYou' | 'yours' | 'others' | 'done' => {
-    if (!isOpen(asked)) return 'done'
-    if (asked.by === me.id) return 'yours'
-    if (of(asked).some((vote) => vote.by === me.id)) return 'done'
-    return mayVote && !asked.untold && !asked.authors.includes(me.id) && labelFor(asked)?.state !== 'unavailable' ? 'forYou' : 'others' // (what they wrote themselves, or may not read, is not theirs to approve: its page says so)
-  }
+  const placeOf = (asked: Asked): Standing => standingOf(asked, me.id, { votes: of(asked), mayVote, isUnseen: labelFor(asked)?.state === 'unavailable' })
   const lines = [...open, ...over].toSorted((a, b) => b.at.localeCompare(a.at)).map((asked) => ({ asked, place: placeOf(asked), ...lineOf(asked), state: stateOf(asked) ?? '' }))
   const at = (place: ReturnType<typeof placeOf>) => lines.filter((line) => line.place === place)
   return (

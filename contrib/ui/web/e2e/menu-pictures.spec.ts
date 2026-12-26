@@ -44,6 +44,21 @@ const PICTURES: Readonly<Record<string, Screen['show']>> = {
   'tones': async (page) => {
     await open(page, 'lee', '/quotes')
   },
+  // two groups of which one is closed, and two lists that are in none, as in a program that has just got a new resource
+  'menu-in-no-group': async (page) => {
+    await page.route('**/app/customers', async (route) => {
+      const headers = { ...route.request().headers(), 'sec-fetch-site': 'none', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
+      const response = await route.fetch({ headers })
+      const link = (label: string) => ({ path: `/${label.toLowerCase()}`, label, one: label })
+      const menus = [{ group: 'Sell', icon: '', system: false, links: [link('Quotes'), link('Customers')] }, { group: 'Buy', icon: '', system: false, links: [link('Vendors'), link('Receipts')] }, { group: '', icon: '', system: false, links: [link('Tickets'), link('Workspaces')] }]
+      await route.fulfill({ response, body: (await response.text()).replace(/"menus":\[.*?\],"icons"/, () => `"menus":${JSON.stringify(menus)},"icons"`) })
+    })
+    await open(page, 'lee', '/quotes')
+    await page.goto('/app/customers')
+    if ((page.viewportSize()?.width ?? 0) < 944) await toggle(page).click()
+    await menu(page).getByRole('button', { name: 'Buy', exact: true }).click()
+    await page.mouse.move(900, 700)
+  },
   'menu-contrast-theme': async (page) => {
     await at('lee', '/payment_runs')(page)
     await page.emulateMedia({ forcedColors: 'active' })

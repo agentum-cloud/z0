@@ -50,14 +50,15 @@ u, err := ui.New(schema.All, ui.WithSession(id.Session()),
 | `ui.Groups(ui.Group(label, members...)...)` | the sections of the record, which are those of its form. What is in none stands in the last, "Other": a field that you add later is seen without a change here | one section |
 | `ui.Hidden()` | no entry in the menu, for what is read on the page of another record, such as the lines of an order | an entry |
 
-A resource is named as in the API (`purchase_order`), a member as in the documents (`total`; the edge `customer` is `customer_id`); a list has `created_at` and `updated_at` besides. `ui.New` checks every name and says all that is wrong in one error, with the nearest name there is: `Resource("quote"): Columns: it has no member "customer"; the nearest name is "customer_id"`. Beside Lucide's names an icon may be `agent`, `cart`, `chart`, `document`, `money`, `people`, `support` or `tool`. A `Secret()` field is no column, because no document shows it; it may be in a group, for a form asks for it. `examples/erp` is an application that says this for 58 resources (`z0/app/screens.go`), and `examples/orders` one that says nothing.
+A resource is named as in the API (`purchase_order`), a member as in the documents (`total`; the edge `customer` is `customer_id`); a list has `created_at` and `updated_at` besides. `ui.New` checks every name and says all that is wrong in one error, with the nearest name there is: `Resource("quote"): Columns: it has no member "customer"; the nearest name is "customer_id"`. Beside Lucide's names an icon may be `agent`, `cart`, `chart`, `document`, `money`, `people`, `support` or `tool`. A `Secret()` field is no column, because no document shows it; it may be in a group, for a form asks for it. `examples/erp` is an application that says this for 58 resources (`z0/app/screens.go`), and `examples/identity` one that says nothing.
 
 **This is presentation and no permission.** Hidden is not forbidden: the page of a hidden resource opens for whoever the rules let read it, links lead to it, and the menu marks the entry they came from. A field that a person may not see is no column and in no section for them, and a group of the menu, a submenu or a section with nothing in it is not there, nor is its label or its icon in their page. A person who may not list a resource is told nothing of what you say of it: neither its columns nor the labels of its groups are in their page. Whoever may list it finds in the source of the page the name of every member and the label of every group you gave, one that is masked too, as the API description names every field: a label is never a place for a secret.
 
 **In the menu a person finds:**
 
-- "Search" at the top, and ⌘K or Ctrl K anywhere but in a field somebody types in: it goes to a page of their menu by any part of its name. It searches no records;
+- "Search" at the top, and ⌘K or Ctrl K anywhere but in a field somebody types in: it goes to a page of their menu by any part of its name, with or without its accents. It searches no records;
 - "Approvals" first, for whoever may list them, with the number of the requests that wait for this person, by the rule by which [the page of the approvals](#rules-and-approvals) puts them in order. It counts to 20, and says nothing when it cannot be read. It costs one read of the open requests in a minute, and three more or so where there are any;
+- what is in no group under a line of its own;
 - the entry they are on with a bar, bold; when what it is in is closed, that has the bar;
 - "System" at the foot;
 - folded to its icons, what is under an entry in a panel beside it;
@@ -228,7 +229,7 @@ u, err := ui.New(schema.All, ui.WithSession(sess),
 	ui.Page("/board", "Board", ui.Need("repair", z0.OpList)))
 ```
 
-The page is at `/app/board`, first in the menu of whoever the rules allow what it needs. For anybody else it is not there: its address answers 403 with
+The page is at `/app/board`, before the lists in the menu of whoever the rules allow what it needs, and the first page they come to. For anybody else it is not there: its address answers 403 with
 a screen that says so, and neither its path nor its title is in the page they are sent. A page is opened with no record in hand, so a `Need` is an operation that is judged without one: `z0.OpList`, or `z0.OpCreate` for a
 page with a form (asked for a record that holds nothing yet but who makes it, so a rule that reads what else is in it cannot say yes). With several, a person needs them all.
 

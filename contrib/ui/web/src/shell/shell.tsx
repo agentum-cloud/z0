@@ -43,7 +43,7 @@ export function Shell({ config, menus, path, place = path, trail, children }: Sh
         <a href={`#${CONTENT}`} className="sr-only focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:rounded-md focus:bg-background focus:p-3 focus:ring-2 focus:ring-ring">
           {t('shell.skip')}
         </a>
-        <MenuStep />
+        <MenuStep finding={finding} onFind={setFinding} />
         <AppSidebar
           name={config.name}
           user={config.user}
@@ -68,16 +68,20 @@ export function Shell({ config, menus, path, place = path, trail, children }: Sh
   )
 }
 
-/** The menu of a phone lies over the page as a step of the history, so the back button closes it before it leaves the page. */
-function MenuStep() {
+/** The menu of a phone, and the search there, lie over the page as a step of the history, so the back button closes them before it leaves the page. On a desk it leaves the page, and the search with it. */
+function MenuStep({ finding, onFind }: { finding: boolean; onFind: (open: boolean) => void }) {
   const { isMobile, openMobile, setOpenMobile } = useSidebar()
-  const open = isMobile && openMobile
+  const open = isMobile && (openMobile || finding)
+  useEffect(() => {
+    leaveOver() // a page that was loaded again on that step has nothing over it, and Back would do nothing once
+  }, [])
   useEffect(
     () =>
       onPersonsStep(() => {
         setOpenMobile(isMobile && isOver())
+        onFind(false)
       }),
-    [isMobile, setOpenMobile],
+    [isMobile, setOpenMobile, onFind],
   )
   useEffect(() => {
     if (!open) return

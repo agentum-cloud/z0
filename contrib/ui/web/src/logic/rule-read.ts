@@ -7,6 +7,7 @@ import { type Doc, type Hypermedia, type Listing, type Result, link } from '../s
 import { type Asked, VOTES, askedOf, createOf, isActivate } from './approvals'
 import type { RuleChange } from './actions'
 import { isTold, member, textOf } from './fields'
+import type { Wanted } from './refs'
 import { type Version, versionsOf } from './rule'
 import { perClient } from './store'
 
@@ -118,6 +119,16 @@ export const pathsOf = perClient((hm: Hypermedia) => {
   }
   return { get: () => (asked ??= read()) }
 })
+
+/** The records these requests are about, by the path of their list, of the lists that this person may open. */
+export function recordsOf(requests: readonly Asked[], paths: ReadonlyMap<string, string>, lists: ReadonlySet<string>): Wanted {
+  const ids = new Map<string, Set<string>>()
+  for (const { resource, record } of requests) {
+    const path = paths.get(resource)
+    if (path !== undefined && record !== undefined && lists.has(path)) ids.set(path, (ids.get(path) ?? new Set<string>()).add(record))
+  }
+  return ids
+}
 
 export interface ApprovalRead {
   readonly asked: Asked

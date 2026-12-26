@@ -154,6 +154,20 @@ describe('the groups an application has made of its menu', () => {
     expect(open()).toEqual(['Money', 'Payments']) // the page is in both
   })
 
+  it('have a line between a section and what is in none, which is there when the section is closed too', () => {
+    const lines = () => [...document.querySelectorAll('nav [data-slot="sidebar-separator"]')].map((e) => [e.previousElementSibling?.textContent, e.nextElementSibling?.textContent])
+    shell({ menus: [{ ...MONEY, group: 'Buy' }, LEFT, SYSTEM], path: '/orders' })
+    expect(lines()).toEqual([['BuyInvoicesPaymentsAccounts', 'Customers']])
+    fireEvent.click(button('Buy'))
+    expect(lines()).toEqual([['Buy', 'Customers']])
+    cleanup()
+    shell({ menus: [MONEY, SELL], path: '/customers' }) // an entry that opens, behind a section
+    expect(lines()).toEqual([['MoneyInvoicesPaymentsAccounts', 'Sell']])
+    cleanup()
+    shell({ menus: [LEFT, MONEY], path: '/customers' })
+    expect(lines()).toEqual([])
+  })
+
   it('say where the page is when what it is in is closed', () => {
     const marked = () => [...document.querySelectorAll('nav[aria-label="Main menu"] [aria-current]')].map((e) => [e.textContent, e.getAttribute('aria-current')])
     shell({ menus, path: '/runs' })
@@ -240,9 +254,20 @@ describe('the search', () => {
     search.focus()
     fireEvent.click(search)
     fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'nothing' } })
-    expect(screen.getByText('No page of yours is called so.')).toBeTruthy()
+    expect(screen.getAllByText('No page of yours is called so.').length).toBeGreaterThan(0)
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
     await waitFor(() => { expect(document.activeElement).toBe(search) })
+  })
+
+  it('goes with the page on a desk when the person steps back', async () => {
+    window.history.replaceState(null, '', '/app/customers')
+    window.history.pushState({ name: 'an order', place: 1 }, '', '/app/orders')
+    shell()
+    press({ ctrlKey: true })
+    await screen.findByRole('dialog', { name: 'Go to a page' })
+    window.history.back()
+    await waitFor(() => { expect(box()).toBeNull() })
+    expect(window.location.pathname).toBe('/app/customers')
   })
 
   it('takes no key from a field somebody types in, from another combination, or from what lies over the page', () => {
@@ -268,6 +293,15 @@ describe('the search', () => {
     expect(places.map(({ label, within: over }) => [label, ...over])).toEqual([['Purchase orders', 'Operations'], ['Invoices', 'Money'], ['All payments', 'Money', 'Payments'], ['Payment runs', 'Money', 'Payments'], ['Decisions', 'System']])
     const find = (typed: string) => findPlaces(places, typed).map(({ label }) => label)
     expect([find(''), find('  '), find('runs PAY'), find('ord'), find('x')]).toEqual([places.map(({ label }) => label), places.map(({ label }) => label), ['Payment runs'], ['Purchase orders'], []])
+  })
+
+  it('gives first what begins with the text, whatever it is called in the menu, then what has a word that does, then the others; and finds a letter by the plain one', () => {
+    const names = (group: string, ...all: string[]): MenuConfig => ({ group, icon: '', system: false, links: all.map((label, i) => ({ path: `/${group}${String(i)}`, label, one: label })) })
+    const find = (menus: readonly MenuConfig[], typed: string) => findPlaces(placesOf(menuOf(menus)), typed).map(({ label }) => label)
+    const [shop, money] = [names('Shop', 'Repayments', 'Shop payments'), { ...names('Payments', 'Payments', 'Payroll'), icon: 'banknote' }]
+    expect(find([shop, money], 'pay')).toEqual(['All payments', 'Payroll', 'Shop payments', 'Repayments'])
+    const letters_ = [names('A', 'Đơn hàng', 'Łódź', 'Ørsted', 'Straße', 'İstanbul')]
+    expect(['don', 'lodz', 'orsted', 'strasse', 'ist'].map((typed) => find(letters_, typed))).toEqual([['Đơn hàng'], ['Łódź'], ['Ørsted'], ['Straße'], ['İstanbul']])
   })
 })
 
@@ -308,6 +342,34 @@ describe('the shell on a phone', () => {
     window.history.back()
     await waitFor(() => { expect(window.location.pathname).toBe('/app/orders') })
     expect(screen.queryByRole('dialog')).toBeNull()
+  })
+
+  it('is closed with the search over it by one step back, and the next leaves the page', async () => {
+    width = 390
+    window.history.replaceState(null, '', '/app/customers')
+    window.history.pushState({ name: 'an order', place: 1 }, '', '/app/orders')
+    shell()
+    fireEvent.click(within(open()).getByRole('button', { name: 'Search' }))
+    await screen.findByRole('dialog', { name: 'Go to a page' })
+    window.history.back()
+    await waitFor(() => { expect(screen.queryAllByRole('dialog', { hidden: true })).toEqual([]) })
+    expect(window.location.pathname).toBe('/app/orders')
+    fireEvent.keyDown(document.body, { key: 'k', ctrlKey: true }) // (a keyboard at a phone: the search alone is a step too)
+    await screen.findByRole('dialog', { name: 'Go to a page' })
+    expect(window.history.state).toMatchObject({ over: true })
+    window.history.back()
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(window.location.pathname).toBe('/app/orders')
+    window.history.back()
+    await waitFor(() => { expect(window.location.pathname).toBe('/app/customers') })
+  })
+
+  it('leaves the step of the menu when the page is loaded again on it', async () => {
+    width = 390
+    window.history.replaceState({ name: 'a list', place: 4 }, '', '/app/orders')
+    window.history.pushState({ name: 'a list', place: 5, over: true }, '')
+    shell()
+    await waitFor(() => { expect(window.history.state).toEqual({ name: 'a list', place: 4 }) })
   })
 
   it('has no empty landmark while the sheet is closed', () => {

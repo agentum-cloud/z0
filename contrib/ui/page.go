@@ -29,8 +29,8 @@ type need struct {
 type PageOption func(*page)
 
 // Page adds a page of the application's own at path under the prefix ("/board" is /app/board), called title. Its screen is a React component of the
-// application's own build, which [Bundle] gives: start({ pages: { '/board': Board } }) of the npm package @agentum-cloud/z0-ui. The page is the first
-// thing in the menu of whoever has its [Need], and leads their menu when several are given, in the order given. For anybody else it is not there: neither
+// application's own build, which [Bundle] gives: start({ pages: { '/board': Board } }) of the npm package @agentum-cloud/z0-ui. The page is what
+// whoever has its [Need] comes to first, and stands before the lists in their menu; several stand in the order given. For anybody else it is not there: neither
 // its path nor its title is in the page they are sent, and its address answers 403, which tells whoever guesses it that there is one.
 //
 // A page is a convenience and guards nothing: what it reads and does goes through the API, which judges each call as it does any other. The files of the

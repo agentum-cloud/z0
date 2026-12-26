@@ -50,11 +50,11 @@ test('who is not the mechanic is not offered her step', async ({ page }) => {
   await expect(card(page, 'R-1045').getByRole('button', { name: 'Finish' })).toBeVisible()
 })
 
-test('the page is first in the menu, has its title, and leads to a record and to the form of a new one and back', async ({ page }) => {
+test('the page stands before the lists in the menu and behind the approvals, is the first one, has its title, and leads to a record and to the form of a new one and back', async ({ page }) => {
   await go(page, 'ann', '')
   await expect(page).toHaveURL(/\/app\/board$/)
   await expect(page).toHaveTitle('Board · Northside Cycles')
-  await expect(page.getByRole('navigation', { name: 'Main menu' }).getByRole('link')).toHaveText(['Board', 'Repairs'])
+  await expect(page.getByRole('navigation', { name: 'Main menu' }).getByRole('link')).toHaveText(['Approvals', 'Board', 'Repairs'])
   await expect(page.getByRole('navigation', { name: 'Where you are' })).toHaveText('Board')
   await page.getByRole('link', { name: 'R-1041' }).click()
   await expect(page.getByRole('heading', { level: 1, name: 'R-1041' })).toBeVisible()

@@ -55,7 +55,7 @@ reviewer. A change that needs an exception writes the reason next to the code an
 | a rule in words | `src/logic/words.ts`: a shape of the grammar it does not know is shown as it is written, so a new one is a case there and a sentence of the catalogue |
 | a flow in words, and what is different between two | `src/logic/flow-words.ts` on the words of a rule, and `src/logic/flow-change.ts`, whose rows are drawn and judged as those of a rule |
 | how a run of a flow stands, why it stopped and what is next | `src/logic/flow-run.ts`; a code of the engine has a sentence `run.why-<code>` and a shorter one `run.brief-<code>` (`TestEveryIncidentHasASentence`) |
-| what waits for this person, in the menu and on the page of the approvals | `standingOf` of `src/logic/approvals.ts`, counted by `src/logic/waiting.ts`; `placeOf` of `src/views/approval.tsx` is the same rule, still written there, and `src/rules.test.tsx` holds the two numbers together |
+| what waits for this person, in the menu and on the page of the approvals | `standingOf` of `src/logic/approvals.ts`, counted by `src/logic/waiting.ts` |
 | colours, radii, fonts, spacing | the theme: CSS variables (tokens) and Tailwind's names for them |
 | text the person reads | the i18n catalogue (`t(key)`); English is the default; no language is written in code |
 | routing, layout, menus | one router, one shell, menus from the page config |

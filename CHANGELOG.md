@@ -9,6 +9,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The variables of `examples/identity` for its mail are `SMTP_URL` and `MAIL_FROM`; `Z0_SMTP_ADDR`, and its value `print`, are gone. `examples/saas` and `examples/erp` send their mail the same way and print none.
 - `ui.Menu` with no `ui.MenuIcon` is a section under a heading, open until the person closes it, where it was an entry that opens (Experimental, [docs/ui.md](docs/ui.md#what-you-say-in-go)). Give it a `MenuIcon` to have what it was. The icon `building` is Lucide's own of that name; the one it was is `building-2`.
 - A resource and a page have no icon in the menu of z0 UI until you name one, where all resources had the same.
+- In the menu of z0 UI a list with the name of its own group is called "All payments" under "Payments", and "Approvals" stands before everything else and no longer in "System". ⌘K and Ctrl K, which some browsers have for their address bar, open the search of the menu, but in a field.
 
 ### Added
 

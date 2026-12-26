@@ -40,7 +40,7 @@ for (const scheme of ['light', 'dark'] as const) {
     await showList(page)
     const { told, ...page_ } = await drawn(page)
     expect(told).toMatchObject({ radius: '0.5rem', spacing: '.25rem' })
-    expect(page_).toMatchObject({ ground: told.ground, mark: told.mark, radius: '6px', place: 32, gap: '8px', loaded: true })
+    expect(page_).toMatchObject({ ground: told.ground, mark: told.mark, radius: '6px', place: 36, gap: '8px', loaded: true })
     expect(page_.ground).toBe(scheme === 'light' ? 'rgb(247, 249, 251)' : 'rgb(8, 15, 23)')
     expect(page_.font).toMatch(/^Inter,/)
   })

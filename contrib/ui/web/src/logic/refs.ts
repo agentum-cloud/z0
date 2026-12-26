@@ -63,13 +63,19 @@ export function wanted(fields: readonly FieldDoc[], docs: readonly object[]): Wa
   return out
 }
 
-/** The names the target gave for these ids (at most `MAX_IDS`), in one read; none when the read is refused or fails. */
-async function readTarget(hm: Hypermedia, href: string, ids: readonly string[], signal: AbortSignal): Promise<ReadonlyMap<string, string>> {
+/** Of the names read so far those that are names, and with them the ids of which `asked` is true: any other had none, and its read may have failed. */
+export const namesIn = (labels: Labels, asked: (id: string) => boolean = () => false): Labels => new Map([...labels].map(([href, ids]) => [href, new Map([...ids].filter(([id, text]) => text !== undefined || asked(id)))]))
+
+/** The names the target gave for these ids (at most `MAX_IDS`), in one read; none when the read is refused or fails, and `failed` is told when that says nothing of what this person may see. */
+async function readTarget(hm: Hypermedia, href: string, ids: readonly string[], signal: AbortSignal, failed?: () => void): Promise<ReadonlyMap<string, string>> {
   const names = new Map<string, string>()
   try {
     const query = new URLSearchParams({ id_in: ids.join(','), limit: String(MAX_IDS) })
     const r = await hm.list(`${href}${href.includes('?') ? '&' : '?'}${query.toString()}`, { signal, pages: MAX_PAGES_PER_READ })
-    if (!r.ok) return names
+    if (!r.ok) {
+      if (r.status !== 403 && r.status !== 404) failed?.()
+      return names
+    }
     for (const item of r.data.items) {
       const id = idOf(item)
       // a record that was given and says no name (it has no field that can, or the viewer is masked from it) is called as its own page calls it
@@ -77,19 +83,20 @@ async function readTarget(hm: Hypermedia, href: string, ids: readonly string[], 
     }
   } catch {
     // a network failure or a foreign href: the ids stay without a name, and the page is still drawn
+    failed?.()
   }
   return names
 }
 
 /** Reads the names of the ids in `want` that `known` does not hold, one read for each target (one more for each `MAX_IDS` ids). */
-export async function readLabels(hm: Hypermedia, want: Wanted, known: Labels, signal: AbortSignal): Promise<Labels> {
+export async function readLabels(hm: Hypermedia, want: Wanted, known: Labels, signal: AbortSignal, failed?: () => void): Promise<Labels> {
   const targets = await Promise.all(
     [...want].map(async ([href, ids]) => {
       const missing = [...ids].filter((id) => known.get(href)?.has(id) !== true)
       const found = new Map<string, string | undefined>()
       for (let i = 0; i < missing.length; i += MAX_IDS) {
         const chunk = missing.slice(i, i + MAX_IDS)
-        const names = await readTarget(hm, href, chunk, signal)
+        const names = await readTarget(hm, href, chunk, signal, failed)
         for (const id of chunk) found.set(id, names.get(id))
       }
       return [href, found] as const
@@ -117,7 +124,7 @@ export function useLabels(want: Wanted): Labels {
   const names = namesOf(hm)
   const asked = useRef(new Set<string>())
   useEffect(() => {
-    const known = new Map([...names.get()].map(([href, ids]) => [href, new Map([...ids].filter(([id, text]) => text !== undefined || asked.current.has(id)))]))
+    const known = namesIn(names.get(), (id) => asked.current.has(id))
     const control = new AbortController()
     void readLabels(hm, want, known, control.signal).then((fresh) => {
       if (control.signal.aborted || fresh.size === 0) return

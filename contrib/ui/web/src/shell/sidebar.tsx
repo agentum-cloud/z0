@@ -30,6 +30,7 @@ import {
 import type { UserConfig } from '../config'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
+import { keepIfMoved } from '../lib/focus'
 import { keepFold, readFolds } from '../logic/mode'
 import { MOST_WAITING, useWaiting } from '../logic/waiting'
 import { PrefixContext } from '../router'
@@ -117,7 +118,7 @@ export function AppSidebar({ name, user, account, logout, menu, path, onFind }: 
             </SidebarGroup>
           )}
           {sections.map((section, i) => (
-            <Section key={section.at} {...section} first={i === 0 && approvals === undefined} around={around} />
+            <Section key={section.at} {...section} hasLine={folded ? i > 0 || approvals !== undefined : i > 0 && section.label === ''} around={around} />
           ))}
         </SidebarContent>
         {system !== undefined && (
@@ -211,7 +212,7 @@ function Leads({ place, path, folded, onNavigate, more, says }: Around & { place
   const current = isCurrent(place, path)
   return (
     <SidebarMenuItem ref={current === undefined ? undefined : inSight} className={cn(current !== undefined && [BAR, 'before:-left-2'])}>
-      <SidebarMenuButton asChild isActive={current !== undefined} className={ROW} {...(isMobile ? {} : { tooltip: tip(place.label) })}>
+      <SidebarMenuButton asChild isActive={current !== undefined} className={ROW} {...(isMobile ? {} : { tooltip: tip(says ?? place.label) })}>
         <Link to={place.path} aria-label={says} aria-current={current} onNavigate={onNavigate}>
           <Mark of={place} folded={folded} />
           <Name>{place.label}</Name>
@@ -247,8 +248,11 @@ function Approvals(around: Around & { place: Place }) {
   )
 }
 
-/** A part of the menu, under its heading when it has one. Where only the icons are drawn a line stands in place of the heading, and nothing of it is folded away. */
-function Section({ at, label, entries, first, around }: Menu['sections'][number] & { first: boolean; around: Around }) {
+/**
+ * A part of the menu, under its heading when it has one. Where only the icons are drawn a line stands in place of the heading (`hasLine`), and nothing of it is
+ * folded away. One with no heading has the line too, or it would seem to be of the section before it.
+ */
+function Section({ at, label, entries, hasLine, around }: Menu['sections'][number] & { hasLine: boolean; around: Around }) {
   const id = useId()
   const { path, folded, isOpen, setOpen } = around
   const isTitled = label !== ''
@@ -256,7 +260,7 @@ function Section({ at, label, entries, first, around }: Menu['sections'][number]
   const isHere = !open && entries.some((entry) => isInside(entry, path))
   return (
     <>
-      {folded && !first && <SidebarSeparator className="mx-auto data-[orientation=horizontal]:w-5" />}
+      {hasLine && <SidebarSeparator className={cn(folded ? 'mx-auto data-[orientation=horizontal]:w-5' : 'my-1 data-[orientation=horizontal]:w-auto')} />}
       <SidebarGroup className="py-1">
         {isTitled && !folded && (
           <div className={cn('relative', isHere && [BAR, 'before:-left-2'])}>
@@ -358,7 +362,10 @@ function Panel({ opener, path, onNavigate }: Around & { opener: Opener }) {
           collisionPadding={8}
           className="max-w-72 min-w-44"
           onCloseAutoFocus={(event) => {
-            if (!gone.current) return // the icon has the focus again
+            if (!gone.current) {
+              keepIfMoved(event) // the icon has the focus again
+              return
+            }
             gone.current = false
             event.preventDefault()
             focusContent()

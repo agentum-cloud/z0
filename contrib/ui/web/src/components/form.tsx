@@ -11,6 +11,7 @@ import { toast } from 'sonner'
 import type { GroupConfig } from '../config'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
+import { giveBack } from '../lib/focus'
 import { useIsMobile } from '../lib/use-mobile'
 import { type Action, differences } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
@@ -507,6 +508,7 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
           onAway={() => {
             setAsking(undefined)
           }}
+          onClosed={() => { giveBack(undefined, '') }}
         />
       )}
     </>

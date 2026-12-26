@@ -20,6 +20,8 @@ export type Icon = string | LucideIcon
 export interface Place {
   readonly path: string
   readonly label: string
+  /** What the list is called wherever it stands: "Payments", for "All payments" under "Payments". */
+  readonly title: string
   readonly icon?: Icon | undefined
 }
 /** An entry that opens, with places under it. `at` is where it stands, by which it is remembered as open (logic/mode.ts). */
@@ -53,7 +55,7 @@ const under = (label: string, name: string): string => (label === name ? t('shel
  */
 export function menuOf(groups: readonly MenuConfig[], icons: Readonly<Record<string, string>> = {}): Menu {
   const drawing = (name: string | undefined) => (name !== undefined && Object.hasOwn(icons, name) ? icons[name] : undefined)
-  const place = ({ path, label, icon }: LinkConfig, parent = ''): Place => ({ path, label: under(parent, label), icon: drawing(icon) })
+  const place = ({ path, label, icon }: LinkConfig, parent = ''): Place => ({ path, label: under(parent, label), title: label, icon: drawing(icon) })
   let approvals: Place | undefined
   let system: Opener | undefined
   const sections: { at: string; label: string; entries: (Place | Opener)[] }[] = []
@@ -102,12 +104,16 @@ export function placesOf({ approvals, sections, system }: Menu): readonly Found[
   ]
 }
 
+/** The letters that are no other letter with an accent, as a person types them who has none of them on the keyboard. */
+const LETTERS: Readonly<Record<string, string>> = { đ: 'd', ð: 'd', ħ: 'h', ı: 'i', ł: 'l', ø: 'o', ŧ: 't', ß: 'ss', æ: 'ae', œ: 'oe', þ: 'th' }
 /** A text as it is searched: in small letters, with no accents. */
-const plain = (text: string): string => text.normalize('NFD').replace(/\p{M}/gu, '').toLocaleLowerCase()
-/** The places whose name has every word that was typed somewhere in it. */
+const plain = (text: string): string => text.toLocaleLowerCase().normalize('NFD').replace(/\p{M}/gu, '').replace(/[đðħıłøŧßæœþ]/g, (letter) => LETTERS[letter] ?? letter)
+/** The places whose name has every word that was typed somewhere in it: first those whose name begins with the text, then those of which words begin so, each in the order of the menu. */
 export function findPlaces(places: readonly Found[], typed: string): readonly Found[] {
-  const words = plain(typed).split(/\s+/)
-  return places.filter(({ label }) => words.every((word) => plain(label).includes(word)))
+  const text = plain(typed).trim()
+  const words = text.split(/\s+/)
+  const rank = ({ label, title }: Found): number => (plain(title).startsWith(text) ? 0 : words.every((word) => ` ${plain(label)}`.includes(` ${word}`)) ? 1 : 2)
+  return places.filter(({ label }) => words.every((word) => plain(label).includes(word))).toSorted((a, b) => rank(a) - rank(b))
 }
 
 /** `aria-current` of a link: `page` on its own path only, `true` for the place the page is under (`/orders` on `/orders/42`), none otherwise. */
