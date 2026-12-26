@@ -200,6 +200,37 @@ html:has([data-sonner-toast]) [data-list] {
   }
 }
 
+/* "System" shows that it goes on: at rest its last row in sight is cut in half, and where the browser can tie an animation to how far a list is scrolled, its foot is
+   shaded until the end is reached. The shade lies at the most the list may be high and not at its foot, for WebKit keeps it where a list has got the room it lacked.
+   What has the focus stops short of it. */
+@property --shade {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+@keyframes shade {
+  from {
+    --shade: 2rem;
+  }
+}
+@supports (max-height: round(down, 1px, 1px)) {
+  [data-goes-on] {
+    --row: 1.875rem;
+    --most: calc(round(down, 30svh, var(--row)) + var(--row) / 2);
+    max-height: var(--most);
+    scroll-padding-bottom: 2rem;
+    mask-image: linear-gradient(black calc(var(--most) - var(--shade)), transparent var(--most));
+    animation: 1ms linear backwards shade; /* (any time but none: the length of the list takes its place) */
+    animation-timeline: scroll(self);
+    animation-range: calc(100% - 2rem) 100%;
+  }
+  @media (pointer: coarse) {
+    [data-goes-on] {
+      --row: 2.875rem;
+    }
+  }
+}
+
 /* In a contrast theme the shadcn sidebar draws the outline of the focus around every entry. Only the one that has the focus keeps it, so that it and the bar of
    the page are seen. */
 @media (forced-colors: active) {

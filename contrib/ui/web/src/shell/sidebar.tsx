@@ -321,7 +321,7 @@ function Opens({ opener, atTheFoot = false, ...around }: Around & { opener: Open
         <Chevron open={open} />
       </SidebarMenuButton>
       {open && (
-        <SidebarMenuSub id={id} aria-label={label} className={cn('mr-0 gap-0.5 pr-0', atTheFoot && 'max-h-[30svh] overflow-y-auto overscroll-contain')}>
+        <SidebarMenuSub id={id} aria-label={label} data-goes-on={atTheFoot || undefined} className={cn('mr-0 gap-0.5 pr-0', atTheFoot && 'max-h-[30svh] overflow-y-auto overscroll-contain')}>
           {places.map((place) => {
             const current = isCurrent(place, path)
             return (

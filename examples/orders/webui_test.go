@@ -25,7 +25,7 @@ import (
 const webDir = "../../contrib/ui/web"
 
 // claim is a resource of the browser tests alone, what a customer claims for a product: it has the kinds of field that the resources of the example have
-// not, so that each input of a form is used against the service.
+// not, so that each input of a form is used against the service. Nobody gives it an icon, so the menu has an entry with none among those that have one.
 type claim struct{ z0.Schema }
 
 func (claim) Fields() []z0.Field {
@@ -102,7 +102,7 @@ func webApp(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	pages, err := screens(ownSchemas, z0.Session{Cookie: cookie, Verify: webVerify, Login: "/login"}, ui.Resource("claim", ui.Icon("shield-alert")))
+	pages, err := screens(ownSchemas, z0.Session{Cookie: cookie, Verify: webVerify, Login: "/login"})
 	if err != nil {
 		t.Fatal(err)
 	}

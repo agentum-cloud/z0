@@ -93,6 +93,52 @@ test('the group of the system is closed at first, opens by its button and by an 
   await expect(system(page)).toHaveCount(0)
 })
 
+/** How far the foot of the open group of the system is shaded, which the page draws a moment after it was scrolled. */
+const shade = (page: Page) =>
+  expect.poll(() =>
+    page.locator('[data-goes-on]').evaluate((e) => {
+      const style = getComputedStyle(e)
+      return Math.max(0, Math.round(e.getBoundingClientRect().height - parseFloat(style.maxHeight) + parseFloat(style.getPropertyValue('--shade'))))
+    }),
+  )
+
+for (const [where, reducedMotion] of [['at a desk', 'no-preference'], ['at a desk, with less motion', 'reduce'], ['on a phone', 'no-preference']] as const) {
+  test(`the group of the system is shaded at its foot and cuts a row in half until its end is reached, and what has the focus is clear of the shade, ${where}`, async ({ page }) => {
+    await page.emulateMedia({ reducedMotion })
+    await showList(page)
+    const width = where === 'on a phone' ? 390 : 1280
+    await page.setViewportSize({ width, height: 400 })
+    if (where === 'on a phone') await toggle(page).click()
+    await system(page).click()
+    const list = page.locator('[data-goes-on]')
+    await shade(page).toBe(32)
+    const cut = await list.evaluate((e) => {
+      const edge = e.getBoundingClientRect().bottom
+      return [...e.children].map((row) => row.getBoundingClientRect()).filter(({ top, bottom }) => top < edge && bottom > edge).map(({ top, height }) => (edge - top) / height)
+    })
+    expect(cut).toHaveLength(1)
+    expect(cut[0]).toBeGreaterThan(0.3)
+    expect(cut[0]).toBeLessThan(0.7)
+    const links = list.getByRole('link')
+    for (let i = 0; i < (await links.count()); i++) {
+      await links.nth(i).focus()
+      const clear = () => links.nth(i).evaluate((e) => {
+        const all = e.closest('ul') ?? e
+        return e.getBoundingClientRect().bottom <= all.getBoundingClientRect().bottom - parseFloat(getComputedStyle(all).getPropertyValue('--shade')) + 1
+      })
+      await expect.poll(clear).toBe(true)
+    }
+    await list.evaluate((e) => { e.scrollTop = e.scrollHeight })
+    await shade(page).toBe(0)
+    await list.evaluate((e) => { e.scrollTop = 0 })
+    await shade(page).toBe(32)
+    await page.setViewportSize({ width, height: 1400 }) // where all of it has room
+    await shade(page).toBe(0)
+    await page.setViewportSize({ width, height: 400 })
+    await shade(page).toBe(32)
+  })
+}
+
 test('the theme is chosen at the foot of the sidebar, holds at once and after a load, and System follows the device', async ({ page }) => {
   await page.emulateMedia({ colorScheme: 'light' })
   await showList(page)

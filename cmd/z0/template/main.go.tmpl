@@ -27,7 +27,14 @@ func main() {
 	id := must(identity.New(context.Background(), nil, identity.Config{Prefix: "/auth", Resource: d.url, Issuer: d.url, TrustedProxies: d.proxies},
 		identity.WithAppName(name)))
 	_, mails := mail.New(must(mail.SMTP(d.smtp, d.from, id.MailText(clientID))))
-	screens := must(ui.New(schema.All, ui.WithName(name), ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account")))
+	screens := must(ui.New(append(schema.All, identity.User{}, identity.Invitation{}),
+		ui.WithName(name), ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"),
+		// how the screens look: docs/ui.md of z0, "What you say in Go"
+		ui.Menu("Money", "invoice"),
+		ui.Menu("People", "user", "invitation"),
+		ui.Resource("invoice", ui.Icon("receipt-text"), ui.Tones("status", map[string]string{"new": "info", "approved": "success"})),
+		ui.Resource("user", ui.Icon("users")),
+		ui.Resource("invitation", ui.Icon("mail-plus"))))
 	z0.Run(schema.All,
 		id.Plugin(),       // people, their sign-in and their keys
 		mails,             // the mails of the sign-in

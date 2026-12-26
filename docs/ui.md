@@ -44,7 +44,7 @@ u, err := ui.New(schema.All, ui.WithSession(id.Session()),
 | `ui.Menu(label, names...)` | a group of the menu, given once for each: a section under a heading. A name is a resource or the label of a `Submenu`. The groups stand in the order they are given in, behind [the pages of your own](#a-page-of-your-own), then the resources that are in none, then "System". A section is open until the person closes it, and is the next time as they left it (the cookie `z0_menu`, which holds places and no names) | one list, in the order of the paths |
 | `ui.Submenu(label, resources...)` | an entry of a `Menu` that opens, for what is looked up now and then. It is closed until the person opens it or the page is in it. There is none in another: a menu has a heading, an entry and what is under it, and no more | every resource an entry |
 | `ui.MenuIcon(label, icon)` | the icon of a `Submenu`. A `Menu` that has one is no section: it is an entry that opens, and holds resources alone | the label alone; its first letters where the menu is folded |
-| `ui.Icon(name)`, and `ui.PageIcon(name)` for a page of your own | the icon of a resource: any of [Lucide's](https://lucide.dev/icons), by its name there. The page of a person gets the drawings of what is in their menu, and no other | the name alone, in line with the others; its first letters where the menu is folded. An icon is never guessed |
+| `ui.Icon(name)`, and `ui.PageIcon(name)` for a page of your own | the icon of a resource: any of [Lucide's](https://lucide.dev/icons), by its name there. The page of a person gets the drawings of what is in their menu, and no other | a dot before the name, in line with the icons of the others; its first letters where the menu is folded. An icon is never guessed |
 | `ui.Tones(field, tones)` | the colour of the words of an Enum, in the list and on the record: `neutral`, `info`, `success`, `warning` or `danger`, which are colours of [the theme](#the-theme) | neutral. The word is always there: a colour never says it alone |
 | `ui.Columns(members...)` | the columns of the list, in this order; the first is the link to the record. [More](#the-columns-of-a-list) | the field with `Title()`, the records it names, then the others, six at most, and when it was changed |
 | `ui.Groups(ui.Group(label, members...)...)` | the sections of the record, which are those of its form. What is in none stands in the last, "Other": a field that you add later is seen without a change here | one section |
@@ -78,7 +78,7 @@ A resource is named as in the API (`purchase_order`), a member as in the documen
   It counts to 20, and says nothing when it cannot be read. It costs one read of the open requests in a minute, and three more or so where there are any;
 - what is in no group under a line of its own;
 - the entry they are on with a bar, bold; when what it is in is closed, that has the bar;
-- "System" at the foot;
+- "System" at the foot, whose list fades out while there is more to scroll to;
 - folded to its icons, what is under an entry in a panel beside it;
 - on a phone the menu in a sheet, which a button and the back button close.
 
@@ -106,6 +106,8 @@ The three most useful filters stand over the list (words first, then records, th
 
 - **On a phone** they are in a sheet with the order, and a record is its name with the next three things and their words. What was changed in the sheet is one step of the history: the back button closes the sheet and leaves the filters.
 - **On a small tablet** the menu begins folded, so that there is room for a table; folded, each list has its icon, or the first letters of its name.
+
+**An empty list says what the first step is,** with its button, to whoever the rules let make a record, and to anybody else that they cannot add one. A list that a filter has emptied says so, and offers to take the filters away.
 
 **A list opens with the newest record first**, and says so over its rows. The API itself gives the oldest first when no order is asked: the page asks for `-created_at` in the call, by which every resource can be sorted, and leaves it out of the address.
 Any other order is in the address, the oldest first (`sort=created_at`) too.
@@ -607,6 +609,13 @@ For now an application declares no lines, widgets, slots or labels, so those lis
 - No list of names decides what is the system's: the page handler asks the API of the application which resources it has (`GET /`, [hypermedia.md](hypermedia.md)), once.
 
 **When an edge of yours names a module's resource** (the user an employee is), `ui.New` needs that one too: give it, and say with `ui.WithSystem(identity.User{})` that it stands with the system's.
+
+**A module's list may stand among your own.** Give `ui.New` its schema beside yours and name it in a group, as `z0 init` does with the people of the application. The rules decide who sees it, as ever:
+
+```go
+ui.New(append(schema.All, identity.User{}, identity.Invitation{}), /* … */
+	ui.Menu("Money", "invoice"), ui.Menu("People", "user", "invitation"))
+```
 
 **The menu is the viewer's own.** Each of the application's resources that has a list route of one segment (`/orders`, not `/orders/{id}/lines`) may have an entry.
 On each request the page handler asks `z0.Allowed` whether the person of the session may list the resource, and keeps the entry only when the answer is "allowed".

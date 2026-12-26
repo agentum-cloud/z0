@@ -28,7 +28,7 @@ Create an invoice under **Invoices**, and press **Approve**.
 | `z0/schema/invoice.go` | what an invoice is, and what can be done with it |
 | `policy/seed.json` | who may do what with it, when the database is new |
 | `z0/migrations/` | the SQL of the tables |
-| `main.go`, `deploy.go` | the modules of the app, and what differs from one machine to another |
+| `main.go`, `deploy.go` | the modules of the app and how its screens look, and what differs from one machine to another |
 | `compose.yaml`, `Dockerfile` | how it runs here, and its image |
 | `.env` | the keys of this machine. Git leaves it out, and so should you |
 
@@ -97,7 +97,7 @@ docker compose up --build --force-recreate --detach app
 Everything is closed until a row opens it. As `z0 init` wrote the rules, people work with their own invoices, and only an owner approves.
 Now Bob joins, and the two work together: both read and write every invoice. But nobody approves an invoice they wrote.
 
-**Invite Bob.** On the screen, in the group "System" of the menu, open **Invitations** and create one for `bob@example.test`. The inbox has his mail. Open its
+**Invite Bob.** On the screen, under "People" in the menu, open **Invitations** and create one for `bob@example.test`. The inbox has his mail. Open its
 link in a private window, so that you stay Ann in the first, and choose a password for him.
 
 **Write the rules.** Replace `policy/seed.json`:
@@ -293,10 +293,12 @@ An agent can also write the app with you. `z0 init` left an `AGENTS.md` that lea
 6. **The limits.** z0 is before 1.0 and has had no outside audit. It enforces the rules you write; it cannot know that you wrote the right
    ones. Read [what it does not protect](threat-model.md) and [what may still change](stability.md).
 
-You can say more of the screens in Go, in the `ui.New` of `main.go`, such as an icon and a colour ([z0 UI](ui.md#what-you-say-in-go)):
+The `ui.New` of `main.go` says how the screens look: the groups of the menu, the icons, and the colours of a status
+([z0 UI](ui.md#what-you-say-in-go)). `cancelled`, which you added, has none yet:
 
 ```go
-ui.Resource("invoice", ui.Icon("receipt-text"), ui.Tones("status", map[string]string{"approved": "success"}))
+ui.Resource("invoice", ui.Icon("receipt-text"),
+	ui.Tones("status", map[string]string{"new": "info", "approved": "success", "cancelled": "danger"})),
 ```
 
 Where to go next:

@@ -141,7 +141,7 @@ export function List({ plural, title, one, at }: { plural: string; title: string
   const asRead = page?.listed.rows
   const rows = useMemo(() => latestRows(became, asRead ?? []), [became, asRead])
   const draw = { plural, title, fields: basis?.fields ?? [], rows, columns, visible, busy, onOpen: open }
-  const none = loaded.state === 'failed' || page === undefined || rows.length > 0 ? undefined : page.places.length > 1 || page.places[0]?.cursor !== '' ? NONE_HERE : filtered ? NONE_FOUND : NONE_YET
+  const none = loaded.state === 'failed' || page === undefined || rows.length > 0 ? undefined : page.places.length > 1 || page.places[0]?.cursor !== '' ? NONE_HERE : filtered ? NONE_FOUND : basis?.create === true ? NONE_FIRST : NONE_YET
   const order = can === undefined || basis === undefined || rows.length === 0 ? undefined : sortText(can, basis.fields, query)
   return (
     <section ref={root} data-list className="flex min-w-0 flex-1 flex-col gap-4">
@@ -195,9 +195,9 @@ export function List({ plural, title, one, at }: { plural: string; title: string
               icon={none.icon}
               title={t(none.title)}
               level={2}
-              action={none === NONE_YET ? undefined : <Button variant="outline" onClick={none === NONE_HERE ? () => { turn(FIRST) } : reset}>{t(none === NONE_HERE ? 'list.first' : 'list.reset')}</Button>}
+              action={none === NONE_YET ? undefined : none === NONE_FIRST ? <NewLink plural={plural} one={one} short={false} /> : <Button variant="outline" onClick={none === NONE_HERE ? () => { turn(FIRST) } : reset}>{t(none === NONE_HERE ? 'list.first' : 'list.reset')}</Button>}
             >
-              {t(none.hint)}
+              {t(none.hint, { one })}
             </Notice>
           </div>
         )}
@@ -279,7 +279,8 @@ function LeftOut({ names }: { names: readonly string[] }) {
   )
 }
 
-/** What is said of a page with no rows: of a list with none, of one whose filters leave none, and of one further down. */
+/** What is said of a page with no rows: of a list with none, to whoever may add one and to whoever may not, of one whose filters leave none, and of one further down. */
+const NONE_FIRST = { icon: Inbox, title: 'list.empty', hint: 'list.empty-first' } as const
 const NONE_YET = { icon: Inbox, title: 'list.empty', hint: 'list.empty-hint' } as const
 const NONE_FOUND = { icon: SearchX, title: 'list.nothing', hint: 'list.nothing-hint' } as const
 const NONE_HERE = { icon: Inbox, title: 'list.nothing-later', hint: 'list.nothing-later-hint' } as const

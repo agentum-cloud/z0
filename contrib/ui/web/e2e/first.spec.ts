@@ -35,9 +35,14 @@ async function signIn(page: Page, email: string): Promise<void> {
   await page.getByRole('button', { name: 'Sign in', exact: true }).click()
 }
 
-async function newInvoice(page: Page, number: string): Promise<void> {
-  await page.goto('/app/invoices')
-  await page.getByRole('link', { name: /^New invoice/ }).first().click()
+const menu = (page: Page) => page.getByRole('navigation', { name: 'Main menu' })
+const main = (page: Page) => page.getByRole('main')
+
+/** The first invoice of somebody, by the button of the empty list that they come to when they have signed in. */
+async function firstInvoice(page: Page, number: string): Promise<void> {
+  await expect(page).toHaveURL(/\/app\/invoices$/)
+  await expect(main(page)).toContainText('Create your first invoice, and it shows up here.')
+  await main(page).getByRole('link', { name: 'New invoice' }).last().click()
   await fill([field(page, 'Number'), number], [field(page, 'Amount'), '150.00'])
   await field(page, 'Issued').fill('2026-01-15')
   await send(page, 'Create')
@@ -51,15 +56,16 @@ test('the owner signs in by the code of the inbox, approves an invoice and invit
   await page.getByRole('button', { name: 'Send the code' }).click()
   await reset(page, await mailed(page, owner, /\b\d{8}\b/), PASSWORD)
   await signIn(page, owner)
-  await expect(page).toHaveURL(/\/app/)
-
-  await newInvoice(page, 'A-1')
+  await firstInvoice(page, 'A-1')
   await page.getByRole('button', { name: 'Approve' }).click()
   await expect(page.getByRole('main').getByText('Approved', { exact: false }).first()).toBeVisible()
 
   const bob = `bob.${owner}`
-  await page.goto('/app/invitations')
-  await page.getByRole('link', { name: /^New invitation/ }).first().click()
+  await menu(page).getByRole('list', { name: 'People' }).getByRole('link', { name: 'Users' }).click()
+  await expect(main(page).getByRole('link', { name: owner })).toBeVisible()
+  await menu(page).getByRole('list', { name: 'People' }).getByRole('link', { name: 'Invitations' }).click()
+  await expect(main(page)).toContainText('Create your first invitation, and it shows up here.')
+  await main(page).getByRole('link', { name: 'New invitation' }).last().click()
   await fill([field(page, 'Email'), bob])
   await send(page, 'Create')
   const link = await mailed(page, bob, /http:\/\/localhost:\d+\/invitation\?\S+/)
@@ -68,8 +74,8 @@ test('the owner signs in by the code of the inbox, approves an invoice and invit
   await other.goto(link)
   await accept(other, PASSWORD)
   await signIn(other, bob)
-  await expect(other).toHaveURL(/\/app/)
-  await newInvoice(other, 'B-1')
+  await firstInvoice(other, 'B-1')
+  await expect(menu(other).getByRole('link')).toHaveText(['Invoices'])
   await expect(other.getByRole('button', { name: 'Approve' })).toHaveCount(0)
   await other.goto('/app/invoices')
   await expect(other.getByText('B-1')).toBeVisible()

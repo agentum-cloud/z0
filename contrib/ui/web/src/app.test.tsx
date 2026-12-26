@@ -100,7 +100,7 @@ describe('App', () => {
     const tickets = { ...golden.resources.purchase_order, link: { path: '/it_tickets', label: 'IT tickets', one: 'IT ticket' }, hidden: true }
     open('/app/it_tickets', () => ({ body: { ...rows, _items: [] } }), { ...config, resources: { it_ticket: tickets } })
     expect(title()).toBe('IT tickets')
-    expect(await screen.findByRole('link', { name: 'New IT ticket' })).toBeTruthy()
+    expect(await screen.findAllByRole('link', { name: 'New IT ticket' })).toHaveLength(2) // (over the list, and in its place while it is empty)
     expect(within(screen.getByRole('navigation', { name: 'Main menu' })).queryByRole('link', { name: 'IT tickets' })).toBeNull()
   })
 
@@ -108,7 +108,7 @@ describe('App', () => {
     const flow = { ...golden.resources.purchase_order, link: { path: '/flows', label: 'Water flows', one: 'water flow' }, columns: [], hidden: true }
     const answer = () => ({ body: { ...rows, _items: [] } })
     open('/app/flows', answer, { ...config, menus: [], resources: { flow } })
-    expect(await screen.findByRole('link', { name: 'New water flow' })).toBeTruthy()
+    expect(await screen.findAllByRole('link', { name: 'New water flow' })).toHaveLength(2)
     cleanup()
     open('/app/flows', answer, { ...config, menus: [], resources: { flow: { ...flow, system: true } } }) // z0's own, of which the application has said something
     await waitFor(() => { expect(screen.queryByText('Loading')).toBeNull() })

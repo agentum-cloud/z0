@@ -278,6 +278,18 @@ describe('what a list says when it has no rows', () => {
     expect(screen.queryByRole('searchbox')).toBeNull()
   })
 
+  it('says of an empty list what the first step is, with its button, and to whoever may not take it that they may not', async () => {
+    const said = async (controls: object) => {
+      open(() => ({ body: { ...page1, _items: [], _links: { self: page1._links.self }, _controls: controls } }))
+      const notice = (await screen.findByRole('heading', { level: 2 })).closest<HTMLElement>('[data-slot="empty"]')
+      const links = within(notice ?? document.body).queryAllByRole('link').map((link) => [link.textContent, link.getAttribute('href')])
+      return [notice?.querySelector('[data-slot="empty-description"]')?.textContent, links]
+    }
+    expect(await said({ create: { method: 'POST', href: '/orders', fields: [] } })).toEqual(['Create your first record, and it shows up here.', [['New record', '/app/orders/new']]])
+    cleanup()
+    expect(await said({})).toEqual(['Records show up here as soon as there are any. You cannot add one yourself.', []])
+  })
+
   it('says that nothing matches the filters, and takes them away', async () => {
     const asked = open((a) => (a.query.has('status_in') ? { body: { ...page1, _items: [], _links: { self: page1._links.self } } } : orders()(a)), '/orders?status_in=shipped&sort=-updated_at')
     expect((await screen.findByRole('heading', { level: 2 })).textContent).toBe('Nothing matches these filters')

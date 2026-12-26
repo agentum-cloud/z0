@@ -1255,7 +1255,8 @@ The person who wants the link signs up again with a fresh proof once the address
 
 An invitation asks a person to prove an address: they get a mailed token, and the proof makes them a verified user. The resource comes with the module; list the mail plugin beside it.
 
-The inviter makes `POST /invitations {"email": ...}`. Its `status` is `pending`, `accepted`, `expired` or `revoked`, each of the last three final.
+The inviter makes `POST /invitations {"email": ...}`, or in z0 UI a record of the list "Invitations": it is in the menu under "People" in what `z0 init` makes, and under "System" where `ui.New` is not told otherwise
+([z0 UI](ui.md#how-the-menu-is-made)). Its `status` is `pending`, `accepted`, `expired` or `revoked`, each of the last three final.
 
 - **The life** is `identity.invitation.ttl` (above), taken at the create; `expires_at` cannot be written by the client.
 - **To invite again** is to revoke (`POST /invitations/{id}/revoke`, which clears the digest) and create: a new record and a new token. A delete does not revoke, and a record that was deleted is not restored.

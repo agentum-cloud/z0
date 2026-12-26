@@ -203,8 +203,8 @@ func TestWhatInitWrites(t *testing.T) {
 		}
 	}
 	program := text(t, dir, "main.go")
-	if n := strings.Count(program, "\n"); n > 40 {
-		t.Errorf("main.go has %d lines, want 40 at most", n)
+	if n := strings.Count(program, "\n"); n > 50 {
+		t.Errorf("main.go has %d lines, want 50 at most", n)
 	}
 	if n := strings.Count(program, `"Shop"`); n != 1 {
 		t.Errorf("main.go says the name %d times", n)

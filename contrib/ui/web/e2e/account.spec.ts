@@ -23,7 +23,7 @@ for (const [where, viewport] of [['at a desk', { width: 1280, height: 720 }], ['
     await page.setViewportSize(viewport)
     const email = address()
     await signIn(page, OWNER, '/app/invitations')
-    await page.getByRole('link', { name: 'New invitation' }).click()
+    await page.getByRole('link', { name: 'New invitation' }).first().click() // (an empty list has a second one)
     await fill([page.getByLabel(/^Email/), email])
     await page.getByRole('button', { name: 'Create', exact: true }).click()
     await expect(page.getByRole('heading', { level: 1, name: email })).toBeVisible()

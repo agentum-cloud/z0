@@ -41,6 +41,14 @@ func firstMinutes(t *testing.T, a api, in inbox, owner string) (ann, bob person,
 	if page := a.page(ann, "/app/invoices"); !strings.Contains(page, `"label":"Invoices"`) || !strings.Contains(page, `"name":"Shop"`) || !strings.Contains(page, owner) {
 		t.Errorf("the page of the invoices, signed in:\n%s", page)
 	}
+	way := regexp.MustCompile(`under "(\w+)" in the menu, open \*\*(\w+)\*\*`).FindStringSubmatch(text(t, "../..", "docs/start.md"))
+	if way == nil {
+		t.Fatal("docs/start.md does not say where in the menu an invitation is made")
+	}
+	invites := regexp.MustCompile(`"group":"` + way[1] + `"[^\]]*"label":"` + way[2] + `"`)
+	if page := a.page(ann, "/app"); !invites.MatchString(page) {
+		t.Errorf("the owner does not find %q under %q:\n%s", way[2], way[1], page)
+	}
 	invoice = "/invoices/" + member(t, a.want(201, ann.token, "POST", "/invoices", anInvoice), "id")
 	if out := a.want(200, ann.token, "POST", invoice+"/approve", `{}`, "If-Match", `"1"`); member(t, out, "status") != "approved" {
 		t.Errorf("the owner approves: %s", out)
@@ -55,6 +63,9 @@ func firstMinutes(t *testing.T, a api, in inbox, owner string) (ann, bob person,
 	}
 	if list := a.want(200, bob.token, "GET", "/invoices", ""); strings.Contains(list, "A-1") || !strings.Contains(list, "B-1") {
 		t.Errorf("what Bob sees: %s", list)
+	}
+	if page := a.page(bob, "/app"); invites.MatchString(page) {
+		t.Errorf("Bob is offered what he may not open:\n%s", page)
 	}
 	a.want(404, bob.token, "GET", invoice, "")
 	for _, closed := range []string{"/invitations", "/decision_versions", "/settings", "/audits"} {

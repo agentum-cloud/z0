@@ -84,8 +84,8 @@ func Group(label string, members ...string) FieldGroup {
 // Hidden leaves a resource out of the menu. It is not forbidden: its pages open, links lead to them, and whoever the rules let read it does.
 func Hidden() ResourceOption { return func(r *shownResource) { r.hidden = true } }
 
-// Icon gives a resource its icon in the menu, by its name in Lucide (https://lucide.dev/icons): "receipt-text". One with none has its name alone, and the first
-// letters of it where the menu is folded: an icon is never guessed.
+// Icon gives a resource its icon in the menu, by its name in Lucide (https://lucide.dev/icons): "receipt-text". One with none has a dot, and the first
+// letters of its name where the menu is folded: an icon is never guessed.
 func Icon(name string) ResourceOption { return func(r *shownResource) { r.icon = &name } }
 
 // Tones gives the words of an Enum of the resource a colour of the theme, in its list and on its record: neutral, info, success, warning or danger, by the

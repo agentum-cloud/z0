@@ -211,6 +211,7 @@ describe('the groups an application has made of its menu', () => {
     expect(paths('Invoices')).toEqual([golden.icons['receipt-text']])
     expect(paths('Sell', 'button')).toEqual([golden.icons.cart, 'm9 18 6-6-6-6']) // and the arrow
     expect(paths('Customers')).toEqual([])
+    expect(menu().getByRole('link', { name: 'Customers' }).querySelectorAll('circle')).toHaveLength(1) // (a mark that is the same for each: no gap, and no guess)
     fireEvent.click(button('Money'))
     const toggle = document.querySelector<HTMLElement>('[data-sidebar="trigger"]')
     if (toggle === null) throw new Error('no button of the menu')

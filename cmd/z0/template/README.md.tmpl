@@ -8,7 +8,7 @@ docker compose up
 
 The first time, open <http://localhost:8080/forgot> in Chrome or Firefox (Safari keeps no sign-in from `http://localhost`), give `{{.Owner}}`, and
 take the code from the inbox at <http://localhost:8025>. Choose a password, and sign in. From then on it is <http://localhost:8080/app>, and
-everybody else comes by an invitation of yours.
+everybody else comes by an invitation of yours: under "People" in the menu, Invitations.
 
 `docker compose down` stops it and keeps the people and the records. `docker compose down -v` begins again. Is a port taken? Change it in `.env`.
 
@@ -17,7 +17,7 @@ everybody else comes by an invitation of yours.
 | `z0/schema/` | what there is, and what can be done with it |
 | `policy/seed.json` | who may do what: the first rules of a new database. After that they are [changed in the application](https://github.com/agentum-cloud/z0/blob/main/docs/policy.md) |
 | `z0/migrations/` | the SQL of the tables. z0 writes it and never runs it |
-| `main.go`, `deploy.go` | the modules, and what differs from one machine to another |
+| `main.go`, `deploy.go` | the modules and how the screens look, and what differs from one machine to another |
 
 ## When a resource changes
 

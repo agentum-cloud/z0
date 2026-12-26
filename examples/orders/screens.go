@@ -7,15 +7,14 @@ import (
 
 // screens is z0 UI at /app for the people of session (docs/ui.md): z0 draws the lists, the records, the forms and the rules from schemas, and this says what
 // they cannot, the name, an icon for each list and the colours of a status.
-func screens(schemas []z0.Interface, session z0.Session, more ...ui.Option) (z0.Option, error) {
-	u, err := ui.New(schemas, append([]ui.Option{
+func screens(schemas []z0.Interface, session z0.Session) (z0.Option, error) {
+	u, err := ui.New(schemas,
 		ui.WithName("Northwind Orders"),
 		ui.WithSession(session),
 		ui.WithLogout("/logout"),
 		ui.Resource("order", ui.Icon("shopping-cart"), ui.Tones("status", map[string]string{"new": "info", "paid": "success", "cancelled": "danger", "returned": "warning"})),
 		ui.Resource("customer", ui.Icon("users")),
-		ui.Resource("product", ui.Icon("package")),
-	}, more...)...)
+		ui.Resource("product", ui.Icon("package")))
 	if err != nil {
 		return nil, err
 	}

@@ -643,8 +643,24 @@ export const SCREENS: readonly Screen[] = [
   {
     name: 'an empty list',
     show: async (page) => {
+      // (the table of the customers lets everybody make one, so the document is given as of a table that does not)
+      await page.route(/\/app\/api\/customers\?/, async (route) => {
+        const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+        const doc = (await response.json()) as { _controls: object }
+        await route.fulfill({ response, json: { ...doc, _controls: { ...doc._controls, create: undefined } } })
+      })
       await open(page, 'carol', '/customers')
       await expect(page.getByRole('heading', { name: 'Nothing here yet' })).toBeVisible()
+      await expect(page.getByRole('main')).toContainText('You cannot add one yourself.')
+      await expect(page.getByRole('link', { name: /^New/ })).toHaveCount(0)
+    },
+  },
+  {
+    name: 'an empty list that a person may add to',
+    show: async (page) => {
+      await open(page, 'alice', '/claims') // (the claims of the tests are lan's)
+      await expect(page.getByRole('main')).toContainText('Create your first claim, and it shows up here.')
+      await expect(page.getByRole('main').getByRole('link', { name: 'New claim' })).toHaveCount(2)
     },
   },
   {
