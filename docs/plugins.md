@@ -153,10 +153,21 @@ install of an application, when an application that runs adds the plugin, and wh
 one line for each table it puts in force. Everything after that is the owners':
 
 - **A table that you change in a later version is a draft.** The version in force stays, whoever wrote it. So does a resource that is closed.
+- **Your plugin opens its own resources alone,** those in `Schemas`. What a table you give for any other does, at the install as later:
+
+  | The resource is | Your table | A `Need` that counts on it |
+  |---|---|---|
+  | the application's, or of another plugin that gives none | a draft: the resource stays closed until an owner puts a table in force | refuses the start: the application gives a whole table in `z0.WithSeed` |
+  | z0's own | a draft: z0's own table holds | refuses the start: mark the entry `extend`, or the application gives a whole table |
+  | of another plugin that gives a table | a second one: the application does not start | the same: mark the entry `extend`, or the application gives a whole table, which takes the place of both |
+
+  The start names your plugin and the entry, as long as the draft is newer than the version in force.
+- **Rows are another matter: an entry marked `extend` is in force with the table it extends,** whoever's that is. To list a plugin is the word of whoever deploys it, and its code runs in the program anyway.
+  The start names each entry that added rows to a table that is not its plugin's.
 - **The application's own table wins.** One it gives with `z0.WithSeed` for a resource of your plugin takes the place of yours, which is not saved, deny rows
   and all; the start names each table it leaves out. An entry marked `extend` adds rows to the table there is, yours or the application's, and they go
   in force with it: a table with no rows is open to whoever a plugin's added row allows, so one that is to refuse everybody has a deny row
-  ([operating.md](operating.md#a-module-that-was-tried-under-an-older-release) writes one out). A table you give for a resource of another plugin is a draft in an application that runs.
+  ([operating.md](operating.md#a-module-that-was-tried-under-an-older-release) writes one out).
 - **Write the narrow table.** What your table lets through is let through in every application that lists the plugin. Name the owners by `$actor.owner`, a person in person by
   [the direct row](policy-reference.md#the-direct-row), and your own writes by `$request.handler` with their actions; leave the rest to a row of the application. A resource that nobody is to touch yet has a table with no rows, which an
   entry can extend. Give `fields` among the outputs, or no added row can show a part of a record.

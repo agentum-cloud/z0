@@ -271,14 +271,14 @@ A taken Unique value is `unique_conflict`.
 
 - 400: `invalid_query` (an unknown or repeated query parameter, a value no record can have, or a `cursor` that `next` did not give; no `errors`), `invalid_header`, `invalid_body`, `invalid_record`, `invalid_batch`, `invalid_operation`
 - 401: `unauthorized` (only with `WithAuth`, [auth.md](auth.md); it carries `WWW-Authenticate`), `insufficient_user_authentication` (a login too weak or old, RFC 9470)
-- 403: `forbidden` (a policy refused the request, [policy.md](policy.md); `approvable: true` where others can approve it), `insufficient_scope` (a scope is missing; [auth.md](auth.md)),
+- 403: `forbidden` (refused by a policy, or none in force, [policy.md](policy.md); `approvable: true` where others can approve it), `insufficient_scope` (a scope is missing; [auth.md](auth.md)),
   `invalid_host` (a Host that is not an IP address, `localhost` or a name the deployment lists), `invalid_origin` (a browser write from another origin), `undetermined` (or 422)
 - 404: `no_such_path`, `not_found`; 405: `method_not_allowed`; 406: `not_acceptable`; 413: `body_too_large`; 415: `unsupported_media`
 - 409: `unique_conflict`, `contention`, `approval_refused`, `last_owner` (`z0.ErrLastOwner`), `action_refused` and `stale` ([outbox.md](outbox.md)),
   `referenced` (a live record still names the one deleted, or, for an `erase`, any record does), `in_use` (a flow run still works on the record to erase)
 - 412: `precondition_failed`; 428: `precondition_required`
 - 422: `too_many_parameters`, `chain_too_deep`, `key_reused`, `hook_refused`, `database_refused` (a trigger or CHECK refused the write)
-- 500: `internal_error`; 503: `outcome_unknown` (the commit was lost, the write may have happened; [lifecycle.md](lifecycle.md)), `timeout` (a read or write ran past its limit; `Retry-After`)
+- 500: `internal_error`; 503: `outcome_unknown` (the write may have happened; [lifecycle.md](lifecycle.md)), `timeout` (a read or write ran past its limit; `Retry-After`)
 
 A body is I-JSON (RFC 7493): valid UTF-8, no lone surrogate escape, no member name twice in one object. A body that breaks
 a rule is `invalid_body` (400), and its `detail` names the rule and, as a JSON Pointer, where; no `errors`.

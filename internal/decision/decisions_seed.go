@@ -56,7 +56,8 @@ func OwnerSet(ids []string) []string {
 // hand-over, then each seed flow whose name no live flow has, made again: [Judge.patchFlows]), the
 // app's own tables (all when no decision ever was, else those of core's own resources only, the ones seeds/decisions.json names: each is put
 // back in force from code), core's tables for the owners (those of a resource the app's tables do not rule: the developer's table wins), each
-// with the rows of the seed entries that extend it. Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
+// with the rows of the seed entries that extend it. The app's own are its tables and those of a module for the resources it declares: a foreign one
+// ([seedTable]) takes nobody's place and is saved as a draft. Any error rolls the row back with the rest, so a refused set is not burnt. resolve, when not nil,
 // turns each key of owners into the actor id $actor.owner compares, after the app's own tables are in force; every key must resolve to an id
 // and the ids are written on the row (z0_owner.ids: the set in force, read by id). The context it is given makes the rules judge its writes by the app's own tables ([z0.WithSeed]) and never by the live ones, which
 // the departing owners can edit: a resource the app seeds no table for is closed to it. makeRecord, when not nil, makes each record
@@ -100,6 +101,7 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if err = j.putFlows(ctx, tx, peers, ids, resourcesOf(j.seed), by); err != nil {
 			return false, false, err
 		}
+		j.putForeign(ctx, tx, peers, by)
 		return false, false, j.putRecords(ctx, makeRecord)
 	}
 	list, key := ownersKey(owners)
@@ -111,6 +113,7 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 		j.met.emptied = install
 		return false, last, err
 	}
+	j.met.owners = owners
 	reason := declaredReason(row.OwnersKey, row.RequestID)
 	own, core, err := j.handed()
 	if err != nil {
@@ -155,6 +158,7 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if err := j.putFlows(ctx, tx, peers, ids, resourcesOf(slices.Concat(own, core)), by); err != nil {
 			return false, false, err
 		}
+		j.putForeign(ctx, tx, peers, by)
 		if err := j.putRecords(ctx, makeRecord); err != nil {
 			return false, false, err
 		}
@@ -166,7 +170,6 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, err
 		}
 	}
-	j.met.owners = owners
 	return true, true, nil
 }
 
@@ -180,17 +183,18 @@ func ownersKey(owners []string) (list, key string) {
 // handed are the entries whose tables the declaration of a set of owners that is new puts in force, in this order: the app's own, all of them when
 // no decision ever was, and at a hand-over only those of core's resources, put back in force from the code (an edit of them through the API ends
 // with the set that made it), the others left as they are; then core's for the owners, each with the rows that extend it, but those of a
-// resource the app's tables rule.
+// resource the app's tables rule. A foreign table rules none, core's stand beside it, and [seedTable.goesInForce] leaves it out.
+// Law: FirstRules.own_only
 func (j *Judge) handed() (own, core []seedTable, err error) {
 	tables, err := parseSeed(seedTables)
 	if err != nil {
 		return nil, nil, err
 	}
-	seeded, ofCore := resourcesOf(j.seed), resourcesOf(tables)
+	seeded := resourcesOf(j.seed)
 	without := func(ts []seedTable, rules func(string) bool) []seedTable {
 		return slices.DeleteFunc(slices.Clone(ts), func(t seedTable) bool { return rules(t.Resource) })
 	}
-	own = without(j.seed, func(r string) bool { _, ok := ofCore[r]; return !j.met.install && !ok })
+	own = without(j.seed, func(r string) bool { return !j.met.install && !ofCore(r) })
 	merged, _ := extended(tables, j.seed)
 	return own, without(merged, func(r string) bool { _, ok := seeded[r]; return ok }), nil
 }
@@ -246,11 +250,12 @@ func cancelRequests(ctx context.Context, tx model.Tx, peers map[string]model.Res
 	}
 }
 
-// resourcesOf is the tables by the resource they rule (a later entry of a resource wins).
+// resourcesOf is the tables a start may put in force, by the resource they rule (a later entry of a resource wins): never a foreign one, so nothing is
+// judged by one before an owner activates it, and no flow goes in force for it.
 func resourcesOf(tables []seedTable) map[string]seedTable {
 	out := map[string]seedTable{}
 	for _, t := range tables {
-		if t.isTable() { // a flow rules no resource, nor does a record, nor an extend of core's table alone
+		if t.isTable() && !t.foreign { // a flow rules no resource, nor does a record, nor an extend of core's table alone
 			out[t.Resource] = t
 		}
 	}
@@ -266,6 +271,8 @@ func seedHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 // seedTable is one entry of a seed document: a table (resource and table), a flow (definition) or a record (resource and record), named. A
 // table marked Extend holds inputs and rows alone, appended to the table another entry, or core, seeds for its resource; from is each
 // extend merged into the table, as the reason of its version names it ([sources]); module is the plugin whose document has it, "" the application's.
+// foreign says the entry is a module's for a resource which that module does not declare (the application's, another module's or core's): a table is
+// then a draft at every start, and rows go in force with the table they extend; guests are the foreign rows merged into the table.
 type seedTable struct {
 	Name       string          `json:"name"`
 	Title      string          `json:"title"` // of a flow: what a person calls it
@@ -276,6 +283,8 @@ type seedTable struct {
 	Extend     bool            `json:"extend"`
 	from       []string
 	module     string
+	foreign    bool
+	guests     []seedTable
 }
 
 // isTable says t is a first table of its resource: no flow, no record, and no rows for another entry's table.
@@ -307,6 +316,9 @@ func extended(tables, ext []seedTable) (out, rest []seedTable) {
 		}
 		out[i].Table, _ = extendTable(out[i].Table, x.Table)
 		out[i].from = append(slices.Clip(out[i].from), entryOf(x))
+		if x.foreign {
+			out[i].guests = append(slices.Clip(out[i].guests), x)
+		}
 	}
 	return out, rest
 }
@@ -424,7 +436,7 @@ func (j *Judge) mintFlows(ctx context.Context, tx model.Tx, peers map[string]mod
 }
 
 // putFlows saves the definition of each flow of the seed documents as a draft version of the flow minted for it (ids), then puts it in force
-// when every resource it calls has a table in have, the tables of this start; else it stays a draft, for the owner to activate. Its check is
+// when every resource it calls has a table in have, the tables this start puts in force; else it stays a draft, for the owner to activate. Its check is
 // the flow Hook's, after the tables, so the names it holds exist.
 func (j *Judge) putFlows(ctx context.Context, tx model.Tx, peers map[string]model.Resource, ids map[string]string, have map[string]seedTable, by model.Stamp) error {
 	for _, t := range j.seed {
@@ -450,7 +462,7 @@ func (j *Judge) putFlows(ctx context.Context, tx model.Tx, peers map[string]mode
 			if err != nil {
 				return err
 			}
-			if err := j.wait(tx, "flow", t.Name, model.Record{"id": ids[t.Name]}, versionlife.Str(v, "id"), none); err != nil {
+			if err := j.wait(tx, t, model.Record{"id": ids[t.Name]}, versionlife.Str(v, "id"), none); err != nil {
 				return err
 			}
 			continue
@@ -563,7 +575,7 @@ func (j *Judge) patchFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 				return err
 			}
 		}
-		return j.wait(tx, "flow", t.Name, f, id, none)
+		return j.wait(tx, t, f, id, none)
 	}
 	if err == nil { // an error is the save's to tell
 		if had, waits, err := heldVersion(tx, model.ResFlowVersion, "flow_id", f, "definition", stored); had != "" || err != nil {
@@ -583,19 +595,19 @@ func (j *Judge) patchFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 // waitingSeed is an entry of the seed whose version (id, of parent: the decision of a table, or a flow) waits: it is newer than the version in
 // force (active), or none is.
 type waitingSeed struct {
-	what, name         string
+	t                  seedTable
 	parent, id, active string
 	tableless          []string // the resources a flow with no version in force calls that have no table in force: why the start left it out
 	ownerless          bool     // no set of owners was ever declared: nobody can activate it
 }
 
-// wait keeps, for [Judge.Say], that the version id of parent holds what the seed says of name and waits.
-func (j *Judge) wait(tx model.Tx, what, name string, parent model.Record, id string, tableless []string) error {
+// wait keeps, for [Judge.Say], that the version id of parent holds what the entry t of the seed says and waits.
+func (j *Judge) wait(tx model.Tx, t seedTable, parent model.Record, id string, tableless []string) error {
 	if slices.ContainsFunc(j.waiting, func(w waitingSeed) bool { return w.id == id }) { // a hand-over passes over the flows twice
 		return nil
 	}
 	owners, err := tx.OwnerIDs()
-	j.waiting = append(j.waiting, waitingSeed{what, name, versionlife.Str(parent, "id"), id, versionlife.Str(parent, "active_version_id"), tableless, owners == ""})
+	j.waiting = append(j.waiting, waitingSeed{t, versionlife.Str(parent, "id"), id, versionlife.Str(parent, "active_version_id"), tableless, owners == ""})
 	return err
 }
 
@@ -610,12 +622,28 @@ func (j *Judge) Say() {
 			"resource", t.Resource, "module", t.module, "entry", t.Name)
 	}
 	for _, w := range j.waiting {
+		what, name, isTable := "flow", w.t.Name, w.t.isTable()
+		if isTable {
+			what, name = "table", w.t.Resource
+		}
 		now := "the older version in force still holds"
 		if w.active == "" {
 			now = "no version is in force, so a table is closed and a flow does not run"
 		}
 		cure := "While you develop, make the database again; else an owner activates the version"
-		if w.active == "" && w.what == "table" { // this start did not open it: somebody closed the resource, or it is no module's own table
+		says := []any{what, name, "id", w.parent, "version", w.id, "in_force", w.active}
+		if isTable && w.t.foreign {
+			const given = "a plugin gives this table for a resource that it does not declare, which no start puts in force. "
+			now, cure = given+"The version in force still holds", "Nothing is to be done to keep that one; if this table is to take its place, an owner activates the version"
+			if w.active == "" {
+				now, cure = given+"The resource is closed until an owner activates a version", "An owner activates this one"
+			}
+			if ofCore(w.t.Resource) {
+				cure = "A resource of core has core's own table, which goes in force with the owners: a plugin adds rows to that by an entry marked \"extend\": true"
+			}
+			says = append(says, "plugin", w.t.module, "entry", w.t.Name)
+		}
+		if w.active == "" && isTable && (!w.t.foreign || !ofCore(w.t.Resource)) { // this start did not open it: somebody closed the resource, or it is no module's own table
 			cure += ", if the resource is to be open"
 		}
 		if len(w.tableless) > 0 {
@@ -624,7 +652,7 @@ func (j *Judge) Say() {
 		if w.ownerless {
 			cure += ". No owner is declared yet: <app> init --owner OWNER"
 		}
-		slog.Warn("policy: the seed of this program is saved and is NOT in force: "+now+". "+cure, w.what, w.name, "id", w.parent, "version", w.id, "in_force", w.active)
+		slog.Warn("policy: the seed of this program is saved and is NOT in force: "+now+". "+cure, says...)
 	}
 }
 
@@ -690,8 +718,25 @@ func extendedInForce(tx model.Tx, resource string) (bool, error) {
 	return ok && strings.Contains(versionlife.Str(v, "reason"), addedBy), err
 }
 
+// putForeign saves each foreign table of the first install as a draft, after the tables in force, core's among them, so that it is the version that
+// waits. One whose save is refused is logged and left out, as at every later start ([Judge.patchTables]): it is not the application's own.
+// Law: FirstRules.first_install
+func (j *Judge) putForeign(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) {
+	for _, t := range j.seed {
+		if !t.isTable() || !t.foreign {
+			continue
+		}
+		if err := j.patchTable(ctx, tx, peers, by, t); err != nil {
+			slog.Warn("policy: a table that a plugin gives for a resource it does not declare is not offered", "plugin", t.module, "entry", t.Name, "error", err)
+		}
+	}
+}
+
 func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp, t seedTable) error {
-	const reason = "offered by the start: the seed changed"
+	reason := "offered by the start: the seed changed"
+	if t.foreign {
+		reason = fmt.Sprintf("offered by the start: the plugin %q gives it, and does not declare the resource", t.module)
+	}
 	ds, err := tx.List(model.ResDecision, eqQuery("resource", t.Resource))
 	if err != nil {
 		return err
@@ -707,7 +752,7 @@ func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]mo
 		if fs.err() == nil { // a fault is the save's to tell
 			if had, waits, err := heldVersion(tx, model.ResDecisionVersion, "decision_id", d, "table", stored); had != "" || err != nil {
 				if waits {
-					return j.wait(tx, "table", t.Resource, d, had, nil)
+					return j.wait(tx, t, d, had, nil)
 				}
 				return err
 			}
@@ -720,7 +765,7 @@ func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]mo
 	if d == nil {
 		d = model.Record{"id": v["decision_id"]}
 	}
-	return j.wait(tx, "table", t.Resource, d, versionlife.Str(v, "id"), nil)
+	return j.wait(tx, t, d, versionlife.Str(v, "id"), nil)
 }
 
 // heldVersion is the newest version of parent (its id under key) that holds want in field, among the newest 500 live ones, "" when none does: a
@@ -766,23 +811,35 @@ func parseSeed(doc []byte) ([]seedTable, error) {
 }
 
 // seedOf is the entries of the documents of [z0.WithSeed], in the order given, each extend merged into the entry it extends ([extended]); an
-// extend of core's table is kept last, marked, for the declaration to merge into core's. A module's table of a resource the application seeds is
+// extend of core's table is kept last, marked, for the declaration to merge into core's, which a foreign table does not take the place of. An
+// extend of a foreign table of any other resource is in the draft with it. declares is [Options.Declares]. A module's table of a resource the application seeds is
 // left out: the application's takes its place, and no version of the module's is saved. [CheckSeeds] refuses a document that does not parse
 // before the judge is made, so none is left out for that here.
 // Law: FirstRules.app_table_meant
-func seedOf(docs []SeedDoc) []seedTable {
-	all, _ := entriesOf(docs)
-	out, rest := extended(slices.DeleteFunc(slices.Clone(all), func(t seedTable) bool { return t.Extend }), all)
-	return append(out, rest...)
+func seedOf(docs []SeedDoc, declares map[string]string) []seedTable {
+	all, _ := entriesOf(docs, declares)
+	var tables, besideCore []seedTable
+	for _, t := range all {
+		switch {
+		case t.Extend:
+		case t.foreign && t.isTable() && ofCore(t.Resource):
+			besideCore = append(besideCore, t)
+		default:
+			tables = append(tables, t)
+		}
+	}
+	out, rest := extended(tables, all)
+	return slices.Concat(out, besideCore, rest)
 }
 
 // entriesOf is every entry of the documents, in the order given, but the tables of modules the application's own take the place of: they are left.
-func entriesOf(docs []SeedDoc) (all, left []seedTable) {
+func entriesOf(docs []SeedDoc, declares map[string]string) (all, left []seedTable) {
 	theApps := appTables(docs)
 	for _, doc := range docs {
 		tables, _ := parseSeed(doc.JSON)
 		for _, t := range tables {
-			if t.module = doc.Module; t.replaced(theApps) {
+			t.module, t.foreign = doc.Module, doc.Module != "" && declares[t.Resource] != doc.Module
+			if t.replaced(theApps) {
 				left = append(left, t)
 			} else {
 				all = append(all, t)
@@ -826,7 +883,7 @@ type SeedRecord struct {
 // Records are the record entries of the documents, in the order given (a document that does not parse names none: [CheckSeeds] says it).
 func Records(docs []SeedDoc) []SeedRecord {
 	var out []SeedRecord
-	for _, t := range seedOf(docs) {
+	for _, t := range seedOf(docs, nil) {
 		if t.Record != nil {
 			var members map[string]json.RawMessage
 			_ = json.Unmarshal(t.Record, &members) // CheckSeeds has checked it is an object
@@ -841,13 +898,13 @@ func Records(docs []SeedDoc) []SeedRecord {
 // seeded twice (a record's name is its own key, and a resource may have many records): the error names both entries. A table of the application
 // is no second one beside a module's: it takes its place ([seedOf]). A table marked extend
 // is no second table of its resource: it must extend one, another entry's or core's own, and it holds inputs and rows alone, none of a name
-// or key that table, or an extend of it before, gives (each source is named); the extends of one table are no more than the reason of its
+// or key that table, or an extend of it before, gives (each source is named), and that is core's table where only a module gives another; the extends of one table are no more than the reason of its
 // version can name. A document is read as the table reader reads one: a member given twice is refused, and the names are exact. It is the
 // one check of the seeds: the judge takes what it lets through as it is.
 func CheckSeeds(docs []SeedDoc) error {
 	type entry struct {
-		name, at string
-		table    json.RawMessage
+		name, at, module string
+		table            json.RawMessage
 	}
 	type extension struct {
 		t  seedTable
@@ -899,9 +956,9 @@ func CheckSeeds(docs []SeedDoc) error {
 				extends = append(extends, extension{t, e.at})
 			} else {
 				if first, ok := byResource[t.Resource]; ok {
-					return fmt.Errorf("WithSeed: the resource %q is seeded twice, by %q (%s) and by %q (%s): a resource has one first table (an entry marked \"extend\" adds rows to it)", t.Resource, first.name, first.at, e.name, e.at)
+					return fmt.Errorf("WithSeed: the resource %q is seeded twice, by %q (%s) and by %q (%s): a resource has one first table (an entry marked \"extend\" adds rows to it, and a whole table of the application's own, in z0.WithSeed, takes the place of every plugin's)", t.Resource, first.name, first.at, e.name, e.at)
 				}
-				byResource[t.Resource] = entry{t.Name, e.at, t.Table}
+				byResource[t.Resource] = entry{t.Name, e.at, t.module, t.Table}
 			}
 			if first, ok := byName[t.Name]; ok {
 				return fmt.Errorf("WithSeed: the name %q is given twice, by the entry of resource %q (%s) and by that of %q (%s)", t.Name, first.name, first.at, t.Resource, e.at)
@@ -918,8 +975,7 @@ func CheckSeeds(docs []SeedDoc) error {
 		if have == nil {
 			base, ok := byResource[x.t.Resource]
 			src := fmt.Sprintf("the entry %q (%s)", base.name, base.at)
-			if !ok {
-				c, isCore := coreOf[x.t.Resource]
+			if c, isCore := coreOf[x.t.Resource]; !ok || isCore && base.module != "" {
 				if !isCore {
 					return fmt.Errorf("WithSeed: %s extends the table of %q, which no entry and not core seeds", x.at, x.t.Resource)
 				}
@@ -971,30 +1027,36 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 		if !t.goesInForce(peers) {
 			continue
 		}
-		if err := putInForce(ctx, tx, peers, t, by, reason); err != nil {
-			return tableFault("the seed table of "+t.Resource, err)
+		if err := j.putInForce(ctx, tx, peers, t, by, reason); err != nil {
+			err = tableFault("the seed table of "+t.Resource, err)
+			refused, is := errors.AsType[*SeedRefusal](err)
+			if cure := j.Cure(t.Resource); is && cure != "" { // t is core's own table, beside a plugin's: its activation asks the Needs, before [Judge.Unmet] could say it
+				return &SeedRefusal{fmt.Errorf("%w; %s", refused.error, cure)}
+			}
+			return err
 		}
 	}
 	return nil
 }
 
-// goesInForce says t is a table of a resource of the app, peers: not a flow, put in force by putFlows, with no resource and no table of its own; nor a
+// goesInForce says t is a table of a resource of the app, peers, that a start may put in force: not a foreign one; not a flow, put in force by putFlows, with no resource and no table of its own; nor a
 // record, made by putRecords; nor an extend of core's table, which goes in with core's; nor core's table of a resource only an app with a handler has.
 func (t seedTable) goesInForce(peers map[string]model.Resource) bool {
 	_, ok := peers[t.Resource]
-	return t.isTable() && (ok || t.Resource != model.ResOutboxMessage)
+	return t.isTable() && !t.foreign && (ok || t.Resource != model.ResOutboxMessage)
 }
 
 // putInForce adds the table of t as the version in force of the permission table of its resource: a version, then the activation of the
 // decision, which points it at that version, as the API's activation does (the decision's hook checks the table, the handlers' Needs run, the
 // outbox events are the API's). The decision is made, with t's name (with a random tail when a live
 // decision holds it), when the resource has none. The writes are core's own declaration's ([engine.SeedDirect]): no rule judges them.
-func putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resource, t seedTable, by model.Stamp, reason string) error {
+func (j *Judge) putInForce(ctx context.Context, tx model.Tx, peers map[string]model.Resource, t seedTable, by model.Stamp, reason string) error {
 	v, err := saveVersion(ctx, tx, peers, t, nil, by, reason)
 	if err != nil {
 		return err
 	}
 	_, err = seedHandle(ctx, tx, peers, by).Action(model.ResDecision, versionlife.Str(v, "decision_id"), model.ActionActivate, map[string]any{"active_version_id": versionlife.Str(v, "id")})
+	j.met.added = append(j.met.added, t.guests...)
 	return err
 }
 

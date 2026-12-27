@@ -5015,6 +5015,553 @@ func TestATableOfAnotherModuleIsADraft(t *testing.T) {
 	isBerths(t, "a new resource of the application", u, "harbour=app-harbour* sailor=closed* lookout=closed*")
 }
 
+// fleet is a module that declares nothing and gives a table for what is another's: the application's harbour, the module crew's sailor, and the decisions and
+// the flows of core.
+func fleet(entries ...string) Option { return module("fleet", nil, nil, entries...) }
+
+var fleetTables = []string{firstTable("harbour", "fleet-harbour", ""), firstTable("sailor", "fleet-sailor", ""), firstTable("decision", "fleet-decision", ""), firstTable("flow", "fleet-flow", "")}
+
+// ruling is the key of the first row in force of resource, "none" when nothing is.
+func ruling(t *testing.T, u, resource string) string {
+	t.Helper()
+	return oneText(t, u, `SELECT coalesce((SELECT v."table"->'rows'->0->>'key' FROM decisions d JOIN decision_versions v ON v.id = d.active_version_id WHERE d.deleted_at IS NULL AND d.resource = '`+resource+`'), 'none')`)
+}
+
+// installs is the first start of the application of harbour as way says, with opts alone: no table of its own but what they give.
+func installs(t *testing.T, u, way string, opts ...Option) error {
+	t.Helper()
+	if way == "init" {
+		var o, e syncBuffer
+		if code := run(t.Context(), []string{"init", "--owner", "ann"}, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Harbour{}}, opts...); code != 0 {
+			return fmt.Errorf("exit %d: %s", code, e.String())
+		}
+		return nil
+	}
+	a, err := port(t, u, map[string]string{"start": "ann"}[way], []Interface{Harbour{}}, opts...)
+	if err == nil {
+		a.Close()
+	}
+	return err
+}
+
+// At the first install a plugin opens its own resources alone: its table for one of the application, of another plugin or of core is a draft, whichever way the
+// application is installed, and core's own tables stand. The application's own tables go in force for all of them.
+// Law: FirstRules.foreign_at_install
+func TestAFirstInstallOpensNothingThatIsNotThePluginsOwn(t *testing.T) {
+	t.Parallel()
+	for _, way := range []string{"start", "init", "no owner"} {
+		for _, own := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, with the application's tables %t", way, own), func(t *testing.T) {
+				t.Parallel()
+				opts := []Option{fleet(fleetTables...), crew(nil, lookoutTable)}
+				want, core, drafts := "harbour=closed* sailor=closed* lookout=crew-lookout*", map[string]string{"decision": "a-person-confirms", "flow": "a-person-confirms"}, 1
+				if way == "no owner" {
+					core = map[string]string{"decision": "none", "flow": "none"}
+				}
+				if own {
+					app := []string{harbourTable, firstTable("sailor", "app-sailor", ""), firstTable("decision", "app-decision", ""), firstTable("flow", "app-flow", "")}
+					opts = append(opts, seedOf(app...))
+					want, core, drafts = "harbour=app-harbour* sailor=app-sailor* lookout=crew-lookout*", map[string]string{"decision": "app-decision", "flow": "app-flow"}, 0
+				}
+				u := fromDDL(t, crewDDL(t))
+				if err := installs(t, u, way, opts...); err != nil {
+					t.Fatal(err)
+				}
+				look := func(when string) {
+					t.Helper()
+					isBerths(t, when, u, want)
+					for r, key := range core {
+						if got := ruling(t, u, r); got != key {
+							t.Errorf("%s: the table of %s in force: %s, want %s", when, r, got, key)
+						}
+					}
+					for _, r := range []string{"harbour", "sailor", "decision", "flow"} {
+						if n := draftsOf(t, u, r); n != drafts {
+							t.Errorf("%s: %d drafts of %s, want %d", when, n, r, drafts)
+						}
+					}
+					if drafts > 0 {
+						if keys, reason := tableOfIn(t, u, "sailor", "draft"); keys != `["fleet-sailor"]` || !strings.Contains(reason, `the plugin "fleet" gives it`) {
+							t.Errorf("%s: the draft: rows %s, reason %q", when, keys, reason)
+						}
+					}
+				}
+				look("installed")
+				again := "start"
+				if way == "no owner" {
+					again = way
+				}
+				writesNothing(t, u, func() { // start_again
+					if err := installs(t, u, again, opts...); err != nil {
+						t.Error(err)
+					}
+				})
+				look("a later start")
+			})
+		}
+	}
+}
+
+// On an application that runs, a start with the plugin and a hand-over open nothing for it either: core's own tables are put back for the new owners, with the
+// rows that an entry of the application adds to them.
+// Law: FirstRules.own_only
+func TestAPluginThatIsAddedTakesNoPlaceOfCores(t *testing.T) {
+	t.Parallel()
+	for _, owner := range []string{"ann", "bob"} {
+		for _, own := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, with the application's tables %t", owner, own), func(t *testing.T) {
+				t.Parallel()
+				u := fromDDL(t, crewDDL(t))
+				opts := []Option{fleet(fleetTables...), crew(nil, lookoutTable)}
+				sailor, flow, decision := "closed", "a-person-confirms", "a-person-confirms"
+				app := seedOf(extendEntry("more-flows", "flow", listRow("added")))
+				if own {
+					app = seedOf(firstTable("flow", "app-flow", ""))
+					opts = append(opts, seedOf(firstTable("sailor", "app-sailor", "")))
+					sailor, flow = "app-sailor", "app-flow"
+				}
+				runs(t, u, app).Close()
+				was := map[string]string{"decision": inForceOf(t, u, "decision"), "flow": inForceOf(t, u, "flow")}
+				handedTo(t, u, owner, append(opts, app)...)
+				isBerths(t, "the start with the plugin", u, "harbour=app-harbour* sailor="+sailor+"* lookout=crew-lookout*")
+				for r, want := range map[string]string{"decision": decision, "flow": flow} {
+					if got := ruling(t, u, r); got != want {
+						t.Errorf("the table of %s in force: %s, want %s", r, got, want)
+					}
+					if moved := inForceOf(t, u, r) != was[r]; moved != (owner == "bob") {
+						t.Errorf("the version of %s in force moved: %t", r, moved)
+					}
+				}
+				if n := holding(t, u, "added"); !own && n != 1 {
+					t.Errorf("%d tables in force with the row added to core's, want 1", n)
+				}
+			})
+		}
+	}
+}
+
+// A Need that a table of another plugin alone would meet refuses the first install, by the start and by init --owner, with nothing written, and the words name
+// the plugin, its entry and the cure; check foresees it. An entry that extends that table is no cure. A table of the application's, or of the plugin that
+// declares the resource, is.
+// Law: FirstRules.foreign_need_refused
+func TestATableOfAnotherPluginMeetsNoNeed(t *testing.T) {
+	t.Parallel()
+	sailors := fleet(firstTable("sailor", "fleet-sailor", ""))
+	extends := seedOf(harbourTable, extendEntry("more-sailors", "sailor", `{"key":"any","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`))
+	u := fromDDL(t, crewDDL(t))
+	for name, opts := range map[string][]Option{"the table alone": {seedOf(harbourTable), sailors, crew(crewNeeds, lookoutTable)}, "with an extend": {extends, sailors, crew(crewNeeds, lookoutTable)}} {
+		for _, way := range []string{"start", "init"} {
+			writesNothing(t, u, func() {
+				err := installs(t, u, way, opts...)
+				for _, want := range []string{`the handler "crew" has no row`, "no table of sailor is in force", `the table of sailor is given by the plugin "fleet" (its entry "sailors")`,
+					"which does not declare the resource, so it is a draft", "a whole table that has the row, in z0.WithSeed", `an entry marked "extend" does not help`, "nothing of it is written"} {
+					if err == nil || !strings.Contains(err.Error(), want) {
+						t.Errorf("%s, %s: %v, want %q", name, way, err, want)
+					}
+				}
+			})
+		}
+		if code, found, _ := look(t, u, "ann", []Interface{Harbour{}}, opts...); code != 1 || len(found) != 1 || !strings.Contains(found[0], "no table of sailor is in force") {
+			t.Errorf("%s: check: %d %q", name, code, found)
+		}
+	}
+	for name, opts := range map[string][]Option{
+		"app-sailor":  {seedOf(harbourTable, firstTable("sailor", "app-sailor", "")), sailors, crew(crewNeeds, lookoutTable)}, // Law: FirstRules.app_table_repairs
+		"crew-sailor": {seedOf(harbourTable), crew(crewNeeds, sailorTable, lookoutTable)},
+	} {
+		u := fromDDL(t, crewDDL(t))
+		if err := installs(t, u, "start", opts...); err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		isBerths(t, name, u, "harbour=app-harbour* sailor="+name+"* lookout=crew-lookout*")
+	}
+	// check and the start agree, with an owner and with none, and where nothing needs the resource
+	for _, owner := range []string{"ann", ""} {
+		for want, needs := range [][]Need{nil, crewNeeds} {
+			u := fromDDL(t, crewDDL(t))
+			opts := []Option{seedOf(harbourTable), sailors, crew(needs, lookoutTable)}
+			code, found, errs := look(t, u, owner, []Interface{Harbour{}}, opts...)
+			_, err := port(t, u, owner, []Interface{Harbour{}}, opts...)
+			if code != want || (err == nil) != (code == 0) {
+				t.Errorf("owner %q, %d needs: check says %d %q %s, and the start: %v", owner, len(needs), code, found, errs, err)
+			}
+		}
+	}
+	// on an application that runs the plugin that is new is refused with the same words
+	runs(t, u).Close()
+	writesNothing(t, u, func() {
+		turnedAway(t, u, "ann", []string{`given by the plugin "fleet"`, "z0.WithSeed"}, sailors, crew(crewNeeds, lookoutTable))
+	})
+}
+
+// Core's table beside a plugin's for one of its resources: a Need that only the plugin's would meet is refused where core's goes in force, at the first install, by
+// init --owner and at a hand-over of an application that has the plugin's in force, and where there is no owner. The words name the plugin, its entry and the
+// cure, and check says them too. The entry marked extend is the cure, and so is a table of the application's.
+// Law: FirstRules.foreign_need_refused
+func TestAPluginsTableOfCoreMeetsNoNeed(t *testing.T) {
+	t.Parallel()
+	row := `{"key":"fleet","when":{"field":"$request.handler","eq":"fleet"},"then":{"effect":"allow"}}`
+	needy := func(entry string) Option { return module("fleet", nil, []Need{{"flow", OpCreate}}, entry) }
+	theirs, wide := firstTableOf("flow", row), firstTableOf("flow", allowRow)
+	wants := []string{`the table that the plugin "fleet" gives for flow (its entry "flows") is a draft`, `mark the entry "extend": true`, "a whole table in z0.WithSeed"}
+	owned := append([]string{`the handler "fleet" has no row: no row of the table of flow admits it to create`}, wants...)
+	alone := append([]string{"no table of flow is in force", "declare one that was never declared"}, wants...)
+	refused := func(when, u, way, owners string, wants []string, opts ...Option) {
+		t.Helper()
+		writesNothing(t, u, func() {
+			var err error
+			if way == "init" {
+				err = installs(t, u, way, opts...)
+			} else {
+				_, err = port(t, u, owners, []Interface{Harbour{}}, opts...)
+			}
+			for _, want := range append(wants, "nothing of it is written") {
+				if err == nil || !strings.Contains(err.Error(), want) {
+					t.Errorf("%s: %v, want %q", when, err, want)
+				}
+			}
+		})
+		if way == "init" {
+			return
+		}
+		code, found, _ := look(t, u, owners, []Interface{Harbour{}}, opts...)
+		if code != 1 || len(found) != 1 || !strings.Contains(found[0], wants[len(wants)-1]) || !strings.Contains(found[0], `the plugin "fleet"`) {
+			t.Errorf("%s: check: %d %q", when, code, found)
+		}
+	}
+	u := fromDDL(t, crewDDL(t))
+	program := func(entry string) []Option { return []Option{seedOf(harbourTable), crew(nil), needy(entry)} }
+	refused("a first install", u, "start", "ann", owned, program(theirs)...)
+	refused("init --owner", u, "init", "ann", owned, program(theirs)...)
+	refused("no owner", u, "start", "", alone, program(theirs)...)
+	for name, opts := range map[string][]Option{
+		"an extend":                    program(extendEntry("flows", "flow", row)),
+		"a table of the application's": append(program(theirs), seedOf(wide)),
+	} {
+		u := fromDDL(t, crewDDL(t))
+		if err := installs(t, u, "start", opts...); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	runs(t, u, crew(nil), fleet(theirs)).Close()
+	exec(t, u, `UPDATE decisions d SET active_version_id = v.id FROM decision_versions v WHERE v.decision_id = d.id AND d.resource = 'flow' AND v."table"::text LIKE '%"fleet"%'`) // as v0.8.0 left it
+	runs(t, u, crew(nil), needy(theirs)).Close()
+	if code, found, _ := look(t, u, "ann", []Interface{Harbour{}}, program(theirs)...); code != 0 {
+		t.Errorf("the owners of before: check: %d %q", code, found)
+	}
+	refused("a hand-over", u, "start", "bob", owned, program(theirs)...)
+	if got := ruling(t, u, "flow"); got != "fleet" {
+		t.Errorf("after the refused hand-over %s is in force", got)
+	}
+}
+
+// Two plugins that give a table for one resource are refused, that of the plugin which declares it among them: the words name both entries and the cure an
+// application has that wrote neither, a whole table of its own.
+// Law: FirstRules.app_table_repairs
+func TestATableBesideThatOfTheDeclaringPluginIsRefused(t *testing.T) {
+	t.Parallel()
+	u := fromDDL(t, crewDDL(t))
+	both := []Option{crew(crewNeeds, sailorTable, lookoutTable), fleet(strings.Replace(firstTable("sailor", "fleet-sailor", ""), `"sailors"`, `"fleet-sailors"`, 1))}
+	writesNothing(t, u, func() {
+		turnedAway(t, u, "ann", []string{`"sailor" is seeded twice`, `"sailors"`, `"fleet-sailors"`, "a whole table of the application's own, in z0.WithSeed"}, both...)
+	})
+	runs(t, u, append(both, seedOf(firstTable("sailor", "app-sailor", "")))...)
+	isBerths(t, "with the application's table", u, "harbour=app-harbour* sailor=app-sailor* lookout=crew-lookout*")
+}
+
+// What a first install left as a draft waits for an owner: a table the application gives later is a draft too, and the version an owner puts in force stays over
+// later starts. The owners may, for the decisions are ruled by core's table.
+// Law: FirstRules.foreign_draft_waits
+func TestADraftOfAnotherPluginWaitsForAnOwner(t *testing.T) {
+	t.Parallel()
+	u := fromDDL(t, crewDDL(t))
+	guest := func() []Option { return []Option{fleet(fleetTables...), crew(nil, lookoutTable)} }
+	theirs := func() Option { return seedOf(firstTable("sailor", "app-sailor", "")) }
+	runs(t, u, guest()...).Close()
+	draft := oneText(t, u, `SELECT v.id::text FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'sailor'`)
+	a := runs(t, u, append(guest(), theirs())...)
+	isBerths(t, "a later table of the application", u, "harbour=app-harbour* sailor=closed* lookout=crew-lookout*")
+	if n := draftsOf(t, u, "sailor"); n != 2 {
+		t.Errorf("%d drafts of sailor, want the plugin's and the application's", n)
+	}
+	activateBy(t, a, oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'sailor'`), draft)
+	a.Close()
+	for _, opts := range [][]Option{append(guest(), theirs()), guest()} {
+		runs(t, u, opts...).Close()
+		isBerths(t, "after an owner activated it", u, "harbour=app-harbour* sailor=fleet-sailor* lookout=crew-lookout*")
+	}
+
+	// with no owner the draft is a decision, so the next start is no first install any more: the application's table is a draft, for the start that declares an
+	// owner too, who then puts it in force
+	u = fromDDL(t, crewDDL(t))
+	closed := []Option{fleet(firstTable("sailor", "fleet-sailor", "")), crew(nil)}
+	for _, c := range []struct {
+		way  string
+		opts []Option
+	}{{"no owner", closed}, {"no owner", append(closed, theirs())}, {"start", append(closed, theirs())}, {"start", append(closed, theirs())}} {
+		if err := installs(t, u, c.way, c.opts...); err != nil {
+			t.Fatal(err)
+		}
+		isBerths(t, c.way, u, "harbour=none* sailor=closed* lookout=none*")
+	}
+	a, err := port(t, u, "ann", []Interface{Harbour{}}, append(closed, theirs())...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	activateBy(t, a, oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'sailor'`), oneText(t, u, `SELECT v.id::text FROM decision_versions v WHERE v."table"::text LIKE '%app-sailor%'`))
+	a.Close()
+	if err := installs(t, u, "start", append(closed, theirs())...); err != nil {
+		t.Fatal(err)
+	}
+	isBerths(t, "after the owner activated it", u, "harbour=none* sailor=app-sailor* lookout=none*")
+}
+
+// An application of a release that put such a table in force at its first install keeps it: a start writes nothing. A hand-over moves core's resources alone,
+// whose tables are core's own again.
+// Law: FirstRules.upgrade_same
+func TestAnUpgradeKeepsATableOfAnotherPlugin(t *testing.T) {
+	t.Parallel()
+	u := fromDDL(t, crewDDL(t))
+	all := func() []Option { return []Option{fleet(fleetTables...), crew(nil, lookoutTable)} }
+	if err := installs(t, u, "start", all()...); err != nil {
+		t.Fatal(err)
+	}
+	// as v0.8.0 left it: every table of the program in force, and none beside it
+	exec(t, u, `UPDATE decisions d SET active_version_id = v.id FROM decision_versions v WHERE v.decision_id = d.id AND v."table"::text LIKE '%fleet-%'`,
+		`SET session_replication_role = replica; DELETE FROM decision_versions v USING decisions d WHERE d.id = v.decision_id AND d.resource IN ('harbour', 'sailor', 'decision', 'flow') AND d.active_version_id <> v.id`)
+	const kept = "harbour=fleet-harbour* sailor=fleet-sailor* lookout=crew-lookout*"
+	writesNothing(t, u, func() {
+		if err := installs(t, u, "start", all()...); err != nil {
+			t.Error(err)
+		}
+	})
+	isBerths(t, "the upgrade", u, kept)
+	if d, f := ruling(t, u, "decision"), ruling(t, u, "flow"); d != "fleet-decision" || f != "fleet-flow" {
+		t.Errorf("core's resources after the upgrade: %s and %s in force", d, f)
+	}
+	if a, err := port(t, u, "bob", []Interface{Harbour{}}, all()...); err != nil {
+		t.Fatal(err)
+	} else {
+		a.Close()
+	}
+	isBerths(t, "a hand-over", u, kept)
+	if d, f := ruling(t, u, "decision"), ruling(t, u, "flow"); d != "a-person-confirms" || f != d {
+		t.Errorf("core's resources after a hand-over: %s and %s in force, want core's own", d, f)
+	}
+}
+
+// What else a start does by the tables of the program it does by the application's and the declaring plugin's: the account of an owner and the first record of a
+// resource are refused where another plugin's table alone would admit them, and a flow of the seed that calls the resource is a draft. A hand-over judges the
+// new owner's account so too, by a table that was in force before and is not put there again.
+// Law: FirstRules.own_only
+func TestNothingIsJudgedByATableOfAnotherPlugin(t *testing.T) {
+	t.Parallel()
+	const record = `{"name":"first","resource":"sailor","record":{"n":"x"}}`
+	mates := func(table string) Option {
+		_, o := WithPlugin(Plugin{Name: "crew", Schemas: []Interface{Sailor{}, Lookout{}}, Seed: []byte("[" + table + "]"),
+			OwnerKey: func(o string) (string, error) { return o, nil },
+			OwnerResolve: func(tx Tx, key string) (string, error) {
+				rec, err := tx.Create("sailor", map[string]any{"n": key})
+				id, _ := rec["id"].(string)
+				return id, err
+			}})
+		return o
+	}
+	for name, c := range map[string]struct {
+		crew func(table string) Option
+		seed string
+	}{
+		"the account of an owner": {mates, harbourTable},
+		"a first record":          {func(table string) Option { return crew(nil, table) }, harbourTable + "," + record},
+	} {
+		u := fromDDL(t, crewDDL(t))
+		writesNothing(t, u, func() {
+			if err := installs(t, u, "start", seedOf(c.seed), c.crew(lookoutTable), fleet(sailorTable)); err == nil || !strings.Contains(err.Error(), "forbidden") {
+				t.Errorf("%s by the table of another plugin: %v, want it refused", name, err)
+			}
+		})
+		if err := installs(t, u, "start", seedOf(c.seed), c.crew(sailorTable)); err != nil {
+			t.Errorf("%s by the plugin's own: %v", name, err)
+		}
+	}
+	u := fromDDL(t, crewDDL(t))
+	if err := installs(t, u, "start", seedOf(harbourTable), mates(sailorTable)); err != nil {
+		t.Fatal(err)
+	}
+	to := func(owner string, opts ...Option) error {
+		_, err := port(t, u, owner, []Interface{Harbour{}}, append(opts, seedOf(harbourTable))...)
+		return err
+	}
+	if err := to("bob", mates(sailorTable)); err != nil {
+		t.Errorf("a hand-over by the plugin's own table: %v", err)
+	}
+	writesNothing(t, u, func() { // the table in force admits cat, and nobody asks it
+		if err := to("cat", mates(lookoutTable), fleet(sailorTable)); err == nil || !strings.Contains(err.Error(), "the owner cat") || !strings.Contains(err.Error(), "forbidden") {
+			t.Errorf("a hand-over by the table of another plugin: %v, want it refused", err)
+		}
+	})
+	for _, own := range []bool{false, true} {
+		u := fromDDL(t, crewDDL(t))
+		opts := []Option{seedOf(harbourTable, flowEntry("reads_sailor", "sailor")), crew(nil, sailorTable)}
+		if !own {
+			opts = []Option{seedOf(harbourTable, flowEntry("reads_sailor", "sailor")), crew(nil, lookoutTable), fleet(sailorTable)}
+		}
+		if err := installs(t, u, "start", opts...); err != nil {
+			t.Fatal(err)
+		}
+		if n := countOf(t, u, `SELECT count(*) FROM flows WHERE active_version_id IS NOT NULL`); (n == 1) != own {
+			t.Errorf("the plugin's own table %t: %d flows in force", own, n)
+		}
+	}
+}
+
+// A start says which plugin gave a table that waits, and which one added rows to a table that is not its own: at the first install, which puts them in force, and
+// when the plugin is added.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestAStartSaysWhatAPluginDidToAnothersTable(t *testing.T) {
+	pgtest.Own(t)
+	var logs syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	from := 0
+	said := func(what string, wants ...string) {
+		t.Helper()
+		var lines []string
+		for l := range strings.Lines(logs.String()[from:]) {
+			if strings.Contains(l, what) {
+				lines = append(lines, l)
+			}
+		}
+		if len(lines) != len(wants) {
+			t.Fatalf("%q: %d lines, want %d: %q", what, len(lines), len(wants), lines)
+		}
+		for i, want := range wants {
+			for part := range strings.SplitSeq(want, "|") {
+				if !strings.Contains(lines[i], part) {
+					t.Errorf("%q does not say %q", lines[i], part)
+				}
+			}
+		}
+	}
+	const added, waits = "a plugin added rows to the table of a resource that it does not declare", "is saved and is NOT in force"
+	guest := func() Option {
+		return fleet(firstTable("harbour", "fleet-harbour", ""), firstTable("flow", "fleet-flow", ""), extendEntry("fleet-lookouts", "lookout", listRow("theirs")), extendEntry("fleet-runs", "flow_run", listRow("theirs")))
+	}
+	u := fromDDL(t, crewDDL(t))
+	if err := installs(t, u, "start", guest(), crew(nil, lookoutTable)); err != nil {
+		t.Fatal(err)
+	}
+	said(waits, "table=harbour|plugin=fleet entry=harbours|is closed until an owner activates a version", "table=flow |plugin=fleet entry=flows|The version in force still holds|A resource of core has core's own table")
+	if strings.Count(logs.String(), "activates this one") != 1 {
+		t.Error("the owners are told to activate a plugin's table of the flows")
+	}
+	said(added, `resource=lookout plugin=fleet|fleet-lookouts|1 row`, `resource=flow_run plugin=fleet|fleet-runs`)
+	from = len(logs.String())
+	if err := installs(t, u, "start", guest(), crew(nil, lookoutTable)); err != nil {
+		t.Fatal(err)
+	}
+	said(added)
+	from = len(logs.String())
+	if err := installs(t, fromDDL(t, crewDDL(t)), "no owner", fleet(firstTable("harbour", "fleet-harbour", "")), crew(nil, lookoutTable)); err != nil {
+		t.Fatal(err)
+	}
+	said(waits, "table=harbour|plugin=fleet entry=harbours|No owner is declared yet: <app> init --owner OWNER")
+	from = len(logs.String())
+	u = fromDDL(t, crewDDL(t))
+	runs(t, u, crew(nil)).Close()
+	runs(t, u, crew(nil), fleet(firstTable("harbour", "fleet-harbour", ""))).Close() // the application's table replaces it: no draft
+	said(waits)
+	exec(t, u, `UPDATE decisions SET active_version_id = NULL WHERE resource = 'harbour'`)
+	if a, err := port(t, u, "ann", []Interface{Harbour{}}, crew(nil), fleet(firstTable("harbour", "fleet-harbour", ""))); err != nil {
+		t.Fatal(err)
+	} else {
+		putBy(t, a, u, "harbour", firstTable("harbour", "hers", ""))
+		a.Close()
+	}
+	from = len(logs.String())
+	if err := installs(t, u, "start", crew(nil), fleet(firstTable("harbour", "fleet-later", ""))); err != nil {
+		t.Fatal(err)
+	}
+	said(waits, "table=harbour|plugin=fleet|Nothing is to be done to keep that one; if this table is to take its place, an owner activates the version")
+	u = fromDDL(t, crewDDL(t))
+	runs(t, u).Close()
+	from = len(logs.String())
+	runs(t, u, crew(nil, lookoutTable), fleet(extendEntry("fleet-lookouts", "lookout", listRow("theirs")))).Close()
+	said(added, `resource=lookout plugin=fleet|fleet-lookouts`)
+	said("starts with its first table in force", "resource=lookout module=crew")
+}
+
+// problemDetail is the detail of the problem body.
+func problemDetail(t *testing.T, body string) string {
+	t.Helper()
+	var p struct{ Detail string }
+	if err := json.Unmarshal([]byte(body), &p); err != nil {
+		t.Fatalf("%v: %s", err, body)
+	}
+	return p.Detail
+}
+
+// With an owner declared the words end with what the owner does.
+func TestAClosedResourceOfAnApplicationWithOwnersNamesNoMissingOwner(t *testing.T) {
+	t.Parallel()
+	u := fromDDL(t, crewDDL(t))
+	a := runs(t, u, crew(nil))
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "http://localhost/sailors", nil)
+	a.ServeHTTP(w, r.WithContext(WithActor(r.Context(), "ann")))
+	if got := problemDetail(t, w.Body.String()); w.Code != 403 || !strings.HasPrefix(got, "no rule is in force for sailor") || !strings.HasSuffix(got, "and a person puts it in force") {
+		t.Errorf("%d %s", w.Code, w.Body)
+	}
+}
+
+// A 403 of a resource with no table in force says so to whoever is signed in, and what to do: over REST, in a batch and over MCP. One of a table that refuses
+// names its row, as before. Who sends no token cannot tell the two.
+func TestAClosedResourceSaysThatNoRuleIsInForce(t *testing.T) {
+	t.Parallel()
+	const none, plain = "no rule is in force for bare, so every request to it is refused: whoever may write its rules saves a draft of its table (a decision_version), and a person puts it in force", `"detail":"a policy refused the request"`
+	verify := func(_ context.Context, tok string) (Principal, error) {
+		return Principal{Actor: tok, Kind: KindPerson, Audience: bothAud}, nil
+	}
+	_, ts := postgresApp(t, []Interface{Bare{}, Harbour{}}, seedOf(noTable("harbour", "shut")), WithAuth(authRes, verify, "https://idp.test"), WithAnonymous())
+	ann := []string{"Authorization", "Bearer ann"}
+	for _, c := range []struct {
+		what, method, path, body string
+		says                     string
+	}{
+		{"a list", "GET", "/bares", "", none},
+		{"a create", "POST", "/bares", `{"n":"a"}`, none},
+		{"a batch", "POST", "/batch", `{"operations":[{"resource":"bares","op":"create","body":{"n":"a"}}]}`, none},
+		{"a table that refuses", "GET", "/harbours", "", plain},
+	} {
+		code, _, body := hdo(t, c.method, ts.URL+c.path, c.body, ann...)
+		if code != 403 || !strings.Contains(body, c.says) || !strings.Contains(body, `"code":"forbidden"`) || strings.Contains(body, `"row":"shut"`) != (c.says == plain) || strings.Contains(body, `"decision"`) != (c.says == plain) {
+			t.Errorf("%s: %d %s", c.what, code, body)
+		}
+	}
+	code, h, closed := hdo(t, "GET", ts.URL+"/bares", "")
+	code2, h2, shut := hdo(t, "GET", ts.URL+"/harbours", "")
+	if code != 401 || code2 != 401 || closed != shut || h.Get("WWW-Authenticate") != h2.Get("WWW-Authenticate") {
+		t.Errorf("who sends no token tells a closed resource from one that refuses: %d %s, %d %s", code, closed, code2, shut)
+	}
+	const nobody = none + ". No owner is declared yet, so first whoever runs the application declares one: Z0_OWNER, or <app> init --owner OWNER"
+	if _, _, body := hdo(t, "GET", ts.URL+"/bares", "", ann...); !strings.Contains(problemDetail(t, body), nobody) {
+		t.Errorf("with no owner: %s", body)
+	}
+	if _, _, body := hdo(t, "GET", ts.URL+"/decisions", "", ann...); !strings.Contains(problemDetail(t, body), "No owner is declared yet") {
+		t.Errorf("the decisions with no owner: %s", body)
+	}
+	cs := mcpAs(t, ts.URL, "ann")
+	if text, isErr := tool(t, cs, "open", map[string]any{"href": "/bares"}); !strings.Contains(text, none) {
+		t.Errorf("mcp open of a closed resource: %t %s", isErr, text)
+	}
+	if text, isErr := tool(t, cs, "open", map[string]any{"href": "/harbours"}); strings.Contains(text, "no rule is in force") || !strings.Contains(text, "shut") {
+		t.Errorf("mcp open of one whose table refuses: %t %s", isErr, text)
+	}
+}
+
 type ableSailor = Sailor
 
 // A type of the application that embeds the module's and takes its place is the module's resource still.

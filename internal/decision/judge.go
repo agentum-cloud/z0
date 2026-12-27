@@ -66,8 +66,8 @@ func (a App) ScopeNames() []string {
 // methods of a login.
 type Options struct {
 	Seed []SeedDoc // the documents of WithSeed and of the plugins, in the order given
-	// Declares is the module that declares each resource (z0.Plugin.Schemas), by the resource: a first table of a resource with none is the
-	// first install's alone.
+	// Declares is the module that declares each resource (z0.Plugin.Schemas), by the resource: a table another module gives for it is a draft at every
+	// start, and the application's first table of a resource with none goes in force at the first install alone.
 	Declares     map[string]string
 	LoginMethods []string
 	Handlers     []string // the names of the app's handlers (z0.Plugin.Handler), set at assembly
@@ -105,8 +105,8 @@ type Judge struct {
 func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
 	cat := AppOf(rs)
 	cat.LoginMethods, cat.Handlers = o.LoginMethods, o.Handlers
-	_, left := entriesOf(o.Seed)
-	return &Judge{left: left, cat: cat, core: allowed, needs: o.Needs, flowCalls: o.SeedFlow, seed: seedOf(o.Seed), declares: o.Declares}
+	_, left := entriesOf(o.Seed, o.Declares)
+	return &Judge{left: left, cat: cat, core: allowed, needs: o.Needs, flowCalls: o.SeedFlow, seed: seedOf(o.Seed, o.Declares), declares: o.Declares}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources
@@ -186,8 +186,16 @@ func (j *Judge) Rules(resource string) model.JudgeFunc {
 		switch {
 		case err != nil:
 			return model.Deny(), err
-		case p == nil || p.Closed != "": // no table in force: closed
-			return model.Verdict{Undecided: true}, nil
+		case p == nil || p.Closed != "": // no table in force, or one that cannot be read: closed
+			d := model.Verdict{Undecided: true, NoTable: p == nil && current}
+			if set, ok := rd.(interface{ OwnerIDs() (string, error) }); ok && d.NoTable && req.Actor != "" && !model.IsQuestion(ctx) && !model.IsProbe(ctx) { // the 403 of who is signed in says it
+				ids, err := set.OwnerIDs()
+				if err != nil {
+					return model.Deny(), err
+				}
+				d.NoOwner = ids == ""
+			}
+			return d, nil
 		}
 		var name nameFn // a question (z0.Allowed, the gate's own asks) and a probe name nothing: the depth of the naming is one
 		if j.core != nil && !model.IsQuestion(ctx) && !model.IsProbe(ctx) {

@@ -306,6 +306,10 @@ func stepUpLogin(w http.ResponseWriter, req *http.Request, acrValues string, max
 // WithAuth, the challenge of RFC 6750 section 3.1 that lets a client ask for them. The engine has already turned a refusal of a
 // record the actor cannot get into a 404, so the reason shows only here, on a record the actor can see (or on a create, a get
 // and a list).
+//
+// A resource with no table in force is told to be so, to whoever is signed in and of a resource the request names itself: its path or an operation of
+// its batch, which /catalogue.json lists to them whatever the tables. A write that a Hook or the code of a route makes elsewhere is refused with
+// the plain words, for the caller may not know the resource it was of. The code is the same, and decision and row are absent, as before.
 func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err error) {
 	h.logRefusal(req, err)
 	if model.ActorFrom(req.Context()).Anonymous { // a visitor is asked for a token, never told what a rule holds
@@ -317,6 +321,12 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 	ref, refused := errors.AsType[*model.Refusal](err)
 	if j := model.AnsweredFrom(req.Context()); j != nil { // core's caller of this request (the flow driver): the refusal as the engine made it
 		j.Refusal = ref
+	}
+	if refused && ref.NoTable && ref.Top && model.ActorFrom(req.Context()).ID != "" && h.names(ref.Resource) {
+		detail = fmt.Sprintf(textNoTable, ref.Resource)
+		if ref.NoOwner {
+			detail += textNoOwner
+		}
 	}
 	if refused && ref.Why != nil {
 		if ref.Why.Code == model.CodeUndetermined {
@@ -350,4 +360,9 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 		extra["errors"] = items
 	}
 	problemWith(w, status, code, detail, extra)
+}
+
+// names says the request h serves names resource: the resource of its path, or of an operation of its batch.
+func (h resourceHandler) names(resource string) bool {
+	return h.r.Name == resource || slices.ContainsFunc(h.batched, func(r model.Resource) bool { return r.Name == resource })
 }

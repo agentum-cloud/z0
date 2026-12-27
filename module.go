@@ -226,7 +226,7 @@ func (a *App) meetNeeds(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx,
 	return wrongSetup(errors.Join(append(missing, c.judge.Unmet(on))...))
 }
 
-// unmet asks in the transaction raw, mtx the tables in force of each Need on a resource asks says, as its handler: what is wrong, and on which resources.
+// unmet asks in the transaction raw, mtx the tables in force of each Need on a resource asks says, as its handler: what is wrong, and beside each the resource it is on.
 func (a *App) unmet(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx, shut map[string]string, asks func(resource string) bool) (missing []error, on []string, err error) {
 	unsaid := func(string) (string, error) { return "", nil } // a draft of this start is gone with it, and one that was there is not this error's to advise
 	for _, m := range c.marks {
@@ -246,8 +246,8 @@ func (a *App) unmet(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx, shu
 				if err != nil {
 					return err
 				}
-				if len(got) > 0 {
-					missing, on = append(missing, got...), append(on, resource)
+				for _, m := range got {
+					missing, on = append(missing, m), append(on, resource)
 				}
 			}
 			return nil

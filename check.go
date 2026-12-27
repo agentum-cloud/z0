@@ -110,9 +110,13 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 	for _, m := range c.marks {
 		a.marks[m.Name] = m
 	}
-	missing, _, err := a.unmet(a.carry(ctx), *c, nil, tx, shut, func(string) bool { return true })
-	for _, m := range missing {
-		found = append(found, m.Error()+"; the start is refused")
+	missing, on, err := a.unmet(a.carry(ctx), *c, nil, tx, shut, func(string) bool { return true })
+	for i, m := range missing {
+		line := m.Error() + "; the start is refused"
+		if cure := c.judge.Cure(on[i]); cure != "" {
+			line += ": " + cure
+		}
+		found = append(found, line)
 	}
 	return found, false, err
 }

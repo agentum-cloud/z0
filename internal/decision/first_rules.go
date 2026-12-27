@@ -18,20 +18,22 @@ import (
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
-// The first tables of a module that an application lists when it runs already, and of a resource a module gains in a later version. The start that
-// serves such a resource for the first time puts its table in force; anything else a start finds changed in the program is a draft. A resource
-// somebody closed on purpose looks, in the decisions, like one nobody ever served, so what is new is asked of [model.KnownTable].
+// The first tables of a module, at the first install, when an application that runs lists it, and of a resource it gains in a later version. A start
+// puts in force the application's table of a resource, else that of the module that declares it; a table another module gives for it is a draft
+// ([seedTable].foreign). On an application that runs that is so for a resource it serves for the first time; anything else a start finds changed in the
+// program is a draft. A resource somebody closed on purpose looks, in the decisions, like one nobody ever served, so what is new is asked of [model.KnownTable].
 
 // meeting is what a start finds of the resources it serves before it writes anything, and the first tables it then puts in force.
 type meeting struct {
-	install bool                // no decision was ever made: the first install, which puts every table of the program in force
+	install bool                // no decision was ever made: the first install, which puts in force each table of the program that is not foreign
 	older   bool                // a decision and no known name: a release that kept none served this database last, and nothing is new in it
 	missing []string            // the resources of the program that are not known, sorted
 	open    map[string]bool     // the resources with a version in force before this start
 	beside  map[string][]string // by module, those of its resources that are not known and have a decision, live or deleted, sorted
 	opened  []openedTable
-	owners  []string // the set of owners this start declared
-	emptied bool     // no decision is there and the owners were declared before: every one was removed, and nothing goes in force again for them
+	added   []seedTable // the rows a module added to a table in force of a resource it does not declare
+	owners  []string    // the set of owners this start declared
+	emptied bool        // no decision is there and the owners were declared before: every one was removed, and nothing goes in force again for them
 }
 
 // openedTable is a first table this start put in force: its resource, the module that declares it, and whose table it is.
@@ -85,11 +87,11 @@ func (j *Judge) isNew(resource string) bool {
 	return !j.met.install && !j.met.older && module != "" && slices.Contains(j.met.missing, resource) && len(j.met.beside[module]) == 0
 }
 
-// isFirst says t is a first table that this start puts in force: of a resource that is new here, and the application's own or that of the module that
-// declares the resource.
+// isFirst says t is a first table that this start of an application that runs puts in force: of a resource that is new here, and the application's own
+// or that of the module that declares the resource.
 // Law: FirstRules.own_only
 func (j *Judge) isFirst(t seedTable) bool {
-	return t.isTable() && (t.module == "" || t.module == j.declares[t.Resource]) && j.isNew(t.Resource)
+	return t.isTable() && !t.foreign && j.isNew(t.Resource)
 }
 
 // openNew puts in force the table of each resource that is new here: the application's own, or that of the module that declares the resource. A
@@ -102,7 +104,7 @@ func (j *Judge) openNew(ctx context.Context, tx model.Tx, peers map[string]model
 			continue
 		}
 		module := j.declares[t.Resource]
-		if err := putInForce(ctx, tx, peers, t, by, seedReason+": the application serves the resource for the first time"); err != nil {
+		if err := j.putInForce(ctx, tx, peers, t, by, seedReason+": the application serves the resource for the first time"); err != nil {
 			return tableFault(fmt.Sprintf("the first table of %s, a resource of the module %q (the entry %q of the seed)", t.Resource, module, t.Name), err)
 		}
 		j.met.opened = append(j.met.opened, openedTable{t.Resource, module, t.Name})
@@ -141,7 +143,36 @@ func (j *Judge) Asks(resource string) bool {
 
 // emptiedText is what a start says of a database whose decisions were all removed ([meeting.emptied]).
 const emptiedText = "every decision of this database was removed, and these owners were declared before, so no table goes in force again for them: restore the decisions from a backup, " +
-	"or declare a set of owners that was never declared (Z0_OWNER, <app> init --owner OWNER), which puts every table of the program in force"
+	"or declare a set of owners that was never declared (Z0_OWNER, <app> init --owner OWNER), which installs the program again"
+
+// ofCore says core has a first table of its own for resource (seeds/decisions.json).
+func ofCore(resource string) bool {
+	core, _ := parseSeed(seedTables) // it parses: every declaration of owners parses it too
+	_, is := resourcesOf(core)[resource]
+	return is
+}
+
+// Cure is what to do about a Need on resource when a plugin that does not declare it gives a table for it, which is a draft; "" when none does, or when a
+// table of the program would go in force for it in no way at this start. It answers for the last [Judge.Declare] or [Judge.Foresee].
+func (j *Judge) Cure(resource string) string {
+	i := slices.IndexFunc(j.seed, func(t seedTable) bool { return t.foreign && t.isTable() && t.Resource == resource })
+	if i < 0 || j.met.emptied {
+		return ""
+	}
+	t := j.seed[i]
+	if ofCore(resource) {
+		if !j.Asks(resource) && len(j.met.owners) == 0 {
+			return ""
+		}
+		return fmt.Sprintf("the table that the plugin %q gives for %s (its entry %q) is a draft, for %[2]s is a resource of core, which has its own: "+
+			"if the row is in that entry, mark the entry \"extend\": true and leave it its inputs and rows alone, which go into core's table, or give %[2]s a whole table in z0.WithSeed", t.module, resource, t.Name)
+	}
+	if !j.met.install && !j.isNew(resource) {
+		return ""
+	}
+	return fmt.Sprintf("the table of %s is given by the plugin %q (its entry %q), which does not declare the resource, so it is a draft: "+
+		"give %[1]s a whole table that has the row, in z0.WithSeed or in the Seed of the plugin that declares it (an entry marked \"extend\" does not help, for its rows go into the draft)", resource, t.module, t.Name)
+}
 
 // Unmet is what the refusal of a start adds to the Needs it found unmet on resources ([Judge.Asks]): that nothing was written, and what to do,
 // which differs with why no table of this start meets them. It never says to open what may have been closed on purpose; where the start cannot
@@ -154,20 +185,24 @@ func (j *Judge) Unmet(resources []string) error {
 			out = append(out, err)
 		}
 	}
-	core, _ := parseSeed(seedTables) // it parses: every declaration of owners parses it too
-	ofCore, seeded := resourcesOf(core), resourcesOf(j.seed)
+	seeded := resourcesOf(j.seed)
 	for _, r := range resources {
+		foreign := j.Cure(r)
 		module := j.declares[r]
 		tables := strings.Join(j.met.beside[module], ", ")
-		_, isCore := ofCore[r]
 		_, own := seeded[r]
 		switch {
 		case j.met.emptied:
 			say("%s", emptiedText)
-		case isCore && !own:
+		case ofCore(r) && !own: // with owners that are new its table goes in force before this, and a Need it does not meet is refused there (putTables)
 			say("%s is a resource of core, whose table goes in force with a set of owners: declare one that was never declared (Z0_OWNER, <app> init --owner OWNER)", r)
+			if foreign != "" {
+				say("%s", foreign)
+			}
+		case foreign != "":
+			say("%s", foreign)
 		case j.met.install:
-			say("this is the first install, which puts every table of the program in force: give %s a table that has the row, in z0.WithSeed or in the Seed of its plugin", r)
+			say("this is the first install, which puts in force the tables of z0.WithSeed and those a plugin gives for its own resources: give %s a table that has the row, in z0.WithSeed or in the Seed of the plugin that declares it", r)
 		case module == "":
 			say(`%s is a resource of no module, so its first table is a draft for an owner: deploy the resource before the handler that needs it (docs/deploy.md, "A handler needs a row")`, r)
 		case j.met.older:
@@ -187,7 +222,7 @@ func (j *Judge) Unmet(resources []string) error {
 	return errors.Join(out...)
 }
 
-// say logs what the start did: the owners it declared, what it opened, and, of an older installation, that it opened nothing (that start keeps
+// say logs what the start did: the owners it declared, what it opened, the rows a plugin added to a table in force that is not its own, and, of an older installation, that it opened nothing (that start keeps
 // the names, so the next one is not one).
 func (m meeting) say() {
 	if len(m.owners) > 0 {
@@ -195,6 +230,9 @@ func (m meeting) say() {
 	}
 	for _, o := range m.opened {
 		slog.Info("policy: a resource that is new to this application starts with its first table in force", "resource", o.resource, "module", o.module, "entry", o.entry)
+	}
+	for _, x := range m.added {
+		slog.Info("policy: a plugin added rows to the table of a resource that it does not declare, and they are in force with it", "resource", x.Resource, "plugin", x.module, "entry", entryOf(x))
 	}
 	if m.older {
 		slog.Info("policy: an older release of z0 served this database last: this start puts no first table in force and keeps the names of the resources it serves. " +

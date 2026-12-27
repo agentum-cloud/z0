@@ -137,6 +137,7 @@ func (j *Judge) opens(owners, declared []string) (out []seedTable, err error) {
 	_, key := ownersKey(owners)
 	switch {
 	case len(owners) > 0 && !slices.Contains(declared, key):
+		j.met.owners = owners
 		own, core, err := j.handed()
 		if err != nil {
 			return nil, err
@@ -144,6 +145,8 @@ func (j *Judge) opens(owners, declared []string) (out []seedTable, err error) {
 		out = slices.Concat(own, core)
 	case len(owners) == 0 && j.met.install:
 		out = slices.Clone(j.seed)
+	case j.met.install:
+		j.met.emptied = true
 	}
 	for _, t := range j.seed {
 		if j.isFirst(t) {

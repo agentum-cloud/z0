@@ -172,6 +172,7 @@ func (h batchHandler) runOutside(w http.ResponseWriter, req *http.Request, ops [
 		if failed >= 0 {
 			err = &itemError{failed, err}
 		}
+		// batched stays unset: a resource with no table hides its rows too, so an action on one is 404 here and on its route, never the 403 that names it
 		h.refuse(w, req, err)
 		return
 	}

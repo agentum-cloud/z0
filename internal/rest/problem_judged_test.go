@@ -5,6 +5,7 @@ package rest
 
 import (
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -26,5 +27,33 @@ func TestA403HandsItsRefusalToItsCaller(t *testing.T) {
 	resourceHandler{}.forbidden(httptest.NewRecorder(), httptest.NewRequestWithContext(below, "POST", "/jobs/y/go", nil), &model.Refusal{Resource: "job"})
 	if j.Refusal != ref {
 		t.Errorf("a 403 below the request handed %v", j.Refusal)
+	}
+}
+
+// The words of a resource with no table in force are for who is signed in, and of a resource their request names: never for a visitor or a request with no
+// actor, nor of a resource that a Hook or the code of a route wrote to. Another refusal keeps the plain words.
+func TestOnlyARequestsOwnResourceIsToldToHaveNoRule(t *testing.T) {
+	t.Parallel()
+	const word = "no rule is in force for job"
+	job := model.Resource{Name: "job"}
+	for name, c := range map[string]struct {
+		h     resourceHandler
+		actor model.Actor
+		ref   model.Refusal
+		told  bool
+	}{
+		"signed in":               {resourceHandler{r: job}, model.Actor{ID: "a"}, model.Refusal{Resource: "job", NoTable: true, Top: true}, true},
+		"an operation of a batch": {resourceHandler{batched: []model.Resource{{Name: "x"}, job}}, model.Actor{ID: "a"}, model.Refusal{Resource: "job", NoTable: true, Top: true}, true},
+		"no actor":                {resourceHandler{r: job}, model.Actor{}, model.Refusal{Resource: "job", NoTable: true, Top: true}, false},
+		"a visitor":               {resourceHandler{r: job}, model.Actor{Anonymous: true}, model.Refusal{Resource: "job", NoTable: true, Top: true}, false},
+		"a write of a Hook":       {resourceHandler{r: job}, model.Actor{ID: "a"}, model.Refusal{Resource: "job", NoTable: true}, false},
+		"a write of a route":      {resourceHandler{r: model.Resource{Name: "x"}}, model.Actor{ID: "a"}, model.Refusal{Resource: "job", NoTable: true, Top: true}, false},
+		"another refusal":         {resourceHandler{r: job}, model.Actor{ID: "a"}, model.Refusal{Resource: "job", Undecided: true, Top: true}, false},
+	} {
+		w := httptest.NewRecorder()
+		c.h.forbidden(w, httptest.NewRequestWithContext(model.WithActor(t.Context(), c.actor), "GET", "/jobs", nil), &c.ref)
+		if got := strings.Contains(w.Body.String(), word); got != c.told || c.actor.Anonymous != (w.Code == 401) {
+			t.Errorf("%s: %d %s; told %t, want %t", name, w.Code, w.Body, got, c.told)
+		}
 	}
 }

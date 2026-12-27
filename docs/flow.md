@@ -288,7 +288,7 @@ effect is made once. A refused call is an incident, with the steps already done 
   resolved once: renaming the flow moves nothing, and a flow deleted and made again under its name is another account the table does not
   name. A flow's name never has the shape of an id. A seed table (`WithSeed`) writes the name of a flow the same seed makes, or an id.
 - **A seed makes flows.** `z0.WithSeed` takes `{"name", "title", "definition"}` entries beside tables ([policy-reference.md](policy-reference.md), "Seed flows"): the flow
-  is made once at the first install and is activated only when every resource it calls has a table of that start, else its version is not in force. A
+  is made once at the first install and is activated only when every resource it calls has a table that start puts in force, else its version is not in force. A
   later seed that changes the definition is a new version of the same flow, not in force (found by its name, so a flow an owner renamed is made again, with a
   version that is not in force); the version in force never changes. A later seed finds its flow by name, so a flow the owners give that name
   receives the seed's drafts (a draft only, never in force).

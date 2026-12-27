@@ -92,7 +92,7 @@ func TestS1cExtendWithNoBaseRefused(t *testing.T) {
 func TestS1aMergedTableNamesItsRows(t *testing.T) {
 	t.Parallel()
 	seed := seedOf(docs(extendB, baseR, `{"name":"y","resource":"r","extend":true,"table":{"inputs":[{"name":"m","value":3}],"rows":[{"key":"c","then":{"effect":"deny"}}]}}`,
-		`{"name":"z","resource":"flow_run","extend":true,"table":{"rows":[`+rowB+`]}}`))
+		`{"name":"z","resource":"flow_run","extend":true,"table":{"rows":[`+rowB+`]}}`), nil)
 	if len(seed) != 2 || seed[0].Resource != "r" || seed[0].Extend || !seed[1].Extend || seed[1].Resource != "flow_run" {
 		t.Fatalf("the seed: %+v", seed)
 	}
@@ -132,7 +132,7 @@ func TestS1ReasonNamesEveryExtend(t *testing.T) {
 	if err := CheckSeeds(two); err != nil {
 		t.Fatal(err)
 	}
-	from := sources(seedOf(two)[0].from)
+	from := sources(seedOf(two, nil)[0].from)
 	if from != `; rows added by the seed entries "module-a" (12 rows), "module-b" (1 row)` {
 		t.Errorf("the sources: %q", from)
 	}
@@ -148,5 +148,43 @@ func TestS1ReasonNamesEveryExtend(t *testing.T) {
 		if err == nil || !strings.Contains(err.Error(), w) {
 			t.Errorf("past the bound: %v, want one naming %s", err, w)
 		}
+	}
+}
+
+// A table that a module gives for a resource of core's takes nobody's place: the rows an entry adds go to core's table, whose keys alone they may not repeat,
+// and never into the draft. An entry that extends a module's table for any other resource it does not declare is in the draft with it.
+// Law: FirstRules.own_only
+func TestAForeignTableOfCoreIsNotExtended(t *testing.T) {
+	t.Parallel()
+	of := func(module string, entries ...string) SeedDoc {
+		return SeedDoc{Module: module, JSON: []byte("[" + strings.Join(entries, ",") + "]")}
+	}
+	table := func(res string) string {
+		return `{"name":"their-` + res + `","resource":"` + res + `","table":{"hit":"PRIORITY","rows":[{"key":"theirs","then":{"effect":"allow"}}]}}`
+	}
+	add := func(res, key string) string {
+		return `{"name":"more-` + res + `","resource":"` + res + `","extend":true,"table":{"rows":[{"key":"` + key + `","then":{"effect":"allow"}}]}}`
+	}
+	guests := of("guest", table("flow_run"), table("r"))
+	seeds := []SeedDoc{guests, of("", add("flow_run", "theirs"), add("r", "b"))} // the key is the module's, whose table is not extended
+	if err := CheckSeeds(seeds); err != nil {
+		t.Fatal(err)
+	}
+	if err := CheckSeeds([]SeedDoc{guests, of("", add("flow_run", "owners"))}); err == nil || !strings.Contains(err.Error(), "core's table") {
+		t.Errorf("a key of core's: %v", err)
+	}
+	seed := seedOf(seeds, map[string]string{"r": "host"})
+	for _, e := range seed {
+		if !e.Extend && (!e.foreign || strings.Contains(string(e.Table), `"key":"b"`) != (e.Resource == "r")) {
+			t.Errorf("the entry of %s: foreign %t, %s", e.Resource, e.foreign, e.Table)
+		}
+	}
+	if len(seed) != 3 || len(resourcesOf(seed)) != 0 {
+		t.Errorf("%d entries, %d of them tables that may go in force; want 3 and none", len(seed), len(resourcesOf(seed)))
+	}
+	core, _ := parseSeed(seedTables)
+	merged, _ := extended(core, seed)
+	if got := string(resourcesOf(merged)["flow_run"].Table); !strings.Contains(got, `"key":"theirs"`) || !strings.Contains(got, `"key":"owners"`) {
+		t.Errorf("core's table with the added row: %s", got)
 	}
 }

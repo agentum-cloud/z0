@@ -85,11 +85,14 @@ A module asks the table a question with `z0.Allowed` and gets yes or no. The 403
 
 - One table is no second one: the application's own (`WithSeed`) of a resource a plugin gives a table for (`Plugin.Seed`) takes its place.
 - Without the mark `extend` an app's entry of a resource core seeds replaces core's table whole.
+- A plugin's table of a resource that the plugin does not declare takes nobody's place. It is a draft for an owner, at the first install too.
+  Beside a table of the plugin that declares the resource it is a second one, which stops the start until the application gives a whole table ([plugins.md](plugins.md#the-first-tables-of-a-plugin)).
 - A seed document is read as a table is: a member given twice, or a name not written exactly (`Rows`), stops the start.
 - A plugin's resource that is new to an application that runs starts with its first table in force ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). A table for a new resource of the application itself is a draft there.
 
 **An entry marked `"extend": true` adds rows to another's table.** Its `table` holds `inputs` and `rows` alone.
 They are appended, in the order given, to the table of its resource that another entry gives (a plugin's, a module's) or, with none, to core's own for the owners.
+Of a resource of core that is the application's own table or core's, never a plugin's. Rows added to a draft are in the draft.
 So a module adds its rows to `contrib/identity`'s `invitation`.
 
 - These stop the start (exit 2), naming both sources: a row key or an input name that table, or an extend of it before, already holds; an extend with no table to extend; an extend's table with any other member.
@@ -114,6 +117,9 @@ every start says so with lines on stderr naming the closed resources; a test of 
 z0: closed, no table: invoices, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, flow_tasks, approval_requests, approvals
   every request to them is refused; to open them write a permission table for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` puts the first tables in force)
 ```
+
+**What the 403 says.** To whoever is signed in the `detail` says that no rule is in force for the resource, and how one gets there: a draft of its table, which a person puts in force.
+With no owner declared it says to declare one first. There is no `decision` and no `row`, which name the table and the row that refused. A visitor gets the 401 they always get.
 
 Core's own resources (the two decision resources, the seven flow resources, the two approval resources and, in an app with a handler, `outbox_message`) are named too: they are closed until a table of theirs is in force. `ddl`, `migrate` and `generate` serve
 nothing and print nothing. A table that denies refuses as well: an application opts in resource by resource, and a forgotten one is
@@ -174,7 +180,7 @@ An app that ships none, or one that denies the create, hands over only to an exi
 A seed document carries flows beside tables: an entry `{"name", "title", "definition"}`. The title, what a person calls the flow, may be left out. The definition is a flow's ([flow.md](flow.md)).
 
 **At the first install** the start makes the flow once, with its name and title alone, before any table, and saves each definition as a version after the tables.
-It activates it (the `activate` action of the flow, with the new version as `active_version_id`) only when every resource it calls has a table of that start: the app's and the modules' seeds, and core's tables for the owners.
+It activates it (the `activate` action of the flow, with the new version as `active_version_id`) only when every resource it calls has a table that start puts in force: the app's, a module's for its own resources, and core's for the owners.
 What it calls is a step, its `compensate`, an `each` and its body.
 A flow that calls a resource nobody seeded keeps a version that is not in force, for the owners to activate once the table is there.
 

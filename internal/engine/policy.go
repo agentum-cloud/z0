@@ -382,7 +382,7 @@ func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Requ
 		return nil, &model.Refusal{Cause: err, Resource: r.Name, Scopes: model.ScopesOf(err)}
 	}
 	if !d.Allowed {
-		return nil, &model.Refusal{Resource: r.Name, Why: d.Why, Undecided: d.Undecided}
+		return nil, &model.Refusal{Resource: r.Name, Why: d.Why, Undecided: d.Undecided, NoTable: d.NoTable, NoOwner: d.NoOwner}
 	}
 	fs, err := r.Scope(d.Conds)
 	if err != nil {

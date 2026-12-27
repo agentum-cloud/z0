@@ -37,7 +37,9 @@ type Plugin struct {
 	// Seed is the first permission tables of the plugin, as [WithSeed] takes them, and the first records of the plugin's own Schemas
 	// ({"name", "resource", "record"}: made once at the first install as the plugin's Handler). A table of a resource of Schemas is in force
 	// from the first start that serves the resource, also in an app that runs already; a table the app itself gives with WithSeed takes its
-	// place. A table that changes in a later version of the plugin is a draft for the owners (docs/plugins.md, "The first tables of a plugin").
+	// place. A table of any other resource (the app's, core's, another plugin's that gives none of its own) is a draft, at the first
+	// install too. Where the plugin that declares the resource gives a table as well, the start is refused, until the app gives a whole one with
+	// WithSeed. An entry marked "extend" adds rows to whichever table is there. A table that changes in a later version of the plugin is a draft for the owners (docs/plugins.md, "The first tables of a plugin").
 	Seed []byte
 	// Handler is the plugin's handler; its Name is Name. A plugin that needs no handler leaves it empty: the plugin is then only the
 	// authority of its Name. A Handler with a Func makes every successful write of Handler.Resources (of every resource when none is named)

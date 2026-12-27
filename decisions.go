@@ -120,7 +120,7 @@ func plugLoginMethods(names ...string) Option {
 // A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
 // seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
 // entries named, but for a table of the app for a resource a plugin seeds, which takes the place of the plugin's, and for a table entry marked "extend": true, whose inputs and rows are appended to the table another entry, or core, seeds for
-// its resource (a module's rows on identity's `invitation`); a row key or an input name given twice, or an extend with no table to extend, is
+// its resource (a module's rows on identity's `invitation`); a plugin's table of a resource it does not declare is a draft and takes nobody's place, core's neither; a row key or an input name given twice, or an extend with no table to extend, is
 // refused (exit 2) naming both sources, and the reason of the merged version names the rows of each extend. A seed is a first table only: a table in force is never replaced by a later seed. In an app that runs, the first table of a
 // plugin's resource is put in force by the first start that serves the resource (docs/plugins.md, "The first tables of a plugin"); any other later start whose seed has changed saves
 // the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or delete (docs/policy-reference.md, "The first policy").

@@ -206,6 +206,8 @@ type Verdict struct {
 	// Undecided is a denial because no row decided (or no table is in force), not because a row refused: the refusal it makes matches
 	// [ErrUndetermined] as well as [ErrForbidden]. It does not show on the wire.
 	Undecided bool
+	NoTable   bool    // the denial is because no table is in force for the resource, and no other reason ([Refusal.NoTable])
+	NoOwner   bool    // and no owner is declared ([Refusal.NoOwner])
 	Writes    *Writes // the fields a patch may change, when the rule was asked for them
 	// Hides is the fields the table that allowed a write leaves out of some allow read row ([Resource.Hides]), sorted, when HidesKnown: the
 	// engine keeps them for the audit row of that write instead of reading the table again. A rule that is no table leaves both unset.
@@ -418,6 +420,11 @@ type Refusal struct {
 	Scopes    []string // the scopes a rule asked for with z0.InsufficientScope (valid ones only): the 403 is a step-up challenge
 	Why       *Why     // of a denial made by z0.Refuse: the 403 shows it
 	Undecided bool     // no row decided and none refused (no table in force): Why holds the same fact for a refusal of a table
+	// NoTable says no table is in force for Resource, so every request to it is refused: the 403 of who is signed in says so. A table in force that
+	// this release cannot read is none of it.
+	NoTable bool
+	// NoOwner says besides that no set of owners was ever declared, whom core's first tables let write a rule: the same 403 says who declares one.
+	NoOwner bool
 	// Top marks the refusal of a request's own top-level judgement, made by the engine alone: the rows of a request that has no Outer (a client's,
 	// a Do's write, a question). A write a Hook queued, a cascade, a rule's question inside it and a Hook's own refusal never carry it.
 	Top bool

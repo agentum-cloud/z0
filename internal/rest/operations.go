@@ -34,6 +34,9 @@ type operation struct {
 const (
 	textForbidden         = "a policy refused the request"
 	textInsufficientScope = "the token lacks a scope this request needs: ask the authorization server for the scope member and try again"
+	// textNoTable names a resource that no table in force rules: who is told it, and of which resource, is resourceHandler.forbidden's
+	textNoTable = "no rule is in force for %s, so every request to it is refused: whoever may write its rules saves a draft of its table (a decision_version), and a person puts it in force"
+	textNoOwner = ". No owner is declared yet, so first whoever runs the application declares one: Z0_OWNER, or <app> init --owner OWNER"
 )
 
 // moreRows is set by a test to add rows to every table: the proof that a new operation is one more row.

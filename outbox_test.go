@@ -2098,6 +2098,23 @@ func TestOutboxMessageIsReadAndHiddenByThePolicy(t *testing.T) {
 	}
 }
 
+// With no table in force for the outbox an action on a row is not found, on its route and in a batch alike: the row is hidden first, so neither has a 403 that
+// could say that no rule is in force. The list says it.
+func TestAnActionOfAClosedOutboxIsNotFound(t *testing.T) {
+	t.Parallel()
+	f := obApp(t, apVerify, allowAll())
+	dead := f.row("ghost", "dead")
+	if _, err := f.db.Exec(t.Context(), `UPDATE decisions SET active_version_id = NULL WHERE resource = 'outbox_message'`); err != nil {
+		t.Fatal(err)
+	}
+	code, b := f.do(apAlice, "POST", "/outbox_messages/"+dead+"/retry", "")
+	mustHave(t, "the route", code, b, 404, `"code":"not_found"`)
+	code, b = f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"outbox_messages","op":"retry","id":"`+dead+`"}]}`)
+	mustHave(t, "the batch", code, b, 404, `"code":"not_found"`)
+	code, b = f.do(apAlice, "GET", "/outbox_messages", "")
+	mustHave(t, "the list", code, b, 403, "no rule is in force for outbox_message")
+}
+
 // Retry puts a dead row back to pending with no attempt (204); a row that is not dead, and one that is not there, is refused; the action writes
 // no outbox row, so no handler hears of it.
 func TestRetryPutsADeadRowBack(t *testing.T) {
