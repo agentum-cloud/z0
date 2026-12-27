@@ -1724,7 +1724,9 @@ func pgStore(t *testing.T, schemas []Interface, opts ...Option) Option {
 // running would log its failed steps into whatever slog default a later test has set.
 func pgNew(t *testing.T, schemas []Interface, opts ...Option) (*App, error) {
 	t.Helper()
-	a, err := newEnv(processEnv(opts), schemas, slices.Concat([]Option{withTuning(tuneOf(t)), pgStore(t, schemas, opts...)}, opts)...) // the store first: a test option reads the pool after it; a fresh slice
+	// under -race, on a machine that stops for some seconds, 5 s without a statement is no fault of the app: the idle bound grows with raceScale
+	base := []Option{withTuning(tuneOf(t)), WithIdleInTransactionTimeout(raceScale * 5 * time.Second), pgStore(t, schemas, opts...)}
+	a, err := newEnv(processEnv(opts), schemas, slices.Concat(base, opts)...) // the store first: a test option reads the pool after it; a fresh slice
 	if err == nil {
 		t.Cleanup(a.Close)
 	}
