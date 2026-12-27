@@ -631,7 +631,10 @@ For now an application declares no lines, widgets, slots or labels, so those lis
 
 #### Who has the group System
 
-Whoever may read the rules of the application: the owners, in core's first tables, and whom you let list `decision`. **An application that lets everybody read its rules shows the group to everybody.** To anybody else it says nothing they need, for what is theirs of it, their sessions, keys and passkeys, is on the page of their account.
+Whoever may read the rules of the application: the owners, in core's first tables, and whom you let list `decision`.
+**An application that lets everybody read its rules shows the group to everybody.**
+
+To anybody else it says nothing they need, for what is theirs of it, their sessions, keys and passkeys, is on the page of their account.
 
 - `ui.InEveryMenu("login_identity", "session")` names what stands in the menu of everybody the rules let list it. The names of z0 and of the modules are known only when the application runs, so `ui.New` cannot check them:
   a name that is none is an error in the log at the first page that somebody opens.
