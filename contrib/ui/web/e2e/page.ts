@@ -815,7 +815,9 @@ export const SCREENS: readonly Screen[] = [
         // asked for again as the browser asks for a page: these headers are the browser's to write, so a route does not see them
         const headers = { ...route.request().headers(), 'sec-fetch-site': 'none', 'sec-fetch-mode': 'navigate', 'sec-fetch-dest': 'document' }
         const response = await route.fetch({ headers })
-        await route.fulfill({ response, body: (await response.text()).replace('"version":1,', '"version":7,') })
+        const body = await response.text().catch(() => undefined)
+        if (body === undefined) return // a control was pressed and the page left again before this answer was read: nobody waits for it
+        await route.fulfill({ response, body: body.replace('"version":1,', '"version":7,') }).catch(() => undefined)
       })
       await page.goto('/app/orders')
       await heading(page, 'This page cannot start')
