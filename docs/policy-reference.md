@@ -1048,13 +1048,17 @@ A read that cites the request has the control once the votes allow it, and the c
 (Experimental.) The hypermedia document of one record lists in `_refused` the actions that move a field of it, that its state takes, and that the table refuses this caller now. Each has:
 
 - `name`, and `sets`, the field it moves;
-- the `decision` and the `row` that the 403 of the same request names, so a client can say who may: `only-an-owner-approves`.
+- the `decision` and the `row` that the 403 of the same request names, so a client can say who may: `only-an-owner-approves`. The row is `default` where every row is false.
 
-**It grants nothing, and tells nothing new.**
+**It grants nothing, and tells nothing new.** A step stands there only where what the caller may read settles which row refuses it. Whether it stands there says no more than they could compute.
 
-- The row is left out where it would tell the caller what they may not read: when it, or a row before it, hangs on a hidden field or on records they may not list whole.
-- The step is left out where a row cannot be judged on the record as the caller sees it: nobody can say then that the write is refused.
-- It is left out too for a visitor, for an action that a module claims or serves, in a list, and where the write waits for an approval (above).
+- It is left out where a row that has a part in the answer hangs on a hidden field, on a shown one that is empty and may be hidden, or on records they may not list whole.
+- It is left out where such a row reads what the request brings, an `Input` of the action: with another value the write may pass.
+- It is left out for a visitor, for an action that a module claims or serves, in a list, and where the write waits for an approval (above).
+- **A count of the records about the caller is the exception,** as for an approval: `count(watch where who = $actor.id)` names its row though they may not list `watch`. Whom such a row is about reads its key on the page of the record, so do not call it `under-investigation`.
+- The Hook of the resource is not run for it: one that changes what a row reads may still let the write pass.
+
+The answer of a write says what the read of the same record says: its controls, `writable` and `_refused`.
 
 #### Four eyes, and a person who confirms
 

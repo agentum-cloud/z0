@@ -163,20 +163,25 @@ export function join(slots: readonly Slot[], first: Values, mine: Values, now: V
 const PARTS = new Intl.NumberFormat(undefined, { useGrouping: 'always' }).formatToParts(1234567.5)
 const point = PARTS.find((part) => part.type === 'decimal')?.value ?? '.'
 const mark = PARTS.find((part) => part.type === 'group')?.value ?? ''
-/** The spaces a number may have between its thousands are one to a person, and so are the two forms of the apostrophe. */
-const even = (text: string): string => text.replace(/\s/g, ' ').replace(/’/g, "'")
+/** The digits of this person's numbers, each by the one it stands for: an Arabic page writes ٣ for 3. */
+const DIGITS: ReadonlyMap<string, string> = new Map(Array.from({ length: 10 }, (_, digit) => [new Intl.NumberFormat(undefined, { useGrouping: false }).format(digit), String(digit)]))
+/** A number as it is typed, or drawn, with no more in it than a person sees: no mark of a direction, one kind of space, of apostrophe and of minus, and our digits. */
+const even = (text: string): string => Array.from(text.replace(/[\u200E\u200F\u061C]/g, '').replace(/\s/g, ' ').replace(/’/g, "'").replace(/−/g, '-'), (letter) => DIGITS.get(letter) ?? letter).join('')
 
-/** One mark, three digits behind it and nothing else: thousands to one country, and to the next a number with three digits after its point. */
-const isEitherWay = (typed: string): boolean => (mark === ',' || mark === '.') && /^[+-]?[1-9]\d{0,2}[.,]\d{3}$/.test(typed) && typed.includes(mark)
+/** One mark, three digits behind it and nothing else, where the mark is not this person's own point: thousands to one country, and a part of one to the next. */
+const eitherWay = (typed: string): readonly [string, string] | undefined => {
+  const [, whole, sep, part] = /^([+-]?[1-9]\d{0,2})([.,])(\d{3})$/.exec(typed) ?? []
+  return whole === undefined || part === undefined || sep === point ? undefined : [whole, part]
+}
 
 /**
  * A number typed as the page itself writes it to this person, with its thousands marked ("1,250.50" where 1250.50 is shown so), as the service writes it. Undefined
  * for any other text, one that is read in two ways among them; a whole number (`whole`) is read in one.
  */
 function asShown(typed: string, whole: boolean): string | undefined {
-  if (mark === '' || (!whole && isEitherWay(typed))) return undefined
-  const plain = even(typed).replaceAll(even(mark), '').replace(point, '.')
-  return plain !== typed && even(numberText(plain, whole ? undefined : true)) === even(typed) ? plain : undefined
+  if (mark === '' || (!whole && eitherWay(typed) !== undefined)) return undefined
+  const plain = typed.replaceAll(even(mark), '').replace(point, '.')
+  return plain !== typed && even(numberText(plain, whole ? undefined : true)) === typed ? plain : undefined
 }
 
 /**
@@ -184,8 +189,9 @@ function asShown(typed: string, whole: boolean): string | undefined {
  * have no other). Marks between thousands are read where they stand as the page writes them, and nowhere else, because one country's is the point of another.
  */
 export function decimalOf(typed: string, whole = false): { readonly text: string; readonly whole: string; readonly part: string } | undefined {
-  const plain = asShown(typed.trim(), whole) ?? typed.trim()
-  const m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(point === ',' && !plain.includes('.') ? plain.replace(',', '.') : plain)
+  const text = even(typed).trim()
+  const plain = asShown(text, whole) ?? text
+  const m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(plain.includes('.') ? plain : plain.replace(point, '.'))
   const [, sign = '', before = '', part = ''] = m ?? []
   if (m === null || before + part === '') return undefined
   const digits = before.replace(/^0+(?=\d)/, '') || '0'
@@ -197,11 +203,11 @@ export function decimalOf(typed: string, whole = false): { readonly text: string
  * other, as the second is to the service. `first` is what the input was given, which is the text of the service and has one meaning.
  */
 export function twoWays(typed: string, first: string): string | undefined {
-  const plain = typed.trim()
-  if (!isEitherWay(plain) || plain === first) return undefined
-  const [whole = '', part = ''] = plain.split(mark)
+  const plain = even(typed).trim()
+  const [whole, part = ''] = eitherWay(plain) ?? []
+  if (whole === undefined || plain === first) return undefined
   const after = part.replace(/0+$/, '')
-  return t('check.two-ways', { typed: plain, whole: `${whole}${part}`, part: `${whole}${after === '' ? '' : `${point}${after}`}` })
+  return t('check.two-ways', { typed: typed.trim(), whole: `${whole}${part}`, part: `${whole}${after === '' ? '' : `${point}${after}`}` })
 }
 
 /** Which of two exact numbers is the larger: a whole number, and a decimal as `decimalOf` writes it. */
@@ -255,7 +261,7 @@ function readNumber({ field, kind }: Slot, typed: string): Read {
   const { minimum, maximum, precision = Number.POSITIVE_INFINITY, scale = Number.POSITIVE_INFINITY } = field
   const whole = kind === 'int'
   const found = decimalOf(typed, whole)
-  if (found === undefined || (whole && (found.part !== '' || /[.,]$/.test(typed.trim())))) return formOf(field.type)
+  if (found === undefined || (whole && (found.part !== '' || /\D$/.test(even(typed).trim())))) return formOf(field.type)
   if (found.part.length > scale) return scale === 0 ? formOf('int') : fault('digits-after', { count: scale })
   if (found.whole.length > precision - scale) return fault('digits-before', { count: precision - scale })
   if (minimum !== undefined && compare(found.text, minimum) < 0) return fault('too-small', { min: minimum })

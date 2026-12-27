@@ -100,7 +100,7 @@ const isField = (value: unknown): boolean => isRecord(value) && typeof value.nam
 const isFields = (value: unknown): boolean => Array.isArray(value) && value.every(isField)
 const isControl = (value: unknown): boolean => isRecord(value) && typeof value.method === 'string' && typeof value.href === 'string' && (value.fields === undefined || isFields(value.fields))
 const isApprovable = (value: unknown): boolean => isRecord(value) && typeof value.name === 'string' && typeof value.operation === 'string' && (value.fields === undefined || isFields(value.fields))
-const isRefusedStep = (value: unknown): boolean => isRecord(value) && typeof value.name === 'string' && ['sets', 'decision', 'row'].every((member) => value[member] === undefined || typeof value[member] === 'string')
+const isRefusedStep = (value: unknown): boolean => isRecord(value) && ['name', 'sets', 'decision', 'row'].every((member) => typeof value[member] === 'string')
 const isStoredFile =(value: unknown): value is StoredFile => isRecord(value) && ['id', 'name', 'content_type'].every((member) => typeof value[member] === 'string') && typeof value.size === 'number'
 const allMembers = (value: unknown, ok: (member: unknown) => boolean): boolean => isRecord(value) && Object.values(value).every(ok)
 

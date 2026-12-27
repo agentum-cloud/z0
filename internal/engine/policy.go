@@ -209,7 +209,17 @@ func waiting(ctx context.Context, rd *reader, r model.Resource, err error, old, 
 	if !ok || !byRows(ref) || asks[0].Outer != nil {
 		return err
 	}
-	if yes, dbErr := ofRefusal(ctx, rd, r, r.Waits, ref.Why.Row, old, rec, asks); dbErr != nil || !yes {
+	if r.Waits == nil {
+		return err
+	}
+	row := ref.Why.Row
+	if len(asks) > 1 {
+		row = "" // it is of one of the questions, and says nothing of the other
+	}
+	yes, dbErr := askAgain(ctx, rd, r, old, rec, asks, func(ctx context.Context, rd model.Reader, req model.Request, one model.Record, holds func(model.Cond) (bool, error)) (bool, error) {
+		return r.Waits(ctx, rd, req, one, row, holds)
+	})
+	if dbErr != nil || !yes {
 		return cmp.Or(dbErr, err)
 	}
 	for _, req := range asks {
@@ -226,20 +236,15 @@ func byRows(ref *model.Refusal) bool {
 	return ref.Cause == nil && len(ref.Scopes) == 0 && ref.Why != nil && !ref.Why.StepUp
 }
 
-// ofRefusal asks a second question of a write of r that the rows refused by row, once for each question of the write and each of its records, in the
-// same transaction, and says whether every answer is yes. One that cannot be answered is a no, and is logged; err is the database's alone.
-func ofRefusal(ctx context.Context, rd *reader, r model.Resource, ask model.WaitsFunc, row string, old, rec model.Record, asks []model.Request) (bool, error) {
-	if ask == nil {
-		return false, nil
-	}
+// askAgain asks a second question of a write of r that was refused, once for each question of the write and each of its records (the one it leaves, then the
+// stored one), in the same transaction, and says whether every answer is yes. One that cannot be answered is a no, and is logged; err is the database's alone.
+func askAgain(ctx context.Context, rd *reader, r model.Resource, old, rec model.Record, asks []model.Request,
+	ask func(context.Context, model.Reader, model.Request, model.Record, func(model.Cond) (bool, error)) (bool, error)) (bool, error) {
 	again := &reader{tx: rd.tx, peers: rd.peers, memo: rd.memo}
 	if again.memo == nil {
 		again.memo = newMemo() // nothing is written any more under this refusal
 	}
 	inside := asking(ctx, again)
-	if len(asks) > 1 {
-		row = "" // it is of one of the questions, and says nothing of the other
-	}
 	for _, req := range asks {
 		for _, one := range []model.Record{rec, old} {
 			if one == nil {
@@ -247,7 +252,7 @@ func ofRefusal(ctx context.Context, rd *reader, r model.Resource, ask model.Wait
 			}
 			var readErr error
 			on := model.HoldsOn(r, again.readTx(), one)
-			yes, askErr := ask(inside, again, asked(req), one, row, func(c model.Cond) (bool, error) {
+			yes, askErr := ask(inside, again, asked(req), one, func(c model.Cond) (bool, error) {
 				in, err := on(c)
 				readErr = cmp.Or(readErr, err)
 				return in, err

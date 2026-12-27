@@ -238,14 +238,18 @@ func (p *Plan) scopedByCaller(rd model.Reader, req model.Request, cr Credential)
 // sight is what the caller of req may see now: the facts told to them. The naming of a refusal's nearest row ([Judge.name]) and the word that a
 // second person is waited for ([Judge.Waits]) both read it, and nothing else of the record. holds judges the record of the request (nil: none).
 type sight struct {
-	j      *Judge
-	ctx    context.Context
-	rd     model.Reader
-	p      *Plan
-	req    model.Request
-	cr     Credential
-	holds  func(model.Cond) (bool, error)
-	once   bool // of [Plan.showsAll]
+	j     *Judge
+	ctx   context.Context
+	rd    model.Reader
+	p     *Plan
+	req   model.Request
+	cr    Credential
+	holds func(model.Cond) (bool, error)
+	once  bool // of [Plan.showsAll]
+	// probed is the record that the document of a record is made of, as the caller sees it, when the question is that document's and not a request's: what is told
+	// is then what it shows, and the mask is not asked again of it, nor of the one that a step leaves. A condition of the mask that reads a field it hides would
+	// say "shown" of an empty value that is not empty.
+	probed model.Record
 	masked bool
 	mask   map[string]model.Cond
 	shown  map[string]bool // by field
@@ -272,6 +276,9 @@ func (s *sight) hidden(field string) (bool, error) {
 	c, ok := s.mask[field]
 	if !ok {
 		return false, nil
+	}
+	if s.probed != nil {
+		return s.probed[field] == nil, nil // (a field that is shown and empty is not told: it reads as one that is hidden)
 	}
 	if s.holds == nil {
 		return true, nil

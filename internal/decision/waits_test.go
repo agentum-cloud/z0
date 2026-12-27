@@ -145,3 +145,53 @@ func TestASecretIsHiddenAndARefusedListIsNotWhole(t *testing.T) {
 		}
 	}
 }
+
+// What refuses a step is said to somebody who asks, by the table in force, and by it alone: not to a visitor or to nobody, not while a table is put in force, not by
+// a table that is closed, and not when it cannot be read.
+func TestWhoAndWhatIsToldTheRowThatRefusesAStep(t *testing.T) {
+	t.Parallel()
+	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "title", Type: model.String}}}
+	j := New([]model.Resource{res}, nil, Options{})
+	table := func(field string) json.RawMessage {
+		return json.RawMessage(`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` +
+			`{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}},{"key":"frozen","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"` + field + `","eq":"a"}]},"then":{"effect":"deny"}}]}`)
+	}
+	reads := func(field string) inForceReads {
+		return inForceReads{map[string]map[string]any{"d": {"id": "d-id", "name": "d", "resource": "w", "active_version_id": "v1"}}, map[string]map[string]any{"v1": {"id": "v1", "decision_id": "d-id", "table": table(field)}}}
+	}
+	rec := model.Record{"id": "1", "version": int64(1), "title": "a"}
+	ana := model.Request{Resource: "w", Op: model.OpPatch, Actor: "ana", Kind: "person", At: time.Now(), Old: rec, New: rec}
+	visitor, nobody := ana, ana
+	visitor.Anonymous = true
+	nobody.Actor = ""
+	gone := errors.New("the connection is gone")
+	for name, c := range map[string]struct {
+		ctx  context.Context
+		rd   model.Reader
+		req  model.Request
+		row  string
+		told bool
+		err  error
+	}{
+		"somebody":                      {t.Context(), reads("title"), ana, "frozen", true, nil},
+		"a visitor":                     {t.Context(), reads("title"), visitor, "", false, nil},
+		"nobody":                        {t.Context(), reads("title"), nobody, "", false, nil},
+		"while a table is put in force": {context.WithValue(t.Context(), activatingKey{}, shipped{}), reads("title"), ana, "", false, nil},
+		"a table that is closed":        {t.Context(), reads("gone"), ana, "", false, nil},
+		"no table":                      {t.Context(), inForceReads{}, ana, "", false, nil},
+		"a database that is gone":       {t.Context(), goneReader{gone}, ana, "", false, gone},
+	} {
+		row, told, err := j.Tells("w")(c.ctx, c.rd, c.req, rec, model.HoldsOn(res, nil, rec))
+		if row != c.row || told != c.told || !errors.Is(err, c.err) {
+			t.Errorf("%s: %q, told %t, %v; want %q, %t, %v", name, row, told, err, c.row, c.told, c.err)
+		}
+	}
+}
+
+// goneReader is a Reader of a database that answers no read any more.
+type goneReader struct{ err error }
+
+func (g goneReader) Get(string, string) (map[string]any, bool, error) { return nil, false, g.err }
+func (g goneReader) List(string, int, ...model.Cond) ([]map[string]any, error) {
+	return nil, g.err
+}

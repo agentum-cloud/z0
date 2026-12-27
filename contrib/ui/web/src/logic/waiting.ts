@@ -11,7 +11,7 @@ import { useHypermedia } from './client'
 import { textOf } from './fields'
 import { namesOf } from './names'
 import { labelOf, namesIn, readLabels } from './refs'
-import { RULES, RULE_VERSIONS, pathsOf, recordsOf, waitingRules } from './rule-read'
+import { RULES, RULE_VERSIONS, TRAIL, pathsOf, recordsOf, waitingRules } from './rule-read'
 import { runnerOf } from './run'
 import { createStore, perClient } from './store'
 
@@ -89,7 +89,7 @@ const counterOf = (counted: (hm: Hypermedia, me: Me) => Promise<number | undefin
 
 const requests = counterOf(count, /\/approval(?:_request)?s\//)
 /** The rules that have a version which waits; none for whoever may not read them. */
-const rules = counterOf(async (hm, me) => (me.lists.has(RULES) && me.lists.has(RULE_VERSIONS) ? (await waitingRules(hm))?.size : 0), /\/decision(?:_version)?s\//)
+const rules = counterOf(async (hm, me) => (me.lists.has(RULES) && me.lists.has(RULE_VERSIONS) ? (await waitingRules(hm, me.lists.has(TRAIL)))?.size : 0), /\/decision(?:_version)?s\//)
 
 /** It is read as a page is opened, once in a minute at most, and at once on the page it is of, after something was done to it and when the person comes back to the tab. */
 function useCounter(counter: typeof requests, path: string, page: string): number | undefined {

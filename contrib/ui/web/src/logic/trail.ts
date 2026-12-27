@@ -7,9 +7,8 @@
 import type { Doc, FieldDoc, Hypermedia, Listing, Result } from '../sdk'
 import { t } from '../i18n'
 import { fieldLabel, fieldOf, formatValue, isEnum, isTold, member, textOf, words } from './fields'
-import { pathsOf } from './rule-read'
+import { TRAIL, pathsOf } from './rule-read'
 
-export const TRAIL = '/audits'
 /** The entries that a record shows; the others are in the list of the trail. */
 const LAST = 20
 

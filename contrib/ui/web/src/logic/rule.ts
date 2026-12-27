@@ -173,10 +173,14 @@ export interface Version {
 const madeAt = (doc: Doc): string => textOf(doc, 'created_at')
 
 /**
- * Whether a version waits to be put in force: it is not, and it was made since the rule was last written, which each activation does. So one that was put in force
- * and left again does not wait, nor does one that was passed over for a newer.
+ * The versions that wait to be put in force: those that are newer than the one that is, or all of them where none is. `docs` are the newest of the rule, the newest
+ * first. One that was in force and was left does not wait, as far as the trail tells which those are (`left`). None where the rule does not tell which is in force.
  */
-export const isWaiting = (rule: Doc, version: Doc): boolean => isTold(rule, 'active_version_id') && textOf(rule, 'active_version_id') !== textOf(version, 'id') && madeAt(version) !== '' && madeAt(version) >= textOf(rule, 'updated_at')
+export function waitingOf(rule: Doc, docs: readonly Doc[], left: ReadonlySet<string>): readonly Doc[] {
+  if (!isTold(rule, 'active_version_id')) return []
+  const at = docs.findIndex((doc) => textOf(doc, 'id') === textOf(rule, 'active_version_id'))
+  return (at < 0 ? docs : docs.slice(0, at)).filter((doc) => !left.has(textOf(doc, 'id')))
+}
 
 /** The versions of a rule, the newest first. `more`: there are older ones that were not read, so nobody can say which number each has. */
 export function versionsOf(docs: readonly Doc[], more: boolean): readonly Version[] {

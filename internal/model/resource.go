@@ -44,9 +44,9 @@ type Resource struct {
 	// Waits, when not nil, says of a request the Judge has refused whether it only waits for the approval of others: filled by the assembly
 	// with the rule (the judge's), nil for a resource with no table.
 	Waits WaitsFunc
-	// Tells, when not nil, says of a request the Judge has refused whether the row it names may stand in the document of the record: filled by the
+	// Tells, when not nil, says which row refuses a step of a record as far as its reader is told, for the document of the record: filled by the
 	// assembly with the rule (the judge's), nil for a resource with no table.
-	Tells WaitsFunc
+	Tells TellsFunc
 	// Hides, when not nil, says the fields that some allow get row of the table in force leaves out of its `fields`, sorted, whatever the row's other
 	// conditions and whatever the writer sees: the names an audit trigger keeps no value of (Tx.Announce). It reads through rd, in the transaction of
 	// the write, and judges nothing; filled by the assembly with the rule (the judge's), nil for a resource with no table.

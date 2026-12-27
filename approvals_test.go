@@ -1913,12 +1913,13 @@ func TestMCPRunCitesTheRequest(t *testing.T) {
 type Waiver struct{ Schema }
 
 func (Waiver) Fields() []Field {
-	return []Field{Enum("status").Values("draft", "approved").Default("draft").Strict(), Int("amount").Optional(), Bool("hold").Default(false),
+	return []Field{Enum("status").Values("draft", "approved", "declined").Default("draft").Strict(), Int("amount").Optional(), Bool("hold").Default(false),
 		Bool("later").Optional(), String("owner").MaxLen(40).Optional()}
 }
 func (Waiver) Writers() bool { return true }
 func (Waiver) Actions() []Action {
-	return []Action{Act("approve").Sets("status", "approved").From("draft"), Act("settle").Input("amount"), Act("reopen").Sets("status", "draft").From("approved")}
+	return []Action{Act("approve").Sets("status", "approved").From("draft"), Act("settle").Input("amount"), Act("reopen").Sets("status", "draft").From("approved"),
+		Act("decline").Sets("status", "declined").From("draft").Input("amount")}
 }
 
 // Clerk says who is a clerk, as a membership does: a table counts the records of the caller.
@@ -2066,7 +2067,7 @@ func TestTheDocumentSaysWhichStepIsSomebodyElses(t *testing.T) {
 		"a row that refuses who wrote it": {rows: []string{waEveryone, fourEyes}, who: apBob, want: []string{"approve status allow-waiver four-eyes"}},
 		"their agent":                     {rows: []string{waEveryone, fourEyes}, who: apAgentBob, want: []string{"approve status allow-waiver four-eyes"}},
 		"somebody else, who may":          {rows: []string{waEveryone, fourEyes}, who: apCarol},
-		"no row allows it":                {rows: []string{reads}, who: apCarol, want: []string{"approve status allow-waiver default"}}, // (and settle, which moves nothing, is not said)
+		"no row allows it":                {rows: []string{reads}, who: apCarol, want: []string{"approve status allow-waiver default", "decline status allow-waiver default"}}, // (and settle, which moves nothing, is not said)
 		"the first of two":                {rows: []string{waEveryone, waDeny("never", `{"field":"amount","gte":1}`), fourEyes}, who: apBob, want: []string{"approve status allow-waiver never"}},
 	} {
 		f.rules("waiver", "", waEveryone)
@@ -2079,7 +2080,7 @@ func TestTheDocumentSaysWhichStepIsSomebodyElses(t *testing.T) {
 		if len(c.want) == 0 {
 			continue
 		}
-		if code, row, _, body := f.approve(c.who, id); code != 403 || !strings.HasSuffix(c.want[0], " "+row) {
+		if code, row, _, body := f.approve(c.who, id); code != 403 || !strings.HasSuffix(c.want[0], " "+row) || !strings.Contains(body, `"decision":"allow-waiver"`) {
 			t.Errorf("%s: the document says %q, and the 403 is %d %s", name, c.want, code, body)
 		}
 		if _, list, _ := strings.Cut(must200(f, c.who, "/waivers"), "_items"); strings.Contains(list, "_refused") {
@@ -2096,6 +2097,11 @@ func TestTheDocumentSaysWhichStepIsSomebodyElses(t *testing.T) {
 	if got, doc := f.refused(apBob, id); !slices.Equal(got, []string{"reopen status allow-waiver approved-stays"}) {
 		t.Errorf("an approved waiver says %q: %s", got, doc)
 	}
+	// a row on the status alone fires on the stored record and not on the one that the step leaves: one of the two is enough
+	f.rules("waiver", "", waEveryone, `{"key":"no-way-back","when":{"all":[{"field":"$request.action","eq":"reopen"},{"field":"status","eq":"approved"}]},"then":{"effect":"deny"}}`)
+	if got, doc := f.refused(apBob, id); !slices.Equal(got, []string{"reopen status allow-waiver no-way-back"}) {
+		t.Errorf("an approved waiver, by the stored status, says %q: %s", got, doc)
+	}
 }
 
 func must200(f waFix, tok, path string) string {
@@ -2107,44 +2113,207 @@ func must200(f waFix, tok, path string) string {
 	return b
 }
 
-// A row is named only where what decides that it is this one is told to the caller: of a record that differs from another in what they may not see alone, the
-// document says the same. Nothing at all is said where a row cannot be judged on what they see.
-// Law: Controls.told_same
-func TestAStepThatHangsOnWhatIsHiddenNamesNoRow(t *testing.T) {
+// Whether the document says a step, and which row, follows from what its reader may know: of worlds that differ in what they may not read alone, it says the same.
+// Law: Controls.refused_tells_nothing_new
+func TestAStepThatHangsOnWhatIsHiddenIsNotSaid(t *testing.T) {
 	t.Parallel()
 	f := waApp(t)
-	const step, held = "approve status", `{"field":"hold","eq":true}`
+	const held, nobody = `{"field":"hold","eq":true}`, `{"key":"nobody","when":{"field":"$actor.id","eq":"n-nobody"},"then":{"effect":"allow"}}`
 	never := waDeny("never", `{"field":"amount","gte":1}`)
 	leads := waCount("leads", "clerk", `{"field":"lead","eq":true}`)
+	mine := waCount("mine", "clerk", `{"field":"who","eq":{"ref":"$actor.id"}}`)
 	noLead := waDeny("no-lead", `{"field":"$input.leads","lt":1}`)
+	reads := `{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["status","amount"]}}`
+	both := []string{`{"amount":5,"hold":true}`, `{"amount":5,"hold":false}`}
+	later := []string{`{"amount":5}`, `{"amount":5,"later":true}`, `{"amount":5,"later":false}`}
 	for name, c := range map[string]struct {
-		inputs string
-		rows   []string
-		held   bool
-		clerks string // the row of who may list the clerks
-		want   string
+		inputs  string
+		rows    []string
+		bodies  []string // the waivers, which differ in what is hidden
+		clerks  string   // the row of who may list the clerks
+		lead    bool     // the same again with a clerk who is a lead, and with none
+		want    string
+		decline string // of the step decline, which takes the amount; "" when it is offered or not said
 	}{
-		"a hidden hold":                                   {rows: []string{waMasked, waDeny("held", held)}, held: true},
-		"a hidden hold that is not":                       {rows: []string{waMasked, waDeny("held", held)}},
-		"the hold is shown":                               {rows: []string{waEveryone, waDeny("held", held)}, held: true, want: step + " allow-waiver held"},
-		"a row before it hangs on the hold, which is not": {rows: []string{waMasked, waDeny("held", held), never}, want: step},
-		"the same, and the hold is shown":                 {rows: []string{waEveryone, waDeny("held", held), never}, want: step + " allow-waiver never"},
-		"a row behind it hangs on the hold":               {rows: []string{waMasked, never, waDeny("held", held)}, want: step + " allow-waiver never"},
-		"no row allows it, and one that would hangs on the hold": {rows: []string{`{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["status","amount"]}}`,
-			waAllow("held-is-free", held)}},
-		"a row for somebody else hangs on the hold": {rows: []string{waMasked, waDeny("held", `{"field":"$actor.id","eq":"n-alice"},`+held), never}, want: step + " allow-waiver never"},
-		"a count of records they may not list":      {inputs: leads, rows: []string{waEveryone, noLead}, clerks: `{"key":"nobody","when":{"field":"$actor.id","eq":"n-nobody"},"then":{"effect":"allow"}}`, want: step},
-		"a count of records they may list":          {inputs: leads, rows: []string{waEveryone, noLead}, want: step + " allow-waiver no-lead"},
+		"a hidden hold":                                                    {rows: []string{waMasked, waDeny("held", held)}, bodies: both},
+		"the hold is shown":                                                {rows: []string{waEveryone, waDeny("held", held)}, bodies: both[:1], want: "held"},
+		"a row before it hangs on the hold":                                {rows: []string{waMasked, waDeny("held", held), never}, bodies: both},
+		"the same, and the hold is shown":                                  {rows: []string{waEveryone, waDeny("held", held), never}, bodies: both[1:], want: "never"},
+		"a row behind it hangs on the hold":                                {rows: []string{waMasked, never, waDeny("held", held)}, bodies: both, want: "never"},
+		"an allow row that hangs on the hold":                              {rows: []string{reads, waAllow("held-is-free", held)}, bodies: both, decline: "default"},
+		"a row for somebody else hangs on the hold":                        {rows: []string{waMasked, waDeny("held", `{"field":"$actor.id","eq":"n-alice"},`+held), never}, bodies: both, want: "never"},
+		"no row allows it, and one reads a hidden field that may be empty": {rows: []string{reads, waDeny("later", `{"field":"later","eq":true}`)}, bodies: later, decline: "default"},
+		"a count of records they may not list":                             {inputs: leads, rows: []string{waEveryone, noLead}, bodies: both, clerks: nobody, lead: true},
+		"no such record, or a hidden hold":                                 {inputs: leads, rows: []string{waMasked, waDeny("no-lead-or-held", `{"any":[{"field":"$input.leads","lt":1},`+held+`]}`)}, bodies: both, clerks: nobody, lead: true},
+		"a count of records they may list":                                 {inputs: leads, rows: []string{waEveryone, noLead}, bodies: both, want: "no-lead"},
+		"a count of the records about them, in a list that is not shown":   {inputs: mine, rows: []string{waEveryone, waDeny("clerks-only", `{"field":"$input.mine","lt":1}`)}, bodies: both, clerks: nobody, want: "clerks-only"},
+		"a row that nobody can judge":                                      {rows: []string{waEveryone, waDeny("later", `{"field":"later","eq":true}`)}, bodies: later[:1]},
 	} {
 		f.rules("clerk", "", cmp.Or(c.clerks, waEveryone))
-		f.rules("waiver", "", waEveryone)
-		id := f.make(apBob, "/waivers", fmt.Sprintf(`{"amount":5,"hold":%t}`, c.held))
-		f.rules("waiver", c.inputs, c.rows...)
-		got, doc := f.refused(apCarol, id)
-		if strings.TrimSpace(strings.Join(got, "; ")) != c.want {
-			_, _, _, body := f.approve(apCarol, id)
-			t.Errorf("%s: the document says %q, want %q: %s and the 403 is %s", name, got, c.want, doc, body)
+		worlds := map[string]bool{}
+		for _, lead := range []bool{false, true} {
+			if lead && !c.lead {
+				continue
+			}
+			if lead {
+				f.rules("clerk", "", waEveryone)
+				f.make(apDave, "/clerks", `{"who":"n-dave","lead":true}`)
+				f.rules("clerk", "", c.clerks)
+			}
+			for _, body := range c.bodies {
+				f.rules("waiver", "", waEveryone)
+				id := f.make(apBob, "/waivers", body)
+				f.rules("waiver", c.inputs, c.rows...)
+				got, doc := f.refused(apCarol, id)
+				var want []string
+				if c.want != "" {
+					want = append(want, "approve status allow-waiver "+c.want)
+				}
+				if c.decline != "" {
+					want = append(want, "decline status allow-waiver "+c.decline)
+				}
+				if !slices.Equal(got, want) {
+					t.Errorf("%s, %s, a lead clerk %t: the document says %q, want %q: %s", name, body, lead, got, want, doc)
+				}
+				worlds[strings.Join(got, ";")] = true
+			}
 		}
+		if len(worlds) != 1 {
+			t.Errorf("%s: the document tells the hidden worlds apart: %v", name, worlds)
+		}
+		if c.lead { // no lead clerk is left for the next case
+			f.rules("clerk", "", waEveryone)
+			var list struct{ Items []struct{ ID string } }
+			_, plain := f.do(apDave, "GET", "/clerks", "")
+			if err := json.Unmarshal([]byte(plain), &list); err != nil {
+				t.Fatal(err)
+			}
+			for _, one := range list.Items {
+				if code, b := f.do(apDave, "DELETE", "/clerks/"+one.ID, "", "If-Match", `"1.z0"`); code != 204 {
+					t.Fatalf("the delete of a clerk: %d %s", code, b)
+				}
+			}
+		}
+	}
+}
+
+// What is told is what the get shows: the mask is not asked again of the record as the caller sees it, nor of the one that the step leaves. A mask that opens on a
+// field it hides, or with the step, would say of a hidden owner that there is none, and that this refuses a step that the same person can take.
+// Law: Controls.refused_is_so
+func TestAMaskThatReadsWhatItHidesMakesNoStep(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	get := `{"field":"$request.action","in":["get","list"]}`
+	closed := `{"key":"closed","when":` + get + `,"then":{"effect":"allow","fields":["status","amount"]}},{"key":"writes","when":{"field":"$request.action","not_in":["get","list"]},"then":{"effect":"allow"}}`
+	needsOwner := waDeny("needs-owner", `{"field":"owner","eq":null}`)
+	for name, opens := range map[string]string{"while a hidden field is empty": `{"field":"later","eq":null}`, "with the step": `{"field":"status","eq":"approved"}`} {
+		f.rules("waiver", "", waEveryone)
+		id := f.make(apBob, "/waivers", `{"amount":5,"owner":"n-alice","later":true}`)
+		f.rules("waiver", waCounted(""), `{"key":"open","when":{"all":[`+get+`,`+opens+`]},"then":{"effect":"allow"}}`, closed, needsOwner)
+		if got, doc := f.refused(apCarol, id); len(got) != 0 {
+			t.Errorf("a record that is shown whole %s: the document says %q: %s", name, got, doc)
+		}
+		// nor is it said to wait for a vote, which would not lift the row that refuses a record with an owner
+		f.rules("waiver", waCounted(""), `{"key":"open","when":{"all":[`+get+`,`+opens+`]},"then":{"effect":"allow"}}`, closed, waDeny("needs-a-vote", waLacks(1)), waDeny("owned", `{"field":"owner","ne":null}`))
+		if names, _ := f.waits(apCarol, id); len(names) != 0 {
+			t.Errorf("a record that is shown whole %s: the document says that %q waits", name, names)
+		}
+		f.rules("waiver", "", `{"key":"open","when":{"all":[`+get+`,`+opens+`]},"then":{"effect":"allow"}}`, closed, needsOwner)
+		if code, _, _, body := f.approve(apCarol, id); code != 200 {
+			t.Errorf("a record that is shown whole %s: the approve is %d %s, want 200", name, code, body)
+		}
+	}
+	// an allow row that hangs on what is hidden, on the one of the two records that no deny row refuses: the 403 names a row or another, and the document none
+	for _, hold := range []bool{true, false} {
+		f.rules("waiver", "", waEveryone)
+		id := f.make(apBob, "/waivers", fmt.Sprintf(`{"amount":5,"hold":%t}`, hold))
+		if code, _, _, body := f.approve(apCarol, id); code != 200 {
+			t.Fatalf("the approve: %d %s", code, body)
+		}
+		f.rules("waiver", "", `{"key":"reads","when":`+get+`,"then":{"effect":"allow","fields":["status","amount"]}}`, `{"key":"free","when":{"all":[{"field":"$request.action","eq":"reopen"},{"field":"hold","eq":false}]},"then":{"effect":"allow"}}`,
+			`{"key":"no-way-back","when":{"all":[{"field":"$request.action","eq":"reopen"},{"field":"status","eq":"approved"}]},"then":{"effect":"deny"}}`)
+		if got, doc := f.refused(apCarol, id); len(got) != 0 {
+			t.Errorf("a reopen that a hidden hold %t has a part in: the document says %q: %s", hold, got, doc)
+		}
+	}
+}
+
+// A step whose refusal reads what the request brings is not said to be somebody else's: the same person takes it, with the value the row asks for.
+// Law: Controls.refused_tells_nothing_new
+func TestAStepThatTheInputDecidesIsNotSaid(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	reads := `{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}}`
+	row := func(key, when, effect string) string {
+		return `{"key":"` + key + `","when":{"all":[{"field":"$request.action","eq":"decline"},` + when + `]},"then":{"effect":"` + effect + `"}}`
+	}
+	approves := waAllow("approves", `{"field":"$actor.present","eq":true}`)
+	for name, c := range map[string]struct {
+		rows []string
+		want []string
+		code int // of the decline with the amount 5
+	}{
+		"a deny row on an amount that is missing": {rows: []string{waEveryone, row("needs-an-amount", `{"field":"$new.amount","eq":null}`, "deny")}, code: 200},
+		"an allow row on the amount":              {rows: []string{reads, approves, row("five", `{"field":"$new.amount","eq":5}`, "allow")}, code: 200},
+		"the same by the bare name":               {rows: []string{reads, approves, row("five", `{"field":"amount","eq":5}`, "allow")}, code: 200},
+		"a row that reads none of it":             {rows: []string{waEveryone, row("not-you", `{"field":"$actor.id","eq":"n-carol"}`, "deny")}, want: []string{"decline status allow-waiver not-you"}, code: 403},
+	} {
+		f.rules("waiver", "", waEveryone)
+		id := f.make(apBob, "/waivers", `{}`)
+		f.rules("waiver", "", c.rows...)
+		if got, doc := f.refused(apCarol, id); !slices.Equal(got, c.want) {
+			t.Errorf("%s: the document says %q, want %q: %s", name, got, c.want, doc)
+		}
+		if name == "the same by the bare name" { // (a row on a bare field is judged on the stored record too, which has no amount yet)
+			continue
+		}
+		if code, b := f.do(apCarol, "POST", "/waivers/"+id+"/decline", `{"amount":5}`, "If-Match", `"1.z0"`); code != c.code {
+			t.Errorf("%s: the decline with an amount: %d %s, want %d", name, code, b, c.code)
+		}
+	}
+}
+
+// The answer of a write says what the read of the same record says: its controls, the fields they take and the steps of somebody else.
+// Law: Controls.refused_tells_nothing_new
+func TestTheAnswerOfAWriteSaysWhatTheReadSays(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	hyper := []string{"Accept", "application/vnd.z0+json"}
+	parts := func(body string) string {
+		t.Helper()
+		var doc map[string]json.RawMessage
+		if err := json.Unmarshal([]byte(body), &doc); err != nil {
+			t.Fatal(err)
+		}
+		return string(doc["_controls"]) + string(doc["_refused"]) + string(doc["_approvable"])
+	}
+	seen := map[string]string{}
+	for name, rows := range map[string][]string{
+		"a hidden hold": {waMasked, waDeny("held", `{"field":"hold","eq":true}`)},
+		"shown":         {waEveryone, waDeny("held", `{"field":"hold","eq":true}`)},
+	} {
+		for _, hold := range []bool{true, false} {
+			f.rules("waiver", "", waEveryone)
+			id := f.make(apBob, "/waivers", fmt.Sprintf(`{"amount":5,"hold":%t}`, hold))
+			f.rules("waiver", "", rows...)
+			code, wrote := f.do(apCarol, "PATCH", "/waivers/"+id, `{"amount":6}`, append([]string{"If-Match", `"1.z0"`, "Content-Type", "application/merge-patch+json"}, hyper...)...)
+			if code != 200 {
+				t.Fatalf("%s: the patch: %d %s", name, code, wrote)
+			}
+			read := parts(must200(f, apCarol, "/waivers/"+id))
+			if got := parts(wrote); got != read {
+				t.Errorf("%s, hold %t: the answer of the write has\n%s\nand the read\n%s", name, hold, got, read)
+			}
+			seen[fmt.Sprint(name, hold)] = strings.ReplaceAll(read, id, "ID")
+		}
+	}
+	if seen["a hidden holdtrue"] != seen["a hidden holdfalse"] || seen["showntrue"] == seen["shownfalse"] {
+		t.Errorf("the hold is told by the controls where it is hidden, or not where it is shown: %v", seen)
+	}
+	// who may write a record and not read it back is offered nothing by the answer
+	f.rules("waiver", "", `{"key":"drops","when":{"field":"$request.action","in":["create","patch","approve"]},"then":{"effect":"allow"}}`)
+	if code, b := f.do(apCarol, "POST", "/waivers", `{"amount":1}`, hyper...); code != 201 || !strings.HasPrefix(parts(b), "{}") {
+		t.Errorf("a record that its maker may not read: %d %s, want no control", code, b)
 	}
 }
 

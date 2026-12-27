@@ -94,7 +94,7 @@ export function Refused({ problem, doc, asked = true }: { problem: Problem; doc?
   }
 }
 
-/** The steps of a record that the rules keep for somebody else, each with the line that says so, for whoever looks for a button that is not there. */
+/** The steps of a record that the rules refuse this person now, each with the line that says so, for whoever looks for a button that is not there. */
 export function KeptSteps({ doc }: { doc: Doc }) {
   const mayRead = use(MeContext).lists.has(RULES) // (whoever may not is not made to ask for it)
   const kept = keptToSay(doc)
@@ -107,8 +107,8 @@ export function KeptSteps({ doc }: { doc: Doc }) {
         <ul className="flex flex-col gap-1">
           {kept.map(({ label, decision, row }) => (
             <li key={label}>
-              <bdi>{t(row === undefined ? 'kept.none' : 'kept.row', { action: label, ...(row === undefined ? {} : { rule: rowText(row) }) })}</bdi>
-              {mayRead && row !== undefined && decision !== undefined && (
+              <bdi>{t(row === undefined ? 'kept.default' : 'kept.row', { action: label, ...(row === undefined ? {} : { rule: rowText(row) }) })}</bdi>
+              {mayRead && row !== undefined && (
                 <>
                   {' '}
                   <ToRule of={{ name: decision }} row={row}>

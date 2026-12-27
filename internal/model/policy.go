@@ -389,9 +389,13 @@ type JudgeFunc func(ctx context.Context, r Reader, req Request) (Verdict, error)
 // A WaitsFunc says of the request req, which the rule has just refused, whether it only waits for the approval of others: whether the same rule
 // allows it, on the record rec that holds judges, to one run that cites a request everybody else approved, and whether saying so tells the caller nothing
 // they could not know. row is the row the refusal names, "" when it was named for another question of the same write too. It grants nothing.
-// [Resource.Tells] is one too, and says that second half alone, of the name of the row.
 // Law: Controls.word_waits
 type WaitsFunc func(ctx context.Context, r Reader, req Request, rec Record, row string, holds func(Cond) (bool, error)) (bool, error)
+
+// A TellsFunc says what the facts told to the caller of req make of it on the record rec that holds judges: the row that refuses it, "" when they allow it, and told
+// false when they do not settle it. It is asked of the told facts alone and never of a refusal, so its answer, and that there is none, tells the caller nothing.
+// Law: Controls.refused_tells_nothing_new
+type TellsFunc func(ctx context.Context, r Reader, req Request, rec Record, holds func(Cond) (bool, error)) (row string, told bool, err error)
 
 // A Hook completes or refuses the record of a create, an update and a patch, before the rule is asked about it: req has the
 // Resource, the Actor, the Op and Old (the stored record; nil for a create), and rec is a copy of the new record, with its system

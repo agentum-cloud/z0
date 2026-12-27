@@ -409,6 +409,30 @@ test.describe('with a finger', () => {
     expect(await truth(page, order)).toEqual({ status: 'paid', version: 4, deleted: false })
   })
 
+  test('on a phone nothing that has the focus is under the message that stays on a list', async ({ page }) => {
+    const { order } = await make(page)
+    await open(page, 'lan', '/orders')
+    await onPhone(page)
+    await button(page, `Actions: ${order.name}`).tap()
+    await page.getByRole('menuitem', { name: 'Delete…' }).tap()
+    await button(page, `Delete ${order.name}`).tap()
+    await expect(restoreOf(page)).toBeVisible()
+    await page.getByRole('main').getByRole('link').first().focus()
+    let onRows = 0
+    for (let i = 0; i < 40; i++) {
+      await page.keyboard.press('Tab')
+      const { over, row } = await page.evaluate(() => {
+        const at = document.activeElement
+        const said = document.querySelector('[data-sonner-toast][data-front="true"]')?.getBoundingClientRect().top ?? 0
+        return { over: (at?.getBoundingClientRect().bottom ?? 0) - said, row: at?.closest('[data-list]') !== null && at?.closest('[data-sonner-toast]') === null }
+      })
+      if (!row) continue
+      onRows++
+      expect(over, 'how far what has the focus goes under the message').toBeLessThanOrEqual(0)
+    }
+    expect(onRows).toBeGreaterThan(20)
+  })
+
   test('a double tap on an entry that asks is no answer to the question, whose yes opens under the finger', async ({ page }) => {
     const { order } = await make(page)
     await open(page, 'lan', `/orders?number_contains=${order.name}`)

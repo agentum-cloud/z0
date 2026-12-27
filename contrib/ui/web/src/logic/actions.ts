@@ -83,11 +83,11 @@ export function actionsOf(doc: Doc): readonly Action[] {
 /** What a refusal calls the case that no row decided: no allow row fits (docs/policy.md). */
 export const NO_ROW = 'default'
 
-/** A step of the record that the rules keep for somebody else: what it is called, the field it changes, and the row that says so where the document names one. */
+/** A step of the record that the rules refuse this person now: what it is called, the field it changes, and the row that says so; undefined where none allows it. */
 export interface Kept {
   readonly label: string
-  readonly sets: string | undefined
-  readonly decision: string | undefined
+  readonly sets: string
+  readonly decision: string
   readonly row: string | undefined
 }
 
@@ -95,8 +95,8 @@ export interface Kept {
 export const keptOf = (doc: Doc): readonly Kept[] => (doc._refused ?? []).map(({ name, sets, decision, row }) => ({ label: words(name), sets, decision, row: row === NO_ROW ? undefined : row }))
 
 /**
- * Those that are said on the page of the record. A row that refuses says who may, in its key, and is always said. A step that no row allows may be a flow's, or
- * nobody's: it is said only to whoever finds no step of their own here.
+ * Those that are said on the page of the record. A row that refuses says who may, or why not, in its key, and is always said. A step that no row allows may be a
+ * flow's, or nobody's: it is said only to whoever finds no step of their own here.
  */
 export function keptToSay(doc: Doc): readonly Kept[] {
   const all = keptOf(doc)

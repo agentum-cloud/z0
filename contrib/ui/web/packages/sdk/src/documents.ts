@@ -90,15 +90,15 @@ export interface Approvable {
   readonly fields?: readonly FieldDoc[]
 }
 
-/** A step of a record that its state takes and the rules refuse this caller now: it has no control (section 6). */
+/** A step of a record that its state takes and the rules refuse this caller now, as far as they may know why: it has no control (section 6). */
 export interface RefusedStep {
   /** The name of the action. */
   readonly name: string
   /** The field it changes. */
-  readonly sets?: string
-  /** The table and the row that refuse it, as the 403 names them; both absent where they would say what the caller may not read. */
-  readonly decision?: string
-  readonly row?: string
+  readonly sets: string
+  /** The table and the row that refuse it, as the 403 names them; the row is "default" where none allows it. */
+  readonly decision: string
+  readonly row: string
 }
 
 /** A record or an embedded record as a document: the resource's members, then the reserved ones. */

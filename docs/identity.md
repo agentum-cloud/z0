@@ -445,7 +445,7 @@ An agent acts by a key that holds the scope, under a row that names its kind.
 **`enable` has a row of its own**, with `{"field": "$old.disabled_at", "ne": null}` beside the same conditions. The control asks the rows, so an account that is not disabled does not offer it.
 Write it in your own rows too, and with `$old`: a write is judged on the record after the Hook has cleared the field, so `disabled_at` alone offers the button and refuses the press.
 
-**High impact.** `disable`, `end_sessions` and `reset_factors` are high impact, so a client asks its person first. That refuses nobody, nor an agent with a row.
+**High impact.** `disable`, `end_sessions` and `reset_factors` are high impact, so a client asks its person first. So is `revoke` of an invitation, which cannot be taken back. That refuses nobody, nor an agent with a row.
 
 **When it takes effect.** An action writes its marks in its own transaction, so it takes effect at the commit. Its outbox row carries the administrator (`action`, `request_id`).
 

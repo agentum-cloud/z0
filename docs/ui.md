@@ -81,7 +81,7 @@ A resource is named as in the API (`purchase_order`), a member as in the documen
   It counts to 20, and says nothing when it cannot be read. It costs one read of the open requests in a minute, and three more or so where there are any;
 - what is in no group under a line of its own;
 - the entry they are on with a bar, bold; when what it is in is closed, that has the bar;
-- "System" at the foot, with the number of the rules that have a version which nobody has put in force yet, and "Rules" in it with the same; its list fades out while there is more to scroll to;
+- "System" at the foot, with the number of the rules that have a newer version which is not in force, and "Rules" in it with the same; its list fades out while there is more to scroll to;
 - folded to its icons, what is under an entry in a panel beside it;
 - on a phone the menu in a sheet, which a button and the back button close.
 
@@ -172,10 +172,10 @@ Without one the document says only that the action is high impact and which fiel
 **A restore is no undo.** A delete takes the records with it that name this one by an edge with `Cascade()`, and a restore does not bring them back ([schema.md](schema.md)).
 The document names the lists of a record and not whether its records go with it, so where it names one the question says that they may.
 
-**A step that is somebody else's is said**, where the person looks for its button: "Not yours to do. “Approve”: Only an owner approves." The words are the key of the row that refuses it, so name a deny row for who may, or for what has to be done.
+**A step that is somebody else's is said**, where the person looks for its button: "Not possible for you now. “Approve”: Only an owner approves." The words are the key of the row that refuses it, so name a deny row for who may, or for what has to be done.
 
 - It is said of an action that moves a field (`Sets`), when the record is in a state that takes it, and in the form of an edit beside that field. An action that no row allows is said only to whoever finds no other step here: it may be a flow's.
-- **A row that hangs on what the person may not see is not named**: they read that the rules do not let them, or nothing ([policy-reference.md](policy-reference.md#the-steps-that-somebody-else-takes)).
+- **A step whose reason the person may not see is not said**, nor is one that what they give decides: there is no button then, and no word ([policy-reference.md](policy-reference.md#the-steps-that-somebody-else-takes)).
 
 **An action that was not done says why, and what to do next:**
 
@@ -218,7 +218,8 @@ A row is its key in words and what its conditions say: "Somebody asks to approve
 No page writes a rule, and "Name and description" changes what it is called. To change what it says, ask your AI, or whoever writes your programs: "Bob may approve invoices up to 100". They save a new version through the API or MCP ([start.md](start.md#4-change-a-rule-while-the-app-runs), [policy.md](policy.md)).
 A changed seed of your repository, or of a module, becomes one at the next start.
 
-- **A new version changes nothing until it is put in force.** Until then it says "Not in force", its rule says that a version waits, and so do the list of the rules and the menu. One that was made before the rule was last written does not wait: it was passed over.
+- **A new version changes nothing until it is put in force.** Until then it says "Not in force", and its rule, the list of the rules and the menu say that a newer version is not in force.
+- That is said of every version that is newer than the one in force. One that was in force and was left is said so too, but to whoever may read [the audit trail](audit.md), which tells the page which those are.
 - **Read what it would change, then press "Put in force…"** on its page. An AI needs [the yes of a person](policy.md#approvals) for that.
 - **"Written by" names the agent** where it had a token of its own. "Through a program" is said of whatever used the sign-in of a person, an AI too: z0 cannot tell them apart ([auth.md](auth.md#who-is-calling-the-kind)).
 
@@ -319,7 +320,7 @@ Going back to the default can be asked of a second person as any other action. T
 |---|---|
 | `String`, `Email`, `Phone`, `URL`, `Domain`, `IP`, `CIDR` | a line; on a phone, with the keys for it. A phone number may be typed with spaces |
 | `Text`, `JSON` | several lines. A JSON text is read as it is typed, and its numbers stay exact however long they are |
-| `Int`, `Decimal` | a number, with or without its thousands marked as the page shows them to this person: "1,250.50" for one, "1.250,50" for another. What two countries read in two ways, "1,250", is not guessed: the page asks which they mean. A decimal is a text from the key to the database, never a float |
+| `Int`, `Decimal` | a number, with or without its thousands marked as the page shows them to this person: "1,250.50" for one, "1.250,50" for another, in the digits of their language too. What two countries read in two ways, "1,250", is not guessed: the page asks which they mean. A decimal is a text from the key to the database, never a float |
 | `Bool`, `Enum` | all the words in sight when there are three at most, else a select. "Not given" is one of them for an `Optional()` field |
 | `Date`, `Time` | the date input of the browser; a time is by the person's own clock, whose zone is said |
 | an edge (`z0.To`) | the record, found by a part of its name as in the filter of a list. A record the person may not read is "Unavailable", and nothing of its id is shown; one they may read that has no name is "Record 1a2b3c4d", the first characters of its id, as on its own page |
@@ -630,9 +631,10 @@ For now an application declares no lines, widgets, slots or labels, so those lis
 
 #### Who has the group System
 
-Whoever may read the rules of the application: the owners, in core's first tables, and whom you let list `decision`. To anybody else it says nothing they need, for what is theirs of it, their sessions, keys and passkeys, is on the page of their account.
+Whoever may read the rules of the application: the owners, in core's first tables, and whom you let list `decision`. **An application that lets everybody read its rules shows the group to everybody.** To anybody else it says nothing they need, for what is theirs of it, their sessions, keys and passkeys, is on the page of their account.
 
-- `ui.InEveryMenu("login_identity", "session")` names what stands in the menu of everybody the rules let list it.
+- `ui.InEveryMenu("login_identity", "session")` names what stands in the menu of everybody the rules let list it. The names of z0 and of the modules are known only when the application runs, so `ui.New` cannot check them:
+  a name that is none is an error in the log at the first page that somebody opens.
 - It is no permission: a page that is left out opens at its address, and links lead to it. The approvals are not of the group, and stand at the top for whoever may list them.
 
 - It begins with Rules, Flows, Flow runs, Settings and "Audit trail", and goes on by title (the approvals stand at the top of the whole menu).

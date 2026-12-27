@@ -43,7 +43,7 @@ func (Session) Fields() []z0.Field {
 		z0.Enum("kind").Values(sessionLogin, sessionBrowser).Default(sessionLogin).Comment("login: access and refresh tokens; browser: the cookie of the pages."),
 		z0.Time("auth_time").Optional().Label("Signed in at").Comment("When the user signed in."),
 		z0.String("client_id").MaxLen(255).Optional().NotEdge().Comment("Asked only: the OAuth client the login is made for, by its public identifier; empty for a login of the user's own. A client's tokens make no record. Not an edge: a Client Identifier URL names no record."),
-		z0.String("amr").MaxLen(100).Generated().Label("Signed in with").Comment("The methods of the login, separated by spaces (RFC 8176), as the newest token of the family says."),
+		z0.String("amr").MaxLen(100).Generated().Label("Signed in with").Comment("The methods of the login, separated by spaces (RFC 8176), as the newest token of the family says."), //mutant:equivalent const-swap a trigger of the database writes it (Generated), no body does: nothing is held to the bound
 		z0.Time("last_used_at").Generated().Comment("Of a login, when it was made (a use does not move it); of a browser session, its last use."),
 		z0.Time("expires_at").Generated().Comment("When the family's tokens end: the longest of them at the login, raised by each refresh to the end of its new token, lowered to the instant the last live token is revoked."),
 		z0.String("client_ids").MaxLen(maxClientsList).Generated().Comment("Of a browser session: the OAuth clients given an ID token whose sid is this session, by their client_id, separated by spaces, each once. Each of them that has a backchannel_logout_uri is told when the session ends (OpenID Connect Back-Channel Logout)."),

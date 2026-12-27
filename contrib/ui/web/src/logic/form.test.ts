@@ -147,6 +147,33 @@ describe('what is wrong with a value', () => {
     expect(['1,250', '-12,500', '1,250.5', '1.250', '1,250,000'].map((typed) => faultOf(slot, typed, ''))).toEqual(['“1,250” can be read in two ways. Write 1250 or 1.25.', '“-12,500” can be read in two ways. Write -12500 or -12.5.', undefined, undefined, undefined])
   })
 
+  it.each<[string, readonly (readonly [string, string | undefined, string | undefined])[]]>([
+    // what is typed, what is sent, and the two that are asked about
+    ['vi', [['1.250,50', '1250.50', undefined], ['12,500', '12.500', undefined], ['12.500', undefined, '12500 or 12,5'], ['1.250.000', '1250000', undefined]]],
+    ['en', [['1,250.50', '1250.50', undefined], ['12.500', '12.500', undefined], ['12,500', undefined, '12500 or 12.5'], ['1,250,000', '1250000', undefined]]],
+    ['fr', [['1 250,50', '1250.50', undefined], ['1\u202f250,50', '1250.50', undefined], ['12,500', '12.500', undefined], ['12.500', undefined, '12500 or 12,5'], ['12 500', '12500', undefined]]],
+    ['pl', [['12 500,5', '12500.5', undefined], ['12.500', undefined, '12500 or 12,5']]],
+    ['sv', [['\u22121 250,50', '-1250.50', undefined], ['12.500', undefined, '12500 or 12,5']]],
+    ['de-CH', [['1’250.50', '1250.50', undefined], ["1'250.50", '1250.50', undefined], ['12,500', undefined, '12500 or 12.5']]],
+    ['ar-EG', [['١٬٢٥٠٫٥٠', '1250.50', undefined], ['١٢٫٥', '12.5', undefined], ['\u061c-١٬٢٥٠٫٥٠', '-1250.50', undefined], ['1250.50', '1250.50', undefined]]],
+    ['ar-AE', [['\u200e-1,250.50', '-1250.50', undefined], ['12,500', undefined, '12500 or 12.5']]],
+  ])('of a number of somebody who writes as in %s is read as the page writes it, or asked about', async (locale, cases) => {
+    vi.resetModules()
+    const { NumberFormat } = Intl
+    vi.spyOn(Intl, 'NumberFormat').mockImplementation(function (given?: Intl.LocalesArgument, options?: Intl.NumberFormatOptions) { return new NumberFormat(given ?? locale, options) })
+    try {
+      const { faultOf: fault, read: reads } = await import('./form')
+      const slot = slotOf({ type: 'decimal', precision: 12, scale: 3 })
+      for (const [typed, sent, ways] of cases) {
+        expect([typed, fault(slot, typed, '')]).toEqual([typed, ways === undefined ? undefined : `“${typed}” can be read in two ways. Write ${ways}.`])
+        if (sent !== undefined) expect([typed, reads(slot, typed).value]).toEqual([typed, sent])
+      }
+    } finally {
+      vi.restoreAllMocks()
+      vi.resetModules()
+    }
+  })
+
   it('is nothing for what the service takes, which is sent as the service writes it', () => {
     const right: readonly (readonly [Partial<FieldDoc> & { type: string }, string, unknown])[] = [
       [{ type: 'int' }, ' 007 ', 7],

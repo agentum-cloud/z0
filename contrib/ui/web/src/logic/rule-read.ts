@@ -4,15 +4,17 @@
 // What the screens of a rule and of an approval read: the record itself first, whose refusal is the screen's, and then what stands beside it, which may be
 // missing and is then said to be.
 import { type Doc, type Hypermedia, type Listing, type Result, link } from '../sdk'
-import { type Asked, VOTES, askedOf, createOf, isActivate } from './approvals'
+import { ACTIVATE, type Asked, VOTES, askedOf, createOf, isActivate } from './approvals'
 import type { RuleChange } from './actions'
 import { isTold, member, textOf } from './fields'
 import type { Wanted } from './refs'
-import { type Version, isWaiting, versionsOf } from './rule'
+import { type Version, versionsOf, waitingOf } from './rule'
 import { perClient } from './store'
 
 export const RULES = '/decisions'
 export const RULE_VERSIONS = '/decision_versions'
+/** The trail that contrib/audit keeps (docs/audit.md). */
+export const TRAIL = '/audits'
 /** Where a rule and a flow are kept, and their versions: one of them is in force, by the action every such resource has. */
 export interface Holder {
   readonly resource: 'decision' | 'flow'
@@ -45,6 +47,8 @@ export interface RuleRead {
   /** Undefined when this person may not read them. */
   readonly versions?: readonly Version[]
   readonly active?: Version
+  /** The versions that were in force once, as far as this person may know. */
+  readonly left?: ReadonlySet<string>
 }
 
 /** Whether a table is one of values, which it says itself: a permission gives an `effect`. */
@@ -85,29 +89,42 @@ async function withVersions(hm: Hypermedia, holder: Holder, rule: Doc, signal: A
 }
 
 // `async`, as every read of a screen: a path the SDK refuses is a failed screen, not a throw in the effect.
-export async function readRule(hm: Hypermedia, path: string, signal: AbortSignal): Promise<Result<RuleRead>> {
+/** `#trail` behind the path says that this person may read the trail. */
+export async function readRule(hm: Hypermedia, address: string, signal: AbortSignal): Promise<Result<RuleRead>> {
+  const [path = '', trail] = address.split('#')
   const read = await hm.get(path, { signal })
-  return read.ok ? { ...read, data: await withVersions(hm, holderAt(path), read.data, signal) } : read
+  if (!read.ok) return read
+  const holder = holderAt(path)
+  const [data, left] = await Promise.all([withVersions(hm, holder, read.data, signal), wereInForce(hm, holder.resource, trail !== undefined, textOf(read.data, 'id'))])
+  return { ...read, data: { ...data, left } }
 }
 
-/** How many of the newest versions are looked at for one that waits, each with the whole of its table. */
+/** How many of the newest versions are looked at for one that waits, each with the whole of its table; and how many activations for one that was left. */
 const NEWEST = 50
-const itemsOf = (page: unknown): readonly Doc[] => (typeof page === 'object' && page !== null && 'items' in page && Array.isArray(page.items) ? (page.items as unknown[]).filter((one): one is Doc => typeof one === 'object' && one !== null) : [])
+const itemsOf = (page: Result<unknown>): readonly Doc[] => (page.ok && typeof page.data === 'object' && page.data !== null && 'items' in page.data && Array.isArray(page.data.items) ? (page.data.items as unknown[]).filter((one): one is Doc => typeof one === 'object' && one !== null) : [])
+
+/** The versions that were in force once, by the trail of contrib/audit, for whoever may read it (`mayTrail`); of a rule, or of a flow, or of all of them. */
+async function wereInForce(hm: Hypermedia, resource: Holder['resource'], mayTrail: boolean, record?: string): Promise<ReadonlySet<string>> {
+  if (!mayTrail) return new Set()
+  const read = await hm.json(`${TRAIL}?${new URLSearchParams({ resource, action: ACTIVATE, ...(record === undefined ? {} : { record_id: record }), sort: '-created_at', limit: String(MOST) }).toString()}`)
+  return new Set(
+    itemsOf(read).flatMap((entry) => {
+      const changes = member(entry, 'changes')
+      const pointer = typeof changes === 'object' && changes !== null ? member(changes, 'active_version_id') : undefined
+      return Array.isArray(pointer) ? pointer.filter((id) => typeof id === 'string') : []
+    }),
+  )
+}
 
 /**
  * The ids of the rules that have a version which waits to be put in force; undefined when that cannot be read. The versions are read as plain JSON: nothing is
  * done with them here, and the service then asks no rule what may be.
  */
-export async function waitingRules(hm: Hypermedia): Promise<ReadonlySet<string> | undefined> {
-  const [rules, versions] = await Promise.all([hm.list(`${RULES}?limit=200`, { pages: 10 }), hm.json(`${RULE_VERSIONS}?${new URLSearchParams({ sort: '-created_at', limit: String(NEWEST) }).toString()}`)])
+export async function waitingRules(hm: Hypermedia, mayTrail: boolean): Promise<ReadonlySet<string> | undefined> {
+  const [rules, versions, left] = await Promise.all([hm.list(`${RULES}?limit=200`, { pages: 10 }), hm.json(`${RULE_VERSIONS}?${new URLSearchParams({ sort: '-created_at', limit: String(NEWEST) }).toString()}`), wereInForce(hm, 'decision', mayTrail)])
   if (!rules.ok || !versions.ok) return undefined
-  const byId = new Map(rules.data.items.map((rule) => [textOf(rule, 'id'), rule]))
-  return new Set(
-    itemsOf(versions.data).flatMap((version) => {
-      const rule = byId.get(textOf(version, 'decision_id'))
-      return rule !== undefined && isWaiting(rule, version) ? [textOf(rule, 'id')] : []
-    }),
-  )
+  const all = itemsOf(versions)
+  return new Set(rules.data.items.filter((rule) => waitingOf(rule, all.filter((version) => textOf(version, 'decision_id') === textOf(rule, 'id')), left).length > 0).map((rule) => textOf(rule, 'id')))
 }
 
 /** One version, and its rule when this person may read it. */

@@ -355,13 +355,13 @@ function DurationInput({ field, held, onChange, onBlur, inputRef, invalid, neede
   )
 }
 
-/** What changes a field that no form writes: the actions that this person may do, else those that the rules keep for somebody else, with the line that says so. */
+/** What changes a field that no form writes: the actions that this person may do, else those that the rules refuse them, with the line that says so. */
 function whyStrict(field: FieldDoc, doc: Doc): string {
   const by = actionsOf(doc).filter(({ control, fields }) => control.sets === field.name || fields.some(({ name }) => name === field.name))
   if (by.length > 0) return t('form.why-strict-by', { actions: by.map(({ label }) => label).join(', ') })
   const kept = keptOf(doc).filter(({ sets }) => sets === field.name)
   if (kept.length === 0) return t('form.why-strict')
-  return kept.map(({ label, row }) => t(row === undefined ? 'form.why-strict-none' : 'form.why-strict-kept', { action: label, ...(row === undefined ? {} : { rule: rowText(row) }) })).join(' ')
+  return kept.map(({ label, row }) => t(row === undefined ? 'form.why-strict-default' : 'form.why-strict-kept', { action: label, ...(row === undefined ? {} : { rule: rowText(row) }) })).join(' ')
 }
 
 /** A field that this form does not write: its value, and why. */

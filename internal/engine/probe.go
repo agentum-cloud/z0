@@ -4,6 +4,7 @@
 package engine
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -34,7 +35,7 @@ type Denied struct {
 }
 
 // Step is what the document of one record says of a step that the state of the record takes and the rows refuse this caller now: the table and the row
-// that refuse it, both "" where naming the row would tell what the caller may not read.
+// that refuse it.
 type Step struct{ Table, Row string }
 
 // Refused is the [Step] op of record id of resource, which Has leaves out and which waits for nobody's approval: an action that moves a field, of the one
@@ -261,23 +262,25 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	return false, false, nil, writable, err
 }
 
-// refusedStep is what the document of old says of a step that the refusal ref keeps from the caller, nil where nothing can be said: the refusal is not the
-// rows' own (a claim of a module, a rule that failed); a row could not be judged on the record as the caller sees it, which is what the probe judges, so
-// the write may pass on the stored one; or nobody asks, for a visitor is asked for a token and never told what a rule holds. The row is named as the 403
-// names it, and only where what decides that it is this one is told to the caller already ([model.Resource.Tells]).
-// Law: Controls.told_same
+// refusedStep is what the document of old says of a step that the caller has no control for, whose refusal is ref: the row that refuses it, as the facts told to
+// them have it on the record the step leaves and on the stored one, which is then the row of the 403. It is nil where those facts do not settle both
+// ([model.Resource.Tells]), so that the step stands in the document, or does not, by nothing the caller may not read; and where no row had a word in it (a
+// module's claim, a rule that failed) or nobody asks: a visitor is asked for a token and never told what a rule holds. The Hook of the resource is not run.
+// Law: Controls.refused_is_so
 func refusedStep(ctx context.Context, rd *reader, r model.Resource, ref *model.Refusal, old, rec model.Record, asks []model.Request) (*Step, error) {
-	if a := model.ActorFrom(ctx); a.ID == "" || a.Anonymous || !byRows(ref) || ref.Why.Code == model.CodeUndetermined {
+	if a := model.ActorFrom(ctx); a.ID == "" || a.Anonymous || r.Tells == nil || !byRows(ref) || len(asks) != 1 {
 		return nil, nil
 	}
-	told, err := ofRefusal(ctx, rd, r, r.Tells, ref.Why.Row, old, rec, asks)
-	if err != nil {
+	row := ""
+	told, err := askAgain(ctx, rd, r, old, rec, asks, func(ctx context.Context, rd model.Reader, req model.Request, one model.Record, holds func(model.Cond) (bool, error)) (bool, error) {
+		its, told, err := r.Tells(ctx, rd, req, one, holds)
+		row = cmp.Or(row, its)
+		return told, err
+	})
+	if err != nil || !told || row == "" {
 		return nil, err
 	}
-	if !told {
-		return &Step{}, nil
-	}
-	return &Step{Table: ref.Why.Table, Row: ref.Why.Row}, nil
+	return &Step{Table: ref.Why.Table, Row: row}, nil
 }
 
 // writableOf is the `writable` member of the patch control of rec, which the rule allowed: nil (no member) when the rule said nothing of
@@ -308,21 +311,45 @@ func writableOf(r model.Resource, rd *reader, rec model.Record) ([]string, error
 	return w.Names(names, rd.mask, holds)
 }
 
-// Probe is the probe of the document of a write's answer: it reads the record id of r, in any state, in a View of s and says
-// which of its offered controls the rule denies now. An error is returned for the caller to ignore: the answer of a write that is
+// Probe is the probe of the document of a write's answer: it reads the record id of r, in any state, in a View of s and says which of its offered controls the
+// rule denies now. It is asked of the record as a get shows it to the caller, as [GetExpand] asks it, so the answer of a write says what the read of the same
+// record says; one that the caller cannot get any more offers nothing. An error is returned for the caller to ignore: the answer of a write that is
 // committed is not to fail for a hint.
 func Probe(ctx context.Context, s model.Store, r model.Resource, id string, offers Offers) (Denied, error) {
 	var d Denied
 	err := s.View(ctx, func(tx model.Tx) error {
-		rec, ok, err := tx.Get(r.Name, id)
-		if err != nil || !ok {
+		p := newProber(tx, offers)
+		rec, ok, shown, err := getMask(ctx, tx, r, id, true)
+		if _, refused := errors.AsType[*model.Refusal](err); refused || err == nil && !ok {
+			if rec, ok, err = tx.Get(r.Name, id); err != nil || !ok {
+				return err
+			}
+			d = p.none(r, id, rec)
+			return nil
+		}
+		if err != nil {
 			return err
 		}
-		p := newProber(tx, offers)
-		if err = p.record(ctx, r, rec); err == nil {
+		one := []model.Record{rec}
+		if err = mask(tx, r, one, shown); err != nil {
+			return err
+		}
+		if err = p.record(ctx, r, one[0]); err == nil {
 			d = p.result()
 		}
 		return err
 	})
 	return d, err
+}
+
+// none denies every operation that a document offers for rec.
+func (p *prober) none(r model.Resource, id string, rec model.Record) Denied {
+	if p == nil {
+		return Denied{}
+	}
+	ops := map[model.Op]bool{}
+	for _, op := range p.offers(r.Name, rec) {
+		ops[op] = true
+	}
+	return Denied{ops: map[deniedKey]map[model.Op]bool{{r.Name, id}: ops}}
 }

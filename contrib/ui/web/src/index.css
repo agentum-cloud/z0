@@ -164,6 +164,7 @@ html:has([data-sonner-toast]) [data-list] {
 /* On a phone a toast has a place of its own (components/toasts.tsx): in the bar of the actions, which grows by it, or in a band at the foot of the window, and the
    page is longer by that, so that nothing it has stays under it. */
 html[style*='--told']:not(:has([data-over='true'])) {
+  scroll-padding-bottom: calc(var(--told) + 1rem); /* (what has the focus stops over it) */
   #content {
     padding-bottom: calc(var(--told) + 1.5rem);
   }

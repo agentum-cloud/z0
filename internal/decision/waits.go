@@ -82,6 +82,9 @@ func (j *Judge) Waits(resource string) model.WaitsFunc {
 			return false, err
 		}
 		w := &word{sight: sight{j: j, ctx: ctx, rd: rd, p: p, req: req, cr: cr, holds: holds, once: true}, rec: rec, inputs: map[string]bool{}}
+		if model.IsProbe(ctx) {
+			w.probed = req.Old
+		}
 		if err := w.approved(); err != nil {
 			return false, err
 		}
@@ -93,54 +96,64 @@ func (j *Judge) Waits(resource string) model.WaitsFunc {
 	}
 }
 
-// Tells says of a request that the rows have just refused whether the document of the record may say which row it was ([model.Resource.Tells]); the
-// arguments are those of [Judge.Waits]. A 403 names the row to whoever sends the request; a document that names it says it to whoever reads the record, so it
-// says no more than the caller could compute: the rows that decide which one is named are each TRUE or FALSE by the facts told to them, or read no other.
-// These are the deny rows up to the one named when told facts make that one TRUE, and every row of the table when they do not (it could not be judged, or no
-// row refused).
-// Law: Controls.told_same
-func (j *Judge) Tells(resource string) model.WaitsFunc {
-	return func(ctx context.Context, rd model.Reader, req model.Request, rec model.Record, row string, holds func(model.Cond) (bool, error)) (bool, error) {
-		if row == "" || req.Actor == "" || req.Anonymous || ctx.Value(activatingKey{}) != nil {
-			return false, nil
+// Tells is which row refuses req on the record rec as the facts told to its caller have it ([model.Resource.Tells]). A 403 names a row to whoever sends the
+// request; the document of a record names it to whoever reads the record, so it says no more than that reader could compute.
+// Law: Controls.refused_tells_nothing_new
+func (j *Judge) Tells(resource string) model.TellsFunc {
+	return func(ctx context.Context, rd model.Reader, req model.Request, rec model.Record, holds func(model.Cond) (bool, error)) (string, bool, error) {
+		if req.Actor == "" || req.Anonymous || ctx.Value(activatingKey{}) != nil { // nobody asks, or by another table than the one in force
+			return "", false, nil
 		}
 		_, p, err := j.inForce(rd, resource)
 		if err != nil || p == nil || p.Closed != "" {
-			return false, err
+			return "", false, err
 		}
 		cr, err := credentialFor(ctx, rd, req.Actor, p.owner)
 		if err != nil {
-			return false, err
+			return "", false, err
 		}
-		w := &word{sight: sight{j: j, ctx: ctx, rd: rd, p: p, req: req, cr: cr, holds: holds, once: true}, rec: rec, inputs: map[string]bool{}, run: p, runs: req}
-		if told, err := w.fieldsTold(); err != nil || !told {
-			return false, err
+		w := &word{sight: sight{j: j, ctx: ctx, rd: rd, p: p, req: req, cr: cr, holds: holds, once: true, probed: req.Old}, rec: rec, inputs: map[string]bool{}, run: p, runs: req}
+		if m, ok := p.res.ActionByName(req.Action); ok {
+			w.given = m.Input // the probe leaves them out, and the request brings them
 		}
-		return w.names(row)
+		return w.refusing()
 	}
 }
 
-// names is [Judge.Tells] of the rows.
-func (w *word) names(row string) (bool, error) {
+// refusing is the row that the told facts say refuses the request, the one a 403 names: the first deny row that is TRUE, every deny row before it settled; or
+// [rowDefault], when every row is FALSE. It is "" and told when they say that a row allows it, and not told when a row they do not settle has a part in it, or one
+// that is unknown to everybody.
+// Law: Controls.refused_is_so
+func (w *word) refusing() (row string, told bool, err error) {
+	if told, err := w.fieldsTold(); err != nil || !told {
+		return "", false, err
+	}
 	env := FactsOf(w.p.res, w.req, w.cr).env(w.p.res)
-	before := true // whether every deny row so far is settled by what is told
-	all := true
+	allowed, unsure, unknown := false, false, false // by an allow row; whether one of them is not FALSE for sure; whether a deny row is unknown
 	for i := range w.p.rows {
 		r := &w.p.rows[i]
 		v, settled, err := w.settles(env, r)
-		if err != nil {
-			return false, err
-		}
-		all = all && settled
-		if r.then.Effect != deny {
-			continue
-		}
-		before = before && settled
-		if r.key == row && v == model.TriTrue {
-			return before, nil
+		switch {
+		case err != nil:
+			return "", false, err
+		case r.then.Effect != deny:
+			allowed = allowed || v == model.TriTrue
+			unsure = unsure || v == model.TriUnknown
+		case !settled:
+			return "", false, nil
+		case v == model.TriTrue:
+			return r.key, true, nil
+		default:
+			unknown = unknown || v == model.TriUnknown
 		}
 	}
-	return all, nil
+	switch {
+	case unknown || unsure && !allowed:
+		return "", false, nil
+	case allowed:
+		return "", true, nil
+	}
+	return rowDefault, true, nil
 }
 
 // settles is what the told facts make of the row r, and whether they alone do.
@@ -177,6 +190,7 @@ type word struct {
 	run    *Plan           // the plan with the inputs of the run that everybody else approved
 	runs   model.Request   // the request of that run
 	inputs map[string]bool // whether each input is told, as far as it was asked
+	given  []string        // the fields that the request brings and the probe does not know: none is told
 }
 
 // approved makes the run: it cites a request that is no record's, and each input that reads the request is what the votes on it would make it.
@@ -428,6 +442,9 @@ func (w *word) ref(slot, f string) (bool, error) {
 	case "request":
 		return f != "writers", nil
 	case "new", "old", condition.RecordSlot:
+		if slot != "old" && slices.Contains(w.given, f) {
+			return false, nil
+		}
 		if slot == "new" && w.req.Op == model.OpCreate { // the caller's own body
 			return true, nil
 		}

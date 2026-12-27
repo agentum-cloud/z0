@@ -27,10 +27,10 @@ import { MeContext, makersOf, throughOf } from '../logic/actors'
 import { ACTIVATE } from '../logic/approvals'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
-import { clip, isTold, member, spaced, textOf, words } from '../logic/fields'
+import { clip, hasMember, isTold, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { type Version, isWaiting, warningsOf } from '../logic/rule'
-import { type Holder, RULE_VERSIONS, type RuleRead, changeOfVersion, holderOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
+import { type Version, waitingOf, warningsOf } from '../logic/rule'
+import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, holderOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
@@ -71,8 +71,13 @@ function Held({ holder, version, resource }: { holder: Holder; version: Doc; res
 }
 
 const madeOn = (doc: Doc): string => timeText(textOf(doc, 'created_at'))
+/** How the reason begins that the start of the app gives a version it puts in force itself (seedReason of internal/decision); the digits behind it tell a person nothing. */
+const OF_THE_START = 'put in force by the start'
 /** Why a version was made, as whoever made it says. */
-export const reasonOf = (version: Doc): string => clip(textOf(version, 'reason'))
+export const reasonOf = (version: Doc): string => {
+  const reason = textOf(version, 'reason')
+  return !hasMember(version, 'created_by') && reason.startsWith(OF_THE_START) ? t('rule.of-the-start') : clip(reason)
+}
 
 /** The frame of both: a name, what it is, what can be done with it, and the parts. */
 export function Page({ name, about, buttons, foot, children }: { name: string; about: ReactNode; buttons?: ReactNode; foot?: ReactNode; children: ReactNode }) {
@@ -96,11 +101,11 @@ export function Page({ name, about, buttons, foot, children }: { name: string; a
 
 /**
  * The rules, and which of them have a version that waits: as many as an app has, one for each resource, and its tables of values. `#versions` behind the path says
- * that this person may read the versions.
+ * that this person may read the versions, and `#versions,trail` that they may read the trail too.
  */
 async function readRules(hm: Hypermedia, address: string, signal: AbortSignal) {
   const [path = '', versions] = address.split('#')
-  const [read, waiting] = await Promise.all([hm.list(`${path}?limit=200`, { pages: 10, signal }), versions === undefined ? undefined : waitingRules(hm)])
+  const [read, waiting] = await Promise.all([hm.list(`${path}?limit=200`, { pages: 10, signal }), versions === undefined ? undefined : waitingRules(hm, versions.endsWith('trail'))])
   return read.ok ? { ...read, data: { ...read.data, waiting: waiting ?? new Set<string>() } } : read
 }
 
@@ -134,7 +139,8 @@ const NO_RULES = { items: [] as readonly Doc[], waiting: new Set<string>() as Re
 /** Every rule of the app: who may do what with each resource, and then the tables of values. */
 export function RulesView({ plural, title }: { plural: string; title: string }) {
   useTitle(title)
-  const loaded = useLoad(`/${plural}${use(MeContext).lists.has(RULE_VERSIONS) ? '#versions' : ''}`, readRules)
+  const { lists } = use(MeContext)
+  const loaded = useLoad(`/${plural}${!lists.has(RULE_VERSIONS) ? '' : lists.has(TRAIL) ? '#versions,trail' : '#versions'}`, readRules)
   const { items, waiting } = loaded.state === 'ready' ? loaded.data : NO_RULES
   return (
     <div data-home tabIndex={-1} className="flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-6 outline-none">
@@ -252,7 +258,8 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
   const controls = Object.entries(known._controls ?? {}).filter(([one]) => one !== ACTIVATE)
   const target = { doc: { ...known, _controls: Object.fromEntries(controls) }, fields: known._fields ?? [], called: name }
   const unread = unreadOf({ ...read, rule: known })
-  const waiting = (versions ?? []).filter(({ doc }) => isWaiting(known, doc))
+  const docs = waitingOf(known, (versions ?? []).map(({ doc }) => doc), read.left ?? new Set())
+  const waiting = (versions ?? []).filter(({ doc }) => docs.includes(doc))
   const [newest] = waiting
   return (
     <Actors ids={ids}>
@@ -332,7 +339,7 @@ function useKnown(doc: Doc): Doc | undefined {
 
 /** The rule of a resource, a table of values, or a flow: what is in force now. */
 export function RuleView({ plural, id, title, children }: ViewProps & Pick<WholeProps, 'children'>) {
-  const loaded = useLoad(`/${plural}/${id}`, readRule)
+  const loaded = useLoad(`/${plural}/${id}${use(MeContext).lists.has(TRAIL) ? '#trail' : ''}`, readRule)
   switch (loaded.state) {
     case 'loading':
       return <Loading />

@@ -153,16 +153,15 @@ describe('a step that is somebody else’s', () => {
     return said
   }
 
-  it('is said in the words of the row that keeps it, and with no words of a row where the document has none', async () => {
-    expect(await note({ ...full, _refused: [step] })).toBe('Not yours to do“Pay”: Only an owner pays.')
-    expect(await note({ ...full, _controls: {}, _refused: [{ name: 'pay', sets: 'status' }] })).toBe('Not yours to do“Pay”: the rules do not let you.')
+  it('is said in the words of the row that keeps it', async () => {
+    expect(await note({ ...full, _refused: [step] })).toBe('Not possible for you now“Pay”: Only an owner pays.')
   })
 
   it('that no row allows is said only to whoever finds no step of their own, and none is made up', async () => {
     const nobodys = [{ ...step, row: 'default' }]
     expect(Object.keys(full._controls)).toContain('cancel')
     expect(await note({ ...full, _refused: nobodys })).toBeUndefined()
-    expect(await note({ ...full, _controls: {}, _refused: nobodys })).toBe('Not yours to do“Pay”: the rules do not let you.')
+    expect(await note({ ...full, _controls: {}, _refused: nobodys })).toBe('Not possible for you now“Pay”: no rule allows it.')
     expect(await note({ ...full, _controls: {} })).toBeUndefined()
   })
 })

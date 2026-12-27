@@ -143,13 +143,9 @@ func (h resourceHandler) approvable(req *http.Request, op operation) map[string]
 }
 
 // refusedDoc is what the document says of a step of the record that the rows refuse this caller, which has no control: its name, the field it moves, and the
-// table and the row of the 403 where they may be told.
+// table and the row of the 403.
 func refusedDoc(op operation, step engine.Step) map[string]any {
-	d := map[string]any{"name": op.Name, "sets": op.Action.Field}
-	if step.Row != "" {
-		d["decision"], d["row"] = step.Table, step.Row
-	}
-	return d
+	return map[string]any{"name": op.Name, "sets": op.Action.Field, "decision": step.Table, "row": step.Row}
 }
 
 // cite gives the control c of op the header that runs it with the approval_request this read cites, when that request is for op: a client sends

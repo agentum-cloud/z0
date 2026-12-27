@@ -99,7 +99,7 @@ interface Service {
 }
 
 /** Opens a page of the app over a service that holds these records. A record it is not given is one this person may not read. */
-function open(path: string, { rule: aRule, versions = [], quote: aQuote, requests = [], votes = [], vote = mayVote, ask = {}, answers, write = () => ({ status: 201, body: { id: uuid(99), _links: {} } }) }: Service) {
+function open(path: string, { rule: aRule, versions = [], quote: aQuote, requests = [], votes = [], vote = mayVote, ask = {}, answers, write = () => ({ status: 201, body: { id: uuid(99), _links: {} } }) }: Service, mayTrail = false) {
   window.history.replaceState(null, '', `/app${path}`)
   const records = new Map<string, Json>([...versions.map((one) => [`/decision_versions/${String(one['id'])}`, one] as const), ...requests.map((one) => [`/approval_requests/${String(one['id'])}`, one] as const)])
   if (aRule !== undefined) records.set(`/decisions/${RULE}`, aRule)
@@ -137,7 +137,7 @@ function open(path: string, { rule: aRule, versions = [], quote: aQuote, request
         return problemOf(404, 'Not Found', 'no such record', 'not_found')
     }
   })
-  render(<App config={config} transport={transport} />)
+  render(<App config={mayTrail ? { ...config, lists: [...(config.lists ?? []), { path: '/audits', label: 'Audit trail', one: 'entry of the audit trail' }] } : config} transport={transport} />)
   return { asked, writes: () => asked.filter(({ init }) => init.method !== 'GET').map(({ path: to, init: { body, headers } }) => ({ path: to, body: JSON.parse(typeof body === 'string' ? body : '{}') as Json, headers: new Headers(headers) })) }
 }
 
@@ -195,46 +195,64 @@ describe('a rule', () => {
     expect((await part('Refused when')).textContent).toContain('{"field":"discount_pct","sounds_like":"ten"}')
   })
 
-  it('says of a version that waits that it does: at its rule, in the list, in the menu and on its own page; and of one that was passed over nothing', async () => {
-    const written = [version(THIRD, '2026-12-03T10:00:00Z', NEXT_TABLE), version(SECOND, '2026-12-02T10:00:00Z', NOW_TABLE)]
-    /** The rule was written last at this time: by the activation of the second version, or by one of the third that was taken back. */
-    const service = (at: string) => {
-      const mine = { ...rule(RULE_SEEN), updated_at: at }
+  it('says of a newer version that is not in force that it waits: at its rule, in the list, in the menu and on its own page', async () => {
+    const written = [version(THIRD, '2026-12-03T10:00:00Z', NEXT_TABLE), version(SECOND, '2026-12-02T10:00:00Z', NOW_TABLE), version(FIRST, '2026-12-01T10:00:00Z', NOW_TABLE)]
+    /** The second is in force, and the rule was written again since, as by a new description; `trail` is what the trail has of its activations. */
+    const service = (more: object = {}, trail: readonly (readonly [string | null, string])[] = []) => {
+      const mine = { ...rule(RULE_SEEN), updated_at: '2026-12-04T10:00:00Z', ...more }
       const answers = (a: Asked): Answer | undefined => {
         if (a.path === '/decisions') return collectionOf('/decisions', [{ name: 'name', type: 'string', title: true }], [mine])
+        if (a.path === '/audits') return { body: { items: trail.map((pointer) => ({ changes: { active_version_id: pointer } })) } }
         return a.path === '/decision_versions' && !a.query.has('decision_id') ? { body: { items: written } } : undefined
       }
       return { rule: mine, versions: written, answers }
     }
-    const system = () => screen.findByRole('button', { name: /^System/ })
-    open('/decisions', service('2026-12-02T10:00:00Z'))
-    const row = (await screen.findByRole('list', { name: 'Who may do what' })).textContent
-    expect(row).toBe('QuoteA version waits')
+    const listed = async () => (await screen.findByRole('list', { name: 'Who may do what' })).textContent
+    open('/decisions', service())
+    expect(await listed()).toBe('QuoteA newer version is not in force')
     const menu = within(screen.getByRole('navigation', { name: 'Main menu' }))
-    expect(await menu.findByRole('link', { name: 'Rules 1 has a version that is not in force yet' })).toBeTruthy()
-    fireEvent.click(await system())
-    expect((await system()).getAttribute('aria-label')).toBe('System 1 has a version that is not in force yet')
+    expect(await menu.findByRole('link', { name: 'Rules 1 has a newer version that is not in force' })).toBeTruthy()
+    fireEvent.click(menu.getByRole('button', { name: /^System/ }))
+    expect(menu.getByRole('button', { name: 'System 1 has a newer version that is not in force' })).toBeTruthy()
     cleanup()
-    open(`/decisions/${RULE}`, service('2026-12-02T10:00:00Z'))
+    open(`/decisions/${RULE}`, service())
     const said = await screen.findByRole('note')
-    expect(said.textContent).toContain('Version 2 is not in force yet')
+    expect(said.textContent).toContain('Version 3 is newer, and not in force')
     expect(within(said).getByRole('link').getAttribute('href')).toBe(`/app/decision_versions/${THIRD}`)
     expect(main()).toContain('No page of the app writes a rule.')
     cleanup()
-    open(`/decision_versions/${THIRD}`, service('2026-12-02T10:00:00Z'))
+    open(`/decision_versions/${THIRD}`, service())
     await waitFor(() => { expect(main()).toContain('Not in force') })
     cleanup()
-    open('/decisions', service('2026-12-04T10:00:00Z'))
-    expect((await screen.findByRole('list', { name: 'Who may do what' })).textContent).toBe('Quote')
+    open('/decisions', service({ active_version_id: THIRD }))
+    expect(await listed()).toBe('Quote') // the older two do not wait
     cleanup()
-    open(`/decisions/${RULE}`, service('2026-12-04T10:00:00Z'))
+    open(`/decisions/${RULE}`, service({ active_version_id: undefined, _controls: {} })) // (which one is in force is hidden, so nobody can say that this one is not)
+    await waitFor(() => { expect(main()).toContain('Versions') })
+    expect(screen.queryByRole('note')).toBeNull()
+    cleanup()
+    // one that was in force and was left does not wait, for whoever may read the trail that says so
+    const left = service({}, [[THIRD, SECOND], [SECOND, THIRD], [null, SECOND]])
+    open('/decisions', left, true)
+    expect(await listed()).toBe('Quote')
+    cleanup()
+    open(`/decisions/${RULE}`, left, true)
     await part('Refused when')
     expect(screen.queryByRole('note')).toBeNull()
     cleanup()
-    const seen = service('2026-12-02T10:00:00Z')
-    open(`/decisions/${RULE}`, { ...seen, rule: { ...seen.rule, active_version_id: undefined, _controls: {} } }) // (which one is in force is hidden, so nobody can say that this one is not)
-    await waitFor(() => { expect(main()).toContain('Versions') })
-    expect(screen.queryByRole('note')).toBeNull()
+    open(`/decisions/${RULE}`, service({}, [[null, SECOND]]), true)
+    expect((await screen.findByRole('note')).textContent).toContain('Version 3 is newer')
+  })
+
+  it('has its first version made by the app itself, in words and without the digits of the reason', async () => {
+    const reason = `put in force by the start by the declaration of the owners ${'0'.repeat(64)} (request ${REQUEST})`
+    open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, NOW_TABLE, { reason, created_by: undefined })] })
+    const [first] = within(await screen.findByRole('list', { name: 'Versions' })).getAllByRole('listitem')
+    expect(first?.textContent).toContain('The first rules, put in force when the app was installed.')
+    expect(main()).not.toContain('declaration')
+    cleanup()
+    open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, NOW_TABLE, { reason })] }) // (what a person writes is theirs)
+    await waitFor(() => { expect(main()).toContain('declaration of the owners') })
   })
 
   it('says that a program wrote a version with the sign-in of a person, and names the agent that had its own', async () => {

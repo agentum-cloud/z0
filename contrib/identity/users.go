@@ -37,7 +37,7 @@ func (User) Actor() bool { return true }
 func (User) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Email("email").MaxLen(maxEmail).Unique().Filter().Immutable().Comment("The address, in lower case: what the person signs in with. No two users have the same."),
-		z0.Bool("person").Default(true).Immutable().Label("Is a person, and no program").Comment("The kind of the user, set at the create and never changed: true a person, who signs in; false a client's actor (an agent, a service), which never holds a person's login (identity.can_login). The rows of user judge a create with it."),
+		z0.Bool("person").Default(true).Immutable().Label("Is a person, and no program").Comment("The kind of the user, set at the create and never changed: true a person, who signs in; false a client's actor (an agent, a service), which never holds a person's login (identity.can_login). The rows of user judge a create with it."), //mutant:equivalent negate-bool the module alone makes a user (userOnly), and createUser always writes person: no create falls to the default
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().HookSet().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
 		z0.Time("mfa_confirmed_at").Generated().Label("Second factor on since").Comment("The newest confirmation of the user's live second factors (the authenticator confirmed, each passkey not deleted), empty when none is on: kept by a trigger of the database after every write of a factor and every mark, read-only to the API. A row of session reads it with count(user ...)."),
