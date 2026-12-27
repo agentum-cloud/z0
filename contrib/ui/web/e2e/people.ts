@@ -40,7 +40,7 @@ export async function arrange(page: Page, what: 'mail' | 'end', about: Readonly<
 }
 
 /** What the newest mail to the address is about: a code, or the link of an invitation. */
-export const mailed = (page: Page, to: string, purpose: 'invite' | 'reset') => arrange(page, 'mail', { to, purpose })
+export const mailed = (page: Page, to: string, purpose: 'invite' | 'reset' | 'verify') => arrange(page, 'mail', { to, purpose })
 
 /** The owner does something through the API, as a program of theirs does with a login of this minute. */
 export async function byOwner(page: Page, path: string, data: object = {}): Promise<void> {
@@ -86,12 +86,21 @@ async function keep(page: Page, who: Person, name: string): Promise<void> {
   expect((await page.request.post(`/test/passkey?${new URLSearchParams({ id: who.id, name }).toString()}`)).status()).toBe(200)
 }
 
-/** Gives the browser an authenticator that says yes to everything: in Chromium alone. */
-export async function authenticator(page: Page): Promise<void> {
+/** Opens the page of an account to make, from the sign-in, and sends the address with a password. */
+export async function signUp(page: Page, email: string, word = PASSWORD): Promise<void> {
+  await page.goto('/app/notes')
+  await page.getByRole('link', { name: 'Create an account' }).click()
+  await heading(page, 'Create an account')
+  await fill([page.getByLabel('Email'), email], [page.getByLabel('Password', { exact: true }), word])
+  await page.getByRole('button', { name: 'Send the code' }).click()
+}
+
+/** Gives the browser an authenticator that says yes to everything, or, with nobody there, one that waits: in Chromium alone. */
+export async function authenticator(page: Page, there = true): Promise<void> {
   const devtools = await page.context().newCDPSession(page)
   await devtools.send('WebAuthn.enable')
   await devtools.send('WebAuthn.addVirtualAuthenticator', {
-    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: true },
+    options: { protocol: 'ctap2', transport: 'internal', hasResidentKey: true, hasUserVerification: true, isUserVerified: true, automaticPresenceSimulation: there },
   })
 }
 
@@ -433,6 +442,36 @@ export const PAGES: readonly SignInPage[] = [
       await page.goto(application())
       await password(page, await person(page))
       await heading(page, 'Allow access?')
+    },
+  },
+  {
+    name: 'sign-up',
+    show: async (page) => {
+      await page.goto('/app/notes')
+      await page.getByRole('link', { name: 'Create an account' }).click()
+      await heading(page, 'Create an account')
+    },
+  },
+  {
+    name: 'sign-up-refused',
+    show: async (page, watch) => {
+      watch.forgive(/400/)
+      await signUp(page, address(), 'password')
+      await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'sign-up-code',
+    show: async (page) => {
+      await signUp(page, address())
+      await heading(page, 'Look at your mail')
+    },
+  },
+  {
+    name: 'second-factor-lost',
+    show: async (page, watch) => {
+      await PAGES[3]?.show(page, watch)
+      await page.getByText('You have none of these any more?').click()
     },
   },
   {

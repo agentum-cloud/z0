@@ -17,7 +17,7 @@ import (
 )
 
 // The sign-up mode of a client (Accounts.lean doors_of_mode, account_through_admitted_door, global_switch_bypasses, picked_mode_breaks,
-// default_mode_breaks): each client carries closed, invitation_only or open, picked at its create with no default; a sign-up through a client is admitted
+// open_default_breaks): each client carries closed, invitation_only or open; one that an admin or the deploy makes without is invitation_only; a sign-up through a client is admitted
 // by open alone, an accepted invitation by invitation and open; a registered client and a metadata-document client have none and admit nothing.
 
 // newProviderInviteRig is the app of a provider (an Issuer) that lists the mail plugin and the invitations, whose rows of oauth_client let anyone
@@ -158,38 +158,46 @@ func TestSignupModeDoors(t *testing.T) {
 	}
 }
 
-// Law: Accounts.picked_mode_breaks
-// Law: Accounts.default_mode_breaks. A create through the API with no mode is the Hook's 422 on /signup (required: the column is
-// nullable for a registered client, so the engine cannot ask for it) and writes no row: no default stands in for the admin's choice. A create with a
-// mode stores it, and an admin's patch changes it; a value that is no mode is a 400.
-func TestClientCreateNeedsSignupMode(t *testing.T) {
+// A create through the API that leaves the mode out, or null, makes a client by invitation: an accept goes through it and a sign-up does not. A create with a mode
+// stores it, and an admin's patch changes it; a value that is no mode is a 400. The default is of a create alone: a patch that clears the mode leaves none, and
+// so does a replace that leaves it out, whatever the client had, so that no door opens by it; one that names a mode has it. A row that admits closed alone
+// refuses the create that says nothing.
+//
+// Law: Accounts.default_is_by_invitation
+// Law: Accounts.no_word_no_door
+func TestAClientMadeWithNoModeIsByInvitation(t *testing.T) {
 	t.Parallel()
 	r := newProviderInviteRig(t)
 	body := func(name, extra string) string {
 		return `{"name":"` + name + `","redirect_uris":["https://app.example.com/cb"],"allowed_scopes":"notes:read"` + extra + `}`
 	}
-	for name, c := range map[string]struct {
-		extra  string
-		status int
-	}{"no mode": {"", 422}, "a null mode": {`,"signup_mode":null`, 422}, "a mode that is none": {`,"signup_mode":"sometimes"`, 400}} {
-		got, out, _ := r.do(t, "POST", "/oauth_clients", r.admin, body(name, c.extra))
-		if got != c.status || !strings.Contains(fmt.Sprint(out), "signup_mode") {
-			t.Errorf("a create with %s: %d %v, want %d on /signup", name, got, out, c.status)
-		}
-		if c.status == 422 && !strings.Contains(fmt.Sprint(out), "required") {
-			t.Errorf("a create with %s: %v does not say required", name, out)
-		}
+	if c, out, _ := r.do(t, "POST", "/oauth_clients", r.admin, body("no such mode", `,"signup_mode":"sometimes"`)); c != 400 || !strings.Contains(fmt.Sprint(out), "signup_mode") {
+		t.Errorf("a create with a mode that is none: %d %v", c, out)
 	}
-	if n := r.count(t, `SELECT count(*) FROM oauth_clients WHERE name IN ('no mode', 'a null mode', 'a mode that is none')`); n != 0 {
+	if n := r.count(t, `SELECT count(*) FROM oauth_clients WHERE name = 'no such mode'`); n != 0 {
 		t.Errorf("a refused create wrote %d rows", n)
 	}
-	c, out, _ := r.do(t, "POST", "/oauth_clients", r.admin, body("with a mode", `,"signup_mode":"invitation_only"`))
+	for name, extra := range map[string]string{"left out": "", "null": `,"signup_mode":null`} {
+		c, out, _ := r.do(t, "POST", "/oauth_clients", r.admin, body(name, extra))
+		cid := s(out, "client_id")
+		if c != 201 || out["signup_mode"] != "invitation_only" || r.storedMode(t, cid) != "invitation_only" {
+			t.Fatalf("a create with the mode %s: %d %v", name, c, out)
+		}
+		if code, out := r.signupVia(t, "x@example.com", cid); code != 404 {
+			t.Errorf("a sign-up through it: %d %v", code, out)
+		}
+		_, token := r.invite(t, "inv-"+strings.ReplaceAll(name, " ", "")+"@example.com")
+		if code, out := r.acceptVia(t, token, cid, ""); code != 204 {
+			t.Errorf("an accept through it: %d %v", code, out)
+		}
+	}
+	c, out, _ := r.do(t, "POST", "/oauth_clients", r.admin, body("with a mode", `,"signup_mode":"closed"`))
 	if c != 201 {
 		t.Fatalf("a create with a mode: %d %v", c, out)
 	}
 	cid := s(out, "client_id")
-	if got := r.storedMode(t, cid); got != "invitation_only" {
-		t.Errorf("the stored mode is %q, want invitation", got)
+	if got := r.storedMode(t, cid); got != "closed" {
+		t.Errorf("the stored mode is %q, want closed", got)
 	}
 	if code, out := r.patchClient(t, cid, `{"signup_mode":"open"}`); code != 200 || r.storedMode(t, cid) != "open" {
 		t.Errorf("the admin's patch to open: %d %v, now %q", code, out, r.storedMode(t, cid))
@@ -197,10 +205,28 @@ func TestClientCreateNeedsSignupMode(t *testing.T) {
 	if code, out := r.patchClient(t, cid, `{"signup_mode":"sometimes"}`); code != 400 || r.storedMode(t, cid) != "open" {
 		t.Errorf("a patch to a value that is no mode: %d %v, now %q", code, out, r.storedMode(t, cid))
 	}
-	if code, out := r.patchClient(t, cid, `{"signup_mode":null}`); code == 200 && r.storedMode(t, cid) != "" {
-		t.Errorf("a patch that cleared the mode left %q: %v", r.storedMode(t, cid), out)
-	} else if code != 200 && r.storedMode(t, cid) != "open" {
-		t.Errorf("a refused patch changed the mode to %q", r.storedMode(t, cid))
+	if code, out := r.patchClient(t, cid, `{"signup_mode":null}`); code != 200 || r.storedMode(t, cid) != "" {
+		t.Errorf("a patch that clears the mode: %d %v, now %q", code, out, r.storedMode(t, cid))
+	}
+	var id string
+	if err := r.pool.QueryRow(t.Context(), `SELECT id::text FROM oauth_clients WHERE client_id = $1`, cid).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	for _, had := range []string{"", "closed", "invitation_only", "open"} {
+		for says, want := range map[string]string{"": "", `,"signup_mode":null`: "", `,"signup_mode":"closed"`: "closed", `,"signup_mode":"invitation_only"`: "invitation_only", `,"signup_mode":"open"`: "open"} {
+			r.sql(t, `UPDATE oauth_clients SET signup_mode = nullif($1, '') WHERE id = $2`, had, id)
+			code, out, _ := r.do(t, "PUT", "/oauth_clients/"+id, r.admin, body("replaced", `,"client_id":"`+cid+`"`+says), "If-Match", r.etagOf(t, "/oauth_clients/"+id, r.admin))
+			if got := r.storedMode(t, cid); code != 200 || got != want {
+				t.Errorf("a replace of a client that was %q, with %q: %d, now %q, want %q: %v", had, says, code, got, want, out)
+			}
+		}
+	}
+	setTable(t, r.srv.URL, "oauth_client", rowsTable("", `{"key":"closed-alone","when":{"any":[{"field":"$request.action","ne":"create"},{"field":"signup_mode","eq":"closed"}]},"then":{"effect":"allow"}}`,
+		identity.RigRow("oauth_client", "module-creates-clients")))
+	for says, want := range map[string]int{"": 403, `,"signup_mode":"open"`: 403, `,"signup_mode":"closed"`: 201} {
+		if c, out, _ := r.do(t, "POST", "/oauth_clients", r.admin, body("under a row", says)); c != want {
+			t.Errorf("a create with %q where a row admits closed alone: %d %v, want %d", says, c, out, want)
+		}
 	}
 }
 

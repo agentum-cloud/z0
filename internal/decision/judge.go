@@ -400,7 +400,7 @@ func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Cr
 	if ok { // core tests the record, stored or given, against f once (admits); the judge does not read it again
 		d := shown(model.Allow(f))
 		d.Told = func(holds func(model.Cond) (bool, error)) (model.Verdict, error) {
-			return p.refuse(in, req, cr, holds, name)
+			return p.refuse(in, req, cr, holds, holds, name)
 		}
 		return d, nil
 	}
@@ -410,7 +410,16 @@ func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Cr
 			holds = onStored(rd, req.Resource, id)
 		}
 	}
-	return p.refuse(in, req, cr, holds, name)
+	would := holds // of a create the record it would make, for the re-ask alone: a refusal for who asks tells nothing that a row says of that record
+	if hand, ok := rd.(handReader); ok && req.Op == model.OpCreate && req.New != nil {
+		would = func(c model.Cond) (bool, error) { return hand.HoldsOn(req.Resource, req.New, c) }
+	}
+	return p.refuse(in, req, cr, holds, would, name)
+}
+
+// A handReader judges a condition on a record in hand: the engine's Reader. With one that does not, a create is asked again on no record.
+type handReader interface {
+	HoldsOn(resource string, rec model.Record, c model.Cond) (bool, error)
 }
 
 // mfaACR is the acr_values a challenge asks for when amr `pwd otp mfa` lifts the refusal (OpenID PAPE multi-factor).
@@ -423,9 +432,9 @@ var stepped = []string{"pwd", "otp", "mfa"}
 // whose amr is not empty (a key's is NULL, a client_credentials token's empty) is asked again of the same table, on the same record,
 // with one fact changed at a time: amr `pwd otp mfa`, then a login of age 0, then both. The first that allows makes the refusal the 401
 // challenge that asks for it; none: the plain 403. The re-ask only reads. A plain 403 by the allow rows is given to name, which says where
-// the request fell short.
-func (p *Plan) refuse(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error), name nameFn) (model.Verdict, error) {
-	d, err := p.refused(in, req, cr, holds)
+// the request fell short. The re-ask judges by would, the refusal and the name by holds: they differ for a create, whose record is not stored.
+func (p *Plan) refuse(in source, req model.Request, cr Credential, holds, would func(model.Cond) (bool, error), name nameFn) (model.Verdict, error) {
+	d, err := p.refused(in, req, cr, holds, would)
 	if w := d.Why; err == nil && name != nil && w != nil && w.Nearable && !w.StepUp {
 		err = name(w, holds)
 	}
@@ -436,7 +445,7 @@ func (p *Plan) refuse(in source, req model.Request, cr Credential, holds func(mo
 }
 
 // refused is the decision of [Plan.refuse] before the row nearest is named.
-func (p *Plan) refused(in source, req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (model.Verdict, error) {
+func (p *Plan) refused(in source, req model.Request, cr Credential, holds, would func(model.Cond) (bool, error)) (model.Verdict, error) {
 	row, code, undecided, nearable, err := p.refusal(req, cr, holds)
 	if err != nil {
 		return model.Deny(), err
@@ -454,7 +463,7 @@ func (p *Plan) refused(in source, req model.Request, cr Credential, holds func(m
 		if t.fresh {
 			up.AuthTime = req.At
 		}
-		lifts, err := p.allows(req, up, holds)
+		lifts, err := p.allows(req, up, would)
 		if err != nil {
 			return model.Deny(), err
 		}
@@ -473,7 +482,9 @@ func (p *Plan) refused(in source, req model.Request, cr Credential, holds func(m
 	return d, nil
 }
 
-// allows says the table allows req by cr on the record holds judges (nil: none, a row on the record says nothing).
+// allows says the table allows req by cr on the record holds judges (nil: none, a row on the record says nothing). A create that is asked of no record, by the
+// probe of a document, is allowed when some record would be, as the probe itself is answered: the control stays, and the write is judged on its own.
+// Law: StepUp.challenge_iff_lift
 func (p *Plan) allows(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (bool, error) {
 	as, ds, changed, _, err := p.Gather(req, cr)
 	if err != nil {
@@ -486,7 +497,7 @@ func (p *Plan) allows(req model.Request, cr Credential, holds func(model.Cond) (
 	case all:
 		return true, nil
 	case holds == nil:
-		return false, nil
+		return req.Op == model.OpCreate && req.New == nil, nil
 	}
 	return holds(f)
 }

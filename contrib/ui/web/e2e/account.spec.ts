@@ -5,7 +5,7 @@
 // pages of contrib/identity in examples/identity. (How each page looks, and what axe finds, is sign-in.spec.ts: it goes over PAGES.)
 import type { Page } from '@playwright/test'
 import { expect, test } from './page'
-import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, authenticator, byOwner, change, code, codeBefore, codes, fill, forgot, heading, invite, mailed, makePasskey, noCeremony, notes, older, password, person, reset, secondFactor, sendTwice, signIn, signOut } from './people'
+import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, authenticator, byOwner, change, code, codeBefore, codes, fill, forgot, heading, invite, mailed, makePasskey, noCeremony, notes, older, password, person, reset, secondFactor, sendTwice, signIn, signOut, signUp } from './people'
 
 const said = (page: Page) => page.getByRole('status')
 const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
@@ -85,7 +85,8 @@ test('an invitation to somebody who has an account leaves their password alone, 
   for (const email of [who.email, address()]) {
     await page.goto(await invite(page, email))
     await accept(page, ANOTHER)
-    words.push(await said(page).innerText())
+    await heading(page, 'Sign in')
+    words.push((await page.getByRole('main').innerText()).replaceAll(email, ''))
   }
   expect(words[0]).toBe(words[1])
   expect(words[0]).toContain('Forgot your password?')
@@ -117,7 +118,11 @@ test('a forgotten password: the pages say the same of an address that is known, 
   await expect(field(page, 'New password')).toHaveAttribute('autocomplete', 'new-password')
   await reset(page, await mailed(page, known.email, 'reset'), ANOTHER)
   await expect(page).toHaveURL(/\/login\?/)
-  await expect(said(page)).toHaveText('Your password is changed. Sign in with the new one. If you have a passkey or an authenticator app, you are asked for one of them, or for a recovery code, after the password.')
+  await expect(said(page)).toHaveText('Your password is changed. Sign in with the new one.')
+  await expect(page.getByLabel('Email')).toHaveValue(known.email)
+  await expect(page.getByText('you are asked for one of them, or for a recovery code, after the password.')).toBeHidden()
+  await page.getByText('What else is different now?').click()
+  await expect(page.getByText('you are asked for one of them, or for a recovery code, after the password.')).toBeVisible()
   await old.goto('/app/notes')
   await heading(old, 'Sign in')
   await old.context().close()
@@ -346,6 +351,52 @@ test('a browser with no JSON of WebAuthn of its own makes a passkey, as it signs
   await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
   await heading(page, 'Notes')
   expect(await page.evaluate(() => [Reflect.has(PublicKeyCredential, 'parseCreationOptionsFromJSON'), Reflect.has(PublicKeyCredential.prototype, 'toJSON')])).toEqual([false, false])
+})
+
+test('a new passkey says at once that it waits for the device, and what to do when nothing comes', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium has a virtual authenticator')
+  await authenticator(page, false)
+  await signIn(page, await person(page))
+  await page.goto('/account/passkey')
+  await expect(said(page)).toHaveText('')
+  await page.getByRole('button', { name: 'Make the passkey' }).click()
+  await expect(said(page)).toContainText('Waiting for your device')
+  await expect(said(page)).toContainText('Does nothing come?')
+  await expect(page.getByRole('alert')).toHaveCount(0)
+})
+
+test('a visitor makes an account with the code of the mail, and is in at the page they came for', async ({ page, watch }) => {
+  watch.forgive(/40[01]/)
+  const email = address()
+  await signUp(page, email, `${email.replace(/@.*/, '')}2026`)
+  await expect(field(page, 'Password')).toHaveAccessibleDescription(/not the name in your address or of this site, with numbers or without/)
+  await signUp(page, email)
+  await heading(page, 'Look at your mail')
+  await expect(field(page, 'Code from the mail')).toBeFocused()
+  await expect(field(page, 'Code from the mail')).toHaveAttribute('autocomplete', 'one-time-code')
+  await field(page, 'Code from the mail').fill('00000000')
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(field(page, 'Code from the mail')).toHaveAccessibleDescription(/The code is wrong/)
+  await expect(field(page, 'Code from the mail')).toHaveValue('00000000')
+  await fill([field(page, 'Code from the mail'), await mailed(page, email, 'verify')])
+  await page.getByRole('button', { name: 'Continue' }).click()
+  await expect(page).toHaveURL('/app/notes')
+  await heading(page, 'Notes')
+})
+
+test('the account says each moment by the clock of who reads it, and leads who lost a device to what to end', async ({ page }) => {
+  const context = await page.context().browser()?.newContext({ ignoreHTTPSErrors: true, timezoneId: 'Asia/Ho_Chi_Minh' })
+  if (context === undefined) throw new Error('no browser')
+  const there = await context.newPage()
+  await signIn(there, await person(page))
+  await there.goto('/account')
+  const time = there.locator('#sessions time').first()
+  const at = new Date((await time.getAttribute('datetime')) ?? '')
+  await expect(time).toHaveText(new Intl.DateTimeFormat('en-GB', { dateStyle: 'long', timeStyle: 'short', timeZone: 'Asia/Ho_Chi_Minh' }).format(at))
+  await there.getByText('I lost a device').click()
+  await there.getByRole('link', { name: 'Sign it out' }).click()
+  await expect(there).toHaveURL('/account#sessions')
+  await context.close()
 })
 
 test('the recovery codes are copied, sign in, and are made again', async ({ page, watch }) => {

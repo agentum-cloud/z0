@@ -105,11 +105,12 @@ type agent struct {
 	cookies map[string]string
 	through http.Handler // another assembled app that the browser goes through instead of served(m) (nil: served(m))
 	kind    string       // the field kind of the last consent page the browser was shown
+	mark    string       // and its field mark
 }
 
 // consentForm is what the last consent page the agent was shown posts: its own kind field among the others.
 func (a *agent) consentForm(id, decision string) url.Values {
-	return url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {decision}, "kind": {a.kind}}
+	return url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {decision}, "kind": {a.kind}, "mark": {a.mark}}
 }
 
 func newAgent(t *testing.T, m *Identity) *agent {
@@ -139,6 +140,9 @@ func (a *agent) do(method, target string, form url.Values, hdr ...string) *httpt
 	h.ServeHTTP(w, req)
 	if f := kindField.FindStringSubmatch(w.Body.String()); f != nil {
 		a.kind = f[1]
+		if f = markField.FindStringSubmatch(w.Body.String()); f != nil { // (an application's own page may have none)
+			a.mark = f[1]
+		}
 	}
 	for _, c := range w.Result().Cookies() {
 		if c.MaxAge < 0 {

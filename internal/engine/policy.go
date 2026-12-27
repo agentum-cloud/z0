@@ -274,11 +274,16 @@ func askAgain(ctx context.Context, rd *reader, r model.Resource, old, rec model.
 // Holds is whether the condition c, which reads no field of a record of the resource, is true: a rule that asks one thing of a whole list (a count
 // of the caller's own records) asks it once.
 func (rd *reader) Holds(resource string, c model.Cond) (bool, error) {
+	return rd.HoldsOn(resource, model.Record{}, c)
+}
+
+// HoldsOn is whether the condition c is true of rec, a record of the resource in hand: the one a create would make, which no read finds.
+func (rd *reader) HoldsOn(resource string, rec model.Record, c model.Cond) (bool, error) {
 	r, err := rd.peer(resource)
 	if err != nil {
 		return false, err
 	}
-	in, err := model.HoldsOn(r, rd.readTx(), model.Record{})(c)
+	in, err := model.HoldsOn(r, rd.readTx(), rec)(c)
 	if err != nil {
 		rd.fail(err)
 	}

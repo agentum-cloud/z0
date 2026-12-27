@@ -56,6 +56,7 @@ type resourceConfig struct {
 	Hidden  bool                         `json:"hidden"`
 	System  bool                         `json:"system"`           // it is not one of the application's own (WithSystem)
 	Tones   map[string]map[string]string `json:"tones,omitempty"`  // of the values of an Enum, by the field and the value (see [Tones])
+	Begins  map[string]string            `json:"begins,omitempty"` // what the form of a new record holds at first, by the field (see [Begins])
 	Create  *createConfig                `json:"create,omitempty"` // what the application calls the making of one (see [CreateWords])
 }
 
@@ -67,6 +68,7 @@ type createConfig struct {
 type groupConfig struct {
 	Label   string   `json:"label"`
 	Members []string `json:"members"`
+	Folded  bool     `json:"folded,omitempty"` // a form shows it closed (see [Folded])
 }
 
 type linesConfig struct {

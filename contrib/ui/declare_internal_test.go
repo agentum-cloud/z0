@@ -102,7 +102,7 @@ func TestASubmenuAnIconAndAToneAreChecked(t *testing.T) {
 	}
 	for want, opts := range map[string][]Option{
 		"": {Menu("Sell", "shop_row", "Papers"), Submenu("Papers", "own_row", "it_row"), MenuIcon("Papers", "receipt-text"), Menu("Work", "status_row"), MenuIcon("Work", "cart"),
-			Resource("shop_row", Icon("tool"), CreateWords("Open a shop", "{name} is open.")), Resource("status_row", Tones("status", map[string]string{"open": "info", "done": "success"}), Tones("size", nil))},
+			Resource("shop_row", Icon("tool"), Begins("name", "Ann"), CreateWords("Open a shop", "{name} is open.")), Resource("status_row", Begins("size", "s"), Groups(Folded("More", "size")), Tones("status", map[string]string{"open": "info", "done": "success"}), Tones("size", nil))},
 		`Submenu("Papers"): "Old" is a Submenu, and there is none in another: name it in a Menu`:           {Menu("Sell", "Papers"), Submenu("Papers", "own_row", "Old"), Submenu("Old", "it_row")},
 		`Submenu("Papers"): no Menu names it, so it would stand nowhere`:                                   {Submenu("Papers", "own_row")},
 		`Menu("Sell"): "Paper" is no resource New was given, and no Submenu; the nearest name is "Papers"`: {Menu("Sell", "shop_row", "Paper"), Menu("Buy", "Papers"), Submenu("Papers", "own_row")},
@@ -122,6 +122,9 @@ func TestASubmenuAnIconAndAToneAreChecked(t *testing.T) {
 		`Resource("status_row"): Tones("status"): "sucess" is no tone; the nearest name is "success"`:                                                                 {Resource("status_row", Tones("status", map[string]string{"open": "sucess"}))},
 		`Resource("own_row"): CreateWords is given twice`:                                                                                                             {Resource("own_row", CreateWords("Write", "Written."), CreateWords("Write", "Written."))},
 		`Resource("own_row"): CreateWords: the button and what is said afterwards both have words`:                                                                    {Resource("own_row", CreateWords("Write", " "))},
+		`Resource("status_row"): Begins: it has no member "state" that a form shows; the nearest name is "status"`:                                                    {Resource("status_row", Begins("state", "open"))},
+		`Resource("shop_row"): Begins: it has no member "pin" that a form shows; the nearest name is "name"`:                                                          {Resource("shop_row", Begins("pin", "1234"))},
+		`Resource("status_row"): Begins("size"): it has no value "l"`:                                                                                                 {Resource("status_row", Begins("size", "l"))},
 		`Resource("status_row"): Tones("status") is given twice`:                                                                                                      {Resource("status_row", Tones("status", nil), Tones("status", nil))},
 	} {
 		if got := said(opts...); got != want {

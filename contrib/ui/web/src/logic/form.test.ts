@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import exchanges from '../../packages/sdk/src/__fixtures__/exchanges.json'
 import { type Doc, type FieldDoc, parseJson } from '../sdk'
-import { HALF, type Held, type Operation, bodyOf, changedIn, faultOf, fileFault, hintOf, join, placed, read, resolverOf, slotsOf, valuesOf } from './form'
+import { HALF, type Held, type Operation, beginning, bodyOf, changedIn, faultOf, fileFault, hintOf, join, placed, read, resolverOf, slotsOf, valuesOf } from './form'
 
 const LINKS = { _links: { self: { href: '/things/1' } } }
 const doc = (members: object): Doc => ({ ...LINKS, ...members })
@@ -30,6 +30,13 @@ describe('the fields of a form', () => {
 
   it('of a new record are those a person gives: not what only an action sets, nor what the app fills in', () => {
     expect(names('create')).toEqual(['number', 'serial', 'note', 'pin', 'secret_note'])
+  })
+
+  it('of a new record hold what the application proposes, which is asked for as a value of its own', () => {
+    const slots = beginning(slotsOf('create', [{ name: 'mode', type: 'string', options: ['open', 'closed'] }, { name: 'size', type: 'string', default: 's' }, { name: 'n', type: 'int', required: true }]), { mode: 'closed', size: 'm', other: 'x' })
+    expect(valuesOf(slots)).toMatchObject({ mode: 'closed', size: 'm', n: '' })
+    expect(slots.map(({ empty }) => empty)).toEqual([false, false, false])
+    expect(bodyOf('create', slots, valuesOf(slots), { ...valuesOf(slots), n: '1' })).toMatchObject({ mode: 'closed', size: 'm', n: 1 })
   })
 
   it('of an edit show what is not written, with why, and say nothing of one that has no value', () => {

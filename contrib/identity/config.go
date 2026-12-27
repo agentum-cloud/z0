@@ -63,20 +63,21 @@ const (
 // it, PurposePasswordChanged and PurposeEmailChanged tell the user (the second one goes to the OLD address) that the change happened,
 // PurposeAuthenticatorLocked that too many codes of their authenticator were wrong and only a recovery code is taken now, PurposeFactorAdded and
 // PurposeFactorRemoved that a second factor was turned on or removed, PurposeFactorReset that an administrator removed every one,
-// PurposeRecoveryCodeUsed that one of their recovery codes was spent (NIST SP 800-63B-4 4.1.2.1, 4.2), PurposeRecoveryCodesMade that a set of them was made, with a
-// first factor or in the place of another set, whoever drew it (never the codes), PurposeLoginLinked that a sign-in at
+// PurposeRecoveryCodeUsed that one of their recovery codes was spent (NIST SP 800-63B-4 4.1.2.1, 4.2), PurposeRecoveryCodesMade that a person who had none left got a set
+// of them, and PurposeRecoveryCodesRenewed that a set took the place of another, whoever drew it (never the codes), PurposeLoginLinked that a sign-in at
 // another provider was linked to the account (ASVS V6.3.7). The text of PurposePasswordChanged says of the passkeys what a reset's does.
 const (
-	PurposeAccountExists       = "account_exists"
-	PurposePasswordChanged     = "password_changed"
-	PurposeEmailChanged        = "email_changed"
-	PurposeAuthenticatorLocked = "authenticator_locked"
-	PurposeFactorAdded         = "factor_added"
-	PurposeFactorRemoved       = "factor_removed"
-	PurposeFactorReset         = "factor_reset"
-	PurposeRecoveryCodeUsed    = "recovery_code_used"
-	PurposeRecoveryCodesMade   = "recovery_codes_made"
-	PurposeLoginLinked         = "login_linked"
+	PurposeAccountExists        = "account_exists"
+	PurposePasswordChanged      = "password_changed"
+	PurposeEmailChanged         = "email_changed"
+	PurposeAuthenticatorLocked  = "authenticator_locked"
+	PurposeFactorAdded          = "factor_added"
+	PurposeFactorRemoved        = "factor_removed"
+	PurposeFactorReset          = "factor_reset"
+	PurposeRecoveryCodeUsed     = "recovery_code_used"
+	PurposeRecoveryCodesMade    = "recovery_codes_made"
+	PurposeRecoveryCodesRenewed = "recovery_codes_renewed"
+	PurposeLoginLinked          = "login_linked"
 )
 
 // Message is what identity's handler writes as a record of the resource mail (contrib/mail) after the commit of what it is about, when the app lists
@@ -121,6 +122,7 @@ type options struct {
 	jwksAge, retiredWindow time.Duration
 	pages                  http.Handler
 	prefix, appName        string   // the prefix of the application's pages, and what the module's pages call the application ("": the host)
+	pagesClient            string   // the client_id of the client whose mode says whether a visitor of the pages may sign up ("": none does)
 	rpID                   string   // the RP ID of the passkeys ("": the host of Issuer, else of Resource)
 	origins                []string // the origins whose passkey ceremonies are taken (nil: the origin of Issuer, else of Resource)
 	related                []string // those of origins that are not on the RP ID (WebAuthn Level 3 §5.11), which the RP ID's domain has to name too

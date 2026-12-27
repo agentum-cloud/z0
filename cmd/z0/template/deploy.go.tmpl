@@ -91,7 +91,8 @@ func (d deploy) elsewhere(scheme string) error {
 
 const clientID = "web"
 
-// client is the record through which people join. They need an invitation: https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#sign-up-modes-of-a-client
+// client is the record through which people join, made with a new database. They need an invitation until an owner says otherwise, on the screen under
+// People, Who may join: https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#sign-up-modes-of-a-client
 func (d deploy) client() []byte {
 	return must(json.Marshal([]any{map[string]any{"name": clientID, "resource": "oauth_client", "record": map[string]any{
 		"client_id": clientID, "source": "static", "name": name, "redirect_uris": []string{d.url + "/app"},

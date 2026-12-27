@@ -46,12 +46,13 @@ interface Service {
   controls?: object
   mark?: string
   groups?: UIConfig['resources'][string]['groups']
+  begins?: Record<string, string>
 }
 
 const bodyOf = ({ init: { body } }: Asked) => (typeof body === 'string' ? (JSON.parse(body) as unknown) : body)
 
 /** Opens a page of an app whose writes are answered by `write`; the order reads as `read()` says, and a new one takes `fields`. */
-function open(path: string, { write = () => ({ body: order }), read = () => order, fields = list._fields, controls = {}, mark = config.user.mark, groups = [] }: Service = {}) {
+function open(path: string, { write = () => ({ body: order }), read = () => order, fields = list._fields, controls = {}, mark = config.user.mark, groups = [], begins = {} }: Service = {}) {
   window.history.replaceState(null, '', `/app${path}`)
   let n = 0
   const { transport, asked } = serve((a) => {
@@ -65,7 +66,7 @@ function open(path: string, { write = () => ({ body: order }), read = () => orde
     }
     return collectionOf(a.path, CUSTOMER_FIELDS, [])
   })
-  const resources = { order: { link: { path: '/orders', label: 'Orders', one: 'order' }, columns: [], groups, lines: [], widgets: {}, hidden: false, system: false } }
+  const resources = { order: { link: { path: '/orders', label: 'Orders', one: 'order' }, columns: [], groups, begins, lines: [], widgets: {}, hidden: false, system: false } }
   render(<App config={{ ...config, resources, user: { ...config.user, mark } }} transport={transport} />)
   const sent = () => asked.filter((a) => a.init.method !== 'GET')
   return { asked, sent, bodies: () => sent().map(bodyOf), keys: () => sent().map((a) => new Headers(a.init.headers).get('Idempotency-Key')) }
@@ -1090,6 +1091,29 @@ describe('the groups an application has made', () => {
     expect(faultOf(number)[0]).toBe('true')
     expect(number.closest('section')?.querySelector('h2')?.textContent).toBe('Other')
     expect(sent()).toEqual([])
+  })
+
+  it('one that is folded is closed, opens by its line, and by a fault in it', async () => {
+    const folded = [{ label: 'Whom it is for', members: ['contact', 'customer_id'] }, { label: 'For the office', members: ['number'], folded: true }]
+    const { bodies } = open(NEW, { groups: folded })
+    const number = await field(/^Number/)
+    const part = number.closest('details')
+    expect(part?.open).toBe(false)
+    expect(part?.querySelector('summary h2')?.textContent).toBe('For the office')
+    await customer('Ada', 'Ada')
+    await press('Create')
+    await waitFor(() => { expect(document.activeElement).toBe(number) })
+    expect([part?.open, faultOf(number)[0]]).toEqual([true, 'true'])
+    await type(/^Number/, 'SO-9')
+    await press('Create')
+    await waitFor(() => { expect(bodies()).toMatchObject([{ number: 'SO-9' }]) })
+    cleanup()
+    open(NEW, { groups: folded, begins: { number: 'SO-1' } })
+    expect(value(await field(/^Number/))).toBe('SO-1')
+    expect((await field(/^Number/)).closest('details')?.open).toBe(false) // what the application proposes is no reason to open it
+    cleanup()
+    open(EDIT, { groups: folded, begins: { number: 'SO-8' } })
+    expect(value(await field(/^Number/))).toBe('SO-1') // the record's own
   })
 
   it('nor for one of the service', async () => {

@@ -58,7 +58,7 @@ var commonPasswords string
 // passwordRuleFmt is the one text of the rule of a new password, with its floor (characters) and its ceiling (bytes); passwordSizeRule is the
 // text of a password presented to be matched, which only has the two sizes.
 const (
-	passwordRuleFmt = "the password must be at least %d characters, at most %d bytes, not a common one, and not the part of the address before the @ or the host of the site"
+	passwordRuleFmt = "the password must be at least %d characters, at most %d bytes, not a common one, and not the part of the address before the @ or the host of the site, with digits or without"
 	passwordSizeFmt = "the password must be %d to %d bytes"
 )
 
@@ -210,10 +210,23 @@ func (h *hasher) check(ctx context.Context, password, stored string) (ok, rehash
 // passwordOK says p may become the password of the user of the address email under identity.password.min_length: long enough, not a common
 // one, and none of [Identity.contextWords]. An email of "" (not known yet) leaves out the address's word only.
 func (m *Identity) passwordOK(ctx context.Context, p, email string) bool {
-	return passwordAtLeast(p, m.acct.passwordMin.Get(ctx)) && !slices.ContainsFunc(m.contextWords(email), func(w string) bool { return strings.EqualFold(p, w) })
+	return passwordAtLeast(p, m.acct.passwordMin.Get(ctx)) && !slices.ContainsFunc(m.contextWords(email), func(w string) bool {
+		bare := noDigits(w)
+		return strings.EqualFold(p, w) || bare != "" && strings.EqualFold(noDigits(p), bare)
+	})
 }
 
-// contextWords are the words of its context a new password may not be, compared after case folding (ASVS V6.1.2 and V6.2.11): the local part of
+// noDigits is s without its digits: bob12345 is bob.
+func noDigits(s string) string {
+	return strings.Map(func(r rune) rune {
+		if r >= '0' && r <= '9' {
+			return -1
+		}
+		return r
+	}, s)
+}
+
+// contextWords are the words of its context a new password may not be, with digits or without, compared after case folding (ASVS V6.1.2 and V6.2.11): the local part of
 // the user's address and the host of the module's address (the issuer; without the provider, Config.Resource, as for the passkey party). The list is
 // these two, fixed and written in docs/identity.md ("Security notes"); it is not a setting.
 func (m *Identity) contextWords(email string) []string {

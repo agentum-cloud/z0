@@ -97,8 +97,8 @@ func TestASeededClientIsMadeAtTheFirstInstallAndNeverAgain(t *testing.T) {
 	}
 }
 
-// Go test 3: a record the seed tables refuse (no row of the module's create, or a row that refuses its values) or the Hook of the client refuses (a
-// client with no sign-up mode: the deploy picks it, like the admin) stops the first install, names the entry, and leaves no client behind.
+// Go test 3: a record the seed tables refuse (no row of the module's create, or a row that refuses its values), or whose mode is none there is, stops
+// the first install, names the entry, and leaves no client behind. One with no sign-up mode is by invitation, and a row that admits another mode alone refuses it.
 func TestASeededClientTheRowsOrTheHookRefuseStopsTheInstall(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
@@ -108,8 +108,9 @@ func TestASeededClientTheRowsOrTheHookRefuseStopsTheInstall(t *testing.T) {
 		"no row for the module's create": {seedClient("seed-norow", "closed"), []func([]identity.Row) []identity.Row{identity.Drop("module-creates-clients")}},
 		"a row that refuses the values": {seedClient("seed-values", "open"), []func([]identity.Row) []identity.Row{identity.Replace("module-creates-clients",
 			`{"key":"module-creates-closed","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"},{"field":"signup_mode","eq":"closed"}]},"then":{"effect":"allow"}}`)}},
-		"no sign-up mode":     {seedClient("seed-nomode", ""), nil},
 		"a mode that is none": {seedClient("seed-badmode", "sometimes"), nil},
+		"no mode, where a row admits closed alone": {seedClient("seed-unsaid", ""), []func([]identity.Row) []identity.Row{identity.Replace("module-creates-clients",
+			`{"key":"module-creates-closed","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"create"},{"field":"signup_mode","eq":"closed"}]},"then":{"effect":"allow"}}`)}},
 	} {
 		pool := identity.NewDB(t, nil)
 		err := startSeeded(t, pool, []string{c.entry}, c.edit...)
@@ -119,6 +120,10 @@ func TestASeededClientTheRowsOrTheHookRefuseStopsTheInstall(t *testing.T) {
 		if n := clientsWhere(t, pool, `true`); n != 0 {
 			t.Errorf("%s: the refused install left %d clients", name, n)
 		}
+	}
+	pool := identity.NewDB(t, nil)
+	if err := startSeeded(t, pool, []string{seedClient("seed-nomode", "")}); err != nil || clientsWhere(t, pool, `client_id = 'seed-nomode' AND signup_mode = 'invitation_only'`) != 1 {
+		t.Errorf("a client of the deploy with no sign-up mode: %v", err)
 	}
 }
 

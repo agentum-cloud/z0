@@ -19,10 +19,10 @@ import (
 
 // The recovery codes of a person: one set, whatever the second factors are (z0-laws ResetFactors and Mfa).
 
-// toldOfCodes is how many mails of new recovery codes were written to the address.
+// toldOfCodes is how many mails of recovery codes were written to the address, of a first set and of one in the place of another.
 func (r *tokRig) toldOfCodes(t *testing.T, email string) int {
 	t.Helper()
-	return r.count(t, `SELECT count(*) FROM mails WHERE purpose = '`+identity.PurposeRecoveryCodesMade+`' AND "to" = '`+email+`' AND code IS NULL`)
+	return r.count(t, `SELECT count(*) FROM mails WHERE purpose IN ('`+identity.PurposeRecoveryCodesMade+`', '`+identity.PurposeRecoveryCodesRenewed+`') AND "to" = '`+email+`' AND code IS NULL`)
 }
 
 // kept is how many recovery codes the database holds of the user, spent ones too.

@@ -176,3 +176,72 @@ func TestStepUpARowOnTheRecordFiltersAndAWriteIsChallenged(t *testing.T) {
 		})
 	}
 }
+
+// challenge_iff_lift, of a create: a row on the login beside one on the record is judged on the record the create would make. One that it admits is the 401, which a
+// newer login lifts; one that no login makes right is the 403, whoever asks; and the list keeps the control for whoever signed in long ago.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestStepUpACreateIsAskedAgainOnTheRecordItWouldMake(t *testing.T) {
+	for _, store := range stores() {
+		t.Run(store, func(t *testing.T) {
+			a := newStepUp(t)
+			a.rules(row("read", "allow", actionIn(`"get","list"`)),
+				row("small", "allow", `{"all":[`+actionIn(`"create"`)+`,{"field":"$request.auth_age","lte":300},{"field":"amount","lte":100}]}`))
+			a.challenged("pwd", "POST", "/refunds", `{"amount":50}`, "default", "", "0")
+			for _, tok := range []string{"pwd", "mfa"} {
+				if code, got, h := send(t, tok, "POST", a.url+"/refunds", `{"amount":500}`); code != 403 || !strings.Contains(got, `"code":"forbidden"`) || h.Get("WWW-Authenticate") != "" {
+					t.Errorf("%s makes one that no row admits: %d %s %s", tok, code, h.Get("WWW-Authenticate"), got)
+				}
+			}
+			for _, tok := range []string{"pwd", "mfa"} {
+				if _, got, _ := send(t, tok, "GET", a.url+"/refunds", "", "Accept", "application/vnd.z0+json"); !strings.Contains(got, `"create":{`) {
+					t.Errorf("the list has no control create for %s: %s", tok, got)
+				}
+			}
+			if n := len(a.by("mfa", 200, "GET", "/refunds", "")["items"].([]any)); n != 0 {
+				t.Errorf("a refused create stored %d records", n)
+			}
+			a.by("mfa", 201, "POST", "/refunds", `{"amount":50}`)
+		})
+	}
+}
+
+// challenge_iff_lift, of a patch: it is asked again on the record that is stored, and never on the one it would leave, which is all that its own rows can read.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestStepUpAPatchIsAskedAgainOnTheStoredRecord(t *testing.T) {
+	for _, store := range stores() {
+		t.Run(store, func(t *testing.T) {
+			a := newStepUp(t)
+			a.rules(everyAction)
+			small := a.want(201, "POST", "/refunds", `{"amount":50}`)["id"].(string)
+			big := a.want(201, "POST", "/refunds", `{"amount":500}`)["id"].(string)
+			a.rules(row("read", "allow", actionIn(`"get","list"`)),
+				row("small", "allow", `{"all":[`+actionIn(`"patch"`)+`,{"field":"$request.auth_age","lte":300},{"field":"amount","lte":100}]}`))
+			a.challenged("pwd", "PATCH", "/refunds/"+small, `{"amount":60}`, "default", "", "0")
+			_, _, h := send(t, "mfa", "GET", a.url+"/refunds/"+big, "")
+			if code, got, h := send(t, "pwd", "PATCH", a.url+"/refunds/"+big, `{"amount":50}`, "If-Match", h.Get("ETag")); code != 403 || h.Get("WWW-Authenticate") != "" {
+				t.Errorf("a patch that no login lifts: %d %s %s", code, h.Get("WWW-Authenticate"), got)
+			}
+		})
+	}
+}
+
+// A create that is refused for who asks, or for a sign-in that is too old, says nothing of a row on the record it would make, whatever the record holds.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestStepUpARefusedCreateTellsNoRowOnItsRecord(t *testing.T) {
+	for _, store := range stores() {
+		t.Run(store, func(t *testing.T) {
+			a := newStepUp(t)
+			a.rules(row("too-much", "deny", `{"all":[`+actionIn(`"create"`)+`,{"field":"amount","gt":100}]}`),
+				row("fresh", "allow", `{"all":[`+actionIn(`"create"`)+`,{"field":"$request.auth_age","lte":300}]}`))
+			for _, tok := range []string{"key", "cc", "pwd"} {
+				if code, got, _ := send(t, tok, "POST", a.url+"/refunds", `{"amount":500}`); code != 403 || strings.Contains(got, "too-much") {
+					t.Errorf("%s is told what the record says: %d %s", tok, code, got)
+				}
+			}
+			a.challenged("pwd", "POST", "/refunds", `{"amount":50}`, "default", "", "0")
+		})
+	}
+}

@@ -5,6 +5,7 @@ package identity
 
 import (
 	"context"
+	"net/http"
 	"strings"
 	"testing"
 
@@ -55,5 +56,25 @@ func TestAClientCreatedThroughTheAPIIsPresentedAsMadeByItself_Spec_MCPauthsec19(
 	body = consentPage(t, m, operator, "redirect_uri", "http://127.0.0.1:5000/cb")
 	if strings.Contains(body, `id="self_registered"`) || strings.Contains(body, `id="local_only"`) {
 		t.Errorf("a client of the operator: %s", body)
+	}
+}
+
+// With the module's own table of consents a person says yes to an assistant that the deploy or an owner added, and to none that is known by its document alone.
+func TestADocumentClientGetsNoConsentByTheModulesTable(t *testing.T) {
+	t.Parallel()
+	r, _ := newDocRig(t, true, func(string) z0.Option {
+		return z0.WithSeed([]byte(strings.Replace(RigSeed(nil, nil), RigEntry("oauth_grant"), grantTable(), 1)))
+	})
+	signed(t, r.m, "ann@example.com", goodPassword, true)
+	_, chal := pkce()
+	if code, w := newAgent(t, r.m).code(r.client(), "ann@example.com", chal); code != "" || w.Code != http.StatusForbidden || countWhere(t, r.pool, "oauth_grants", "true") != 0 {
+		t.Errorf("a client known by its document: %d %v", w.Code, w.Header())
+	}
+	for _, source := range []string{sourceStatic, sourceAPI, sourceDynamic} {
+		c := newClient(t, r.pool, func(o *cOpts) { o.source, o.ceiling = source, "agent" })
+		exec(t, r.pool, `UPDATE oauth_clients SET created_kind = 'person' WHERE client_id = $1`, c.id)
+		if code, w := newAgent(t, r.m).code(c, "ann@example.com", chal); (code != "") != (source != sourceDynamic) {
+			t.Errorf("a client that is %s: %q %d %v", source, code, w.Code, w.Header())
+		}
 	}
 }

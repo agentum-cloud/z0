@@ -295,8 +295,8 @@ func TestARefreshRacingTheRaiseIsRunAgainAndRefused(t *testing.T) {
 	}
 }
 
-// ClientMark, client_marks bounded (the security scan of 1b395ca0): the hourly prune deletes a mark that judges no grant (past, every grant of its
-// client at or below it ended) and keeps one with a live grant at or below it and one not yet past, so a stranger who cycles documents of their own
+// ClientMark, client_marks bounded (the security scan of 1b395ca0): the hourly prune deletes a mark that judges no grant (two hours past, every grant of its
+// client at or below it ended) and keeps one with a live grant at or below it, one of an hour and one not yet past, so a stranger who cycles documents of their own
 // (each changed: a mark raised, no consent) leaves no mark behind.
 // Law: ClientMark.marked_needs_new_consent
 func TestThePruneDeletesTheMarksThatJudgeNoGrant(t *testing.T) {
@@ -313,13 +313,17 @@ func TestThePruneDeletesTheMarksThatJudgeNoGrant(t *testing.T) {
 	for i := range 20 { // the stranger's documents
 		exec(t, r.pool, raiseMark, fmt.Sprintf("https://stranger.example.com/%d", i))
 	}
+	exec(t, r.pool, `UPDATE identity.client_marks SET consents_after = consents_after - interval '121 minutes' WHERE client_id NOT IN ($1, $2)`, ahead, r.id)
+	const young = "https://young.example.com/client" // no grant stands at it, and a page of the consent from before it may still be open
+	exec(t, r.pool, raiseMark, young)
+	exec(t, r.pool, `UPDATE identity.client_marks SET consents_after = consents_after - interval '1 hour' WHERE client_id = $1`, young)
 	r.m.chunk = 7
 	_, err := r.m.prune(appCtx(r.m)) // the chunk of ann's grant is refused (noChunk): the step's error, the marks pruned all the same
 	var kept string
 	if e := r.pool.QueryRow(context.Background(), `SELECT string_agg(client_id, ' ' ORDER BY client_id) FROM identity.client_marks`).Scan(&kept); e != nil {
 		t.Fatal(e)
 	}
-	if want := ahead + " " + r.id; kept != want {
+	if want := ahead + " " + r.id + " " + young; kept != want {
 		t.Errorf("the marks after the prune (%v): %q, want %q", err, kept, want)
 	}
 	if n := countWhere(t, r.pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND deleted_at IS NULL", r.id); n != 1 || !asksConsent(t, r, "ann@example.com", "notes:write offline_access") {
@@ -386,6 +390,7 @@ func TestAMarkDeleteRacingARaiseFailsAndTheNewMarkStands(t *testing.T) {
 	ctx := context.Background()
 	const c = "https://raced.example.com/client"
 	exec(t, r.pool, raiseMark, c)
+	exec(t, r.pool, `UPDATE identity.client_marks SET consents_after = consents_after - interval '3 hours'`)
 	tx, err := r.pool.BeginTx(ctx, pgx.TxOptions{IsoLevel: pgx.Serializable})
 	if err != nil {
 		t.Fatal(err)

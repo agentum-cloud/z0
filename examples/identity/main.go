@@ -76,7 +76,7 @@ func users(address string) (*identity.Identity, error) {
 		Prefix:   "/auth", // /auth/signup, /auth/login, /auth/otp, /auth/otp/verify ...
 		Resource: address,
 		Issuer:   address, // /login, /account, /authorize, /token, /revoke ...
-	}, identity.WithAppName(appName))
+	}, identity.WithAppName(appName), identity.WithPagesClient("notes")) // whose mode says who may make an account at the sign-in page
 }
 
 // screens is z0 UI at /app: the notes of whoever is signed in, with the session of the sign-in, its sign-out and the page of the account. The owner

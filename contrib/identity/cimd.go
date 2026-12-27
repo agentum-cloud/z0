@@ -374,12 +374,9 @@ func (m *Identity) storeDocument(ctx context.Context, id string, changed func(pg
 			return err
 		}
 		if revoke {
-			if _, err = tx.SQL().Exec(ctx, raiseMark, id); err != nil {
-				return err
-			}
 			// a document client has no row for an edge to cascade from: every token that carries its client_id ends here, a code a grant did not carry too
 			// Law: ClientMark.old_tokens_ended
-			if _, err = tx.SQL().Exec(ctx, `UPDATE token SET `+endStamp+` WHERE client_id = $1 AND deleted_at IS NULL`, id); err != nil {
+			if _, err = tx.SQL().Exec(ctx, raiseMark, id); err != nil {
 				return err
 			}
 		}
@@ -400,27 +397,23 @@ func (m *Identity) storeDocument(ctx context.Context, id string, changed func(pg
 	return err
 }
 
-// raiseMark raises the mark of the client $1 to the greatest of the mark it had, the database's now() and the latest stamp of a grant of the client
-// plus a microsecond, the aggregate read in the raising transaction: a grant stamped by an instance whose clock leads the database's is at or below
-// the mark too (the floor). It never lowers it. The cost of the floor: when a leading clock stamped a grant, the mark is ahead of now(), and every
-// consent to the client is refused (errAtMark) until the clocks pass it (liveness only, bounded by the clock skew).
+// raiseMark raises the mark of the client $1 and ends its tokens (identity.mark_client, which a write of a client's record runs too: identity.client_changed).
 // Law: ClientMark.mark_step
-// The control, the mark with no floor: ClientMark.mark_without_floor_keeps.
-const raiseMark = `INSERT INTO identity.client_marks AS m (client_id, consents_after)
-	SELECT $1, greatest(now(), max(g.updated_at) + interval '1 microsecond') FROM oauth_grants g WHERE g.client_id = $1
-	ON CONFLICT (client_id) DO UPDATE SET consents_after = greatest(m.consents_after, EXCLUDED.consents_after)`
+const raiseMark = `SELECT identity.mark_client($1)`
 
 // markedGrants picks the live grants at or below the mark of their client: the pass after a document's change (endMarked, the client named by $1)
-// and its resume by the prune (resumeMarked, which reads the clients with no parameter and runs endMarked for each) end them. It is a step of its own, never a disjunct of grantsToPrune.
+// and the prune (resumeMarked, which reads the clients with no parameter and runs endMarked for each: its resume, and the pass of a record that changed) end them. It is a step of its own, never a disjunct of grantsToPrune.
 // Law: ClientMark.pick_steady
 const markedGrants = `revoked_at IS NULL AND updated_at <= identity.client_mark(oauth_grants.client_id)`
 
-// deadMarks deletes the marks that judge no grant: past (consents_after < now()), with no grant of the client that is not ended at or below it. Its
+// deadMarks deletes the marks that judge no grant: past by two hours, with no grant of the client that is not ended at or below it. Its
 // tokens were ended by the raise and a later grant is above it, so no reader's answer changes; a consent stamped at or below it is refused while it
 // stands, so none adds a live grant under it, and the transaction (SERIALIZABLE, pruneRows) reads the grants a racing consent writes. Without it a
 // stranger who cycles documents of their own (fetched, changed, evicted) would grow the table by one mark each time. A chunk of pruneRows: at most $1.
+// The two hours are for a page of the consent that is still open: a mark that is gone reads as that of a client that never changed (shownMark), and a request
+// lives an hour at most (the bound of identity.provider.request_ttl), so no page of before the change can be answered any more.
 // Law: ClientMark.marked_needs_new_consent
-const deadMarks = `DELETE FROM identity.client_marks WHERE ctid = ANY (ARRAY (SELECT k.ctid FROM identity.client_marks k WHERE k.consents_after < now()
+const deadMarks = `DELETE FROM identity.client_marks WHERE ctid = ANY (ARRAY (SELECT k.ctid FROM identity.client_marks k WHERE k.consents_after < now() - interval '2 hours'
 	AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = k.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL
 	  AND g.updated_at <= k.consents_after) LIMIT $1))`
 

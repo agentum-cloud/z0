@@ -91,12 +91,15 @@ func (m *Identity) otpVerify(w http.ResponseWriter, r *http.Request) {
 	if p, ok := body["password"].(string); ok {
 		b.Password = &p
 	}
-	m.verifyCode(w, r, b, true)
+	var p pair
+	m.verifyCode(w, r, b, m.pairWriter(newUUID(), &p), func(userID string, err error) { m.session(w, r, userID, amrEmail, p, err) })
 }
 
-// verifyCode is what POST {Prefix}/otp/verify does with what it read. With login false a proof issues no login and answers 204: the page of a forgotten
-// password ([Identity.forgotSubmit]) asks for less, the reset alone, and the person signs in after it as always, with the second factor when one is on.
-func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn, login bool) {
+// verifyCode is what POST {Prefix}/otp/verify does with what it read. write makes the login of a verify and a reset, the pair of the API or the browser session of
+// the page of a sign-up ([Identity.signupSubmit]), and done answers how it ended (as [loginIssued] says, or the error of its own write). With no write a proof
+// issues no login and answers 204: the page of a forgotten password ([Identity.forgotSubmit]) asks for less, the reset alone, and the person signs in after
+// it as always, with the second factor when one is on.
+func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn, write func(dtx z0.Tx, actor string, amr []string) error, done func(userID string, err error)) {
 	reset := b.Purpose == PurposeReset
 	switch {
 	case reset != (b.Password != nil): // the one rule of the body that a member alone cannot say
@@ -146,14 +149,13 @@ func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn
 	// issues nothing and keeps the proof (refused, answered as the login's); any other error of the issue rolls the whole Do back, the spend included,
 	// and is answered as the login's too (failed), never as an error of the proof's own writes.
 	// Law: CredTx.code_before_cut_issues_nothing
-	var p pair
-	write, ttl := m.pairWriter(newUUID(), &p), m.acct.loginTTL.Get(r.Context())
+	ttl := m.acct.loginTTL.Get(r.Context())
 	var challenge, enrol string
 	var refused, failed error
 	err = z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		tx := dtx.SQL()
 		out, userID, old, right = outcomeRefused, "", "", false
-		p, challenge, enrol, refused, failed = pair{}, "", "", nil, nil
+		challenge, enrol, refused, failed = "", "", nil, nil
 		var signup bool
 		var uid, linkIss, linkSub *string
 		if _, e := tx.Exec(r.Context(), lockSQL, idDigest(b.Challenge), key, b.Purpose, attempts, idle); e != nil { // first
@@ -181,7 +183,7 @@ func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn
 			return e
 		case b.Purpose == PurposeChange: // the old address is told in the transaction of the change: it is never lost
 			return m.notice(dtx, Message{To: old, Purpose: PurposeEmailChanged, Locale: locale(r)})
-		case !login:
+		case write == nil:
 			return nil
 		}
 		challenge, enrol, e = m.issueLogin(dtx, userID, "", []string{amrEmail}, ttl, write)
@@ -200,7 +202,7 @@ func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn
 	}
 	switch {
 	case failed != nil: // the issue of the login failed: the whole Do rolled back, the code included
-		m.session(w, r, userID, amrEmail, pair{}, err)
+		done(userID, err)
 	case errors.Is(err, errOtherPerson), errors.Is(err, errDoorClosed): // nothing is kept: the code stays as it was (a closed client admits no verify of a sign-up it admitted)
 		badCode(w)
 	case conflict(err): // the pair a sign-up's proof named was linked in between (the unique index): 409, nothing is written, the code stays as it was
@@ -216,11 +218,11 @@ func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn
 		badCode(w)
 	case out == outcomeTaken:
 		problem(w, http.StatusConflict, "email_taken", "another user has this address", 0)
-	case b.Purpose == PurposeChange, !login:
+	case b.Purpose == PurposeChange, write == nil:
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(http.StatusNoContent)
 	default:
-		m.session(w, r, userID, amrEmail, p, loginIssued(challenge, enrol, ttl, refused))
+		done(userID, loginIssued(challenge, enrol, ttl, refused))
 	}
 }
 

@@ -209,6 +209,7 @@ func TestACodeThatLosesOpenIDKeepsTheACRNecessary(t *testing.T) {
 	}
 
 	exec(t, pool, `UPDATE oauth_clients SET allowed_scopes = 'openid notes:read' WHERE client_id = $1`, c.id)
+	PastMark(t, pool, c.id)
 	bs := liveSession(t, m, uid)
 	cl, _, err := m.client(appCtx(m), pool, c.id)
 	if err != nil {

@@ -6,30 +6,36 @@
 {{define "head"}}<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>{{.}} &middot; {{app}}</title><style>/*style*/</style></head>{{end}}
 {{define "foot"}}</div></main></body></html>{{end}}
 {{define "back"}}{{with home}}<p><a class="button second" id="home_link" href="{{.}}">Go back to {{app}}</a></p>{{end}}{{end}}
+{{define "day"}}<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2 January 2006"}}</time>{{end}}
+{{define "moment"}}<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}" data-clock>{{.UTC.Format "2 January 2006 at 15:04"}}, universal time (UTC)</time>{{end}}
 {{define "again"}}{{with signin}}<p><a class="button second" id="signin_link" href="{{.}}">Sign in</a></p>{{end}}{{end}}
 
 {{define "login"}}{{template "head" "Login Form"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Sign in</h1>
 {{with .Notice}}<p id="notice" class="note" role="status">{{.}}</p>{{end}}
+{{if .NoticeMore}}<details id="notice_more"><summary>{{.NoticeLine}}</summary><p>{{.NoticeMore}}</p></details>{{end}}
 {{if .NoFactor}}<div class="note" id="no_factor"><p><b>You have no second factor yet.</b> What you asked for needs a sign-in with one: a code of an authenticator app on your phone, after your password.</p>
 {{if .OldLogin}}<p id="old_login">To set one up, sign in again here first: your sign-in is more than ten minutes old. Then ask for the same thing once more.</p></div>{{else}}<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="setup_button" class="second" type="submit">Set up a second factor</button></form></div>{{end}}{{end}}
 {{if .Failed}}<p id="error" class="error" role="alert">The sign-in failed: the email or the password is wrong, or the passkey was not accepted. After a password reset or change, sign in with the new password first: your passkey is asked for after it.</p>{{end}}
 <form method="post" action="/login"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
-<div class="field"><label for="username">Email</label><input id="username" name="username" type="email" autocomplete="username webauthn" value="{{.Username}}" required{{if .Failed}} aria-describedby="error"{{if .Username}} aria-invalid="true"{{else}} autofocus{{end}}{{else if not .NoFactor}}{{if .Notice}} aria-describedby="notice"{{end}} autofocus{{end}}></div>
-<div class="field password"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" spellcheck="false" autocapitalize="none" autocorrect="off" required{{if and .Failed .Username}} aria-invalid="true" aria-describedby="error" autofocus{{end}}><button id="show_password" class="text" type="button" aria-label="Show password" hidden>Show</button></div>
+<div class="field"><label for="username">Email</label><input id="username" name="username" type="email" autocomplete="username webauthn" value="{{.Username}}" required{{if .Failed}} aria-describedby="error"{{if .Username}} aria-invalid="true"{{else}} autofocus{{end}}{{else if not .NoFactor}}{{if .Notice}} aria-describedby="notice"{{end}}{{if not .Username}} autofocus{{end}}{{end}}></div>
+<div class="field password"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" spellcheck="false" autocapitalize="none" autocorrect="off" required{{if and .Failed .Username}} aria-invalid="true" aria-describedby="error" autofocus{{else if .Username}} aria-describedby="notice" autofocus{{end}}><button id="show_password" class="text" type="button" aria-label="Show password" hidden>Show</button></div>
 <button id="submit_button" type="submit">Sign in</button></form><p class="on"><a id="forgot_link" href="/forgot?request={{.Request}}">Forgot your password?</a></p>
+{{if .NoFactor}}{{else if .SignUp}}<p class="on">New here? <a id="signup_link" href="{{.SignUp}}">Create an account</a></p>{{else if not .Notice}}<p id="first_time" class="on muted">Here for the first time? Press “Forgot your password?”: you get a code by mail, and choose your password with it.</p>{{end}}
 {{if .Options}}<form id="passkey_form" method="post" action="/login/passkey" data-options="{{.Options}}" hidden><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="credential">
 <div class="or">or</div><button id="passkey_button" class="second" type="submit" aria-describedby="passkey_what">Sign in with a passkey</button><p id="passkey_what" class="muted under">With your fingerprint, your face or the PIN of your device in place of a password. You make a passkey on the page of your account.</p></form><p id="passkey_error" class="error" role="alert" hidden>The passkey could not be used. Try again, or sign in with your password.</p>{{end}}
 <script>/*script*/</script>{{template "foot"}}{{end}}
 
 {{define "mfa"}}{{template "head" "Second factor"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Second factor</h1>
-<p id="step">One more step to sign in: a code{{if .Options}}, or a passkey of yours{{end}}. Lost them all? Ask the people who run {{app}}.</p>
-{{if .Locked}}<p id="locked" class="error" role="alert">Too many codes of your authenticator were wrong. Use a recovery code.</p>{{else if .Failed}}<p id="error" class="error" role="alert">The code is wrong, used or expired, or the passkey was not accepted. After a while, start again from the application.</p>{{end}}
+<p id="step">One more step to sign in: {{if .Authenticator}}a code of your authenticator app{{if .Options}}, or your passkey{{end}}{{else if .Options}}your passkey{{else}}a recovery code{{end}}.</p>
+{{if .Locked}}<p id="locked" class="error" role="alert">Too many codes of your authenticator were wrong. Use a recovery code.</p>{{else if .Failed}}<p id="error" class="error" role="alert">The code is wrong, used or expired{{if .Options}}, or the passkey was not accepted{{end}}. After a while, start again from the application.</p>{{end}}
 <form method="post" action="/mfa"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
-<div class="field"><label for="code">Code</label><input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="off" spellcheck="false" required autofocus aria-describedby="{{if .Locked}}locked {{else if .Failed}}error {{end}}step code_hint"{{if .Failed}} aria-invalid="true"{{end}}>
-<p id="code_hint" class="muted">The six digits of your authenticator app, or a recovery code.</p></div>
+<div class="field"><label for="code">Code</label><input id="code" name="code" type="text" autocomplete="one-time-code" autocapitalize="off" autocorrect="off" spellcheck="false" value="{{.Code}}" required autofocus aria-describedby="{{if .Locked}}locked {{else if .Failed}}error {{end}}step code_hint"{{if .Failed}} aria-invalid="true"{{end}}>
+<p id="code_hint" class="muted">{{if .Authenticator}}The six digits the app shows now{{if .CodesLeft}}, or one of your recovery codes{{end}}.{{else if .CodesLeft}}{{if .Options}}No passkey at hand? {{end}}One of the recovery codes you have kept.{{else}}You have no recovery code left.{{end}}</p></div>
 <button id="submit_button" type="submit">Continue</button></form>
 {{if .Options}}<form id="passkey_form" method="post" action="/mfa/passkey" data-options="{{.Options}}" hidden><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}"><input type="hidden" name="credential">
 <div class="or">or</div><button id="passkey_button" class="second" type="submit">Use a passkey</button></form><p id="passkey_error" class="error" role="alert" hidden>The passkey could not be used. Try again, or use a code.</p>{{end}}
+<details id="lost"><summary>You have none of these any more?</summary>{{if .Owner}}<p>You are an owner of {{app}}. Another owner can let you in: they open your account in {{app}} and press “Reset factors”, and then your password is enough.</p>
+<p>Is there no other owner? Then ask whoever looks after the server of {{app}}: they can name another owner by an address, and that one lets you in.</p>{{else}}<p>Ask an owner of {{app}}. They open your account in {{app}} and press “Reset factors”, and then your password is enough.</p>{{end}}</details>
 <script>/*script*/</script>{{template "foot"}}{{end}}
 
 {{define "mfa_enrol"}}{{template "head" "Set up a second factor"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Set up a second factor</h1>
@@ -38,7 +44,7 @@
 <p><code class="secret" id="totp_secret">{{.Secret}}</code></p>
 <p class="muted">The app is on this device? <a id="totp_link" href="{{otpauth .URI}}">Open the key in it</a></p>
 <form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="challenge" value="{{.Challenge}}">
-<div class="field"><label for="totp_code">Code of your authenticator</label><input id="totp_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" required{{if .Failed}} autofocus aria-invalid="true" aria-describedby="error"{{end}}>
+<div class="field"><label for="totp_code">Code of your authenticator</label><input id="totp_code" name="code" type="text" inputmode="numeric" autocomplete="one-time-code" value="{{.Code}}" required{{if .Failed}} autofocus aria-invalid="true" aria-describedby="error"{{end}}>
 {{if .Failed}}<p id="error" class="error" role="alert">The code is wrong, used or expired. Check the key in the app and try the next code.</p>{{end}}</div>
 <button id="enrol_button" type="submit">Turn it on and continue</button></form>{{template "foot"}}{{end}}
 
@@ -54,14 +60,15 @@
 
 {{define "consent"}}{{template "head" "Allow access"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Allow access?</h1>
 {{if .SelfRegistered}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
-<p id="self_registered" class="note">This application registered itself with this service: nobody has checked who made it.</p>{{if .LocalOnly}}
-<p id="local_only" class="note">It returns only to an address on this device, so another program on this device could pose as this application.</p>{{end}}
-<p id="client_name">It calls itself <i>{{.Client}}</i>.</p>{{else}}<p><b>{{.Client}}</b> asks to {{.Acts}}.</p>{{end}}
+<p id="self_registered" class="note">This application registered itself with this service: nobody has checked who made it.</p>{{else}}<p><b>{{.Client}}</b> asks to {{.Acts}}.</p>
+<p id="added_here" class="muted">Whoever runs {{app}} added this application.</p>{{end}}{{if .LocalOnly}}
+<p id="local_only" class="note">It returns only to an address on this device, so another program on this device could pose as this application.</p>{{end}}{{if .SelfRegistered}}
+<p id="client_name">It calls itself <i>{{.Client}}</i>.</p>{{end}}
 <p>It asks for:</p><ul>{{range .Scopes}}<li>{{.}}</li>{{end}}</ul>
 <p>For: {{range .Audience}}<code>{{.}}</code> {{end}}</p>
 <p id="redirect_host">When you decide, you are sent to <code>{{.RedirectHost}}</code>.</p>
 <p id="lifetime" class="muted">{{.Lifetime}}</p>
-<form method="post" action="/consent"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="kind" value="{{.Kind}}">
+<form method="post" action="/consent"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="mark" value="{{.Mark}}">
 <button id="submit_button" name="decision" value="approve" type="submit">Allow</button>
 <button id="deny_button" class="second" name="decision" value="deny" type="submit">Deny</button></form>
 <form class="end" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="logout_button" class="text" type="submit">Sign out</button></form>{{template "foot"}}{{end}}
@@ -69,6 +76,7 @@
 {{define "account"}}{{template "head" "Your account"}}<body><main class="wide"><p class="app">{{app}}</p><div class="card"><h1>Your account</h1>
 {{with .Notice}}<p id="notice" class="note" role="status">{{.}}</p>{{end}}
 <p>You are signed in as <b>{{.Email}}</b>.</p>
+<details id="lost"><summary>I lost a device</summary><p>{{if .Passkeys}}<a href="#passkeys">Remove the passkey</a> that was on it, and <a href="#sessions">sign it out</a>.{{else}}<a href="#sessions">Sign it out</a> below.{{end}} Is somebody else likely to have it? Then <a href="{{.PasswordHref}}">change your password</a> too.</p></details>
 <h2>How you sign in</h2><ul id="ways" class="rows" role="list">
 <li><div><b>Password</b></div><a class="button second" id="password_link" href="{{.PasswordHref}}">Change</a></li>
 <li><div><b>Second factor</b><p id="factor" class="muted">{{if .Authenticator}}On. After your password you are asked for a code or a passkey.{{else if .Factor}}On. After your password you are asked for your passkey.{{else}}Off. With one, somebody who learns your password still cannot sign in.{{end}}</p></div>
@@ -76,18 +84,18 @@
 {{if .Factor}}<li><div><b>Recovery codes</b><p id="codes_left" class="muted">{{if .CodesLeft}}{{.CodesLeft}} left. If you lose your phone or your passkey, your password and one of them sign you in.{{else}}You have none. Make some now: they let you in if you lose your phone or your passkey.{{end}}</p></div><a class="button second" id="codes_link" href="/account/codes">Make new recovery codes</a></li>{{end}}</ul>
 {{if or .Makes .Passkeys .PasskeysShut}}<h2>Passkeys</h2><p id="passkeys_what" class="muted">A passkey signs you in with your fingerprint, your face or the PIN of your device, with no password to type.</p>
 {{if .PasskeysShut}}<p id="passkeys_shut" class="muted">The rules of {{app}} do not show you all of these now.</p>{{end}}<ul id="passkeys" class="rows" role="list"{{with .Accepted}} data-accepted="{{.}}"{{end}}>
-{{range .Passkeys}}<li><div><b>{{.Name}}</b><p id="passkey-{{.ID}}" class="muted">Made on {{.Made.Format "2 January 2006"}}, {{with .Used}}last used on {{.Format "2 January 2006"}}{{else}}not used yet{{end}}</p></div>
+{{range .Passkeys}}<li><div><b>{{.Name}}</b><p id="passkey-{{.ID}}" class="muted">Made on {{template "day" .Made}}, {{with .Used}}last used on {{template "day" .}}{{else}}not used yet{{end}}</p></div>
 <div class="two"><a class="button second" href="/account/passkey/rename?id={{.ID}}" aria-label="Rename {{.Name}}" aria-describedby="passkey-{{.ID}}">Rename</a><a class="button second" href="/account/passkey/remove?id={{.ID}}" aria-label="Remove {{.Name}}" aria-describedby="passkey-{{.ID}}">Remove</a></div></li>
 {{end}}</ul>{{if .Makes}}{{if .Lone}}<p id="lone" class="note">This is your only passkey. {{if .CodesLeft}}If you lose it, you need your password and a recovery code. Add a second one on another device.{{else}}If you lose it, only the people who run {{app}} can let you in again. Make recovery codes now, and add a second passkey on another device.{{end}}</p>{{end}}
 <p><a class="button second" id="add_passkey" href="/account/passkey" hidden>Add a passkey</a></p>{{end}}{{end}}
 <h2>Connected apps</h2>{{if .AppsShut}}<p id="apps_shut" class="muted">The rules of {{app}} do not show you these now.</p>{{else if not .Apps}}<p id="no_apps" class="muted">No app is connected to your account.</p>{{end}}<ul id="apps" class="rows" role="list">
 {{range .Apps}}<li><div><b>{{or .Name .ClientID}}</b>{{if .Unknown}} <span class="muted">(nobody has checked who made it)</span>{{end}}
-<p class="muted">It may {{.May}}{{if .Assistant}}, as your assistant{{end}}, at <code>{{.Resource}}</code>. You allowed it on {{.GrantedAt.Format "2 January 2006"}}{{with .LastUsedAt}}, and it was last used on {{.Format "2 January 2006"}}{{end}}.</p></div>
+<p class="muted">It may {{.May}}{{if .Assistant}}, as your assistant{{end}}, at <code>{{.Resource}}</code>. You allowed it on {{template "day" .GrantedAt}}{{with .LastUsedAt}}, and it was last used on {{template "day" .}}{{end}}.</p></div>
 <form method="post" action="/account/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit" aria-label="Disconnect {{or .Name .ClientID}}">Disconnect</button></form></li>
 {{end}}</ul>
 <h2>Where you are signed in</h2><ul id="sessions" class="rows" role="list">
 {{range .Sessions}}<li><div><b>{{if .Current}}This browser{{else if .Browser}}Another browser{{else}}An app or a program{{end}}</b>
-<p id="session-{{.ID}}" class="muted">Signed in on {{.CreatedAt.UTC.Format "2 January 2006 at 15:04 UTC"}}</p></div>
+<p id="session-{{.ID}}" class="muted">Signed in on {{template "moment" .CreatedAt}}</p></div>
 <form method="post" action="/account/end"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit" aria-describedby="session-{{.ID}}">Sign out</button></form></li>
 {{end}}</ul>{{template "back"}}<script>/*account*/</script>{{template "foot"}}{{end}}
 
@@ -99,18 +107,19 @@
 <div class="field"><label for="name">Name</label><input id="name" name="name" type="text" autocomplete="off" value="{{.Name}}" maxlength="100" required aria-describedby="{{if .Fault}}error {{end}}intro{{if .First}} first{{end}} name_hint">
 <p id="name_hint" class="muted">A name by which you know the device or the password manager it is in.</p></div>
 <button id="submit_button" type="submit">Make the passkey</button></form>
+<p id="waiting" class="under" role="status" data-said="Waiting for your device: it asks for your fingerprint, your face or its PIN. Does nothing come? Look for a question behind this window, and unlock the device. Or load this page again and press once more. You can open it on your phone too."></p>
 <p id="not_made" class="error" role="alert" hidden>The passkey was not made. Try again.</p><p id="made_before" class="error" role="alert" hidden>This device or password manager has a passkey for your account already.</p>
 <p class="on"><a id="other_link" href="/account">Back to your account</a></p><script>/*account*/</script>{{template "foot"}}{{end}}
 
 {{define "form"}}{{template "head" .Title}}<body><main><p class="app">{{app}}</p><div class="card"><h1>{{.Title}}</h1>
 {{with .Fault}}<p id="error" class="error" role="alert">{{.}}</p>{{end}}{{with .Intro}}<p id="intro">{{.}}</p>{{end}}
 <form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{range $name, $value := .Hidden}}<input type="hidden" name="{{$name}}" value="{{$value}}">{{end}}
-{{range .Fields}}{{template "field" .}}{{end}}{{with .After}}<p id="after" class="muted">{{.}}</p>{{end}}<button id="submit_button" type="submit"{{if .After}} aria-describedby="after"{{end}}>{{.Button}}</button></form>
+{{range .Fields}}{{template "field" .}}{{end}}{{with .After}}<p id="after" class="muted">{{.}}</p>{{end}}{{if .More}}<details id="more"><summary>{{.MoreLine}}</summary><p>{{.More}}</p></details>{{end}}<button id="submit_button" type="submit"{{if .After}} aria-describedby="after"{{end}}>{{.Button}}</button></form>
 {{if .Again}}<form method="post" action="{{.Action}}"><input type="hidden" name="csrf" value="{{.CSRF}}">{{range $name, $value := .Again}}<input type="hidden" name="{{$name}}" value="{{$value}}">{{end}}
 <button id="again_button" class="second" type="submit">{{.AgainText}}</button></form>{{end}}{{if .Link}}<p class="on"><a id="other_link" href="{{.Link}}">{{.LinkText}}</a></p>{{end}}
 {{if .Script}}<script>/*script*/</script>{{else if .Once}}<script>/*account*/</script>{{end}}{{template "foot"}}{{end}}
 {{define "field"}}<div class="field{{if .Show}} password{{end}}"><label for="{{.Name}}">{{.Label}}</label><input id="{{.Name}}" name="{{.Name}}" type="{{.Type}}" autocomplete="{{.Autocomplete}}" value="{{.Value}}"{{with .Mode}} inputmode="{{.}}"{{end}}{{with .Min}} minlength="{{.}}"{{end}}{{with .Max}} maxlength="{{.}}"{{end}}{{if eq .Type "password"}} spellcheck="false" autocapitalize="none" autocorrect="off"{{end}}{{if .ReadOnly}} readonly{{else}} required{{end}}{{with .Described}} aria-describedby="{{.}}"{{end}}{{if .Fault}} aria-invalid="true"{{end}}{{if .Focus}} autofocus{{end}}>
-{{if .Show}}<button id="show_password" class="text" type="button" aria-label="Show password" hidden>Show</button>{{end}}{{if .Fault}}<p id="{{.Name}}_error" class="error" role="alert">{{.Fault}}</p>{{else if .Hint}}<p id="{{.Name}}_hint" class="muted">{{.Hint}}</p>{{end}}{{with .Forgot}}<p class="muted"><a id="forgot_link" href="{{.}}">Forgot it, or never had one?</a></p>{{end}}</div>
+{{if .Show}}<button id="show_password" class="text" type="button" aria-label="Show password" hidden>Show</button>{{end}}{{if .Fault}}<p id="{{.Name}}_error" class="error" role="alert">{{.Fault}}</p>{{else if .Hint}}<p id="{{.Name}}_hint" class="muted">{{.Hint}}</p>{{end}}{{with .Forgot}}<p class="muted"><a id="forgot_link" href="{{.}}">{{$.ForgotText}}</a></p>{{end}}</div>
 {{end}}
 {{define "done"}}{{template "head" "Done"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Done</h1><p id="message">{{.}}</p>{{template "again"}}{{template "foot"}}{{end}}
 

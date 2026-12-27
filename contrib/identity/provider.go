@@ -9,12 +9,15 @@ import (
 	"crypto/subtle"
 	_ "embed" // pages.html, pages.css, account.js
 	"encoding/base64"
+	"errors"
 	"html/template"
 	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -45,7 +48,8 @@ var secretOverlap = dur("identity.client.secret_overlap", "After somebody makes 
 
 func newProviderSettings() providerSettings {
 	return providerSettings{
-		code:            dur("identity.provider.code_ttl", "When a person signs in to another application through this one, how long the last step between the two may take. The applications do it by themselves, in seconds: raise it only when a slow one fails there. Longer: a stolen step can be used for longer.", time.Minute, 10*time.Second, 10*time.Minute),
+		code: dur("identity.provider.code_ttl", "When a person signs in to another application through this one, how long the last step between the two may take. The applications do it by themselves, in seconds: raise it only when a slow one fails there. Longer: a stolen step can be used for longer.", time.Minute, 10*time.Second, 10*time.Minute),
+		// (the bound of an hour is what deadMarks keeps a client's mark beyond)
 		request:         dur("identity.provider.request_ttl", "When another application sends a person here to sign in, how long they have to sign in and agree before they go back to that application and start again.", 10*time.Minute, time.Minute, time.Hour),
 		browserIdle:     dur("identity.browser.idle_ttl", "How long a person can leave the pages of this app alone before they have to sign in again. Longer is more comfortable; a computer left alone stays signed in for longer.", 2*time.Hour, time.Minute, 30*day),
 		browserAbsolute: dur("identity.browser.absolute_ttl", "The longest a person stays signed in to the pages of this app, even while they work; then they sign in again. Longer: a stolen sign-in can be used for longer.", 8*time.Hour, time.Minute, 90*day),
@@ -193,7 +197,7 @@ func (m *Identity) render(w http.ResponseWriter, status int, name string, data a
 // Page is what an application's own handler ([WithPageHandler]) finds with [PageFrom] to write the login page, the second-step page, the
 // enrolment page or the consent page. Its form posts to /login, /mfa, /mfa/enrol or /consent with the fields request (Request), csrf (CSRF),
 // and username and password, or challenge (Challenge) and code, or decision (approve or deny), and for the consent page kind (Kind, required: when the field is missing or the kind of the
-// consent has changed since the page was shown, the page is shown again and nothing is written); the consent page also offers a form that posts csrf to /logout.
+// consent has changed since the page was shown, the page is shown again and nothing is written) and mark (Mark, the same for a client that has changed); the consent page also offers a form that posts csrf to /logout.
 // The values are plain text: the handler escapes them (html/template does). Failed says the last login was wrong. Status is the status to
 // write: 200, or 401 after a wrong login. Locked, with Failed, says the authenticator of the second factor is locked and only a recovery
 // code is taken. The security headers are already set; the handler adds nothing that loosens them.
@@ -214,7 +218,7 @@ func (m *Identity) render(w http.ResponseWriter, status int, name string, data a
 // field of the first code (totp_code, name code) with the button enrol_button. A handler that writes this page draws URI itself; its form posts
 // request, csrf, challenge and code to /mfa/enrol.
 //
-// The pages of a forgotten password (/forgot?request=<Request>, the way to it from a login page), of an invitation and of the account, with its passkeys and
+// The pages of a forgotten password (/forgot?request=<Request>, the way to it from a login page), of an account to make (SignUp), of an invitation and of the account, with its passkeys and
 // the button that makes new recovery codes, are the module's own always. They send the person to the login, whose Notice says what was done or asked.
 //
 // The page "recovery_codes" is the answer of the first right code of that form (the person's session is made), of a passkey made on the page of the account by
@@ -228,9 +232,17 @@ type Page struct {
 	Status           int
 	Request, CSRF    string
 	Failed           bool
-	Username         string   // login, with Failed: the address the person typed, to show again
-	NoFactor         bool     // login: what the person asked for needs a second factor and they have none; a form that posts request and csrf alone to /mfa/enrol sets one up
-	Notice           string   // login: what the person has just done (accepted an invitation, set a new password), in words, "" for nothing
+	Username         string // login, with Failed or Notice: the address the person typed, to show again
+	NoFactor         bool   // login: what the person asked for needs a second factor and they have none; a form that posts request and csrf alone to /mfa/enrol sets one up
+	Notice           string // login: what the person has just done (accepted an invitation, set a new password), in words, "" for nothing
+	NoticeLine       string // login, with Notice: what else there is to say, for those it is about: a line that opens NoticeMore, "" for nothing
+	NoticeMore       string
+	SignUp           string // login: the address of the page where a visitor makes an account, "" where the client they come through is not open ([WithPagesClient])
+	Code             string // mfa, mfa_enrol, with Failed: the code the person typed, to be mended
+	Authenticator    bool   // mfa: the person has an authenticator, a passkey (Passkey), recovery codes (CodesLeft): what there is to ask for
+	Passkey          bool
+	CodesLeft        int
+	Owner            bool     // mfa: the person is an owner of the application, whom nobody but another owner can help
 	OldLogin         bool     // login, with NoFactor: the sign-in is too old to set one up; the person signs in again first, and the form of NoFactor is not offered
 	Challenge        string   // mfa, mfa_enrol: the pending login, posted back with code (to /mfa, to /mfa/enrol) or credential (to /mfa/passkey)
 	Options          string   // login, mfa: the address ({Prefix}/login/passkey/options) a passkey ceremony asks its options of, with the body {} or {"challenge"}; "" where these pages offer no passkey
@@ -240,8 +252,10 @@ type Page struct {
 	Scopes, Audience []string // consent: the scopes in words and the addresses the token is for
 	Lifetime         string   // consent: how long the consent and the tokens of it last, in words
 	Kind             string   // consent: the kind the page shows the consent at, posted back as the field kind (a form without it, or with another, shows the page again)
+	Mark             string   // consent: what the client was when the page was shown, posted back as the field mark: a form without it, or with another once its addresses or scopes have changed, shows the page again
 	// consent: the host of a client that is an address (a Client ID Metadata Document: its identity, never its name), where the user is sent after the
-	// decision (the host of the redirect address, or its scheme for a private-use one), and whether the client registered itself (a registration, a document)
+	// decision (the host of the redirect address, or its scheme for a private-use one), and whether the client registered itself (a registration, a document) or was made
+	// through the API by somebody who is no owner of the application
 	Host, RedirectHost string
 	SelfRegistered     bool
 	LocalOnly          bool // consent: every redirect address of the client is on the device of the user (loopback, private-use scheme)
@@ -269,7 +283,12 @@ func WithAppName(name string) Option { return func(o *options) { o.appName = nam
 func (m *Identity) page(w http.ResponseWriter, r *http.Request, p Page) {
 	switch p.Name {
 	case "login", "mfa":
-		if m.passkeysHere() {
+		if p.Name == "mfa" {
+			m.askedOf(r.Context(), &p)
+		} else {
+			p.SignUp = m.signUpAt(r.Context(), p.Request)
+		}
+		if m.passkeysHere() && (p.Name == "login" || p.Passkey) {
 			p.Options = m.cfg.Prefix + "/login/passkey/options"
 		}
 		w.Header().Set("Content-Security-Policy", pageCSP)
@@ -281,6 +300,23 @@ func (m *Identity) page(w http.ResponseWriter, r *http.Request, p Page) {
 		return
 	}
 	m.render(w, p.Status, p.Name, p)
+}
+
+// ownerIs is true of an owner of the application, whose id follows it, and a bracket.
+const ownerIs = `EXISTS (SELECT 1 FROM (SELECT ids FROM "z0_owner" ORDER BY "at" DESC, id DESC LIMIT 1) o, json_array_elements_text(o.ids::json) i(id) WHERE i.id = `
+
+// askedOf fills in what the person of the second step p has to answer it with. Who has the challenge has passed the first factor, so this tells a stranger
+// nothing; of a challenge that is gone the page speaks as if they had everything.
+func (m *Identity) askedOf(ctx context.Context, p *Page) {
+	err := m.pool.QueryRow(ctx, `SELECT identity.totp_on(u.id), EXISTS (SELECT 1 FROM passkeys k WHERE k.user_id = u.id AND k.deleted_at IS NULL), coalesce(u.recovery_codes_left, 0),
+			`+ownerIs+`u.id::text)
+		FROM token t JOIN users u ON u.id = t.actor_id WHERE t.digest = $1 AND t.kind = 'mfa'`, z0.DigestOf(p.Challenge)).Scan(&p.Authenticator, &p.Passkey, &p.CodesLeft, &p.Owner)
+	if err != nil {
+		if !errors.Is(err, pgx.ErrNoRows) {
+			slog.Warn("identity: the page of the second step does not know what the person has", "error", err)
+		}
+		p.Authenticator, p.Passkey, p.CodesLeft = true, true, recoveryCodes
+	}
 }
 
 // errorPage is shown to the user for what must never be redirected: an unknown client or redirect address, a request that is gone.

@@ -355,7 +355,7 @@ func (a api) joins(in inbox, by person, email, password string) person {
 	return a.signIn(email, password)
 }
 
-// page is what a browser shows p at path, after the sign-in page it was sent to.
+// page is what a browser shows p at path, after the sign-in page it was sent to, or that page for nobody.
 func (a api) page(p person, path string) string {
 	a.t.Helper()
 	page, _ := a.browses(p, path)
@@ -406,8 +406,11 @@ func (a api) browses(p person, path string) (page string, cookies map[string]str
 		a.t.Fatal("the pages lead in a circle")
 		return ""
 	}
-	form := url.Values{}
-	for _, m := range regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)"`).FindAllStringSubmatch(send("GET", path, nil), -1) {
+	form, door := url.Values{}, send("GET", path, nil)
+	if p == (person{}) {
+		return door, cookies
+	}
+	for _, m := range regexp.MustCompile(`<input type="hidden" name="([^"]+)" value="([^"]*)"`).FindAllStringSubmatch(door, -1) {
 		form.Set(m[1], strings.NewReplacer("&amp;", "&", "&#43;", "+").Replace(m[2]))
 	}
 	form.Set("username", p.email)

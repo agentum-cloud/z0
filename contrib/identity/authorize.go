@@ -288,7 +288,7 @@ func (m *Identity) peekRequest(ctx context.Context, id string) (a areq, found bo
 }
 
 // grantStale is the condition on oauth_grants that a grant was last written (created or widened: updated_at) at or before the user's last credential
-// change or factor reset (cutK), or at or before the mark of its client (identity.client_mark: its metadata document changed), or that its user is
+// change or factor reset (cutK), or at or before the mark of its client (identity.client_mark: its addresses or scopes, in its document or its record, changed), or that its user is
 // disabled: such a grant is dead for every reader, which reads the marks in SQL in its own transaction. Every cut deletes the user's grants in its own
 // transaction and a consent at or below the cut is refused, so the first branch is the readers' backstop; the client's mark is raised first and its
 // grants are ended after it, a chunk at a time, so the second is what holds them dead meanwhile; a disable deletes nothing, so a disable refuses every
@@ -301,6 +301,12 @@ const grantStale = `(oauth_grants.updated_at <= identity.cut('K', oauth_grants.a
 
 // consentAtMark says the instant of a consent ($1) is at or below the mark of its client ($2): the consent is refused (errAtMark).
 const consentAtMark = `SELECT $1::timestamptz <= identity.client_mark($2)`
+
+// shownMark is the mark of a client ($1) as the page of the consent carries it, "" for none.
+const shownMark = `SELECT coalesce((SELECT (extract(epoch FROM m.consents_after) * 1000000)::bigint::text FROM identity.client_marks m WHERE m.client_id = $1), '')`
+
+// errOtherMark refuses the yes to a page that was shown before the client changed: the person sees the page of the client as it is.
+var errOtherMark = errors.New("identity: the client changed after the page of the consent was shown")
 
 // errAtMark refuses a consent stamped at or below the mark of its client: the grant it wrote would be dead for every reader, and a grant the pass
 // still has to end would be widened past the mark. Liveness only: the mark is at most the clock skew ahead of the database's now().
@@ -681,6 +687,15 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 		if err := refuseAtCut(tx, actor); err != nil { // a create or a widen at or below the cut: it could never act
 			return err
 		}
+		if c.shown != nil { // the yes is to the page that was shown, with the addresses and the scopes the client had then
+			var mark string
+			if err := tx.SQL().QueryRow(tx.Context(), shownMark, clientID).Scan(&mark); err != nil {
+				return err
+			}
+			if mark != *c.shown {
+				return errOtherMark
+			}
+		}
 		var at bool // a create or a widen at or below the client's mark: refused, as at the cut
 		if err := tx.SQL().QueryRow(tx.Context(), consentAtMark, z0.At(tx.Context()), clientID).Scan(&at); err != nil {
 			return err
@@ -798,7 +813,9 @@ func (m *Identity) loginPage(w http.ResponseWriter, r *http.Request) {
 	} else if !found {
 		m.errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 	} else {
-		m.page(w, r, Page{Name: "login", Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Notice: notices[q.Get("notice")]})
+		p := Page{Name: "login", Status: http.StatusOK, Request: id, CSRF: csrf(w, r)}
+		p.welcome(r)
+		m.page(w, r, p)
 	}
 }
 
@@ -918,6 +935,11 @@ func (m *Identity) showConsent(w http.ResponseWriter, r *http.Request, id string
 		m.busyPage(w, err)
 		return
 	}
+	var mark string // read before the client: one that changes in between has another mark than its page, and is shown again
+	if err = m.pool.QueryRow(r.Context(), shownMark, a.client).Scan(&mark); err != nil {
+		m.busyPage(w, err)
+		return
+	}
 	c, cfound, err := m.client(r.Context(), m.pool, a.client)
 	if err != nil {
 		m.busyPage(w, err)
@@ -932,8 +954,28 @@ func (m *Identity) showConsent(w http.ResponseWriter, r *http.Request, id string
 		m.busyPage(w, err)
 		return
 	}
-	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: kindWords(c.ceiling), Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)),
-		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: c.source != sourceStatic, LocalOnly: c.source != sourceStatic && localOnly(c.redirects)})
+	added, acts := m.addedHere(r.Context(), c), kindWords(c.ceiling)
+	switch {
+	case !added:
+	case !slices.ContainsFunc(scopes, func(s string) bool { return s != "openid" && s != "email" }):
+		acts = "sign you in"
+	default:
+		acts = "use your account in " + m.appName()
+	}
+	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: acts, Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)), Mark: mark,
+		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: !added, LocalOnly: c.source != sourceStatic && localOnly(c.redirects)})
+}
+
+// addedHere says somebody who runs the application added the client: the deploy, or an owner in person. One that anybody else made through the API is shown as one
+// that registered itself.
+func (m *Identity) addedHere(ctx context.Context, c client) (yes bool) {
+	if c.source != sourceAPI {
+		return c.source == sourceStatic
+	}
+	if err := m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM oauth_clients c WHERE c.id = $1::uuid AND c.created_kind = 'person' AND c.created_via IS NULL AND `+ownerIs+`c.created_by))`, c.row).Scan(&yes); err != nil {
+		slog.Warn("identity: the page of the consent does not know who made the client", "client_id", c.id, "error", err)
+	}
+	return yes
 }
 
 // clientHost is the host a client is known by: the address of a document client; a registered one has none.
@@ -1041,7 +1083,17 @@ func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		m.showConsent(w, r, id, bs)
 		return
 	}
+	// the same of the client as the page knew it; a form that does not say is no yes to anything
+	if !r.PostForm.Has("mark") {
+		m.showConsent(w, r, id, bs)
+		return
+	}
+	shown := r.PostForm.Get("mark")
+	c.shown = &shown
 	switch err := m.writeGrant(r.Context(), bs, c, a.scopes, a.audience); {
+	case errors.Is(err, errOtherMark):
+		m.showConsent(w, r, id, bs)
+		return
 	case errors.Is(err, errNotAllowed):
 		m.errorPage(w, http.StatusForbidden, "this session is not allowed to give this consent")
 		return

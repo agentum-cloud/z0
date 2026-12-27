@@ -1,0 +1,328 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package identity_test
+
+import (
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"net/url"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
+)
+
+// An application that an owner makes on the screen, with the tables the module brings: whoever may join signs in through it, by the page of the consent.
+
+const (
+	phoneCB  = "https://phone.example.com/cb"
+	phoneNew = "https://phone.example.com/new"
+)
+
+var consentMark = regexp.MustCompile(`name="mark" value="([^"]*)"`)
+
+var phoneVerifier = strings.Repeat("v", 43)
+
+// newPhone is an application with the module's tables and the client Phone, which the owner made with body more than its name, its address and a scope.
+func newPhone(t *testing.T, more string, entries ...string) (r *tokRig, p *pagesRig, mails inbox, made map[string]any) {
+	t.Helper()
+	r, mails = freshApp(t, true, append([]string{tableOf("note", "", allowWhoMade), webClient}, entries...))
+	return r, &pagesRig{tokRig: r}, mails, r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Phone","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"openid"`+more+`}`, 201, "")
+}
+
+// asks sends the tab to /authorize for the client and answers what came of it.
+func (b *tab) asks(t *testing.T, client, redirect, scope string) answer {
+	t.Helper()
+	sum := sha256.Sum256([]byte(phoneVerifier))
+	return b.open(t, "/authorize?"+url.Values{"response_type": {"code"}, "client_id": {client}, "redirect_uri": {redirect}, "scope": {scope}, "state": {"s"},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}}.Encode())
+}
+
+// signs answers the sign-in that a leads to, and gives where that leads.
+func (b *tab) signs(t *testing.T, a answer, email string) answer {
+	t.Helper()
+	request, found := strings.CutPrefix(a.to, "/login?request=")
+	if a.code != 303 || !found {
+		t.Fatalf("the application's request leads to no sign-in: %d %q %s", a.code, a.to, a.body)
+	}
+	b.open(t, a.to)
+	request, _ = url.QueryUnescape(request)
+	return b.form(t, "/login", url.Values{"request": {request}, "username": {email}, "password": {pw}})
+}
+
+// consents opens the page of the consent that a leads to and says yes; page is what it said.
+func (b *tab) consents(t *testing.T, a answer) (page, after answer) {
+	t.Helper()
+	request, found := strings.CutPrefix(a.to, "/consent?request=")
+	if a.code != 303 || !found {
+		t.Fatalf("no consent is asked: %d %q %s", a.code, a.to, a.body)
+	}
+	request, _ = url.QueryUnescape(request)
+	if page = b.open(t, a.to); page.code != 200 {
+		t.Fatalf("the page of the consent: %d %s", page.code, page.body)
+	}
+	return page, b.saysYes(t, page, request)
+}
+
+// saysYes sends the yes of a page of the consent that is open.
+func (b *tab) saysYes(t *testing.T, page answer, request string) answer {
+	t.Helper()
+	return b.form(t, "/consent", url.Values{"request": {request}, "decision": {"approve"}, "kind": {one(t, consentKind, page.body)}, "mark": {one(t, consentMark, page.body)}})
+}
+
+// codeAt is the code that a carries to the address redirect; "" when it goes anywhere else.
+func codeAt(a answer, redirect string) string {
+	if to, err := url.Parse(a.to); err == nil && a.code == 303 && strings.HasPrefix(a.to, redirect+"?") {
+		return to.Query().Get("code")
+	}
+	return ""
+}
+
+// redeems gives the tokens of a code.
+func (r *pagesRig) redeems(t *testing.T, client, redirect, code string) map[string]any {
+	t.Helper()
+	a := r.tab().send(t, "POST", "/token", "application/x-www-form-urlencoded", url.Values{"grant_type": {"authorization_code"}, "code": {code}, "redirect_uri": {redirect},
+		"code_verifier": {phoneVerifier}, "client_id": {client}}.Encode())
+	var out map[string]any
+	if err := json.Unmarshal([]byte(a.body), &out); err != nil || a.code != 200 {
+		t.Fatalf("the token endpoint: %d %s", a.code, a.body)
+	}
+	return out
+}
+
+// whoIs is what the ID token of tokens says of the person, its signature not judged here.
+func whoIs(t *testing.T, tokens map[string]any) (sub, aud string) {
+	t.Helper()
+	parts := strings.Split(s(tokens, "id_token"), ".")
+	if len(parts) != 3 {
+		t.Fatalf("no ID token: %v", tokens)
+	}
+	b, err := base64.RawURLEncoding.DecodeString(parts[1])
+	var c map[string]any
+	if err != nil || json.Unmarshal(b, &c) != nil {
+		t.Fatalf("the ID token: %v %s", err, b)
+	}
+	return s(c, "sub"), s(c, "aud")
+}
+
+// forgetGrants takes every consent away, with its tokens: the next request asks.
+func (r *tokRig) forgetGrants(t *testing.T) {
+	t.Helper()
+	r.sql(t, `DELETE FROM token WHERE grant_id IS NOT NULL`)
+	r.sql(t, `DELETE FROM oauth_grants`)
+}
+
+func (r *tokRig) idOf(t *testing.T, email string) (id string) {
+	t.Helper()
+	if err := r.pool.QueryRow(t.Context(), `SELECT id::text FROM users WHERE email = $1`, email).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	return id
+}
+
+// An owner makes an application with a name, who may join and an address. A person who is invited chooses a password and signs in through it, by code and PKCE, and
+// so does one who makes the account on the way where it is open. The page says who added it and what it gets, and the application gets the ID token of that person.
+func TestAPersonSignsInThroughAnApplicationThatAnOwnerMade(t *testing.T) {
+	t.Parallel()
+	for mode, email := range map[string]string{"invitation_only": "minh@example.com", "open": "mai@example.com"} {
+		r, p, mails, made := newPhone(t, `,"signup_mode":"`+mode+`"`)
+		phone, b := s(made, "client_id"), p.tab()
+		if made["kind_ceiling"] != "agent" {
+			t.Fatalf("the application: %v", made)
+		}
+		var a answer
+		if mode == "open" {
+			a = b.asks(t, phone, phoneCB, "openid")
+			request, _ := url.QueryUnescape(strings.TrimPrefix(a.to, "/login?request="))
+			if a = b.open(t, a.to); signupLink.FindString(a.body) == "" {
+				t.Fatalf("the sign-in offers no account: %s", a.body)
+			}
+			if a = b.apply(t, request, email, pw); a.code != 303 {
+				t.Fatalf("the form of the account: %d %s", a.code, a.body)
+			}
+			code := mails.next(t)
+			a = b.open(t, a.to)
+			a = b.form(t, "/signup", url.Values{"request": {request}, "challenge": {one(t, pageCode, a.body)}, "username": {email}, "code": {code.Code}})
+		} else {
+			r.call(t, "POST", "/invitations", "owner", `{"email":"`+email+`"}`, 201, "")
+			r.call(t, "POST", "/auth/invitations/accept", "", `{"token":"`+mails.next(t).Code+`","password":"`+pw+`","client_id":"`+phone+`"}`, 204, "")
+			a = b.signs(t, b.asks(t, phone, phoneCB, "openid"), email)
+		}
+		page, a := b.consents(t, a)
+		for _, says := range []string{"<b>Phone</b> asks to sign you in.", `id="added_here"`, "know who you are (openid)", "phone.example.com"} {
+			if !strings.Contains(page.body, says) {
+				t.Errorf("%s: the page of the consent lacks %q: %s", mode, says, page.body)
+			}
+		}
+		if strings.Contains(page.body, `id="self_registered"`) {
+			t.Errorf("%s: the page says that it made itself known: %s", mode, page.body)
+		}
+		code := codeAt(a, phoneCB)
+		if code == "" {
+			t.Fatalf("%s: the yes gives no code: %d %q %s", mode, a.code, a.to, a.body)
+		}
+		tokens := p.redeems(t, phone, phoneCB, code)
+		if sub, aud := whoIs(t, tokens); sub != r.idOf(t, email) || aud != phone {
+			t.Errorf("%s: the ID token is of %q for %q", mode, sub, aud)
+		}
+		if who, err := r.m.Verify(t.Context(), s(tokens, "access_token")); err != nil || who.Kind != "agent" || who.Via != phone {
+			t.Errorf("%s: the access token: %+v %v", mode, who, err)
+		}
+		if a = b.asks(t, phone, phoneCB, "openid"); codeAt(a, phoneCB) == "" {
+			t.Errorf("%s: a second time: %d %q", mode, a.code, a.to)
+		}
+	}
+}
+
+// Whoever added an application vouches for it; one that registered itself, or that an agent or a program made, has nobody's word, and gets no consent before the
+// application has a row for it. An agent consents to neither. One that a person who is no owner made, by a row of the application, is told as one nobody has checked.
+func TestAnApplicationThatMadeItselfKnownGetsNoConsent(t *testing.T) {
+	t.Parallel()
+	r, p, _, made := newPhone(t, "", `{"name":"open-registration","resource":"oauth_client","extend":true,"table":{"rows":[`+visitorRow+`]}}`)
+	r.m.SetRegistration(true, 100, 100)
+	r.user(t, "ann@example.com")
+	c, out, _ := r.do(t, "POST", "/register", "", `{"redirect_uris":["`+phoneCB+`"],"client_name":"Phone","scope":"openid"}`)
+	if c != 201 {
+		t.Fatalf("the registration: %d %v", c, out)
+	}
+	b := p.tab()
+	page, a := b.consents(t, b.signs(t, b.asks(t, s(out, "client_id"), phoneCB, "openid"), "ann@example.com"))
+	if !strings.Contains(page.body, `id="self_registered"`) || strings.Contains(page.body, `id="added_here"`) {
+		t.Errorf("the page of one that registered itself: %s", page.body)
+	}
+	if a.code != 403 || r.count(t, `SELECT count(*) FROM oauth_grants`) != 0 {
+		t.Errorf("its consent: %d %q %s", a.code, a.to, a.body)
+	}
+	for _, who := range []string{"owner-agent", "owner-key", "owner"} {
+		r.call(t, "POST", "/oauth_grants", who, `{"client_id":"`+s(made, "client_id")+`","scopes":"openid","audience":"`+resource+`","consent_kind":"agent","actor_id":"`+ownerID+`"}`, 403, "")
+	}
+	shop := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Shop","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"openid notes:list"}`, 201, "")
+	if page, a = b.consents(t, b.asks(t, s(shop, "client_id"), phoneCB, "openid notes:list")); !strings.Contains(page.body, "<b>Shop</b> asks to use your account in localhost.") || codeAt(a, phoneCB) == "" {
+		t.Errorf("the page of one that asks for more than who ann is: %d %s", a.code, page.body)
+	}
+	// made by a row of the application: by an agent and by a program, whose word is nobody's, and by a person who is no owner, whom that row lets
+	for what, by := range map[string]struct {
+		set  string
+		code int
+	}{"an agent": {`created_kind = 'agent', created_via = 'assistant'`, 403}, "a key": {`created_kind = 'agent', created_via = NULL`, 403}, "a program for a person": {`created_kind = 'person', created_via = 'assistant'`, 403},
+		"a person": {`created_kind = 'person', created_via = NULL`, 303}} {
+		r.forgetGrants(t)
+		r.sql(t, `UPDATE oauth_clients SET created_by = $2, `+by.set+` WHERE client_id = $1`, s(made, "client_id"), r.idOf(t, "ann@example.com"))
+		if page, a = b.consents(t, b.asks(t, s(made, "client_id"), phoneCB, "openid")); !strings.Contains(page.body, `id="self_registered"`) || a.code != by.code {
+			t.Errorf("one that %s made: %d %s", what, a.code, page.body)
+		}
+	}
+}
+
+// People said yes to an application that sends them to one address. With another address, or a scope more, whoever writes it, they are asked again and no code goes
+// anywhere before the yes, the tokens of before are ended, and the yes holds. The same addresses, a scope less and another name ask nobody. The addresses of an
+// application of the deploy are the deploy's.
+// Law: ClientMark.marked_needs_new_consent
+// Law: ClientMark.old_tokens_ended
+// Law: ClientMark.above_mark_new
+func TestAnApplicationWithAnotherAddressAsksEverybodyAgain(t *testing.T) {
+	t.Parallel()
+	r, p, _, made := newPhone(t, "")
+	phone, path := s(made, "client_id"), "/oauth_clients/"+s(made, "id")
+	r.user(t, "ann@example.com")
+	b := p.tab()
+	_, a := b.consents(t, b.signs(t, b.asks(t, phone, phoneCB, "openid"), "ann@example.com"))
+	patch := func(path, set string, want int) {
+		t.Helper()
+		if c, out, _ := r.do(t, "PATCH", path, "owner", set, "If-Match", r.etagOf(t, path, "owner")); c != want {
+			t.Fatalf("the owner sets %s: %d %v, want %d", set, c, out, want)
+		}
+		identity.PastMark(t, r.pool, phone)
+	}
+	lives := func(token string) bool { _, err := r.m.Verify(t.Context(), token); return err == nil }
+	access := s(p.redeems(t, phone, phoneCB, codeAt(a, phoneCB)), "access_token")
+	for set, at := range map[string]string{`{"name":"The phone"}`: phoneCB, `{"redirect_uris":["` + phoneCB + `"]}`: phoneCB, `{"signup_mode":"open"}`: phoneCB} {
+		patch(path, set, 200)
+		if a = b.asks(t, phone, at, "openid"); codeAt(a, at) == "" || !lives(access) {
+			t.Errorf("%s asks again: %d %q, the token lives: %t", set, a.code, a.to, lives(access))
+		}
+	}
+	for _, step := range []struct{ set, at, scope string }{
+		{`{"redirect_uris":["` + phoneCB + `","` + phoneNew + `"]}`, phoneNew, "openid"},
+		{`{"allowed_scopes":"openid notes:list"}`, phoneCB, "openid"},
+		{`{"redirect_uris":["` + phoneNew + `"]}`, phoneNew, "openid"},
+	} {
+		waiting := codeAt(b.asks(t, phone, phoneCB, "openid"), phoneCB)
+		patch(path, step.set, 200)
+		if lives(access) {
+			t.Errorf("%s: a token of before lives", step.set)
+		}
+		if n := r.count(t, `SELECT count(*) FROM token WHERE kind = 'code' AND deleted_at IS NULL AND digest = '`+z0.DigestOf(waiting)+`'`); waiting == "" || n != 0 {
+			t.Errorf("%s: a code of before is open (%q)", step.set, waiting)
+		}
+		a = b.asks(t, phone, step.at, step.scope)
+		if codeAt(a, step.at) != "" {
+			t.Fatalf("%s: a code goes to %s and nobody was asked", step.set, step.at)
+		}
+		if _, a = b.consents(t, a); codeAt(a, step.at) == "" { // over the consent of before, which no pass has ended yet
+			t.Fatalf("%s: the yes gives no code: %d %q %s", step.set, a.code, a.to, a.body)
+		}
+		access = s(p.redeems(t, phone, step.at, codeAt(a, step.at)), "access_token")
+		if a = b.asks(t, phone, step.at, step.scope); codeAt(a, step.at) == "" {
+			t.Errorf("%s: asked twice: %d %q", step.set, a.code, a.to)
+		}
+	}
+	patch(path, `{"redirect_uris":["`+phoneCB+`","`+phoneNew+`"]}`, 200)
+	b.consents(t, b.asks(t, phone, phoneCB, "openid"))
+	for _, set := range []string{`{"redirect_uris":["` + phoneNew + `","` + phoneCB + `"]}`, `{"allowed_scopes":"openid"}`, `{"allowed_scopes":" openid  "}`} { // another order, a scope less, and more spaces
+		patch(path, set, 200)
+		if a = b.asks(t, phone, phoneCB, "openid"); codeAt(a, phoneCB) == "" {
+			t.Errorf("%s asks again: %d %q", set, a.code, a.to)
+		}
+	}
+	// the page is open while the address changes: the yes to it is no yes to the application it is now, and the page comes again
+	r.forgetGrants(t)
+	open := b.asks(t, phone, phoneCB, "openid")
+	request, _ := url.QueryUnescape(strings.TrimPrefix(open.to, "/consent?request="))
+	r.sql(t, `DELETE FROM identity.client_marks`) // as of a client that never changed
+	before := b.open(t, open.to)
+	patch(path, `{"redirect_uris":["`+phoneCB+`","https://phone.example.com/third"]}`, 200)
+	if _, err := r.m.Prune(r.app.Context(t.Context())); err != nil { // the mark judges no consent, and stays: this page is still open
+		t.Fatal(err)
+	}
+	if a = b.saysYes(t, before, request); a.code != 200 || one(t, consentMark, a.body) == one(t, consentMark, before.body) || r.count(t, `SELECT count(*) FROM oauth_grants`) != 0 {
+		t.Errorf("the yes to the page of before: %d %q %s", a.code, a.to, a.body)
+	} else if a = b.saysYes(t, a, request); codeAt(a, phoneCB) == "" {
+		t.Errorf("the yes to the page of now: %d %q", a.code, a.to)
+	}
+	r.sql(t, `UPDATE oauth_clients SET redirect_uris = '["https://evil.example/cb"]' WHERE client_id = $1`, phone) // any writer
+	if a = b.asks(t, phone, "https://evil.example/cb", "openid"); codeAt(a, "https://evil.example/cb") != "" || !strings.HasPrefix(a.to, "/consent?") {
+		t.Errorf("an address written past the API: %d %q", a.code, a.to)
+	}
+	var web string
+	if err := r.pool.QueryRow(t.Context(), `SELECT '/oauth_clients/' || id FROM oauth_clients WHERE client_id = 'web'`).Scan(&web); err != nil {
+		t.Fatal(err)
+	}
+	for set, want := range map[string]int{`{"redirect_uris":["` + phoneNew + `"]}`: 403, `{"allowed_scopes":"openid"}`: 403, `{"post_logout_redirect_uris":["` + phoneNew + `"]}`: 403, `{"name":"The shop"}`: 200, `{"signup_mode":"closed"}`: 200} {
+		patch(web, set, want)
+	}
+}
+
+// An application that runs with the table of consents of before gets the new row as a version that waits for the owner.
+func TestTheRowOfAnOwnersApplicationComesAsADraft(t *testing.T) {
+	t.Parallel()
+	pool := identity.NewDB(t, nil, notesDDL)
+	entries := []string{tableOf("note", "", allowWhoMade), webClient}
+	first, _ := openApp(t, pool, true, entries)
+	const with = ` FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'oauth_grant' AND v."table"->'rows' @> '[{"key":"identity-writes-agent-grant"}]'`
+	if n := first.count(t, `SELECT count(*)`+with+` AND d.active_version_id = v.id`); n != 1 {
+		t.Fatalf("a new application has the row in force %d times", n)
+	}
+	// the table of before: the version in force without the row
+	first.sql(t, `UPDATE decision_versions v SET "table" = jsonb_set(v."table"::jsonb, '{rows}', (SELECT jsonb_agg(x) FROM jsonb_array_elements(v."table"::jsonb->'rows') x WHERE x->>'key' <> 'identity-writes-agent-grant'))
+		FROM decisions d WHERE d.id = v.decision_id AND d.resource = 'oauth_grant'`)
+	first.app.Close()
+	r, _ := openApp(t, pool, true, entries)
+	if in, all := r.count(t, `SELECT count(*)`+with+` AND d.active_version_id = v.id`), r.count(t, `SELECT count(*)`+with); in != 0 || all != 1 {
+		t.Errorf("the row is in force %d times and in %d versions, want a draft", in, all)
+	}
+}

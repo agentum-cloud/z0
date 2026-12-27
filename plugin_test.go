@@ -1809,6 +1809,61 @@ func TestPagesNoCredentialGoesToTheLoginOrIs401(t *testing.T) {
 	}
 }
 
+// A person who opens "/" is sent to the pages, under the prefix the app is served at, signed in or not, with WithAnonymous too; a program, a script, a frame and
+// a write there have the API's answer, as an app with no pages has for everybody. A page of the app's own at "/", which its middleware serves, comes first.
+func TestPagesTheBareAddressLeadsAPersonToThem(t *testing.T) {
+	t.Parallel()
+	signedIn := hdrs(cookieOf("sess"), navSame)
+	frame := []string{"Sec-Fetch-Site", "cross-site", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "iframe"}
+	for name, c := range map[string]struct {
+		app  *App
+		root string
+	}{
+		"as it is":          {newPages(t).app, ""},
+		"under a prefix":    {newPages(t, WithBasePath("/base")).app, "/base"},
+		"open to a visitor": {newPages(t, WithAnonymous()).app, ""},
+	} {
+		f := &pageFix{app: c.app}
+		for what, hdr := range map[string][]string{"a link": navCross, "typed": {"Sec-Fetch-Site", "none", "Sec-Fetch-Mode", "navigate", "Sec-Fetch-Dest", "document"}, "signed in": signedIn} {
+			for _, m := range []string{"GET", "HEAD"} {
+				w := f.do(m, "/?to=//evil.example", append([]string{"Accept", "application/vnd.z0+json", "X-Forwarded-Prefix", "//evil.example"}, hdr...)...)
+				if h := w.Header(); w.Code != 303 || h.Get("Location") != c.root+"/app" || h.Get("Cache-Control") != "no-store" || !strings.Contains(strings.Join(h.Values("Vary"), ","), "Sec-Fetch-Mode") {
+					t.Errorf("%s, %s %s: %d %v", name, m, what, w.Code, h)
+				}
+			}
+		}
+		for what, hdr := range map[string][]string{"a program": nil, "a script": fetchSame, "a frame": frame} {
+			if w := f.do("GET", "/", append([]string{"Accept", "application/vnd.z0+json"}, hdr...)...); w.Code != 401 || w.Header().Get("Location") != "" {
+				t.Errorf("%s, %s: %d %v", name, what, w.Code, w.Header())
+			}
+		}
+		if w := f.do("GET", "/", append([]string{"Authorization", "Bearer no-such-token"}, navSame...)...); w.Code != 401 {
+			t.Errorf("%s, a token in a browser: %d", name, w.Code)
+		}
+		// a token that is somebody's has the answer of the API, wherever it is sent from: only a request of nobody is led
+		for accept, want := range map[string]string{"application/vnd.z0+json": "", "text/html,*/*": c.root + "/_explorer"} {
+			if w := f.do("GET", "/", append([]string{"Accept", accept, "Authorization", "Bearer rest"}, navSame...)...); w.Header().Get("Location") != want || want == "" && w.Code != 200 {
+				t.Errorf("%s, somebody's token in a browser, %s: %d %v", name, accept, w.Code, w.Header())
+			}
+		}
+		if w := f.do("POST", "/", navSame...); w.Code == 303 {
+			t.Errorf("%s, a write: %d", name, w.Code)
+		}
+	}
+	own := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/" {
+				_, _ = io.WriteString(w, "my shop")
+				return
+			}
+			next.ServeHTTP(w, r)
+		})
+	})
+	if w := newPages(t, WithAnonymous(), own).do("GET", "/", navSame...); w.Code != 200 || w.Body.String() != "my shop" {
+		t.Errorf("a page of the app's own at the address: %d %s", w.Code, w.Body)
+	}
+}
+
 // Two cookies, or a value that is no token, are no credential; quotes are read as net/http reads them.
 func TestPagesTheShapeOfTheCookie(t *testing.T) {
 	t.Parallel()

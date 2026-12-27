@@ -233,6 +233,8 @@ func (m *Identity) pageRoutes() []z0.Route {
 		public(post, logoutPath, "logout", "Sign out of this browser", 0, write(m.logout)),
 		public(get, forgotPath, "forgot_page", "The page of a forgotten password", 0, read(m.forgotPage)),
 		public(post, forgotPath, "forgot_submit", "The forms of a forgotten password: the address a code is mailed to, then the code with a new password", 0, write(m.forgotSubmit), "verify_email_user"),
+		public(get, signupPath, "signup_page", "The page of an account to make, where the client the person comes through is open; 404 where it is not", 0, read(m.signupPage)),
+		public(post, signupPath, "signup_submit", "The forms of an account to make: an address and a password, then the code of the mail, which signs the person in", 0, write(m.signupSubmit), "create_user", "verify_email_user", "create_session"),
 		public(get, invitationPath, "invitation_page", "The page of an invitation, the link of its mail (token, client_id): opening it does nothing", 0, read(m.invitationPage)),
 		public(post, invitationPath, "invitation_submit", "Accept an invitation with a password; no session is started", 0, write(m.invitationSubmit), "accept_invitation"),
 		public(get, accountPath, "account_page", "The account page: the password, the second factor, the passkeys, the connected applications and the sessions", 0, read(m.accountGet), "list_sessions", "list_oauth_grants", "list_passkeys"),

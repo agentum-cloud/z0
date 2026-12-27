@@ -13,6 +13,8 @@ export const PROTOCOL = 1
 export interface GroupConfig {
   label: string
   members: string[]
+  /** A form shows it closed. */
+  folded?: boolean
 }
 
 export interface LinesConfig {
@@ -32,6 +34,8 @@ export interface ResourceConfig {
   system: boolean
   /** The tone of the values of an Enum, by the field and the value. */
   tones?: Record<string, Record<string, string>>
+  /** What the form of a new record holds at first, by the field. */
+  begins?: Record<string, string>
   /** What the application calls the making of one, and what came of it, with {name} where the record is named. */
   create?: CreateConfig
 }
@@ -182,7 +186,7 @@ function textMap(value: unknown, at: string): Record<string, string> {
 
 function group(value: unknown, at: string): GroupConfig {
   const o = object(value, at)
-  return { label: text(o['label'], `${at}.label`), members: texts(o['members'], `${at}.members`) }
+  return { label: text(o['label'], `${at}.label`), members: texts(o['members'], `${at}.members`), ...(o['folded'] === undefined ? {} : { folded: flag(o['folded'], `${at}.folded`) }) }
 }
 
 function lines(value: unknown, at: string): LinesConfig {
@@ -201,6 +205,7 @@ function resource(value: unknown, at: string): ResourceConfig {
     hidden: flag(o['hidden'], `${at}.hidden`),
     system: flag(o['system'], `${at}.system`),
     ...(o['tones'] === undefined ? {} : { tones: table(Object.entries(object(o['tones'], `${at}.tones`)).map(([name, entry]) => [name, textMap(entry, `${at}.tones.${name}`)] as const)) }),
+    ...(o['begins'] === undefined ? {} : { begins: textMap(o['begins'], `${at}.begins`) }),
     ...(o['create'] === undefined ? {} : { create: creation(o['create'], `${at}.create`) }),
   }
 }

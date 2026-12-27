@@ -5,10 +5,15 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/mail"
@@ -72,10 +77,14 @@ func (m *Identity) MailText(client string) func(context.Context, mail.Message) (
 			case !admits:
 				return mail.Text{}, fmt.Errorf("identity: the client %q given to MailText is not there, or its signup_mode is neither invitation_only nor open, so nobody could accept an invitation through it", client)
 			}
-			return invitationText(app, origin, client, msg.Code, z0.At(ctx).Add(msg.ExpiresIn)), nil
+			by, err := m.inviter(ctx, msg.Code)
+			if err != nil {
+				return mail.Text{}, fmt.Errorf("identity: who made an invitation: %w", err)
+			}
+			return invitationText(app, by, origin, client, msg.Code, z0.At(ctx).Add(msg.ExpiresIn)), nil
 		case PurposeAccountExists:
 			return warning("You have an account already", "Somebody asked for a new account on "+app+" with your address. You have one already: sign in with it.",
-				"If it was you and you do not know the password, "+reset+"\nIf it was not you, nothing has changed, and there is nothing to do.\n")
+				"If it was you, and you do not know the password or it does not let you in, "+reset+"\nIf it was not you, nothing has changed, and there is nothing to do.\n")
 		case PurposePasswordChanged:
 			return warning("Your password was changed", "The password of "+account+" was changed."+cutToo+" If it was you, there is nothing else to do.",
 				notYou+"That signs everybody out, whoever changed it too.\n\n"+factorsStay)
@@ -98,8 +107,11 @@ func (m *Identity) MailText(client string) func(context.Context, mail.Message) (
 			return warning("Your second factors were removed", "The people who run "+app+" removed every second factor of your account: the passkeys, the authenticator app and the recovery codes. "+
 				"Your password alone signs you in now, so set up a second factor again."+cutToo, "If you did not ask them for this, tell them now.\n")
 		case PurposeRecoveryCodesMade:
+			return warning("You have recovery codes now", "Recovery codes were made for "+account+". Each of them signs in once, with your password, in place of your passkey or your authenticator app."+yours,
+				notYou+"Then sign in and make new recovery codes: these then end.\n")
+		case PurposeRecoveryCodesRenewed:
 			return warning("New recovery codes were made", "New recovery codes were made for "+account+". Each of them signs in once, with your password, in place of your passkey or your authenticator app. "+
-				"Codes you had before do not work any more."+yours,
+				"The ones you had before do not work any more."+yours,
 				notYou+"Then sign in and make new recovery codes: these then end.\n")
 		case PurposeRecoveryCodeUsed:
 			return warning("A recovery code was used", "One of the recovery codes of "+account+" was used, and it does not work again."+yours+" Make new ones when few are left.",
@@ -109,12 +121,64 @@ func (m *Identity) MailText(client string) func(context.Context, mail.Message) (
 	}
 }
 
-// invitationText is the mail of an invitation to app, whose page is at origin, accepted through client by whoever has the token, until it ends.
-func invitationText(app, origin, client, token string, until time.Time) mail.Text {
+// invitationText is the mail of an invitation to app by the person by ("" for one it does not name), whose page is at origin, accepted through client by
+// whoever has the token, until it ends.
+func invitationText(app, by, origin, client, token string, until time.Time) mail.Text {
 	link := origin + invitationPath + "?" + url.Values{"client_id": {client}, "token": {token}}.Encode()
-	return mail.Text{Subject: "You are invited to " + app, Body: "You are invited to " + app + ". Open this link, choose a password, and sign in with it:\n" + link +
-		"\n\nThe link is good until " + until.UTC().Format("2 January 2006, 15:04 UTC") +
-		", and it is for you alone: do not pass it on.\n\nIf you do not know who invited you, ignore this message.\n"}
+	who, them := "You are invited to "+app+".", "who invited you"
+	if by != "" {
+		who, them = by+" invites you to "+app+".", by
+	}
+	return mail.Text{Subject: "You are invited to " + app, Body: who + " Open this link and choose a password. Then you sign in with this address and that password:\n" + link +
+		"\n\nThe link is good until " + until.UTC().Format(clockFormat) +
+		", and it is for you alone: do not pass it on.\n\nIf you do not know " + them + ", ignore this message.\n"}
+}
+
+// clockFormat is an instant in a mail, in UTC: a mail does not know the clock of its reader, so it says which one it goes by.
+const clockFormat = "2 January 2006 at 15:04, universal time (UTC)"
+
+// inviter is how the mail of the invitation with this token calls who made it, their name or their address, and "" when it does not. Whoever is invited is
+// nobody yet, so the rows of user are asked for the inviter's record as the invitation itself: a principal whose id is that of the invitation, with no kind and
+// no token, which no request ever is. It asks of the one who made it alone, and the module's first table says yes (invited-see-who-invites); a table without
+// that row names nobody. The answer is a yes or a no: the `fields` of a row are not read.
+func (m *Identity) inviter(ctx context.Context, token string) (string, error) {
+	var invitation, id, email, name string
+	err := m.pool.QueryRow(ctx, `SELECT id::text, coalesce(created_by, '') FROM invitations WHERE token_digest = $1 AND deleted_at IS NULL`, inviteDigest(token)).Scan(&invitation, &id)
+	if err == nil && !uuidShaped(id) { // made by nobody of ours
+		return "", nil
+	}
+	if err == nil {
+		err = m.pool.QueryRow(ctx, `SELECT email, coalesce(to_jsonb(u) ->> 'name', '') FROM users u WHERE id = $1::uuid AND deleted_at IS NULL`, id).Scan(&email, &name)
+	}
+	if err == nil {
+		err = m.allowed(ctx, z0.Request{Resource: "user", Op: z0.OpGet, Old: map[string]any{"id": id}}, z0.Principal{Actor: invitation})
+	}
+	switch {
+	case errors.Is(err, pgx.ErrNoRows), errors.Is(err, z0.ErrForbidden):
+		return "", nil
+	case err != nil:
+		return "", err
+	case plainName(name):
+		return name, nil
+	}
+	return email, nil
+}
+
+// plainName says a name is one a mail may say: letters, with a space, a hyphen, an apostrophe, or a dot with a space or nothing after it, between them. A
+// person may choose their name, and a mail program makes a link of what looks like an address: "shop.example", "https://", "a@b".
+func plainName(s string) bool {
+	if s == "" || utf8.RuneCountInString(s) > 100 || strings.TrimSpace(s) != s {
+		return false
+	}
+	for i, r := range s {
+		switch {
+		case unicode.IsLetter(r), unicode.IsMark(r), r == ' ', r == '-', r == '\'', r == '’':
+		case r == '.' && (i+1 == len(s) || s[i+1] == ' '):
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // timeLeft is d in words, in whole minutes and never more than is left.

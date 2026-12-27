@@ -485,7 +485,8 @@ func TestNewRecoveryCodesOnTheAccountPage(t *testing.T) {
 	}
 	a = b.form(t, newCodes, url.Values{})
 	fresh := codesOf(a)
-	if a.code != 200 || len(fresh) != 10 || slices.Contains(fresh, old[0]) || !strings.Contains(a.body, "the ones you had before do not work any more") || a.h.Get("Cache-Control") != "no-store" ||
+	if a.code != 200 || len(fresh) != 10 || slices.Contains(fresh, old[0]) || strings.Contains(a.body, "the ones you had before") || // (they are all spent: none stops working)
+		a.h.Get("Cache-Control") != "no-store" ||
 		a.h.Get("Referrer-Policy") != "no-referrer" || one(t, hiddenRequest, a.body) != "/account" {
 		t.Fatalf("new codes: %d %v %s", a.code, a.h, a.body)
 	}

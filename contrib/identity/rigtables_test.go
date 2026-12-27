@@ -318,14 +318,16 @@ func TestTheDirectRowsOfTheModuleAllow(t *testing.T) {
 			if !strings.Contains(r.JSON, `$actor.via`) {
 				continue
 			}
-			if !strings.Contains(r.JSON, direct) || !strings.Contains(r.JSON, `"then":{"effect":"allow"}`) {
+			if !strings.Contains(r.JSON, direct) && r.Key != "identity-writes-agent-grant" || // (the module's own write for the person: it carries no token)
+				!strings.Contains(r.JSON, `"then":{"effect":"allow"`) {
 				t.Errorf("the row %s of %s holds another form of the direct sign-in, or refuses by it: %s", r.Key, res, r.JSON)
 			}
 			sites = append(sites, res+" "+r.Key)
 		}
 	}
 	slices.Sort(sites)
-	want := []string{"api_key login-changes-own", "api_key person-activates", "api_key person-mints", "invitation owner-invites", "oauth_grant own-grants-end", "user owners-enable", "user owners-offboard"}
+	want := []string{"api_key login-changes-own", "api_key person-activates", "api_key person-mints", "invitation owner-invites", "oauth_client owners-change-addresses", "oauth_client owners-change-clients", "oauth_client owners-make-clients",
+		"oauth_grant identity-writes-agent-grant", "oauth_grant own-grants-end", "user owners-enable", "user owners-offboard"}
 	if !slices.Equal(sites, want) {
 		t.Errorf("the rows that ask for a direct sign-in: %v, want %v", sites, want)
 	}

@@ -215,7 +215,7 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 		"recovery under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			_, codes := newRecovery()
 			exec(t, pool, `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1, 'sealed', now())`, uid) // with no factor on the database keeps no code
-			return rig{write: ser(m, func(ctx context.Context, tx pgx.Tx) error { return replaceRecovery(ctx, tx, uid, codes) }), del: userDel(m, uid), orphans: liveOf(t, pool, "recovery", "user_id", uid), noRow: true}
+			return rig{write: ser(m, func(ctx context.Context, tx pgx.Tx) error { _, e := replaceRecovery(ctx, tx, uid, codes); return e }), del: userDel(m, uid), orphans: liveOf(t, pool, "recovery", "user_id", uid), noRow: true}
 		},
 		"password under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			exec(t, pool, `DELETE FROM password WHERE user_id = $1`, uid) // the statement then inserts: an upsert of a live row would wait for the delete's lock
@@ -362,7 +362,7 @@ func TestAWriteOfAUsersChildAfterItsDeleteWritesNothing(t *testing.T) {
 		t.Errorf("an enrolment of a deleted user: applied %v, %v", applied, err)
 	}
 	_, codes := newRecovery()
-	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return replaceRecovery(ctx, tx, uid, codes) }); !errors.Is(err, errCannotAct) {
+	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { _, e := replaceRecovery(ctx, tx, uid, codes); return e }); !errors.Is(err, errCannotAct) {
 		t.Errorf("recovery codes of a deleted user: %v, want no row", err)
 	}
 	if err := m.serializable(ctx, false, func(tx pgx.Tx) error { return wrote(tx.Exec(ctx, setPassword, uid, "hash")) }); !errors.Is(err, errCannotAct) {

@@ -21,6 +21,24 @@ const SHOTS: readonly SignInPage[] = [
     },
   },
   {
+    name: 'passkey-waiting',
+    show: async (page) => {
+      await authenticator(page, false)
+      await signIn(page, await person(page))
+      await page.goto('/account/passkey')
+      await page.getByRole('button', { name: 'Make the passkey' }).click()
+      await expect(page.getByRole('status')).toContainText('Waiting for your device')
+    },
+  },
+  {
+    name: 'account-lost-device',
+    show: async (page) => {
+      await signIn(page, await person(page))
+      await page.goto('/account')
+      await page.getByText('I lost a device').click()
+    },
+  },
+  {
     name: 'recovery-codes-of-a-passkey',
     show: async (page) => {
       await authenticator(page)

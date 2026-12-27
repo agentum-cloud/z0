@@ -71,15 +71,18 @@ func hashFailed(w http.ResponseWriter, err error) {
 //
 // Law: Accounts.account_through_admitted_door
 func (m *Identity) signup(w http.ResponseWriter, r *http.Request) {
-	ctx := r.Context()
-	if !m.provider() && !m.acct.signupOpen.Get(ctx) {
+	if !m.provider() && !m.acct.signupOpen.Get(r.Context()) {
 		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
 		return
 	}
-	s, ok := readSignup(w, r)
-	if !ok {
-		return
+	if s, ok := readSignup(w, r); ok {
+		m.signUp(w, r, s)
 	}
+}
+
+// signUp is what POST {Prefix}/signup does with what it read, and the page of a sign-up too ([Identity.signupSubmit]).
+func (m *Identity) signUp(w http.ResponseWriter, r *http.Request, s signupIn) {
+	ctx := r.Context()
 	if m.provider() { // the cheap look first, from the pool; the read in the Do below is the one that decides
 		switch open, e := admitted(ctx, m.pool, s.ClientID, signupModeOpen); {
 		case e != nil:

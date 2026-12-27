@@ -577,3 +577,14 @@ func PastMarks(t *testing.T, pool *pgxpool.Pool) {
 func (m *Identity) SendInvitation(ctx context.Context, id string) error {
 	return m.sendInvitation(ctx, id)
 }
+
+// PastMark waits until this machine's clock, which stamps a consent, is past the mark of the client: a consent at or below it is refused, and the clock of the
+// database may lead.
+func PastMark(t *testing.T, pool *pgxpool.Pool, client string) {
+	t.Helper()
+	var mark time.Time
+	if err := pool.QueryRow(context.Background(), `SELECT greatest(identity.client_mark($1), 'epoch')`, client).Scan(&mark); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(time.Until(mark) + time.Millisecond)
+}

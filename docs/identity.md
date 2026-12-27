@@ -67,23 +67,15 @@ z0.Run(schema.All,
 `examples/identity` is the whole of it in one file, with z0 UI.
 
 **The pages, added to an application that runs already.** With an `Issuer` people sign up through a client, and a client is a record of the seed, which only the first install of an application makes.
-So the deploy that adds the module has one more entry in its seed, by which an owner makes a client in person:
-
-```json
-{"name": "owners-make-clients", "resource": "oauth_client", "extend": true, "table": {"rows": [
-  {"key": "owner-makes-clients", "then": {"effect": "allow"}, "when": {"all": [
-    {"field": "$request.action", "in": ["get", "list", "create"]}, {"field": "$actor.owner", "eq": true}, {"field": "$request.kind", "eq": "person"},
-    {"not": {"field": "$actor.via", "intersects": {"ref": "$actor.via"}}}, {"field": "$request.token", "in": ["session", "access"]},
-    {"field": "$request.auth_age", "lte": 300}]}}]}}
-```
+So an owner makes one, in person: the module's first table of `oauth_client` lets them.
 
 After that start the owner chooses a password ("The first people", below), signs in with `POST /auth/login`, and sends `POST /oauth_clients`:
 
 ```json
-{"name": "Notes", "redirect_uris": ["https://app.example.com/cb"], "allowed_scopes": "openid", "kind_ceiling": "person", "signup_mode": "open"}
+{"name": "Notes", "redirect_uris": ["https://app.example.com/cb"], "allowed_scopes": "openid", "signup_mode": "open"}
 ```
 
-The answer has the `client_id`, which a sign-up names and `id.MailText` is given in the next deploy. Then the owner puts the flow `identity_invitation` in force, a draft here as every seed flow of a plugin that is
+The answer has the `client_id`, which a sign-up names and `id.MailText` and `identity.WithPagesClient` are given in the next deploy. Then the owner puts the flow `identity_invitation` in force, a draft here as every seed flow of a plugin that is
 added: without it invitations are mailed and accepted, and one that nobody answers is never marked `expired`.
 
 **The first people.** No command makes a user, and nothing should write the module's tables by SQL.
@@ -93,7 +85,7 @@ added: without it invitations are mailed and accepted, and one that nobody answe
 2. The owner has an account now, and no password. With the pages (`Config.Issuer`): "Forgot your password?" on the sign-in page. Without them:
    `POST /auth/otp` with `{"email": "you@example.com", "purpose": "reset"}`, then `POST /auth/otp/verify` with the `challenge` of the answer, the `code` of the mail,
    the same `email` and `purpose`, and a `password`. Until the owner has done it, every start logs a warning.
-3. The others come by an invitation of the owner, or sign up where that is open: `POST /auth/signup`, then `POST /auth/otp/verify` with the purpose `verify`.
+3. The others come by an invitation of the owner, or sign up where that is open: "Create an account" on the sign-in page, or `POST /auth/signup`, then `POST /auth/otp/verify` with the purpose `verify`.
 
 ### Several people from the first start
 
@@ -379,7 +371,8 @@ A refreshed session is no younger, because a refresh copies `auth_time`. A row c
  "then": {"effect": "allow"}}
 ```
 
-This example lets a person consent at the kind person. To let a person consent to a client of ceiling agent or service, drop the `$request.kind` condition or add a row.
+This example lets a person consent at the kind person. The module's table has a second row, `identity-writes-agent-grant`, for the kind `agent`: to a client that the deploy added, or a person themselves through the API, `$input.added`.
+To let a person consent to one that registered itself, that an agent or a key made, to a document, or at the kind `service`, add a row.
 
 **A person reads and ends their consents.** The last row is for the end in the browser, `POST /account/revoke`:
 
@@ -588,7 +581,7 @@ no browser session until the second step. Only a person's own login manages a fa
 | `GET /users/{id}` | Bearer access token of a login | the state of the factor is on the user: `mfa_confirmed_at` (on), `authenticator_confirm_until`, `authenticator_locked_until` and `recovery_codes_left` (see below) |
 | `POST /users/{id}/enrol_authenticator` | Bearer access token of the person's own login (`{id}` is the caller's), a login of the last 10 minutes or `{current}` (the password) | the action `enrol_authenticator` of `user` (the ID `enrol_authenticator_user`), an override judged by the rows (`identity-own-user`): 201 `{secret, uri}` (base32 and `otpauth://`), shown once. The factor is **unconfirmed** and stops nothing; a new call draws a new secret and replaces it. The refusals are below |
 | `POST /users/{id}/confirm_authenticator` | the same token, `{code}` | the action `confirm_authenticator` (a fact the module checked: no row judges it): 200 `{recovery_codes}` (a list of 10 strings, shown once; empty for a person who has unused ones), and the factor is on. The factor must be younger than `identity.mfa.confirm_ttl` (10 minutes). 403 `invalid_code` for a wrong code |
-| `POST /users/{id}/regenerate_recovery_codes` | a login of the last 10 minutes or `{current}`, made **with** the second factor (`amr` has `mfa`) | the action `regenerate_recovery_codes`, judged by the rows: 200 `{recovery_codes}`, a new set, the old one is gone, and the person is told (`recovery_codes_made`); 403 `mfa_login_required`; 409 `factor_not_enabled` with neither a passkey nor an authenticator |
+| `POST /users/{id}/regenerate_recovery_codes` | a login of the last 10 minutes or `{current}`, made **with** the second factor (`amr` has `mfa`) | the action `regenerate_recovery_codes`, judged by the rows: 200 `{recovery_codes}`, a new set, the old one is gone, and the person is told (`recovery_codes_renewed`); 403 `mfa_login_required`; 409 `factor_not_enabled` with neither a passkey nor an authenticator |
 | `POST /users/{id}/remove_authenticator` | a login of the last 10 minutes or `{current}`, and `{code}` or `{recovery_code}` | the action `remove_authenticator` (a fact the module checked): 204, the authenticator is gone, and the recovery codes with it when no passkey is left; 403 `invalid_code`, or `authenticator_locked` while locked; 409 `authenticator_not_enabled` when none is on, a passkey or not, and the code is not spent |
 | `POST /login/mfa` | no token; `{challenge, code}` or `{challenge, recovery_code}` | 200 the login (as `/login`); 401 `invalid_code` for every refusal (wrong, used, expired or unknown challenge or code), `authenticator_locked` for a TOTP code of a locked factor; 429 |
 | `POST /login/mfa/enrol` | no token; `{challenge}` of a 401 `mfa_enrolment_required` | 201 `{secret, uri}` as `POST /users/{id}/enrol_authenticator` (a new call replaces an unconfirmed secret); 401 `invalid_code` for every refusal of the challenge (one of `/login/mfa` too); 409 `factor_enabled` when a factor (the authenticator or a passkey) came on meanwhile |
@@ -608,7 +601,8 @@ The four under `/users/{id}` are overrides of a declared [Route](plugins.md), an
 
 - **The first factor brings the set**, ten codes, in its own transaction. A later factor brings one only when no unused code is left; else its answer is `"recovery_codes": []`.
 - **A new set** (`regenerate_recovery_codes`, or "Make new recovery codes" on the account) takes the place of the one before, whoever drew that.
-- **Each new set is told** by a mail, `recovery_codes_made`, with none of the codes in it.
+- **Each new set is told** by a mail, with none of the codes in it: `recovery_codes_made` for somebody who had none left, `recovery_codes_renewed` for one that takes the place of another.
+- **A code is read as it looks.** Its letters and digits have no `0`, `1` or `8` and no `L`: whoever types one of the three means `O`, `I` or `B`. Small letters, spaces and dashes are as good. Nothing else is guessed.
 - **The last factor takes the set along**, however it ends: a removal, `DELETE /passkeys/{id}`, `reset_factors`, the first proof of the address, the delete of the user. The database does this (`identity.mfa_summary`), for every writer.
   A new password, by a change or a reset, ends no factor and so no code.
 - **Whoever had only passkeys before the release that brought this** has no code, and none is made for them. They sign in as before, and make a set on their account.
@@ -1231,7 +1225,8 @@ An administrator turns it off with the setting `mail.send.enabled`: a message is
 | `authenticator_locked` | too many wrong codes of the authenticator: use a recovery code or a passkey, and reset the password by mail if it was not you |
 | `factor_added`, `factor_removed` | a second factor was turned on, or removed |
 | `factor_reset` | an administrator removed every one |
-| `recovery_codes_made` | a set of recovery codes was made for you, with your first factor or in the place of the set before it. If it was not you, make new ones: these then end |
+| `recovery_codes_made` | a set of recovery codes was made for you, who had none: with your first factor, most often. If it was not you, make new ones: these then end |
+| `recovery_codes_renewed` | the same, in the place of the set you had, which does not work any more |
 | `recovery_code_used` | one of your recovery codes was spent, at a login or a removal. A factor removed with a recovery code sends both this and `factor_removed` |
 
 **What a text of your own must say.** `MailText` does all of it.
@@ -1245,7 +1240,7 @@ An administrator turns it off with the setting `mail.send.enabled`: a message is
 ### When a message can be lost
 
 **A crash, a full queue or a flood of requests for codes never loses a notice of a change the person asked for.** It is a row of `mail` in the transaction of that change
-(`password_changed`, `email_changed`, `login_linked`, `factor_added`, `factor_removed`, `recovery_code_used`, `recovery_codes_made`).
+(`password_changed`, `email_changed`, `login_linked`, `factor_added`, `factor_removed`, `recovery_code_used`, `recovery_codes_made`, `recovery_codes_renewed`).
 It is queued at the commit and never before it, and it needs no slot. A change that rolls back tells nothing.
 
 - It is a write of the handler `identity` for the person, judged by the row `identity-creates-mail`.
@@ -1283,14 +1278,38 @@ A first sign-in never makes an account by itself: a token of another provider th
 | `invitation_only` | 404 | 204 |
 | `open` | 202 | 204 |
 
-**The mode is required and has no default.** The admin (or the deploy) picks it, and no purpose of a client (a browser app, a machine, a partner) maps to a mode in the module.
+**A client that an admin or the deploy makes without one is `invitation_only`.** Nothing else is guessed: no purpose of a client (a browser app, a machine, a partner) maps to a mode, and `open` is always somebody's word.
 
-- A create through the API with no `signup_mode` is a 422 on `/signup_mode` (the Hook; the column is nullable only for a registered client).
-- A seed record of a static client with no `signup_mode` stops the first install (the Hook says so).
-- A machine client has one too: its record or its admin picks `closed`.
+- That is of a create, through the API and by a seed record. **A `PUT` that leaves the member out leaves the client with no mode**, whatever it had, and nobody joins through it any more: use `PATCH` to change something else of a client.
+- A machine client has one too: say `closed` in its record.
 - Clearing the mode (`null`) leaves a client that admits nothing.
 - **A registered client** (RFC 7591) has none, whatever its body says (the member is not read), and so has a client known by a metadata document (it has no row). Both doors refuse them.
   An admin's patch to `invitation_only` or `open` is the only way to admit a registered client.
+
+**In an application of `z0 init`** an owner chooses it on the screen: under "People", "Who may join", where the client `web` has the name of the application.
+The first table of `oauth_client` lets an owner read the clients (`owners-read-clients`) and, in person:
+
+- make one (`owners-make-clients`), but none that is `trusted`, has `pkce_required` off, a `person` ceiling, a `resource` or an actor;
+- change who may join through any, and its name (`owners-change-clients`);
+- change the addresses it returns to and its scopes (`owners-change-addresses`), but not of one of the deploy, nor of a `trusted` one: nobody is asked before that one gets a code.
+
+What goes past that, and a secret, is for a row of yours, in an entry that extends the table. An application that runs already has the new table as a draft.
+
+**A second app, from "New app" to the first sign-in.** Lan's shop has an app for whoever delivers, made by somebody else:
+
+1. Under "Who may join" she presses "New app", and signs in again if she did so more than five minutes ago.
+2. She writes its name, "Delivery". "Invitation only" is chosen.
+3. Under "Addresses" she writes what the builder of the app gave her, `["https://delivery.example.com/callback"]`, and presses "Create".
+4. The page that opens has the "Client id". She sends it to the builder: it is no secret.
+5. The app gives it, with the address of the shop as the issuer, to its OpenID Connect library, which sends people to `/authorize` with PKCE.
+6. Lan invites Minh under "Invitations". He opens the link of the mail and chooses a password.
+7. He opens the app, comes to the sign-in of the shop, and gives his address and the password.
+8. The page says that Delivery asks to sign him in, that whoever runs the shop added it, and what it gets: "know who you are". He presses "Allow".
+9. The app has his ID token, and an access token of the kind `agent`: at the API it may do what your rows let an assistant do for him.
+10. When Lan gives the app another address later, Minh is asked once more ("When consent is asked again", below).
+
+**At the pages of your application** (z0 UI) a person comes through the client that `identity.WithPagesClient` names. While it is `open`, the sign-in page has "Create an account" ("The pages of your application", below).
+Name the client that `id.MailText` is given. With none named nobody makes an account there, whatever the clients say. In a sign-in for an authorization request it is the client of the request.
 
 **Who may write it** is for the rows of `oauth_client`, as for any other field of a client. **It is the field that widens a client the most: `open` lets anyone make an account.**
 
@@ -1375,6 +1394,14 @@ The inviter makes `POST /invitations {"email": ...}`, or in z0 UI a record of th
 - **To invite again** is to revoke (`POST /invitations/{id}/revoke`, which clears the digest) and create: a new record and a new token. A delete does not revoke, and a record that was deleted is not restored.
 - The create is `422` when no mail plugin is listed. Its answer does not depend on whether the address has a user.
 
+**The mail says who invites**: the name of the one who made the invitation (a field `name` of your `User`), or their address. Whoever is invited is nobody yet, so the module asks your rows for the inviter's record as the invitation itself:
+an actor whose id is that of the invitation, of the kind `unknown` and with no token, which no request ever is.
+
+- The row `invited-see-who-invites` of the module's table of `user` says yes. Where your table does not, the mail names nobody.
+- The answer is a yes or a no: `fields` of a row are not read here, so a row that is to hide the name or the address refuses.
+
+A name is said only when it is words: one with an address, a digit, a line break or a mark of HTML in it gives way to the address.
+
 **Who invites.** The owners read the invitations, and create and revoke one in person (`owner-reads-invitations`, `owner-invites`). Whoever else may is a row of yours, in an entry that extends the table of `invitation`.
 
 - `send` is judged by rows like any action, and the module's table gives it to the module. **A row of yours that admits every principal on `invitation` admits it too**, so scope your rows to the people they name.
@@ -1424,7 +1451,7 @@ The order of the checks tells nothing of an account:
 ### The page of the link
 
 With `Config.Issuer`, send the person to `GET /invitation?token=<the code of the mail>&client_id=<your client>`, the link that `id.MailText("<your client>")` writes.
-The page shows the address, asks for a password, and leads to the sign-in. Opening it changes nothing, however often a mail scanner does; its button accepts.
+The page shows the address, asks for a password, and leads to the sign-in, where the address is filled in. Opening it changes nothing, however often a mail scanner does; its button accepts.
 An app that writes its own page posts to the route above.
 
 **The token is in that address until somebody accepts or the invitation ends.** z0 logs no query and the page sends no referrer, so see that a proxy in front of the app does not log the query of `/invitation` either.
@@ -1640,9 +1667,11 @@ The login and the consent page are plain HTML, with no external asset, and every
 No script runs but one, allowed by its hash (see "Passkeys"): the passkey ceremony of the login and the second-step pages, and the button that shows a password.
 
 The consent page shows, in this order: the client's host and the host of the redirect address, then its name, the scopes in words, the resource, and what the token will be.
-That last is an assistant acting for the user, when the client's ceiling is `agent`.
 
-- **`WithPageHandler(h)`** replaces both with the application's own handler. It finds the values with `PageFrom(r)` and posts to `/login` and `/consent` with the same field names (`request`, `csrf`, `username`, `password`, `decision`).
+- **Of a client that the deploy or an owner added** it says that the client asks to sign the person in, where the scopes are no more than `openid` and `email`, and else to use their account in your application; and that whoever runs it added the client.
+- **Of any other** it says that the client asks to act on the person's behalf, as an assistant when its ceiling is `agent`.
+
+- **`WithPageHandler(h)`** replaces both with the application's own handler. It finds the values with `PageFrom(r)` and posts to `/login` and `/consent` with the same field names (`request`, `csrf`, `username`, `password`, `decision`, `kind`, `mark`).
   The security headers are set before it runs, and the error page stays the module's.
 - The pages are never framed, never cached and send no referrer. They answer no `Access-Control-*` header: they are for a browser, not for another origin's script.
 - After a POST the answer is `303`, never `307`.
@@ -1673,7 +1702,8 @@ A client is a record of the resource `oauth_clients` (`OAuthClient`). Who may re
 
 **There is no client tool.** The command `z0identity client add|set|secret` and the functions `AddClient`, `SetClient` and `RotateClientSecret` are gone. Beside a client that makes itself known (below), one is made in three ways:
 
-- **by an admin's rows, through the API**: public, never trusted, with PKCE. The shipped row `register` judges `token_endpoint_auth_method` `none`, PKCE, no `resource`, no `actor_id`, not `trusted`, and an `agent` or `service` ceiling;
+- **by an admin's rows, through the API**: public, never trusted, with PKCE. The shipped row `register` judges `token_endpoint_auth_method` `none`, PKCE, no `resource`, no `actor_id`, not `trusted`, and an `agent` or `service` ceiling.
+  What a person makes by it, people may then consent to at the kind `agent`, whoever that person is, and the page says that nobody has checked it. A table of `oauth_grant` of yours can be narrower;
 - **by a person, through the API**, when it is a confidential client;
 - **by the deploy**, as a seed record: "Static clients are seed records", below.
 
@@ -1754,8 +1784,9 @@ At most one grant of a user for a client and a resource is live: the unique inde
 
 **The rows are the consent question.** A row that refuses the create or the widen, or hides the live grant, makes the consent fail: the 403 page, the refusal logged, and nothing written (no grant, no code).
 
-- **A person for themselves:** the module's first table of `oauth_grant` lets them.
-- **At the kind `agent`**, which a client of that ceiling asks for: a row of yours (`agent-consents` of `examples/erp/z0/app/seed/identity.json`).
+- **A person for themselves:** the module's first table of `oauth_grant` lets them, at the kind `person`.
+- **At the kind `agent`**, which a client of that ceiling asks for: the same table lets them where the client was added by the deploy (its `source` is `static`), or through the API by an owner or a person whom your table of `oauth_client` lets, themselves (`identity-writes-agent-grant`).
+  A client that registered itself, one that an agent, a key or a program made and one known by a document need a row of yours (`agent-consents` of `examples/erp/z0/app/seed/identity.json`), and so does an application whose table is of before this row.
 - **At the kind `service`:** closed until an app writes the row. A client whose ceiling is `service` is asked as a service, and those rows have none for that kind, so it gets no grant and no code.
 - **An application with no rule for the grants** asks nobody and so issues nothing, a trusted client included.
 
@@ -1786,6 +1817,14 @@ It is the lower of the client's ceiling now, the session's kind and the grant's 
 ### When consent is asked again
 
 A covering grant (the same scopes and the same resource) is reused without a page only for a client whose identity is proven. It authenticates with a secret, or it is a trusted client of the deploy, or its redirect address is an https one.
+
+**When the client changes, everybody is asked again.** A write that gives a client another list of `redirect_uris`, or a scope more in `allowed_scopes`, whoever makes it, raises the client's mark in the same transaction, as [a changed document](#a-changed-document-ends-the-consents) does.
+Its codes and tokens end, no consent of before counts, and the next `/authorize` shows the page. The hourly prune ends the old consents.
+
+- The same addresses in another order, a scope less, a name and a sign-up mode ask nobody again.
+- An address less asks again too: it may be one that was lost. So change the addresses of an app when it is ready for that: its people sign in there once more.
+- **The yes is to the page that was shown.** When the client changes while the page is open, the page comes again and nothing is written. The form carries it in the hidden field `mark` (`Page.Mark`), and a form without the field shows the page again too.
+- Of a trusted client nobody is asked, before or after: the rows are.
 
 **A public client on a loopback or a private-use address is asked every time**: it could be any program on the machine (RFC 8252 8.6). A grant for the API does not cover a request for `/mcp`.
 
@@ -1884,7 +1923,7 @@ A client the deploy wants from the first install, such as a single-page applicat
 
 **Who judges it.** It is made in the declaration's transaction, as the handler (`$request.handler` is `identity`), and judged by the app's own tables of the same seed, never by the live ones.
 So the seed holds the row that admits the handler's create of an `oauth_client` (`module-keeps-clients` of the module's first table).
-A record the rows or the Hook refuse, one with no `signup_mode` for example, stops the install and names the entry.
+A record the rows or the Hook refuse, one with a mode that is none for example, stops the install and names the entry.
 
 **What a record may name.**
 
@@ -2230,6 +2269,7 @@ u, err := ui.New(schema.All, ui.WithName("Notes"), ui.WithSession(id.Session()),
 
 `examples/identity` is an app wired so. `Config.Issuer` is required: without it there is no `/login`, and the app does not start.
 
+- **The bare address.** A browser that opens `/` is sent to the pages, and a program gets the API's answer there, as before. A page of your own at `/`, served in front of the app or by a middleware that visitors reach (`z0.WithAnonymous`), comes first.
 - **The way in.** A person who opens `/app/notes?status=open` with no session is sent to `/login?return=…`, signs in there with a password, a passkey, a second factor or
   the enrolment your rows ask for, and lands on the address they asked. That page always shows its form, to a person who is signed in too.
 - **Where a login may return.** To an address under the prefix of the pages, `/app` unless `identity.WithPagesPrefix` says another (give it what you give `ui.WithPrefix`), or to the module's own `/account`. Another site,
@@ -2253,6 +2293,7 @@ u, err := ui.New(schema.All, ui.WithName("Notes"), ui.WithSession(id.Session()),
   | Page | What it does |
   |---|---|
   | `/forgot`, linked from the sign-in | sends the code of `POST /otp` (`reset`), takes it with a new password, and leads back to the sign-in. It says the same of an address that is known, unknown or disabled. It signs nobody in: a second factor, a passkey too, is asked at the sign-in that follows, after the new password, and the pages say so to everybody. The page of the code can be loaded again while the code is good: this browser keeps what it needs in the cookie `__Host-z0_reset` (HttpOnly), and the address says nothing of the person |
+  | `/signup`, "Create an account" at the sign-in, where the client the person comes through is `open` ("Sign-up modes of a client"); 404 where it is not | takes an address and a password (`POST {Prefix}/signup`), then the code of the mail (`/otp/verify`), which signs the person in. It says the same of an address that has an account, whose owner gets a mail with no code. Where your rows of `session` refuse a sign-in by a mail, the account is ready and the sign-in follows |
   | `/invitation?token=…&client_id=…`, the link of a mail | accepts an invitation with a password ("Invitations") |
   | `/account`, the line "Your account" of z0 UI with `ui.WithAccount("/account")` | shows how the person signs in, their passkeys, how many recovery codes are left (with any second factor on), the apps they connected and where they are signed in. It disconnects an app, ends a sign-in, sets up a second factor and leads to the pages below. It does not turn a second factor off: a program does, with a code (`POST /users/{id}/remove_authenticator`), or an administrator (`reset_factors`) |
   | `/account/password` | changes the password, always with the one of now; the other browsers, the keys and the connected apps end, this browser stays signed in, and the passkeys, the authenticator and the recovery codes stay. With a second factor on, a session that was signed in without it is told to sign in again. Somebody who has no password, or forgot it, is led to `/forgot` |
@@ -2261,14 +2302,14 @@ u, err := ui.New(schema.All, ui.WithName("Notes"), ui.WithSession(id.Session()),
 
   Making or removing a passkey and making new codes need a sign-in of the last ten minutes, with the second factor when one is on. Any other leads through the sign-in and back to the same page; nothing is done until the person presses there.
 
-  Signing up without an invitation has no page: an app whose client is `open` writes its own, over `POST {Prefix}/signup`. A page of the account that needs a sign-in leads to it and back.
+  A page of the account that needs a sign-in leads to it and back. After an accept and after a new password the sign-in has the address filled in: this browser keeps it for ten minutes in the cookie `__Host-z0_address` (HttpOnly), and no address of a page has it.
 
   The second factor is set up from `/account` as from the sign-in: the page shows a QR code, drawn in the page itself so that the key leaves for no other host, and the key in letters beside it.
   The fields carry the names a password manager and a phone look for (`username`, `current-password`, `new-password`, `one-time-code`).
 - **The look.** The pages of the module have the colours and the shapes of z0 UI's default theme, light or dark as the device asks, and `identity.WithAppName` gives them the name of your application
-  (without it, the host of the issuer). A theme stored in `contrib/ui` does not reach them: only a signed-in person may read it, and nobody is signed in here. For another look, write
-  the login, second-step, enrolment, recovery-codes and consent pages yourself with `WithPageHandler`. Your login page then shows `Page.Notice` when it is set (what the person has just done elsewhere, in words)
-  and links `/forgot?request=` with the value of `Page.Request`. The pages of the table above stay the module's.
+  (without it, the host of the issuer). A theme stored in `contrib/ui` does not reach them: only a signed-in person may read it, and nobody is signed in here.
+- **Another look.** Write the login, second-step, enrolment, recovery-codes and consent pages yourself with `WithPageHandler`. Your login page then shows `Page.Notice` when it is set (what the person has just done elsewhere, in words),
+  links `/forgot?request=` with the value of `Page.Request`, and `Page.SignUp` when it is set. The pages of the table above stay the module's.
 - **Under a prefix taken off by a proxy** (`z0.WithBasePath`) this does not work: the sign-in is at the root of the issuer's host. Give the app a host of its own.
 - **Safari** keeps no `Secure` cookie from `http://localhost`: use HTTPS, Chrome or Firefox on your own machine.
 
@@ -2492,7 +2533,8 @@ This is for a fetch that returns other redirect addresses or scopes than the one
 **The mark** is the greatest of the database's `now()` and the latest consent to the client plus a microsecond, so a consent stamped by an instance whose clock leads the database's is below it too.
 The cost is that every consent to the client is then refused until the clocks pass the mark, at most the clock skew.
 
-**When the mark goes.** The hourly prune deletes a mark once it is past and no grant of the client that has not ended stands at or below it. Such a mark judges nothing, so a stranger who cycles documents leaves no marks behind.
+**When the mark goes.** The hourly prune deletes a mark once it is two hours past, when no page of the consent from before it can be open any more, and no grant of the client that has not ended stands at or below it.
+Such a mark judges nothing, so a stranger who cycles documents leaves no marks behind.
 
 - Once it is gone, a consent stamped at or below it by an instance whose clock lags is accepted instead of refused.
 - A raise that began before the delete and commits after it may write a mark below the deleted one, which accepts such a consent too.
@@ -2550,7 +2592,8 @@ The registrations (`registration`, who made a dynamic client) stay private, as a
 It shows, before anything the client says about itself, the host of a document client (its address) and the host of the redirect address.
 A host with letters beyond ASCII is in its `xn--` form, so that a look-alike does not pass for another host.
 
-- **It says that the client made itself known** when it did: it registered itself, is a document, or was created through the API by a person, an agent or a service.
+- **It says that the client made itself known** when it did: it registered itself, is a document, or was created through the API by anybody but an owner in person.
+  Of one of the deploy or of an owner it says that whoever runs the application added it.
 - **It says that another program on the device could pose as the application** when every redirect address of such a client is a loopback or a private-use one (MCP security considerations, "Localhost Redirect URI Risks").
 - **A consent is reused without a page only when the identity of the client is proven** (see above): a client with an https redirect address counts, loopback and private-use ones do not.
 
@@ -2765,11 +2808,12 @@ adds the module later ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). `
 | `api_key` | in person makes (at most 100, within ten minutes of a sign-in), renames and ends their own; a program reads those of its person | no more than a person | ends one |
 | `session`, `login_identity`, `passkey` | reads and ends their own, and names a passkey | no more | makes and ends one |
 | `invitation` | nothing | reads all, by a program too; in person invites and takes back | mails one; its flow marks one expired |
-| `oauth_grant` | consents as a person, reads and withdraws their own | no more | ends one |
-| `oauth_client`, `oauth_client_secret`, `signing_key`, `client_metadata` | nothing | nothing | keeps them |
+| `oauth_grant` | consents as a person, to an assistant that the deploy or a person themselves added too, reads and withdraws their own | no more | ends one |
+| `oauth_client` | nothing | reads all, by a program too; in person makes one that asks people for their consent, says who may join and its name, and the addresses and the scopes of one that is neither the deploy's nor trusted | keeps them |
+| `oauth_client_secret`, `signing_key`, `client_metadata` | nothing | nothing | keeps them |
 | `mail` | nothing | nothing | any module of the program writes one; no flow |
 
-Nobody deletes a user, registers a client from outside or gives one a secret, and no agent consents for its person, until you say who may:
+An invitation sees who made it, for its mail ([Invitations](#invitations)). Nobody deletes a user, registers a client from outside or gives one a secret, and no agent consents for its person, until you say who may:
 
 ```json
 [{"name": "helpdesk", "resource": "user", "extend": true, "table": {"rows": [
@@ -2807,7 +2851,7 @@ And in an application with clients, two rows for people:
 
 | Row | On | Action | Who |
 |---|---|---|---|
-| `admin-writes-clients` | `oauth_client` | `create`, `patch`, `get`, `list` | an admin |
+| `admin-writes-clients` | `oauth_client` | `create`, `patch`, `get`, `list` | an admin: the rows `owners-…` of the module's table are an owner's |
 | `client-names` | `oauth_client` | `get` | the kind `person` |
 
 A provider needs `identity-reads-clients` too, the module's `get` of `oauth_client`, and those under "The rows of a provider", below.
@@ -2977,8 +3021,7 @@ The prune and a full cache erase the garbage by the handler's own `DELETE`, whic
 - **A deny row for the handler**, or one that hides a grant from it, stops the pass at that chunk and is logged with the client.
   The grants left stay refused by every reader (they are at or below the mark), and the hourly prune resumes the pass.
 - **A person's consent over such a grant** ends it as the handler for the person (`own-grants-end-by-identity`), so a row that refuses that delete refuses the consent until the pass has ended the grant.
-  With the shipped rows that is every consent over a stale grant of a document client: the row names the kind `person`, and such a consent runs at the client's ceiling, `agent`.
-  An app that wants it to end the grant at once adds a row for that kind.
+  At the kind `agent` `identity-writes-agent-grant` ends it, for a client that the row admits. For a document client no shipped row does: an app that lets people consent to one adds the `delete` to its row.
 
 A module that is no provider needs no such row. The module's other writes that move onto the engine, one kind at a time, add their rows here as they appear.
 
@@ -3235,7 +3278,7 @@ Passwords are argon2id at the OWASP floor, with no composition rule. A new one (
 - no match with the 3000 most common ones, compared without case (V6.2.4; the list is `passwords.txt`, from SecLists, MIT);
 - no match with a word of its context, compared after case folding (V6.1.2, V6.2.11).
   The words are the local part of the user's address (before the last `@`) and the host of the module's address (the host of `Config.Issuer`, or of `Config.Resource` without the provider), and nothing else.
-  The list is fixed, not a setting. A password that only holds one of them among other characters is accepted.
+  Digits do not count: `bob12345` is `bob`. The list is fixed, not a setting. A password that holds one of them among other characters is accepted.
 
 A stored password is not judged again at login. A breached-password set is not checked. Internationalized addresses are refused.
 

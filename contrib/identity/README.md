@@ -250,7 +250,7 @@ With `Config.Issuer`, `id.Session()` is the session of the pages of your applica
 ui.New(schema.All, ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"))
 ```
 
-The module serves the pages for a forgotten password (`/forgot`), the link of an invitation (`/invitation?token=&client_id=`) and a person's own account (`/account`, `/account/password`) too.
+The module serves the pages for a forgotten password (`/forgot`), an account to make where the client is open (`/signup`), the link of an invitation (`/invitation?token=&client_id=`) and a person's own account (`/account`, `/account/password`) too.
 
 With `Config.Issuer` the module also serves `GET /authorize`, `/login`, `/consent` (pages, replaceable with `WithPageHandler`) and `POST /token` at the host root, for the clients of the resources `OAuthClient` (`oauth_clients`) and `OAuthGrant` (`oauth_grants`).
 The whole description, with what is not supported, is [docs/identity.md](../../docs/identity.md) "The authorization server".

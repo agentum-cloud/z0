@@ -1271,7 +1271,7 @@ The re-ask only reads, and no table output asks for it.
 - **A row on `otp` rather than on `mfa` also accepts a mail login with a recovery code**: `["email","otp"]`, mailbox plus a recovery code, with no passkey and no authenticator at hand.
 - A key (`amr` NULL) and a `client_credentials` token (`amr` empty) never get a challenge. Over `/mcp` a lifted refusal stays the plain 403.
 - A row on the request alone challenges a list and a get. A row on a record field is a filter: the record is absent from a list and a get of it is 404, with no challenge.
-  A write the re-ask lifts on a record the caller reads is the 401, and its control stays in `_controls`.
+  A write the re-ask lifts on a record the caller reads is the 401, and its control stays in `_controls`. A create is asked again on the record it would make, so a row on it may stand beside one on the login.
 
 **The way back in.** A person who lost the factor is let back by an admin's reset (the action `reset_factors` of `user`; the command `z0identity mfa reset` is gone).
 A table that shuts out everyone but the owners is replaced through the API by an owner.

@@ -41,8 +41,10 @@ const (
 	byOwner  = `{"field":"$actor.owner","eq":true}`
 	// ownKey: the record is held by whoever asks, or whoever an agent asks for.
 	ownKey = `{"field":"actor_id","eq":{"ref":"$actor.id"}}`
-	// direct: by a sign-in of their own, with nobody between: no application, no agent, no run of a flow.
-	direct = `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}`
+	// noneBetween: no application, no agent and no run of a flow acts for them.
+	noneBetween = `{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}}`
+	// direct: by a sign-in of their own, with nobody between.
+	direct = noneBetween + `,{"field":"$request.token","in":["session","access","key","oauth"]}`
 	// inPerson: the owner, who signed in within five minutes. $actor.owner alone is true for a key of theirs and for an agent that acts for them.
 	inPerson = byPerson + `,` + direct + `,{"field":"$request.auth_age","lte":300},` + byOwner
 )
@@ -50,7 +52,7 @@ const (
 // userTable: an account is read by its person and by the owners, and the owners alone, in person, end or open somebody's way in. Nobody else lists the
 // accounts, makes one or changes a field of one through the API.
 func userTable() string {
-	return table("user", "",
+	return table("user", `{"name":"invitations","value":{"count":{"resource":"invitation","where":{"field":"id","eq":{"ref":"$actor.id"}}}}}`,
 		// the page of one's own account, and the check of each reference to oneself
 		allow("own-record", does("get"), `{"field":"id","eq":{"ref":"$actor.id"}}`),
 		// whom to help or to disable; a program of theirs may look too
@@ -67,6 +69,8 @@ func userTable() string {
 		allow("identity-reads-users", byModule, does("get")),
 		// the write after owners-offboard, or a row of yours, let the administrator
 		allow("identity-resets-factors", byModule, does("reset_factors")),
+		// the mail of an invitation says who invites. The module asks this as the invitation itself, of the one who made it ([Identity.inviter]): no token has its id
+		`{"key":"invited-see-who-invites","when":{"all":[`+does("get")+`,{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":true},{"field":"$input.invitations","gte":1}]},"then":{"effect":"allow"}}`,
 	)
 }
 
@@ -91,9 +95,23 @@ func apiKeyTable() string {
 	)
 }
 
-// clientTable: the applications that sign people in are the deploy's (a record of the seed) or register themselves; nobody writes one through the API.
+// clientTable: the applications that sign people in are the deploy's (a record of the seed), register themselves, or are made by an owner, who says who may
+// join through each. One that has to prove itself waits for a row of yours that lets somebody make its secret (clientSecretTable).
 func clientTable() string {
-	return table("oauth_client", "", allow("module-keeps-clients", byModule, does("create", "get", "delete"))) // the record of the seed and a registration, the check of a consent, the prune of the unused
+	return table("oauth_client", "",
+		// the record of the seed and a registration, the check of a consent, the prune of the unused
+		allow("module-keeps-clients", byModule, does("create", "get", "delete")),
+		// who may join, and through what; a program of theirs may look too
+		allow("owners-read-clients", byOwner, does("get", "list")),
+		// in person, for it opens the way in to others; and none that goes past the question of a consent, stands for a person or acts by itself. An application
+		// that wants such a one has a row of its own for it, beside this
+		allow("owners-make-clients", does("create"), inPerson, `{"field":"trusted","eq":false}`, `{"field":"pkce_required","eq":true}`, `{"field":"kind_ceiling","ne":"person"}`,
+			`{"field":"resource","eq":null}`, `{"field":"actor_id","eq":null}`),
+		// of any client, one of the deploy too: the pages of the application go through one
+		`{"key":"owners-change-clients","when":{"all":[`+does("patch")+`,`+inPerson+`]},"then":{"effect":"allow","fields":["name","signup_mode"]}}`,
+		// not of one of the deploy, whose addresses are its own word, nor of a trusted one: nobody is asked before that gets a code
+		`{"key":"owners-change-addresses","when":{"all":[`+does("patch")+`,`+inPerson+`,{"field":"$old.source","ne":"static"},{"field":"$old.trusted","eq":false}]},"then":{"effect":"allow","fields":["redirect_uris","post_logout_redirect_uris","allowed_scopes"]}}`,
+	)
 }
 
 // clientSecretTable has no row: who may hold the secret of an application is for you to say, by an entry that extends this table.
@@ -103,9 +121,15 @@ func clientSecretTable() string { return table("oauth_client_secret", "") }
 func grantTable() string {
 	return table("oauth_grant", `{"name":"user_cut","value":{"count":{"resource":"user","where":{"all":[{"field":"id","eq":{"ref":"$record.actor_id"}},{"any":[`+
 		`{"all":[{"field":"credentials_changed_at","ne":null},{"field":"credentials_changed_at","gte":{"ref":"$record.updated_at"}}]},`+
-		`{"all":[{"field":"factors_reset_at","ne":null},{"field":"factors_reset_at","gte":{"ref":"$record.updated_at"}}]}]}]}}}}`,
-		// the yes on the page of the consent. An AI's application (kind_ceiling agent) needs a row of yours
+		`{"all":[{"field":"factors_reset_at","ne":null},{"field":"factors_reset_at","gte":{"ref":"$record.updated_at"}}]}]}]}}}},`+
+		`{"name":"added","value":{"count":{"resource":"oauth_client","where":{"all":[{"field":"client_id","eq":{"ref":"$record.client_id"}},`+
+		`{"any":[{"field":"source","eq":"static"},{"all":[{"field":"source","eq":"api"},{"field":"created_kind","eq":"person"},{"field":"created_via","eq":null}]}]}]}}}}`,
+		// the yes on the page of the consent
 		allow("identity-writes-grant", byModule, does("create", "widen"), byPerson, ownKey),
+		// the same yes to an application that acts as an assistant (kind_ceiling agent), where the deploy added it, or a person themselves whom the table of oauth_client
+		// lets: one that made itself known, or that an agent or a program made, needs a row of yours. The delete is of the consent of before, when the application has changed and the person says yes again. No agent says
+		// it for them: the person's own yes has nobody between
+		allow("identity-writes-agent-grant", byModule, does("create", "widen", "delete"), `{"field":"$request.kind","eq":"agent"}`, noneBetween, ownKey, `{"field":"$input.added","gte":1}`),
 		// the applications that have access
 		allow("own-grants", does("get", "list"), byPerson, ownKey),
 		// direct: no application ends the consent another one has

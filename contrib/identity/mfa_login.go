@@ -222,6 +222,7 @@ func (m *Identity) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	challenge, code, recovery := r.PostFormValue("challenge"), strings.TrimSpace(r.PostFormValue("code")), ""
+	typed := code // which stays in its field, to be mended
 	if len(code) != totpDigits {
 		code, recovery = "", code
 	}
@@ -239,6 +240,6 @@ func (m *Identity) mfaSubmit(w http.ResponseWriter, r *http.Request) {
 	case loginForbidden:
 		m.errorPage(w, http.StatusForbidden, "this application does not let you sign in")
 	default:
-		m.page(w, r, Page{Name: "mfa", Status: http.StatusUnauthorized, Request: id, Challenge: challenge, CSRF: csrf(w, r), Failed: true, Locked: st == loginLocked})
+		m.page(w, r, Page{Name: "mfa", Status: http.StatusUnauthorized, Request: id, Challenge: challenge, CSRF: csrf(w, r), Failed: true, Locked: st == loginLocked, Code: typed})
 	}
 }

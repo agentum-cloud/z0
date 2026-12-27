@@ -147,11 +147,7 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 	if c.auth != nil {
 		ac = *c.auth
 		ac.anon, ac.scopes = c.anon, c.resScopes
-		if c.pages != nil {
-			p := *c.pages
-			p.base = strings.TrimRight(c.basePath, "/")
-			ac.pages = &p
-		}
+		ac.pages = c.pagesAt()
 		h = authenticate(h, ac, !c.noMCP)
 	}
 	cross, own, public := c.crossSet(), c.ownAuthSet(), c.publicSet()
@@ -250,7 +246,8 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		})
 	}
 	if c.pages != nil { // only a request authenticate marked reaches the pages, which run inside the middleware chain
-		ph := c.pages.build(pageAPI(api))
+		pages := c.pagesAt()
+		ph := pages.build(pageAPI(api))
 		if ph == nil {
 			closeStore()
 			return nil, wrongSetup(errors.New("Plugin.Pages: the function made no handler"))
@@ -259,6 +256,9 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		h = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if _, marked := r.Context().Value(pageKey{}).(pageMark); marked {
 				ph.ServeHTTP(w, r)
+				return
+			}
+			if model.ActorFrom(r.Context()).Anonymous && pages.lead(w, r) {
 				return
 			}
 			inner.ServeHTTP(w, r)

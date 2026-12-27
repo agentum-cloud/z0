@@ -435,6 +435,9 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 			a.pageSession(w, r, next, meta, refuse)
 			return
 		}
+		if len(headers) == 0 && a.pages.lead(w, r) {
+			return
+		}
 		token, state := readHeader(headers)
 		switch state {
 		case absent:

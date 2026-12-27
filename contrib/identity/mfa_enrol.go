@@ -363,7 +363,7 @@ func (m *Identity) enrolPage(w http.ResponseWriter, r *http.Request, id, challen
 	case err != nil:
 		m.busyPage(w, err)
 	default:
-		m.page(w, r, Page{Name: "mfa_enrol", Status: status, Request: id, Challenge: challenge, CSRF: csrf(w, r), Failed: failed, Secret: text, URI: uri})
+		m.page(w, r, Page{Name: "mfa_enrol", Status: status, Request: id, Challenge: challenge, CSRF: csrf(w, r), Failed: failed, Code: strings.TrimSpace(r.PostFormValue("code")), Secret: text, URI: uri})
 	}
 }
 

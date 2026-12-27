@@ -17,7 +17,7 @@ import { type Action, differences } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOf, dropDraft, isHidden, keepDraft } from '../logic/drafts'
 import { clip, fieldLabel, fieldOf, sectionsOf } from '../logic/fields'
-import { type Held, type Operation, type Slot, type Values, bodyOf, changedIn, join, placed, resolverOf, slotOf, slotsOf, valuesOf } from '../logic/form'
+import { type Held, type Operation, type Slot, type Values, beginning, bodyOf, changedIn, isSame, join, placed, resolverOf, slotOf, slotsOf, valuesOf } from '../logic/form'
 import { STAYS, type Sent, isAgain, runnerOf } from '../logic/run'
 import { guardLeaving } from '../router'
 import { type Control, type Doc, type FieldDoc, type WriteMethod, link } from '../sdk'
@@ -39,6 +39,8 @@ interface FormProps {
   fields: readonly FieldDoc[]
   /** The sections it asks them in; what is in none is asked last. */
   groups?: readonly GroupConfig[] | undefined
+  /** What the application proposes for a new record, by the field. */
+  begins?: Readonly<Record<string, string>> | undefined
   /** The record that is changed, and every field it is shown with. */
   doc?: Doc
   shown?: readonly FieldDoc[]
@@ -96,7 +98,7 @@ interface Start {
 
 const NO_GROUPS: readonly GroupConfig[] = []
 
-/** Fields under one heading, which stands beside them where there is room. It does not fold: nothing that is asked is out of sight, nor what is wrong with it. */
+/** Fields under one heading, which stands beside them where there is room. */
 function Part({ label, children }: { label: string; children: ReactNode }) {
   const id = useId()
   return (
@@ -109,9 +111,32 @@ function Part({ label, children }: { label: string; children: ReactNode }) {
   )
 }
 
+/** Fields that most people leave as they are, under one line that opens them. It begins open when something in it was `typed` before, and does not close over one that is `wrong`. */
+function FoldedPart({ label, typed, wrong, children }: { label: string; typed: boolean; wrong: boolean; children: ReactNode }) {
+  const [open, setOpen] = useState(typed)
+  if (wrong && !open) setOpen(true)
+  return (
+    <details
+      open={open}
+      className="border-t pt-5 first:border-t-0 first:pt-0"
+      onToggle={(event) => {
+        if (wrong) event.currentTarget.open = true
+        setOpen(event.currentTarget.open)
+      }}
+    >
+      <summary className="w-fit cursor-pointer rounded-sm py-2 font-semibold wrap-anywhere outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <h2 className="inline" dir="auto">
+          {label}
+        </h2>
+      </summary>
+      <FieldGroup className="pt-5">{children}</FieldGroup>
+    </details>
+  )
+}
+
 const clashesOf = (theirs: Values, mine: Values): Readonly<Record<string, Clash>> => Object.fromEntries(Object.entries(theirs).map(([name, held]) => [name, { theirs: held, mine: mine[name] ?? '' }]))
 
-export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, doc, shown = fields, control, again, word, another, makes, away, inDialog = false, onDone, onAway, children }: FormProps) {
+export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, begins: proposed, doc, shown = fields, control, again, word, another, makes, away, inDialog = false, onDone, onAway, children }: FormProps) {
   const runner = runnerOf(useHypermedia())
   const person = use(PersonContext)
   const phone = useIsMobile()
@@ -120,7 +145,7 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
 
   /** The record and the control the form is of now: another version after somebody else has changed it, and no control once it is not offered. */
   const [at, setAt] = useState<{ readonly doc: Doc | undefined; readonly control: Control<WriteMethod> | undefined }>({ doc, control })
-  const sections = useMemo(() => sectionsOf(groups, slotsOf(operation, fields, at.doc, at.control?.writable), ({ field }) => field.name), [groups, operation, fields, at])
+  const sections = useMemo(() => sectionsOf(groups, beginning(slotsOf(operation, fields, at.doc, at.control?.writable), proposed), ({ field }) => field.name), [groups, proposed, operation, fields, at])
   /** Every field in the order they are drawn in: the first with a fault is the first a person comes to. */
   const slots = useMemo(() => sections.flatMap(({ items }) => items), [sections])
   const [start] = useState((): Start => {
@@ -153,6 +178,8 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
   // What the inputs hold is the form's; what is found wrong is said when a field is left, and goes when it is typed over.
   const form = useForm<Record<string, Held>>({ defaultValues: start.values, resolver: useMemo(() => resolverOf(slots, first), [slots, first]), mode: 'onBlur', reValidateMode: 'onBlur', shouldFocusError: false })
   const { getValues, setValue, setError, setFocus, clearErrors, handleSubmit, reset } = form
+  const { errors: faulty } = form.formState
+  const isWrong = ({ field: { name: one } }: Slot): boolean => faulty[one] !== undefined || clashes[one] !== undefined
 
   /** The request that was sent last, which `write` (logic/run.ts) keeps until it is done: sent again, it is the same one. */
   const sent = useRef<Sent | undefined>(start.sent)
@@ -450,10 +477,14 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
         {operation === 'update' && <p className="text-sm text-muted-foreground">{t('form.whole')}</p>}
         <div inert={running} className={cn('min-w-0', sections.some(({ label }) => label !== undefined) && 'max-w-4xl!')}>
           <FieldGroup key={round}>
-            {sections.map(({ label, items }) => {
+            {sections.map(({ label, folded = false, items }) => {
               const asked = items.map(drawn)
               return label === undefined ? (
                 asked
+              ) : folded ? (
+                <FoldedPart key={items[0]?.field.name} label={label} typed={items.some(({ field: { name: one } }) => !isSame(start.first[one], start.values[one]))} wrong={items.some(isWrong)}>
+                  {asked}
+                </FoldedPart>
               ) : (
                 <Part key={items[0]?.field.name} label={label}>
                   {asked}

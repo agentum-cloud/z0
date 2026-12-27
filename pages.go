@@ -58,6 +58,16 @@ type pagesConfig struct {
 	base    string // WithBasePath, with no slash at its end
 }
 
+// pagesAt is what Plugin.Pages gave, with the prefix the app is served at (WithBasePath); nil when it was not given.
+func (c config) pagesAt() *pagesConfig {
+	if c.pages == nil {
+		return nil
+	}
+	p := *c.pages
+	p.base = strings.TrimRight(c.basePath, "/")
+	return &p
+}
+
 // plugPages: see Plugin.Pages.
 func plugPages(prefix string, pages func(api http.Handler) http.Handler, s Session) Option {
 	return func(c *config) {
@@ -104,6 +114,20 @@ func (c config) pagesFault(rs []model.Resource) error {
 // Law: Pages.cookie_only_under_prefix
 func (p *pagesConfig) under(path string) bool {
 	return p != nil && (path == p.prefix || strings.HasPrefix(path, p.prefix+"/"))
+}
+
+// lead sends a person who opens the bare address of the app to the pages, and says whether it did: "/" is the entry document of the API, which is for programs.
+// Nothing of the request is in the answer but the prefix it was reached under. It stands where the API would answer: in place of the 401 to a request with no
+// credential, and, for the visitor of WithAnonymous, behind the middleware, which may have a page of its own there.
+func (p *pagesConfig) lead(w http.ResponseWriter, r *http.Request) bool {
+	if p == nil || r.URL.Path != "/" || !navigates(r) {
+		return false
+	}
+	w.Header().Add("Vary", "Sec-Fetch-Mode, Sec-Fetch-Dest")
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Location", rest.Root(p.base, r)+p.prefix)
+	w.WriteHeader(http.StatusSeeOther)
+	return true
 }
 
 // cleanPage says the path of a page is clean, but for one slash at its end: what path.Clean would change, the pages never see.

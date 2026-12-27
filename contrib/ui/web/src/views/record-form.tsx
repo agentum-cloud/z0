@@ -137,6 +137,7 @@ export function New({ plural, title, one, within }: { plural: string; title: str
         operation="create"
         fields={fields}
         groups={saidOf(hm).get(`/${plural}`)?.groups}
+        begins={saidOf(hm).get(`/${plural}`)?.begins}
         control={create}
         word={words?.button ?? t('form.create')}
         {...(within === undefined ? { another: t('form.another') } : {})}

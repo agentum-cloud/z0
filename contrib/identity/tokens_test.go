@@ -853,7 +853,7 @@ func TestReuseOfAnExpiredTokenRevokesNothing(t *testing.T) {
 	}
 }
 
-// A refresh gives a client's family what the parent had and no more, though the module's list has grown and the client may have more by now; it never gives an audience
+// A refresh gives a client's family what the parent had and no more, though the module's list has grown and the client may have more; it never gives an audience
 // the parent did not have. A person's own login is the whole of the module's list, and is brought up to it.
 func TestRefreshNeverWidensAClient(t *testing.T) {
 	t.Parallel()
@@ -861,11 +861,10 @@ func TestRefreshNeverWidensAClient(t *testing.T) {
 	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"))
 	m.grantsBy(&asker{kinds: map[z0.Kind]bool{z0.KindPerson: true}})
 	signed(t, m, "ann@example.com", goodPassword, true)
-	c := newClient(t, pool, func(o *cOpts) { o.scopes = "notes:read notes:write offline_access" })
+	c := newClient(t, pool, func(o *cOpts) { o.scopes = "notes:read notes:write memos:read offline_access" })
 	tk := issued(t, m, c, "ann@example.com", "scope", "notes:read offline_access")
 	_, login := loginAs(t, m, "bob@example.com")
 	m.opt.scopes = append(m.opt.scopes, "memos:read")
-	exec(t, pool, `UPDATE oauth_clients SET allowed_scopes = allowed_scopes || ' memos:read' WHERE client_id = $1`, c.id)
 	st, tk2, _ := formPost(m, "/token", "grant_type", "refresh_token", "refresh_token", str(tk, "refresh_token"), "client_id", c.id)
 	if st != 200 || tk2["scope"] != "notes:read offline_access" {
 		t.Errorf("a client's refresh: %d %v, want the scopes it was consented", st, tk2)

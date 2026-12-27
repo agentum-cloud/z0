@@ -16,13 +16,14 @@
       "columns": ["number", "supplier_id", "total", "status"],
       "groups": [
         { "label": "Header", "members": ["supplier_id", "date", "currency"] },
-        { "label": "Notes", "members": ["note"] }
+        { "label": "Notes", "members": ["note"], "folded": true }
       ],
       "lines": [{ "edge": "lines", "columns": ["product", "quantity", "price"] }],
       "widgets": { "note": "textarea" },
       "hidden": false,
       "system": false,
       "tones": { "status": { "new": "info", "paid": "success" } },
+      "begins": { "status": "new" },
       "create": { "button": "Write the order", "done": "{name} is written" }
     }
   },

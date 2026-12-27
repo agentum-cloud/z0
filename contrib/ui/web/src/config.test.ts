@@ -67,6 +67,8 @@ describe('parseConfig', () => {
       ['breakpoint', (c) => (c['breakpoint'] = 0)],
       ['pages[0].title', (c) => (c['pages'] = [{ path: '/p' }])],
       ['pages[0].path', (c) => (c['pages'] = [{ path: '//evil.example', title: 't' }])],
+      ['resources.purchase_order.groups[0].folded', (c) => (c['resources'] = { purchase_order: { ...typed.resources.purchase_order, groups: [{ label: 'a', members: [], folded: 1 }] } })],
+      ['resources.purchase_order.begins.n', (c) => (c['resources'] = { purchase_order: { ...typed.resources.purchase_order, begins: { n: 1 } } })],
       ['labels.Header', (c) => (c['labels'] = { Header: 1 })],
     ]
     for (const [at, edit] of cases) {

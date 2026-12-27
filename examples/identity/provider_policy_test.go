@@ -45,6 +45,9 @@ const (
 // kindField is the hidden field of the consent page that names the kind it shows; the form posts it back.
 var kindField = regexp.MustCompile(`name="kind" value="([^"]*)"`)
 
+// markField is the one that names what the client was when the page was shown.
+var markField = regexp.MustCompile(`name="mark" value="([^"]*)"`)
+
 // TestMain prints the DDL of the app's tables when the test binary is run as `ddl` (the way the outbox example makes its database): the
 // app's, the provider module's (its Private tables come with its plugin) and the module's SQL file after them.
 func TestMain(m *testing.M) {
@@ -319,7 +322,7 @@ func (b *browser) walk(email, clientID, challenge string) (code string, shown bo
 			page := b.do("GET", loc, nil)
 			switch page.Code {
 			case http.StatusOK:
-				w = b.do("POST", "/consent", url.Values{"request": {u.Query().Get("request")}, "csrf": {b.cookies[csrfCookie]}, "decision": {"approve"}, "kind": {kindField.FindStringSubmatch(page.Body.String())[1]}})
+				w = b.do("POST", "/consent", url.Values{"request": {u.Query().Get("request")}, "csrf": {b.cookies[csrfCookie]}, "decision": {"approve"}, "kind": {kindField.FindStringSubmatch(page.Body.String())[1]}, "mark": {markField.FindStringSubmatch(page.Body.String())[1]}})
 			case http.StatusSeeOther: // a trusted client has no page: the answer is already the redirect
 				shown = false
 				w = page

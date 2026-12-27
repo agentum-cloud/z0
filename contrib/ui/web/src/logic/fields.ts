@@ -118,6 +118,8 @@ export function bytes(size: number): string {
 /** A part of a record or of its form, under a heading; the only one, of a resource whose application names none, has no label. */
 export interface Section<T> {
   readonly label?: string
+  /** A form shows it closed. */
+  readonly folded?: boolean | undefined
   readonly items: readonly T[]
 }
 
@@ -125,9 +127,9 @@ export interface Section<T> {
  * What is drawn of a record, or asked in its form, in the groups the application has made of its members. A group is there when something of it is: what this
  * person may not see is not among the items, and a heading over nothing would say that it is hidden. What is in no group comes last, under a word of ours.
  */
-export function sectionsOf<T>(groups: readonly { readonly label: string; readonly members: readonly string[] }[], items: readonly T[], nameOf: (item: T) => string): readonly Section<T>[] {
+export function sectionsOf<T>(groups: readonly { readonly label: string; readonly members: readonly string[]; readonly folded?: boolean }[], items: readonly T[], nameOf: (item: T) => string): readonly Section<T>[] {
   const named = groups
-    .map(({ label, members }) => ({ label, items: members.flatMap((name) => items.filter((item) => nameOf(item) === name)) }))
+    .map(({ label, members, folded }) => ({ label, folded, items: members.flatMap((name) => items.filter((item) => nameOf(item) === name)) }))
     .filter((section) => section.items.length > 0)
   const grouped = new Set(named.flatMap((section) => section.items))
   const others = items.filter((item) => !grouped.has(item))

@@ -25,7 +25,7 @@ import (
 // after a login is a row on $request.amr.
 const (
 	recoveryCodes = 10
-	recoveryChars = 26 // rand.Text: 130 random bits in base32
+	recoveryChars = 26 // rand.Text without the letter L ([newRecovery]): 128.8 random bits
 )
 
 // decayedFailures is the count of wrong TOTP codes of a factor now: failures halved for each whole hour since failed_at. The clamp
@@ -204,10 +204,15 @@ func (m *Identity) mfaEnrol(w http.ResponseWriter, r *http.Request) {
 // Law: ResetFactors.others_codes_stay
 func newSet(dtx z0.Tx, user, email, loc string, tell func(Message) error) (shown []string, err error) {
 	shown, digests := newRecovery()
-	if err = replaceRecovery(dtx.Context(), dtx.SQL(), user, digests); err != nil {
+	replaced, err := replaceRecovery(dtx.Context(), dtx.SQL(), user, digests)
+	if err != nil {
 		return nil, err
 	}
-	return shown, tell(Message{To: email, Purpose: PurposeRecoveryCodesMade, Locale: loc})
+	purpose := PurposeRecoveryCodesMade
+	if replaced { // whoever had none is not told that the ones before do not work
+		purpose = PurposeRecoveryCodesRenewed
+	}
+	return shown, tell(Message{To: email, Purpose: purpose, Locale: loc})
 }
 
 // firstCodes is newSet for a person who has turned a factor on, in dtx, and has no unused code: with the first factor, or later when none is left. Whoever has
@@ -224,10 +229,18 @@ func firstCodes(dtx z0.Tx, user, email, loc string, tell func(Message) error) (s
 	return newSet(dtx, user, email, loc, tell)
 }
 
-// newRecovery makes a set of recovery codes: what the person is shown, once, and what is stored (the digest of each, z0.DigestOf).
+// typedRecovery is a code as it was drawn, from one in capitals as a person typed it. The alphabet of a code (RFC 4648 base32) has no 0, 1 or 8, so each of
+// them is the letter it looks like, and no text that was a code before is another one now.
+var typedRecovery = strings.NewReplacer("-", "", " ", "", "0", "O", "1", "I", "8", "B")
+
+// newRecovery makes a set of recovery codes: what the person is shown, once, and what is stored (the digest of each, z0.DigestOf). A code has no L, so that a
+// 1 stands for I alone: 31 letters and digits are left for each of the 26 places, 128.8 bits.
 func newRecovery() (shown, digests []string) {
 	for range recoveryCodes {
 		s := rand.Text()
+		for strings.Contains(s, "L") { // (more than one draw in two has one)
+			s = rand.Text()
+		}
 		shown = append(shown, s[:5]+"-"+s[5:10]+"-"+s[10:15]+"-"+s[15:20]+"-"+s[20:])
 		digests = append(digests, z0.DigestOf(s))
 	}
@@ -235,12 +248,12 @@ func newRecovery() (shown, digests []string) {
 }
 
 // replaceRecovery deletes the codes of the user and writes the new set, only while the user can act, read in the insert: a user
-// who cannot act gets none, errCannotAct.
-func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests []string) error {
-	if _, err := tx.Exec(ctx, `DELETE FROM recovery WHERE user_id = $1`, userID); err != nil {
-		return err
+// who cannot act gets none, errCannotAct. replaced says that one of them was still good.
+func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests []string) (replaced bool, err error) {
+	if err = tx.QueryRow(ctx, `WITH d AS (DELETE FROM recovery WHERE user_id = $1 RETURNING used_at) SELECT EXISTS (SELECT 1 FROM d WHERE used_at IS NULL)`, userID).Scan(&replaced); err != nil {
+		return false, err
 	}
-	return wrote(tx.Exec(ctx, `INSERT INTO recovery (user_id, digest) SELECT $1, d FROM unnest($2::text[]) d WHERE identity.can_login($1::uuid)`, userID, digests))
+	return replaced, wrote(tx.Exec(ctx, `INSERT INTO recovery (user_id, digest) SELECT $1, d FROM unnest($2::text[]) d WHERE identity.can_login($1::uuid)`, userID, digests))
 }
 
 // pendingFactor writes the unconfirmed authenticator of the user, replacing an older unconfirmed one (or one the user's last mark cut), as the
@@ -310,7 +323,7 @@ type judged struct {
 func (m *Identity) secondFactor(ctx context.Context, dtx z0.Tx, userID, code, recovery string) (judged, error) {
 	tx := dtx.SQL()
 	if recovery != "" {
-		s := strings.ToUpper(strings.NewReplacer("-", "", " ", "").Replace(recovery))
+		s := typedRecovery.Replace(strings.ToUpper(recovery))
 		if len(s) != recoveryChars {
 			return judged{}, nil
 		}

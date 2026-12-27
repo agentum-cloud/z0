@@ -1610,3 +1610,21 @@ CREATE TABLE IF NOT EXISTS identity.client_marks (client_id text PRIMARY KEY, co
 CREATE OR REPLACE FUNCTION identity.client_mark(c text) RETURNS timestamptz LANGUAGE sql STABLE PARALLEL SAFE AS $$
   SELECT coalesce((SELECT m.consents_after FROM identity.client_marks m WHERE m.client_id = c), '-infinity')
 $$;
+
+CREATE OR REPLACE FUNCTION identity.mark_client(c text) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO identity.client_marks AS m (client_id, consents_after)
+    SELECT c, greatest(now(), max(g.updated_at) + interval '1 microsecond') FROM public.oauth_grants g WHERE g.client_id = c
+    ON CONFLICT (client_id) DO UPDATE SET consents_after = greatest(m.consents_after, EXCLUDED.consents_after);
+  UPDATE public.token SET deleted_at = now(), deleted_by = NULLIF(current_setting('z0.actor', true), '') WHERE client_id = c AND deleted_at IS NULL;
+$$;
+
+CREATE OR REPLACE FUNCTION identity.client_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM identity.mark_client(NEW.client_id);
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER oauth_clients_changed AFTER UPDATE OF redirect_uris, allowed_scopes ON public.oauth_clients FOR EACH ROW
+  WHEN (NEW.actor_id IS NULL AND (NOT (NEW.redirect_uris @> OLD.redirect_uris AND OLD.redirect_uris @> NEW.redirect_uris)
+    OR NOT array_remove(string_to_array(NEW.allowed_scopes, ' '), '') <@ array_remove(string_to_array(OLD.allowed_scopes, ' '), '')))
+  EXECUTE FUNCTION identity.client_changed();

@@ -114,7 +114,7 @@ func TestAnMCPStyleClientRunsTheWholeSequence_Spec_RFC8414_RFC7591_RFC7636_RFC67
 	if st, _, b = c.do("GET", h.Get("Location"), "", ""); st != 200 || !strings.Contains(string(b), "Tool") {
 		t.Fatalf("consent page: %d", st)
 	}
-	st, h, b = c.do("POST", "/consent", "application/x-www-form-urlencoded", url.Values{"request": {request}, "csrf": {c.cookies["__Host-z0_csrf"]}, "decision": {"approve"}, "kind": {consentKind.FindStringSubmatch(string(b))[1]}}.Encode())
+	st, h, b = c.do("POST", "/consent", "application/x-www-form-urlencoded", url.Values{"request": {request}, "csrf": {c.cookies["__Host-z0_csrf"]}, "decision": {"approve"}, "kind": {consentKind.FindStringSubmatch(string(b))[1]}, "mark": {consentMark.FindStringSubmatch(string(b))[1]}}.Encode())
 	back, _ := url.Parse(h.Get("Location"))
 	code := back.Query().Get("code")
 	if st != 303 || back.Host != "127.0.0.1:8765" || code == "" || back.Query().Get("state") != "xyz" || back.Query().Get("iss") != addr("issuer") {

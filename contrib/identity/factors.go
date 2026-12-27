@@ -451,9 +451,13 @@ func (m *Identity) showCodes(w http.ResponseWriter, r *http.Request, bs bsession
 	case !on:
 		redirectSeeOther(w, accountPath)
 	default:
+		after := "You get 10 new ones, shown once."
+		if left > 0 {
+			after += " The codes you have now stop working at that moment."
+		}
 		m.form(w, r, status, formView{Title: "Make new recovery codes", Fault: fault, Action: accountCodes, Button: "Make new recovery codes", Link: accountPath, LinkText: "Back to your account", Once: true,
 			Intro: fmt.Sprintf("If you lose your phone or your passkey, your password and a recovery code sign you in, each code once. You have %d left.", left),
-			After: "You get 10 new ones, shown once. The codes you have now stop working at that moment."})
+			After: after})
 	}
 }
 
@@ -471,10 +475,15 @@ func (m *Identity) codesSubmit(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		return
 	}
+	_, _, left, err := m.factorState(r.Context(), bs.actor) // before they are gone
+	if err != nil {
+		m.busyPage(w, err)
+		return
+	}
 	s := hear(func(w http.ResponseWriter) { m.newCodes(w, r, m.who(bs), bs.id, "") })
 	switch {
 	case s.status == http.StatusOK:
-		m.page(w, r, Page{Name: "recovery_codes", Status: http.StatusOK, Request: accountPath, Codes: s.codes(), Renewed: true})
+		m.page(w, r, Page{Name: "recovery_codes", Status: http.StatusOK, Request: accountPath, Codes: s.codes(), Renewed: left > 0})
 	case s.word("code") == factorNotEnabled.code:
 		redirectSeeOther(w, accountPath)
 	default:

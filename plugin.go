@@ -107,7 +107,8 @@ type Plugin struct {
 	// [WithAnonymous] (a visitor never reaches a page), is answered 303 to Login?return=<path> when it is a navigating GET or HEAD, else
 	// 401. A path under the prefix that is not clean ("/app/../orders") is 404. Every answer under the prefix is Cache-Control: no-store with
 	// Vary: Cookie, Authorization, and refuses to be framed: z0 adds a Content-Security-Policy header with frame-ancestors 'none' (beside the
-	// policy of the page, never over it) and sets X-Frame-Options: DENY.
+	// policy of the page, never over it) and sets X-Frame-Options: DENY. A browser that opens "/" with no Authorization header is sent to PagesPrefix
+	// (303); any other request there is the API's, and with [WithAnonymous] a middleware that serves "/" comes first.
 	//
 	// New and Run refuse (exit 2) a Session (any of its fields) with no Pages and no PagesPrefix, a second plugin with Pages, no [WithAuth], a nil Pages or Session.Verify, a cookie whose name does not
 	// start with "__Host-", a prefix that is not a clean path starting with "/" and not ending with one, or that is equal to, under or over

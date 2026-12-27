@@ -31,6 +31,14 @@ const maxReturn = maxAuthorizeQuery
 // the prefix given to ui.WithPrefix (the PagesPrefix of the [z0.Plugin] that serves the pages).
 func WithPagesPrefix(prefix string) Option { return func(o *options) { o.prefix = prefix } }
 
+// WithPagesClient names the client, by its client_id, that a person comes through who signs in at the application's own pages: its sign-up mode says whether
+// a visitor may make an account there. While it is open, the sign-in page has "Create an account"; while it is not, or with no such client, or without this
+// option, there is no page to sign up at (404). Give it the client that [Identity.MailText] is given. A sign-in for an authorization request goes by the
+// client of that request.
+func WithPagesClient(clientID string) Option {
+	return func(o *options) { o.pagesClient = clientID }
+}
+
 // Session is the session of the application's pages, for the plugin that serves them (ui.WithSession; [z0.Plugin.Session]): the cookie of a sign-in at the
 // module's login page, the verifier that admits it, and that page. It needs Config.Issuer, which turns the login pages on: without it the application
 // does not start, since /login is no route of it. Calling it opens the login to the pages (GET /login?return=); an application that never calls it has
@@ -127,7 +135,8 @@ func loginReturningTo(to string) string { return loginPath + "?return=" + url.Qu
 // page asks for one, is told so and offered to set one up, or told to sign in again first when the login is too old for that ([Identity.beginEnrol]);
 // nothing is forced, and nothing is written.
 func (m *Identity) pageLogin(w http.ResponseWriter, r *http.Request, to, acr string) {
-	p := Page{Name: "login", Status: http.StatusOK, Request: to, Notice: notices[r.URL.Query().Get("notice")]}
+	p := Page{Name: "login", Status: http.StatusOK, Request: to}
+	p.welcome(r)
 	if slices.Contains(strings.Fields(acr), acrMFA) {
 		bs, live, err := m.browser(r)
 		if err == nil && live {

@@ -414,7 +414,7 @@ func TestAModuleThatNoApplicationHasOpened(t *testing.T) {
 }
 
 // The sign-in and its pages are added to an application that runs, as docs/identity.md says: the client of the sign-up is a record of the seed, which only a first
-// install makes, so the deploy brings the entry of the page and the owner makes the client, in person, and puts the flow in force. Then people sign up.
+// install makes, so the owner makes the client, in person, and puts the flow in force. Then people sign up.
 //
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestThePagesAreAddedToAnApplicationThatRuns(t *testing.T) {
@@ -424,11 +424,10 @@ func TestThePagesAreAddedToAnApplicationThatRuns(t *testing.T) {
 	}
 	_, rest, _ := strings.Cut(string(doc), "**The pages, added to an application that runs already.**")
 	blocks := strings.Split(rest, "```json\n")
-	if len(blocks) < 3 {
-		t.Fatal("the page has no entry and no client")
+	if len(blocks) < 2 {
+		t.Fatal("the page has no client")
 	}
-	entry, _, _ := strings.Cut(blocks[1], "```")
-	client, _, _ := strings.Cut(blocks[2], "```")
+	client, _, _ := strings.Cut(blocks[1], "```")
 
 	pool := identity.NewDB(t, nil, notesDDL)
 	seed := tableOf("note", "", allowWhoMade)
@@ -438,7 +437,7 @@ func TestThePagesAreAddedToAnApplicationThatRuns(t *testing.T) {
 	}
 	before.Close()
 	t.Setenv("Z0_OWNER", "owner@example.com") //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
-	r, mails := openApp(t, pool, true, []string{seed, webClient, entry})
+	r, mails := openApp(t, pool, true, []string{seed, webClient})
 	r.signupClient = ""
 	signup := `{"client_id":"web","email":"ann@example.com","password":"correct horse battery"}`
 	r.call(t, "POST", "/auth/signup", "", signup, 404, "")
@@ -634,7 +633,8 @@ func (a *asker) tried(q question, handler string, who *z0.Principal) string {
 
 // The tables of the module refuse whatever the example of v0.7.0 refused, which every application copied: over each operation of each resource, asked by
 // people, agents, services, a flow and a visitor, with each kind of token and age of a login, on their own record and on another's, and by the modules of the
-// program, as themselves and for somebody. The one thing that is wider is said: a module of the program writes a mail.
+// program, as themselves and for somebody. What is wider is said: a module of the program writes a mail, and an owner reads the clients and, in person, says who
+// may join through one (TestAnOwnerSaysWhoMayJoin has what of it).
 func TestTheModulesTablesRefuseWhatTheExampleRefused(t *testing.T) {
 	t.Parallel()
 	seed, err := os.ReadFile("testdata/v0.7.0/seed.json") // examples/identity/seed.json of the tag, whole
@@ -685,7 +685,7 @@ func TestTheModulesTablesRefuseWhatTheExampleRefused(t *testing.T) {
 	var mu sync.Mutex
 	let := map[string]int{} // by resource, what the module's tables let through
 	// both asks the two applications and holds the module's to the example's
-	both := func(q question, by string, ask func(*asker) string) {
+	both := func(q question, by string, wider bool, ask func(*asker) string) {
 		was, now := ask(old), ask(ours)
 		mu.Lock()
 		defer mu.Unlock()
@@ -698,7 +698,7 @@ func TestTheModulesTablesRefuseWhatTheExampleRefused(t *testing.T) {
 			}
 		}
 		mails := q.resource == "mail" && q.op == z0.OpCreate && strings.HasPrefix(by, "the module ")
-		if was == refused && now != refused && !mails {
+		if was == refused && now != refused && !mails && !wider {
 			t.Errorf("%+v by %s: the example refused it, and with the module's table it is %s", q, by, now)
 		}
 		if mails && now != letIn {
@@ -716,7 +716,10 @@ func TestTheModulesTablesRefuseWhatTheExampleRefused(t *testing.T) {
 	}
 	for _, q := range qs {
 		for _, p := range who {
-			work <- func() { both(q, fmt.Sprintf("%+v", p), func(a *asker) string { return a.asked(q, p) }) }
+			fresh, _ := p.Claims["auth_time"].(int64)
+			clients := q.resource == "oauth_client" && p.Actor == ownerID &&
+				(q.op == z0.OpGet || q.op == z0.OpList || (q.op == z0.OpCreate || q.op == z0.OpPatch) && p.Kind == z0.KindPerson && p.Via == "" && time.Since(time.Unix(fresh, 0)) < 5*time.Minute)
+			work <- func() { both(q, fmt.Sprintf("%+v", p), clients, func(a *asker) string { return a.asked(q, p) }) }
 		}
 		if q.op == z0.OpGet || q.op == z0.OpList { // the reads of a module's own Do are no question to the rows
 			continue
@@ -727,16 +730,16 @@ func TestTheModulesTablesRefuseWhatTheExampleRefused(t *testing.T) {
 				if p != nil {
 					by += fmt.Sprintf(" for %+v", *p)
 				}
-				work <- func() { both(q, by, func(a *asker) string { return a.tried(q, handler, p) }) }
+				work <- func() { both(q, by, false, func(a *asker) string { return a.tried(q, handler, p) }) }
 			}
 		}
 	}
 	close(work)
 	wg.Wait()
-	// else the comparison says nothing. The secret of a client is nobody's; the clients and the signing keys are the module's alone, whose own creates the
-	// Hook takes only as the start and a registration make them: that start is the proof of those two rows (the record of the seed, the first key).
+	// else the comparison says nothing. The secret of a client is nobody's; the signing keys are the module's alone, whose own create the
+	// Hook takes only as the start makes it: that start is the proof of the row (the first key).
 	for resource := range ours.records {
-		if nobody := slices.Contains([]string{"oauth_client", "oauth_client_secret", "signing_key"}, resource); nobody != (let[resource] == 0) {
+		if nobody := slices.Contains([]string{"oauth_client_secret", "signing_key"}, resource); nobody != (let[resource] == 0) {
 			t.Errorf("the table of %s let %d requests through", resource, let[resource])
 		}
 	}

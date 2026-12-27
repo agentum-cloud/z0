@@ -12,7 +12,10 @@ import (
 	"testing"
 )
 
-var kindField = regexp.MustCompile(`name="kind" value="([^"]*)"`)
+var (
+	kindField = regexp.MustCompile(`name="kind" value="([^"]*)"`)
+	markField = regexp.MustCompile(`name="mark" value="([^"]*)"`)
+)
 
 // The consent page names the earlier scopes of the grant only when the kind rises at the render. If the operator raises the client's
 // ceiling between the page and the submit, the submit would write the merged record at the higher kind with scopes the person was never shown
@@ -40,7 +43,7 @@ func TestARaisedCeilingBetweenThePageAndTheSubmitShowsThePageAgain(t *testing.T)
 		t.Fatalf("the page names no kind, or the earlier scope: %v %s", shown, page.Body.String())
 	}
 	exec(t, pool, `UPDATE oauth_clients SET kind_ceiling = 'agent' WHERE client_id = $1`, c.id) // the operator raises the ceiling
-	form := url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}, "kind": {shown[1]}}
+	form := url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}, "kind": {shown[1]}, "mark": {a.mark}}
 	again := a.do("POST", "/consent", form)
 	if again.Code != http.StatusOK || !strings.Contains(again.Body.String(), "notes:read") || !strings.Contains(again.Body.String(), "notes:write") {
 		t.Fatalf("the page was not shown again with every scope: %d %v %s", again.Code, again.Header(), again.Body.String())
@@ -63,7 +66,7 @@ func TestARaisedCeilingBetweenThePageAndTheSubmitShowsThePageAgain(t *testing.T)
 	}
 }
 
-// A consent submit with no kind field (a form from before a deploy, or a page of an application that does not carry it) writes nothing and
+// A consent submit with no kind field or no mark field (a form from before a deploy, or a page of an application that does not carry it) writes nothing and
 // shows the consent page; the submit with the page's own kind writes.
 func TestAConsentSubmitWithNoKindFieldShowsThePageAgain(t *testing.T) {
 	t.Parallel()
@@ -80,13 +83,15 @@ func TestAConsentSubmitWithNoKindFieldShowsThePageAgain(t *testing.T) {
 	if page := a.do("GET", w.Header().Get("Location"), nil); page.Code != http.StatusOK || a.kind == "" {
 		t.Fatalf("the page names no kind: %d %s", page.Code, page.Body.String())
 	}
-	form := a.consentForm(id, "approve")
-	form.Del("kind")
-	if again := a.do("POST", "/consent", form); again.Code != http.StatusOK || !strings.Contains(again.Body.String(), "deny_button") {
-		t.Fatalf("a submit with no kind: %d %v %s", again.Code, again.Header(), again.Body.String())
-	}
-	if n := countWhere(t, pool, "oauth_grants", "client_id = $1", c.id); n != 0 {
-		t.Errorf("a submit with no kind wrote %d grants", n)
+	for _, field := range []string{"kind", "mark"} { // (the client never changed: its mark is "", which is not the same as none)
+		form := a.consentForm(id, "approve")
+		form.Del(field)
+		if again := a.do("POST", "/consent", form); again.Code != http.StatusOK || !strings.Contains(again.Body.String(), "deny_button") {
+			t.Fatalf("a submit with no %s: %d %v %s", field, again.Code, again.Header(), again.Body.String())
+		}
+		if n := countWhere(t, pool, "oauth_grants", "client_id = $1", c.id); n != 0 {
+			t.Errorf("a submit with no %s wrote %d grants", field, n)
+		}
 	}
 	if done := a.do("POST", "/consent", a.consentForm(id, "approve")); !strings.Contains(done.Header().Get("Location"), "code=") {
 		t.Fatalf("the submit with the page's kind: %d %v", done.Code, done.Header())

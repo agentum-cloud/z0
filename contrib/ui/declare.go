@@ -27,9 +27,11 @@ type shownResource struct {
 	columns []string
 	groups  []FieldGroup
 	hidden  bool
+	called  *[2]string // the title of its list, and what one record of it is called
 	icon    *string
 	tones   []fieldTones
 	create  []createConfig
+	begins  map[string]string
 }
 
 // fieldTones is one [Tones].
@@ -44,7 +46,7 @@ type menuGroup struct {
 	names []string
 }
 
-// ResourceOption says one thing of how the pages show a resource: [Columns], [Groups], [Hidden], [Icon], [Tones], [CreateWords].
+// ResourceOption says one thing of how the pages show a resource: [Columns], [Groups], [Begins], [Called], [CreateWords], [Hidden], [Icon], [Tones].
 type ResourceOption func(*shownResource)
 
 // Resource says how the pages show one of the resources whose schemas [New] is given, by its name ("purchase_order"). What it does not say is as it is without
@@ -72,15 +74,39 @@ func Groups(groups ...FieldGroup) ResourceOption {
 	return func(r *shownResource) { r.groups = append(r.groups, groups...) }
 }
 
-// FieldGroup is a section of a record and of its form: make it with [Group].
+// FieldGroup is a section of a record and of its form: make it with [Group] or [Folded].
 type FieldGroup struct {
 	label   string
 	members []string
+	folded  bool
 }
 
 // Group is a section of [Groups]: its heading, and its members in this order, named as [Columns] names them.
 func Group(label string, members ...string) FieldGroup {
 	return FieldGroup{label: label, members: members}
+}
+
+// Folded is a [Group] that a form shows closed, for what most people leave as it is: a line with its heading, which opens it. It is open when something in it was
+// typed before, when somebody else has changed it, and as soon as something in it is wrong. The page of a record shows it as any other.
+func Folded(label string, members ...string) FieldGroup {
+	return FieldGroup{label: label, members: members, folded: true}
+}
+
+// Begins is what the form of a new record holds in a field at first, as a person would type it, or a value of an Enum: a proposal that the person sees, may
+// change, and sends. A record that is made by the API alone has the Default of its schema, if there is one, and nothing of this.
+func Begins(field, value string) ResourceOption {
+	return func(r *shownResource) {
+		if r.begins == nil {
+			r.begins = map[string]string{}
+		}
+		r.begins[field] = value
+	}
+}
+
+// Called gives a resource the words people have for it, in place of those of its name: the title of its list, in the menu too ("Who may join"), and one record
+// of it in a sentence, with no capital ("app": the button is "New app").
+func Called(list, one string) ResourceOption {
+	return func(r *shownResource) { r.called = &[2]string{list, one} }
 }
 
 // Hidden leaves a resource out of the menu. It is not forbidden: its pages open, links lead to them, and whoever the rules let read it does.
@@ -178,16 +204,24 @@ func (u *UI) declare(ops []z0.Operation, given []string) (errs faults) {
 			continue
 		}
 		seen = append(seen, r.name)
+		if r.called != nil {
+			if link.Label, link.One = r.called[0], r.called[1]; strings.TrimSpace(link.Label) == "" || strings.TrimSpace(link.One) == "" {
+				errs.add(where, "Called: the title of the list and the word for one record are both needed")
+			}
+			links[r.name] = link
+		}
 		conf := resourceConfigOf(link)
 		conf.Hidden, conf.System = r.hidden, !slices.Contains(u.own, r.name)
 		conf.Columns = append(conf.Columns, r.columns...)
 		for _, g := range r.groups {
-			conf.Groups = append(conf.Groups, groupConfig{Label: g.label, Members: slices.Clone(g.members)})
+			conf.Groups = append(conf.Groups, groupConfig{Label: g.label, Members: slices.Clone(g.members), Folded: g.folded})
 		}
 		r.checkColumns(&errs, where, fields[r.name])
 		r.checkGroups(&errs, where, fields[r.name])
 		conf.Tones = r.checkTones(&errs, where, fields[r.name])
 		conf.Create = r.checkCreate(&errs, where)
+		r.checkBegins(&errs, where, fields[r.name])
+		conf.Begins = r.begins
 		u.config.Resources[r.name] = conf
 		if r.icon != nil {
 			u.icons[r.name] = *r.icon
@@ -216,6 +250,7 @@ func (u *UI) declare(ops []z0.Operation, given []string) (errs faults) {
 	}
 	for _, e := range entries {
 		if _, in := groups.of[e.resource]; !in && slices.Contains(u.own, e.resource) && !slices.Contains(u.hidden, e.resource) {
+			e.link = links[e.resource]
 			e.link.Icon = u.icons[e.resource]
 			u.entries = append(u.entries, e)
 		}
@@ -287,6 +322,25 @@ func (r shownResource) checkCreate(errs *faults, where string) *createConfig {
 		errs.add(where, "CreateWords: the button and what is said afterwards both have words")
 	}
 	return &r.create[0]
+}
+
+func (r shownResource) checkBegins(errs *faults, where string, fields []z0.FormField) {
+	for _, name := range slices.Sorted(maps.Keys(r.begins)) {
+		i := slices.IndexFunc(fields, func(f z0.FormField) bool { return f.Name == name && !f.WriteOnly })
+		if i < 0 {
+			var names []string
+			for _, f := range fields {
+				if !f.WriteOnly {
+					names = append(names, f.Name)
+				}
+			}
+			errs.add(where, "Begins: it has no member %q that a form shows%s", name, nearest(name, names))
+			continue
+		}
+		if values, is := fields[i].Options.([]any); is && !slices.Contains(values, any(r.begins[name])) {
+			errs.add(where, "Begins(%q): it has no value %q", name, r.begins[name])
+		}
+	}
 }
 
 // checkTones gives the tones of the resource as the config has them; nil when it names none.

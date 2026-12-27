@@ -35,6 +35,10 @@ func firstMinutes(t *testing.T, a api, in inbox, owner string) (ann, bob person,
 		a.want(404, "", "POST", "/auth/signup", `{"email":"`+owner+`","password":"`+password+`"`+client+`}`)
 	}
 	a.want(401, "", "GET", "/invoices", "")
+	a.want(401, "", "GET", "/", "") // a program that opens the bare address; a person is led to the sign-in
+	if door := a.page(person{}, "/"); !strings.Contains(door, "Sign in") {
+		t.Errorf("the bare address, in a browser:\n%s", door)
+	}
 	a.want(403, "", "GET", "/healthz", "", "Host", "shop.example.com") // no name but that of PUBLIC_URL
 
 	ann = a.owner(in, owner, password)
@@ -85,7 +89,42 @@ func firstMinutes(t *testing.T, a api, in inbox, owner string) (ann, bob person,
 		a.want(403, bob.token, "GET", closed, "")
 	}
 	a.want(200, ann.token, "POST", his+"/approve", `{}`, "If-Match", `"1"`)
+	a.opens(in, ann, bob, "mai."+owner, password)
 	return ann, bob, invoice
+}
+
+// opens is the choice of the owner by which anybody makes an account, and what it is for the others: Bob may not make it, a customer comes in by the code of her
+// mail once it is made, and nobody new does when it is taken back.
+func (a api) opens(in inbox, ann, bob person, customer, password string) {
+	a.t.Helper()
+	var apps struct{ Items []struct{ ID string } }
+	if err := json.Unmarshal([]byte(a.want(200, ann.token, "GET", "/oauth_clients", "")), &apps); err != nil || len(apps.Items) != 1 {
+		a.t.Fatalf("the clients an owner sees: %+v, %v", apps, err)
+	}
+	door := "/oauth_clients/" + apps.Items[0].ID
+	choose := func(mode string) {
+		a.t.Helper()
+		_, _, etag := a.do(ann.token, "GET", door, "")
+		a.want(200, ann.token, "PATCH", door, `{"signup_mode":"`+mode+`"}`, "If-Match", etag)
+	}
+	signup := func(want int, email string) string {
+		a.t.Helper()
+		return a.want(want, "", "POST", "/auth/signup", `{"client_id":"web","email":"`+email+`","password":"`+password+`"}`)
+	}
+	a.want(403, bob.token, "GET", "/oauth_clients", "")
+	if code, out, _ := a.do(bob.token, "PATCH", door, `{"signup_mode":"open"}`, "If-Match", `"1"`); code/100 != 4 {
+		a.t.Errorf("somebody who is no owner opens the application: %d %s", code, out)
+	}
+	signup(404, customer)
+	choose("open")
+	challenge := member(a.t, signup(202, customer), "challenge")
+	a.want(200, "", "POST", "/auth/otp/verify", `{"challenge":"`+challenge+`","email":"`+customer+`","purpose":"verify","code":"`+in.find(a.t, customer, aCode)+`"}`)
+	mai := a.signIn(customer, password)
+	if list := a.want(200, mai.token, "GET", "/invoices", ""); strings.Contains(list, "A-1") || strings.Contains(list, "B-1") {
+		a.t.Errorf("what a customer sees: %s", list)
+	}
+	choose("invitation_only")
+	signup(404, "late."+customer)
 }
 
 // ownerOf is an address that no other test gives, for they share an inbox.
@@ -223,7 +262,7 @@ func TestAnApplicationMovesToAnotherAddress(t *testing.T) {
 	}
 	m := madeShop(t)
 	for file, change := range map[string][2]string{
-		"main.go":   {"identity.WithAppName(name)))", "identity.WithAppName(name), " + blocks[0][1] + "))"},
+		"main.go":   {"identity.WithAppName(name),", "identity.WithAppName(name), " + blocks[0][1] + ","},
 		"deploy.go": {`return d, os.Setenv("Z0_ALLOWED_HOSTS", u.Hostname())`, blocks[1][1]},
 	} {
 		was := text(t, m.dir, file)

@@ -27,6 +27,8 @@ export interface Slot {
   readonly why?: Why
   /** It may be left without a value. The document says of a field with a default no more than that: then what is left empty takes the default. */
   readonly empty: boolean
+  /** What the application proposes for a new record. */
+  readonly begins?: string
   /** It has no value that this person can see, and the document does not say whether it has another. */
   readonly unseen?: true
   /** What the record holds, of a `json` field that is changed by a merge patch: there, and undefined, when the record has none. */
@@ -112,9 +114,18 @@ function holdOf({ kind }: Pick<Slot, 'kind'>, value: unknown): Held {
   return typeof value === 'number' || typeof value === 'boolean' ? String(value) : ''
 }
 
-/** What the inputs hold at first: the values of the record, or the defaults of a new one. A value that is never shown (a secret) begins empty. */
+/** The fields of a new record with what the application proposes for them: one that has a proposal is asked for as one that has a default. */
+export function beginning(slots: readonly Slot[], begins: Readonly<Record<string, string>> | undefined): readonly Slot[] {
+  if (begins === undefined) return slots
+  return slots.map((slot) => {
+    const proposed = Object.hasOwn(begins, slot.field.name) ? begins[slot.field.name] : undefined
+    return proposed === undefined ? slot : { ...slot, empty: false, begins: proposed }
+  })
+}
+
+/** What the inputs hold at first: the values of the record, or the proposals and the defaults of a new one. A value that is never shown (a secret) begins empty. */
 export function valuesOf(slots: readonly Slot[], doc?: Doc): Values {
-  return Object.fromEntries(slots.map((slot) => [slot.field.name, slot.field.writeOnly === true ? '' : holdOf(slot, doc === undefined ? slot.field.default : member(doc, slot.field.name))]))
+  return Object.fromEntries(slots.map((slot) => [slot.field.name, slot.field.writeOnly === true ? '' : holdOf(slot, doc === undefined ? (slot.begins ?? slot.field.default) : member(doc, slot.field.name))]))
 }
 
 export const isSame = (a: Held | undefined, b: Held | undefined): boolean => (isStored(a) && isStored(b) ? a.id === b.id : a === b)

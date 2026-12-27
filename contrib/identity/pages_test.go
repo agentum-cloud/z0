@@ -30,7 +30,7 @@ func TestAnApplicationsOwnPagesReplaceTheDefaultOnes(t *testing.T) {
 		mu.Unlock()
 		w.Header().Set("Content-Type", "text/html")
 		w.WriteHeader(p.Status)
-		_, _ = w.Write([]byte("<html>own page " + p.Name + `<input type="hidden" name="kind" value="` + p.Kind + `"></html>`))
+		_, _ = w.Write([]byte("<html>own page " + p.Name + `<input type="hidden" name="kind" value="` + p.Kind + `"><input type="hidden" name="mark" value="` + p.Mark + `"></html>`))
 	})
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com", WithScopes("notes:read", "notes:write"), WithPageHandler(own))

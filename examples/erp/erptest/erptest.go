@@ -655,8 +655,8 @@ func (w *World) OwnerID() string {
 	return w.userOf(OwnerMail)
 }
 
-// consentKind is the hidden field of the consent page that names the kind it shows; the form posts it back.
-var consentKind = regexp.MustCompile(`name="kind" value="([^"]*)"`)
+// consentShown are the hidden fields of the consent page that name the kind it shows and what the client was then; the form posts them back.
+var consentShown = regexp.MustCompile(`name="kind" value="([^"]*)"><input type="hidden" name="mark" value="([^"]*)"`)
 
 // Consent is an access token of erp-assistant for the person name, by the code grant a browser walks: the person logs in at the pages,
 // approves the consent, and the client redeems the code with its PKCE verifier. The token is the person, Via the client, of kind agent, held
@@ -688,11 +688,11 @@ func (w *World) Consent(name, scopes string) string {
 			res = b.do("POST", "/login", url.Values{"request": {u.Query().Get("request")}, "csrf": {b.cookies["__Host-z0_csrf"]}, "username": {Mail(name)}, "password": {Password}})
 		case strings.HasPrefix(loc, "/consent"):
 			page := b.do("GET", loc, nil)
-			kind := consentKind.FindStringSubmatch(page.Body.String())
-			if page.Code != 200 || kind == nil {
+			shown := consentShown.FindStringSubmatch(page.Body.String())
+			if page.Code != 200 || shown == nil {
 				w.T.Fatalf("the consent page of %s: %d %s", name, page.Code, page.Body)
 			}
-			res = b.do("POST", "/consent", url.Values{"request": {u.Query().Get("request")}, "csrf": {b.cookies["__Host-z0_csrf"]}, "decision": {"approve"}, "kind": {kind[1]}})
+			res = b.do("POST", "/consent", url.Values{"request": {u.Query().Get("request")}, "csrf": {b.cookies["__Host-z0_csrf"]}, "decision": {"approve"}, "kind": {shown[1]}, "mark": {shown[2]}})
 		case strings.HasPrefix(loc, "/"):
 			res = b.do("GET", loc, nil)
 		default:

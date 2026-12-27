@@ -428,9 +428,9 @@ END $$;
 
 CREATE OR REPLACE TRIGGER sessions_kept BEFORE DELETE ON public.sessions FOR EACH ROW WHEN (OLD.deleted_at IS NULL) EXECUTE FUNCTION identity.session_kept();
 
--- client_marks: the mark of a client whose metadata document changed (or did not match its address): a grant of the client last written (created or
+-- client_marks: the mark of a client whose metadata document changed (or did not match its address), or whose record did (client_changed): a grant of the client last written (created or
 -- widened: updated_at) at or before consents_after is dead for every reader (grantStale), and the pass that ends such grants, one transaction per
--- chunk, picks them. The document's first transaction raises it and nothing lowers it; the hourly prune deletes it once it is past and no grant of
+-- chunk, picks them. The transaction of the change raises it and nothing lowers it; the hourly prune deletes it once it is two hours past and no grant of
 -- the client that is not ended stands at or below it (deadMarks: it judges no grant). It lives here, never on a client_metadata row, which a drop, an
 -- eviction or core's retention removes while a grant under it is live, and a lost mark would read as none.
 -- Law: ClientMark.marked_needs_new_consent
@@ -440,3 +440,32 @@ CREATE TABLE IF NOT EXISTS identity.client_marks (client_id text PRIMARY KEY, co
 CREATE OR REPLACE FUNCTION identity.client_mark(c text) RETURNS timestamptz LANGUAGE sql STABLE PARALLEL SAFE AS $$
   SELECT coalesce((SELECT m.consents_after FROM identity.client_marks m WHERE m.client_id = c), '-infinity')
 $$;
+
+-- mark_client raises the mark of the client c to the greatest of the mark it had, the database's now() and the latest stamp of a grant of the client
+-- plus a microsecond, the aggregate read in the raising transaction: a grant stamped by an instance whose clock leads the database's is at or below
+-- the mark too (the floor). It never lowers it. The cost of the floor: when a leading clock stamped a grant, the mark is ahead of now(), and every
+-- consent to the client is refused until the clocks pass it (liveness only, bounded by the clock skew). Every token that carries the client's id
+-- ends with it, a code too: they are of the consents of before, and the pass that ends the grants comes later.
+-- Law: ClientMark.mark_step, ClientMark.old_tokens_ended
+-- The controls, the mark with no floor and the tokens left to the chunks: ClientMark.mark_without_floor_keeps, ClientMark.tokens_by_chunk_live.
+CREATE OR REPLACE FUNCTION identity.mark_client(c text) RETURNS void LANGUAGE sql AS $$
+  INSERT INTO identity.client_marks AS m (client_id, consents_after)
+    SELECT c, greatest(now(), max(g.updated_at) + interval '1 microsecond') FROM public.oauth_grants g WHERE g.client_id = c
+    ON CONFLICT (client_id) DO UPDATE SET consents_after = greatest(m.consents_after, EXCLUDED.consents_after);
+  UPDATE public.token SET deleted_at = now(), deleted_by = NULLIF(current_setting('z0.actor', true), '') WHERE client_id = c AND deleted_at IS NULL;
+$$;
+
+-- client_changed: people said yes to a client that sends them to these addresses and may ask for these scopes. With another address, or a scope more, it
+-- is another client, whoever writes it, and everybody is asked again. So it is with an address less: it may be one that was lost. The same addresses in another order, and a scope less, are no change; a client
+-- with an actor has no person's consent.
+-- Law: ClientMark.marked_needs_new_consent
+CREATE OR REPLACE FUNCTION identity.client_changed() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+  PERFORM identity.mark_client(NEW.client_id);
+  RETURN NULL;
+END $$;
+
+CREATE OR REPLACE TRIGGER oauth_clients_changed AFTER UPDATE OF redirect_uris, allowed_scopes ON public.oauth_clients FOR EACH ROW
+  WHEN (NEW.actor_id IS NULL AND (NOT (NEW.redirect_uris @> OLD.redirect_uris AND OLD.redirect_uris @> NEW.redirect_uris)
+    OR NOT array_remove(string_to_array(NEW.allowed_scopes, ' '), '') <@ array_remove(string_to_array(OLD.allowed_scopes, ' '), '')))
+  EXECUTE FUNCTION identity.client_changed();

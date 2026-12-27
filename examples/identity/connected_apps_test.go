@@ -434,7 +434,7 @@ func TestTheShippedRowsGiveTheAccountPageToAPersonOnly(t *testing.T) {
 }
 
 // With no table but those the module brings: a person consents to an application, which acts for them, and they list and withdraw the consent, in person. The
-// application ends no consent, its own neither; an application of an AI (the ceiling agent) gets none until the app says so; and nobody, the person whose
+// application ends no consent, its own neither; an application of an AI (the ceiling agent) gets one where the deploy added it, and none when it registered itself, until the app says so; and nobody, the person whose
 // client it is neither, reads or makes a client or the secret of one.
 func TestAnApplicationIsConnectedWithTheModulesTables(t *testing.T) {
 	t.Parallel()
@@ -446,8 +446,14 @@ func TestAnApplicationIsConnectedWithTheModulesTables(t *testing.T) {
 		t.Errorf("the application ends the consent of its person: %d", st)
 	}
 	_, chal := pkcePair()
+	if _, err := r.pool.Exec(t.Context(), `UPDATE oauth_clients SET source = 'dynamic' WHERE client_id = $1`, ai); err != nil {
+		t.Fatal(err)
+	}
 	if code, _, last := r.browser().walk(annMail, ai, chal); code != "" {
-		t.Errorf("an application of an AI has a code: %d", last.Code)
+		t.Errorf("an application of an AI that registered itself has a code: %d", last.Code)
+	}
+	if code, _, last := r.browser().walk(bobMail, r.operatorClient("Helper", "agent", false), chal); code == "" {
+		t.Errorf("an application of an AI that the deploy added has none: %d %s", last.Code, last.Body)
 	}
 	ann, bob := r.login(annMail), r.login(bobMail)
 	if st, list := r.grants(ann); st != 200 || len(list) != 1 || clientName(list[0]) != "" {

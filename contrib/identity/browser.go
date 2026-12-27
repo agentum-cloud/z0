@@ -23,7 +23,9 @@ const (
 	prefixBrowser = "z0bs_"
 	cookieSession = "__Host-z0_session"
 	cookieCSRF    = "__Host-z0_csrf"
-	cookieReset   = "__Host-z0_reset" // the code a forgotten password waits for ([resetCookie])
+	cookieReset   = "__Host-z0_reset"   // the code a forgotten password waits for ([waitCookie])
+	cookieSignup  = "__Host-z0_signup"  // the code an account to make waits for
+	cookieAddress = "__Host-z0_address" // the address of who has just set a password, for the sign-in after it ([Page.welcome])
 )
 
 type bsession struct {

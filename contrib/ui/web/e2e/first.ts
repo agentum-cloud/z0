@@ -9,10 +9,10 @@ import { accept, fill, reset } from './people'
 
 export const owner = process.env['Z0_E2E_OWNER'] ?? ''
 const inbox = process.env['Z0_E2E_INBOX'] ?? ''
-const PASSWORD = 'a horse of battery staples'
+export const PASSWORD = 'a horse of battery staples'
 
 /** What a mail to `to` says that matches `what`: the inbox is read until it is there. */
-async function mailed(page: Page, to: string, what: RegExp): Promise<string> {
+export async function mailed(page: Page, to: string, what: RegExp): Promise<string> {
   let found = ''
   await expect
     .poll(
@@ -56,6 +56,7 @@ export async function firstSignIn(page: Page): Promise<void> {
   await fill([page.getByLabel('Email'), owner])
   await page.getByRole('button', { name: 'Send the code' }).click()
   await reset(page, await mailed(page, owner, /\b\d{8}\b/), PASSWORD)
+  await expect(page.getByLabel('Email')).toHaveValue(owner)
   await signIn(page, owner)
 }
 

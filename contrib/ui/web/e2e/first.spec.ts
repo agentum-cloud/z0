@@ -3,7 +3,7 @@
 
 // The first day with what `z0 init` makes, over http://localhost as docker compose serves it: TestTheFirstMinutesInABrowser of cmd/z0. The page is
 // watched (page.ts), so a violation of the policy and an error of the console fail it.
-import { comeIn, firstInvoice, firstSignIn, inviteByPage, main, menu, owner, smallOnes, toast, underToast } from './first'
+import { PASSWORD, comeIn, firstInvoice, firstSignIn, inviteByPage, mailed, main, menu, owner, smallOnes, toast, underToast } from './first'
 import { call, expect, field, geometry, onPhone, send, test } from './page'
 import { fill } from './people'
 
@@ -11,6 +11,11 @@ const trail = 'What happened'
 
 test('the owner signs in by the code of the inbox, approves an invoice and invites somebody, who may not and is told whose step it is', async ({ page, browser, watch }) => {
   test.setTimeout(180_000)
+  // the bare address leads to the sign-in, which says how a password is got: nobody makes an account here yet
+  await page.goto('/')
+  await expect(page).toHaveURL(/\/login\?return=%2Fapp$/)
+  await expect(page.getByText('Here for the first time?')).toBeVisible()
+  await expect(page.getByRole('link', { name: 'Create an account' })).toHaveCount(0)
   await firstSignIn(page)
   await firstInvoice(page, 'Florist')
   await expect(main(page)).toContainText('1,250.50') // as it was typed
@@ -30,6 +35,7 @@ test('the owner signs in by the code of the inbox, approves an invoice and invit
   await menu(page).getByRole('list', { name: 'People' }).getByRole('link', { name: 'Invitations' }).click()
   await expect(main(page)).toContainText('Records show up here once they are made.')
   const link = await inviteByPage(page, bob)
+  expect(await mailed(page, bob, /^\S+ invites you to Shop\./)).toBe(`${owner} invites you to Shop.`)
   // an action that takes something away asks first, and is no dark button; the page of the users says who is still to come
   await expect(page.getByRole('button', { name: 'Revoke…' })).toHaveAttribute('data-variant', 'outline')
   await menu(page).getByRole('list', { name: 'People' }).getByRole('link', { name: 'Users' }).click()
@@ -122,4 +128,42 @@ test('the owner signs in by the code of the inbox, approves an invoice and invit
   expect(await underToast(other)).toEqual([])
   await expect(toast(other).getByRole('button', { name: 'Restore' })).toBeInViewport({ ratio: 1 })
   watch.forgive(/403/)
+
+  await page.setViewportSize({ width: 1280, height: 720 })
+  // the shop opens to customers by a choice on the screen, and one of them comes in by the code of her mail
+  await menu(page).getByRole('list', { name: 'People' }).getByRole('link', { name: 'Who may join' }).click()
+  await expect(main(page).getByRole('row', { name: /Shop/ })).toContainText('Invitation only')
+  await main(page).getByRole('link', { name: 'New app' }).first().click()
+  await expect(page.getByRole('radio', { name: 'Invitation only' })).toBeChecked()
+  await expect(main(page)).toContainText('Open: everybody, with an address of mail that they can read.')
+  await expect(field(page, 'Kind ceiling')).toBeHidden()
+  await page.getByText('For whoever builds the app').click()
+  await expect(field(page, 'Allowed scopes')).toHaveValue('openid')
+  await field(page, 'Allowed scopes').fill('')
+  await page.getByText('For whoever builds the app').click()
+  await expect(field(page, 'Allowed scopes')).toHaveAttribute('aria-invalid', 'true') // it is judged when it is left, and the group does not close over what is wrong
+  await expect(field(page, 'Allowed scopes')).toBeVisible()
+  await fill([field(page, 'Name'), 'Phone'], [field(page, 'Addresses'), '["https://phone.example.test/back"]'])
+  await send(page, 'Create')
+  await expect(field(page, 'Allowed scopes')).toBeFocused()
+  await field(page, 'Allowed scopes').fill('openid')
+  await send(page, 'Create')
+  await expect(page.getByRole('heading', { level: 1, name: 'Phone' })).toBeVisible()
+  await menu(page).getByRole('link', { name: 'Who may join' }).click()
+  await main(page).getByRole('link', { name: 'Shop', exact: true }).click()
+  await main(page).getByRole('link', { name: 'Edit' }).click()
+  await page.getByRole('radio', { name: 'Open' }).check()
+  await send(page, 'Save')
+  await expect(main(page).getByText('Open', { exact: true })).toBeVisible()
+
+  const mai = `mai.${owner}`
+  const hers = await (await browser.newContext()).newPage()
+  await hers.goto('/')
+  await hers.getByRole('link', { name: 'Create an account' }).click()
+  await fill([hers.getByLabel('Email'), mai], [hers.getByLabel('Password', { exact: true }), PASSWORD])
+  await hers.getByRole('button', { name: 'Send the code' }).click()
+  await fill([hers.getByLabel('Code from the mail'), await mailed(page, mai, /\b\d{8}\b/)])
+  await hers.getByRole('button', { name: 'Continue' }).click()
+  await expect(hers).toHaveURL(/\/app\/invoices$/)
+  await expect(menu(hers).getByRole('link')).toHaveText(['Invoices'])
 })

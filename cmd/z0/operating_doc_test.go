@@ -55,10 +55,12 @@ var sqlRunElsewhere = map[[2]string]string{
 func TestTheSQLOfThePagesRuns(t *testing.T) {
 	t.Parallel()
 	ddl := exec.Command("go", "run", ".", "ddl")
-	ddl.Dir, ddl.Env = "../../examples/orders", append(os.Environ(), "GOFLAGS=", "GOPROXY=off")
+	ddl.Dir, ddl.Env = "../../examples/orders", append(os.Environ(), "GOFLAGS=")
+	var said strings.Builder
+	ddl.Stderr = &said
 	orders, err := ddl.Output()
 	if err != nil {
-		t.Fatalf("the DDL of examples/orders: %v", err)
+		t.Fatalf("the DDL of examples/orders: %v\n%s", err, said.String())
 	}
 	shop, order := connect(t, madeShop(t).database(t)), connect(t, pgtest.FromDDL(t, string(orders)))
 	defer func() { _ = errors.Join(shop.Close(t.Context()), order.Close(t.Context())) }()

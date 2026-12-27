@@ -102,9 +102,9 @@ func TestEveryPurposeHasAText(t *testing.T) {
 // The link of an invitation is made of the issuer and the client given, and escapes both of its values.
 func TestTheLinkOfAnInvitationIsOfTheIssuer(t *testing.T) {
 	t.Parallel()
-	got := invitationText("Notes", "https://id.example.com", "web shop", "a+b&client_id=evil", time.Date(2027, 1, 2, 22, 30, 0, 0, time.FixedZone("", -7*3600)))
+	got := invitationText("Notes", "", "https://id.example.com", "web shop", "a+b&client_id=evil", time.Date(2027, 1, 2, 22, 30, 0, 0, time.FixedZone("", -7*3600)))
 	if !strings.Contains(got.Body, "\nhttps://id.example.com/invitation?client_id=web+shop&token=a%2Bb%26client_id%3Devil\n") || got.Subject != "You are invited to Notes" ||
-		!strings.Contains(got.Body, "good until 3 January 2027, 05:30 UTC") || !strings.HasSuffix(got.Body, "ignore this message.\n") {
+		!strings.Contains(got.Body, "good until 3 January 2027 at 05:30, universal time (UTC)") || !strings.HasSuffix(got.Body, "ignore this message.\n") {
 		t.Errorf("%+v", got)
 	}
 	m := &Identity{cfg: Config{Prefix: "/auth", Resource: "https://api.example.com", Issuer: "https://id.example.com"}}
@@ -121,5 +121,26 @@ func TestTheTimeLeftIsNeverMoreThanIsLeft(t *testing.T) {
 		if got := timeLeft(d); got != want {
 			t.Errorf("%v: %q, want %q", d, got, want)
 		}
+	}
+}
+
+// A name that a mail may say is words alone. What a mail program would make a link or an address of, what begins another line and what turns the text round
+// is no name, and neither is one that is too long.
+func TestANameInAMailIsWordsAlone(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"Lan", "Trần Thị Lan", "Anne-Marie O'Neill", "J. R. Smith", "Lan Jr.", "محمد", "नेहा"} {
+		if !plainName(name) {
+			t.Errorf("%q is a name", name)
+		}
+	}
+	for _, name := range []string{"", " Lan", "Lan ", "https://evil.example", "evil.example", "www.evil.example now", "a@evil.example", "Lan\r\nBcc: x@example.com", "Lan\nPay here", "Lan <b>", "Lan (see /pay)", "Lan\u202eevil",
+		"Lan\u200b", "Lan: call 0900 123", strings.Repeat("a", 101)} {
+		if plainName(name) {
+			t.Errorf("%q is taken for a name", name)
+		}
+	}
+	got := invitationText("Notes", "Lan", "https://id.example.com", "web", "a", time.Date(2027, 1, 2, 22, 30, 0, 0, time.UTC))
+	if got.Subject != "You are invited to Notes" || !strings.HasPrefix(got.Body, "Lan invites you to Notes. Open this link") || !strings.Contains(got.Body, "If you do not know Lan, ignore this message.\n") {
+		t.Errorf("%+v", got)
 	}
 }

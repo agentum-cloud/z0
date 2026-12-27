@@ -10,6 +10,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/ui"
 )
 
@@ -61,6 +62,26 @@ func TestTheMenuHasOnlyWhatThisPersonMayList(t *testing.T) {
 	}
 	if !strings.Contains(body, "For everybody") {
 		t.Error("the clerk's page does not have the groups of what the clerk may list")
+	}
+}
+
+// The words an application gives a list are in the menu and in what the page is told of it, whether it stands in a group or in none, and for one record too.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestAListHasTheWordsTheApplicationGives(t *testing.T) {
+	s := newMenuSite(t, ui.Menu("Papers", "note_row"), ui.Resource("note_row", ui.Called("Who may join", "app")), ui.Resource("order_row", ui.Called("Sales", "sale")))
+	_, doc := s.page("clerk")
+	for _, want := range []string{`{"path":"/note_rows","label":"Who may join","one":"app"}`, `{"path":"/order_rows","label":"Sales","one":"sale"}`} {
+		for _, part := range []string{"menus", "resources"} {
+			if !strings.Contains(string(doc[part]), want) {
+				t.Errorf("the %s have no %s: %s", part, want, doc[part])
+			}
+		}
+	}
+	for _, words := range [][2]string{{"", "app"}, {"Apps", " "}} {
+		if _, err := ui.New([]z0.Interface{NoteRow{}}, ui.WithSession(z0.Session{Cookie: "__Host-x", Login: "/login", Verify: menuVerify}), ui.Resource("note_row", ui.Called(words[0], words[1]))); err == nil || !strings.Contains(err.Error(), "are both needed") {
+			t.Errorf("Called(%q, %q): %v", words[0], words[1], err)
+		}
 	}
 }
 

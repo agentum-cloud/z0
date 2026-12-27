@@ -7,8 +7,9 @@ docker compose up
 ```
 
 The first time, open <http://localhost:8080/forgot> in Chrome or Firefox (Safari keeps no sign-in from `http://localhost`), give `{{.Owner}}`, and
-take the code from the inbox at <http://localhost:8025>. Choose a password, and sign in. From then on it is <http://localhost:8080/app>, and
-everybody else comes by an invitation of yours: under "People" in the menu, Invitations.
+take the code from the inbox at <http://localhost:8025>. Choose a password, and sign in. From then on it is <http://localhost:8080>, and
+everybody else comes by an invitation of yours: under "People" in the menu, Invitations. To let customers make an account by themselves, open
+"Who may join" there and choose Open for {{.Title}}.
 
 `docker compose down` stops it and keeps the people and the records. `docker compose down -v` begins again. Is a port taken? Change it in `.env`.
 

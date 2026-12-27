@@ -8,6 +8,11 @@
   const keys = window.PublicKeyCredential
   const makes = keys && navigator.credentials
 
+  /* the moments of the page, which the server knows in universal time alone, by the clock of this device */
+  for (const time of document.querySelectorAll("time")) {
+    time.textContent = new Intl.DateTimeFormat("en-GB", "clock" in time.dataset ? { dateStyle: "long", timeStyle: "short" } : { dateStyle: "long" }).format(new Date(time.dateTime))
+  }
+
   /* a second press sends nothing while the first is on its way */
   let sent = false
   document.addEventListener("submit", (e) => {
@@ -46,6 +51,8 @@
       if (busy) return
       busy = true
       at("not_made").hidden = at("made_before").hidden = true
+      const waiting = at("waiting")
+      waiting.textContent = waiting.dataset.said
       fetch(form.dataset.options, { method: "POST", body: new URLSearchParams(new FormData(form)) })
         .then((answer) => answer.ok ? answer.json().then((options) => navigator.credentials.create({ publicKey: asked(options) })) : null)
         .then((made) => {
@@ -54,6 +61,7 @@
         })
         .catch((fault) => {
           busy = false
+          waiting.textContent = ""
           at(fault.name === "InvalidStateError" ? "made_before" : "not_made").hidden = false
         })
     })
