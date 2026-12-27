@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1235,6 +1236,60 @@ func TestRewrapAfterARotation(t *testing.T) {
 	code := run(context.Background(), []string{"rewrap"}, envOf("DATABASE_URL", u), nil, &out, &errs, []Interface{Kist{}, Tin{}}, append(allowAllSeed([]Interface{Kist{}, Tin{}}), WithKeyEncryptionKey(kekB))...)
 	if code != 0 || !strings.Contains(out.String(), "rewrap: 0 values") {
 		t.Errorf("the command: %d %s %s", code, out.String(), errs.String())
+	}
+}
+
+// The command seals again and does nothing else: a message that is due, one of the flows' among them, is not delivered, no plugin is bound, started or
+// asked to prune, no owner is declared, and nothing of the database but the sealed column is another than before.
+func TestTheRewrapCommandSealsAndDoesNothingElse(t *testing.T) {
+	t.Parallel()
+	schemas, ran := []Interface{Kist{}, Tin{}}, atomic.Int32{}
+	acts := func() error { ran.Add(1); return nil }
+	_, plugin := WithPlugin(Plugin{Name: "teller", Bind: func(Host) error { return acts() }, Start: func(context.Context) error { return acts() }, Prune: func(context.Context) error { return acts() },
+		Handler: Handler{Resources: []string{"kist"}, Func: func(context.Context, http.Handler, Event) error { return acts() }}})
+	opts := append(allowAllSeed(schemas), plugin)
+	u := pgDB(t, schemas, opts...)
+	pool, err := pgxpool.New(t.Context(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after(t, pool.Close)
+	id := model.NewID()
+	sealed, err := testKeys.SealValue("kist", "pin", id, "P-1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	execSQL(t, pool, `INSERT INTO kists (id, version, created_at, updated_at, name, pin) VALUES ($1, 1, now(), now(), 'a', $2)`, id, sealed)
+	for _, handler := range []string{"teller", "z0_flow"} {
+		execSQL(t, pool, `INSERT INTO z0_outbox (id, handler, resource, record_id, op, version, created_at, status, attempts, due_at)
+			VALUES (gen_random_uuid(), $1, 'kist', $2, 'create', 1, now() - interval '30 days', 'pending', 0, now() - interval '1 hour'),
+			       (gen_random_uuid(), $1, 'kist', $2, 'create', 1, now() - interval '30 days', 'delivered', 1, now() - interval '30 days')`, handler, id) // (the second is old enough to be purged)
+	}
+	state := func() (s string) {
+		t.Helper()
+		var tables []string
+		if err := pool.QueryRow(t.Context(), `SELECT array_agg(relname::text ORDER BY relname) FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace`).Scan(&tables); err != nil {
+			t.Fatal(err)
+		}
+		for _, table := range tables {
+			var rows string
+			if err := pool.QueryRow(t.Context(), `SELECT coalesce(string_agg((to_jsonb(t) - 'pin')::text, E'\n' ORDER BY to_jsonb(t)->>'id'), '') FROM "`+table+`" t`).Scan(&rows); err != nil {
+				t.Fatal(err)
+			}
+			s += table + ": " + rows + "\n"
+		}
+		return s
+	}
+	before := state()
+	var out, errs syncBuffer
+	if code := run(t.Context(), []string{"rewrap"}, envOf("DATABASE_URL", u, "Z0_OWNER", "ann"), nil, &out, &errs, schemas, append(opts, WithKeyEncryptionKey(kekB, testKEK))...); code != 0 || !strings.Contains(out.String(), "rewrap: 1 values") {
+		t.Fatalf("exit %d: %s%s", code, out.String(), errs.String())
+	}
+	if n := ran.Load(); n != 0 {
+		t.Errorf("code of the plugin ran %d times", n)
+	}
+	if after := state(); after != before {
+		t.Errorf("the database was\n%s\nand is\n%s", before, after)
 	}
 }
 

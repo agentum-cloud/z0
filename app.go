@@ -718,33 +718,45 @@ func schemaEnv(getenv func(string) string) (warn bool, err error) {
 	return mode == "warn", nil
 }
 
-// openStore returns the store over the pool of openPool, whose tables it has checked, and what closes it.
-func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*postgres.Store, func(), error) {
+// checkedStore is the store on the database that the environment or the option names, once its tables are found to be those of the declarations, with the
+// keys of the app. It writes nothing and starts nothing: what serves is openStore's.
+func checkedStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*postgres.Store, *pgxpool.Pool, func(), error) {
 	warn, err := schemaEnv(getenv)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	pool, closePool, err := openPool(ctx, getenv, c)
 	if err != nil {
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
 	if err := checkSchema(cctx, pool, rs, c.extra(rs), c.sql, warn, stderr); err != nil {
 		closePool()
-		return nil, nil, err
+		return nil, nil, nil, err
 	}
 	warnUnboundedTimeouts(cctx, pool, stderr)
 	s, err := postgres.New(cctx, pool, rs, c.extra(rs)...)
 	if err != nil {
 		closePool()
+		return nil, nil, nil, err
+	}
+	s.Keys = c.keys
+	return s, pool, closePool, nil
+}
+
+// openStore returns the store over the pool of openPool, whose tables it has checked, and what closes it.
+func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*postgres.Store, func(), error) {
+	s, pool, closePool, err := checkedStore(ctx, rs, getenv, stderr, c)
+	if err != nil {
 		return nil, nil, err
 	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	// every field before the first Beat and the heartbeat goroutine, which reads them (IdleTimeout in each beat): a write after its start races it
 	s.IdleTimeout = c.idleTx
 	s.ListTimeout = listTimeout.Get // the context of a request carries the settings of the app
 	s.PathDepth = pathDepth.Get
-	s.Keys = c.keys
 	closeAll := closePool
 	if hs := c.outboxHandlers(); len(hs) > 0 {
 		names := make([]string, len(hs))
@@ -764,7 +776,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		closeAll()
 		return nil, nil, fmt.Errorf("the folded text of the Search fields cannot be filled: %w", err)
 	}
-	if err := c.bind(pool, rs); err != nil { // here, for every command that opens the store goes through here, and no other does
+	if err := c.bind(pool, rs); err != nil { // here, for every command that runs code of a plugin goes through here
 		closeAll()
 		return nil, nil, err
 	}

@@ -1216,7 +1216,7 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | `migrate lint [-dir D] [-n N]` | analyzes the migrations, with `-n` the last N alone (0: none); prints each finding as `file:line code text` |
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
-| `rewrap` | seals every Secret value again under the current key encryption key, after a rotation; prints the count, and is exit 1 while a value opens under no key given (see "Secret") |
+| `rewrap` | seals every Secret value again under the current key encryption key, after a rotation, and does nothing else: no message, flow or plugin runs; prints the count, and is exit 1 while a value opens under no key given (see "Secret") |
 | `init --owner OWNER` | puts the first tables in force, with OWNER as the one who may change them (needs `DATABASE_URL`); an owner declared before changes no owner, a new one is a hand-over; see the first steps above and docs/policy.md |
 
 | Exit code | When |

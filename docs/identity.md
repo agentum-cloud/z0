@@ -1596,7 +1596,7 @@ The error is `z0.ErrForbidden` or, when the handler's rows do not let it read th
 - **The first user.** A closed application has nobody who may sign up: the deploy declares the owner (`Z0_OWNER`, see "The owner the deploy declares").
   The start makes that user unverified, and the person proves the address with an email code.
 - **The module has no command line and no `AddUser`.** A key rotation is the schedule `identity.signing_key.rotate_every` (0 is off), run by the hourly prune, or the API's actions on `signing_key`.
-  A rewrap is run by the start when previous key encryption keys are set.
+  A new key encryption key is taken into use by `<app> rewrap`.
 
 ### Changing the key encryption key
 

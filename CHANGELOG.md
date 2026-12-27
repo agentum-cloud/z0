@@ -37,6 +37,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   - a new action is refused, as until now;
   - in an application whose `identity.WithScopes` is shorter than its operations, what is outside that list is 403 `insufficient_scope`, where the rules alone judged it;
   - a plugin's own route whose scope is in the list lets the person in, and a row on `$request.scopes` and a Hook find the names of the list. These were refused before the upgrade, and are again after the refresh.
+- `<app> rewrap` seals and does nothing else. It opened the whole application for the time it ran: it delivered messages, went on with flows, bound and started the plugins, and could put first tables in force. It does not call `Plugin.Bind` any more (Experimental).
 - `z0 init` leaves `*.dump` out of git and of the image, for the backups of [docs/deploy.md](docs/deploy.md).
 - The refusal of a start for a `Need` on a new resource of the application itself leads to [docs/deploy.md](docs/deploy.md#a-handler-needs-a-row).
 - `contrib/identity`: the start refuses an origin in `WithPasskeys` that no browser sends, so that it never took part: `https://example.com:443`, a capital, letters beyond ASCII, a `*`, a dot at the end. Write it as the browser does. Where `WithPasskeys` is not given, the origin of an issuer that is spelled so is put right.
@@ -44,7 +45,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Fixed
 
 - `contrib/audit`: `audit.SQL`, and with it `go run ./z0/trail` of what `z0 init` makes, takes a resource with an edge to one of a module, `identity.User` for example. It said that the target is not a declared resource.
-- `<app> rewrap` and every other command that opens the application and closes it at once end without `ERROR outbox: purge failed ... context canceled` in the log.
+- An application that is closed as soon as it is open ends without `ERROR outbox: purge failed ... context canceled` in the log.
 - [docs/identity.md](docs/identity.md#the-routes) promised `{Prefix}/token` and `{Prefix}/revoke` also with an `Issuer`, where they are at the root alone, as discovery says. The statement that ends every session names the table and the column that are there. A test runs the SQL of the pages from now on.
 
 ### Database

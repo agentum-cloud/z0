@@ -29,7 +29,7 @@ sections 3 and 5; what is promised not to change is in [stability.md](stability.
 | `migrate lint` | analyzes the migrations (`-n N`: the last N alone) |
 | `migrate check` | fails when the migrations do not reach the declarations |
 | `migrate hash` | writes `atlas.sum` for the migration files, after you added one by hand |
-| `rewrap` | seals every Secret value again under the current key encryption key, after a rotation; fails while a value opens under no key given |
+| `rewrap` | seals every Secret value again under the current key encryption key, after a rotation, and does nothing else: no message, flow or plugin runs; fails while a value opens under no key given |
 | `init --owner OWNER` | declares the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared changes no owner |
 
 A script reads the exit code: 0 done, 1 failed or found something, 2 refused because the command line, the environment or what the program
@@ -270,7 +270,47 @@ done
 diff ../plan.sql ../server.sql
 ```
 
-No line and exit 0: nothing was added. A function or a trigger you cannot explain is not yours: drop it, and begin again with step 3. Then end every password, authenticator and passkey, by a file and the command of step 3:
+No line and exit 0: nothing was added. A function or a trigger you cannot explain is not yours: drop it, and begin again with step 3.
+
+This showed no row, and nothing that a role or the database is set to. So read next what stands in the tables that make something run, before anything starts. Save it as `../look.sql`:
+
+```sql
+SELECT t.what, t.which, coalesce(u.email, t.who, 'no person') AS "written by", t.at FROM (
+  SELECT 'set in PostgreSQL' AS what, array_to_string(setconfig, ', ') AS which, NULL AS who, NULL::timestamptz AS at FROM pg_db_role_setting
+   WHERE setdatabase IN (0, (SELECT oid FROM pg_database WHERE datname = current_database())) AND setrole IN (0, current_user::regrole)
+  UNION ALL SELECT 'owner', coalesce((SELECT email FROM users WHERE id::text = i.id), i.id), NULL, o.at
+    FROM (SELECT * FROM z0_owner ORDER BY at DESC, id DESC LIMIT 1) o, jsonb_array_elements_text(o.ids::jsonb) i(id)
+  UNION ALL SELECT 'rule in force', concat(d.resource, ', version ', v.id), v.created_by, v.created_at
+    FROM decisions d JOIN decision_versions v ON v.id = d.active_version_id WHERE d.deleted_at IS NULL
+  UNION ALL SELECT 'flow in force', concat(f.name, ', version ', v.id), v.created_by, v.created_at
+    FROM flows f JOIN flow_versions v ON v.id = f.active_version_id WHERE f.deleted_at IS NULL
+  UNION ALL SELECT 'flow that is running', concat(f.name, ', version ', v.id, ', ', count(*), ' times'), v.created_by, max(r.created_at)
+    FROM flow_runs r JOIN flow_versions v ON v.id = r.flow_version_id JOIN flows f ON f.id = v.flow_id
+   WHERE r.status NOT IN ('completed', 'compensated', 'terminated') AND r.deleted_at IS NULL GROUP BY f.name, v.id
+  UNION ALL SELECT 'setting', concat(key, ' = ', CASE WHEN redacted THEN 'hidden' ELSE value END), updated_by, updated_at FROM settings WHERE deleted_at IS NULL
+  UNION ALL SELECT 'client', concat(client_id, ' (', name, ') ', redirect_uris), created_by, created_at FROM oauth_clients WHERE deleted_at IS NULL
+  UNION ALL SELECT 'account', email, created_by, created_at FROM users WHERE disabled_at IS NULL AND deleted_at IS NULL
+) t LEFT JOIN users u ON u.id::text = t.who ORDER BY t.what, t.at DESC;
+```
+
+```sh
+cat ../look.sql | docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1'
+```
+
+"No person" is the start, a module or somebody at the database, and the names and times are rows as well, which can be written. So go by what it says: hold the rules against `policy/seed.json`, and read
+what you do not know, by `SELECT "table" FROM decision_versions WHERE id::text = 'its version'` or `SELECT definition FROM flow_versions WHERE id::text = 'its version'`. End what is not yours, by the same command:
+
+| Not yours | What ends it |
+|---|---|
+| a flow | `UPDATE flows SET active_version_id = NULL, version = version + 1 WHERE name = 'its name'` |
+| a flow that is running | `UPDATE flow_runs SET status = 'terminated', version = version + 1 WHERE flow_version_id::text = 'its version'` |
+| a rule | `UPDATE decisions SET active_version_id = NULL, version = version + 1 WHERE resource = 'its resource'`. The resource is closed until an owner puts a rule in force; one of a module, which `check` asks for in step 6, has to be there before the start |
+| a setting | `DELETE FROM settings WHERE key = 'its key'` |
+| an account | `UPDATE users SET disabled_at = now(), version = version + 1 WHERE email = 'its address'` |
+| a client | the command of step 3 |
+| something set in PostgreSQL | `ALTER ROLE shop RESET ALL`, `ALTER DATABASE shop RESET ALL` |
+
+Then end every password, authenticator and passkey, by a file and the command of step 3:
 
 ```sql
 DELETE FROM password;
@@ -292,7 +332,7 @@ RETURNING email;
 
 They sign in with the password alone, or choose one at `/forgot`. Everybody then removes the old passkey on their account and adds a new one.
 
-**6. The key.** Everything sealed is sealed again with yours:
+**6. The key.** Everything sealed is sealed again with yours. Neither command starts anything:
 
 ```sh
 docker build --tag shop:1 .
@@ -302,7 +342,7 @@ docker run --rm --env-file .env.server shop:1 rewrap
 
 When `rewrap` exits with 0, take the line `APP_KEK_PREVIOUS` out of `.env.server`. Keep the old key with the old dump, which opens with no other.
 
-**7. Start, look, open.** Start it with the last command of [the first version](deploy.md#the-first-version). Before the proxy points at it, sign in as the owner and look:
+**7. Start, look, open.** Start it with the last command of [the first version](deploy.md#the-first-version). Flows and mails go on from this moment. Before the proxy points at it, sign in as the owner and look, at the screens this time:
 
 - under **People**: disable an account you do not know;
 - under **Rules** and **Flows**: who wrote what is in force, and whether you want it;

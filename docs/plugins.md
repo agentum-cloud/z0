@@ -14,7 +14,7 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
 - `Routes`: the routes the plugin serves itself, the one way to mount an `http.Handler`. See ["Routes"](#routes), below.
 - `Bind`: called once with the app's own `z0.Host`, when the app has opened its database and before the owners, the first tables and any `Start`. `Host.Pool` is the
   app's pool, `Host.Scopes` the names of all its scopes, those of a plugin that is listed later among them. A plugin that needs either takes it here, so
-  whoever lists it hands it neither. `ddl` and `migrate` read the declarations alone and call no `Bind`: what a declaration needs is known before. An error
+  whoever lists it hands it neither. `ddl` and `migrate` read the declarations alone, `check` and `rewrap` run nothing of a plugin, and none of them calls `Bind`: what a declaration needs is known before. An error
   refuses the start and names the plugin.
 - `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage`, `Start` and `Prune`: what each brings is said at the field, in the Go documentation of `z0.Plugin`.
   `Prune` is the plugin's hourly job: the app's loop that purges the Idempotency-Keys calls it every hour on every instance, with the context of the app. An error is one line on stderr, and the next hour tries again.

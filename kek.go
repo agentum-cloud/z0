@@ -92,6 +92,10 @@ func (a *App) Rewrap(ctx context.Context) (int, error) {
 	if !ok {
 		return 0, fmt.Errorf("rewrap needs the PostgreSQL store, not %T", a.store)
 	}
+	return rewrap(ctx, s)
+}
+
+func rewrap(ctx context.Context, s *postgres.Store) (int, error) {
 	n, unopened, err := s.Rewrap(ctx)
 	if err != nil {
 		return n, err
@@ -102,15 +106,29 @@ func (a *App) Rewrap(ctx context.Context) (int, error) {
 	return n, nil
 }
 
-// rewrapCommand is `<app> rewrap`: the App the environment names (as serve makes it, and nothing served), its Rewrap, and the count on stdout.
+// rewrapCommand is `<app> rewrap`: the Rewrap of the store the environment names, and the count on stdout. It seals and does nothing else: no App is made, so
+// no plugin is bound or started, nothing of the seed or of the owners is written, no message is delivered, no run of a flow goes on and nothing is purged.
+// Whoever has the database of somebody else changes its key before anything in it acts.
 func rewrapCommand(ctx context.Context, rs []model.Resource, getenv func(string) string, stdout, stderr io.Writer, c config) int {
-	app, err := newApp(ctx, rs, getenv, stderr, c)
-	if err != nil {
+	refused := func(err error) int {
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
 		return exitCode(err)
 	}
-	defer app.Close()
-	n, err := app.Rewrap(ctx)
+	if err := c.check(rs); err != nil {
+		return refused(err)
+	}
+	if _, _, err := guardEnv(getenv); err != nil {
+		return refused(err)
+	}
+	if _, err := c.startPins(rs, getenv); err != nil {
+		return refused(wrongSetup(err))
+	}
+	s, _, closeStore, err := checkedStore(ctx, c.judged(c.folded(rs)), getenv, stderr, c)
+	if err != nil {
+		return refused(err)
+	}
+	defer closeStore()
+	n, err := rewrap(ctx, s)
 	_, _ = fmt.Fprintf(stdout, "rewrap: %d values sealed again under the current key\n", n)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "z0:", err)

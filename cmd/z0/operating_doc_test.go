@@ -240,6 +240,34 @@ func roleOf(t *testing.T, sql string) string {
 	return u.String()
 }
 
+// planted is what somebody who has the database can leave in its rows, to act after the start: a flow in force that is running, a setting, an account, and
+// what their role is set to.
+const planted = `INSERT INTO flows (id, version, created_at, updated_at, name) VALUES ('00000000-0000-4000-8000-00000000000a', 1, now(), now(), 'left-behind');
+	INSERT INTO flow_versions (id, version, created_at, updated_at, definition, flow_id) VALUES ('00000000-0000-4000-8000-00000000000b', 1, now(), now(), '{"steps": []}', '00000000-0000-4000-8000-00000000000a');
+	UPDATE flows SET active_version_id = '00000000-0000-4000-8000-00000000000b' WHERE name = 'left-behind';
+	INSERT INTO flow_runs (id, version, created_at, updated_at, one_run_per_record, status, try, planned, compensation_started, flow_id, flow_version_id)
+		VALUES (gen_random_uuid(), 1, now(), now(), false, 'running', 1, false, false, '00000000-0000-4000-8000-00000000000a', '00000000-0000-4000-8000-00000000000b');
+	INSERT INTO settings (id, version, created_at, updated_at, key, value, status, redacted) VALUES (gen_random_uuid(), 1, now(), now(), 'planted.key', '1', 'active', false);
+	INSERT INTO users (id, version, created_at, updated_at, email, person) VALUES (gen_random_uuid(), 1, now(), now(), 'planted@example.test', true);
+	ALTER ROLE CURRENT_USER SET work_mem = '5MB'`
+
+// stateOf is every row of the database but the secrets of the authenticators, which a rewrap seals again.
+func stateOf(t *testing.T, db *pgx.Conn) (state string) {
+	t.Helper()
+	var tables []string
+	if err := db.QueryRow(t.Context(), `SELECT array_agg(relname::text ORDER BY relname) FROM pg_class WHERE relkind = 'r' AND relnamespace = 'public'::regnamespace AND relname <> 'mfa'`).Scan(&tables); err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		var rows string
+		if err := db.QueryRow(t.Context(), `SELECT concat(count(*), ' rows, ', md5(string_agg(t::text, ',' ORDER BY t::text))) FROM "`+table+`" t`).Scan(&rows); err != nil {
+			t.Fatal(err)
+		}
+		state += table + ": " + rows + "\n"
+	}
+	return state
+}
+
 func extension(t *testing.T, dsn string) {
 	t.Helper()
 	db := connect(t, dsn)
@@ -499,6 +527,41 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 					t.Fatal(err)
 				}
 				_ = db.Close(t.Context())
+			case strings.Contains(block, "pg_db_role_setting"):
+				steps = append(steps, "look")
+				put(t, filepath.Join(work, "look.sql"), block)
+			case strings.HasPrefix(block, "cat ../look.sql"):
+				if trusted {
+					continue
+				}
+				db := connect(t, taken)
+				if _, err := db.Exec(t.Context(), planted); err != nil {
+					t.Fatal(err)
+				}
+				signs := []string{"work_mem=5MB", "left-behind, version", "left-behind, version 00000000-0000-4000-8000-00000000000b, 1 times", "planted.key = 1", "planted@example.test"}
+				out := run(block, "exit=0")
+				for _, want := range append(signs, "rule in force", "invoice, version", "owner ", owner, "client ", "web (Shop)", "identity_invitation, version") {
+					if !strings.Contains(out, want) {
+						t.Errorf("%s: what makes something run does not show %q:\n%s", name, want, out)
+					}
+				}
+				for _, ends := range []struct{ begins, its, is string }{{"UPDATE flows ", "its name", "left-behind"}, {"UPDATE flow_runs ", "its version", "00000000-0000-4000-8000-00000000000b"},
+					{"DELETE FROM settings ", "its key", "planted.key"}, {"UPDATE users SET disabled_at", "its address", "planted@example.test"}, {"ALTER ROLE shop", "ROLE shop", "ROLE CURRENT_USER"}} {
+					sql := regexp.MustCompile("`(" + regexp.QuoteMeta(ends.begins) + "[^`]*)`").FindStringSubmatch(page)
+					if sql == nil {
+						t.Fatalf("the page does not end by %q", ends.begins)
+					}
+					if tag, err := db.Exec(t.Context(), strings.Replace(sql[1], ends.its, ends.is, 1)); err != nil || !strings.HasPrefix(ends.begins, "ALTER") && tag.RowsAffected() != 1 {
+						t.Errorf("%s: %v, %v", sql[1], tag, err)
+					}
+				}
+				_ = db.Close(t.Context())
+				out = run(block, "exit=0")
+				for _, gone := range signs {
+					if strings.Contains(out, gone) {
+						t.Errorf("%s: %q is still there:\n%s", name, gone, out)
+					}
+				}
 			case strings.Contains(block, "DELETE FROM password"):
 				steps = append(steps, "all anew")
 				if !trusted {
@@ -517,10 +580,19 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 				}
 			case strings.Contains(block, "rewrap"):
 				steps = append(steps, "key")
+				db := connect(t, taken)
+				if _, err := db.Exec(t.Context(), `UPDATE z0_outbox SET status = 'pending', due_at = now() - interval '1 minute', claimed_until = NULL WHERE status <> 'delivered'`); err != nil { // all is due: mails, and the invitations' flow
+					t.Fatal(err)
+				}
+				was := stateOf(t, db)
 				sealed := map[bool]string{true: "rewrap: 1 values", false: "rewrap: 0 values"}[trusted] // the authenticator of fay
 				if out := run(block, "exit=0"); !strings.Contains(out, sealed) || strings.Contains(out, "ERROR") {
 					t.Errorf("%s: want %s and no error: %s", name, sealed, out)
 				}
+				if is := stateOf(t, db); is != was {
+					t.Errorf("%s: check and rewrap change more than what is sealed: it was\n%s\nand is\n%s", name, was, is)
+				}
+				_ = db.Close(t.Context())
 				server(taken, next, newKey, "")
 				if out := run("docker run --rm --env-file .env.server shop:1 rewrap", "exit=0"); !strings.Contains(out, "rewrap: 0 values sealed again") {
 					t.Errorf("%s: a second rewrap, with the new key alone: %s", name, out)
@@ -533,7 +605,7 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 				t.Errorf("a %s block this test does not know:\n%s", kind, block)
 			}
 		}
-		if want := []string{"role", "restore", "cut", "client", "compare", "all anew", "passkeys", "key"}; !slices.Equal(steps, want) {
+		if want := []string{"role", "restore", "cut", "client", "compare", "look", "all anew", "passkeys", "key"}; !slices.Equal(steps, want) {
 			t.Fatalf("the steps of the page: %q, want %q", steps, want)
 		}
 		for _, want := range []string{"invite again: " + cy, "invite again: " + late, "owns the rules: " + owner, "client web (Shop) sends people to: [\"" + next + `/app"]`,

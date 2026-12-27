@@ -127,8 +127,8 @@ type Plugin struct {
 	Storage Storage
 	// Bind is called once, with the app's own [Host] (Experimental), when the app has opened its database and checked its tables, and before
 	// the owners are declared, the first tables go in force and any Start runs. A plugin that needs the pool, or the names of
-	// all scopes, takes them here, so whoever lists it hands it neither. It is called by every command that opens the database (serve, mcp,
-	// rewrap and init, and [New]) and never by one that reads the declarations alone (ddl, migrate). An error refuses the start and names the
+	// all scopes, takes them here, so whoever lists it hands it neither. It is called by every command that opens the database (serve, mcp
+	// and init, and [New]) but by check and rewrap, which run nothing of a plugin, and never by one that reads the declarations alone (ddl, migrate). An error refuses the start and names the
 	// plugin. Given by several plugins, in the order given.
 	Bind func(Host) error
 	// Start runs once after the store is open and the seeds are in force, and before the app serves or delivers a message.

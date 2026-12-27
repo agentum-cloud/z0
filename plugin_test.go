@@ -1154,11 +1154,11 @@ func boundTo(name string, b *bound, fail error, schemas ...Interface) Option {
 	return o
 }
 
-// Each command that opens the database binds every plugin once, before the start writes its first row, with a pool that works and the names of every scope,
+// Each command that runs code of a plugin on the database binds every plugin once, before the start writes its first row, with a pool that works and the names of every scope,
 // those of a plugin that is listed later among them.
 func TestAPluginIsBoundOnceBeforeAnythingIsWritten(t *testing.T) {
 	t.Parallel()
-	for name, args := range map[string][]string{"New": nil, "mcp": {"mcp"}, "rewrap": {"rewrap"}, "init": {"init", "--owner", "ann"}} {
+	for name, args := range map[string][]string{"New": nil, "mcp": {"mcp"}, "init": {"init", "--owner", "ann"}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			u := fromDDL(t, crewDDL(t))
