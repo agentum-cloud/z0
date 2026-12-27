@@ -31,6 +31,7 @@ import type { UserConfig } from '../config'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { keepIfMoved } from '../lib/focus'
+import { FactsContext } from '../logic/facts'
 import { keepFold, readFolds } from '../logic/mode'
 import { RULES } from '../logic/rule-read'
 import { MOST_WAITING, useWaiting, useWaitingRules } from '../logic/waiting'
@@ -62,6 +63,8 @@ interface Around {
   readonly onNavigate: () => void
   /** How many wait under each place, by its path: the rules with a version that nobody has put in force. */
   readonly waits: ReadonlyMap<string, number>
+  /** The paths of the lists that nobody may use yet. */
+  readonly closed: ReadonlySet<string>
 }
 
 /**
@@ -87,7 +90,9 @@ export function AppSidebar({ name, user, account, logout, menu, path, onFind }: 
   }
   const rules = useWaitingRules(path) ?? 0
   const waits = useMemo(() => new Map([[RULES, rules]]), [rules])
-  const around: Around = { path, folded, ...useFolds(menu, path, user.mark), onNavigate: close, waits }
+  const { closed: none } = use(FactsContext)
+  const closed = useMemo(() => new Set(none.map((one) => one.path)), [none])
+  const around: Around = { path, folded, ...useFolds(menu, path, user.mark), onNavigate: close, waits, closed }
   const { approvals, sections, system } = menu
   const sidebar = (
     <Sidebar collapsible="icon">
@@ -211,13 +216,16 @@ function Find({ onFind }: { onFind: () => void }) {
   )
 }
 
+/** That nobody may use a list yet, behind its name, for whoever can open it: a word, and no colour that has to be known. */
+const NotYet = () => <span className="shrink-0 text-xs font-normal text-sidebar-foreground/80 group-data-[collapsible=icon]:sr-only">{t('closed.mark')}</span>
+
 /** An entry that leads to a page; `more` stands behind its name, and `says` is that name with it, for whoever does not see it. */
-function Leads({ place, path, folded, onNavigate, more, says }: Around & { place: Place; more?: ReactNode; says?: string | undefined }) {
+function Leads({ place, path, folded, onNavigate, closed, more = closed.has(place.path) ? <NotYet /> : undefined, says }: Around & { place: Place; more?: ReactNode; says?: string | undefined }) {
   const { isMobile } = useSidebar()
   const current = isCurrent(place, path)
   return (
     <SidebarMenuItem ref={current === undefined ? undefined : inSight} className={cn(current !== undefined && [BAR, 'before:-left-2'])}>
-      <SidebarMenuButton asChild isActive={current !== undefined} className={ROW} {...(isMobile ? {} : { tooltip: tip(says ?? place.label) })}>
+      <SidebarMenuButton asChild isActive={current !== undefined} className={ROW} {...(isMobile ? {} : { tooltip: tip(says ?? (closed.has(place.path) ? `${place.label}, ${t('closed.mark')}` : place.label)) })}>
         <Link to={place.path} aria-label={says} aria-current={current} onNavigate={onNavigate}>
           <Mark of={place} folded={folded} />
           <Name>{place.label}</Name>
@@ -352,6 +360,8 @@ function Opens({ opener, atTheFoot = false, ...around }: Around & { opener: Open
                     <Name>{place.label}</Name>
                     {count > 0 && ' '}
                     {count > 0 && <Count>{count}</Count>}
+                    {around.closed.has(place.path) && ' '}
+                    {around.closed.has(place.path) && <NotYet />}
                   </Link>
                 </SidebarMenuSubButton>
               </SidebarMenuSubItem>
@@ -364,7 +374,7 @@ function Opens({ opener, atTheFoot = false, ...around }: Around & { opener: Open
 }
 
 /** What is under an entry of the folded menu: a menu beside its icon, with the arrows, Escape and the focus of one. */
-function Panel({ opener, path, onNavigate, waits }: Around & { opener: Opener }) {
+function Panel({ opener, path, onNavigate, waits, closed }: Around & { opener: Opener }) {
   const gone = useRef(false)
   const { label, places } = opener
   const isHere = isInside(opener, path)
@@ -413,6 +423,7 @@ function Panel({ opener, path, onNavigate, waits }: Around & { opener: Opener })
                   <bdi className="min-w-0 wrap-anywhere">{place.label}</bdi>
                   {(waits.get(place.path) ?? 0) > 0 && ' '}
                   {(waits.get(place.path) ?? 0) > 0 && <Count>{waits.get(place.path)}</Count>}
+                  {closed.has(place.path) && <span className="ml-auto text-xs text-muted-foreground">{t('closed.mark')}</span>}
                 </Link>
               </DropdownMenuItem>
             )

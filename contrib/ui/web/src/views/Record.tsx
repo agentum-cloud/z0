@@ -200,7 +200,7 @@ export function Record({ plural, id, title, level = 1 }: { plural: string; id: s
         </div>
       )
     case 'failed':
-      return <ProblemScreen problem={loaded.problem} again={loaded.again} level={level} />
+      return <ProblemScreen problem={loaded.problem} again={loaded.again} level={level} list={{ path: `/${plural}`, title }} />
     case 'ready': {
       const doc = latest(known, loaded.data)
       return doc === undefined ? <Gone plural={plural} title={title} /> : <Details doc={doc} path={`/${plural}/${id}`} level={level} />

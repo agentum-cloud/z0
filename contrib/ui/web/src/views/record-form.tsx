@@ -10,6 +10,7 @@ import { Form } from '../components/form'
 import { Heading } from '../components/heading'
 import { Link } from '../components/link'
 import { LostText } from '../components/lost-text'
+import type { ListOf } from '../components/not-open'
 import { Notice } from '../components/notice'
 import { ProblemScreen } from '../components/problem'
 import { Button } from '../components/ui/button'
@@ -68,11 +69,11 @@ function Typed({ draft, fields = [] }: { draft: string; fields?: readonly FieldD
 }
 
 /** What a page of a form shows until it has its document, and why it has none. */
-function Waiting({ loaded, draft, level }: { loaded: Exclude<Loaded<unknown>, { state: 'ready' }>; draft: string; level: 1 | 2 }) {
+function Waiting({ loaded, draft, level, list }: { loaded: Exclude<Loaded<unknown>, { state: 'ready' }>; draft: string; level: 1 | 2; list: ListOf }) {
   if (loaded.state === 'failed') {
     return (
       <>
-        <ProblemScreen problem={loaded.problem} again={loaded.again} level={level} />
+        <ProblemScreen problem={loaded.problem} again={loaded.again} level={level} list={list} />
         {/* (with no answer, or with no session, what was typed is there again once there is one) */}
         {[403, 404].includes(loaded.problem.status) && <Typed draft={draft} />}
       </>
@@ -118,7 +119,7 @@ export function New({ plural, title, one, within }: { plural: string; title: str
   const hm = useHypermedia()
   const runner = runnerOf(hm)
   const prefix = use(PrefixContext)
-  if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} level={levelOf(within)} />
+  if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} level={levelOf(within)} list={{ path: `/${plural}`, title }} />
   const { fields, controls } = loaded.data
   /** What the application calls the making of one. */
   const words = saidOf(hm).get(`/${plural}`)?.create
@@ -171,7 +172,7 @@ export function Edit({ plural, id, title, within }: { plural: string; id: string
   const loaded = useLoad(path, readRecord)
   /** The form that was begun anew on a page that stays, and the record it began from: what the answer to the one before said. */
   const [anew, setAnew] = useState<{ readonly round: number; readonly doc: Doc | undefined }>({ round: 0, doc: undefined })
-  if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} level={levelOf(within)} />
+  if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} level={levelOf(within)} list={{ path: `/${plural}`, title }} />
   // A form is of the record it began with, whatever is done to the record beside it: the form alone goes on to a newer one, with what was typed (`rebase`). Were
   // the newest given here, a record that offers no edit any more would take the form away, and what was typed with it.
   const { round, doc = loaded.data } = anew

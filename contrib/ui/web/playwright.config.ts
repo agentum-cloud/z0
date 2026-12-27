@@ -51,6 +51,10 @@ export default defineConfig({
     { name: 'board', testMatch: /\/board\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'board-webkit', testMatch: /\/board\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
     { name: 'board-pictures', testMatch: /board-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    // The first rules of an app, chosen on a page: TestARuleIsChosenInABrowser of contrib/ui.
+    { name: 'choose', testMatch: /\/choose\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    { name: 'choose-webkit', testMatch: /\/choose\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
+    { name: 'choose-pictures', testMatch: /choose-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
     // What `z0 init` makes, over http://localhost: TestTheFirstMinutesInABrowser of cmd/z0.
     { name: 'first', testMatch: /\/first\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'first-pictures', testMatch: /first-pictures\.spec\.ts$/, use: { ...devices['Desktop Chrome'], deviceScaleFactor: 2 } },

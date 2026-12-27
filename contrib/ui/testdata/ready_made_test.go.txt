@@ -1,0 +1,128 @@
+// This file is put among the tests of an example, in the place of all of them, by TestEveryReadyMadeRuleIsSavedInEveryExample (go test -overlay): it is in no
+// folder of theirs. PACKAGE, IMPORTS and SCHEMAS are written there.
+package PACKAGE
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/pgtest"
+	IMPORTS
+)
+
+func readyMadeSchemas() []z0.Interface { return SCHEMAS }
+
+var readyMadeKey = z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32))
+
+func TestMain(m *testing.M) {
+	if len(os.Args) > 1 && os.Args[1] == "ddl" {
+		z0.Run(readyMadeSchemas(), readyMadeKey) // exits
+	}
+	os.Exit(pgtest.Run(m))
+}
+
+// The application as a new one: no table of its own is in force, and its owner saves each rule there is to choose for each of its resources.
+func TestTheReadyMadeRules(t *testing.T) {
+	print := exec.Command(os.Args[0], "ddl")
+	print.Stderr = os.Stderr
+	ddl, err := print.Output()
+	if err != nil {
+		t.Fatalf("ddl: %v", err)
+	}
+	pool, err := pgxpool.New(t.Context(), pgtest.FromDDL(t, string(ddl)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	const aud = "https://api.test"
+	verify := func(context.Context, string) (z0.Principal, error) {
+		return z0.Principal{Actor: "ann", Kind: z0.KindPerson, Audience: []string{aud}}, nil
+	}
+	app, err := z0.New(readyMadeSchemas(), z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"), readyMadeKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ask := func(method, path string, body, into any) {
+		t.Helper()
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r := httptest.NewRequest(method, "http://localhost"+path, bytes.NewReader(b))
+		r.Header.Set("Authorization", "Bearer ann")
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		app.ServeHTTP(w, r)
+		if w.Code >= 300 || json.Unmarshal(w.Body.Bytes(), into) != nil {
+			t.Fatalf("%s %s: %d %s\n%s", method, path, w.Code, w.Body, b)
+		}
+	}
+	var compact json.RawMessage
+	ask("GET", "/catalogue.json?view=compact", nil, &compact)
+	pages, rules := map[string]json.RawMessage{}, map[string]string{}
+	for _, s := range readyMadeSchemas() {
+		name := z0.ResourceName(s)
+		if !strings.Contains(reflect.TypeOf(s).PkgPath()+"/", "/examples/") && reflect.TypeOf(s).PkgPath() != "main" {
+			continue // a module's, which has its own rules
+		}
+		var page json.RawMessage
+		ask("GET", "/catalogue.json?resource="+name, nil, &page)
+		var rule struct{ ID string }
+		ask("POST", "/decisions", map[string]any{"name": "who-may-use-" + strings.ReplaceAll(name, "_", "-"), "resource": name}, &rule)
+		pages[name], rules[name] = page, rule.ID
+	}
+	given, err := json.Marshal(map[string]any{"compact": compact, "pages": pages})
+	if err != nil {
+		t.Fatal(err)
+	}
+	node := exec.Command("node", os.Getenv("Z0_TEMPLATES"))
+	node.Stdin, node.Stderr = bytes.NewReader(given), os.Stderr
+	out, err := node.Output()
+	if err != nil {
+		t.Fatalf("node: %v", err)
+	}
+	var made []struct {
+		Resource, Name string
+		Open           bool
+		Table          json.RawMessage
+	}
+	if err := json.Unmarshal(out, &made); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]bool{}
+	for _, m := range made {
+		seen[m.Resource] = true
+		var version struct {
+			Table    any
+			Warnings []struct{ Code, Field, Detail string }
+		}
+		ask("POST", "/decision_versions", map[string]any{"decision_id": rules[m.Resource], "table": m.Table}, &version)
+		for _, w := range version.Warnings {
+			// a person answered that the record may be changed after the step, which is what this one says
+			if m.Open && w.Code == "write_after_decided" {
+				continue
+			}
+			t.Errorf("%s, %s: %s at %s: %s", m.Resource, m.Name, w.Code, w.Field, w.Detail)
+		}
+		var sent any
+		if err := json.Unmarshal(m.Table, &sent); err != nil || !reflect.DeepEqual(sent, version.Table) {
+			t.Errorf("%s, %s: the table that was saved is another", m.Resource, m.Name)
+		}
+	}
+	if len(seen) != len(pages) || len(pages) == 0 {
+		t.Errorf("rules were made for %d of %d resources", len(seen), len(pages))
+	}
+	fmt.Printf("READY-MADE %d rules of %d resources\n", len(made), len(pages))
+}

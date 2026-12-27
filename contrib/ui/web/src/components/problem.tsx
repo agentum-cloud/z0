@@ -8,6 +8,7 @@ import { problemTitle, wayOut } from '../logic/problem'
 import { type StepUp, useStepUp } from '../logic/step-up'
 import type { Problem } from '../sdk'
 import { Link } from './link'
+import { type ListOf, NotOpen, isNotOpen } from './not-open'
 import { Notice } from './notice'
 import { Alert, AlertDescription, AlertTitle } from './ui/alert'
 import { Button } from './ui/button'
@@ -96,9 +97,13 @@ export function ProblemPanel({ problem, doubt = false }: { problem: Problem; dou
   )
 }
 
-/** The screen of a page that could not be read: what the API said, and the one thing to do about it (sign in, sign in again, go to a page of one's own, read again). */
-export function ProblemScreen({ problem, again, level }: { problem: Problem; again: () => void; level?: 1 | 2 }) {
+/**
+ * The screen of a page that could not be read: what the API said, and the one thing to do about it (sign in, sign in again, go to a page of one's own, read again).
+ * `list` is the list that the page is of: when nobody may use it yet, that is what is said.
+ */
+export function ProblemScreen({ problem, again, level, list }: { problem: Problem; again: () => void; level?: 1 | 2; list?: ListOf }) {
   const step = useStepUp(problem)
+  if (list !== undefined && isNotOpen(problem)) return <NotOpen list={list} {...(level === undefined ? {} : { level })} />
   if (step !== undefined) {
     return (
       <Notice icon={LogIn} title={t('problem.step-up.title')} action={<SignInAgain step={step} />} alert {...(level === undefined ? {} : { level })}>

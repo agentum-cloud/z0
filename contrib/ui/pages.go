@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"cmp"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
@@ -93,6 +94,9 @@ func (u *UI) pages(api http.Handler) http.Handler {
 	apiPrefix := u.prefix + "/api"
 	strip := http.StripPrefix(apiPrefix, api)
 	rest := u.systemOf(api)
+	closed := func(r *http.Request, answer func(need) error) map[string]linkConfig {
+		return u.closedFor(r, api, answer)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch p := r.URL.Path; {
 		case strings.HasPrefix(p, apiPrefix+"/"):
@@ -108,15 +112,16 @@ func (u *UI) pages(api http.Handler) http.Handler {
 		case p == u.prefix+iconPath:
 			u.serveIcon(w, r, api)
 		default:
-			u.serve(w, r, rest)
+			u.serve(w, r, rest, closed)
 		}
 	})
 }
 
 // serve writes index.html: a fresh nonce on every request, the language and the colour mode of the person, the config. It is never cached. The address of a
 // [Page] that is not this person's answers 403, and its document does not name the page. system
-// gives the places of the menu that are not the application's own, and the pages it added (see [UI.systemOf]).
-func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) ([]menuEntry, []page)) {
+// gives the places of the menu that are not the application's own, and the pages it added (see [UI.systemOf]), and closed what nobody may use yet (see
+// [UI.closedFor]).
+func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) ([]menuEntry, []page), closed func(*http.Request, func(need) error) map[string]linkConfig) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -126,10 +131,12 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	c.Resources = map[string]resourceConfig{}
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)
-		c.User.ID, c.User.Mark = p.Actor, markOf(p)
+		c.User.ID, c.User.Mark, c.User.Kind = p.Actor, markOf(p), cmp.Or(string(p.Kind), "unknown")
 		others, pages := system(r)
-		may := mayOf(r.Context(), p, z0.Allowed)
-		shown, more := u.forMenu(shownTo(slices.Concat(pageEntries(pages), u.entries, others), may), may)
+		answer := answersOf(r.Context(), p, z0.Allowed)
+		may := mayOf(answer)
+		c.Closed = closed(r, answer)
+		shown, more := u.forMenu(shownTo(slices.Concat(pageEntries(pages), u.entries, others), may, c.Closed), may)
 		c.Lists = more
 		c.Menus, c.Pages, c.Resources = menusOf(shown), pagesOf(shown), u.resourcesFor(may)
 		c.Icons = u.iconsOf(c.Menus)

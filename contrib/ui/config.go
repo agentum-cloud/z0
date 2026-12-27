@@ -26,8 +26,9 @@ type config struct {
 	Logout     string                    `json:"logout,omitempty"`  // a path of the app that a GET opens to sign out; absent when the app gave none
 	Account    string                    `json:"account,omitempty"` // a path of the app with the person's own account; absent when the app gave none
 	Assets     []string                  `json:"assets"`
-	Empty      bool                      `json:"empty"`     // the application gave no resource of its own
-	Resources  map[string]resourceConfig `json:"resources"` // by name, those the person may list (see [UI.resourcesFor])
+	Empty      bool                      `json:"empty"`            // the application gave no resource of its own
+	Resources  map[string]resourceConfig `json:"resources"`        // by name, those the person may list (see [UI.resourcesFor])
+	Closed     map[string]linkConfig     `json:"closed,omitempty"` // by name, those with no rule in force, for whoever may write one: their entries are in the menu, and nobody may list them yet (see [UI.closedFor])
 	Menus      []menuConfig              `json:"menus"`
 	Lists      []linkConfig              `json:"lists,omitempty"` // the lists of the system that the person may open and that their menu does not have (see [InEveryMenu])
 	Icons      map[string]string         `json:"icons"`           // the drawing of each icon that the menus name, the `d` of one path (see drawings)
@@ -40,11 +41,13 @@ type config struct {
 // userConfig is who is signed in, in words for that person: the name, and the address when the name is not the address. Mark is whom the page was
 // given to, which every call of the page sends back (see markOf). ID is their id, as created_by and the authors of a request hold it: the page then says
 // "you" for it, and knows a vote of theirs that would not count.
+// Kind is there because a rule that asks for a person lets nobody in where a sign-in does not say who is one.
 type userConfig struct {
 	ID     string `json:"id"`
 	Name   string `json:"name"`
 	Detail string `json:"detail,omitempty"`
 	Mark   string `json:"mark"`
+	Kind   string `json:"kind,omitempty"` // what the sign-in says they are: person, agent, service, or unknown where it does not say
 }
 
 type resourceConfig struct {

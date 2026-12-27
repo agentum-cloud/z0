@@ -10,7 +10,7 @@ API. It is new and not finished ([stability](stability.md): Experimental).
 | [a page of your own](#a-page-of-your-own), written in React with z0's own list, form and actions | a part of your own in the middle of one of z0's screens, or one of them replaced |
 | the list of a resource with its search, filters, order and columns ([below](#the-list)), and each record; a field the person may not see is not there | a filter kept under a name, a choice of columns that outlives the visit, choosing several rows |
 | the actions of a record, its delete, restore and erase, from the record and from its row ([below](#a-record-and-its-actions)) | starting a flow by hand |
-| the rules in sentences, what a new version of one changes, asking for the approval of a second person and giving it ([below](#rules-and-approvals)) | writing a rule in the page; asking for the approval of a new record or of an edit |
+| five rules to choose from for a new resource, the rules in sentences, what a new version of one changes, asking for the approval of a second person and giving it ([below](#rules-and-approvals)) | writing a line of a rule in the page; asking for the approval of a new record or of an edit |
 | a form for a new record, for an edit and for what an action takes ([below](#the-forms)) | several records in one form (the lines of an order), a new customer from within the form of an order, opening a file |
 | light and dark, a theme stored as data, Inter hosted by the application | another font of your choice, a screen to edit the theme |
 | a desk and a phone, the keyboard, words for each thing that can go wrong | |
@@ -216,15 +216,49 @@ A row is its key in words and what its conditions say: "Somebody asks to approve
 - A condition the page has no words for is shown as it is written, and is never left out. A character that nobody sees (a mark of no width, a space of another kind) is written out by its number: "a⟨U+200B⟩b".
 - What the save warned of is behind "Notes for whoever writes the next version". The rule works as it is written: nothing has to be done.
 
+### Choosing who may use a resource
+
+A resource with no rule in force is closed: nobody may use it, not even an owner. Whoever may write its rule, the owners in core's first tables, sees it in the menu all the same, "not open yet", and Rules lists what is closed before anything else.
+Anybody else is told by the page at its address that an owner has to choose, and their page names no closed resource.
+
+**An owner chooses one of five rules**, each said in a sentence, and none is ticked:
+
+| The rule | Who signs in | An owner |
+|---|---|---|
+| Owners only | sees nothing | sees and changes all |
+| Each their own | makes records, and sees, changes and deletes what they made | the same |
+| Read all, change your own | reads all, and changes and deletes what they made | the same |
+| Everybody reads, owners write | reads all | the same |
+| Everybody together | reads, makes and changes all | also deletes |
+
+- **"Everybody" and "an owner" may be the people in a list.** "Everybody" is whoever signs in, or only the people in a list; what an owner may do, the people in a list may do too.
+  A list is a resource of yours with an edge to the user, such as a member of the staff, and an `Enum` of it may narrow it: "Position: Manager".
+- **Each action of the resource is asked about**, and the closed answer is ticked: an owner takes it, and the record is not changed any more in the state it leads to. Under "Everybody together", where the resource keeps its [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record), somebody who did not write the record may take it instead.
+  An AI never takes one, whomever it works for.
+- **Every line names its operations**, but the one of the owners. So an action that you add to the resource later is the owners' until a rule gives it to others.
+- **The choice puts nothing in force.** It saves a version of the whole rule, as a program would, and leads to its page, which says it in sentences made from what was saved. "Put in force…" is there. Over a rule that is in force it is a whole new version: no line of the old one is kept in it.
+- A version says that it is one of the five only where the page makes the same table again from it, to the letter. What its reason claims counts for nothing.
+
+**Whoever may write the list lets people in**, and themselves first. So a list is offered only where the rule in force of that list says plainly that nobody but an owner may make a record of it, change it, bring it back or take an action with it.
+
+- A list whose rule lets others write it is not offered, nor one that has no rule in force. Where a line depends on something else (a person by name, a flow, a module, another count) the page cannot tell, says so, and does not offer it either.
+- An AI that works for an owner may write such a list, for it may do what its owner may. The page says that too.
+- The rule of the list may change afterwards. So the page of a version that is not in force yet says who may write each list it leans on, whoever wrote the version, and the page of a new rule for the list says which rules lean on it when the rule lets others write it.
+- It reads the rules, and no code: what a plugin of yours writes by itself as a confirmed fact ([`Confirms`](policy-reference.md#a-fact-a-module-checked-itself)) asks no rule, and the page does not see it.
+
+**The five are for resources of your own.** What a module brings has its own rule. And they ask whether somebody is a person or an AI: in an application whose sign-in does not say so ([auth.md](auth.md#who-is-calling-the-kind)) they would let nobody in, and the page says that and offers what is left.
+
+**Where none fits**, "have an AI write it" gives the words to copy: the resource, where it is written how a rule is saved, and that the AI stops before the rule is in force.
+
 ### How a rule is changed
 
-No page writes a rule, and "Name and description" changes what it is called. To change what it says, ask your AI, or whoever writes your programs: "Bob may approve invoices up to 100". They save a new version through the API or MCP ([start.md](start.md#4-change-a-rule-while-the-app-runs), [policy.md](policy.md)).
+"Choose another rule" on its page, as above; "Name and description" changes what it is called. For anything else ask your AI, or whoever writes your programs: "Bob may approve invoices up to 100". They save a new version through the API or MCP ([start.md](start.md#4-change-a-rule-while-the-app-runs), [policy.md](policy.md)).
 A changed seed of your repository, or of a module, becomes one at the next start.
 
 - **A new version changes nothing until it is put in force.** Until then it says "Not in force", and its rule, the list of the rules and the menu say that a newer version is not in force.
 - That is said of every version that is newer than the one in force. One that was in force and was left is said so too, but to whoever may read [the audit trail](audit.md), which tells the page which those are.
 - **Read what it would change, then press "Put in force…"** on its page. An AI needs [the yes of a person](policy.md#approvals) for that.
-- **"Written by" names the agent** where it had a token of its own. "Through a program" is said of whatever used the sign-in of a person, an AI too: z0 cannot tell them apart ([auth.md](auth.md#who-is-calling-the-kind)).
+- **"Written by" names the agent** where it had a token of its own. "Through a program" is said of whatever else used the sign-in of a person, an AI too: z0 cannot tell them apart ([auth.md](auth.md#who-is-calling-the-kind)). It is not said of one of the five rules, which the page itself writes.
 
 **A new version is judged by its difference.** Its page shows each row that is new, taken away or changed, as it is now and as it would be, and counts those that stay.
 In a table of values, where the first line that fits decides, a new line says where it stands. "Put in force…" shows the same before the yes, and so does "Go back to this…" on an older one.
@@ -617,8 +651,9 @@ The page carries one JSON document, `<script type="application/json" id="z0-ui">
 
 - the version of the config: `1`. A bundle refuses another, and says so on the page; it goes up when a bundle that is published could not read the config any more;
 - the name of the application, the breakpoint, the prefix, the API path and the files;
-- who is signed in: their name, the id of the actor, by which the page knows what is theirs, and their mark;
+- who is signed in: their name, the id of the actor, by which the page knows what is theirs, their mark, and what the sign-in says they are (`kind`: a person, an agent, a service, or unknown);
 - whether the application has a resource of its own at all, and one entry for each resource that this person may list, with its path, what it is called and the columns and groups said for it ([above](#what-you-say-in-go));
+- the lists of the application that have no rule in force (`closed`), for whoever may write one, and for nobody else;
 - the menus with the drawings of their icons, pages, slots and labels;
 - the lists of the system that this person may open and that their menu does not have, by which the page reads the names of people;
 - the path of the `login`, and `logout` and `account` when the application gave them.
@@ -663,6 +698,7 @@ On each request the page handler asks `z0.Allowed` whether the person of the ses
 
 - A refusal, a question that cannot be answered and a request with no Principal each leave the entry out.
   So a resource the person may not list has neither its link nor its title in the page, nor a word of what is said of it (`config.resources` has only those the person may list).
+- **One with no rule in force is there for whoever may write a rule**, by the same question about a new `decision` and a new `decision_version`, and is marked as not open yet. Which those are is read from the rules, as that person, when a resource of yours has an answer that no row decided.
 - It copies the config and asks once for each resource, remembered for that request only: nothing is kept from one request to the next.
 - **The filtered menu is navigation, not confidentiality.** It spares a person links that would only lead to a refusal, and it hides nothing from them.
   The API description (`/openapi.json`, `/catalogue.json`, and `GET /` under the API path) still names every resource, with its plural and its Comment, to any signed-in person. **So a Comment is never a place for a secret.**

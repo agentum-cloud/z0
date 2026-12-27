@@ -285,7 +285,7 @@ func fullGateRunsEveryStep(t *testing.T, runs [][]string) {
 	}
 }
 
-// TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app, the example of the README, the sign-in, the rules and a page of an app's own are tested in
+// TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app, the example of the README, the sign-in, the rules, a page of an app's own and a rule that is chosen are tested in
 // Chromium and in WebKit, and what only Chromium can do in it; with one, in that one, and only it has to be installed. Each go test has the time limit of the other tests, said, and not
 // the ten minutes of go. The parts CI runs on machines of their own (check.yml) are, together, both browsers, once each.
 func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
@@ -307,6 +307,7 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 			b + " 7m examples/identity ^(TestTheSignInInABrowser)$",
 			b + " 7m examples/erp ^(TestTheRulesInABrowser)$",
 			b + " 7m examples/ui-page ^(TestTheBoardInABrowser)$",
+			b + " 7m contrib/ui ^(TestARuleIsChosenInABrowser)$",
 		}
 	}
 	// what z0 init makes is served over http://localhost, from which WebKit keeps no Secure cookie; and WebKit has no authenticator for the passkeys after a move
@@ -325,7 +326,7 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 		t.Run(c.name, func(t *testing.T) {
 			dir, stubs := t.TempDir(), t.TempDir()
 			for base, files := range map[string]map[string]string{
-				dir: {"bin/check": string(script), "go.mod": "module m\n", "examples/orders/go.mod": "module o\n", "examples/identity/go.mod": "module i\n", "examples/erp/go.mod": "module e\n", "examples/ui-page/go.mod": "module u\n", "cmd/z0/main.go": "package main\n", "contrib/ui/web/node_modules/x": ""},
+				dir: {"bin/check": string(script), "go.mod": "module m\n", "examples/orders/go.mod": "module o\n", "examples/identity/go.mod": "module i\n", "examples/erp/go.mod": "module e\n", "examples/ui-page/go.mod": "module u\n", "contrib/ui/go.mod": "module c\n", "cmd/z0/main.go": "package main\n", "contrib/ui/web/node_modules/x": ""},
 				stubs: {
 					"go": `#!/bin/sh
 [ "$1" != env ] || { echo "$STUBS"; exit 0; }

@@ -3,7 +3,7 @@
 
 // What the screens of a rule and of an approval read: the record itself first, whose refusal is the screen's, and then what stands beside it, which may be
 // missing and is then said to be.
-import { type Doc, type Hypermedia, type Listing, type Result, link } from '../sdk'
+import { type Control, type Doc, type Hypermedia, type Listing, type Result, type WriteMethod, link } from '../sdk'
 import { ACTIVATE, type Asked, VOTES, askedOf, createOf, isActivate } from './approvals'
 import type { RuleChange } from './actions'
 import { isTold, member, textOf } from './fields'
@@ -49,6 +49,8 @@ export interface RuleRead {
   readonly active?: Version
   /** The versions that were in force once, as far as this person may know. */
   readonly left?: ReadonlySet<string>
+  /** They may write another version. */
+  readonly mayWrite?: true
 }
 
 /** Whether a table is one of values, which it says itself: a permission gives an `effect`. */
@@ -85,7 +87,7 @@ async function withVersions(hm: Hypermedia, holder: Holder, rule: Doc, signal: A
   const among = versions.find((version) => version.id === id)
   const doc = among === undefined && id !== '' ? await beside(hm, `${list}/${id}`, signal) : undefined
   const active = among ?? (doc === undefined ? undefined : { id, doc })
-  return { holder, rule, versions, ...(active === undefined ? {} : { active }) }
+  return { holder, rule, versions, ...(active === undefined ? {} : { active }), ...(createOf(read.data.controls) === undefined ? {} : { mayWrite: true as const }) }
 }
 
 // `async`, as every read of a screen: a path the SDK refuses is a failed screen, not a throw in the effect.
@@ -125,6 +127,52 @@ export async function waitingRules(hm: Hypermedia, mayTrail: boolean): Promise<R
   if (!rules.ok || !versions.ok) return undefined
   const all = itemsOf(versions)
   return new Set(rules.data.items.filter((rule) => waitingOf(rule, all.filter((version) => textOf(version, 'decision_id') === textOf(rule, 'id')), left).length > 0).map((rule) => textOf(rule, 'id')))
+}
+
+/** How many tables are asked for at a time. */
+const AT_A_TIME = 50
+
+/**
+ * The rule in force of each resource, by the resource: the whole table, or undefined where this person may not read it. The path is not asked for: it names the
+ * read, for whoever keeps it (load.ts).
+ */
+export async function readInForce(hm: Hypermedia, _path: string, signal: AbortSignal): Promise<Result<ReadonlyMap<string, unknown>>> {
+  const rules = await hm.list(`${RULES}?limit=200`, { pages: 10, signal })
+  if (!rules.ok) return rules
+  const active = new Map(rules.data.items.flatMap((rule) => (textOf(rule, 'resource') === '' || textOf(rule, 'active_version_id') === '' ? [] : [[textOf(rule, 'active_version_id'), textOf(rule, 'resource')] as const])))
+  const [ids, tables] = [[...active.keys()], new Map<string, unknown>()]
+  for (let from = 0; from < ids.length; from += AT_A_TIME) {
+    const query = new URLSearchParams({ id_in: ids.slice(from, from + AT_A_TIME).join(','), limit: String(AT_A_TIME) })
+    // (a page is cut by its size too: each goes on until there is no more)
+    for (let next: string | undefined = ''; next !== undefined; ) {
+      if (next !== '') query.set('cursor', next)
+      const read = await hm.json(`${RULE_VERSIONS}?${query.toString()}`, { signal })
+      if (!read.ok) return read
+      for (const version of itemsOf(read)) tables.set(active.get(textOf(version, 'id')) ?? '', member(version, 'table'))
+      next = typeof read.data === 'object' && read.data !== null && 'next' in read.data && typeof read.data.next === 'string' && read.data.next !== '' && read.data.next !== next ? read.data.next : undefined
+    }
+  }
+  return { ...rules, data: new Map([...active.values()].map((resource) => [resource, tables.get(resource)])) }
+}
+
+/** What the page that chooses a rule reads: the rule there is, when there is one, and the controls that make a rule and a version of one, for whoever may. */
+export interface ChoiceRead {
+  readonly rule?: RuleRead
+  readonly makeRule?: Control<WriteMethod>
+  readonly makeVersion?: Control<WriteMethod>
+}
+
+/** The path is that of the rules, asked for the one of a resource, with `#trail` behind it as of `readRule`. */
+export async function readChoice(hm: Hypermedia, address: string, signal: AbortSignal): Promise<Result<ChoiceRead>> {
+  const [path = '', trail] = address.split('#')
+  const [rules, versions] = await Promise.all([hm.list(path, { pages: 1, signal }), hm.list(`${RULE_VERSIONS}?limit=1`, { pages: 1, signal })])
+  if (!rules.ok) return rules
+  if (!versions.ok) return versions
+  const [rule] = rules.data.items
+  const read = rule === undefined ? undefined : await readRule(hm, `${RULES}/${textOf(rule, 'id')}${trail === undefined ? '' : `#${trail}`}`, signal)
+  if (read?.ok === false) return read
+  const [makeRule, makeVersion] = [createOf(rules.data.controls), createOf(versions.data.controls)]
+  return { ...rules, data: { ...(read === undefined ? {} : { rule: read.data }), ...(makeRule === undefined ? {} : { makeRule }), ...(makeVersion === undefined ? {} : { makeVersion }) } }
 }
 
 /** One version, and its rule when this person may read it. */

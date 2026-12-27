@@ -7,6 +7,7 @@ import type { ComponentType } from 'react'
 import { Invited } from './components/invited'
 import { ApprovalView, ApprovalsView } from './views/approval'
 import { FlowView, FlowsView } from './views/flow'
+import { RuleChoice } from './views/rule-choice'
 import { RunView, RunsView } from './views/flow-run'
 import { RuleVersionView, RuleView, RulesView } from './views/rule'
 import { SettingsView } from './views/settings'
@@ -14,6 +15,8 @@ import { SettingsView } from './views/settings'
 interface Views {
   readonly list?: ComponentType<{ plural: string; title: string }>
   readonly record?: ComponentType<{ plural: string; id: string; title: string }>
+  /** The page of a new one, in place of the form. */
+  readonly fresh?: ComponentType<{ plural: string; title: string; one: string }>
   /** The list a person comes to its records from, when it is not its own: the versions of a rule stand on the page of the rule. */
   readonly under?: string
   /**
@@ -26,7 +29,7 @@ interface Views {
 const VIEWS: Readonly<Record<string, Views>> = {
   approval_requests: { list: ApprovalsView, record: ApprovalView },
   approvals: { under: 'approval_requests', only: true },
-  decisions: { list: RulesView, record: RuleView },
+  decisions: { list: RulesView, record: RuleView, fresh: RuleChoice },
   decision_versions: { record: RuleVersionView, under: 'decisions' },
   flows: { list: FlowsView, record: FlowView },
   flow_versions: { record: RuleVersionView, under: 'flows' },

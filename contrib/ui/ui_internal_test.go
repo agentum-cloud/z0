@@ -110,7 +110,7 @@ func TestAHostileStringInTheConfigStaysDataInItsElement(t *testing.T) {
 	c.Pages = []pageConfig{{Path: "/x", Title: hostile}}
 	u.config = c
 	rec := httptest.NewRecorder()
-	u.serve(rec, httptest.NewRequest("GET", "/app", nil), nil)
+	u.serve(rec, httptest.NewRequest("GET", "/app", nil), nil, nil)
 	body := rec.Body.String()
 	start := strings.Index(body, slotOpen)
 	if start < 0 {

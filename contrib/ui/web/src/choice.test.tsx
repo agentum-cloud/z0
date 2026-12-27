@@ -1,0 +1,148 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// @vitest-environment jsdom
+// What nobody may use yet, and the page that chooses its first rule, in the whole app over a service that holds what is sent to it. The way of the owner through a
+// real app is e2e/choose.spec.ts; here is what a real app does not do: a save that fails half way, one that keeps something else, a sign-in that says nothing.
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import golden from '../../testdata/config.golden.json'
+import { standInForABrowser } from './__fixtures__/browser'
+import { type Answer, type Asked, collectionOf, notOpen, problemOf, serve } from './__fixtures__/service'
+import { App } from './app'
+import type { UIConfig } from './config'
+import { ruledOf, tableOf } from './logic/templates'
+
+type Json = Readonly<Record<string, unknown>>
+const uuid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
+const [RULE, VERSION] = [uuid(3), uuid(11)]
+const INVOICES = { path: '/invoices', label: 'Invoices', one: 'invoice' }
+/** The body of a request, which every write of these pages has. */
+const bodyOf = ({ body }: RequestInit): Json => JSON.parse(typeof body === 'string' ? body : '{}') as Json
+const RULES = { path: '/decisions', label: 'Rules', one: 'rule' }
+
+const config: UIConfig = {
+  ...golden,
+  closed: {},
+  name: 'Shop',
+  resources: {},
+  menus: [{ group: '', icon: '', system: false, links: [INVOICES] }, { group: '', icon: '', system: true, links: [RULES] }],
+  lists: [{ path: '/decision_versions', label: 'Versions of the rules', one: 'version of a rule' }],
+}
+/** The page of whoever may write a rule; that of anybody else does not say what is closed. */
+const owner: UIConfig = { ...config, closed: { invoice: INVOICES } }
+
+const STATUS = { name: 'status', type: 'string', default: 'new', options: ['new', 'approved'], strict: true }
+const usual = ['list', 'get', 'create', 'update', 'patch', 'delete', 'restore', 'erase'].map((name) => ({ id: `${name}_invoice`, name, op: name, resource: 'invoice', path: name === 'list' || name === 'create' ? '/invoices' : '/invoices/{id}', effect: ['list', 'get'].includes(name) ? 'read' : 'write', ...(name === 'create' ? { fields: [STATUS] } : {}) }))
+const CATALOGUE = {
+  resources: [{ name: 'invoice', fields: [] }],
+  operations: [...usual, { id: 'approve_invoice', name: 'approve', op: 'patch', resource: 'invoice', path: '/invoices/{id}/approve', effect: 'write', sets: 'status', to: 'approved' }],
+}
+
+const create = (href: string) => ({ create: { method: 'POST', href, type: 'application/json', fields: [] } })
+
+beforeEach(() => {
+  standInForABrowser()
+  window.innerWidth = 1280
+})
+afterEach(cleanup)
+
+/** Opens a page of the app over a service that keeps what is made, as `keep` has it. */
+function open(path: string, { with: with_ = owner, keep = (body) => body, refuse = () => undefined, mayWrite = true }: { with?: UIConfig; keep?: (body: Json) => Json; refuse?: (asked: Asked, times: number) => Answer | undefined; mayWrite?: boolean } = {}) {
+  window.history.replaceState(null, '', `/app${path}`)
+  const made = new Map<string, Json>()
+  let times = 0
+  const { transport, asked } = serve((a) => {
+    if (a.init.method !== 'GET') {
+      const refused = refuse(a, ++times)
+      if (refused !== undefined) return refused
+      const id = a.path === '/decisions' ? RULE : VERSION
+      const record = { ...keep(bodyOf(a.init)), id, version: 1, created_kind: 'person', created_by: golden.user.id, created_at: '2026-12-27T10:00:00Z' }
+      made.set(`${a.path}/${id}`, record)
+      return { status: 201, body: { _links: { self: { href: `${a.path}/${id}` } }, ...record } }
+    }
+    const record = made.get(a.path)
+    if (record !== undefined) return { body: { _links: { self: { href: a.path } }, _fields: [], _controls: { patch: { method: 'PATCH', href: a.path, type: 'application/merge-patch+json' } }, ...record } }
+    switch (a.path) {
+      case '/catalogue.json':
+        return { body: CATALOGUE }
+      case '/decisions':
+      case '/decision_versions':
+        return collectionOf(a.path, [], [...made].flatMap(([at, one]) => (at.startsWith(`${a.path}/`) ? [one] : [])), undefined, mayWrite ? create(a.path) : {})
+      default:
+        return a.path.startsWith('/invoices') ? notOpen() : problemOf(404, 'Not Found', 'no such record', 'not_found')
+    }
+  })
+  render(<App config={with_} transport={transport} />)
+  return () => asked.filter(({ init }) => init.method !== 'GET').map(({ path: to, init }) => ({ path: to, body: bodyOf(init) }))
+}
+const main = () => document.querySelector('main')?.textContent ?? ''
+const radio = (name: RegExp) => screen.findByRole('radio', { name })
+const next = () => { fireEvent.click(screen.getByRole('button', { name: 'Next: read the rule' })) }
+
+describe('a list with no rule in force', () => {
+  it('leads whoever may write one to the choice, and says so in the menu', async () => {
+    open('/invoices')
+    expect((await screen.findByRole('heading', { name: 'Invoices are not open yet' })).tagName).toBe('H2')
+    expect(screen.getByRole('link', { name: 'Choose who may use them' }).getAttribute('href')).toBe('/app/decisions/new?resource=invoice')
+    expect(within(screen.getByRole('navigation', { name: 'Main menu' })).getByRole('link', { name: 'Invoices not open yet' })).toBeTruthy()
+  })
+
+  it('tells anybody else whom to wait for, on the page of the list, of a record and of a new one', async () => {
+    for (const path of ['/invoices', `/invoices/${uuid(1)}`, '/invoices/new']) {
+      open(path, { with: { ...config, menus: [] } })
+      await screen.findByRole('heading', { name: 'Invoices are not open yet' })
+      expect(main()).toContain('An owner of Shop has to choose who may use them.')
+      expect(screen.queryByRole('link', { name: 'Choose who may use them' })).toBeNull()
+      cleanup()
+    }
+  })
+})
+
+describe('the choice of a rule', () => {
+  it('saves the whole of the rule that was chosen, puts nothing in force, and shows what the service kept', async () => {
+    const other = tableOf(ruledOf(CATALOGUE), { template: 'read' })
+    const writes = open('/decisions/new?resource=invoice', { keep: (body) => ('table' in body ? { ...body, table: other } : body) })
+    expect(screen.queryAllByRole('radio', { checked: true })).toEqual([])
+    fireEvent.click(await radio(/^Each their own/))
+    next()
+    await screen.findByRole('heading', { level: 1, name: 'Invoice, version 1' })
+    const chosen = tableOf(ruledOf(CATALOGUE), { template: 'own' })
+    expect(writes()).toEqual([
+      { path: '/decisions', body: { name: 'who-may-use-invoices', resource: 'invoice' } },
+      { path: '/decision_versions', body: { decision_id: RULE, table: chosen, reason: 'Chosen on a page of the app: Each their own' } },
+    ])
+    // a table that is not the one that was chosen: the words are of its lines, and so is its name, whatever its reason says
+    await waitFor(() => { expect(main()).toContain('“Everybody reads, owners write”, one of the ready-made rules') })
+    expect(main()).toMatch(/a person or an AI asks to read an invoice/i)
+    expect(main()).not.toContain('that they made')
+  })
+
+  it('goes on where it stopped: a version that could not be saved makes no second rule', async () => {
+    const writes = open('/decisions/new?resource=invoice', { refuse: (_, times) => (times === 2 ? problemOf(422, 'Unprocessable', 'the table is refused', 'hook_refused') : undefined) })
+    fireEvent.click(await radio(/^Owners only/))
+    next()
+    await screen.findByText('the table is refused')
+    next()
+    await screen.findByRole('heading', { level: 1, name: 'Invoice, version 1' })
+    expect(writes().map(({ path }) => path)).toEqual(['/decisions', '/decision_versions', '/decision_versions'])
+  })
+
+  it('offers no rule that would let nobody in, where the sign-in does not say what somebody is', async () => {
+    open('/decisions/new?resource=invoice', { with: { ...owner, user: { ...owner.user, kind: 'unknown' } } })
+    await waitFor(() => { expect(main()).toContain('The ready-made rules let only a person take a step such as “approve”, so nobody could.') })
+    expect(screen.queryAllByRole('radio')).toEqual([])
+    expect(main()).toContain('What to give to your AI')
+    expect(screen.queryByRole('button', { name: 'Next: read the rule' })).toBeNull()
+  })
+
+  it('offers none for a part that brought its own rule, and says who may write one', async () => {
+    open('/decisions/new?resource=invoice', { with: config })
+    await waitFor(() => { expect(main()).toContain('This belongs to a part that the app was built with') })
+    expect(screen.queryAllByRole('radio')).toEqual([])
+    cleanup()
+    open('/decisions/new?resource=invoice', { mayWrite: false })
+    await waitFor(() => { expect(main()).toContain('You may not write this rule. Ask an owner of the app.') })
+    expect(screen.queryByRole('button', { name: 'Next: read the rule' })).toBeNull()
+  })
+})

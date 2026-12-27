@@ -78,10 +78,11 @@ export function serve(answer: (asked: Asked) => Answer | Promise<Answer>): { fet
   return { fetch, transport: createTransport({ baseUrl: BASE, fetch }), asked }
 }
 
-/** A problem document (docs/hypermedia.md section 7). */
+/** A problem document (docs/hypermedia.md section 7). A rule that refuses is named with its line, as the service does; `notOpen` is the refusal where there is none. */
 export function problemOf(status: number, title: string, detail: string, code = 'forbidden'): Answer {
-  return { status, body: { status, title, detail, code } }
+  return { status, body: { status, title, detail, code, ...(code === 'forbidden' ? { decision: 'a-rule', row: 'default' } : {}) } }
 }
+export const notOpen = (): Answer => ({ status: 403, body: { status: 403, title: 'Forbidden', detail: 'a policy refused the request', code: 'forbidden' } })
 
 /** A collection document of a resource whose path is `path`: its fields, its rows (each given its `self`), and the next page when asked. */
 export function collectionOf(path: string, fields: readonly object[], items: readonly Record<string, unknown>[], more?: string, controls?: object): Answer {

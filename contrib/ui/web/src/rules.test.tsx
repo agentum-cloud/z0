@@ -219,7 +219,7 @@ describe('a rule', () => {
     const said = await screen.findByRole('note')
     expect(said.textContent).toContain('Version 3 is newer, and not in force')
     expect(within(said).getByRole('link').getAttribute('href')).toBe(`/app/decision_versions/${THIRD}`)
-    expect(main()).toContain('No page of the app writes a rule.')
+    expect(main()).toContain('You choose one of the ready-made rules, or an AI writes one in your words.')
     cleanup()
     open(`/decision_versions/${THIRD}`, service())
     await waitFor(() => { expect(main()).toContain('Not in force') })

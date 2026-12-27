@@ -157,7 +157,7 @@ export function activateAction(control: Control<WriteMethod>, { version, title, 
     asks: true,
     removes: false,
     body: { active_version_id: version },
-    says: { title: t(back ? 'rule.ask-back' : 'rule.ask-activate', { name: title }), yes: t(back ? 'rule.go-back' : 'rule.activate'), done: t('rule.activated', { name: title }), lines: [t(flow ? 'flow.ask-what' : 'rule.ask-what'), ...(typeof change === 'string' ? [t(`rule.${change}`)] : [])], ...(typeof change === 'string' ? {} : { change }) },
+    says: { title: t(back ? 'rule.ask-back' : 'rule.ask-activate', { name: title }), yes: t(back ? 'rule.go-back' : 'rule.activate'), done: t('rule.activated', { name: title }), lines: [t(flow ? 'flow.ask-what' : typeof change === 'object' && change.resource !== undefined && change.before === undefined ? 'rule.ask-first' : 'rule.ask-what'), ...(typeof change === 'string' ? [t(`rule.${change}`)] : [])], ...(typeof change === 'string' ? {} : { change }) },
     then,
     ofScreen: true, // (what it would change is of the version that was in force when the page was read)
   }

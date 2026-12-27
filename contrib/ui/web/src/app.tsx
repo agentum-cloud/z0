@@ -10,6 +10,7 @@ import { passSecondPressOver } from './lib/second-press'
 import { MeContext } from './logic/actors'
 import { HypermediaContext, markedAs } from './logic/client'
 import { PersonContext, dropDraftOfOthers } from './logic/drafts'
+import { type Facts, FactsContext, closedAt } from './logic/facts'
 import { words } from './logic/fields'
 import { applyMode, readMode, watchDevice } from './logic/mode'
 import { onesOf, saidOf, titlesOf } from './logic/names'
@@ -39,11 +40,17 @@ const NO_PAGES: Readonly<Record<string, ComponentType>> = {}
  */
 export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   const menus = useMemo(() => cleanMenu(config.prefix, config.menus), [config.prefix, config.menus])
+  const facts = useMemo((): Facts => ({
+    name: config.name,
+    unknown: config.user.kind === 'unknown',
+    own: Object.entries(config.resources).flatMap(([resource, { system, link }]) => (system ? [] : [{ resource, path: link.path, label: link.label }])),
+    closed: Object.entries(config.closed ?? {}).map(([resource, { path, label }]) => ({ resource, path, label })),
+  }), [config.name, config.user.kind, config.resources, config.closed])
   /** Every list this person may open: those of the menu, whose other places are pages of the application, and those that are left out of it. */
   const lists = useMemo(() => {
-    const links = [...menus.flatMap((menu) => menu.links).filter((link) => link.one !== ''), ...(config.lists ?? [])]
+    const links = [...menus.flatMap((menu) => menu.links).filter((link) => link.one !== '' && closedAt(facts, link.path) === undefined), ...(config.lists ?? [])]
     return [...links, ...Object.values(config.resources).flatMap(({ link }) => (links.some(({ path }) => path === link.path) ? [] : [link]))]
-  }, [menus, config.resources, config.lists])
+  }, [menus, facts, config.resources, config.lists])
   const hm = useMemo(() => {
     const client = createHypermedia(markedAs(config.user.mark, transport ?? createTransport({ baseUrl: config.api })))
     for (const { path, one, label } of lists) {
@@ -68,7 +75,7 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   if (entry !== undefined && entry !== from) setFrom(entry)
   const isHidden = 'plural' in route && Object.values(config.resources).some(({ hidden, link }) => hidden && link.path === `/${route.plural}`)
   const place = isHidden && entry === undefined && from !== undefined ? `${from}/` : at
-  const linkOf = (plural: string) => lists.find((link) => link.path === `/${plural}`)
+  const linkOf = (plural: string) => [...lists, ...Object.values(config.closed ?? {})].find((link) => link.path === `/${plural}`)
   /** What the menu calls a list, else its plural in words. */
   const listTitle = (plural: string): string => linkOf(plural)?.label ?? words(plural)
   const oneOf = (plural: string): string => linkOf(plural)?.one ?? t('form.one')
@@ -101,10 +108,12 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
           <LoginContext value={config.login}>
             <TitleContext value={setSaid}>
               <MeContext value={me}>
-                <Shell config={config} menus={menus} path={path ?? ''} place={place} trail={trail}>
-                  <RoutePage route={route} config={config} pages={pages} menus={menus} own={own} listTitle={listTitle} oneOf={oneOf} />
-                  <ActionOutcomes />
-                </Shell>
+                <FactsContext value={facts}>
+                  <Shell config={config} menus={menus} path={path ?? ''} place={place} trail={trail}>
+                    <RoutePage route={route} config={config} pages={pages} menus={menus} own={own} listTitle={listTitle} oneOf={oneOf} />
+                    <ActionOutcomes />
+                  </Shell>
+                </FactsContext>
               </MeContext>
             </TitleContext>
           </LoginContext>

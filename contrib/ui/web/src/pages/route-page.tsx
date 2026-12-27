@@ -49,8 +49,10 @@ export function RoutePage({ route, config, pages, menus, own, listTitle, oneOf }
       const { record: Own = Record, under = route.plural } = viewsOf(route.plural, own)
       return <Own key={route.plural} plural={route.plural} id={route.id} title={listTitle(under)} />
     }
-    case 'new':
-      return <New key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} />
+    case 'new': {
+      const { fresh: Own = New } = viewsOf(route.plural, own)
+      return <Own key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} />
+    }
     case 'edit':
       return <Edit key={route.id} plural={route.plural} id={route.id} title={listTitle(route.plural)} />
     case 'page': {

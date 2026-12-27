@@ -83,7 +83,7 @@ test('the owner signs in by the code of the inbox, approves an invoice and invit
   await system.click()
   await menu(page).getByRole('link', { name: 'Rules 1 has a newer version that is not in force' }).click()
   await expect(main(page).getByRole('list', { name: 'Who may do what' }).getByRole('listitem').filter({ hasText: 'A newer version is not in force' })).toHaveText([/^Invoice/])
-  await expect(main(page)).toContainText('No page of the app writes a rule.')
+  await expect(main(page)).toContainText('You choose one of the ready-made rules, or an AI writes one in your words.')
   await main(page).getByRole('link', { name: 'Invoice', exact: true }).click()
   await expect(main(page).getByRole('note')).toContainText('Version 2 is newer, and not in force')
   // a new description of the rule is no word on the version, which waits on; the first is the app's own, in words

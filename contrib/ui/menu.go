@@ -11,6 +11,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"path"
 	"slices"
 	"strings"
@@ -192,29 +193,75 @@ func oneOf(resource, title string) string {
 	return strings.Join(words, " ")
 }
 
-// mayOf says whether the rules answer a question about p with yes. Each is asked once for the request, with ask ([z0.Allowed]). One that cannot be answered is
-// a no; one that fails for a reason other than a refusal (the database, a cancelled context) is logged, with the name of the resource only.
-func mayOf(ctx context.Context, p z0.Principal, ask func(context.Context, z0.Request, z0.Principal) error) func(need) bool {
-	may := map[need]bool{}
-	return func(n need) bool {
-		yes, asked := may[n]
+// answersOf is what the rules answer to a question about p. Each is asked once for the request, with ask ([z0.Allowed]); one that fails for a reason other than a
+// refusal (the database, a cancelled context) is logged, with the name of the resource only.
+func answersOf(ctx context.Context, p z0.Principal, ask func(context.Context, z0.Request, z0.Principal) error) func(need) error {
+	answers := map[need]error{}
+	return func(n need) error {
+		err, asked := answers[n]
 		if !asked {
-			err := ask(ctx, n.request(p), p)
+			err = ask(ctx, n.request(p), p)
 			if err != nil && !errors.Is(err, z0.ErrForbidden) {
 				slog.WarnContext(ctx, "ui: the menu could not ask what a person may do with a resource, so what needs it is left out", "resource", n.resource)
 			}
-			yes = err == nil
-			may[n] = yes
+			answers[n] = err
 		}
-		return yes
+		return err
 	}
 }
 
-// shownTo are the entries a person is shown: those whose every question is answered with yes.
-func shownTo(entries []menuEntry, may func(need) bool) []menuEntry {
+// mayOf says whether an answer is yes: one that could not be given is a no.
+func mayOf(answer func(need) error) func(need) bool {
+	return func(n need) bool { return answer(n) == nil }
+}
+
+// closedFor are the application's own resources that have no rule in force, by name, for whoever may write one: they are nobody's yet, and that is said to the
+// person who can change it and to nobody else. A question that no row decided may be of a resource whose rules are silent on this person, so which of them have
+// a rule is read, as this person, from the rules; where that cannot be read, none is said to be closed.
+func (u *UI) closedFor(r *http.Request, api http.Handler, answer func(need) error) map[string]linkConfig {
+	var names []string
+	for name, c := range u.config.Resources {
+		if !c.System && errors.Is(answer(need{name, z0.OpList}), z0.ErrUndetermined) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 || answer(need{"decision", z0.OpCreate}) != nil || answer(need{"decision_version", z0.OpCreate}) != nil {
+		return nil
+	}
+	closed := map[string]linkConfig{}
+	for _, name := range names {
+		closed[name] = u.config.Resources[name].Link
+	}
+	for next := "/decisions?limit=200"; next != ""; { // one for each resource of the application, core's too, and its tables of values
+		var page struct {
+			Items []struct {
+				Resource string
+				Active   string `json:"active_version_id"`
+			}
+			Next string
+		}
+		if !readAs(r, api, next, "application/json", &page) {
+			slog.WarnContext(r.Context(), "ui: the menu could not read which resources have a rule in force, so it does not say which have none")
+			return nil
+		}
+		for _, rule := range page.Items {
+			if rule.Active != "" {
+				delete(closed, rule.Resource)
+			}
+		}
+		if next = ""; page.Next != "" {
+			next = "/decisions?limit=200&cursor=" + url.QueryEscape(page.Next)
+		}
+	}
+	return closed
+}
+
+// shownTo are the entries a person is shown: those whose every question is answered with yes, and the lists that are closed (see [UI.closedFor]).
+func shownTo(entries []menuEntry, may func(need) bool, closed map[string]linkConfig) []menuEntry {
 	var shown []menuEntry
 	for _, e := range entries {
-		if !slices.ContainsFunc(e.asks(), func(n need) bool { return !may(n) }) {
+		_, isClosed := closed[e.resource] // (a page of the application has no resource: what it needs is not there yet)
+		if isClosed || !slices.ContainsFunc(e.asks(), func(n need) bool { return !may(n) }) {
 			shown = append(shown, e)
 		}
 	}
@@ -254,7 +301,7 @@ func menusOf(shown []menuEntry) []menuConfig {
 }
 
 // resourcesFor is what the config says of the resources that a person may list. Of the others it says nothing, not even that they are there: the names of the
-// columns and the groups are the application's words.
+// columns and the groups are the application's words. (Of one that is closed it says the link, to whoever may open it: see [UI.closedFor].)
 func (u *UI) resourcesFor(may func(need) bool) map[string]resourceConfig {
 	theirs := map[string]resourceConfig{}
 	for name, r := range u.config.Resources {

@@ -12,6 +12,7 @@ import { Link } from '../components/link'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { Rows } from '../components/rows'
 import { Flow } from '../components/flow'
+import { PeopleLetIn } from '../components/people-let-in'
 import { DifferenceOf, Rule, headingOf, rowId, useDifference } from '../components/rule'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
@@ -25,10 +26,13 @@ import { useIsMobile } from '../lib/use-mobile'
 import { type RuleChange, editOf } from '../logic/actions'
 import { MeContext, isOfTheApp, makersOf, throughOf } from '../logic/actors'
 import { ACTIVATE } from '../logic/approvals'
+import { useResource } from '../logic/catalogue'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
+import { FactsContext, choiceOfRule } from '../logic/facts'
 import { clip, isTold, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
+import { nameOfTable } from '../logic/people'
 import { type Version, waitingOf, warningsOf } from '../logic/rule'
 import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, holderOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
@@ -136,10 +140,34 @@ function Kind({ title, rules, waiting }: { title: string; rules: readonly Doc[];
 
 const NO_RULES = { items: [] as readonly Doc[], waiting: new Set<string>() as ReadonlySet<string> }
 
+/** What nobody may use yet, before the rules there are: a line for each, which leads to its choice, or to the version that is there and waits. */
+function NotOpenYet({ rules, waiting }: { rules: readonly Doc[]; waiting: ReadonlySet<string> }) {
+  const { closed } = use(FactsContext)
+  if (closed.length === 0) return null
+  const title = t('closed.count', { count: closed.length })
+  return (
+    <section className="flex flex-col gap-3">
+      <div>
+        <h2 className="text-lg font-semibold">{title}</h2>
+        <p className="text-sm text-muted-foreground">{t('closed.count-what')}</p>
+      </div>
+      <Rows
+        label={title}
+        rows={closed.map(({ resource, label }) => {
+          const rule = rules.find((one) => ruled(one) === resource && waiting.has(textOf(one, 'id')))
+          return { id: resource, to: rule === undefined ? choiceOfRule(resource) : `/decisions/${textOf(rule, 'id')}`, title: label, about: rule === undefined ? t('closed.each') : t('rule.waits') }
+        })}
+      />
+    </section>
+  )
+}
+
 /** Every rule of the app: who may do what with each resource, and then the tables of values. */
 export function RulesView({ plural, title }: { plural: string; title: string }) {
   useTitle(title)
   const { lists } = use(MeContext)
+  const { closed } = use(FactsContext)
+  const isClosed = (rule: Doc) => closed.some(({ resource }) => resource === ruled(rule))
   const loaded = useLoad(`/${plural}${!lists.has(RULE_VERSIONS) ? '' : lists.has(TRAIL) ? '#versions,trail' : '#versions'}`, readRules)
   const { items, waiting } = loaded.state === 'ready' ? loaded.data : NO_RULES
   return (
@@ -151,15 +179,26 @@ export function RulesView({ plural, title }: { plural: string; title: string }) 
       {loaded.state === 'loading' && <Loading />}
       {loaded.state === 'failed' && <ProblemPanel problem={loaded.problem} />}
       {loaded.state === 'ready' && items.length === 0 && <p className="text-sm text-muted-foreground">{t('rule.no-rules')}</p>}
-      <Kind title={t('rule.of-records')} rules={items.filter((rule) => ruled(rule) !== undefined)} waiting={waiting} />
+      <NotOpenYet rules={items} waiting={waiting} />
+      <Kind title={t('rule.of-records')} rules={items.filter((rule) => ruled(rule) !== undefined && !isClosed(rule))} waiting={waiting} />
       <Kind title={t('rule.of-values')} rules={items.filter((rule) => ruled(rule) === undefined)} waiting={waiting} />
       {loaded.state === 'ready' && loaded.data.more !== undefined && <p className="text-sm text-muted-foreground">{t('approval.more')}</p>}
     </div>
   )
 }
 
+/** What a table is called that is one of the ready-made rules of this resource, by its lines made again; `isKnown` is false while nobody can say. */
+interface ReadyMade {
+  readonly isKnown: boolean
+  readonly nameOf: (version: Doc | undefined) => string | undefined
+}
+function useReadyMade(resource: string | undefined): ReadyMade {
+  const page = useResource(resource)
+  return useMemo(() => ({ isKnown: resource === undefined || page !== undefined, nameOf: (version) => (version === undefined || page === undefined || page === 'failed' ? undefined : nameOfTable(page.ruled, member(version, 'table'))) }), [resource, page])
+}
+
 /** The versions of a rule, the newest first. */
-function Versions({ versions, active, waiting, holder }: { versions: readonly Version[]; active: Version | undefined; waiting: readonly Version[]; holder: Holder }) {
+function Versions({ versions, active, waiting, holder, made }: { versions: readonly Version[]; active: Version | undefined; waiting: readonly Version[]; holder: Holder; made: ReadyMade }) {
   return (
     <Card id="versions" className="scroll-mt-20">
       <CardHeader>
@@ -178,7 +217,7 @@ function Versions({ versions, active, waiting, holder }: { versions: readonly Ve
                 {version.id === active?.id && <Badge variant="secondary">{t('rule.in-force')}</Badge>}
                 {waiting.includes(version) && <Badge variant="outline">{t('rule.not-in-force')}</Badge>}
                 <span className="text-muted-foreground">
-                  <Written version={version.doc} />
+                  <Written version={version.doc} made={made} />
                 </span>
               </div>
               {reasonOf(version.doc) !== '' && (
@@ -195,13 +234,13 @@ function Versions({ versions, active, waiting, holder }: { versions: readonly Ve
 }
 
 /**
- * Who wrote a version, and when: "you, 25 Dec 2026, 10:12". No page writes one, so whatever has no agent of its own was a program that had the sign-in of a
- * person, and that is said: it may have been an AI, and the service cannot tell.
+ * Who wrote a version, and when: "you, 25 Dec 2026, 10:12". A page writes the ready-made rules and nothing else, so whatever is none of them, and has no agent of
+ * its own, was written by a program that had the sign-in of a person, and that is said: it may have been an AI, and the service cannot tell.
  */
-const Written = ({ version }: { version: Doc }) => (
+const Written = ({ version, made: { isKnown, nameOf } }: { version: Doc; made: ReadyMade }) => (
   <>
     <Maker of={version} />
-    {textOf(version, 'created_kind') === 'person' && throughOf(version).length === 0 && `, ${t('rule.by-program')}`}
+    {textOf(version, 'created_kind') === 'person' && throughOf(version).length === 0 && isKnown && nameOf(version) === undefined && `, ${t('rule.by-program')}`}
     {`, ${madeOn(version)}`}
   </>
 )
@@ -249,10 +288,14 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
   const { rule: first, versions, active } = read
   const known = useKnown(first)
   const phone = useIsMobile()
+  const { own, closed } = use(FactsContext)
   const ids = useMemo(() => makersOf(versions?.map(({ doc }) => doc) ?? (active === undefined ? [] : [active.doc])), [versions, active])
+  const isFlow = holder.resource === 'flow'
+  const made = useReadyMade(isFlow ? undefined : ruled(first))
   if (known === undefined) return <Gone plural={holder.list.slice(1)} title={title} />
   const resource = ruled(known)
-  const isFlow = holder.resource === 'flow'
+  const readyMade = made.nameOf(active?.doc)
+  const mayChoose = read.mayWrite === true && [...own, ...closed].some((one) => one.resource === resource)
   const [name, description] = [titleOfRule(known), textOf(known, 'description')]
   // which version is in force is chosen among them, on the page of each, and not by its name in a list
   const controls = Object.entries(known._controls ?? {}).filter(([one]) => one !== ACTIVATE)
@@ -267,17 +310,23 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
         name={name}
         about={
           <p>
+            {readyMade !== undefined && `${t('choice.ready-made', { name: readyMade })} · `}
             {unread === 'unsure' ? '' : isFlow ? t('flow.about') : resource === undefined ? t('rule.about-values') : t('rule.about', { one: spaced(resource) })}
             {active !== undefined && (
               <>
                 {` · ${t('rule.in-force-by')} `}
-                <Written version={active.doc} />
+                <Written version={active.doc} made={made} />
               </>
             )}
           </p>
         }
         buttons={
           <>
+            {mayChoose && resource !== undefined && (
+              <Button asChild variant={active === undefined ? 'default' : 'outline'}>
+                <Link to={choiceOfRule(resource)}>{t(active === undefined ? 'closed.choose' : 'rule.choose')}</Link>
+              </Button>
+            )}
             {versions !== undefined && versions.length > 0 && (
               <Button asChild variant="outline">
                 <a href="#versions">{t('rule.versions-count', { count: versions.length })}</a>
@@ -324,7 +373,7 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
             {!isFlow && <HowToChange />}
           </>
         )}
-        {versions !== undefined && versions.length > 0 && <Versions versions={versions} active={active} waiting={waiting} holder={holder} />}
+        {versions !== undefined && versions.length > 0 && <Versions versions={versions} active={active} waiting={waiting} holder={holder} made={made} />}
         {children}
       </Page>
     </Actors>
@@ -363,12 +412,32 @@ function Activation({ version, of, holder, name, again }: { version: Doc; of: Ru
   const runner = runnerOf(useHypermedia())
   const { active } = of
   const rule = useKnown(of.rule)
+  const { own, closed } = use(FactsContext)
   const id = textOf(version, 'id')
   if (rule === undefined) return null
-  if (textOf(rule, 'active_version_id') === id) return <p className="text-sm">{t('rule.is-in-force')}</p>
+  if (textOf(rule, 'active_version_id') === id) {
+    const list = own.find(({ resource }) => resource === ruled(rule))
+    return (
+      <p className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm">
+        {t('rule.is-in-force')}
+        {list !== undefined && (
+          <Button asChild variant="outline" size="sm">
+            <Link to={list.path}>{t('closed.open', { title: list.label })}</Link>
+          </Button>
+        )}
+      </p>
+    )
+  }
+  // the first rule of a resource opens it: the menu, and what the app says of its list, come with the page
+  const isFirst = closed.some(({ resource }) => resource === ruled(rule))
+  const then = isFirst
+    ? () => {
+        window.location.reload()
+      }
+    : again
   const back = active !== undefined && isOlder(version, active.doc)
   const change = changeOfVersion({ ...of, rule }, version)
-  const act = (control: Control<WriteMethod>) => activateAction(control, { version: id, title: name, back, flow: holder.resource === 'flow', change, then: again })
+  const act = (control: Control<WriteMethod>) => activateAction(control, { version: id, title: name, back, flow: holder.resource === 'flow', change, then })
   const control = rule._controls?.[ACTIVATE]
   const waits = rule._approvable?.find((one) => one.name === ACTIVATE)
   const target = { doc: rule, fields: rule._fields ?? [], called: name }
@@ -408,6 +477,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
   const version = useKnown(first)
   const phone = useIsMobile()
   const ids = useMemo(() => makersOf([first]), [first])
+  const made = useReadyMade(of === undefined || holder.resource === 'flow' ? undefined : ruled(of.rule))
   if (version === undefined) return <Gone plural={holder.list.slice(1)} title={title} />
   const id = textOf(version, 'id')
   const name = titleOfVersion(of === undefined ? t(`${holder.resource === 'flow' ? 'flow' : 'rule'}.one`) : titleOfRule(of.rule), of?.versions?.find((one) => one.id === id))
@@ -415,6 +485,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
   const resource = of === undefined ? undefined : ruled(of.rule)
   const active = of?.active
   const change = of === undefined ? undefined : changeOfVersion(of, version)
+  const readyMade = made.nameOf(version)
   const said = isTold(version, holder.holds) && (change !== 'unsure' || resource !== undefined)
   const target = { doc: version, fields: version._fields ?? [], called: name }
   /** It is known which version is in force, and it is not this one. */
@@ -426,8 +497,9 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
         about={
           <>
             <p>
-              {t('rule.written-by')} <Written version={version} />
+              {t('rule.written-by')} <Written version={version} made={made} />
             </p>
+            {readyMade !== undefined && <p>{t('choice.ready-made', { name: readyMade })}</p>}
             {reason !== '' && (
               <p>
                 <bdi>{`“${reason}”`}</bdi>
@@ -443,6 +515,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
             {t('rule.not-in-force')}
           </Badge>
         )}
+        {isOut && said && resource !== undefined && <PeopleLetIn table={member(version, 'table')} resource={resource} />}
         {of !== undefined && <Activation version={version} of={of} holder={holder} name={name} again={again} />}
         {typeof change === 'string' && <p className="text-sm">{t(`rule.${change}`)}</p>}
         {typeof change === 'object' && active !== undefined && active.id !== id && <Changes {...change} />}

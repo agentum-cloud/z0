@@ -218,7 +218,7 @@ func TestThePagesStandBeforeTheGroupsOfTheMenu(t *testing.T) {
 	}
 	entries := []menuEntry{{needs: []need{{"stock", z0.OpList}}, link: linkConfig{Path: "/board"}}, entry("order", "Sell"), entry("quote", "Sell"), entry("note", ""), {resource: "user", system: true, link: linkConfig{Path: "/user"}}}
 	menus := func(refused string) (lines []string) {
-		for _, m := range menusOf(shownTo(entries, func(n need) bool { return n.resource != refused })) {
+		for _, m := range menusOf(shownTo(entries, func(n need) bool { return n.resource != refused }, nil)) {
 			line := m.Group + ":"
 			for _, l := range m.Links {
 				line += " " + l.Path

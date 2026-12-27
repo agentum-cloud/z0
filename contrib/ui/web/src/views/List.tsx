@@ -186,7 +186,7 @@ export function List({ plural, title, one, at, noNew = false, over }: ListProps)
       {leftOut.length > 0 && can !== undefined && <LeftOut names={[...new Set(leftOut.map((name) => paramLabel(can, name)))]} />}
       <div ref={results} data-home tabIndex={-1} className="flex scroll-mt-4 flex-col gap-4 rounded-lg outline-none focus-visible:ring-2 focus-visible:ring-ring">
         {loaded.state === 'loading' && page === undefined && <Loading narrow={narrow} />}
-        {loaded.state === 'failed' && <ProblemScreen problem={loaded.problem} again={loaded.again} level={2} />}
+        {loaded.state === 'failed' && <ProblemScreen problem={loaded.problem} again={loaded.again} level={2} list={{ path, title }} />}
         {loaded.state !== 'failed' && page !== undefined && rows.length > 0 && (
           <>
             {narrow ? (

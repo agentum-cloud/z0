@@ -98,7 +98,8 @@ Then the other examples are used:
    In Chromium the same application is then served at a new address and its old one, and the passkeys of either sign in at both.
 3. `examples/erp`, where two owners read, ask for, approve and put in force a change of a rule.
 4. `examples/ui-page`, a page of an application's own, which is built first from the packed packages.
-5. What `z0 init` makes, in Chromium: the owner's first sign-in by the code of the inbox, an invoice, an invitation, and a second person who is refused.
+5. A shop on its first day, whose owner chooses who may use what, on a desk and on a phone (`TestARuleIsChosenInABrowser` of `contrib/ui`).
+6. What `z0 init` makes, in Chromium: the owner's first sign-in by the code of the inbox, an invoice, an invitation, and a second person who is refused.
 
 `TestAStrangerStartsAnApplication` of `cmd/z0` runs the three commands of [start.md](start.md) from the archives of the modules, with Docker. `bin/check` asks for it (`Z0_TEST_DOCKER=1`).
 
@@ -120,6 +121,7 @@ Where they are missing the step says so and is skipped, unless `Z0_WEB=1`. The f
 | `identity` | each page of the sign-in |
 | `erp` | the rules and the approvals |
 | `ui-page` | a page of an application's own (after `pnpm run consumer --write`) |
+| `choose` | the first rules of an application, chosen by its owner |
 
 `sh scripts/pictures.sh ../../../docs/screens readme` makes the pictures of the README and of `docs/ui.md` anew, after a change of what they show; it needs `cwebp`.
 

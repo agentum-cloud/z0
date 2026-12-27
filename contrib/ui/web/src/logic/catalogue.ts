@@ -8,6 +8,7 @@ import type { FieldDoc, Hypermedia } from '../sdk'
 import { useHypermedia } from './client'
 import { spaced } from './fields'
 import { createStore, perClient } from './store'
+import { type Ruled, ruledOf } from './templates'
 
 /** One thing that can be done, by the `operation` a request names. */
 export interface Operation {
@@ -33,6 +34,15 @@ interface ResourceInfo {
 export interface Catalogue {
   readonly resources: ReadonlyMap<string, ResourceInfo>
   readonly operations: ReadonlyMap<string, Operation>
+  /** Of the page of one resource: what a rule of it can speak of. */
+  readonly ruled: Ruled
+}
+
+/** What is said of one resource, with the forms of its operations. */
+export interface ResourcePage {
+  readonly fields: readonly FieldDoc[]
+  readonly operations: Catalogue['operations']
+  readonly ruled: Ruled
 }
 
 /** What has been read: absent while it is on its way, `failed` when it could not be read. */
@@ -67,6 +77,7 @@ function catalogueOf(page: unknown): Catalogue {
       return path === undefined ? [] : [[text(row['name']), { path, actor: row['actor'] === true }] as const]
     })),
     operations: new Map(operations.map((one) => [one.id, one])),
+    ruled: ruledOf(page),
   }
 }
 
@@ -111,14 +122,16 @@ function fieldsOf(page: Catalogue): readonly FieldDoc[] {
   return [...new Map(forms.toReversed().flatMap((one) => one.fields.map((field) => [field.name, field] as const))).values()]
 }
 
-/** What is said of one resource, with the forms of its operations. */
-export function useResource(name: string | undefined): Read<{ readonly fields: readonly FieldDoc[]; readonly operations: Catalogue['operations'] }> {
+const pageOf = (page: Catalogue): ResourcePage => ({ fields: fieldsOf(page), operations: page.operations, ruled: page.ruled })
+
+/** What is said of one resource. */
+export function useResource(name: string | undefined): Read<ResourcePage> {
   const page = usePage(name)
-  return useMemo(() => (page === undefined || page === 'failed' ? page : { fields: fieldsOf(page), operations: page.operations }), [page])
+  return useMemo(() => (page === undefined || page === 'failed' ? page : pageOf(page)), [page])
 }
 
-/** The fields of each of these resources; undefined until all of them have been read. One that could not be read has none. */
-export function useFieldsOf(names: readonly string[]): ReadonlyMap<string, readonly FieldDoc[]> | undefined {
+/** What is said of each of these resources; undefined until all of them have been read. One that could not be read is not there. */
+export function useResources(names: readonly string[]): ReadonlyMap<string, ResourcePage> | undefined {
   const pages = pagesOf(useHypermedia())
   useEffect(() => {
     for (const name of names) pages.ask(name)
@@ -126,8 +139,14 @@ export function useFieldsOf(names: readonly string[]): ReadonlyMap<string, reado
   const all = useSyncExternalStore(pages.subscribe, pages.get)
   return useMemo(() => {
     const read = names.map((name) => [name, all.get(name)] as const)
-    return read.some(([, page]) => page === undefined) ? undefined : new Map(read.map(([name, page]) => [name, page === undefined || page === 'failed' ? [] : fieldsOf(page)]))
+    return read.some(([, page]) => page === undefined) ? undefined : new Map(read.flatMap(([name, page]) => (page === undefined || page === 'failed' ? [] : [[name, pageOf(page)] as const])))
   }, [names, all])
+}
+
+/** The fields of each of these resources; undefined until all of them have been read. One that could not be read has none. */
+export function useFieldsOf(names: readonly string[]): ReadonlyMap<string, readonly FieldDoc[]> | undefined {
+  const pages = useResources(names)
+  return useMemo(() => (pages === undefined ? undefined : new Map(names.map((name) => [name, pages.get(name)?.fields ?? []]))), [names, pages])
 }
 
 /** What the records of a resource are called together: "purchase orders". Its name, while the catalogue is not there. */
