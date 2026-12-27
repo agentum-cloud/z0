@@ -48,7 +48,7 @@ beforeEach(() => {
 afterEach(cleanup)
 
 /** Opens a page of the app over a service that keeps what is made, as `keep` has it. */
-function open(path: string, { with: with_ = owner, keep = (body) => body, refuse = () => undefined, mayWrite = true }: { with?: UIConfig; keep?: (body: Json) => Json; refuse?: (asked: Asked, times: number) => Answer | undefined; mayWrite?: boolean } = {}) {
+function open(path: string, { with: with_ = owner, keep = (body) => body, refuse = () => undefined, mayWrite = true, catalogue = CATALOGUE }: { catalogue?: object;  with?: UIConfig; keep?: (body: Json) => Json; refuse?: (asked: Asked, times: number) => Answer | undefined; mayWrite?: boolean } = {}) {
   window.history.replaceState(null, '', `/app${path}`)
   const made = new Map<string, Json>()
   let times = 0
@@ -65,7 +65,7 @@ function open(path: string, { with: with_ = owner, keep = (body) => body, refuse
     if (record !== undefined) return { body: { _links: { self: { href: a.path } }, _fields: [], _controls: { patch: { method: 'PATCH', href: a.path, type: 'application/merge-patch+json' } }, ...record } }
     switch (a.path) {
       case '/catalogue.json':
-        return { body: CATALOGUE }
+        return { body: catalogue }
       case '/decisions':
       case '/decision_versions':
         return collectionOf(a.path, [], [...made].flatMap(([at, one]) => (at.startsWith(`${a.path}/`) ? [one] : [])), undefined, mayWrite ? create(a.path) : {})
@@ -134,6 +134,13 @@ describe('the choice of a rule', () => {
     expect(screen.queryAllByRole('radio')).toEqual([])
     expect(main()).toContain('What to give to your AI')
     expect(screen.queryByRole('button', { name: 'Next: read the rule' })).toBeNull()
+  })
+
+  it('offers only what lets nobody else write, where a step can be written by hand', async () => {
+    const loose = { ...CATALOGUE, operations: CATALOGUE.operations.map((one) => (one.name === 'approve' ? { ...one, sets: '', to: '', fields: [{ name: 'note', type: 'text' }] } : one.name === 'create' ? { ...one, fields: [STATUS, { name: 'note', type: 'text' }] } : one)) }
+    open('/decisions/new?resource=invoice', { catalogue: loose })
+    await waitFor(() => { expect(main()).toContain('Whoever may change one of these may also write by hand what “approve” writes.') })
+    expect(screen.getAllByRole('radio').map((one) => one.getAttribute('value'))).toEqual(['owners', 'read', 'ai'])
   })
 
   it('offers none for a part that brought its own rule, and says who may write one', async () => {

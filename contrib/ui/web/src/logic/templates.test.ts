@@ -62,9 +62,36 @@ describe('tableOf', () => {
 
   it('lets somebody who did not write a record decide only where that is known', () => {
     const answers = { approve: { byOthers: true } }
-    expect(keys({ template: 'together', answers })).toEqual(['approved-stays', 'not-your-own', 'a-person-decides', 'owners', 'everybody', 'somebody-else-decides'])
+    expect(keys({ template: 'together', answers })).toEqual(['approved-stays', 'approved-by-the-step-alone', 'not-your-own', 'a-person-decides', 'owners', 'everybody', 'somebody-else-decides'])
     expect(keys({ template: 'own', answers })).toContain('only-an-owner')
     expect(keys({ template: 'together', answers }, { ...invoice, writers: false })).toContain('only-an-owner')
+  })
+
+  it('keeps an edit out of the step that somebody who did not write the record takes, where its field is a strict one too', () => {
+    const answers = { approve: { byOthers: true } }
+    expect(row({ template: 'together', answers }, 'approved-by-the-step-alone')).toEqual({ all: [{ field: '$request.action', in: ['create', 'update', 'patch'] }, { field: '$new.status', eq: 'approved' }, { any: [{ field: '$old.status', eq: null }, { field: '$old.status', ne: 'approved' }] }] })
+    // one that chooses its state has none that a line could name, so an owner takes it
+    const chooses = ruledOf(page([...usual, step('decide', { sets: 'status' })], [{ name: 'writers', kind: '[]string' }]))
+    expect(keys({ template: 'together', answers: { decide: { byOthers: true } } }, chooses)).toEqual(['only-an-owner', 'a-person-decides', 'owners', 'everybody'])
+  })
+
+  it('keeps the state of a step from a new record and from an edit, where the field is no strict one', () => {
+    const loosely = (more: object, ...steps: object[]) => ruledOf(page([...USUAL.map((name) => op(name, ['create', 'patch'].includes(name) ? { fields: [{ ...STATUS, strict: false, ...more }] } : {})), ...steps]))
+    const by = (of: ReturnType<typeof ruledOf>) => row({ template: 'own' }, 'approved-by-the-step-alone', of)
+    const to = { field: '$request.action', in: ['create', 'update', 'patch'] }
+    const not = { any: [{ field: '$old.status', eq: null }, { field: '$old.status', ne: 'approved' }] }
+    expect(by(loosely({ required: true }, APPROVE))).toEqual({ all: [to, { field: '$new.status', eq: 'approved' }, not] })
+    expect(by(loosely({}, APPROVE))).toEqual({ all: [to, { field: '$new.status', ne: null }, { field: '$new.status', eq: 'approved' }, not] })
+    expect(by(invoice)).toBeUndefined() // (a strict one is changed by its steps alone)
+    expect(keys({ template: 'own' }, loosely({}, step('reopen', { sets: 'status', to: 'new' })))).toEqual(['only-an-owner', 'a-person-decides', 'owners', 'your-own'])
+  })
+
+  it('tells a step that no line can keep: one that chooses its state, or fills in a field as any', () => {
+    const FORMS = USUAL.map((name) => op(name, ['create', 'patch'].includes(name) ? { fields: [STATUS, { name: 'priority', type: 'string', options: ['a', 'b'] }, { name: 'credit', type: 'int', strict: true }, { name: 'note', type: 'text' }] } : {}))
+    const isLoose = (more: object) => ruledOf(page([...FORMS, step('act', more)])).steps.map(({ loose }) => loose)[0]
+    expect(isLoose({ sets: 'priority' })).toBe(true)
+    expect(isLoose({ fields: [{ name: 'note', type: 'text' }] })).toBe(true)
+    for (const more of [{ sets: 'status' }, { sets: 'priority', to: 'a' }, { sets: 'elsewhere' }, { fields: [{ name: 'credit', type: 'int', strict: true }] }, { fields: [{ name: 'code', type: 'string' }] }, {}]) expect(isLoose(more), JSON.stringify(more)).toBe(false)
   })
 
   it('keeps two steps that end in one state in one line, and those of two fields apart', () => {
@@ -194,5 +221,23 @@ describe('listsOf', () => {
     expect(listsOf({ inputs, rows: [] })).toEqual(['member', 'seat', 'grant'])
     expect(listsOf(tableOf(plain, { template: 'own', everybody: MANAGERS }))).toEqual(['member'])
     for (const no of [undefined, 3, {}, { inputs: 'no' }]) expect(listsOf(no)).toEqual([])
+  })
+
+  it('finds a list that is read by its ids, wherever who asks is compared with them', () => {
+    const me = { ref: '$actor.id' }
+    const ids = { name: 'approvers', value: { values: { resource: 'member', field: 'account_id', where: { field: 'position', eq: 'manager' } } } }
+    const line = (when: object) => ({ key: 'x', when, then: { effect: 'allow' } })
+    expect(listsOf({ inputs: [ids], rows: [line({ all: [{ field: '$request.action', in: ['approve'] }, { any: [{ field: '$actor.id', in: { ref: '$input.approvers' } }] }] })] })).toEqual(['member'])
+    expect(listsOf({ inputs: [ids], rows: [line({ not: { field: '$actor.via', intersects: { ref: '$input.approvers' } } })] })).toEqual(['member'])
+    expect(listsOf({ inputs: [ids], rows: [line({ field: 'created_by', in: { ref: '$input.approvers' } })] })).toEqual([]) // (it says whose record, and not who asks)
+    // through another read: the folders of who asks, and what is under them; and a tree that begins at who asks
+    const mine = { name: 'mine', value: { values: { resource: 'grant', field: 'folder_id', where: { field: 'user_id', eq: me } } } }
+    const down = { name: 'down', value: { path: { resource: 'folder', edge: 'parent_id', down: true, from: { ref: '$input.mine' } } } }
+    expect(listsOf({ inputs: [mine, down], rows: [line({ field: 'folder_id', in: { ref: '$input.down' } })] })).toEqual(['grant', 'folder'])
+    expect(listsOf({ inputs: [{ name: 'team', value: { path: { resource: 'seat', edge: 'manager_id', from: me } } }], rows: [] })).toEqual(['seat'])
+    const some = { name: 'some', value: { count: { resource: 'team', where: { field: 'lead_id', in: { ref: '$input.approvers' } } } } }
+    expect(listsOf({ inputs: [ids, some], rows: [line({ field: '$input.some', gte: 1 })] })).toEqual([])
+    // what somebody made themselves is no list, by a sum either
+    expect(listsOf({ inputs: [{ name: 'spent', value: { sum: { resource: 'claim', field: 'amount', where: { field: 'created_by', eq: me } } } }], rows: [] })).toEqual([])
   })
 })

@@ -29,7 +29,7 @@ import { refOptions } from '../logic/refs'
 import { waitingOf } from '../logic/rule'
 import { type ChoiceRead, RULE_VERSIONS, TRAIL, readChoice, readInForce } from '../logic/rule-read'
 import { type Sent, type Trouble, runnerOf } from '../logic/run'
-import { type Answer, type Choice, type People, type Step, TEMPLATES, type Template, asksStays, mayBeEmpty, tableOf } from '../logic/templates'
+import { type Answer, type Choice, HOLDS_LOOSE, type People, type Step, TEMPLATES, type Template, asksStays, mayBeEmpty, mayBeOthers, tableOf } from '../logic/templates'
 import { PrefixContext, navigate, toHref, useLocation } from '../router'
 import type { FieldDoc } from '../sdk'
 import { New } from './record-form'
@@ -219,7 +219,7 @@ function StepAsked({ step, page, template, answer, onAnswer }: { step: Step; pag
   const called = spaced(step.name)
   return (
     <>
-      {template === 'together' && page.ruled.writers ? (
+      {template === 'together' && mayBeOthers(page.ruled) ? (
         <Asked question={t('choice.step', { step: called })} value={answer.byOthers === true ? 'other' : 'owner'} onPick={(by) => { onAnswer({ ...answer, byOthers: by === 'other' }) }}>
           <Option value="owner" title={t('choice.step-owner')} />
           <Option value="other" title={t('choice.step-other')}>
@@ -269,7 +269,8 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
   const mine = [...own, ...closed].find((one) => one.resource === resource)
   const [step] = page.ruled.steps
   // where nobody is known to be a person, a line that asks for one lets nobody in: what is left is the rule that has none
-  const offered = mine === undefined ? [] : !unknown ? TEMPLATES : step === undefined ? (['owners'] as const) : []
+  const loose = page.ruled.steps.find((one) => one.loose)
+  const offered = mine === undefined ? [] : !unknown ? (loose === undefined ? TEMPLATES : HOLDS_LOOSE) : step === undefined ? (['owners'] as const) : []
   const mayWrite = read.makeVersion !== undefined && (read.rule !== undefined || read.makeRule !== undefined)
   const [picked, setPicked] = useState<string | undefined>(offered.length === 0 ? 'ai' : undefined)
   const [everybody, setEverybody] = useState(ALL)
@@ -316,6 +317,7 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
         {!mayWrite && <p className="text-sm">{t('choice.may-not')}</p>}
         {mine === undefined && <p className="text-sm">{t('choice.not-own')}</p>}
         {mine !== undefined && unknown && <p className="text-sm">{step === undefined ? t('choice.unknown') : t('choice.unknown-steps', { step: spaced(step.name) })}</p>}
+        {mine !== undefined && !unknown && loose !== undefined && <p className="text-sm">{t('choice.loose', { step: spaced(loose.name) })}</p>}
         {offered.length > 0 && (
           <RadioGroup id={group} aria-label={t('choice.title', { many })} aria-describedby={fault === undefined ? undefined : `${group}-fault`} value={picked ?? ''} onValueChange={change(setPicked)}>
             {offered.map((name) => (

@@ -432,6 +432,7 @@
   "choice.may-not": "You may not write this rule. Ask an owner of the app.",
   "choice.not-own": "This belongs to a part that the app was built with, which brought its own rule. The ready-made ones do not fit it. An AI can write another.",
   "choice.unknown": "The sign-in of this app does not say whether somebody is a person, an AI or a program. The other ready-made rules ask for that, and would let nobody in.",
+  "choice.loose": "Whoever may change one of these may also write by hand what “{step}” writes. So the ready-made rules that let others write are not offered here: they could not keep that step for an owner.",
   "choice.unknown-steps": "The sign-in of this app does not say whether somebody is a person, an AI or a program. The ready-made rules let only a person take a step such as “{step}”, so nobody could.",
   "choice.name-owners": "Owners only",
   "choice.what-owners": "Only an owner of the app sees and changes them. Whoever else you invite sees nothing here.",

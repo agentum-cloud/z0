@@ -62,6 +62,24 @@ func (Shift) Edges() []z0.Edge   { return []z0.Edge{z0.To("account", Account{}).
 
 var shopSchemas = []z0.Interface{Account{}, Invoice{}, Member{}, Product{}, Shift{}}
 
+// Paper has a state that is no Strict one: whoever may write a paper may say its state, but for the edge of the step.
+type Paper struct{ z0.Schema }
+
+func (Paper) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("name").MaxLen(100).Title(),
+		z0.Enum("status").Values("draft", "sent", "signed").Default("draft"),
+		z0.Enum("seal").Values("wax", "ink").Optional(),
+	}
+}
+
+func (Paper) Actions() []z0.Action {
+	return []z0.Action{z0.Act("sign").Sets("status", "signed").From("sent"), z0.Act("seal").Sets("seal", "wax").From("ink"), z0.Act("reopen").Sets("status", "draft").From("signed")}
+}
+func (Paper) Writers() bool { return true }
+
+var paperSchemas = append(slices.Clone(shopSchemas), Paper{})
+
 const shopOwner = "lan"
 
 // shop is the application, with the pages at /app, and the accounts of its helpers by their names.
@@ -72,9 +90,10 @@ type shop struct {
 	ids map[string]string
 }
 
-// verify knows the owner, her helpers by the ids of their accounts, an AI of each ("bob-ai"), a program that is nobody's, and somebody of whom nothing is known.
+// verify knows the owner, her helpers by the ids of their accounts, an AI of each ("bob-ai"), each of them through an application that they have signed in to
+// ("bob-web"), a program that is nobody's, and somebody of whom nothing is known.
 func (s *shop) verify(_ context.Context, token string) (z0.Principal, error) {
-	name, _, ai := strings.Cut(token, "-ai")
+	name, through, _ := strings.Cut(token, "-")
 	s.mu.Lock()
 	id, known := s.ids[name]
 	s.mu.Unlock()
@@ -86,17 +105,20 @@ func (s *shop) verify(_ context.Context, token string) (z0.Principal, error) {
 		p.Actor, p.Kind = shopOwner, "" // (the owner, by a sign-in that does not say what she is)
 	case !known:
 		return z0.Principal{}, z0.ErrInvalidToken
-	case ai:
+	case through == "ai":
 		p.Kind, p.Via = z0.KindAgent, "an-ai"
+	case through == "web":
+		p.Via = "an-app"
 	}
 	return p, nil
 }
 
-func newShop(t *testing.T) *shop {
+func newShop(t *testing.T, more ...z0.Interface) *shop {
 	t.Helper()
+	schemas := append(slices.Clone(shopSchemas), more...)
 	t.Setenv("Z0_OWNER", shopOwner) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
 	ddl := exec.Command(os.Args[0], "-test.run=^TestTheTablesOfTheShop$")
-	ddl.Env = append(os.Environ(), "Z0_SHOP_DDL=1")
+	ddl.Env = append(os.Environ(), fmt.Sprintf("Z0_SHOP_DDL=%d", len(schemas)))
 	tables, err := ddl.Output()
 	if err != nil {
 		t.Fatalf("ddl: %v\n%s", err, tables)
@@ -107,7 +129,7 @@ func newShop(t *testing.T) *shop {
 	}
 	t.Cleanup(pool.Close)
 	s := &shop{t: t, ids: map[string]string{shopOwner: shopOwner}}
-	u, err := ui.New(shopSchemas, ui.WithName("Shop"), ui.WithSystem(Account{}), ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: s.verify, Login: "/login"}))
+	u, err := ui.New(schemas, ui.WithName("Shop"), ui.WithSystem(Account{}), ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: s.verify, Login: "/login"}))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -119,7 +141,7 @@ func newShop(t *testing.T) *shop {
 		w.Header().Set("Location", r.URL.Query().Get("return"))
 		w.WriteHeader(http.StatusSeeOther)
 	})
-	s.app, err = z0.New(shopSchemas, u.Plugin(), z0.WithPool(pool), z0.WithSeed([]byte(people)), z0.WithAuth(aud, s.verify, "https://idp.test"), withPublic(login, "/login"))
+	s.app, err = z0.New(schemas, u.Plugin(), z0.WithPool(pool), z0.WithSeed([]byte(people)), z0.WithAuth(aud, s.verify, "https://idp.test"), withPublic(login, "/login"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -141,6 +163,9 @@ func TestTheTablesOfTheShop(t *testing.T) {
 		t.Skip("it prints the tables of the shop for the other tests")
 	}
 	os.Args = []string{os.Args[0], "ddl"}
+	if os.Getenv("Z0_SHOP_DDL") == fmt.Sprint(len(paperSchemas)) {
+		z0.Run(paperSchemas) // exits
+	}
 	z0.Run(shopSchemas) // exits
 }
 
@@ -320,6 +345,96 @@ func TestEachReadyMadeRuleLetsInWhomItSays(t *testing.T) {
 	if cara, bob := s.may("cara", "product", "lan"), s.may("bob", "product", "lan"); cara != "cru" || bob != "" {
 		t.Errorf("of the shifts, cara may %q and bob %q", cara, bob)
 	}
+}
+
+// TestAStepIsTakenByNoOtherRoad: where only some may take a step, nobody writes the state it leads to with a new record, an edit or a whole new one; and whoever
+// may approve what somebody else wrote does not write it in the same request, or in the request before it of one batch.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
+	needsNode(t)
+	s := newShop(t, Paper{})
+	refused := func(what, who, method, path, body string, version int) {
+		t.Helper()
+		if code, doc := s.do(who, method, path, body, version); code != 403 && code != 404 { // (404: they may not even read it)
+			t.Errorf("%s: %s: %s %s %s: %d %v, want it refused", what, who, method, path, body, code, doc)
+		}
+	}
+	for _, choice := range []string{`{"template":"own"}`, `{"template":"read-own"}`, `{"template":"together"}`, `{"template":"together","answers":{"sign":{"byOthers":true}}}`} {
+		s.put("paper", tablesOf(t, s.page("paper"), choice)[0])
+		paper := func(status string) string {
+			return "/papers/" + s.want(201, "bob", "POST", "/papers", `{"name":"Lease","status":"`+status+`"}`, 0)["id"].(string)
+		}
+		for _, who := range []string{"bob", "bob-ai", "lan-ai", "lan"} {
+			refused(choice, who, "POST", "/papers", `{"name":"Lease","status":"signed"}`, 0)
+		}
+		draft, sent := paper("draft"), paper("sent")
+		refused(choice, "bob", "PATCH", draft, `{"status":"signed"}`, 1)              // no edge of the step: it starts from sent
+		refused(choice, "bob", "PUT", draft, `{"name":"Lease","status":"signed"}`, 1) //
+		refused(choice, "bob", "PATCH", sent, `{"status":"signed"}`, 1)               // the edge itself, which is the step
+		refused(choice, "bob", "PUT", sent, `{"name":"Lease","status":"signed"}`, 1)  //
+		refused(choice, "bob", "PATCH", draft, `{"seal":"wax"}`, 1)                   // of a state that may be empty
+		refused(choice, "bob", "POST", "/papers", `{"name":"Lease","seal":"wax"}`, 0) //
+		s.want(200, "bob", "PATCH", draft, `{"status":"sent","name":"The lease"}`, 1) // a state that no step leads to is a field as any
+		s.want(200, "bob", "PATCH", draft, `{"seal":"ink"}`, 2)                       //
+		s.want(200, "bob", "PATCH", draft, `{"name":"A lease"}`, 3)                   //
+		s.want(200, "lan", "POST", draft+"/sign", `{}`, 4)                            //
+		refused(choice, "bob", "PATCH", draft, `{"status":"draft"}`, 5)               //
+		s.want(200, "lan", "POST", draft+"/reopen", `{}`, 5)                          // a step back, which decides nothing: a new one has the same state
+		s.want(200, "bob", "PATCH", draft, `{"name":"Lease"}`, 6)
+	}
+	// what may still be changed after the step is, and by the step alone it came there
+	s.put("paper", tablesOf(t, s.page("paper"), `{"template":"own","answers":{"sign":{"open":true}}}`)[0])
+	id := "/papers/" + s.want(201, "bob", "POST", "/papers", `{"name":"Lease","status":"sent"}`, 0)["id"].(string)
+	s.want(200, "lan", "POST", id+"/sign", `{}`, 1)
+	s.want(200, "bob", "PATCH", id, `{"name":"The lease"}`, 2)
+	refused("changed after the step", "bob", "PATCH", id, `{"status":"draft"}`, 3) // (reopened by hand)
+
+	const managers = `{"resource":"member","edge":"account_id","only":{"field":"position","value":"manager"}}`
+	s.put("member", tablesOf(t, s.page("member"), `{"template":"owners"}`)[0])
+	for name, position := range map[string]string{"cara": "helper", "dave": "manager"} {
+		s.want(201, shopOwner, "POST", "/members", `{"account_id":"`+s.ids[name]+`","position":"`+position+`"}`, 0)
+	}
+	const byOthers = `"answers":{"approve":{"byOthers":true}}`
+	for _, choice := range []string{`{"template":"together",` + byOthers + `}`, `{"template":"together","owners":` + managers + `,` + byOthers + `}`, `{"template":"together","everybody":` + managers + `,"owners":` + managers + `,` + byOthers + `}`} {
+		s.put("invoice", tablesOf(t, s.page("invoice"), choice)[0])
+		invoice := func() string {
+			return "/invoices/" + s.want(201, "lan", "POST", "/invoices", shopBodies["invoice"], 0)["id"].(string)
+		}
+		if strings.Contains(choice, "everybody") {
+			invoice = func() string {
+				return "/invoices/" + s.want(201, "dave", "POST", "/invoices", shopBodies["invoice"], 0)["id"].(string)
+			}
+		}
+		approver := "dave"
+		if strings.Contains(choice, "everybody") {
+			approver = shopOwner // (dave wrote it)
+		}
+		for _, who := range []string{approver, "lan", "dave", "cara", "cara-ai"} {
+			id := invoice()
+			refused(choice, who, "PATCH", id, `{"amount":"9999.00","status":"approved"}`, 1)
+			refused(choice, who, "PUT", id, `{"customer":"Florist","amount":"9999.00","status":"approved"}`, 1)
+			code, doc := s.do(who, "POST", "/batch", `{"operations":[{"resource":"invoices","op":"patch","id":"`+strings.TrimPrefix(id, "/invoices/")+`","if_match":1,"body":{"amount":"9999.00"}},
+				{"resource":"invoices","op":"approve","id":"`+strings.TrimPrefix(id, "/invoices/")+`","if_match":2}]}`, 0)
+			if code != 403 && code != 404 {
+				t.Errorf("%s: %s edits and approves in one batch: %d %v", choice, who, code, doc)
+			}
+			if now := s.want(200, shopOwner, "GET", id, "", 0); now["status"] != "new" || now["amount"] != "10.00" {
+				t.Errorf("%s: %s left %v", choice, who, now)
+			}
+		}
+		id := invoice()
+		s.want(200, approver, "PATCH", id, `{"status":"approved"}`, 1) // the step alone is the step, by whatever road
+	}
+
+	// an application that somebody signed in through is that person; an AI that works for them is not
+	id = "/invoices/" + s.want(201, "dave-web", "POST", "/invoices", shopBodies["invoice"], 0)["id"].(string)
+	refused("an AI of the owner", "lan-ai", "POST", id+"/approve", `{}`, 1)
+	s.want(200, "lan", "POST", id+"/approve", `{}`, 1)
+	s.put("invoice", tablesOf(t, s.page("invoice"), `{"template":"own"}`)[0])
+	id = "/invoices/" + s.want(201, "bob", "POST", "/invoices", shopBodies["invoice"], 0)["id"].(string)
+	refused("an AI of the owner", "lan-ai", "POST", id+"/approve", `{}`, 1)
+	s.want(200, "lan-web", "POST", id+"/approve", `{}`, 1)
 }
 
 // configOf is the config of the page that somebody gets at an address.

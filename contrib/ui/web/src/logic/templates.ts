@@ -3,7 +3,7 @@
 
 // The ready-made rules a person chooses from. Each is a function: from what the catalogue says of a resource, who is meant by "everybody" and by "an owner", and
 // the answers about its steps, to an ordinary table, which is then the whole rule and nothing beside it. Every line names what it is about, so an action the resource
-// gains later is open to nobody by it; the one line that names nothing is that of the owners of the app, whose a new action is until a rule gives it to others.
+// gains later is open to nobody by it; the one line that does not is that of the owners of the app, whose a new action is until a rule gives it to others.
 //
 // It imports types alone: templates_test.go of contrib/ui runs it as it is, over every resource of every example, and has the tables saved by a real application.
 import type { FieldDoc } from '../sdk'
@@ -18,6 +18,12 @@ export interface Step {
   readonly back: boolean
   /** A record may have no state at all. */
   readonly optional: boolean
+  /** Whoever may write the record may write the state too, but for the edge of the step: the field is no strict one, so a line has to keep it. */
+  readonly byHand: boolean
+  /** It chooses the state itself, by what it is given. */
+  readonly chooses: boolean
+  /** What the step does can be written without it, and no line can tell the two apart: it chooses the state itself, or sets none and fills in a field as any. */
+  readonly loose: boolean
 }
 
 /**
@@ -88,25 +94,39 @@ const textIn = (value: Json, name: string): string => (typeof value[name] === 's
 const USUAL = ['get', 'list', 'create', 'update', 'patch', 'delete', 'restore', 'erase'] as const
 const READS = ['get', 'list']
 const CHANGES = ['update', 'patch', 'delete']
+const WRITES = ['create', 'update', 'patch']
 
 /** The page of the catalogue about one resource (`/catalogue.json?resource=`), as far as a rule speaks of it. */
 export function ruledOf(page: unknown): Ruled {
   const operations = listIn(page, 'operations')
   const has = new Set(operations.map((one) => textIn(one, 'name')).filter((name) => USUAL.some((usual) => usual === name)))
-  const made = listIn(operations.find((one) => one['name'] === 'create'), 'fields') as readonly (Json & Partial<FieldDoc>)[]
+  const fieldsIn = (one: unknown) => listIn(one, 'fields') as readonly (Json & Partial<FieldDoc>)[]
+  /** What a person writes of a record, by the forms of a new one and of an edit. */
+  const written = new Map(['patch', 'update', 'create'].flatMap((name) => fieldsIn(operations.find((one) => one['name'] === name)).filter((field) => field.readOnly !== true).map((field) => [field.name, field] as const)))
   const steps = operations
     // (what reads, and what takes the bytes of a file, is judged as a read and as a change of the record)
     .filter((one) => one['op'] === 'patch' && one['effect'] !== 'read' && one['name'] !== 'patch')
     .map((one): Step => {
       const [name, sets, to] = [textIn(one, 'name'), textIn(one, 'sets'), textIn(one, 'to')]
-      const state = made.find((field) => field.name === sets)
-      return { name, ...(sets === '' || to === '' ? {} : { sets, to }), back: state?.default === to, optional: mayBeEmpty(state) }
+      const state = written.get(sets)
+      const byHand = state !== undefined && state.strict !== true
+      const loose = sets === '' ? fieldsIn(one).some((field) => field.strict !== true && written.has(field.name)) : to === '' && byHand
+      return { name, ...(sets === '' || to === '' ? {} : { sets, to }), back: to !== '' && state?.default === to, optional: mayBeEmpty(state), byHand, chooses: sets !== '' && to === '', loose }
     })
   const [resource] = listIn(page, 'resources')
   // (a set, which no field that an application declares is)
   const writers = listIn(resource, 'fields').some((field) => field['name'] === 'writers' && textIn(field, 'kind').startsWith('[]'))
   return { has, steps, writers }
 }
+
+/** The rules by which nobody writes a record but whoever may take its steps too. The others are not offered where a step is loose: what they say of it would not hold. */
+export const HOLDS_LOOSE: readonly Template[] = ['owners', 'read']
+
+/**
+ * Whether it is asked if somebody who did not write a record may take a step: where it is known who wrote it, and where every step leads to a state that is known, for
+ * the lines that keep an edit out of the steps name it.
+ */
+export const mayBeOthers = ({ writers, steps }: Ruled): boolean => writers && !steps.some(({ chooses }) => chooses)
 
 /** Whether it is asked if a record may still be changed after a step: where the step sets a state that is not the one it began in, and a record can be changed at all. */
 export const asksStays = ({ has }: Ruled, step: Step): boolean => step.to !== undefined && !step.back && CHANGES.some((name) => has.has(name))
@@ -134,11 +154,13 @@ const EVERYBODY_MAY: Readonly<Record<Exclude<Template, 'owners'>, { readonly all
   together: { all: [...READS, 'create', 'update', 'patch'] },
 }
 
+const keyOf = (name: string): string => name.replaceAll(/[^A-Za-z0-9]+/g, '-')
+
 /** The table of a choice: the whole rule of the resource. */
 export function tableOf(ruled: Ruled, { template, everybody, owners, answers = {} }: Choice): Table {
-  const { has, steps, writers } = ruled
+  const { has, steps } = ruled
   const answerOf = ({ name }: Step): Answer => (Object.hasOwn(answers, name) ? (answers[name] ?? {}) : {})
-  const byOthers = steps.filter((step) => template === 'together' && writers && answerOf(step).byOthers === true)
+  const byOthers = steps.filter((step) => template === 'together' && mayBeOthers(ruled) && answerOf(step).byOthers === true)
   const byOwners = steps.filter((step) => !byOthers.includes(step))
   const rows: Row[] = []
   const add = (effect: 'allow' | 'deny', key: string, when: Json) => rows.push({ key, then: { effect }, when })
@@ -148,10 +170,22 @@ export function tableOf(ruled: Ruled, { template, everybody, owners, answers = {
   for (const step of steps) {
     const { sets = '', to = '', optional } = step
     if (!asksStays(ruled, step) || answerOf(step).open === true) continue
-    const key = `${to.replaceAll(/[^A-Za-z0-9]+/g, '-')}-stays`
+    const key = `${keyOf(to)}-stays`
     const when = { all: [isInAction(changes), ...(optional ? [{ field: `$old.${sets}`, ne: null }] : []), { field: `$old.${sets}`, eq: to }] }
     if (rows.some((row) => JSON.stringify(row.when) === JSON.stringify(when))) continue // two steps that end in one state
-    add('deny', rows.some((row) => row.key === key) ? `${sets.replaceAll('_', '-')}-${key}` : key, when)
+    add('deny', rows.some((row) => row.key === key) ? `${keyOf(sets)}-${key}` : key, when)
+  }
+  // And no edit leads there. By hand it would, from a new record or from where the step does not begin. And an edit that takes the step too is asked about twice, as
+  // the step and as the edit: whoever approves what somebody else wrote would else change it in that same request, and is not among its writers yet, or take another
+  // step with it, of another field, which nobody has asked about.
+  const writes = WRITES.filter((name) => has.has(name))
+  for (const { sets = '', to = '', back, byHand, optional } of steps) {
+    if (to === '' || back || !(byHand || byOthers.length > 0) || writes.length === 0) continue
+    const [state, before] = [`$new.${sets}`, `$old.${sets}`]
+    const when = { all: [isInAction(writes), ...(optional ? [{ field: state, ne: null }] : []), { field: state, eq: to }, { any: [{ field: before, eq: null }, { field: before, ne: to }] }] }
+    if (rows.some((row) => JSON.stringify(row.when) === JSON.stringify(when))) continue
+    const key = `${keyOf(to)}-by-the-step-alone`
+    add('deny', rows.some((row) => row.key === key) ? `${keyOf(sets)}-${key}` : key, when)
   }
   if (byOwners.length > 0) {
     const nobody = [isInAction(names(byOwners)), { field: '$actor.owner', eq: false }, ...(owners === undefined ? [] : [{ field: `$input.${OWNERS}`, lt: 1 }])]

@@ -6,9 +6,8 @@
 // nothing is guessed: a line that is not plainly about the owners is one that might let somebody else in.
 import { t } from '../i18n'
 import { canonicalJson } from '../sdk'
-import { member } from './fields'
 import { type Choice, EVERYBODY, OWNERS, type People, type Ruled, TEMPLATES, type Table, type Template, tableOf } from './templates'
-import { inputsIn, isObject, rowsIn } from './words'
+import { inputsIn, inputsOf, isObject, rowsIn } from './words'
 
 /**
  * Who may write a list, by the rule in force of it: `owners` when every line that could let somebody write it asks for an owner of the app; `others` when a line
@@ -74,20 +73,38 @@ const STAMPS: ReadonlySet<unknown> = new Set(['created_by', 'updated_by', 'creat
 function asksWho(where: unknown): boolean {
   if (Array.isArray(where)) return where.some(asksWho)
   if (!isObject(where)) return false
-  return 'field' in where ? !STAMPS.has(where['field']) && JSON.stringify(where).includes('"$actor.') : Object.values(where).some(asksWho)
+  return 'field' in where && !('resource' in where) ? !STAMPS.has(where['field']) && JSON.stringify(where).includes('"$actor.') : Object.values(where).some(asksWho)
 }
 
-/** The resources in whose records a rule looks for whoever asks: its lists of people, whoever wrote the rule. */
+/** The resources that a value reads, however deep. */
+function readIn(value: unknown): readonly string[] {
+  if (Array.isArray(value)) return value.flatMap(readIn)
+  if (!isObject(value)) return []
+  return [...(typeof value['resource'] === 'string' ? [value['resource']] : []), ...Object.values(value).flatMap(readIn)]
+}
+/** The comparisons of a condition, however deep. */
+function atomsOf(value: unknown): readonly object[] {
+  if (Array.isArray(value)) return value.flatMap(atomsOf)
+  if (!isObject(value)) return []
+  return 'field' in value && typeof value['field'] === 'string' && value['resource'] === undefined ? [value] : Object.values(value).flatMap(atomsOf)
+}
+
+/**
+ * The resources in whose records a rule looks for whoever asks: its lists of people, whoever wrote the rule. Such a list may be counted, or read as the ids it holds
+ * and compared with who asks in a line, or in a read after it: what is read by way of who asks decides too, and so does all that a value is made of which who asks is
+ * compared with. It names one too many rather than one too few: of each the page says who may write it.
+ */
 export function listsOf(table: unknown): readonly string[] {
-  const found = new Set<string>()
-  const visit = (value: unknown): void => {
-    if (Array.isArray(value)) value.forEach(visit)
-    if (!isObject(value)) return
-    if (typeof value['resource'] === 'string' && asksWho(value['where'])) found.add(value['resource'])
-    Object.values(value).forEach(visit)
+  const inputs = inputsIn(table)
+  const reads = (name: string): readonly string[] => inputsOf(inputs, inputs.get(name))
+  /** Those that are read by who asks, themselves or through another. */
+  const byWho = new Set<string>()
+  for (const [name, value] of inputs) {
+    if (asksWho(value) || JSON.stringify(value ?? null).includes('"from":{"ref":"$actor.') || inputsOf(new Map(), value).some((other) => byWho.has(other))) byWho.add(name) // (an input reads only those before it)
   }
-  visit(isObject(table) ? member(table, 'inputs') : undefined)
-  return [...found]
+  const compared = [...inputs.values(), ...rowsIn(table).map((row) => row['when'])].flatMap(atomsOf).map((atom) => JSON.stringify(atom)).filter((atom) => atom.includes('$actor.'))
+  const asked = compared.flatMap((atom) => inputsOf(new Map(), atom === '' ? null : (JSON.parse(atom) as unknown))).flatMap((name) => [name, ...reads(name)])
+  return [...new Set([...byWho, ...asked].flatMap((name) => readIn(inputs.get(name))))]
 }
 
 /** The people that a count of a rule is of, when it is one of those the templates make. */

@@ -234,7 +234,10 @@ Anybody else is told by the page at its address that an owner has to choose, and
 - **"Everybody" and "an owner" may be the people in a list.** "Everybody" is whoever signs in, or only the people in a list; what an owner may do, the people in a list may do too.
   A list is a resource of yours with an edge to the user, such as a member of the staff, and an `Enum` of it may narrow it: "Position: Manager".
 - **Each action of the resource is asked about**, and the closed answer is ticked: an owner takes it, and the record is not changed any more in the state it leads to. Under "Everybody together", where the resource keeps its [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record), somebody who did not write the record may take it instead.
-  An AI never takes one, whomever it works for.
+  An AI never takes one, whomever it works for. An application that a person signed in through is that person.
+- **Nobody comes to that state by another road.** Where its field is no [`Strict()`](schema.md#a-field-that-only-an-action-changes-strict) one, the rule refuses a new record and an edit that writes the state by hand.
+  An action that chooses its state itself, or that sets none and fills in a field which an edit may write too, cannot be kept so: then only the rules that let nobody else write are offered, and the page says why.
+- **Whoever approves what somebody else wrote changes nothing else in the same request.** An edit and the step in one `PATCH` is asked about as both, and the rule refuses the edit, an owner's too: who sends it is not among the writers yet.
 - **Every line names its operations**, but the one of the owners. So an action that you add to the resource later is the owners' until a rule gives it to others.
 - **The choice puts nothing in force.** It saves a version of the whole rule, as a program would, and leads to its page, which says it in sentences made from what was saved. "Put in force…" is there. Over a rule that is in force it is a whole new version: no line of the old one is kept in it.
 - A version says that it is one of the five only where the page makes the same table again from it, to the letter. What its reason claims counts for nothing.
@@ -243,7 +246,7 @@ Anybody else is told by the page at its address that an owner has to choose, and
 
 - A list whose rule lets others write it is not offered, nor one that has no rule in force. Where a line depends on something else (a person by name, a flow, a module, another count) the page cannot tell, says so, and does not offer it either.
 - An AI that works for an owner may write such a list, for it may do what its owner may. The page says that too.
-- The rule of the list may change afterwards. So the page of a version that is not in force yet says who may write each list it leans on, whoever wrote the version, and the page of a new rule for the list says which rules lean on it when the rule lets others write it.
+- The rule of the list may change afterwards. So the page of a version that is not in force yet says who may write each list it leans on, counted or read by its ids, whoever wrote the version, and the page of a new rule for the list says which rules lean on it when the rule lets others write it.
 - It reads the rules, and no code: what a plugin of yours writes by itself as a confirmed fact ([`Confirms`](policy-reference.md#a-fact-a-module-checked-itself)) asks no rule, and the page does not see it.
 
 **The five are for resources of your own.** What a module brings has its own rule. And they ask whether somebody is a person or an AI: in an application whose sign-in does not say so ([auth.md](auth.md#who-is-calling-the-kind)) they would let nobody in, and the page says that and offers what is left.
