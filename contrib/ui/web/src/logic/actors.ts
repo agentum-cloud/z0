@@ -41,8 +41,10 @@ const SEPARATOR = '\u001e'
 export const throughOf = (doc: Doc): readonly string[] => textOf(doc, 'created_via').split(SEPARATOR).filter((id) => id !== '')
 /** Whoever made these records, and what they acted through. */
 export const makersOf = (docs: readonly Doc[]): readonly IdPart[] => docs.flatMap((doc) => [textOf(doc, 'created_by'), ...throughOf(doc)]).map(who)
+/** Whether a document says that nobody made its record, and not that whoever did is hidden: then it has the kind of the maker, which no mask takes away. */
+export const isOfTheApp = (doc: Doc): boolean => !hasMember(doc, 'created_by') && !hasMember(doc, 'created_kind')
 /** Who made a record. `always`: one of this kind is always somebody's; of any other it is said that nobody made it, the app itself did, only when it has no kind of a maker either, which is hidden from no one. */
-export const makerOf = (doc: Doc, always = false): IdPart => who(!hasMember(doc, 'created_by') && (always || hasMember(doc, 'created_kind')) ? HIDDEN : textOf(doc, 'created_by'))
+export const makerOf = (doc: Doc, always = false): IdPart => who(!hasMember(doc, 'created_by') && (always || !isOfTheApp(doc)) ? HIDDEN : textOf(doc, 'created_by'))
 /** No id: whoever it is, the document does not tell. */
 const HIDDEN = '?'
 export const isAgent = (doc: Doc): boolean => member(doc, 'created_kind') === 'agent'

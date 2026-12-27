@@ -251,8 +251,13 @@ describe('a rule', () => {
     expect(first?.textContent).toContain('The first rules, put in force when the app was installed.')
     expect(main()).not.toContain('declaration')
     cleanup()
-    open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, NOW_TABLE, { reason })] }) // (what a person writes is theirs)
-    await waitFor(() => { expect(main()).toContain('declaration of the owners') })
+    // what a person writes is theirs, where the page does not say who that is too
+    for (const more of [{ reason }, { reason, created_by: undefined, created_kind: 'person' }]) {
+      open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, NOW_TABLE, more)] })
+      await waitFor(() => { expect(main()).toContain('declaration of the owners') })
+      expect(main()).not.toContain('The first rules')
+      cleanup()
+    }
   })
 
   it('says that a program wrote a version with the sign-in of a person, and names the agent that had its own', async () => {

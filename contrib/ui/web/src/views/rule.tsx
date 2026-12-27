@@ -23,11 +23,11 @@ import { WaitsFor, activateAction, timeText } from '../components/waits'
 import { t } from '../i18n'
 import { useIsMobile } from '../lib/use-mobile'
 import { type RuleChange, editOf } from '../logic/actions'
-import { MeContext, makersOf, throughOf } from '../logic/actors'
+import { MeContext, isOfTheApp, makersOf, throughOf } from '../logic/actors'
 import { ACTIVATE } from '../logic/approvals'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
-import { clip, hasMember, isTold, member, spaced, textOf, words } from '../logic/fields'
+import { clip, isTold, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { type Version, waitingOf, warningsOf } from '../logic/rule'
 import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, holderOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
@@ -73,10 +73,10 @@ function Held({ holder, version, resource }: { holder: Holder; version: Doc; res
 const madeOn = (doc: Doc): string => timeText(textOf(doc, 'created_at'))
 /** How the reason begins that the start of the app gives a version it puts in force itself (seedReason of internal/decision); the digits behind it tell a person nothing. */
 const OF_THE_START = 'put in force by the start'
-/** Why a version was made, as whoever made it says. */
+/** Why a version was made, as whoever made it says: a person may begin so too, whom a mask hides, and then it stands as it is. */
 export const reasonOf = (version: Doc): string => {
   const reason = textOf(version, 'reason')
-  return !hasMember(version, 'created_by') && reason.startsWith(OF_THE_START) ? t('rule.of-the-start') : clip(reason)
+  return isOfTheApp(version) && reason.startsWith(OF_THE_START) ? t('rule.of-the-start') : clip(reason)
 }
 
 /** The frame of both: a name, what it is, what can be done with it, and the parts. */
