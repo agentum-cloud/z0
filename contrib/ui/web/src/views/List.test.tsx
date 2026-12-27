@@ -458,6 +458,18 @@ describe('the pages', () => {
     expect(seen).toEqual([true])
   })
 
+  it('begin at their top in Safari too, where a button that is pressed takes no focus: what is around the list has it', async () => {
+    open(orders())
+    const around = (await screen.findByRole('table')).closest('section')?.parentElement
+    if (around === null || around === undefined) throw new Error('nothing is around the list')
+    around.tabIndex = -1
+    around.focus()
+    press('Next')
+    await screen.findByText('Rows 3 to 4. There are more.')
+    expect(document.activeElement).not.toBe(around)
+    expect(document.activeElement?.contains(screen.getByRole('table'))).toBe(true)
+  })
+
   it('begin again when a filter or the order changes: a cursor of other filters is never sent', async () => {
     const asked = open(orders())
     await screen.findByRole('table')

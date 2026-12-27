@@ -98,7 +98,8 @@ export function List({ plural, title, one, at, noNew = false, over }: ListProps)
     if (listed === undefined || !turned.current || element === null) return
     turned.current = false
     const { activeElement } = document
-    if (activeElement !== document.body && !element.contains(activeElement)) return
+    // (a button that Safari presses takes no focus: what is around the list has it then)
+    if (activeElement !== null && !activeElement.contains(element) && !element.contains(activeElement)) return
     element.focus({ preventScroll: true })
     if (element.getBoundingClientRect().top < 0) element.scrollIntoView()
   }, [listed])

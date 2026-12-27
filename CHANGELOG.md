@@ -62,6 +62,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `contrib/audit`: `audit.SQL`, and with it `go run ./z0/trail` of what `z0 init` makes, takes a resource with an edge to one of a module, `identity.User` for example. It said that the target is not a declared resource.
 - An application that is closed as soon as it is open ends without `ERROR outbox: purge failed ... context canceled` in the log.
 - [docs/identity.md](docs/identity.md#the-routes) promised `{Prefix}/token` and `{Prefix}/revoke` also with an `Issuer`, where they are at the root alone, as discovery says. The statement that ends every session names the table and the column that are there. A test runs the SQL of the pages from now on.
+- z0 UI in Safari on a Mac or an iPhone: a list that is turned to its next page begins at its top. It stayed where the button was, for Safari gives no focus to a button that is pressed.
 
 ### Database
 
