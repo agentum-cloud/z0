@@ -92,7 +92,7 @@ func (m *Identity) MailText(client string) func(context.Context, mail.Message) (
 			return warning("A second factor was added", "A second factor, a passkey or an authenticator app, was added to "+account+"."+yours,
 				notYou+"Then remove what you did not add, and make new recovery codes: whoever added it may have got some with it. If you are asked for a second factor that you do not have, tell the people who run "+app+".\n")
 		case PurposeFactorRemoved:
-			return warning("A second factor was removed", "A second factor, a passkey or an authenticator app, was removed from "+account+"."+yours,
+			return warning("A second factor was removed", "A second factor, a passkey or an authenticator app, was removed from "+account+". If it was your last one, your recovery codes ended with it."+yours,
 				notYou+"Then set up a second factor again.\n")
 		case PurposeFactorReset:
 			return warning("Your second factors were removed", "The people who run "+app+" removed every second factor of your account: the passkeys, the authenticator app and the recovery codes. "+

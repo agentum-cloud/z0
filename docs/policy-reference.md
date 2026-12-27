@@ -1244,7 +1244,7 @@ The re-ask only reads, and no table output asks for it.
 - **To require MFA, write a row on the table of `session` (the login), never a deny on every table.** A deny on every table locks out keys and agents (they never carry `amr mfa`) and leaves a person with no factor no way to enrol one.
   A row on `session` makes the login ask for the enrolment ([identity.md](identity.md), "A forced enrolment"; the pages show `mfa_enrol`).
 - **A row on `amr` without `auth_age` lets an agent through** for the whole life of its token.
-- **A row on `otp` rather than on `mfa` also accepts a mail login with a recovery code**: `["email","otp"]`, mailbox plus a recovery code, no authenticator.
+- **A row on `otp` rather than on `mfa` also accepts a mail login with a recovery code**: `["email","otp"]`, mailbox plus a recovery code, with no passkey and no authenticator at hand.
 - A key (`amr` NULL) and a `client_credentials` token (`amr` empty) never get a challenge. Over `/mcp` a lifted refusal stays the plain 403.
 - A row on the request alone challenges a list and a get. A row on a record field is a filter: the record is absent from a list and a get of it is 404, with no challenge.
   A write the re-ask lifts on a record the caller reads is the 401, and its control stays in `_controls`.

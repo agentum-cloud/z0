@@ -801,25 +801,55 @@ Where the origins do not hold the issuer's, a passkey made or used at the module
 
 #### An application that moves to another address
 
-A passkey is of the address it was made at, the RP ID, and a browser shows it at no other site. Name the new address beside the old one, and people go on with the passkeys they have (WebAuthn Level 3, 5.11):
+A passkey is of the address it was made at, the RP ID, and a browser shows it at no other site. A shop moves from `lan-shop.example.app` to `lanshop.com`:
+its application names both, and people go on with the passkeys they have (WebAuthn Level 3, 5.11). Four steps, in this order:
+
+**1. Name both, while `PUBLIC_URL` is still the old address,** and [release that](deploy.md#every-version-after-it). In `main.go`, beside `identity.WithAppName`:
 
 ```go
 identity.WithPasskeys("lan-shop.example.app", "https://lanshop.com", "https://lan-shop.example.app")
 ```
 
-The first is the RP ID, and it stays the old address for as long as those passkeys are to work. The others are every origin whose pages use a passkey, as a browser writes it:
-no path, no capital, no `:443`, no `*`. The start refuses anything else, and an origin of another site that is not `https` on a domain somebody can own.
+The application answers requests for the names it knows, and for any other name 403 `invalid_host`. One that `z0 init` made knows that of `PUBLIC_URL` alone, by the last line of `deployment` in `deploy.go`. Write there:
 
-- **The application answers `GET /.well-known/webauthn`** with the origins of other sites, those alone. With none named the path is a 404. A browser reads it at `https://lan-shop.example.app` before the page at `lanshop.com` may use a passkey, so the old address keeps serving the application, or that file, over https.
-  The standard has browsers follow a redirect from there to another https address; that is not tested here.
-- **z0 answers for the names it knows**: put both in `Z0_ALLOWED_HOSTS` ([Operating](operating.md#the-address-and-the-host-names)), or the old address answers 403 to the browser too. An application that `z0 init` made sets that variable in its `deploy.go`, from `PUBLIC_URL`: name the old address there.
-- **At most five other sites**, counted by the name before the public suffix: `lanshop.com` and `lanshop.co.uk` are one.
-- **While both addresses are in use**, `Config.Issuer` is the new one, and the old one redirects its pages. Sessions, tokens and connected apps are of one address: people sign in once at the new one.
-- **The old domain is needed for ever**, by the passkeys made at the new address too, since these are of the same RP ID. When it is lost, sold, or serves no file, passkeys stop at the new address, and people sign in with the password and a recovery code. In a browser that does not know related origins they do so from the start.
-  Passkeys that do without the old domain need the new address as the RP ID, and are made anew.
+```go
+return d, os.Setenv("Z0_ALLOWED_HOSTS", "lan-shop.example.app,lanshop.com")
+```
+
+Any other sets the variable where it runs: `Z0_ALLOWED_HOSTS=lan-shop.example.app,lanshop.com` ([Operating](operating.md#the-address-and-the-host-names)). The proxy hands both names on.
+
+**2. Look.** The old address has to say this, or every passkey is dead at the new one:
+
+```sh
+curl https://lan-shop.example.app/.well-known/webauthn
+```
+
+```json
+{"origins":["https://lanshop.com"]}
+```
+
+**3. Change `PUBLIC_URL`** to the new address, by a release as any other. Everything but the passkeys is of one address:
+
+- **People** sign in once at the new one.
+- **API keys** stop at that moment, those of a till or a nightly import too: 401. Make each anew right after the switch, and put it into its program.
+- **Connected apps** are connected again.
+
+**4. Then the old address may redirect its pages,** all but `/.well-known/webauthn`. The standard has browsers follow a redirect of that file to another https address; it is not tested here.
+
+What to know of it:
+
+- **The first name is the RP ID,** and stays the old address for as long as those passkeys are to work. The others are every origin whose pages use a passkey, written as a browser does: no path, no capital, no `:443`, no `*`.
+  The start refuses anything else, and an origin of another site that is not `https` on a domain somebody can own.
+- **`GET /.well-known/webauthn`** has the origins of other sites, those alone, and is a 404 when none is named. A browser reads it at the old address before a page of the new one may use a passkey.
+- **At most five other sites,** counted by the name before the public suffix: `lanshop.com` and `lanshop.co.uk` are one.
+- **On your own machine** the pages offer no passkey while `WithPasskeys` names no `localhost`.
+- **The old domain is needed for ever,** by the passkeys made at the new address too, since these are of the same RP ID. When it is lost, sold, or serves no file, passkeys stop at the new address, and people sign in with the password and a recovery code.
+  In a browser that does not know related origins they do so from the start. Passkeys that do without the old domain need the new address as the RP ID, and are made anew.
 - **Whoever gets the old domain** signs nobody in, as long as no origin on it is named. They can make passkeys vanish from a person's device, or put one of their own in its place there.
 
-**Name only what is yours.** Whoever can put a page or a script at an origin you name can sign in here as any person who uses a passkey on that page, and can then do all that person can: add a passkey of their own, which goes on working after the name is taken away, and make new recovery codes.
+**Name only what is yours.** Whoever can put a page or a script at an origin you name can sign in here as any person who uses a passkey on that page.
+They can then do all that person can: add a passkey of their own, which goes on working after the name is taken away, and make new recovery codes.
+
 Unname an origin before you give its domain up. If somebody else had it, each person deletes the passkeys they do not know and makes new recovery codes, or an administrator uses `reset_factors`.
 
 #### On the pages
@@ -1188,12 +1218,14 @@ An administrator turns it off with the setting `mail.send.enabled`: a message is
 
 - **The text of a code must say what the code is for and end with "if you did not ask for this, ignore this message".** Anyone can make the module send a code to any address, and that line is what stops the owner from reading it out to a stranger.
 - **A warning, any purpose with no code, must not say "ignore"**: it says what to do.
-- **The text of a reset, and of `PurposePasswordChanged`**, also says that the person's passkeys, authenticator and recovery codes stay, that one of them is asked for after the new password, and that whoever fears somebody else was in the account deletes the passkeys they do not know and makes new recovery codes.
+- **The text of a reset, and of `PurposePasswordChanged`**, also says that the person's passkeys, authenticator and recovery codes stay, and that one of them is asked for after the new password.
+  Whoever fears that somebody else was in the account deletes the passkeys they do not know and makes new recovery codes.
 - **The text of `PurposeFactorAdded`** also says to make new recovery codes if it was not the person: whoever added the factor may have got some with it.
 
 ### When a message can be lost
 
-**A crash, a full queue or a flood of requests for codes never loses a notice of a change the person asked for.** It is a row of `mail` in the transaction of that change (`password_changed`, `email_changed`, `login_linked`, `factor_added`, `factor_removed`, `recovery_code_used`, `recovery_codes_made`).
+**A crash, a full queue or a flood of requests for codes never loses a notice of a change the person asked for.** It is a row of `mail` in the transaction of that change
+(`password_changed`, `email_changed`, `login_linked`, `factor_added`, `factor_removed`, `recovery_code_used`, `recovery_codes_made`).
 It is queued at the commit and never before it, and it needs no slot. A change that rolls back tells nothing.
 
 - It is a write of the handler `identity` for the person, judged by the row `identity-creates-mail`.
@@ -1206,7 +1238,8 @@ When the notice is refused (a row, its write) the transaction runs once more wit
 **An application with words or rows of its own for the mails meets a purpose it does not know** when a release brings one, as `recovery_codes_made`. Nobody is kept from adding a factor by that:
 
 - **Your Transport has no text for it.** The mail goes out after the commit, so the factor and its codes are there. An error is tried again, and one that wraps `mail.ErrPermanent` ends the row `failed`; both are in the log. Call `MailText` for what you do not write yourself.
-- **Your table of `mail` lists the purposes it admits.** A factor is added and its codes are drawn all the same, the person is told of the factor (`factor_added`), and the refusal is an error in the log. New codes on their own are refused, 403 `forbidden`, with nothing changed: the mail is the only word of them. Add the purpose to the row.
+- **Your table of `mail` lists the purposes it admits.** A factor is added and its codes are drawn all the same, the person is told of the factor (`factor_added`), and the refusal is an error in the log.
+  New codes on their own are refused, 403 `forbidden`, with nothing changed: the mail is the only word of them. Add the purpose to the row.
 
 **A code can be lost, and the person asks again.** It is written in a goroutine after the commit that made it, with a one-minute limit.
 

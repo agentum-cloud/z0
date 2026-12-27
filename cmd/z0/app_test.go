@@ -149,7 +149,7 @@ func (m made) start(t *testing.T, exe, dsn, port string, over map[string]string)
 	if over == nil {
 		over = map[string]string{}
 	}
-	over["PUBLIC_URL"], over["Z0_LISTEN"] = site, "127.0.0.1:"+port
+	over["PUBLIC_URL"], over["Z0_LISTEN"] = cmp.Or(over["PUBLIC_URL"], site), "127.0.0.1:"+port
 	var stderr bytes.Buffer
 	app := exec.Command(exe)
 	app.Dir, app.Env, app.Stderr = m.dir, m.environment(t, dsn, over), &stderr

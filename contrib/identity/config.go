@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"path"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -173,7 +174,7 @@ func (o *options) passkeyParty(from string) error {
 	o.related = nil
 	for _, s := range o.origins {
 		ou, err := url.Parse(s)
-		if err != nil || webOrigin(s) != s || strings.Contains(s, "*") || strings.HasSuffix(ou.Hostname(), ".") {
+		if err != nil || webOrigin(s) != s || strings.Contains(s, "*") || strings.HasSuffix(ou.Hostname(), ".") || !browserPort(ou.Port()) {
 			return fmt.Errorf("identity: WithPasskeys: %q is not an origin as a browser writes it: https, the host in lower case and in ASCII, a port that is not 443, and no more, such as https://example.com", s)
 		}
 		host := ou.Hostname()
@@ -184,7 +185,8 @@ func (o *options) passkeyParty(from string) error {
 			continue
 		}
 		domain, err := publicsuffix.EffectiveTLDPlusOne(host)
-		if _, notAddress := netip.ParseAddr(host); err != nil || notAddress == nil || ou.Scheme != "https" {
+		last := host[strings.LastIndexByte(host, '.')+1:] // of digits alone: an address, in one of the forms a browser reads
+		if err != nil || strings.Trim(last, "0123456789") == "" || strings.Contains(host, ":") || ou.Scheme != "https" {
 			return fmt.Errorf("identity: WithPasskeys: %q is not on the RP ID %s, so it has to be https on a domain of your own", s, o.rpID)
 		}
 		site, _, _ := strings.Cut(domain, ".")
@@ -195,6 +197,12 @@ func (o *options) passkeyParty(from string) error {
 		return fmt.Errorf("identity: WithPasskeys: %d sites besides the RP ID %s: a browser reads %d", len(sites), o.rpID, maxRelated)
 	}
 	return nil
+}
+
+// browserPort says a browser writes the port of an origin so: a number from 1 to 65535 with no zero before it, or none.
+func browserPort(p string) bool {
+	n, err := strconv.ParseUint(p, 10, 16)
+	return p == "" || err == nil && n > 0 && strconv.FormatUint(n, 10) == p
 }
 
 // WithScopes lists the scopes the module may carry, in place of every scope of the application, which it takes when the application opens: one for each

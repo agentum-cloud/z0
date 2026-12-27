@@ -286,7 +286,7 @@ func fullGateRunsEveryStep(t *testing.T, runs [][]string) {
 }
 
 // TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app, the example of the README, the sign-in, the rules and a page of an app's own are tested in
-// Chromium and in WebKit; with one, in that one, and only it has to be installed. Each go test has the time limit of the other tests, said, and not
+// Chromium and in WebKit, and what only Chromium can do in it; with one, in that one, and only it has to be installed. Each go test has the time limit of the other tests, said, and not
 // the ten minutes of go. The parts CI runs on machines of their own (check.yml) are, together, both browsers, once each.
 func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 	t.Parallel()
@@ -309,8 +309,8 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 			b + " 7m examples/ui-page ^(TestTheBoardInABrowser)$",
 		}
 	}
-	// what z0 init makes is served over http://localhost, from which WebKit keeps no Secure cookie
-	chromium := append(calls("chromium"), "chromium 7m cmd/z0 ^(TestTheFirstMinutesInABrowser)$")
+	// what z0 init makes is served over http://localhost, from which WebKit keeps no Secure cookie; and WebKit has no authenticator for the passkeys after a move
+	chromium := append(slices.Insert(calls("chromium"), 5, "chromium 7m examples/identity ^(TestThePasskeysAfterAMoveInABrowser)$"), "chromium 7m cmd/z0 ^(TestTheFirstMinutesInABrowser)$")
 	both := append(append([]string{"node chromium webkit", built}, chromium[2:]...), calls("webkit")[2:]...)
 	for _, c := range []struct {
 		name string

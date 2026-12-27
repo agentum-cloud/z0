@@ -29,7 +29,7 @@ func deployment() (deploy, error) {
 		return d, errors.New("PUBLIC_URL is the address people open: a scheme and a host with nothing after them, no slash either, such as https://{{.Name}}.example.com")
 	}
 	if hosts := os.Getenv("Z0_ALLOWED_HOSTS"); hosts != "" && hosts != u.Hostname() {
-		return d, errors.New("Z0_ALLOWED_HOSTS says something else than PUBLIC_URL, which is the one address: take it away")
+		return d, errors.New("Z0_ALLOWED_HOSTS says something else than PUBLIC_URL, which is the one address: take it away. For a move to another address name both in this file, deploy.go: https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#an-application-that-moves-to-another-address")
 	}
 	if d.key, err = hex.DecodeString(os.Getenv("APP_KEK")); err != nil || len(d.key) != 32 {
 		return d, errors.New("APP_KEK is not a key of 64 hex digits: openssl rand -hex 32 makes one, and it must stay the same")

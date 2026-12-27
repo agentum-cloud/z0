@@ -146,7 +146,7 @@ func TestTheStartIsRefused(t *testing.T) {
 		"an address with a slash":          {map[string]string{"PUBLIC_URL": "http://localhost:8080/"}, nil, []string{"PUBLIC_URL is", "no slash"}},
 		"an address with a path":           {map[string]string{"PUBLIC_URL": "http://localhost:8080/shop"}, nil, []string{"PUBLIC_URL is"}},
 		"an address with a user":           {map[string]string{"PUBLIC_URL": "https://a@shop.example.com"}, server, []string{"PUBLIC_URL is"}},
-		"another name beside it":           {map[string]string{"Z0_ALLOWED_HOSTS": "shop.example.com,www.example.com"}, server, []string{"Z0_ALLOWED_HOSTS"}},
+		"another name beside it":           {map[string]string{"Z0_ALLOWED_HOSTS": "shop.example.com,www.example.com"}, server, []string{"Z0_ALLOWED_HOSTS", "deploy.go"}},
 		"no key":                           {map[string]string{"APP_KEK": ""}, nil, []string{"APP_KEK"}},
 		"half a key":                       {map[string]string{"APP_KEK": strings.Repeat("0", 32)}, nil, []string{"APP_KEK"}},
 		"no mail server":                   {map[string]string{"SMTP_URL": ""}, nil, []string{"SMTP server"}},
@@ -194,6 +194,57 @@ func TestBehindAProxy(t *testing.T) {
 		}
 		stop()
 	}
+}
+
+// TestAnApplicationMovesToAnotherAddress: the lines that docs/identity.md gives for a move, put where it says, make the application of z0 init answer at both
+// of its names, before PUBLIC_URL is the new one and after: the file that the browsers read says what the page shows, and the sign-in offers the passkeys of
+// the old address. Any other name is refused as before, and the start says which file has to answer. On this machine the same program offers no passkey.
+func TestAnApplicationMovesToAnotherAddress(t *testing.T) {
+	t.Parallel()
+	_, page, _ := strings.Cut(text(t, "../..", "docs/identity.md"), "\n#### An application that moves to another address\n")
+	page, _, _ = strings.Cut(page, "\n#### ")
+	blocks := blocksOf(page)
+	if len(blocks) != 4 || blocks[0][0] != "go" || blocks[1][0] != "go" || blocks[2] != [2]string{"sh", "curl https://lan-shop.example.app/.well-known/webauthn"} || blocks[3][0] != "json" {
+		t.Fatalf("the blocks of the page: %q", blocks)
+	}
+	m := madeShop(t)
+	for file, change := range map[string][2]string{
+		"main.go":   {"identity.WithAppName(name)))", "identity.WithAppName(name), " + blocks[0][1] + "))"},
+		"deploy.go": {`return d, os.Setenv("Z0_ALLOWED_HOSTS", u.Hostname())`, blocks[1][1]},
+	} {
+		was := text(t, m.dir, file)
+		if strings.Count(was, change[0]) != 1 {
+			t.Fatalf("%s of z0 init has no %q", file, change[0])
+		}
+		put(t, filepath.Join(m.dir, file), strings.Replace(was, change[0], change[1], 1))
+	}
+	m.goRun(t, "build", "-o", "moved", ".")
+	exe, dsn := filepath.Join(m.dir, "moved"), m.database(t)
+	const before, after = "https://lan-shop.example.app", "https://lanshop.com"
+	for _, address := range []string{before, after} {
+		site, stop := m.start(t, exe, dsn, "", map[string]string{"PUBLIC_URL": address, "SMTP_URL": "smtps://u:p@smtp.example.com", "MAIL_FROM": "Shop <noreply@example.com>", "Z0_OWNER": "lan@example.com"})
+		a := api{t, site}
+		for _, name := range []string{"lan-shop.example.app", "lanshop.com"} {
+			if file := a.want(200, "", "GET", "/.well-known/webauthn", "", "Host", name); strings.TrimSpace(file) != blocks[3][1] {
+				t.Errorf("PUBLIC_URL %s, the file at %s: %s, and the page shows %s", address, name, file, blocks[3][1])
+			}
+			if login := a.want(200, "", "GET", "/login?return=/app", "", "Host", name); !strings.Contains(login, `id="passkey_form"`) {
+				t.Errorf("PUBLIC_URL %s: the sign-in at %s offers no passkey", address, name)
+			}
+			if options := a.want(200, "", "POST", "/auth/login/passkey/options", "{}", "Host", name); member(t, options, "rpId") != "lan-shop.example.app" {
+				t.Errorf("PUBLIC_URL %s: the options at %s: %s", address, name, options)
+			}
+		}
+		a.want(403, "", "GET", "/.well-known/webauthn", "", "Host", "www.lanshop.com")
+		if out := stop(); !strings.Contains(out, before+"/.well-known/webauthn") {
+			t.Errorf("the start does not say which file has to answer:\n%s", out)
+		}
+	}
+	site, stop := m.start(t, exe, dsn, "", nil)
+	if login := (api{t, site}).want(200, "", "GET", "/login?return=/app", ""); strings.Contains(login, `id="passkey_form"`) {
+		t.Error("a passkey is offered on this machine, whose address is not named")
+	}
+	stop()
 }
 
 // TestAgentsMDIsWhatAnInitAppRuns: the AGENTS.md init writes leads to the guide of the z0 the app uses, and an agent that follows the guide on

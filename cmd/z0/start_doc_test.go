@@ -5,7 +5,6 @@ package main
 
 import (
 	"bufio"
-	"context"
 	"encoding/json"
 	"io"
 	"os"
@@ -14,6 +13,7 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -22,18 +22,21 @@ import (
 
 // shell is one sh that runs the blocks of a page as a reader does: what one block sets, the next one has.
 type shell struct {
-	t   *testing.T
-	in  io.Writer
-	out *bufio.Scanner
+	t    *testing.T
+	in   io.Writer
+	out  *bufio.Scanner
+	kill func()
 }
 
 const ended = "-- the block has ended --"
 
+// blockPatience is the longest one block may take before its shell is ended, for a block that waits for what never comes: on a slow machine a block builds the
+// application for more than a minute.
+const blockPatience = 5 * pgtest.Patience
+
 func newShell(t *testing.T, dir string) shell {
 	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), pgtest.Patience) // (a block that waits for what never comes)
-	t.Cleanup(cancel)
-	sh := exec.CommandContext(ctx, "sh")
+	sh := exec.CommandContext(t.Context(), "sh")
 	sh.Dir, sh.Env, sh.Stderr = dir, append(os.Environ(), "GOPROXY=off", "GOFLAGS="), os.Stderr
 	in, err := sh.StdinPipe()
 	if err != nil {
@@ -49,7 +52,7 @@ func newShell(t *testing.T, dir string) shell {
 	t.Cleanup(func() { _ = sh.Process.Kill(); _ = sh.Wait() })
 	lines := bufio.NewScanner(out)
 	lines.Buffer(nil, 1<<20)
-	return shell{t, in, lines}
+	return shell{t, in, lines, func() { _ = sh.Process.Kill() }}
 }
 
 // run gives what a block prints.
@@ -58,6 +61,7 @@ func (s shell) run(block string) string {
 	if _, err := io.WriteString(s.in, block+"\nprintf '\\n%s\\n' '"+ended+"'\n"); err != nil {
 		s.t.Fatal(err)
 	}
+	defer time.AfterFunc(blockPatience, s.kill).Stop()
 	var printed []string
 	for s.out.Scan() {
 		if s.out.Text() == ended {

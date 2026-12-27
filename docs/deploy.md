@@ -12,17 +12,15 @@ takes them for a part of the value. `.env.example` says more of each.
 | Variable | What it is |
 |---|---|
 | `DATABASE_URL` | the PostgreSQL: `postgres://shop:password@db.example.com:5432/shop` |
-| `PUBLIC_URL` | the address people open: `https://` and the name |
+| `PUBLIC_URL` | the address people open: `https://` and the name. Passkeys and API keys are of it: [before you change it](identity.md#an-application-that-moves-to-another-address) |
 | `TRUSTED_PROXIES` | the addresses of the proxy, as the application sees them |
 | `Z0_OWNER` | the email address of who owns the rules |
 | `APP_KEK` | the key that seals the secrets: `openssl rand -hex 32`, once. Keep a copy apart from the backups: no other key opens them |
 | `SMTP_URL`, `MAIL_FROM` | the mail server and the sender, for the codes of the sign-in |
 
-Will the address change one day? People's passkeys are of the first one, so [name both](identity.md#an-application-that-moves-to-another-address) before you change `PUBLIC_URL`, and keep the old name.
-
 Has the database a certificate of its own, or its address a parameter? Then [two things more](operating.md#the-address-of-the-database).
 
-Build the image, make the tables (z0 writes the SQL and never runs it), and start:
+Build the image, make the tables, and start:
 
 ```sh
 docker build --tag shop:1 .
@@ -37,7 +35,7 @@ docker run --detach --name shop-1 --restart unless-stopped --env-file .env.serve
 curl -fsS --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:8081/healthz
 ```
 
-The last line waits for an answer. If it gives up, `docker logs shop-1` says why. Then point the proxy at `127.0.0.1:8081`, and let the
+If the last line gives up, `docker logs shop-1` says why. Then point the proxy at `127.0.0.1:8081`, and let the
 owner open `/forgot` and choose a password.
 
 ## Every version after it

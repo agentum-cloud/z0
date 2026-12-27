@@ -306,7 +306,6 @@ type judged struct {
 // of the lock does ([lockedNotice] in a [Identity.tellDo]). A factor whose seal does not open counts nothing, or a deployment with a wrong key would lock every
 // person. The caller has passed the throttle (kind "mfa", keyed by the user) and commits what the factor was for in the same transaction. A code is a second
 // step and nothing else: no route takes one without a first factor or a login before it.
-// Law: Mfa.codes_of_the_set
 // Law: ResetFactors.code_after_first
 func (m *Identity) secondFactor(ctx context.Context, dtx z0.Tx, userID, code, recovery string) (judged, error) {
 	tx := dtx.SQL()
@@ -316,6 +315,7 @@ func (m *Identity) secondFactor(ctx context.Context, dtx z0.Tx, userID, code, re
 			return judged{}, nil
 		}
 		var email string
+		// Law: Mfa.codes_of_the_set
 		err := tx.QueryRow(ctx, `UPDATE recovery r SET used_at = now() WHERE user_id = $1 AND digest = $2 AND used_at IS NULL AND deleted_at IS NULL AND identity.factor_on($1)
 			RETURNING (SELECT email FROM users u WHERE u.id = r.user_id)`, userID, z0.DigestOf(s)).Scan(&email)
 		if errors.Is(err, pgx.ErrNoRows) {

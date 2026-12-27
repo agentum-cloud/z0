@@ -502,7 +502,7 @@ func TestMail(t *testing.T) {
 
 	ch = challenge("/auth/otp", fmt.Sprintf(`{"email":%q,"purpose":"reset"}`, email))
 	text := mail.take(t, email, "Reset your password")
-	if !strings.Contains(text, "Your passkeys and your authenticator app stay") {
+	if !strings.Contains(text, "Your passkeys, your authenticator app and your recovery codes stay") {
 		t.Errorf("the mail of a reset does not say what stays:\n%s", text)
 	}
 	codes = append(codes, code(text, "reset your password"))

@@ -83,7 +83,8 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		return nil, err
 	}
 	for _, origin := range opt.related {
-		slog.Info("identity: passkeys are taken on a page of another site too, named in WithPasskeys: whoever can write that page can sign in as who uses a passkey on it", "origin", origin, "rp_id", opt.rpID)
+		slog.Info("identity: passkeys work at another site too, named in WithPasskeys, as long as this file answers: whoever can write a page there can sign in as anybody who uses a passkey there",
+			"origin", origin, "file", "https://"+opt.rpID+relatedOriginsPath)
 	}
 	if cfg.SignupOpen && cfg.Issuer != "" {
 		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients, which a static client's seed record gives) decides who may sign up")
