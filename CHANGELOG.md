@@ -13,6 +13,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- `z0 init` leaves `*.dump` out of git and of the image, for the backups of [docs/deploy.md](docs/deploy.md).
 - The refusal of a start for a `Need` on a new resource of the application itself leads to [docs/deploy.md](docs/deploy.md#a-handler-needs-a-row).
 
 ## v0.8.0 - 2026-12-27

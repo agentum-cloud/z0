@@ -4,8 +4,10 @@
 package decision
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
+	"log/slog"
 	"slices"
 	"strings"
 	"testing"
@@ -124,5 +126,24 @@ func TestHidesAreWhatSomeAllowReadRowLeavesOutWhateverItsWhen(t *testing.T) {
 		if got := hides(c.rows...); !slices.Equal(got, c.want) {
 			t.Errorf("%s: hides %v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// A table in force that the app cannot read is said once, when it is compiled, and not at each request that asks it.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestATableThatDoesNotFitIsSaidOnce(t *testing.T) {
+	var logs bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	j := New([]model.Resource{{Name: "item", Plural: "items"}}, nil, Options{})
+	for range 3 {
+		if p := j.compiled("item", map[string]any{"rows": "none"}); p == nil || p.Closed == "" {
+			t.Fatalf("the plan: %+v", p)
+		}
+	}
+	if n := strings.Count(logs.String(), "closed, no table: item"); n != 1 {
+		t.Errorf("said %d times, want once:\n%s", n, logs.String())
 	}
 }

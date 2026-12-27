@@ -62,6 +62,15 @@ address ([identity.md](identity.md), "Behind a proxy").
 
 `GET /healthz` is the liveness probe. It does not ask the database. A middleware of yours that authenticates must let it through.
 
+## The address of the database
+
+`DATABASE_URL` may end with parameters: `?sslmode=verify-full&pool_max_conns=20`.
+
+- **A certificate that no public authority signed**, as a managed PostgreSQL often has: the image of `z0 init` knows the public ones only. End the address with
+  `?sslmode=verify-full&sslrootcert=/db-ca.pem`, and give every `docker run` the file of the authority: `--volume "$PWD/db-ca.pem:/db-ca.pem:ro"`.
+  The commands with `psql`, `pg_dump` and `pg_restore` need the same.
+- **These three refuse a parameter that only z0 reads**, such as `pool_max_conns`: `invalid URI query parameter`. Give them the address without it.
+
 ## Start and stop
 
 `serve` compares the database with the declarations before it listens, and does not start on a difference that would break a request
@@ -133,6 +142,40 @@ role needs nothing more. The role the app runs as never needs anything. Without 
 field that its index is missing, and answers a search by reading every row ([schema.md](schema.md#search), "Search").
 
 Renaming a type or a field is, to the migration, a drop and an add, which loses the data. How to do it without: [Deploy](deploy.md#every-version-after-it), step 3.
+
+## Taking away a resource, or a value of a status
+
+[Deploy](deploy.md#a-field-is-dropped) says how a field goes: the rules first, then the code, the column last. An action goes the same way, without a column. Two things have more to them.
+
+**A value of a status** stands in the records too. A record that still has it is shown by the new version, and every edit of it is refused. So bring each to another value first,
+by an action or by SQL. Look that none is left, before the switch and again when the old version has stopped (here `void`, of the invoices):
+
+```sql
+SELECT count(*) FROM invoices WHERE status = 'void' AND deleted_at IS NULL;
+```
+
+**A resource** has a table of rules of its own, and no owner can take that away. Whoever runs the database does, right before the switch, for it closes the resource on the
+version that runs (here `receipt`):
+
+```sql
+UPDATE decisions SET deleted_at = now() WHERE resource = 'receipt' AND deleted_at IS NULL;
+```
+
+To go back to a version that has the resource, take that back **before** you start it. Else the resource is closed there, though `check` says 0:
+
+```sql
+UPDATE decisions SET deleted_at = NULL WHERE id = (SELECT id FROM decisions WHERE resource = 'receipt' ORDER BY deleted_at DESC LIMIT 1);
+```
+
+## What `check` does not see
+
+`<app> check` judges the rules, the flows, the `Needs` and the variables of the environment. It is no answer to these:
+
+- The start refuses tables of the database, and functions and triggers of a plugin, that [do not match the program](schema.md#the-check-at-start).
+- It refuses a rule that lets a visitor in where nobody signs in, unless the address is this machine's own.
+- It refuses a new owner in `Z0_OWNER` whose account cannot be one, a record of the seed that a first install cannot make, and what a plugin asks in its `Bind` and `Start`.
+- What the records hold: a value of a status that is gone, above.
+- A resource that is closed because no table of it is in force: that may be meant.
 
 ## Upgrades
 

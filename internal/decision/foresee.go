@@ -4,6 +4,7 @@
 package decision
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -77,8 +78,8 @@ func (s *storedTx) put(t seedTable, table any) {
 
 // Foresee is what the next start of this program leaves in force of the database that holds st, when it declares owners: tx and shut answer for it as the
 // start's own do ([Judge.Start]), and unfit has a line for each fault of a table in force, or of a first table, that this program cannot
-// read. The judge is asked nothing else after it.
-func (j *Judge) Foresee(st model.StoredRules, owners []string) (tx model.Tx, shut map[string]string, unfit []string, err error) {
+// read. It adds to st the flows that a first install saves, at the instant of ctx. The judge is asked nothing else after it.
+func (j *Judge) Foresee(ctx context.Context, st *model.StoredRules, owners []string) (tx model.Tx, shut map[string]string, unfit []string, err error) {
 	s := &storedTx{decisions: slices.Clone(st.Decisions), versions: maps.Clone(st.Versions), known: st.Known}
 	if j.met, err = j.meet(s); err != nil {
 		return nil, nil, nil, err
@@ -86,6 +87,16 @@ func (j *Judge) Foresee(st model.StoredRules, owners []string) (tx model.Tx, shu
 	first, err := j.opens(owners, st.OwnersKeys)
 	if err != nil {
 		return nil, nil, nil, err
+	}
+	for _, t := range j.seed {
+		var def any
+		if t.Definition == nil || !j.met.install || len(first) == 0 && len(owners) > 0 { // (the last: owners who were there before, for whom nothing is made again)
+			continue
+		}
+		if err := wirejson.Unmarshal(t.Definition, &def); err != nil {
+			return nil, nil, nil, err
+		}
+		st.FlowVersions = append(st.FlowVersions, model.StoredFlow{Flow: t.Name, Definition: def, Saved: model.AtFrom(ctx)})
 	}
 	for _, t := range first {
 		table, err := j.firstTable(t, st.Flows)

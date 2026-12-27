@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -29,7 +30,7 @@ build)
 	[ "$1 $3" = "--tag ." ]
 	exec go build -o "$(is "$2")" . ;;
 stop)
-	[ "$1 $2" = "--time 120" ]
+	[ "$1 $2" = "-t 120" ]
 	pid=$(cat "$(is "$3").pid")
 	kill -TERM "$pid"
 	while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done ;;
@@ -125,6 +126,19 @@ func TestTheDeployPageRuns(t *testing.T) {
 		lines = append(lines, v[1]+"="+value)
 	}
 	put(t, filepath.Join(m.dir, ".env.server"), strings.Join(lines, "\n")+"\n")
+	if out, err := exec.Command("git", "init", "--quiet", m.dir).CombinedOutput(); err != nil {
+		t.Fatalf("git init: %v %s", err, out)
+	}
+	hides := func(file string) { // a file with everything in it is taken by neither git nor the image
+		t.Helper()
+		if out, err := exec.Command("git", "-C", m.dir, "check-ignore", file).CombinedOutput(); err != nil {
+			t.Errorf("git takes %q: %v %s", file, err, out)
+		}
+		if !slices.ContainsFunc(strings.Fields(text(t, m.dir, ".dockerignore")), func(p string) bool { ok, _ := filepath.Match(p, file); return ok }) {
+			t.Errorf("the image takes %q", file)
+		}
+	}
+	hides(".env.server")
 	if err := os.WriteFile(filepath.Join(stub, "docker"), []byte(dockerOfTheTest), 0o700); err != nil { // #nosec G306 -- a script of this test
 		t.Fatal(err)
 	}
@@ -178,11 +192,6 @@ func TestTheDeployPageRuns(t *testing.T) {
 				t.Errorf("the page shows\n%s\nand the command before it printed\n%s", block, printed)
 			}
 			continue
-		case kind == "sql":
-			if _, err := db.Exec(t.Context(), block); err != nil {
-				t.Errorf("%s: %v", block, err)
-			}
-			continue
 		case files != nil:
 			if backups != applied { // (the first makes a new database, which has nothing to keep)
 				t.Errorf("%d backups before migration %d of the page", backups, applied+1)
@@ -203,9 +212,11 @@ func TestTheDeployPageRuns(t *testing.T) {
 			continue
 		case strings.Contains(block, "pg_dump"):
 			backups++
+			_, file, _ := strings.Cut(block, `' > ../`) // beside the directory of the application, and named as git and the image leave out
+			hides(file)
 			continue
 		case strings.Contains(block, "pg_restore"):
-			if backups != 2 || !strings.HasSuffix(block, "< before-the-drop.dump") {
+			if backups != 2 || !strings.HasSuffix(block, "< ../before-the-drop.dump") {
 				t.Errorf("%s: of no backup of the page", block)
 			}
 			continue
@@ -221,7 +232,7 @@ func TestTheDeployPageRuns(t *testing.T) {
 		case strings.HasSuffix(block, "shop:3 check"):
 			at(2).putRules(ann, func(rows []any) []any { return rows[1:] })
 			sells(2)
-		case strings.Contains(block, "stop --time 120"):
+		case strings.Contains(block, "stop -t 120"):
 			sells(2)
 		}
 		printed = sh.run("{ " + here.Replace(block) + "\n} 2>&1; echo exit=$?")
@@ -248,7 +259,7 @@ func TestTheDeployPageRuns(t *testing.T) {
 			sells(2)
 			sells(3)
 			at(3).want(400, ann.token, "POST", "/invoices", `{"number":"with-note","issued":"2026-01-02","amount":"10.00","note":"n"}`)
-		case strings.Contains(block, "stop --time 120 shop-1"):
+		case strings.Contains(block, "stop -t 120 shop-1"):
 			if answered(at(1).base + "/healthz") {
 				t.Error("the first version still answers")
 			}

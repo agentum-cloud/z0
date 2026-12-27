@@ -50,10 +50,13 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 	}()
 	rs, err := c.resources(schemas)
 	if err == nil {
+		err = c.bindSQL(schemas)
+	}
+	if err == nil {
 		err = c.check(rs)
 	}
 	if err == nil {
-		_, err = c.startPins(rs, getenv)
+		err = c.environment(rs, getenv)
 	}
 	if err != nil {
 		return nil, false, err
@@ -82,7 +85,8 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 	if err != nil || st.New {
 		return nil, st.New && err == nil, withoutAddress(err)
 	}
-	tx, shut, found, err := c.judge.Foresee(st, owners)
+	ctx = model.WithRequestID(model.WithAt(ctx), model.NewID())
+	tx, shut, found, err := c.judge.Foresee(ctx, &st, owners)
 	if err != nil {
 		return nil, false, err
 	}
@@ -91,6 +95,9 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 		what := fmt.Sprintf("the flow %q, version %s", v.Flow, v.ID)
 		if v.InForce {
 			what += " in force"
+		}
+		if v.ID == "" {
+			what = fmt.Sprintf("the flow %q of the seed, with which the start is refused", v.Flow)
 		}
 		if v.Runs > 0 {
 			what += fmt.Sprintf(" (unfinished runs: %d)", v.Runs)
@@ -103,17 +110,32 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 	for _, m := range c.marks {
 		a.marks[m.Name] = m
 	}
-	missing, _, err := a.unmet(model.WithRequestID(model.WithAt(a.carry(ctx)), model.NewID()), *c, nil, tx, shut, func(string) bool { return true })
+	missing, _, err := a.unmet(a.carry(ctx), *c, nil, tx, shut, func(string) bool { return true })
 	for _, m := range missing {
 		found = append(found, m.Error()+"; the start is refused")
 	}
 	return found, false, err
 }
 
-// withoutAddress is err without what it repeats of DATABASE_URL.
+// environment is what serve refuses of its variables before it opens the database or a port, by the functions serve asks.
+func (c config) environment(rs []model.Resource, getenv func(string) string) error {
+	_, _, err := listenEnv(getenv)
+	if err == nil {
+		_, _, err = guardEnv(getenv)
+	}
+	if err == nil {
+		_, err = c.startPins(rs, getenv)
+	}
+	if err == nil {
+		_, err = schemaEnv(getenv)
+	}
+	return err
+}
+
+// withoutAddress is err without what it repeats of DATABASE_URL, but for the host, the user or the database that PostgreSQL itself names in a refusal.
 func withoutAddress(err error) error {
 	if _, ok := errors.AsType[*pgconn.ParseConfigError](err); ok {
-		return errors.New("DATABASE_URL is no address of a PostgreSQL")
+		return errors.New("DATABASE_URL cannot be used: its form, a parameter of it, or a certificate file that it names")
 	}
 	if e, ok := errors.AsType[*pgconn.ConnectError](err); ok {
 		return fmt.Errorf("the database does not answer: %w", e.Unwrap())

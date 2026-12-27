@@ -17,7 +17,8 @@ type StoredRules struct {
 	OwnersKeys   []string // the key of each set of owners that was declared
 }
 
-// StoredFlow is a version of a flow that is in force, or that Runs runs follow which have not ended (LiveRun).
+// StoredFlow is a version of a flow that is in force, or that Runs runs follow which have not ended (LiveRun); with no ID it is not stored yet, a
+// flow that a first install saves.
 type StoredFlow struct {
 	ID, Flow   string // Flow is the name of its flow
 	Definition any

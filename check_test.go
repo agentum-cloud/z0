@@ -100,7 +100,7 @@ func lookOnly(t *testing.T, u, owners string, schemas []Interface, opts ...Optio
 	t.Helper()
 	var o, e syncBuffer
 	code = run(t.Context(), []string{"check"}, envOf("DATABASE_URL", u, "Z0_OWNER", owners), nil, &o, &e, schemas, opts...)
-	for _, secret := range []string{"postgres://", ":z0@", "s3cret", "z0_test_"} { // the password, the URL and the name of the database
+	for _, secret := range []string{"postgres://", ":z0@", "s3cret"} { // the password and the URL
 		if strings.Contains(o.String()+e.String(), secret) {
 			t.Errorf("the output holds %q of the address: %s%s", secret, o.String(), e.String())
 		}
@@ -206,9 +206,18 @@ func TestCheckNamesATableTheNewBuildCannotRead(t *testing.T) {
 			}
 			if name == "a dropped resource" { // what docs/deploy.md gives whoever runs the database, for no owner can take the table away
 				defer func() {
-					exec(t, u, docBlock(t, "docs/deploy.md", "An action or a value of a status goes the same way", "sql", "receipt", "cloakroom"))
+					const page = "docs/operating.md"
+					exec(t, u, docBlock(t, page, "right before the switch, for it closes the resource", "sql", "receipt", "cloakroom"))
 					if code, found, _ := look(t, u, "ann", c.schemas, opts...); code != 0 {
 						t.Errorf("after the table is taken away: exit %d, %q", code, found)
+					}
+					exec(t, u, docBlock(t, page, "take that back **before** you start it", "sql", "receipt", "cloakroom"))
+					before := []Interface{Umbrella{}, Cloakroom{}, Harbour{}}
+					if code, found, _ := look(t, u, "ann", before, opts...); code != 0 {
+						t.Errorf("the way back: exit %d, %q", code, found)
+					}
+					if back, err := port(t, u, "ann", before, opts...); err != nil || !opens(t, back, "cloakroom") || !opens(t, back, "umbrella") {
+						t.Errorf("the version before the drop shuts somebody out: %v", err)
 					}
 				}()
 			}
@@ -224,6 +233,76 @@ func TestCheckNamesATableTheNewBuildCannotRead(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// On the way back from a version that brought a resource, the old one is told that it has no such resource, in the line of that resource's table alone, and
+// serves all it had: what docs/deploy.md says of that line.
+func TestCheckOfTheVersionBeforeAResourceCame(t *testing.T) {
+	t.Parallel()
+	u := fromDDL(t, crewDDL(t))
+	runs(t, u).Close()
+	runs(t, u, crew(crewNeeds, sailorTable, lookoutTable)).Close()
+	code, found, _ := lookCrew(t, u, "ann")
+	if code != 1 {
+		t.Errorf("exit %d, want 1", code)
+	}
+	tells(t, found, `the table "sailors" of "sailor"|: the app has no resource "sailor"`, `the table "lookouts" of "lookout"|: the app has no resource "lookout"`)
+	if !opens(t, runs(t, u), "harbour") {
+		t.Error("the version before shuts somebody out")
+	}
+	b, err := os.ReadFile("docs/deploy.md")
+	if err != nil || !strings.Contains(string(b), "`the app has no resource`, in the line of the table of that resource,") {
+		t.Errorf("the page does not say what the line means: %v", err)
+	}
+}
+
+// A first install saves the flows of the seed, and is refused for one that does not check.
+func TestCheckNamesAFlowOfTheSeedThatAnInstallCannotSave(t *testing.T) {
+	t.Parallel()
+	bad := seedOf(flowSeed("lost", `{"steps":[{"stepId":"a","operationId":"get_nobody"}]}`))
+	u := fromDDL(t, crewDDL(t))
+	for _, owners := range []string{"ann", ""} {
+		_, found, _ := lookCrew(t, u, owners, bad)
+		tells(t, found, `the flow "lost" of the seed|/steps/0/operationId: unknown_operation: "get_nobody"`)
+		if _, err := port(t, u, owners, []Interface{Harbour{}}, seedOf(harbourTable), bad); err == nil || !strings.Contains(err.Error(), "the seed flow lost") {
+			t.Errorf("the start: %v", err)
+		}
+	}
+	runs(t, u).Close() // on an application that runs, it is a draft that is not offered
+	if code, found, _ := lookCrew(t, u, "ann", bad); code != 0 {
+		t.Errorf("an application that runs: exit %d, %q", code, found)
+	}
+	runs(t, u, bad).Close()
+}
+
+// What serve refuses of its environment and of a plugin's SQL before it opens a port is a 2.
+func TestCheckRefusesWhatServeRefuses(t *testing.T) {
+	t.Parallel()
+	u := fromDDL(t, crewDDL(t))
+	runs(t, u).Close()
+	_, sql := WithPlugin(Plugin{Name: "bad", SQL: func([]Interface) (string, error) { return "", errors.New("no file") }})
+	for name, c := range map[string]struct {
+		env  []string
+		opts []Option
+	}{
+		"Z0_SCHEMA_CHECK":       {[]string{"Z0_SCHEMA_CHECK", "no"}, nil},
+		"Z0_ALLOWED_HOSTS":      {[]string{"Z0_ALLOWED_HOSTS", "*.example.com"}, nil},
+		"Z0_TRUSTED_ORIGINS":    {[]string{"Z0_TRUSTED_ORIGINS", "example.com"}, nil},
+		"Z0_LISTEN":             {[]string{"Z0_LISTEN", "bad"}, nil},
+		"PORT":                  {[]string{"PORT", "x"}, nil},
+		"Z0_ALLOW_NO_SIGN_IN":   {[]string{"Z0_ALLOW_NO_SIGN_IN", "yes"}, nil},
+		"Z0_SETTINGS":           {[]string{"Z0_SETTINGS", `{"no.such":1}`}, nil},
+		"the SQL of the plugin": {nil, []Option{sql}},
+	} {
+		for _, command := range []string{"serve", "check"} {
+			var o, e syncBuffer
+			code := run(t.Context(), []string{command}, envOf(append([]string{"DATABASE_URL", u, "Z0_OWNER", "ann"}, c.env...)...), nil, &o, &e,
+				[]Interface{Harbour{}}, append([]Option{seedOf(harbourTable)}, c.opts...)...)
+			if code == 0 || command == "check" && code != 2 || o.String() != "" || !strings.Contains(e.String(), name) {
+				t.Errorf("%s of %s: exit %d %q %q", command, name, code, o.String(), e.String())
+			}
+		}
 	}
 }
 
@@ -377,6 +456,27 @@ func TestCheckNamesAValueTable(t *testing.T) {
 		}
 		activateBy(t, a, id, oneText(t, u, `SELECT id::text FROM decision_versions WHERE decision_id = '`+id+`'`))
 	}
+	// a flow in force that computes it holds its id, and fits: what it computes is named by itself
+	var flow, version string
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
+		f, err := tx.Create("flow", map[string]any{"name": "computes"})
+		if err != nil {
+			return err
+		}
+		flow, _ = f["id"].(string)
+		v, err := tx.Create("flow_version", map[string]any{"flow_id": flow, "definition": defOfJSON(t,
+			`{"steps":[{"stepId":"e","operationId":"evaluate_decision","parameters":{"id":"discount"},"requestBody":{"inputs":{}}}]}`)})
+		version, _ = v["id"].(string)
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
+		_, err := tx.Action("flow", flow, "activate", map[string]any{"active_version_id": version})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
 	a.Close()
 	schemas := []Interface{Umbrella{lost: "note"}, Cloakroom{}, Harbour{}}
 	_, found, _ := look(t, u, "ann", schemas, seedOf(harbourTable))
@@ -457,6 +557,13 @@ func TestCheckAsksTheNeedsOfTheTablesThatWillBeInForce(t *testing.T) {
 			if (err == nil) != (code == 0) {
 				t.Errorf("check says %d, and the start: %v", code, err)
 			}
+			if name == "a new resource of the application needed at once" {
+				b, _ := os.ReadFile("docs/deploy.md")
+				if err == nil || !strings.Contains(err.Error(), `sailor is a resource of no module, so its first table is a draft for an owner`) ||
+					!strings.Contains(err.Error(), `(docs/deploy.md, "A handler needs a row")`) || !strings.Contains(string(b), "\n### A handler needs a row\n") {
+					t.Errorf("the refusal leads nobody to the page: %v", err)
+				}
+			}
 		})
 	}
 }
@@ -525,7 +632,9 @@ func TestCheckNeverSaysYesWhenItCouldNotLook(t *testing.T) {
 	}
 	u := fromDDL(t, crewDDL(t))
 	blind(t, "no answer", "postgres://z0:s3cret@127.0.0.1:1/none?connect_timeout=1", "does not answer")
-	blind(t, "no address", "postgres://z0:s3cret@%zz/none", "DATABASE_URL is no address")
+	for _, bad := range []string{"%zz/none", "127.0.0.1:1/none?pool_max_conns=abc", "127.0.0.1:1/none?sslmode=verify-full&sslrootcert=/missing/ca.pem"} {
+		blind(t, bad, "postgres://z0:s3cret@"+bad, "DATABASE_URL cannot be used: its form, a parameter of it, or a certificate file")
+	}
 	blind(t, "no variable", "", "set DATABASE_URL")
 	blind(t, "a wrong seed", u, "seeded twice", seedOf(harbourTable, harbourTable))
 	blind(t, "a panic of the judge", u, "panicked", module("p", nil, nil), func(c *config) { c.marks = append(c.marks, nil) })

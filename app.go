@@ -133,13 +133,9 @@ func New(schemas []Interface, opts ...Option) (*App, error) {
 type publicMark struct{}
 
 func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*App, error) {
-	hosts, err := allowedHosts(getenv("Z0_ALLOWED_HOSTS"))
+	hosts, origins, err := guardEnv(getenv)
 	if err != nil {
-		return nil, wrongSetup(err)
-	}
-	origins, err := trustedOrigins(getenv("Z0_TRUSTED_ORIGINS"))
-	if err != nil {
-		return nil, wrongSetup(err)
+		return nil, err
 	}
 	a, err := assemble(ctx, rs, getenv, stderr, c)
 	if err != nil {
@@ -345,6 +341,17 @@ func peersOf(rs []model.Resource) map[string]model.Resource {
 // without being listed).
 func plainHost(h string) bool {
 	return strings.Trim(h, "abcdefghijklmnopqrstuvwxyz0123456789-_.") == ""
+}
+
+// guardEnv is whose requests are taken: the names of Z0_ALLOWED_HOSTS and the origins of Z0_TRUSTED_ORIGINS.
+func guardEnv(getenv func(string) string) (hosts, origins []string, err error) {
+	if hosts, err = allowedHosts(getenv("Z0_ALLOWED_HOSTS")); err != nil {
+		return nil, nil, wrongSetup(err)
+	}
+	if origins, err = trustedOrigins(getenv("Z0_TRUSTED_ORIGINS")); err != nil {
+		return nil, nil, wrongSetup(err)
+	}
+	return hosts, origins, nil
 }
 
 // allowedHosts splits the comma list of Z0_ALLOWED_HOSTS: trimmed, lower case, empty entries dropped. A name is exact, not a pattern: an
@@ -702,11 +709,20 @@ func openPool(ctx context.Context, getenv func(string) string, c config) (*pgxpo
 	return pool, closePool, nil
 }
 
-// openStore returns the store over the pool of openPool, whose tables it has checked, and what closes it.
-func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*postgres.Store, func(), error) {
+// schemaEnv says whether Z0_SCHEMA_CHECK lets the app start on tables that differ from the declarations.
+func schemaEnv(getenv func(string) string) (warn bool, err error) {
 	mode := getenv("Z0_SCHEMA_CHECK")
 	if mode != "" && mode != "warn" {
-		return nil, nil, wrongSetup(fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode))
+		return false, wrongSetup(fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode))
+	}
+	return mode == "warn", nil
+}
+
+// openStore returns the store over the pool of openPool, whose tables it has checked, and what closes it.
+func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*postgres.Store, func(), error) {
+	warn, err := schemaEnv(getenv)
+	if err != nil {
+		return nil, nil, err
 	}
 	pool, closePool, err := openPool(ctx, getenv, c)
 	if err != nil {
@@ -714,7 +730,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := checkSchema(cctx, pool, rs, c.extra(rs), c.sql, mode == "warn", stderr); err != nil {
+	if err := checkSchema(cctx, pool, rs, c.extra(rs), c.sql, warn, stderr); err != nil {
 		closePool()
 		return nil, nil, err
 	}

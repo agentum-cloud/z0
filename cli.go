@@ -163,16 +163,12 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 		_, _ = fmt.Fprintln(stderr, append([]any{"z0:"}, a...)...)
 		return code
 	}
-	addr, err := bindAddr(getenv)
+	addr, ack, err := listenEnv(getenv)
 	if err != nil {
 		return fail(exitCode(err), err)
 	}
 	if getenv("Z0_LISTEN") != "" && getenv("PORT") != "" {
 		_, _ = fmt.Fprintln(stderr, "z0: Z0_LISTEN and PORT are both set: using Z0_LISTEN")
-	}
-	ack := getenv("Z0_ALLOW_NO_SIGN_IN")
-	if ack != "" && ack != "1" {
-		return fail(2, fmt.Sprintf("%s=%q: the only value is 1", allowNoSignIn, ack))
 	}
 	app, err := newApp(ctx, rs, getenv, stderr, c)
 	if err != nil {
@@ -194,6 +190,17 @@ func serve(ctx context.Context, rs []model.Resource, getenv func(string) string,
 		return fail(1, err)
 	}
 	return listen(ctx, app, ln, readTimeout, stdout, stderr)
+}
+
+// listenEnv is where serve listens, and the value of Z0_ALLOW_NO_SIGN_IN, empty or 1.
+func listenEnv(getenv func(string) string) (addr, ack string, err error) {
+	if addr, err = bindAddr(getenv); err != nil {
+		return "", "", err
+	}
+	if ack = getenv("Z0_ALLOW_NO_SIGN_IN"); ack != "" && ack != "1" {
+		return "", "", wrongSetup(fmt.Errorf("%s=%q: the only value is 1", allowNoSignIn, ack))
+	}
+	return addr, ack, nil
 }
 
 // bindAddr is where serve listens: Z0_LISTEN as given (host:port; ":8080" is every interface), or localhost:PORT, or localhost:8080.
