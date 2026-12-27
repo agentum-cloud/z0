@@ -4,8 +4,10 @@
 package outbox_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -226,5 +228,43 @@ func TestTheRunnerUsesReadCommittedAlone(t *testing.T) {
 	}
 	if kept {
 		t.Error("the purge kept the delivered row")
+	}
+}
+
+// closing is a Store whose app closes in the middle of the purge, or whose database fails.
+type closing struct {
+	model.Store
+	close context.CancelFunc
+}
+
+func (s closing) ReadCommitted(ctx context.Context, _ func(model.OutboxTx) error) error {
+	if s.close == nil {
+		return errors.New("the disk is full")
+	}
+	s.close()
+	return ctx.Err()
+}
+
+// A purge that the close of the app cuts is no error to read of: a command that has done its work (rewrap) ends without one. A purge that fails says so.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestAPurgeThatTheCloseCutsIsNoError(t *testing.T) {
+	old := slog.Default()
+	t.Cleanup(func() { slog.SetDefault(old) })
+	for name, want := range map[string]bool{"the app closes": false, "the database fails": true} {
+		var log bytes.Buffer
+		slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+		ctx, stop := context.WithTimeout(t.Context(), 50*time.Millisecond)
+		s := closing{close: stop}
+		if want {
+			s.close = nil
+		}
+		r := outbox.New(s, "h", nil)
+		r.Purge = true
+		r.Run(ctx)
+		stop()
+		if said := strings.Contains(log.String(), "outbox: purge failed"); said != want {
+			t.Errorf("%s: the log says that the purge failed: %t, want %t:\n%s", name, said, want, log.String())
+		}
 	}
 }

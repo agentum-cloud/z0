@@ -127,7 +127,9 @@ func (r *Runner) purge(ctx context.Context, now time.Time) {
 	for n := model.PurgeBatch; n == model.PurgeBatch && ctx.Err() == nil; {
 		err := r.Store.ReadCommitted(ctx, func(tx model.OutboxTx) (err error) { n, err = tx.PurgeOutbox(now.Add(-keep)); return err })
 		if err != nil {
-			slog.Error("outbox: purge failed", "err", err)
+			if ctx.Err() == nil { // else the app closes: what is left is the next start's
+				slog.Error("outbox: purge failed", "err", err)
+			}
 			break
 		}
 	}

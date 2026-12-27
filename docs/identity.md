@@ -850,7 +850,7 @@ curl https://lan-shop.example.app/.well-known/webauthn
 **3. Change `PUBLIC_URL`** to the new address, by a release as any other. Everything but the passkeys is of one address:
 
 - **People** sign in once at the new one: a browser sends its cookie to the old address alone. The session itself goes on for whoever brings the cookie along. To end them all: ["The sessions"](#the-sessions).
-- **The client `web`** of what `z0 init` makes keeps the old address among its `redirect_uris`, for a record of the seed is made once. The third step of ["Take over"](operating.md#take-over-a-running-application) has the statement that changes it.
+- **The client `web`** of what `z0 init` makes keeps the old address among its `redirect_uris`, for a record of the seed is made once. Step 3 of ["Take over"](operating.md#take-over-a-running-application) has the statement that changes it.
 - **API keys** stop at that moment, those of a till or a nightly import too: 401. Make each anew right after the switch, and put it into its program.
 - **Connected apps** are connected again.
 

@@ -31,6 +31,26 @@ func TestTheTrailSkipsAPrivateResource(t *testing.T) {
 	}
 }
 
+// Vault is Private by a method of the pointer.
+type Vault struct{ z0.Schema }
+
+func (*Vault) Private() bool     { return true }
+func (Vault) Fields() []z0.Field { return []z0.Field{z0.String("combination").MaxLen(50)} }
+
+// A resource is Private however its method is declared and however it is listed, as core takes it: no trigger writes what it holds into the trail.
+func TestTheTrailSkipsAResourceThatIsPrivateByItsPointer(t *testing.T) {
+	t.Parallel()
+	for _, s := range []z0.Interface{Vault{}, &Vault{}} {
+		sql, err := audit.SQL([]z0.Interface{Order{}, s})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(sql, "vaults") || !strings.Contains(sql, `ON "orders"`) {
+			t.Errorf("the trail of a Private resource, listed as %T:\n%s", s, sql)
+		}
+	}
+}
+
 // An edge leads to a resource that the list does not have, as one to a module's does (identity.User): the resource has its trigger, and the other has none.
 func TestAnEdgeToAResourceOfAModuleNeedsNoEntryInTheList(t *testing.T) {
 	t.Parallel()

@@ -1256,20 +1256,29 @@ func TestResourceNameIsTheCatalogueName(t *testing.T) {
 	}
 }
 
-type HighShelf struct{ Schema }
+type (
+	HighShelf    struct{ Schema }
+	HiddenDrawer struct{ Schema }
+)
+
+func (HiddenDrawer) Fields() []Field { return []Field{String("label")} }
+func (*HiddenDrawer) Private() bool  { return true }
 
 func (HighShelf) Fields() []Field { return []Field{String("label")} }
 func (HighShelf) Edges() []Edge   { return []Edge{To("customer", Customer{})} }
 func (HighShelf) Plural() string  { return "high_boards" }
 
 // TestTableNameNeedsNoOtherResource: TableName is the table that the DDL of the schema makes, also of one with an edge to a resource it is not given; a
-// resource with no table has none.
+// resource with no table has none, and a Private one tells of none, by value and by pointer.
 func TestTableNameNeedsNoOtherResource(t *testing.T) {
 	t.Parallel()
 	for want, s := range map[string]Interface{"api_keys": APIKey{}, "high_boards": &HighShelf{}, "": Till{}} {
 		if got := TableName(s); got != want {
 			t.Errorf("TableName(%T) = %q, want %q", s, got, want)
 		}
+	}
+	if v, p := TableName(HiddenDrawer{}), TableName(&HiddenDrawer{}); v != "" || p != "" {
+		t.Errorf("TableName of a Private resource: %q and %q, want none", v, p)
 	}
 	rs, err := resources([]Interface{HighShelf{}, Customer{}})
 	if err != nil {

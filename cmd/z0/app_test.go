@@ -291,6 +291,21 @@ func (in inbox) find(t testing.TB, to, what string) string {
 	return ""
 }
 
+// count is how many mails to the address there are.
+func (in inbox) count(t testing.TB, to string) int {
+	t.Helper()
+	resp, err := http.Get(string(in) + "/api/v1/search?query=" + url.QueryEscape(`to:"`+to+`"`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	var list struct{ Messages []struct{ ID string } }
+	if err := json.NewDecoder(resp.Body).Decode(&list); err != nil {
+		t.Fatal(err)
+	}
+	return len(list.Messages)
+}
+
 const (
 	aCode   = `\b[0-9]{8}\b`
 	aLetter = `http://localhost:[0-9]+/invitation\?\S+`

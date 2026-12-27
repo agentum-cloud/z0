@@ -114,7 +114,7 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 	for _, s := range rs {
 		// one resource at a time: the target of an edge may be a module's (identity.User), which the list of an application does not have
 		name, table := z0.ResourceName(s), z0.TableName(s)
-		if p, ok := s.(interface{ Private() bool }); name == "audit" || table == "" || slices.Contains(off, name) || ok && p.Private() {
+		if name == "audit" || table == "" || slices.Contains(off, name) {
 			continue
 		}
 		fs, err := z0.Columns(s)
