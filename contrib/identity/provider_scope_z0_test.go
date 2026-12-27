@@ -14,8 +14,8 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// A login is unchecked only while its stored list is the module's whole list (ScopeCheck.lean models the login as the whole list): a login row whose
-// list was narrowed (no path of the module does it; the rule does not rest on that) keeps its scopes and z0 holds it to them.
+// A login whose row is not marked whole (a release up to v0.8.0 narrowed one at a refresh; no path of the module does it today) keeps its scopes and z0
+// holds it to them.
 func TestANarrowedLoginIsHeldToItsScopes(t *testing.T) {
 	t.Parallel()
 	r := newTokRig(t)
@@ -24,7 +24,7 @@ func TestANarrowedLoginIsHeldToItsScopes(t *testing.T) {
 	if c, b, _ := r.do(t, "POST", "/notes", login, `{"name":"whole"}`); c != 201 {
 		t.Fatalf("the login with the whole list creates: %d %v", c, b)
 	}
-	r.exec(t, `UPDATE token SET scopes = 'notes:read notes:list' WHERE kind = 'access' AND client_id IS NULL`)
+	r.exec(t, `UPDATE token SET whole = NULL, scopes = 'notes:read notes:list' WHERE kind = 'access' AND client_id IS NULL`)
 	if c, b, _ := r.do(t, "POST", "/notes", login, `{"name":"narrow"}`); c != 403 || b["code"] != "insufficient_scope" || b["scope"] != "notes:create" {
 		t.Errorf("a login narrowed to notes:read and notes:list creates:%d %v", c, b)
 	}

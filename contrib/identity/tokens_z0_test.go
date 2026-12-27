@@ -476,17 +476,17 @@ func TestMintEscalation(t *testing.T) {
 	// a caller with fewer scopes and audiences than the module has
 	// (a login whose list was narrowed is held to it, so the list names api_keys:create, the scope of the create, and api_keys:activate, the one a
 	// person's create is judged by too: core's check)
-	_, _ = r.pool.Exec(ctx, `UPDATE token SET scopes = 'notes:read api_keys:create api_keys:activate', audience = $1 WHERE kind = 'access'`, resource)
+	_, _ = r.pool.Exec(ctx, `UPDATE token SET whole = NULL, scopes = 'notes:read api_keys:create api_keys:activate', audience = $1 WHERE kind = 'access'`, resource)
 	n := keys()
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:write"],"audience":["`+resource+`"]}`, 422)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read"],"audience":["`+resource+`/mcp"]}`, 422)
 	r.mint(t, acc, `{"name":"k","kind":"agent","scopes":["notes:read","notes:write"],"audience":["`+resource+`"]}`, 422)
 	r.mint(t, acc, `{`+ok+`}`, 201) // a subset is fine
 	// a key copies only the scopes its minter holds exactly: notes:write does not let it mint notes:read
-	_, _ = r.pool.Exec(ctx, `UPDATE token SET scopes = 'notes:write api_keys:create api_keys:activate' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE token SET whole = NULL, scopes = 'notes:write api_keys:create api_keys:activate' WHERE kind = 'access'`)
 	r.mint(t, acc, `{`+ok+`}`, 422)
 	// a narrowed login without api_keys:create is refused by core, before the rows and the Hook
-	_, _ = r.pool.Exec(ctx, `UPDATE token SET scopes = 'notes:read' WHERE kind = 'access'`)
+	_, _ = r.pool.Exec(ctx, `UPDATE token SET whole = NULL, scopes = 'notes:read' WHERE kind = 'access'`)
 	c, out, hdr := r.do(t, "POST", "/api_keys", acc, oldKeyBody(`{`+ok+`}`))
 	if c != 403 || !strings.Contains(hdr.Get("WWW-Authenticate"), "insufficient_scope") || out["code"] != "insufficient_scope" {
 		t.Errorf("%d %v %v", c, out, hdr)

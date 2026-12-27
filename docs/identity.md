@@ -141,7 +141,7 @@ None of the error codes that §5.2 lists for the token endpoint fits those two. 
 | `POST /otp` | `{email, purpose: verify or reset}` | 202 `{challenge, expires_in}` for every address; only a user who can use the code gets the mail |
 | `POST /otp/verify` | `{challenge, email, purpose, code}`, and `password` for a reset | `verify` and `reset`: 200 with a login; `change`: 204. The refusals: "A code", below |
 | `POST /login` | `{email, password}` | 200 `{access_token, token_type, expires_in, refresh_token, scope}`. The refusals: "A login", below |
-| `POST /token` | form `grant_type=refresh_token&refresh_token=...` | 200 a new pair (the old refresh token is used up), with an `id_token` for a family that holds `openid`; 400 `{"error":"invalid_grant"}` or `invalid_target` |
+| `POST /token` | form `grant_type=refresh_token&refresh_token=...` | 200 a new pair (the old refresh token is used up), with an `id_token` for a family that holds `openid`; 400 `{"error":"invalid_grant"}`, `invalid_target`, or `invalid_scope` for a `scope` the token does not take ("[A new release](#a-new-release-and-who-is-signed-in)") |
 | `POST /revoke` | form `token=...`, and for a client `client_id` (and its secret) as at `/token` | 200 `{}`, also for a token that is none or unknown (RFC 7009); 400 `invalid_request` without a token; 400 `unauthorized_client` for a token issued to another party: see "Revocation"; 401 `invalid_client` for a client that does not authenticate; 429 past `identity.revoke.rate` |
 | `POST /api_keys` (core's create, not under `Prefix`), `POST /api_keys/{id}/activate` | Bearer access token of a person's login; `{name, kind, scopes, audience, expires_at?}` | 201 with the record and the key, **shown once**: "Making a key", below |
 | `POST /users/{id}/change_password` | Bearer access token of a login; `{current?, new}` | 204: "A change of the password", below |
@@ -533,8 +533,7 @@ The check of every edge asks the writer's `get` of the target.
 - Whoever mints a key needs the `get` of their own user (`own-record`).
 - Whoever activates the key of another user (an administrator, for an agent's) needs a row that lets them `get` that user.
   Where the rows allow the activate and not the user, the answer is a 403, never a 400 that calls the live account absent.
-- A narrowed (checked) login that mints needs `api_keys:create` and `api_keys:activate`, and nothing of users.
-  The actor of a key is the Hook's edge, part of the create's own operation, which asks the rows alone.
+- The mint asks no scope of users: the actor of a key is the Hook's edge, part of the create's own operation, which asks the rows alone.
   A Ref the body names and changes asks `<target>:read` too: see "Scopes" in [schema.md](schema.md).
 - The handler's own writes ask the row `identity-reads-users` instead.
 
@@ -1142,7 +1141,6 @@ It is queued at the commit and never before it, and it needs no slot. A change t
 
 - It is a write of the handler `identity` for the person, judged by the row `identity-creates-mail`.
 - **An app that lists the plugin and lacks that row** fails the change (403 or 503, logged as an error naming the row) instead of dropping the notice.
-- A login that z0 holds to its scopes (a narrowed one) needs the scope of the create of `mail` as well, since the notice is written as the person.
 
 **A notice never rolls back a write that tightens security.** The notices of `authenticator_locked` (the wrong-code count and the lock) and of `factor_reset` (the cleanup of the factor) are rows of the same transaction too.
 A committed lock or cleanup has its notice, and a crash before the commit leaves neither.
@@ -1702,8 +1700,8 @@ Each is capped for a public client by the client's current method.
 
 **z0 checks its scopes.** `Verify` sets `Principal.CheckScopes` for every token with a `client_id`, so z0 holds a client's token to the scopes the user consented to: the 403 `insufficient_scope`, through the REST routes and through `/mcp`.
 
-- A login carries no scope names and is not checked while its stored list is the module's whole list: the table alone judges it.
-- A narrowed login, a key (an agent key too), an OAuth access token and a delegation token are checked.
+- A person's own login carries no scope names and is not checked: the table alone judges it, and a later release changes nothing in that.
+- A key (an agent key too), an OAuth access token and a delegation token are checked.
 - `openid profile email offline_access` are protocol scopes, outside the catalogue and never "foreign". They alone trigger no check, and beside a name of the catalogue they count for nothing.
 
 **It never touches the account.** The account routes (`/sessions`, `/users/{id}/change_password`, `/users/{id}/request_email_change`, `/users/{id}/begin_link`, `/users/{id}/link`) and the create and activate of `api_keys` take a login's token only.
@@ -2984,7 +2982,7 @@ The row `needs-approval` of `examples/settings-approval/policy/seed.json`, with 
 ## Scopes in a row
 
 The scopes of a token become `Principal.Scopes`. A token the module issues is always held to them, so z0 lets it through an operation only when it holds that operation's own name ("Scopes" in [policy.md](policy.md#scopes); one name for each operation, such as `notes:read`).
-`Verify` sets `CheckScopes` for a key, a client's token (a client-credentials one included), a delegation token and a narrowed login. A login with the module's whole list carries no names, and the table alone judges it.
+`Verify` sets `CheckScopes` for a key, a client's token (a client-credentials one included) and a delegation token. A person's own login carries no names, and the table alone judges it.
 
 **The list** is that of the whole application, taken when the module opens: one name for each operation of each resource, the modules' among them, and one for each route behind the token.
 
@@ -2996,7 +2994,7 @@ The scopes of a token become `Principal.Scopes`. A token the module issues is al
 
 **A key copies only the scopes its maker holds exactly.** A login has every scope of the module, a key a subset of its maker's. A maker that holds `notes:read` does not hold `notes:list`, so it cannot make a key with it.
 
-**When a new release brings a resource or an action**, whoever is signed in may use it after their next refresh, so within the life of an access token (an hour). A browser session of the pages may at once.
+**When a new release brings a resource or an action**, who is signed in may use it at once and no program gains it: "[A new release](#a-new-release-and-who-is-signed-in)", below.
 A token that was issued before one scope became two (`notes:update` and `notes:read` for what is now `notes:patch` and `notes:list` too) keeps its names: a PUT and a get pass, and a PATCH and a list are refused, naming the scope they need.
 
 **A client that asks no scope holds every declared one.** A dynamically registered client (`POST /register`) or a Client ID Metadata Document with no `scope` member may hold every name the module has,
@@ -3021,7 +3019,26 @@ A row asks for a scope by reading `$request.scopes` (`has` of one scope), and a 
 
 The actor is the user's id. A key's `Principal` has no `auth_time` and `Claims["token_kind"]` is `"key"`: a row that wants a recent login refuses both.
 
-**The references of a write.** A judged `Ref` whose target is hidden, deleted or absent answers the same 400 `unknown_reference` at the field.
+### A new release and who is signed in
+
+Lan signs in this morning, in an application whose people sell orders. At noon a release adds the action `refund`, and the rules let Lan refund.
+
+- **Lan refunds at once**, with the token of this morning, and so does her browser. The rules alone judge a person's own login, whatever release answers; where they refuse her, she gets the plain 403 of the rules.
+- **The AI that Lan connected last week does not.** It holds the scopes she consented to, before the release and after every refresh. It asks her again for `orders:refund`, and she says yes or no.
+- **Her keys and the machine clients do not** either: each holds the list it was given.
+- **A key for `refund`** she makes after the next refresh of her login, so within the life of an access token (an hour). Until then it is a 422: a key takes its scopes from the list stored with the login that makes it, the one of this morning.
+
+**A login is never less than whole.** A refresh of a login with a `scope` that is not the list its refresh token has, in any order, is 400 `invalid_scope`, and the refresh token still works. Leave `scope` out.
+A program that is to do less than its person has a key of its own, or is a client the person consents to: a client's refresh may ask for fewer scopes (RFC 6749 6).
+
+**A plugin's own route** (one that overrides no action, `routes:<ID>`) has no rules behind it, so it is for keys and connected applications, and a person's login is refused there with 403 `insufficient_scope`.
+What people do is an action of a resource, which the route serves ([plugins.md](plugins.md#routes)). A login holds no name for a row on `$request.scopes` to find, nor for a Hook that asks for a scope ([auth.md](auth.md#scopes-a-hook-asks-the-client-steps-up)): both are for clients and keys, as such a route is.
+
+A login that a release up to v0.8.0 issued is held to the list of that release until its next refresh, within an hour of the upgrade. Nobody is signed out.
+
+### The references of a write
+
+A judged `Ref` whose target is hidden, deleted or absent answers the same 400 `unknown_reference` at the field.
 
 | The `Ref` | What is asked |
 |---|---|
@@ -3030,7 +3047,7 @@ The actor is the user's id. A key's `Principal` has no `auth_time` and `Claims["
 | an update or a patch keeps it, left out of the body and unchanged | nothing: its target stays live while the record names it |
 | any, at a create and a restore | the rows |
 
-So a login narrowed to `notes:read api_keys:create api_keys:activate` mints a key with no `users:read`: the key's `actor_id` is the Hook's, judged by the rows of `user`. The activate of a pending key reads nothing of its user.
+So nobody needs `users:read` to make a key: the key's `actor_id` is the Hook's, judged by the rows of `user`. The activate of a pending key reads nothing of its user.
 
 A session is never a `Ref` target: the module ends one by its own SQL once its last token ends, whoever names it, so the start refuses (New,
 Run) an app whose schema declares an edge to `session`, naming the field.

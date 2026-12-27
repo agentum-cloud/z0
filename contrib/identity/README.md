@@ -105,7 +105,8 @@ Three kinds, told apart by the prefix, each followed by 32 random bytes in base6
 
 - **The audience** names `Config.Resource` and `Config.Resource/mcp`.
 - **The scopes** are every scope of the application, taken when it opens, or the ones of `WithScopes(...)` (with `WithScopes()` of no name a login has no scope to give, so no key can be made).
-  They become `Principal.Scopes` as they are, so a row reads them as `$request.scopes` and z0 never checks them for you.
+  A login's row keeps the list, and a key made with it takes from there. The login itself carries no names: the rows alone judge it, a new action of a later release too
+  ("A new release and who is signed in" in [docs/identity.md](../../docs/identity.md#a-new-release-and-who-is-signed-in)).
 - **The login.** The row keeps `auth_time` and `amr`, how it was proven: `["pwd"]`, `["email"]`, `["pwd","otp","mfa"]`, `["email","otp"]`. They are in `Claims["auth_time"]` (Unix seconds) and `Claims["amr"]`.
 
 **The lifetimes** (`WithAccessTTL`, `WithRefreshTTL`, `WithReuseGrace`) are the defaults of the settings `identity.token.access_ttl`, `identity.token.idle_ttl`, `identity.token.absolute_ttl` and `identity.token.reuse_grace` (whole milliseconds), which `Plugin()` declares.
@@ -150,9 +151,12 @@ verify := func(ctx context.Context, t string) (z0.Principal, error) {
 A person makes the link themselves (`POST /users/{id}/begin_link`, then `POST /users/{id}/link`): "Sign-in through another provider" in [docs/identity.md](../../docs/identity.md). Call `Linked` before the app runs: until then both routes answer 404.
 
 `POST {Prefix}/token`, form body `grant_type=refresh_token&refresh_token=...[&resource=...]`: 200 as the login, `Cache-Control: no-store`.
-A refusal is 400 `{"error":"invalid_grant"}` (`invalid_target` for a `resource` that is not an audience of the token; the token is then not used up). An access token or a key at `/token` is `invalid_grant`.
+A refusal is 400 `{"error":"invalid_grant"}`, for an access token or a key at `/token` too. Two others leave the refresh token unused:
 
-- **The new pair** is in the same family with the parent's scopes and audiences, never more, and **copies `auth_time` and `amr`** (a refresh is not a login).
+- `invalid_target`: a `resource` that is not an audience of the token.
+- `invalid_scope`: at a login's refresh, a `scope` that is not the token's own list (leave `scope` out); at a client's, one it was not granted.
+
+- **The new pair** is in the same family with the parent's audiences, never more, and the scopes the application has today (a client's: what was consented to, never more), and **copies `auth_time` and `amr`** (a refresh is not a login).
 - **One transaction, one conditional `UPDATE`**: of eight clients that refresh one token at once, one wins.
 - **A token presented again after it was used**: inside the grace (`WithReuseGrace`, 10 s, at most 60) it is only refused and the family lives; after it, the whole family is revoked (the signal of a stolen token).
   Only an authenticated confidential client has that grace: a public client's family and a login's end at once.

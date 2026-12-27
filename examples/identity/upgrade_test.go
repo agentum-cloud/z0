@@ -68,7 +68,7 @@ func upgraded(t *testing.T) *pgxpool.Pool {
 
 // An application of v0.7.0 is upgraded, with its own copies of the tables of the modules or without them, and started twice: the tables in force are the
 // versions that were, to the last one, and what the modules bring beside them waits for the owner. So nobody may do what they might not before, and ann, who was
-// signed in, goes on, with her notes and her key.
+// signed in, goes on, with her notes and her key. The tables of the sign-in did not change from v0.7.0 to v0.8.0, so it is the upgrade of v0.8.0 too.
 func TestAnApplicationOfV070UpgradesAndNothingOpens(t *testing.T) {
 	t.Parallel()
 	before, err := os.ReadFile("../../contrib/identity/testdata/v0.7.0/seed.json")
@@ -164,6 +164,32 @@ func TestAnApplicationOfV070UpgradesAndNothingOpens(t *testing.T) {
 			}
 			if c, out := get("/api_keys"); c != 200 || len(out["items"].([]any)) != 1 {
 				t.Errorf("ann lists her keys: %d %v", c, out)
+			}
+			// Her token is of a release that stored no mark of a whole login, so it is held to the list of its row: what a release has added since is refused
+			// until she refreshes, and from then on the rows alone judge her. The list here is of a release that had no create of a note.
+			if _, err := pool.Exec(t.Context(), `UPDATE token SET scopes = replace(scopes, 'notes:create ', '')`); err != nil {
+				t.Fatal(err)
+			}
+			if c, out, _ := call(token, http.MethodPost, "/notes", `{"text":"buy bread"}`, ""); c != 403 || out["code"] != "insufficient_scope" {
+				t.Errorf("ann does what her list does not name: %d %v, want 403 insufficient_scope", c, out)
+			}
+			const refresh = "z0rt_" + "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+			if n, err := pool.Exec(t.Context(), `UPDATE token SET digest = $1, auth_time = now(), created_at = now(), expires_at = now() + interval '1 hour' WHERE kind = 'refresh'`, z0.DigestOf(refresh)); err != nil || n.RowsAffected() != 1 {
+				t.Fatal(n, err)
+			}
+			form := httptest.NewRequest(http.MethodPost, "/token", strings.NewReader("grant_type=refresh_token&refresh_token="+refresh))
+			form.Host = "localhost"
+			form.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+			w := httptest.NewRecorder()
+			app.ServeHTTP(w, form)
+			var pair struct {
+				Access string `json:"access_token"`
+			}
+			if err := json.Unmarshal(w.Body.Bytes(), &pair); err != nil || w.Code != 200 {
+				t.Fatalf("ann's refresh: %d %s %v", w.Code, w.Body, err)
+			}
+			if c, out, _ := call(pair.Access, http.MethodPost, "/notes", `{"text":"buy bread"}`, ""); c != 201 {
+				t.Errorf("ann writes a note after her refresh: %d %v", c, out)
 			}
 			for _, path := range []string{"/users", "/invitations", "/mails", "/oauth_client_secrets", "/signing_keys"} {
 				if c, out := get(path); c != 403 {

@@ -288,7 +288,7 @@ func (Ledger) Hook() z0.Hook {
 }
 ```
 
-(`Ledger` is tested as it stands: `scopes_test.go`.) A hook runs on a write only: a read needs a row on `$request.scopes`, or the check of z0.
+(`Ledger` is tested as it stands: `scopes_test.go`.) Such a Hook is for clients and keys: a person's own login of `contrib/identity` holds no scope name, so it is refused here and no refresh changes that. A hook runs on a write only: a read needs a row on `$request.scopes`, or the check of z0.
 
 **A request with no principal** (the `mcp` command on stdio has none) asks nothing of this hook, so the table must refuse it, never allow it because no scope was found to check.
 

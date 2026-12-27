@@ -221,14 +221,14 @@ func TestALoginOfBeforeTheScopesStaysWhole(t *testing.T) {
 	t.Parallel()
 	r, _ := freshApp(t, false, []string{tableOf("note", "", allowWhoMade)})
 	_, tk := r.user(t, "ann@example.com")
-	r.sql(t, `UPDATE token SET scopes = ''`)
+	r.sql(t, `UPDATE token SET whole = NULL, scopes = ''`)
 	r.call(t, "POST", "/notes", s(tk, "access_token"), `{"name":"milk"}`, 201, "")
 	c, out, _ := r.do(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+s(tk, "refresh_token"))
 	if c != 200 {
 		t.Fatalf("the refresh: %d %v", c, out)
 	}
 	r.call(t, "GET", "/notes", s(out, "access_token"), "", 200, "")
-	r.sql(t, `UPDATE token SET scopes = 'notes:list'`) // the control: a list that is narrower is held to
+	r.sql(t, `UPDATE token SET whole = NULL, scopes = 'notes:list'`) // the control: a list that is narrower is held to
 	r.call(t, "POST", "/notes", s(out, "access_token"), `{"name":"bread"}`, 403, "insufficient_scope")
 }
 
@@ -336,9 +336,8 @@ type Memo struct{ z0.Schema }
 
 func (Memo) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
 
-// Who was signed in when the application had no memo is held to the scopes of then until their next refresh, and has all of them after it. A token they narrow at a
-// refresh stays narrow, and the next refresh gives the whole again.
-func TestALoginMeetsANewResourceAfterItsRefresh(t *testing.T) {
+// Who was signed in when the application had no memo has the memos at once, as the rows say, and after a refresh too.
+func TestALoginMeetsANewResourceAtOnce(t *testing.T) {
 	t.Parallel()
 	entries := []string{tableOf("note", "", allowWhoMade)}
 	pool := identity.NewDB(t, nil, notesDDL, strings.ReplaceAll(notesDDL, "TABLE notes", "TABLE memos"))
@@ -347,21 +346,9 @@ func TestALoginMeetsANewResourceAfterItsRefresh(t *testing.T) {
 	_, memos := z0.WithPlugin(z0.Plugin{Name: "memos", Schemas: []z0.Interface{Memo{}}, Seed: []byte("[" + tableOf("memo", "", allowWhoMade) + "]")})
 	r, _ := openApp(t, pool, false, entries, memos)
 	r.call(t, "GET", "/notes", s(tk, "access_token"), "", 200, "")
-	r.call(t, "GET", "/memos", s(tk, "access_token"), "", 403, "insufficient_scope")
-	refresh := func(token, more string) map[string]any {
-		t.Helper()
-		c, out, _ := r.do(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+token+more)
-		if c != 200 {
-			t.Fatalf("the refresh: %d %v", c, out)
-		}
-		return out
-	}
-	tk = refresh(s(tk, "refresh_token"), "")
 	r.call(t, "GET", "/memos", s(tk, "access_token"), "", 200, "")
-	tk = refresh(s(tk, "refresh_token"), "&scope=notes:list")
-	r.call(t, "GET", "/notes", s(tk, "access_token"), "", 200, "")
-	r.call(t, "GET", "/memos", s(tk, "access_token"), "", 403, "insufficient_scope")
-	r.call(t, "GET", "/memos", s(refresh(s(tk, "refresh_token"), ""), "access_token"), "", 200, "")
+	tk = r.call(t, "POST", "/auth/token", "", "grant_type=refresh_token&refresh_token="+s(tk, "refresh_token"), 200, "")
+	r.call(t, "GET", "/memos", s(tk, "access_token"), "", 200, "")
 }
 
 // A client that makes itself known may name the whole of scopes_supported, and holds what it named; one that names none holds all of it (docs/identity.md, "Scopes in

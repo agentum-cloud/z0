@@ -4,6 +4,12 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ## Unreleased
 
+### Breaking
+
+- `contrib/identity`: a refresh of a person's own login that asks for fewer scopes is 400 `invalid_scope`, and the refresh token still works. It gave one access token with fewer. Make a key for a program that is to do less, or let it be a client, whose refresh may ask for fewer as before.
+  A program that sends the same `scope` at every refresh is refused from the second refresh after a release that adds an action; one that asked for fewer before the upgrade, at its first refresh after it. Leave `scope` out.
+- `contrib/identity`: so a login has no way left to a plugin's own route, one that overrides no action: `scope=routes:<ID>` at a refresh took a person there. Nor has it one to a row that asks for a name in `$request.scopes`, or past a Hook that asks for one ([docs/auth.md](docs/auth.md#scopes-a-hook-asks-the-client-steps-up)): a login holds no name, so it cannot answer their 403. For people, declare an action on a resource and serve it by the route ([docs/plugins.md](docs/plugins.md#routes)); for a program, make a key.
+
 ### Added
 
 - `<app> check` says what a new version would break before you start it (Experimental, [docs/deploy.md](docs/deploy.md#every-version-after-it)). It reads the live database and names each table and each flow in force that names a field, an action or
@@ -13,8 +19,17 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- `contrib/identity`: who is signed in uses a new action or resource of a release at once, as the rules say. They were refused, 403 `insufficient_scope`, until their next refresh, up to an hour. A connected application, a key and a machine client gain nothing by a release, as before ([docs/identity.md](docs/identity.md#a-new-release-and-who-is-signed-in)).
+- Nobody is signed out by the upgrade. A login of before it is held to the list of its release until its next refresh, so for at most the life of an access token (`identity.token.access_ttl`, an hour):
+  - a new action is refused, as until now;
+  - in an application whose `identity.WithScopes` is shorter than its operations, what is outside that list is 403 `insufficient_scope`, where the rules alone judged it;
+  - a plugin's own route whose scope is in the list lets the person in, and a row on `$request.scopes` and a Hook find the names of the list. These were refused before the upgrade, and are again after the refresh.
 - `z0 init` leaves `*.dump` out of git and of the image, for the backups of [docs/deploy.md](docs/deploy.md).
 - The refusal of a start for a `Need` on a new resource of the application itself leads to [docs/deploy.md](docs/deploy.md#a-handler-needs-a-row).
+
+### Database
+
+- `contrib/identity`: the table `token` has a new column, which `migrate diff` writes: `ALTER TABLE "token" ADD COLUMN "whole" boolean NULL;`. Apply it before the new release starts. The release that still runs works beside it, and no row is rewritten.
 
 ## v0.8.0 - 2026-12-27
 

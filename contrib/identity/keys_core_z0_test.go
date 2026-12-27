@@ -98,12 +98,12 @@ func TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope(t *testing.T)
 		t.Errorf("an audience the token is not for: %d", c)
 	}
 	// a narrowed login (checked, so it names the scopes of the create) holds notes:list only
-	exec(`UPDATE token SET scopes = 'notes:list api_keys:create api_keys:activate' WHERE actor_id = $1 AND kind = 'access'`, annID)
+	exec(`UPDATE token SET whole = NULL, scopes = 'notes:list api_keys:create api_keys:activate' WHERE actor_id = $1 AND kind = 'access'`, annID)
 	if c := post("notes:read", resource); c != 422 {
 		t.Errorf("a scope the token lacks: %d", c)
 	}
 	// even a token that holds identity:keys makes no key with it
-	exec(`UPDATE token SET scopes = 'notes:read api_keys:create api_keys:activate identity:keys' WHERE actor_id = $1 AND kind = 'access'`, annID)
+	exec(`UPDATE token SET whole = NULL, scopes = 'notes:read api_keys:create api_keys:activate identity:keys' WHERE actor_id = $1 AND kind = 'access'`, annID)
 	if c := post("notes:read identity:keys", resource); c != 422 {
 		t.Errorf("identity:keys in a key: %d", c)
 	}
@@ -220,7 +220,7 @@ func TestAnAgentsKeyStaysPendingAndOnlyAPersonsFreshActivateMakesItWork(t *testi
 	pending("a stale activate")
 	// the person's own login is narrowed to the activate: the key's scopes (notes:read, notes:list) are outside it, and the activate is still 200,
 	// for it is the key's minter whose ceiling holds (at the mint), not the activator's; the key keeps the agent's scopes
-	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET auth_time = now(), scopes = 'api_keys:activate' WHERE actor_id = $1`, annID); err != nil {
+	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET auth_time = now(), whole = NULL, scopes = 'api_keys:activate' WHERE actor_id = $1`, annID); err != nil {
 		t.Fatal(err)
 	}
 	c, got := activate(s(ann, "access_token"))

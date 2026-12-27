@@ -20,7 +20,7 @@ import (
 // agent or a service by no person is `pending`, with no key, until a person runs the action `activate` and is shown the key then, within 24
 // hours; which person may is the rows' on api_keys:activate (an administrator, for a key an agent or a service minted), but never another
 // person for a key a person made: that key acts as its minter, who alone is shown it (the Hook). scopes and audience are lists separated by spaces, as OAuth writes scope; the scopes are within the minter's login (the trigger
-// api_keys_minter_check holds them to its token's list, which is the module's whole list: WithScopes).
+// api_keys_minter_check holds them to the list stored with its token, of the release that issued it).
 type APIKey struct {
 	z0.Schema
 	ttl *z0.Setting[time.Duration] // identity.api_key.max_ttl (Identity.Resources gives it the module's setting; a hand-listed APIKey has the default)

@@ -377,6 +377,7 @@ CREATE TABLE "token" (
   "nonce" text NULL,
   "attempts" bigint NOT NULL DEFAULT 0,
   "sid" text NULL,
+  "whole" boolean NULL,
   "actor_id" uuid NOT NULL,
   "session_id" uuid NULL,
   "grant_id" uuid NULL,

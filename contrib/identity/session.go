@@ -37,7 +37,7 @@ type grant struct {
 	session, clientRow string
 	sid                string   // a client's family made from a code: the session record of the browser session of the code ("" none)
 	public             bool     // the client has no secret: its tokens live shorter
-	narrowed           []string // a refresh that asked for fewer scopes: the access token carries these, the new refresh token keeps scopes (RFC 6749 6)
+	narrowed           []string // a client's refresh that asked for fewer scopes: the access token carries these, the new refresh token keeps scopes (RFC 6749 6)
 }
 
 // pair is an access and a refresh token, as the client gets them; a refresh of a client's family that holds openid also knows its ID token (id,
@@ -58,9 +58,11 @@ type pair struct {
 // at the latest, absolute after the login (auth_time is copied by every refresh): its expiry is capped by both, and never NULL (the hypothesis
 // hex of Tokens.erase_window_keeps_reuse: core's retention keeps the row until that expiry, so a reuse is still found).
 const (
-	// a login's pair: $4 its session record
-	insAccess = `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, created_at)
-		SELECT $1, 'access', $2, $3, $4, $5, $6, COALESCE($7::timestamptz, now()), $8, now() + $9::float8 * interval '1 second', $10, NULLIF($11::text, ''), $12
+	// a login's pair: $4 its session record. The access token is whole: this statement alone writes the mark, for a login is issued with every
+	// scope of the module and a refresh that asks for fewer is refused (rotate). A client's (insClientAccess) never names it.
+	// Law: ReleaseScopes.login_judged_by_rules
+	insAccess = `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, created_at, whole)
+		SELECT $1, 'access', $2, $3, $4, $5, $6, COALESCE($7::timestamptz, now()), $8, now() + $9::float8 * interval '1 second', $10, NULLIF($11::text, ''), $12, true
 		WHERE identity.can_login($3::uuid) AND $12::timestamptz > identity.cut('S', $3::uuid)
 		  AND EXISTS (SELECT 1 FROM sessions s WHERE s.id = $4::uuid AND s.deleted_at IS NULL)`
 	insRefresh = `INSERT INTO token (digest, kind, family, actor_id, session_id, scopes, audience, auth_time, amr, expires_at, principal_kind, via, created_at)
@@ -286,8 +288,9 @@ var (
 )
 
 // rotate turns a refresh token into a new pair of its family. It is ONE transaction that reads and writes: of several rotations of one token
-// one wins, and one after a revoke of its family writes nothing. refused is "" for a rotation, "invalid_grant" or "invalid_target". graced is
-// whether the presenter authenticated as a confidential client: only then the reuse grace applies; for a public client and a login's family
+// one wins, and one after a revoke of its family writes nothing. refused is "" for a rotation, "invalid_grant", "invalid_target" or
+// "invalid_scope". narrow is the scope of the request, empty for none: a client's may narrow the access token (RFC 6749 6), a login's must be the
+// list its refresh token has. graced is whether the presenter authenticated as a confidential client: only then the reuse grace applies; for a public client and a login's family
 // (nobody was authenticated) a used token presented again ends its family at once, a race of two refreshes included (the one that loses
 // runs again after the 40001, finds the token used and revokes). A token past the idle or the absolute limit in force now (rotateSQL, the settings
 // read here) is refused as a spent one is, with nothing written: it is not revoked, and a raised limit lets it rotate again until its expires_at.
@@ -323,9 +326,10 @@ func (m *Identity) rotate(ctx context.Context, refresh, resource, clientID strin
 		if e == nil {
 			g.scopes, g.aud, g.amr = strings.Fields(scopes), strings.Fields(aud), strings.Fields(amr)
 			g.authTime = &at // a refresh is not a login: the instant and the methods of the parent stay
-			// A person's own login is the whole of the module's list, which grows with the application, and nothing ever narrows its family (narrow is of one
-			// access token): who was signed in meets a new resource after a refresh. A client's family is what was consented to, and is only ever cut
-			// (reconsider), never widened.
+			// A person's own login is the whole of the module's list, which grows with the application: its new pair has the list of today, which is what a
+			// key made with it may have. A client's family is what was consented to, and is only ever cut (reconsider), never widened.
+			// Law: ReleaseScopes.refresh_is_whole
+			own := g.scopes
 			if g.client == "" {
 				g.scopes = m.opt.scopes
 			}
@@ -356,7 +360,15 @@ func (m *Identity) rotate(ctx context.Context, refresh, resource, clientID strin
 				}
 				return e
 			}
-			if len(narrow) > 0 { // RFC 6749 6: a scope may only narrow what the token has
+			// Here and not before: a spent token has ended its family by now, whatever it asked for, and so has a session the rows refuse.
+			switch {
+			case len(narrow) == 0:
+			case g.client == "": // no login of a person is less than whole: a program that is to do less has a key, or is a client
+				// Law: ReleaseScopes.fewer_list_refused
+				if !sameScopes(narrow, own) {
+					return errScope // rolls the use of the token back
+				}
+			default: // RFC 6749 6: a scope may only narrow what the token has
 				if slices.ContainsFunc(narrow, func(sc string) bool { return !slices.Contains(g.scopes, sc) }) {
 					return errScope // rolls the use of the token back
 				}

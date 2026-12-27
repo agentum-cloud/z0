@@ -58,7 +58,7 @@ func invalidToken() error { return fmt.Errorf("identity: %w", z0.ErrInvalidToken
 // transaction of anyone is not waited for). An access token is valid iff its row is live (identity.session_live: not revoked, not expired, its user can
 // act, made above the user's cut S); a key iff it is active and unexpired, its user can act (identity.can_act) and it was made above the user's cut K.
 const (
-	selAccess = `SELECT t.id, t.actor_id::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), t.expires_at, t.family
+	selAccess = `SELECT t.id, t.actor_id::text, t.scopes, t.audience, t.auth_time, t.amr, t.principal_kind, coalesce(t.via, ''), coalesce(t.client_id, ''), t.expires_at, t.family, coalesce(t.whole, false)
 		FROM token t WHERE t.digest = $1 AND t.kind = 'access' AND identity.session_live(t, NULL)`
 	// the digest of a key is the lowercase hex of the SHA-256 of the whole key, as core's Digest field stores it; a pending key has none. A key is
 	// refused while its user is disabled (identity.can_act, beside the cut: a disable is not in cut K, and ends no key) and when made at or below the
@@ -78,7 +78,8 @@ const touchKey = `UPDATE api_keys SET last_used_at = now() WHERE id = (SELECT id
 // Verify is a z0.Verifier for the tokens of the module: an access token or a key. A refresh token, a token of another prefix, one
 // that is not shaped as the module makes them, and a token with no live row are refused (an error that wraps z0.ErrInvalidToken)
 // before or by ONE indexed SELECT; there is no cache, so a revoked token stops at once. A pool or context error is returned as it is
-// (z0 answers 503): never anonymous. A token issued to an OAuth client and a key have CheckScopes set: z0 holds them to the scopes the user consented to or the minter chose. A person's own login carries no scope names (the row keeps the list for the trigger that bounds a key) and is not checked: the table alone judges it. The Principal of a client's token has the scopes and audiences of the row as they are, and Claims "token_kind"
+// (z0 answers 503): never anonymous. A token issued to an OAuth client and a key have CheckScopes set: z0 holds them to the scopes the user consented to or the minter chose. A person's own login carries no scope names (the row keeps the list for the trigger that bounds a key) and is not checked: the table alone judges it, by every release from its sign-in on. The one exception is a login that a release up to v0.8.0
+// issued: it is held to its list until its next refresh. The Principal of a client's token has the scopes and audiences of the row as they are, and Claims "token_kind"
 // ("access" or "key"), "token_id", "exp" (Unix seconds; absent for a key that does not expire) and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token has the kind
 // and the Via its row stores (a login's is a person's, with no Via; a row that stores any other word is refused and logged); a key has the kind its minter gave it, agent or service (an agent key has Via, its id); a key minted before the kind existed is
 // [z0.KindUnknown] until it is minted again. A client's token that holds the scope openid also holds the scopes of the two routes of /userinfo
@@ -101,7 +102,8 @@ func (m *Identity) principal(ctx context.Context, token string) (z0.Principal, e
 	case shaped(token, prefixAccess):
 		var id, actor, stored, via, clientID, family, scopeList, audList, amrList string
 		var authTime, expires time.Time
-		err := m.pool.QueryRow(ctx, selAccess, z0.DigestOf(token)).Scan(&id, &actor, &scopeList, &audList, &authTime, &amrList, &stored, &via, &clientID, &expires, &family)
+		var whole bool
+		err := m.pool.QueryRow(ctx, selAccess, z0.DigestOf(token)).Scan(&id, &actor, &scopeList, &audList, &authTime, &amrList, &stored, &via, &clientID, &expires, &family, &whole)
 		scopes, aud, amr := strings.Fields(scopeList), strings.Fields(audList), strings.Fields(amrList)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return z0.Principal{}, invalidToken()
@@ -114,13 +116,16 @@ func (m *Identity) principal(ctx context.Context, token string) (z0.Principal, e
 			slog.Error("identity: an access token row stores a kind that is not one", "token_id", id, "principal_kind", stored)
 			return z0.Principal{}, invalidToken()
 		}
-		// A person's own login carries no scope names and is not checked: the table alone judges it. The row
-		// keeps the list, which the trigger api_keys_minter_check reads as the ceiling of a key. Only a login that holds the module's whole list is such: one whose stored
-		// list is another (an access token narrowed at a refresh, a login of before the application had a new resource, until its next refresh: rotate) is held to it. An empty list is no
-		// narrowed one (a refresh narrows to one name at least): the login was made when the module had no scope to give, by a release that took none of
-		// the application's, and its person stays signed in.
-		unchecked := clientID == "" && (len(scopes) == 0 || sameScopes(scopes, m.opt.scopes))
-		if unchecked {
+		// A person's own login carries no scope names and is not checked: the table alone judges it, and a release that adds an action shuts out nobody who
+		// is signed in. The row says that it is one (whole, written by insAccess); its list is what the trigger api_keys_minter_check bounds a key by. It is
+		// never compared with the list of today: a login that was narrowed would be whole again under a release whose list happened to be as short. A row
+		// with no mark is of a release before the column, which narrowed a login at a refresh that asked for it: it is held to its list, until its next
+		// refresh (rotate). An empty list is no narrowed one (such a refresh named one scope at least): the login was made when the module had no scope to
+		// give (ReleaseScopes.empty_was_never_narrowed). Whose row it is comes first: a client whose consent has nothing left has an empty list too, and passes nothing.
+		// Law: ReleaseScopes.bounded_never_gains
+		unchecked := clientID == "" && (whole || len(scopes) == 0)
+		// Law: ReleaseScopes.unmarked_is_held
+		if unchecked { // every other token keeps its names and is checked
 			scopes = nil
 		}
 		// Law: ScopeCheck.issued_token_always_checked

@@ -31,6 +31,8 @@ A `z0.Route` declares, once, the route's operationId, its way of authenticating 
 - **`Body` and `Answer`** are `z0.Body` values: the fields, written with the schema builders, give the check, the size bound of the read and the OpenAPI schema.
   A `Form` route's `Body.Read` reads an `application/x-www-form-urlencoded` form (each member once, text only) and runs the same check as a JSON body.
 - **The scope.** A route behind the token that overrides no action needs the scope `routes:<ID>` from every token, one z0 does not check against the catalogue too: 403 `insufficient_scope` before the handler. `z0.Scopes(schemas, plugin)` lists it.
+  A route that overrides no action is for keys and connected applications; a person who signs in is refused.
+  For people, declare an action on a resource and serve it by your route: the permission table then says who may.
 - **`CrossOrigin`**: core answers the CORS preflight itself, and no handler sees one.
 - **`CrossSite`** is for a form another site posts as a top-level navigation, such as an OAuth authorization request. It only skips the origin check: core answers no preflight for it and sets no CORS header. A route is never both.
 

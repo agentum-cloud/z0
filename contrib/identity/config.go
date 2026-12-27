@@ -166,7 +166,7 @@ func (o *options) passkeyParty(from string) error {
 // application needs it only to keep some of them out of every key and client; WithScopes() with no name keeps them all out. A login gets all of the
 // list, a key any subset of its minter's. The scopes of a token become Principal.Scopes as they are, and a token the module issues to a client or as a
 // key is always checked: it passes an operation only when it holds that operation's own name, so a name outside the list grants nothing.
-// A person's own login carries no names and is not checked: the rows alone judge it.
+// A person's own login carries no names and is not checked: the rows alone judge it, a new action of a later release too.
 func WithScopes(scopes ...string) Option {
 	return func(o *options) { o.scopes, o.scopesGiven = append(o.scopes, scopes...), true }
 }
