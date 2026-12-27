@@ -230,7 +230,7 @@ test('the pages give all 200 orders, each once, and begin at their top', async (
   const names = new Set<string>()
   for (const place of ['1 to 50. There are more.', '51 to 100. There are more.', '101 to 150. There are more.', '151 to 200. This is the last page.']) {
     await expect(page.getByText(`Rows ${place}`)).toBeVisible()
-    expect(await rows(page).nth(1).evaluate((e) => e.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0)
+    await expect.poll(() => rows(page).nth(1).evaluate((e) => e.getBoundingClientRect().top)).toBeGreaterThanOrEqual(0)
     for (const name of await page.locator('a[data-row]').allInnerTexts()) names.add(name)
     if (!place.endsWith('last page.')) await page.getByRole('button', { name: 'Next' }).click()
   }

@@ -579,7 +579,7 @@ func TestAllowedInAHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	if c, b := asUser(a, "ann", "POST", "/portals", `{"title":"t"}`); c != 201 {
 		t.Fatalf("%d %s", c, b)
 	}
@@ -602,12 +602,12 @@ func portalServer(t *testing.T) (http.Handler, *pgxpool.Pool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(schemas, append(allowAllSeed(schemas), WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a, pool
 }
 
@@ -723,7 +723,7 @@ func TestTheContextOfAQuestionDoesNotActThroughMCP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	keep := keepBody()
 	if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": keep}}, Principal{Actor: "ceo", Kind: KindPerson}); err != nil {
 		t.Fatal(err)
@@ -762,7 +762,7 @@ func TestTheContextOfAQuestionNeverActs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	ceo := Principal{Actor: "ceo", Kind: KindPerson}
 	if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": keep}}, ceo); err != nil {
 		t.Fatal(err)
@@ -848,7 +848,7 @@ func TestAllowedFromAHookTakesNoSecondConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	if _, err := pool.Exec(t.Context(), seededDDL(t, schemas)); err != nil {
 		t.Fatal(err)
 	}
@@ -856,7 +856,7 @@ func TestAllowedFromAHookTakesNoSecondConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	var wg sync.WaitGroup
 	var bad atomic.Int32
 	for range 16 { // 4 times the pool
@@ -907,7 +907,7 @@ func TestTheContextOfAQuestionReachesNoMiddleware(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(a.Close)
+			after(t, a.Close)
 			keep := keepBody()
 			if err := Allowed(a.carry(t.Context()), Request{Resource: "verdict", Op: OpCreate, New: map[string]any{"body": keep}}, ceo); err != nil {
 				t.Fatal(err)
@@ -981,7 +981,7 @@ func TestAPublicPathSeesNoPrincipalOfTheContext(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(a.Close)
+		after(t, a.Close)
 		for _, path := range paths {
 			ctx := authConfig{}.into(t.Context(), Principal{Actor: "ceo", Kind: KindPerson, Scopes: []string{"any:scope"}, Claims: map[string]any{"token_id": "forged"}})
 			req := httptest.NewRequestWithContext(ctx, "GET", path, nil)
@@ -1016,12 +1016,12 @@ func TestAllowedInTakesNoSecondConnection(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	app, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), io.Discard, newConfig(append(opts, WithPool(pool))))
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(app.Close)
+	after(t, app.Close)
 
 	ctx := app.carry(context.Background())
 	who := Principal{Actor: "ann", Kind: KindPerson}
@@ -1497,12 +1497,12 @@ func TestARuleOfTheLastOwnerIsA409AfterTheRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(schemas, append(seed, WithPool(pool), withTuning(tuneOf(t)))...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	do := func(method, path, actor, body string) (int, string) {
 		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -1569,7 +1569,7 @@ func ownerStart(t *testing.T, u, owners string, opts ...Option) (*App, string, e
 	var e syncBuffer
 	a, err := newApp(t.Context(), rs, envOf("DATABASE_URL", u, "Z0_OWNER", owners), &e, newConfig(opts))
 	if a != nil {
-		t.Cleanup(a.Close)
+		after(t, a.Close)
 	}
 	return a, e.String(), err
 }
@@ -2167,13 +2167,13 @@ func ownedNotes(t *testing.T, u, owners, rows string, more ...Option) *apFix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := newEnv(envOf("Z0_OWNER", owners), []Interface{RaceNote{}},
 		append(append([]Option{WithPool(pool), WithAuth(authRes, apVerify, "https://idp.example.com")}, seedTables(table{RaceNote{}, rows})...), more...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return &apFix{t, a}
 }
 
@@ -2507,7 +2507,7 @@ func TestAHypermediaGetOfAnOwnLiveRecordIsNotRefused(t *testing.T) {
 	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		a.ServeHTTP(w, r.WithContext(WithActor(r.Context(), r.Header.Get("X-User"))))
 	}))
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(t.Context(),
 		&mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", HTTPClient: &http.Client{Transport: hdrRT{"alice"}}}, nil)
 	if err != nil {
@@ -3832,12 +3832,12 @@ func seededOn(t *testing.T, store string, opts ...Option) (*App, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(seedSchemas, append(opts, WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a, u
 }
 
@@ -4693,7 +4693,7 @@ func port(t *testing.T, u, owners string, schemas []Interface, opts ...Option) (
 	if err != nil {
 		return nil, fmt.Errorf("%w\n%s", err, e.String())
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a, nil
 }
 

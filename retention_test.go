@@ -172,7 +172,7 @@ func TestEraseReleasesItsFiles(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(schemas, append(allowAllSeed(schemas), WithPool(pool), asAnn)...)
 	if err != nil {
 		t.Fatal(err)
@@ -694,7 +694,7 @@ func retWorld(t *testing.T, schemas []Interface, src map[string]string, more ...
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(schemas, append(append(allowAllSeed(schemas), withTuning(tuneOf(t)), WithPool(pool), asAnn, withSource(src)), more...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -869,7 +869,7 @@ func TestThePassReadsTheDatabasesClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	if _, err := pool.Exec(t.Context(), `CREATE SCHEMA lag;
 		CREATE FUNCTION lag.now() RETURNS timestamptz LANGUAGE sql STABLE AS $$ SELECT pg_catalog.now() - interval '3 days' $$;
 		CREATE FUNCTION lag.clock_timestamp() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT pg_catalog.clock_timestamp() - interval '3 days' $$`); err != nil {
@@ -881,7 +881,7 @@ func TestThePassReadsTheDatabasesClock(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(lagged.Close)
+	after(t, lagged.Close)
 	a, err := New(schemas, append(allowAllSeed(schemas), withTuning(tuneOf(t)), WithPool(lagged), asAnn, withSource(map[string]string{"z0.data.erase_after@order": day1}))...)
 	if err != nil {
 		t.Fatal(err)
@@ -920,7 +920,7 @@ func TestAPassWithNoClockErasesNothing(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(other.Close)
+	after(t, other.Close)
 	pool.Close()
 	a.retain(t.Context(), &log)
 	if n := strings.Count(log.String(), "\n"); n != 1 || !strings.Contains(log.String(), "the database's clock") {

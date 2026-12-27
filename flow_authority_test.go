@@ -136,7 +136,7 @@ func TestAPersonRowAdmitsAHandlerForAPersonAndTheConfirmRowWantsALogin(t *testin
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	ctx := a.Context(t.Context())
 	bare := Principal{Actor: "pat", Kind: KindPerson}
 	own := Principal{Actor: "pat", Kind: KindPerson, Claims: map[string]any{"token_kind": "session"}}
@@ -1053,7 +1053,7 @@ func pgBoot(t *testing.T, schemas []Interface, opts ...Option) func() (*flowWorl
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(pool.Close)
+		after(t, pool.Close)
 		a, err := newEnv(processEnv(opts), schemas, append([]Option{withTuning(tuneOf(t))}, append(allowAllSeed(schemas), append([]Option{WithPool(pool)}, opts...)...)...)...)
 		if err != nil {
 			t.Fatal(err)
@@ -2141,7 +2141,7 @@ func startSeededOf(t *testing.T, schemas []Interface, u, owners string, opts ...
 	var e syncBuffer
 	a, err := newApp(t.Context(), rs, envOf("DATABASE_URL", u, "Z0_OWNER", owners), &e, newConfig(opts))
 	if a != nil {
-		t.Cleanup(a.Close)
+		after(t, a.Close)
 	}
 	if err != nil {
 		return fmt.Errorf("%w %s", err, e.String())
@@ -2553,12 +2553,12 @@ func TestTheOwnerOfAFreshAppMendsAStoppedRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := newEnv(envOf("Z0_OWNER", "n-ann"), []Interface{RaceNote{}}, append(seedTables(table{RaceNote{}, "[" + ownersRow + "]"}), WithPool(pool), WithAuth(authRes, verify, "https://idp.example.com"))...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	f := &apFix{t, a}
 	const ann = "n-ann.session"
 	flow := f.make(ann, "/flows", `{"name":"notes"}`)

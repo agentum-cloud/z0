@@ -117,12 +117,12 @@ func doApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := newEnv(processEnv(opts), schemas, append(allowAllSeed(schemas), append([]Option{WithPool(pool), quick}, opts...)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a, pool
 }
 
@@ -748,12 +748,12 @@ func absentApp(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, *sqlLog) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(schemas, append(seed, append([]Option{WithPool(pool), quick}, opts...)...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a, pool, log
 }
 
@@ -1266,12 +1266,12 @@ func referencedApp(t *testing.T, schemas []Interface) context.Context {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(schemas, append(allowTables(schemas...), WithPool(pool), quick)...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a.carry(t.Context())
 }
 

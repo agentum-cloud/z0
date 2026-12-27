@@ -282,7 +282,7 @@ func TestAnImmutableResourceHoldsInADoAndInAHooksWriter(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	if c, _, b := saleCall(t, "PATCH", ts.URL+"/frozens/"+other, "", `{"memo":"x"}`); c != 405 {
 		t.Errorf("a PATCH over HTTP answered %d %s, want the 405 it always did", c, b)
 	}
@@ -904,7 +904,7 @@ func TestConcurrentLineWritersOfOneFolio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	if _, err := pool.Exec(t.Context(), seededDDL(t, folioSchemas)); err != nil {
 		t.Fatal(err)
 	}
@@ -1214,7 +1214,7 @@ func TestTheBackfillOfTheDocsSeedsTheWritersOfOldRows(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	if _, err := pool.Exec(t.Context(), seededDDL(t, folioSchemas)); err != nil {
 		t.Fatal(err)
 	}
@@ -1407,7 +1407,7 @@ func pgServerAt(t *testing.T, url string, schemas []Interface, k string, tr pgx.
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(pool.Close) // after the server's cleanup below
+		after(t, pool.Close) // after the server's cleanup below
 		opts = append(opts, WithPool(pool))
 	}
 	a, err := newEnv(envOf("DATABASE_URL", url), schemas, append(allowAllSeed(schemas), opts...)...)

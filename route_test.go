@@ -353,7 +353,7 @@ func ovAppOf(t *testing.T, tune func(*pgxpool.Config), rows map[string]string, a
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return &obFix{&apFix{t, a}, c.pool}
 }
 
@@ -417,7 +417,7 @@ func TestAnOverrideIsAlikeOnEveryPath(t *testing.T) {
 	t.Parallel()
 	f := ovApp(t, nil)
 	ts := httptest.NewServer(f.a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	with, without := ovTok("carriers:read carriers:dispatch"), ovTok("carriers:read packets:create")
 	for _, c := range []struct {
 		tok   string
@@ -564,7 +564,7 @@ func TestAMarkedRouteIsOfferedAsTheRowsSay(t *testing.T) {
 	// MCP runs what the document offers and nothing else
 	f := app(notBob, 1)
 	ts := httptest.NewServer(f.a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	for tok, want := range map[string]string{"n-ann.person": `"status":201`, "n-bob.person": "not offered now"} {
 		id := f.carrier("")
 		cs := mcpAs(t, ts.URL, tok)
@@ -1029,7 +1029,7 @@ func TestAnOverrideBindsItsCitation(t *testing.T) {
 	t.Parallel()
 	f := ovApp(t, map[string]string{"carrier": fourEyes("dispatch"), "packet": noPacketNo})
 	ts := httptest.NewServer(f.a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	id, before := f.carrier(""), f.packets()
 	r := f.voted(apAgentAlice, "dispatch_carrier", id)
 	code, b := f.dispatch(apAgentAlice, id, "")

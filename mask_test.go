@@ -996,7 +996,7 @@ func mugStores(t *testing.T, test func(t *testing.T, a *App, ts *httptest.Server
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(pool.Close)
+		after(t, pool.Close)
 		a, err := New(mugSchemas, append(allowAllSeed(mugSchemas), append([]Option{WithPool(pool)}, opts...)...)...)
 		if err != nil {
 			t.Fatal(err)

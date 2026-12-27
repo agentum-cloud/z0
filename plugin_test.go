@@ -211,10 +211,10 @@ func modNew(t *testing.T, opts ...Option) (*App, *pgxpool.Pool, error) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := newEnv(processEnv(opts), schemas, append(modSeed(), append([]Option{WithPool(pool), quick}, opts...)...)...)
 	if a != nil {
-		t.Cleanup(a.Close)
+		after(t, a.Close)
 	}
 	return a, pool, err
 }
@@ -841,10 +841,10 @@ func stepNew(t *testing.T, rows string, opts ...Option) (*App, *pgxpool.Pool, er
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(schemas, append(seedTables(table{ModStep{}, rows}), append([]Option{WithPool(pool), quick}, opts...)...)...)
 	if a != nil {
-		t.Cleanup(a.Close)
+		after(t, a.Close)
 	}
 	return a, pool, err
 }
@@ -1424,7 +1424,7 @@ func newPages(t *testing.T, opts ...Option) *pageFix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	f.app = a
 	return f
 }
@@ -1731,7 +1731,7 @@ func newPagesWith(t *testing.T, v Verifier) *pageFix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	f.app = a
 	return f
 }

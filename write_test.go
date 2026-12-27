@@ -95,7 +95,7 @@ func TestADryRunDeleteOfARecordThatExistsIsRefused(t *testing.T) {
 func TestTheDryRunExampleOfTheDocIsTheAnswer(t *testing.T) {
 	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	req := `{"dry_run":true,"operations":[{"resource":"orders","op":"create","body":{"id":"44444444-4444-4444-8444-444444444444","number":"A-1"}}]}`
 	res, err := http.Post(ts.URL+"/batch", "application/json", strings.NewReader(req))
 	if err != nil {
@@ -171,7 +171,7 @@ func TestTheOpenAPIOfTheBatchHasDryRun(t *testing.T) {
 func TestMCPRunsADryRunBatch(t *testing.T) {
 	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
 	ops := []any{map[string]any{"resource": "orders", "op": "create", "body": map[string]any{"number": "DRY1"}}}
 	text, isErr := tool(t, cs, "run", map[string]any{"href": "", "control": "batch", "input": map[string]any{"dry_run": true, "operations": ops}})
@@ -424,7 +424,7 @@ func serializablePool(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	return pool
 }
 

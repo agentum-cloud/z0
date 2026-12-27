@@ -363,7 +363,7 @@ CREATE CONSTRAINT TRIGGER postings_balanced AFTER INSERT ON postings DEFERRABLE 
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	store, err := postgres.New(t.Context(), pool, rs)
 	if err != nil {
 		t.Fatal(err)
@@ -374,7 +374,7 @@ CREATE CONSTRAINT TRIGGER postings_balanced AFTER INSERT ON postings DEFERRABLE 
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	logs = &logBuffer{}
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(logs, &slog.HandlerOptions{Level: slog.LevelDebug})))

@@ -1882,7 +1882,7 @@ func newMiddlewareApp(t *testing.T, opts ...Option) *App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a
 }
 
@@ -1934,7 +1934,7 @@ func TestTheMiddlewareActorStampsCreatedByOverRestAndMcpOnce(t *testing.T) {
 	tr := &trail{}
 	a := newMiddlewareApp(t, WithMiddleware(stampUser(tr, "mw")))
 	ts := httptest.NewServer(a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 
 	req, _ := http.NewRequest("POST", ts.URL+"/orders", strings.NewReader(`{"number":"A1"}`))
 	req.Header.Set("Content-Type", "application/json")

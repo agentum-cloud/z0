@@ -80,7 +80,7 @@ func TestInsufficientScopeIsAChallengeOnTheAPI(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	req = httptest.NewRequest("POST", "/ledgers", strings.NewReader(`{"text":"x"}`))
 	req.Host, req.Header["Content-Type"] = "localhost", []string{"application/json"}
 	rec := httptest.NewRecorder()
@@ -112,7 +112,7 @@ func TestAScopeRefusalOnMCPIsA403TheClientStepsUpFrom(t *testing.T) {
 	t.Parallel()
 	f := newAuth(t, scopeVerifier, []Interface{Ledger{}})
 	ts := httptest.NewServer(f.app)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	h := &stepUpHandler{token: "reader"}
 	cs, err := mcp.NewClient(&mcp.Implementation{Name: "t", Version: "0"}, nil).Connect(context.Background(),
 		&mcp.StreamableClientTransport{Endpoint: ts.URL + "/mcp", OAuthHandler: h}, nil)
@@ -161,7 +161,7 @@ func TestAScopeRefusalOnMCPIsAJSONRPCErrorAndTheSessionLives(t *testing.T) {
 	t.Parallel()
 	f := newAuth(t, scopeVerifier, []Interface{Ledger{}})
 	ts := httptest.NewServer(f.app)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	cs, err := mcpWithToken(ts, "reader")
 	if err != nil {
 		t.Fatal(err)
@@ -183,7 +183,7 @@ func TestOnlyASingleScopeRefusalWithAChallengeIsLifted(t *testing.T) {
 	t.Parallel()
 	f := newAuth(t, scopeToken, []Interface{AskedTwice{}})
 	ts := httptest.NewServer(f.app)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	call := func(token, body string) (int, string, string) {
 		req, _ := http.NewRequest("POST", ts.URL+"/mcp", strings.NewReader(body))
 		req.Header.Set("Authorization", "Bearer "+base64.RawURLEncoding.EncodeToString([]byte(token)))
@@ -410,7 +410,7 @@ func TestAToolCallCarriesTheScopeOfItsActionOverItsInnerWrite(t *testing.T) {
 	t.Parallel()
 	f := newAuth(t, scopeToken, []Interface{Lodger{}, LodgerNote{}}, lodgerSeeds("["+allowRow+"]")...)
 	ts := httptest.NewServer(f.app)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	tok := func(scopes string) string { return base64.RawURLEncoding.EncodeToString([]byte("u|" + scopes)) }
 	cs, err := mcpWithToken(ts, tok("lodgers:create lodgers:list"))
 	if err != nil {
@@ -630,7 +630,7 @@ func TestABatchItemAndAnMCPCallAreAskedAsADirectWrite(t *testing.T) {
 		}
 
 		ts := httptest.NewServer(f.app)
-		t.Cleanup(ts.Close)
+		after(t, ts.Close)
 		run := func(tok, input string) string {
 			cs, err := mcpWithToken(ts, base64.RawURLEncoding.EncodeToString([]byte(tok)))
 			if err != nil {
@@ -768,7 +768,7 @@ func TestAHookSetEdgeIsTheHooksAndTheTargetsRowsJudgeIt(t *testing.T) {
 			t.Errorf("a PATCH repeating the stored edge: %d %s, want 200", c, b)
 		}
 		ts := httptest.NewServer(f.app)
-		t.Cleanup(ts.Close)
+		after(t, ts.Close)
 		cs, err := mcpWithToken(ts, base64.RawURLEncoding.EncodeToString([]byte(read)))
 		if err != nil {
 			t.Fatal(err)
@@ -1515,7 +1515,7 @@ func TestTheScopeCheckHoldsOnMCP(t *testing.T) {
 	t.Parallel()
 	f := newAuth(t, scopeToken, []Interface{Purchase{}})
 	ts := httptest.NewServer(f.app)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	cs, err := mcpWithToken(ts, base64.RawURLEncoding.EncodeToString([]byte("u|purchases:list purchases:read")))
 	if err != nil {
 		t.Fatal(err)

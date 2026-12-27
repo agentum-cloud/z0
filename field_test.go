@@ -87,7 +87,7 @@ func TestACountRowOverADayHoldsAgainstTwoConcurrentWrites(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	f := &apFix{t, a}
 	for i := range 5 {
 		tok := "n-r" + strconv.Itoa(i) + ".person"
@@ -146,12 +146,12 @@ func TestADecimalMinAndMaxBoundAWriteAndTheTable(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(schemas, append(opts, withTuning(tuneOf(t)), WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	for _, c := range []struct {
 		body   string
 		status int
@@ -649,7 +649,7 @@ func saleServer(t *testing.T, withTrigger bool) string {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(pool.Close)
+		after(t, pool.Close)
 		store, err := postgres.New(t.Context(), pool, rs)
 		if err != nil {
 			t.Fatal(err)
@@ -667,7 +667,7 @@ func saleServer(t *testing.T, withTrigger bool) string {
 		h = a
 	}
 	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	return ts.URL
 }
 
@@ -1927,12 +1927,12 @@ func setApp(t *testing.T, sack, rib []string, inputs ...string) (context.Context
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := newEnv(processEnv(opts), schemas, append([]Option{WithPool(pool), quick}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a.carry(t.Context()), pool, mod
 }
 

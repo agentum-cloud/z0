@@ -571,7 +571,7 @@ func TestThePostgreSQLStoreReadsTheListTimeoutOfTheRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	s, ok := a.store.(*postgres.Store)
 	if !ok || s.ListTimeout == nil {
 		t.Fatalf("the store %T has no hook for the list timeout", a.store)
@@ -595,7 +595,7 @@ func TestAnAppWithNoSettingsReadsWithTheDefaultTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	s, ok := a.store.(*postgres.Store)
 	if !ok {
 		t.Fatalf("the store is %T", a.store)
@@ -633,7 +633,7 @@ func TestTheStoresReadThePathDepthOfTheRequest(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	if got := pathDepth.Get(a.carry(t.Context())); got != 3 {
 		t.Errorf("K of a request is %d, want the stored 3", got)
 	}
@@ -668,7 +668,7 @@ func TestEachMaxIsASettingOfCore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	if got := flowEachMax.Get(a.carry(t.Context())); got != 3 {
 		t.Errorf("the most items of a request is %d, want the stored 3", got)
 	}
@@ -687,7 +687,7 @@ func TestTheSettingsOfCoreNeedNoSettingOfTheApp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	if got := pathDepth.Get(a.carry(t.Context())); got != 3 {
 		t.Errorf("K of a request of an app with no setting of its own is %d, want the stored 3", got)
 	}
@@ -720,7 +720,7 @@ func TestTheWritersMaskReachesTheAuditAnnouncement(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(schemas, append(opts, WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
@@ -990,7 +990,7 @@ func TestNewStampsRedactedFromTheDeclarationNow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	release := func(decls ...AnySetting) *httptest.Server {
 		opts := append(allowAllSeed(schemas), WithPool(pool), plugSettingsResource("hid_ovrs"))
 		if len(decls) > 0 {
@@ -1046,7 +1046,7 @@ func TestNewStampsAnOverrideOutOfTheBoundsNotInForce(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	release := func(decls ...AnySetting) (*App, *httptest.Server) {
 		opts := append(allowTables(schemas...), WithPool(pool), plugSettingsResource("bnd_ovrs"))
 		if len(decls) > 0 {
@@ -1133,7 +1133,7 @@ func TestCommittedReadsAnOutOfBoundsRowItsBoundsTake(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	release := func(s AnySetting) (*App, *httptest.Server) {
 		a, err := New(schemas, append(allowTables(schemas...), WithPool(pool), plugSettingsResource("bnd_ovrs"), plugSettings(s))...)
 		if err != nil {

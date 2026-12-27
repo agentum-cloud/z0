@@ -145,7 +145,7 @@ func newAuthAt(t *testing.T, resource string, v Verifier, schemas []Interface, o
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	f.app = a
 	return f
 }
@@ -581,7 +581,7 @@ func TestAuthMCPCarriesTheCallersActorAndPrincipalToTheRules(t *testing.T) {
 	t.Parallel()
 	f := newAuth(t, nil, []Interface{Memo{}})
 	ts := httptest.NewServer(f.app)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 
 	if cs, err := mcpWithToken(ts, ""); err == nil {
 		_ = cs.Close()
@@ -633,7 +633,7 @@ func TestAuthMCPIsStatelessSoNoSessionOutlivesAToken(t *testing.T) {
 	t.Parallel()
 	f := newAuth(t, nil, []Interface{Memo{}})
 	ts := httptest.NewServer(f.app)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	body := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}`
 	req, _ := http.NewRequest("POST", ts.URL+"/mcp", strings.NewReader(body))
 	req.Header.Set("Content-Type", "application/json")
@@ -1007,7 +1007,7 @@ func TestAuthTheAPIDescribesItsAuthentication(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(plain.Close)
+	after(t, plain.Close)
 	for path, bad := range map[string]string{"/openapi.json": "bearer", "/_explorer": `<meta name="z0-auth"`} {
 		rec := httptest.NewRecorder()
 		req := httptest.NewRequest(http.MethodGet, path, nil)
@@ -1420,7 +1420,7 @@ func TestAnEarlyHintsDoesNotDisarmTheCacheWriter(t *testing.T) {
 	})
 	f := anonBlog(t, hint)
 	srv := httptest.NewServer(f.app)
-	t.Cleanup(srv.Close)
+	after(t, srv.Close)
 	absent := "/articles/0b7b2c3a-0000-4000-8000-000000000001"
 	for _, c := range []struct {
 		name, path string
@@ -1540,7 +1540,7 @@ func TestAnActorHoldingTheChainMarkIsRefusedOnEveryStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	for name, opt := range map[string]Option{"postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1568,7 +1568,7 @@ func TestAnActorThatIsNotTextIsRefusedOnEveryStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	for name, opt := range map[string]Option{"postgres": WithPool(pool)} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -1983,7 +1983,7 @@ func mcpCreateAsks(t *testing.T, tok string) []dealAsk {
 	t.Helper()
 	f := newAuth(t, kindVerifier, []Interface{Deal{}})
 	ts := httptest.NewServer(f.app)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	cs, err := mcpWithToken(ts, tok)
 	if err != nil {
 		t.Fatal(err)
@@ -2060,9 +2060,9 @@ func inAHandler(t *testing.T, calls []apiCall) []int {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	ts := httptest.NewServer(a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	takeAsks()
 	if c, b := send(t, "POST", ts.URL+"/deals", `{"title":"seed"}`, ""); c != 201 {
 		t.Fatalf("%d %s", c, b)
@@ -2171,7 +2171,7 @@ func TestWithAuthorityIsIgnoredByServeHTTP(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	ctx := WithAuthority(context.Background(), As(Principal{Actor: "pat", Kind: KindPerson}))
 	req := httptest.NewRequestWithContext(ctx, "POST", "/deals", strings.NewReader(`{}`))
 	req.Host = "localhost"
@@ -2338,9 +2338,9 @@ func TestTheInvoiceMailerRowAdmitsOnlyItsHandler(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	ts := httptest.NewServer(a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	c, b := send(t, "POST", ts.URL+"/mailings", `{"title":"a"}`, "")
 	if c != 201 {
 		t.Fatalf("%d %s", c, b)

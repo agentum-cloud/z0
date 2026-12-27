@@ -658,7 +658,7 @@ func TestADigestCollisionIsRetriedWithANewDraw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	held := model.DigestHex("held")
 	if _, err := pool.Exec(t.Context(), `CREATE SEQUENCE first_draw MINVALUE 0; CREATE SEQUENCE attempt;
 		CREATE FUNCTION collide() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
@@ -674,9 +674,9 @@ func TestADigestCollisionIsRetriedWithANewDraw(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	ts := httptest.NewServer(digestActor(a))
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	if err := a.store.Do(t.Context(), func(tx model.Tx) error {
 		return tx.Insert("digest_hooked", model.NewRecord(model.Record{"name": "held", "token": held}, model.Stamp{At: time.Now(), By: "seed"}))
 	}); err != nil {
@@ -1864,7 +1864,7 @@ func TestNoTokenGetsTheValueThroughMCPAndAPersonActivatesAfterwards(t *testing.T
 	for _, tok := range []string{"person", "agent", "service", "unknown"} {
 		f := newAuth(t, kindVerifier, []Interface{Key{}})
 		ts := httptest.NewServer(f.app)
-		t.Cleanup(ts.Close)
+		after(t, ts.Close)
 		cs, err := mcpWithToken(ts, tok)
 		if err != nil {
 			t.Fatal(err)

@@ -509,7 +509,7 @@ func apApp(t *testing.T, tables ...table) *apFix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return &apFix{t, a}
 }
 
@@ -852,7 +852,7 @@ func ownedApp(t *testing.T, v Verifier, opts ...Option) *apFix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return &apFix{t, a}
 }
 
@@ -917,7 +917,7 @@ func TestNoRoadGoesRoundThePersonWhoConfirms(t *testing.T) {
 		{"key":"helper","when":{"all":[{"field":"$request.handler","eq":"helper"},{"field":"$request.action","in":["get","activate"]}]},"then":{"effect":"allow"}}]}}]`))
 	f := ownedApp(t, apBoth, reg, admits)
 	ts := httptest.NewServer(f.a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	d, v := f.setup()
 	cs := mcpAs(t, ts.URL, apAlice)
 	run := map[string]any{"href": hrefOf(t, cs, "/decisions") + "/" + d, "control": "activate", "input": map[string]any{"active_version_id": v}, "version": 1}
@@ -1052,7 +1052,7 @@ func feAppWith(t *testing.T, v Verifier, extra, inputs map[string]string, more .
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return &apFix{t, a}
 }
 
@@ -1151,7 +1151,7 @@ func TestHandOverCancelsRequests(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(pool.Close)
+		after(t, pool.Close)
 		env := func(k string) string {
 			if k == "Z0_OWNER" {
 				return owners
@@ -1162,7 +1162,7 @@ func TestHandOverCancelsRequests(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(a.Close)
+		after(t, a.Close)
 		return &apFix{t, a}
 	}
 	f := start("n-alice,n-bob,n-carol")
@@ -1600,12 +1600,12 @@ func TestAnApprovedReplaceBindsItsDefaults(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(pool.Close)
+		after(t, pool.Close)
 		a, err := newEnv(os.Getenv, []Interface{Bare{}, c}, append([]Option{WithPool(pool)}, opts...)...)
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(a.Close)
+		after(t, a.Close)
 		return &apFix{t, a}
 	}
 	f := start(Pallet{})
@@ -1740,7 +1740,7 @@ func TestMCPApprovedCreateRuns(t *testing.T) {
 	t.Parallel()
 	f := feAppWith(t, apBoth, map[string]string{"bale": createNeedsApproval}, map[string]string{"bale": votesInput}, Bale{})
 	ts := httptest.NewServer(f.a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	cs := mcpAs(t, ts.URL, apBob)
 	href := hrefOf(t, cs, "/bales")
 	made, isErr := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/approval_requests"), "control": "create", "input": map[string]any{
@@ -1844,7 +1844,7 @@ func TestMCPRunCitesTheRequest(t *testing.T) {
 	t.Parallel()
 	f := feAppWith(t, apBoth, nil, nil)
 	ts := httptest.NewServer(f.a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	d, v := f.setup()
 	cs := mcpAs(t, ts.URL, apBob) // whoever signs in to /mcp acts as an agent: the request is made by that agent, so it must be run by it
 	href := hrefOf(t, cs, "/decisions") + "/" + d
@@ -1981,7 +1981,7 @@ func waApp(t *testing.T) waFix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	f := waFix{&apFix{t, a}, map[string]string{}}
 	var list struct {
 		Items []struct{ ID, Resource string }

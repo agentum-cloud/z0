@@ -121,12 +121,12 @@ func larderApp(t *testing.T, counted bool) *larderFix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := newEnv(os.Getenv, larderSchemas, append([]Option{withTuning(tuneOf(t)), WithPool(pool)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return &larderFix{&apFix{t, a}, pool}
 }
 
@@ -872,7 +872,7 @@ func sealWorld(t *testing.T, more ...Option) (*App, *pgxpool.Pool, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	return sealApp(t, pool, more...), pool, u
 }
 
@@ -884,14 +884,14 @@ func sealApp(t *testing.T, pool *pgxpool.Pool, more ...Option) *App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a
 }
 
 func serveApp(t *testing.T, a *App) string {
 	t.Helper()
 	ts := httptest.NewServer(a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	return ts.URL
 }
 
@@ -1112,7 +1112,7 @@ func approvalApp(t *testing.T, schemas []Interface, more ...Option) *apFix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return &apFix{t, a}
 }
 
@@ -2010,13 +2010,13 @@ func coffer(t *testing.T, pool *pgxpool.Pool, more ...Option) (*App, Handler, Ha
 		if pool, err = pgxpool.New(t.Context(), pgDB(t, schemas, opts...)); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(pool.Close)
+		after(t, pool.Close)
 	}
 	a, err := New(schemas, append(opts, WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a, boxer, other, pool
 }
 
@@ -2167,7 +2167,7 @@ func appOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas ...Inte
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	pg, err := postgres.New(t.Context(), pool, rs)
 	if err != nil {
 		t.Fatal(err)
@@ -2181,7 +2181,7 @@ func appOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas ...Inte
 		h = wrap(h)
 	}
 	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	return ts.URL, store
 }
 
@@ -2192,18 +2192,18 @@ func seededOver(t *testing.T, wrap func(http.Handler) http.Handler, schemas []In
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	a, err := New(schemas, append(seed, WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	var h http.Handler = a
 	if wrap != nil {
 		h = wrap(h)
 	}
 	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	return ts.URL, a.store
 }
 

@@ -116,7 +116,7 @@ func TestAnEventCarriesTheKindAndViaOfItsWriter(t *testing.T) {
 		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			a.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: "ann", Kind: KindAgent, Via: "bot"})))
 		}))
-		t.Cleanup(ts.Close)
+		after(t, ts.Close)
 		if c, _, b := hdo(t, "POST", ts.URL+"/purchases", `{}`); c != 201 {
 			t.Fatalf("create: %d %s", c, b)
 		}
@@ -2031,7 +2031,7 @@ func obApp(t *testing.T, v Verifier, rows string, more ...table) *obFix {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return &obFix{&apFix{t, a}, c.pool}
 }
 
@@ -2369,7 +2369,7 @@ func regApp(t *testing.T, tune *tuning) (*App, config, *pgxpool.Pool, *syncBuffe
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	return a, c, c.pool, &stderr
 }
 
@@ -2519,7 +2519,7 @@ func TestEveryHeartbeatRunsWithTheAppsIdleTimeout(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the start (its first beat): %v", err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	var idles []string
 	for deadline := time.Now().Add(10 * time.Second); len(idles) < 3; time.Sleep(5 * time.Millisecond) { // the first beat and two of the goroutine
 		if time.Now().After(deadline) {
@@ -2776,7 +2776,7 @@ func TestMCPRunsTheOutboxMovesThroughTheRESTHandler(t *testing.T) {
 	}
 	f := obApp(t, verify, allowAll())
 	ts := httptest.NewServer(f.a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	cs, err := mcpWithToken(ts, "mcp")
 	if err != nil {
 		t.Fatal(err)
@@ -3020,7 +3020,7 @@ func TestCloseEndsEveryDeliveryBeforeItLeaves(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	ts := httptest.NewServer(a)
 	defer ts.Close()
 	for i := range 3 {

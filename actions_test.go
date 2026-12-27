@@ -1728,7 +1728,7 @@ func pgNew(t *testing.T, schemas []Interface, opts ...Option) (*App, error) {
 	base := []Option{withTuning(tuneOf(t)), WithIdleInTransactionTimeout(raceScale * 5 * time.Second), pgStore(t, schemas, opts...)}
 	a, err := newEnv(processEnv(opts), schemas, slices.Concat(base, opts)...) // the store first: a test option reads the pool after it; a fresh slice
 	if err == nil {
-		t.Cleanup(a.Close)
+		after(t, a.Close)
 	}
 	return a, err
 }
@@ -1749,7 +1749,7 @@ func pgStoreWith(t testing.TB, tune func(*pgxpool.Config), schemas []Interface, 
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	return WithPool(pool)
 }
 

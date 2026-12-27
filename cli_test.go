@@ -211,12 +211,12 @@ func TestWithIdleInTransactionTimeoutReachesEveryTransaction(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(pool.Close)
+			after(t, pool.Close)
 			app, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), io.Discard, newConfig(append(append(opts, c.opt...), WithPool(pool))))
 			if err != nil {
 				t.Fatal(err)
 			}
-			t.Cleanup(app.Close)
+			after(t, app.Close)
 			ctx := app.carry(context.Background())
 			const q = `SELECT extract(epoch FROM current_setting('idle_in_transaction_session_timeout')::interval)::float8`
 			var inSerializable, inDo float64
@@ -1519,7 +1519,7 @@ func TestTheStampOfRedactedIsRunAgainAfterASlowFirstRun(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	release := func(d AnySetting) (*App, error) {
 		return New(schemas, append(allowAllSeed(schemas), WithPool(pool), plugSettingsResource("hid_ovrs"), plugSettings(d))...)
 	}

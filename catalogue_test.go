@@ -514,7 +514,7 @@ func TestTheEntryLinksTheCompactCatalogue(t *testing.T) {
 	mux := http.NewServeMux()
 	mux.Handle("/api/", http.StripPrefix("/api", handlerFor(t, []Interface{Docket{}})))
 	ps := httptest.NewServer(mux)
-	t.Cleanup(ps.Close)
+	after(t, ps.Close)
 	_, _, root = hdo(t, "GET", ps.URL+"/api/", "", hyper...)
 	if !strings.Contains(root, `"catalogue":{"href":"/api/catalogue.json?view=compact"}`) || !strings.Contains(root, `"service-desc":{"href":"/api/openapi.json"}`) {
 		t.Errorf("under StripPrefix: %.400s", root)
@@ -530,7 +530,7 @@ func TestTheEntryLinksTheCompactCatalogue(t *testing.T) {
 func TestTheCatalogueOverMCPFitsTheAnswerLimit(t *testing.T) {
 	t.Parallel()
 	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}, Purchase{}, Docket{}}))
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
 	var entry struct {
 		Document struct {
@@ -783,7 +783,7 @@ func TestTheRowOfAnUploadIsWhatTheRouteAnswers(t *testing.T) {
 		return Principal{Actor: "ann", Audience: restAud}, nil
 	}
 	ts := httptest.NewServer(newAuth(t, v, []Interface{Claim{}}).app)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	png := "\x89PNG\r\n\x1a\n"
 	table := map[string]bool{}
 	for _, p := range rest.ProblemTable() {

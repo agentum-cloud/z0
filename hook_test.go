@@ -201,7 +201,7 @@ func TestAHookRefusesAnUpdateAsTheRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	do := func(method, path, actor, body string) (int, string) {
 		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -265,7 +265,7 @@ func TestAHookRefusesAsTheRuleBeforeTheImmutableCheck(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	do := func(method, path, actor, body string) (int, string) {
 		r := httptest.NewRequest(method, "http://localhost"+path, strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -307,7 +307,7 @@ func TestAHookRefusesAsTheRule(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(a.Close)
+	after(t, a.Close)
 	post := func(actor, body string) (int, string) {
 		r := httptest.NewRequest(http.MethodPost, "http://localhost/vestibules", strings.NewReader(body))
 		r.Header.Set("Content-Type", "application/json")
@@ -428,7 +428,7 @@ func cartServer(t *testing.T) (string, *pgxpool.Pool) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	store, err := postgres.New(t.Context(), pool, rs)
 	if err != nil {
 		t.Fatal(err)
@@ -438,7 +438,7 @@ func cartServer(t *testing.T) (string, *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	return ts.URL, pool
 }
 
@@ -755,7 +755,7 @@ func TestAHookScopeRefusalReachesTheMCPToolAsAProblem(t *testing.T) {
 	t.Parallel()
 	f := newAuth(t, scopeVerifier, []Interface{Strongroom{}})
 	ts := httptest.NewServer(f.app)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	cs, err := mcpWithToken(ts, "reader")
 	if err != nil {
 		t.Fatal(err)
@@ -860,7 +860,7 @@ func TestADatabaseErrorOfTheHookReaderWinsOverItsScopeRefusal(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(pool.Close)
+	after(t, pool.Close)
 	ddl, err := migrate.DDL(rs)
 	if err != nil {
 		t.Fatal(err)
@@ -877,7 +877,7 @@ func TestADatabaseErrorOfTheHookReaderWinsOverItsScopeRefusal(t *testing.T) {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(h)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	if c, _, b := saleCall(t, "POST", ts.URL+"/gates", "", `{"text":"x"}`); c != 403 {
 		t.Fatalf("with the log: %d %s, want 403", c, b)
 	}
@@ -1264,7 +1264,7 @@ func writerServer(t *testing.T, schemas ...Interface) string {
 	}
 	t.Cleanup(func() { a.Close() })
 	ts := httptest.NewServer(a)
-	t.Cleanup(ts.Close)
+	after(t, ts.Close)
 	return ts.URL
 }
 
