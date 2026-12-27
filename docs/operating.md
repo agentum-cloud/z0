@@ -1,6 +1,6 @@
 # Operating an app
 
-For whoever deploys and runs a program built with `z0.Run`. The full text of each command, flag and variable is in [schema.md](schema.md),
+For whoever runs a program built with `z0.Run`. How a version gets on a server, and the next one in its place, is in [Deploy](deploy.md). The full text of each command, flag and variable is in [schema.md](schema.md),
 sections 3 and 5; what is promised not to change is in [stability.md](stability.md), section 1.
 
 ## Before the first start
@@ -23,16 +23,17 @@ sections 3 and 5; what is promised not to change is in [stability.md](stability.
 | `[serve]` | serves the API, `/openapi.json`, `/_explorer` and `/mcp` (the default) |
 | `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
 | `mcp` | serves MCP on stdin and stdout |
+| `check` | says which tables and flows in force of the database this program does not fit, before you start it there; it only reads ([Deploy](deploy.md#every-version-after-it)) |
 | `migrate diff NAME` | writes the migration that reaches the declarations |
 | `migrate down NAME` | writes the SQL that goes back over the last migrations (`-n N`; `-allow-destructive` for one that loses data), never applied by z0 |
-| `migrate lint` | analyzes the migrations |
+| `migrate lint` | analyzes the migrations (`-n N`: the last N alone) |
 | `migrate check` | fails when the migrations do not reach the declarations |
 | `migrate hash` | writes `atlas.sum` for the migration files, after you added one by hand |
 | `rewrap` | seals every Secret value again under the current key encryption key, after a rotation; fails while a value opens under no key given |
 | `init --owner OWNER` | declares the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared changes no owner |
 
 A script reads the exit code: 0 done, 1 failed or found something, 2 refused because the command line, the environment or what the program
-brings (an option, a setting, a seed, a plugin, a first table) is wrong. 2 stays 2 until that is repaired. Most of it is said before the database is asked, but not
+brings (an option, a setting, a seed, a plugin, a first table) is wrong. 2 stays 2 until that is repaired. Of `check` a 2 says that it could not look. Most of it is said before the database is asked, but not
 a first table that does not check, nor a handler's Need that no row in force meets ([stability.md](stability.md), "Exit codes 0, 1, 2" and "Output streams").
 
 ## The environment
@@ -66,18 +67,12 @@ address ([identity.md](identity.md), "Behind a proxy").
 `serve` compares the database with the declarations before it listens, and does not start on a difference that would break a request
 ([schema.md](schema.md), section 5).
 
-SIGINT and SIGTERM stop it: it takes no new request, cuts the open `/mcp` requests, answers the others in flight and exits 0. **Give it two
-minutes before you kill it.** It waits up to 35 seconds for the requests, then up to 30 for a file sweep and up to 30 for the outbox handlers
+SIGINT and SIGTERM stop it: it takes no new request, cuts the open `/mcp` requests, answers the others in flight and exits 0.
+It waits up to 35 seconds for the requests, then up to 30 for a file sweep and up to 30 for the outbox handlers
 that are running, then it leaves the registry of instances. A program killed before that leaves its message claimed until the lease ends, and
 the message is delivered a second time ([outbox.md](outbox.md)).
 
-**A rolling deploy** has the old and the new instances on one database for a while.
-
-- **Put a policy with a new field in force only when no old instance is left**: a table in force that names a field the old ones do not know closes its resource on them.
-- **A handler that needs a row the table in force lacks takes two releases.** A release whose handler needs such a row does not start, and the release that runs refuses a row that names a handler it does not know.
-  So the first registers the handler with no `Needs`, an owner puts the table with its row in force, and the second lists the `Needs`.
-- **A plugin that is new to the application, or that gains a resource, needs one release**: it brings the first table of its own resources ([plugins.md](plugins.md#the-first-tables-of-a-plugin)).
-- **Keep one instance up**: the timers of flows, the schedules, the mail and every other handler run inside the program, so nothing of it happens while none runs.
+How long to wait before you kill it, how the old and the new version run side by side, and what takes two releases: [Deploy](deploy.md).
 
 ## Behind a pooler
 
@@ -128,8 +123,8 @@ An app that keeps a `Secret()` field, its own or a module's, needs a key of 32 b
   served, and nothing says so at the start.
 - `<app> migrate check` exits 1 when the files do not reach the declarations.
 
-`<app> migrate lint` says what a new file does to the data: run it, and read it, before you apply the file. It judges every file of the directory each time,
-those applied long ago too, so it is no check for CI: one dropped column would keep it red for good.
+`<app> migrate lint -n N` says what the last N files do to the data: run it, and read it, before you apply them. In CI, N is the number of files that the change adds,
+and with `-n 0` it judges none. Without `-n` it judges every file of the directory, those applied long ago too, and one dropped column keeps it red for good.
 
 An app that declares `Search()` needs the PostgreSQL extension `pg_trgm`, and its first migration makes it (`CREATE EXTENSION IF NOT EXISTS
 pg_trgm`). The role that applies the migrations needs `CREATE` on the database for that line (`GRANT CREATE ON DATABASE shop TO migrator`) and no
@@ -137,8 +132,7 @@ superuser; without it PostgreSQL answers `permission denied to create extension`
 role needs nothing more. The role the app runs as never needs anything. Without the extension the app starts, warns once for each searched
 field that its index is missing, and answers a search by reading every row ([schema.md](schema.md#search), "Search").
 
-Renaming a type or a field is, to the migration, a drop and an add, which loses the data. Add the new field as `Optional()` first, copy the
-data, then remove the old one.
+Renaming a type or a field is, to the migration, a drop and an add, which loses the data. How to do it without: [Deploy](deploy.md#every-version-after-it), step 3.
 
 ## Upgrades
 

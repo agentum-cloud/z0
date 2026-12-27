@@ -30,12 +30,14 @@ import (
 
 // Run is the program of the application: it runs the command of os.Args over schemas, the explicit list of the schema
 // types such as schema.All, and exits with 0 when it went well (help, -h and --help print the usage on stdout and exit 0), 1 when it failed on
-// contact (a database that does not answer, a start check that failed), a declaration error, or found something (migrate lint or check), 2 when it was refused
+// contact (a database that does not answer, a start check that failed), a declaration error, or found something (check, migrate lint, migrate check), 2 when it was refused
 // because the command line, the environment or what the program brings is wrong (an unknown command or flag, a variable with a bad value, two
 // variables in conflict, a wrong option, setting, seed or plugin, a first table that does not check, a Need that no row in force meets).
+// check exits with 2 whenever it could not look, whatever the reason.
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, rewrap (every
+// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, check (which tables and
+// flows in force this program does not fit, before it is started: it only reads the database of DATABASE_URL), rewrap (every
 // Secret value sealed again under the current key encryption key, [App.Rewrap]) and init --owner OWNER
 // (the first decision tables for OWNER, an id or what [WithPlugin] turns into one, before anyone has a table in force).
 //
@@ -74,6 +76,9 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		return code
 	}
 	c := newConfig(opts)
+	if cmd == "check" {
+		return checkCommand(ctx, schemas, getenv, stdout, stderr, c)
+	}
 	rs, err := c.resources(schemas)
 	if err == nil {
 		err = c.bindSQL(schemas)
@@ -277,9 +282,10 @@ var commands = []struct{ use, does string }{
 	{"[serve]", "serve the API (the default)"},
 	{"mcp", "serve MCP on stdin and stdout"},
 	{"ddl", "print the DDL of the tables"},
+	{"check", "say which tables and flows in force of the database this program does not fit, before you start it there; it only reads"},
 	{"migrate diff NAME", "write the migration that reaches the declarations"},
 	{"migrate down NAME", "write the SQL that goes back over the last migrations (-n N, -allow-destructive), never applied"},
-	{"migrate lint", "analyze the migrations"},
+	{"migrate lint", "analyze the migrations (-n N: the last N alone)"},
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
 	{"rewrap", "seal every Secret value again under the current key encryption key (after a rotation); fails while a value opens under no key given"},
@@ -338,6 +344,8 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	var (
 		undo  *int
 		allow *bool
+		last  uint64 // of lint: 0 is all
+		none  bool   // of lint, for -n 0
 	)
 	if sub == "diff" || sub == "down" {
 		want = 1
@@ -345,6 +353,9 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 	if sub == "down" {
 		undo = f.Int("n", 1, "")
 		allow = f.Bool("allow-destructive", false, "")
+	}
+	if sub == "lint" {
+		f.Func("n", "", func(s string) (err error) { last, err = strconv.ParseUint(s, 10, 31); none = last == 0; return err })
 	}
 	if code, done := parseFlags(f, args[1:], want, stdout, stderr); done {
 		return code
@@ -409,7 +420,10 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		}
 		_, _ = fmt.Fprintln(stdout, path)
 	case "lint":
-		ds, err := migrate.Lint(ctx, cfg, 0)
+		if none {
+			return 0
+		}
+		ds, err := migrate.Lint(ctx, cfg, int(last)) // #nosec G115 -- 31 bits
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1

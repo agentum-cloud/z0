@@ -5,3 +5,5 @@ This application is built with z0. Before you change it, read `AGENTS.md` of the
     go list -m -f '{{"{{.Dir}}"}}' github.com/agentum-cloud/z0
 
 `README.md` says how it runs, and how a change of a resource reaches the database. `.env` holds secrets: show its values to nobody, and never commit it.
+
+Before a change goes to a server that people use, read `docs/deploy.md` in that directory: `check` comes before the switch, and a field is dropped last.

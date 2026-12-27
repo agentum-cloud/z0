@@ -219,13 +219,20 @@ func lacking(tx Tx, m *handlerMark, shut map[string]string, asks func(resource s
 // that the draft an owner has to put in force stays.
 // Law: FirstRules.unasked_need_locks
 func (a *App) meetNeeds(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx, shut map[string]string) error {
-	var missing []error
-	var on []string                                           // the resources of the Needs that are unmet
+	missing, on, err := a.unmet(ctx, c, raw, mtx, shut, c.judge.Asks)
+	if err != nil || len(missing) == 0 {
+		return err
+	}
+	return wrongSetup(errors.Join(append(missing, c.judge.Unmet(on))...))
+}
+
+// unmet asks in the transaction raw, mtx the tables in force of each Need on a resource asks says, as its handler: what is wrong, and on which resources.
+func (a *App) unmet(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx, shut map[string]string, asks func(resource string) bool) (missing []error, on []string, err error) {
 	unsaid := func(string) (string, error) { return "", nil } // a draft of this start is gone with it, and one that was there is not this error's to advise
 	for _, m := range c.marks {
 		var asked []string
 		for _, n := range m.Needs {
-			if c.judge.Asks(n.Resource) && !slices.Contains(asked, n.Resource) {
+			if asks(n.Resource) && !slices.Contains(asked, n.Resource) {
 				asked = append(asked, n.Resource)
 			}
 		}
@@ -245,13 +252,10 @@ func (a *App) meetNeeds(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx,
 			}
 			return nil
 		}); err != nil {
-			return err
+			return nil, nil, err
 		}
 	}
-	if len(missing) == 0 {
-		return nil
-	}
-	return wrongSetup(errors.Join(append(missing, c.judge.Unmet(on))...))
+	return missing, on, nil
 }
 
 // needsAt is the check of the start (unadmitted) asked as a table of resource is activated, in the transaction of the activation, of every

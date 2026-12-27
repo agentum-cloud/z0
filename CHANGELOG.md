@@ -2,6 +2,19 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased
+
+### Added
+
+- `<app> check` says what a new version would break before you start it (Experimental, [docs/deploy.md](docs/deploy.md#every-version-after-it)). It reads the live database and names each table and each flow in force that names a field, an action or
+  a resource the program has not any more, each older version of a flow that a run still follows, and each `Need` of a handler that no table will meet. Exit 1 with a finding, 0 with none, 2 when it could not look. It writes nothing, takes no lock that a write waits for, and works for a role that may only read.
+- `migrate lint -n N` judges the last N migrations, and none with `-n 0`, so that a pipeline asks of the files a change adds (Experimental).
+- [Deploy](docs/deploy.md), for whoever never did: the image and the variables of a server, the order of a release, what takes two of them, and the way back. A test runs its commands.
+
+### Changed
+
+- The refusal of a start for a `Need` on a new resource of the application itself leads to [docs/deploy.md](docs/deploy.md#a-handler-needs-a-row).
+
 ## v0.8.0 - 2026-12-27
 
 ### Breaking

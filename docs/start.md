@@ -286,10 +286,10 @@ An agent can also write the app with you. `z0 init` left an `AGENTS.md` that lea
 2. **Rules.** `signed-in` now opens every invoice to every account that can sign in. Say who works with invoices ([policy](policy.md)).
    Nobody gets an account without an [invitation](identity.md#invitations), until you say so.
 3. **Migrations.** What you did in step 2 is the whole way: `migrate diff NAME` writes a file, you read it, and the tool of your team applies it, with the
-   triggers, before the new app starts. The first rule of a new resource waits until Ann puts it in force, under **Rules**. `go run . migrate lint` says what it does to the data. The [guide](../AGENTS.md#add-a-resource) has the rest.
+   triggers, before the new app starts ([in which order](deploy.md)). The first rule of a new resource waits until Ann puts it in force, under **Rules**. `go run . migrate lint` says what it does to the data. The [guide](../AGENTS.md#add-a-resource) has the rest.
 4. **Tests.** Test the refusals too. The [guide](../AGENTS.md) has a whole test to copy, and `.env` the database it runs on:
    `(set -a; . ./.env; go test ./...)`.
-5. **The server.** TLS, host names, time limits and stopping: [operating an app](operating.md).
+5. **The server.** The first version on a server, each one after it, and the way back: [Deploy](deploy.md). TLS, host names and time limits: [operating an app](operating.md).
 6. **The limits.** z0 is before 1.0 and has had no outside audit. It enforces the rules you write; it cannot know that you wrote the right
    ones. Read [what it does not protect](threat-model.md) and [what may still change](stability.md).
 
@@ -306,6 +306,7 @@ Where to go next:
 | You want to | Read |
 |---|---|
 | connect records: customers, lines, owners | [Relations](relations.md) |
+| put it on a server, and change it there | [Deploy](deploy.md) |
 | count points, stock or money | [Keep a balance right](balances.md) |
 | ask a second person before a rule changes | [Approvals](policy.md#approvals) |
 | send mail or call a service after a save | [Outbox](outbox.md) |

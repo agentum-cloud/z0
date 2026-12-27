@@ -1210,9 +1210,10 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | `serve` (the default) | serves the API until SIGINT or SIGTERM |
 | `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
 | `mcp` | serves MCP on stdin and stdout, against the same store |
+| `check` | reads the database of `DATABASE_URL` and prints a line for each table in force, each flow in force or that a run still follows, and each `Need` of a handler that this program does not fit; writes nothing and starts nothing; see [deploy.md](deploy.md) (Experimental) |
 | `migrate diff [-dir D] NAME` | writes the migration that reaches the declarations; prints its path, or `no changes` |
 | `migrate down [-dir D] [-n N] [-allow-destructive] NAME` | writes `D/down/<timestamp>_NAME.down.sql`, the SQL that goes back over the last N migrations (default 1); prints its path; z0 never applies it: see Going back |
-| `migrate lint [-dir D]` | analyzes the migrations; prints each finding as `file:line code text` |
+| `migrate lint [-dir D] [-n N]` | analyzes the migrations, with `-n` the last N alone (0: none); prints each finding as `file:line code text` |
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
 | `rewrap` | seals every Secret value again under the current key encryption key, after a rotation; prints the count, and is exit 1 while a value opens under no key given (see "Secret") |
@@ -1223,9 +1224,10 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | 0 | done; `help`, `-h` and `--help` print the usage on stdout |
 | 1 | it failed on contact: a database that does not answer, a start check failed, a file it cannot read |
 | 1 | a declaration error: the types do not make a schema |
-| 1 | it found something: `migrate lint` a finding, `migrate check` a difference, `migrate down` a statement that loses data and was not allowed |
+| 1 | it found something: `check` or `migrate lint` a finding, `migrate check` a difference, `migrate down` a statement that loses data and was not allowed |
 | 2 | it was refused before any contact, because of what it was given: an unknown command or flag, a variable with a bad value, two variables in conflict, no store named, or a wrong option, setting, scope name, seed or plugin of the program |
 | 2 | it asked the database, and what the program brings is wrong: a first table that does not check, or a handler's Need that no row in force meets |
+| 2 | `check` could not look, whatever the reason: no answer, no right to read, a table or a column that is missing, a declaration error |
 
 Flags come before `NAME`. `-dir` defaults to `z0/migrations`.
 

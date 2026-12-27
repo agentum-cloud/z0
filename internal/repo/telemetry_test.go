@@ -41,7 +41,7 @@ var notACall = map[string]string{
 	"cmd/z0/init.go https://go.dev/dl":    "the words of an error: where to get Go",
 	"https://github.com/agentum-cloud/z0": "a link in the files that z0 init writes",
 	"https://github.com/agentum-cloud/z0/blob/main/docs/audit.md":                              "a link in the files that z0 init writes",
-	"https://github.com/agentum-cloud/z0/blob/main/docs/operating.md":                          "a link in the files that z0 init writes",
+	"https://github.com/agentum-cloud/z0/blob/main/docs/deploy.md":                             "a link in the files that z0 init writes",
 	"https://github.com/agentum-cloud/z0/blob/main/docs/policy.md":                             "a link in the files that z0 init writes",
 	"https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#sign-up-modes-of-a-client": "a link in the files that z0 init writes",
 	"https://github.com/date-fns/date-fns/blob/master/docs/unicodeTokens.md":                   "the link in the text of an error of date-fns, which the calendar of the embedded page uses",

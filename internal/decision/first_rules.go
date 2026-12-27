@@ -85,16 +85,23 @@ func (j *Judge) isNew(resource string) bool {
 	return !j.met.install && !j.met.older && module != "" && slices.Contains(j.met.missing, resource) && len(j.met.beside[module]) == 0
 }
 
+// isFirst says t is a first table that this start puts in force: of a resource that is new here, and the application's own or that of the module that
+// declares the resource.
+// Law: FirstRules.own_only
+func (j *Judge) isFirst(t seedTable) bool {
+	return t.isTable() && (t.module == "" || t.module == j.declares[t.Resource]) && j.isNew(t.Resource)
+}
+
 // openNew puts in force the table of each resource that is new here: the application's own, or that of the module that declares the resource. A
 // table another module gives for it stays a draft. A table that cannot be saved or put in force (it does not check, or it leaves a handler's Need
 // unmet) ends the start: the name of the resource would be kept, and no later start would open it.
 // Law: FirstRules.own_only
 func (j *Judge) openNew(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
 	for _, t := range j.seed {
-		module := j.declares[t.Resource]
-		if !t.isTable() || t.module != "" && t.module != module || !j.isNew(t.Resource) {
+		if !j.isFirst(t) {
 			continue
 		}
+		module := j.declares[t.Resource]
 		if err := putInForce(ctx, tx, peers, t, by, seedReason+": the application serves the resource for the first time"); err != nil {
 			return tableFault(fmt.Sprintf("the first table of %s, a resource of the module %q (the entry %q of the seed)", t.Resource, module, t.Name), err)
 		}
@@ -162,7 +169,7 @@ func (j *Judge) Unmet(resources []string) error {
 		case j.met.install:
 			say("this is the first install, which puts every table of the program in force: give %s a table that has the row, in z0.WithSeed or in the Seed of its plugin", r)
 		case module == "":
-			say("%s is a resource of no module, so its first table is a draft for an owner: deploy the resource before the handler that needs it"+page+`"Start and stop")`, r)
+			say(`%s is a resource of no module, so its first table is a draft for an owner: deploy the resource before the handler that needs it (docs/deploy.md, "A handler needs a row")`, r)
 		case j.met.older:
 			say("an older release of z0 served this database last, so this start cannot tell what is new here from what was closed, and opens nothing. "+
 				"If the module %[1]q ran here before, deploy this release with the version of it that ran, and its next version in a deploy after that: to leave it out would open what was closed of it. "+

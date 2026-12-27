@@ -9,6 +9,8 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -96,6 +98,30 @@ func newCatalogue(rs []model.Resource, allowed func(context.Context, model.Reque
 // starts and wakes nothing.
 func OwnResource(name string) bool {
 	return slices.Contains([]string{model.ResFlow, model.ResFlowVersion, model.ResFlowRun, model.ResFlowStep, model.ResFlowWait, model.ResFlowScan, model.ResFlowTask}, name)
+}
+
+// named are the members of a definition that name something of the app, for [Ops.Unfit] to say the name beside the fault.
+var named = []string{"operationId", "type", "resource", "field"}
+
+// Unfit is what a stored definition def, of a version saved at the instant saved, asks of the app that the app has not: a line for each fault that
+// a save of it would be refused for now, with the pointer, the name that is there and what is wrong. A table that a step computes is taken as it is
+// stored, by its id: whether it is there is a fact of the data, which no release changes.
+func (o Ops) Unfit(def any, saved time.Time) []string {
+	raw, err := json.Marshal(def)
+	if err != nil {
+		return []string{err.Error()}
+	}
+	root, _, errs := validate(raw, o.c, saved, func(id string) (string, bool) { return id, true })
+	out := make([]string, len(errs))
+	for i, e := range errs {
+		at := strings.TrimPrefix(e.Field, base)
+		out[i] = at + ": " + e.Code + ": " + e.Detail
+		v, _ := valueAt(root, at)
+		if name, isText := v.(string); isText && slices.Contains(named, at[strings.LastIndex(at, "/")+1:]) {
+			out[i] = fmt.Sprintf("%s: %s: %q (%s)", at, e.Code, name, e.Detail)
+		}
+	}
+	return out
 }
 
 // check is the Check of the version life of a flow: it reads the definition of rec, refuses every fault of it, and writes the server fields.

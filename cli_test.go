@@ -132,6 +132,11 @@ func TestTheExitCodes(t *testing.T) {
 		{"a word after mcp", mem, []string{"mcp", "extra"}, 2},
 		{"migrate without a subcommand", mem, []string{"migrate"}, 2},
 		{"migrate lint with an unknown flag", mem, []string{"migrate", "lint", "-bogus"}, 2},
+		{"migrate lint of fewer than no migrations", []string{"Z0_DEV_DATABASE_URL", "postgres://scratch"}, []string{"migrate", "lint", "-n", "-1"}, 2},
+		{"migrate lint of a number that is none", mem, []string{"migrate", "lint", "-n", "two"}, 2},
+		{"no store for check", nil, []string{"check"}, 2},
+		{"check with an unknown flag", mem, []string{"check", "-bogus"}, 2},
+		{"check of a database that does not answer", []string{"DATABASE_URL", "postgres://z0:z0@127.0.0.1:1/none?connect_timeout=1"}, []string{"check"}, 2},
 		{"migrate hash with an unknown flag", mem, []string{"migrate", "hash", "-bogus"}, 2},
 		{"migrate hash of a directory that is not there", mem, []string{"migrate", "hash", "-dir", "/nonexistent/z0"}, 1},
 		{"migrate without the scratch database", mem, []string{"migrate", "check"}, 2},
@@ -1015,6 +1020,30 @@ func TestMigrateDiffThenCheckThenLint(t *testing.T) {
 	code, out, errs = do(t, g, one, "migrate", "lint", "-dir", dir)
 	if code != 1 || !strings.Contains(out, "b_drop.sql:") || !strings.Contains(out, "DS102") {
 		t.Errorf("lint of a destructive file: %d %q %s", code, out, errs)
+	}
+}
+
+// migrate lint -n N judges the last N migrations and says nothing of what was applied before them; without -n it judges all.
+func TestMigrateLintOfTheLastMigrations(t *testing.T) {
+	t.Parallel()
+	dir, g := filepath.Join(t.TempDir(), "migrations"), envOf("Z0_DEV_DATABASE_URL", scratch(t))
+	for _, m := range []struct {
+		name    string
+		schemas []Interface
+	}{{"a_create", []Interface{Order{}, Product{}}}, {"b_drop", []Interface{Order{}}}, {"c_again", []Interface{Order{}, Product{}}}} {
+		if code, _, errs := do(t, g, m.schemas, "migrate", "diff", "-dir", dir, m.name); code != 0 {
+			t.Fatalf("diff %s: %d %s", m.name, code, errs)
+		}
+	}
+	for n, want := range map[string]int{"": 1, "0": 0, "1": 0, "2": 1, "3": 1, "9": 1} {
+		args := []string{"migrate", "lint", "-dir", dir}
+		if n != "" {
+			args = append(args, "-n", n)
+		}
+		code, out, errs := do(t, g, []Interface{Order{}, Product{}}, args...)
+		if code != want || strings.Contains(out, "b_drop.sql:") != (want == 1) || errs != "" {
+			t.Errorf("lint -n %q: exit %d, want %d: %q %q", n, code, want, out, errs)
+		}
 	}
 }
 

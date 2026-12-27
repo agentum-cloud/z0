@@ -287,17 +287,10 @@ func inForce(rd model.Reader, resource string) (in source, table any, ok bool, e
 // closed plan, said once on stderr. Its bytes were measured when it was saved, and are not measured again (checkSavedTable): the stored
 // form encoded again may be longer, and a saved table closes no resource for that.
 func (j *Judge) compiled(resource string, table any) *Plan {
-	raw, err := json.Marshal(table)
-	if err != nil {
-		return nil
+	p, t, fresh, _ := j.compile(resource, table)
+	if !fresh {
+		return p
 	}
-	j.mu.Lock()
-	defer j.mu.Unlock()
-	if c, ok := j.seen[resource]; ok && c.raw == string(raw) {
-		return c.plan
-	}
-	t, err := checkSavedTable(j.cat, resource, raw)
-	p := planOf(j.cat, resource, t, err)
 	if p.Closed != "" {
 		slog.Warn("closed, no table: "+resource, "error", p.Closed)
 	}
@@ -306,11 +299,28 @@ func (j *Judge) compiled(resource string, table any) *Plan {
 			slog.Warn("policy: "+w.Code+": "+resource, "field", w.Field, "detail", w.Detail)
 		}
 	}
+	return p
+}
+
+// compile is the plan of the stored table of resource, which it keeps. fresh says the last one kept was another, and then t and err are what the
+// check says of the table.
+func (j *Judge) compile(resource string, table any) (p *Plan, t DecisionTable, fresh bool, err error) {
+	raw, err := json.Marshal(table)
+	if err != nil {
+		return nil, t, false, err
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if c, ok := j.seen[resource]; ok && c.raw == string(raw) {
+		return c.plan, t, false, nil
+	}
+	t, err = checkSavedTable(j.cat, resource, raw)
+	p = planOf(j.cat, resource, t, err)
 	if j.seen == nil {
 		j.seen = map[string]compiledTable{}
 	}
 	j.seen[resource] = compiledTable{string(raw), p}
-	return p
+	return p, t, true, err
 }
 
 // PlanOf is the plan of the table raw of resource, checked once: a table the check refuses gives a closed plan with no rows, the faults

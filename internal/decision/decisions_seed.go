@@ -94,7 +94,7 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 		if ids, err = j.mintFlows(ctx, tx, peers, by); err != nil {
 			return false, false, err
 		}
-		if err = j.putTables(ctx, tx, peers, j.seed, nil, by, seedReason); err != nil {
+		if err = j.putTables(ctx, tx, peers, j.seed, by, seedReason); err != nil {
 			return false, false, err
 		}
 		if err = j.putFlows(ctx, tx, peers, ids, resourcesOf(j.seed), by); err != nil {
@@ -102,12 +102,8 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 		}
 		return false, false, j.putRecords(ctx, makeRecord)
 	}
-	list, err := json.Marshal(owners)
-	if err != nil {
-		return false, false, err
-	}
-	sum := sha256.Sum256(list)
-	row := model.OwnerRow{ID: model.NewID(), Owners: string(list), OwnersKey: hex.EncodeToString(sum[:]), RequestID: model.RequestIDFrom(ctx)}
+	list, key := ownersKey(owners)
+	row := model.OwnerRow{ID: model.NewID(), Owners: list, OwnersKey: key, RequestID: model.RequestIDFrom(ctx)}
 	if inserted, last, err = tx.DeclareOwners(row); err != nil || !inserted {
 		if err == nil && !install {
 			err = j.patchSeed(ctx, tx, peers, by)
@@ -116,13 +112,10 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 		return false, last, err
 	}
 	reason := declaredReason(row.OwnersKey, row.RequestID)
-	// The app's own tables: all of them when no decision ever was; on a hand-over only those of core's resources, put back in force from the
-	// code (an edit of them through the API ends with the set that made it), the others left as they are.
-	coreTables, err := parseSeed(seedTables)
+	own, core, err := j.handed()
 	if err != nil {
 		return false, false, err
 	}
-	seeded, core := resourcesOf(j.seed), resourcesOf(coreTables)
 	if install { // the flows of the seed are made before the tables, which may name them
 		if ids, err = j.mintFlows(ctx, tx, peers, by); err != nil {
 			return false, false, err
@@ -130,11 +123,11 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 	} else { // a hand-over: a seed flow the owners renamed, or a release added, is there again before a table or the resolve reads its name
 		j.patchFlows(ctx, tx, peers, by)
 	}
-	if err := j.putTables(ctx, tx, peers, j.seed, func(r string) bool { _, ok := core[r]; return install || ok }, by, reason); err != nil {
+	if err := j.putTables(ctx, tx, peers, own, by, reason); err != nil {
 		return false, false, err
 	}
 	if resolve != nil { // else the set in force is the keys as given
-		rctx := context.WithValue(ctx, activatingKey{}, shipped(seeded)) // the resolve is judged by the app's own tables, never the live ones
+		rctx := context.WithValue(ctx, activatingKey{}, shipped(resourcesOf(j.seed))) // the resolve is judged by the app's own tables, never the live ones
 		ids := make([]string, 0, len(owners))
 		for _, k := range owners {
 			id, err := resolve(rctx, k)
@@ -155,13 +148,11 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, err //mutant:equivalent negate-bool the error is returned with it, and the caller fails on the error, whatever the flags say
 		}
 	}
-	ownerTables, _ := extended(coreTables, j.seed) // an extend of core's table goes in force with it
-	if err := j.putTables(ctx, tx, peers, ownerTables, func(r string) bool { _, ok := seeded[r]; return !ok }, by, reason); err != nil {
+	if err := j.putTables(ctx, tx, peers, core, by, reason); err != nil {
 		return false, false, err
 	}
 	if install {
-		maps.Copy(core, seeded) // every table of this start: core's for the owners, the app's own
-		if err := j.putFlows(ctx, tx, peers, ids, core, by); err != nil {
+		if err := j.putFlows(ctx, tx, peers, ids, resourcesOf(slices.Concat(own, core)), by); err != nil {
 			return false, false, err
 		}
 		if err := j.putRecords(ctx, makeRecord); err != nil {
@@ -177,6 +168,31 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 	}
 	j.met.owners = owners
 	return true, true, nil
+}
+
+// ownersKey is the stored form of a set of owners ([OwnerSet]), and the key by which a set that was declared is known again.
+func ownersKey(owners []string) (list, key string) {
+	b, _ := json.Marshal(owners) // a list of texts encodes
+	sum := sha256.Sum256(b)
+	return string(b), hex.EncodeToString(sum[:])
+}
+
+// handed are the entries whose tables the declaration of a set of owners that is new puts in force, in this order: the app's own, all of them when
+// no decision ever was, and at a hand-over only those of core's resources, put back in force from the code (an edit of them through the API ends
+// with the set that made it), the others left as they are; then core's for the owners, each with the rows that extend it, but those of a
+// resource the app's tables rule.
+func (j *Judge) handed() (own, core []seedTable, err error) {
+	tables, err := parseSeed(seedTables)
+	if err != nil {
+		return nil, nil, err
+	}
+	seeded, ofCore := resourcesOf(j.seed), resourcesOf(tables)
+	without := func(ts []seedTable, rules func(string) bool) []seedTable {
+		return slices.DeleteFunc(slices.Clone(ts), func(t seedTable) bool { return rules(t.Resource) })
+	}
+	own = without(j.seed, func(r string) bool { _, ok := ofCore[r]; return !j.met.install && !ok })
+	merged, _ := extended(tables, j.seed)
+	return own, without(merged, func(r string) bool { _, ok := seeded[r]; return ok }), nil
 }
 
 // putRecords makes each record entry of the seed through makeRecord, in the order given, judged by the app's own tables ([z0.WithSeed]) and never
@@ -949,17 +965,10 @@ func declaredReason(key, request string) string {
 	return fmt.Sprintf("%s by the declaration of the owners %s (request %s)", seedReason, key, request)
 }
 
-// putTables puts the tables of the entries (of the form of seeds/decisions.json, already checked) in force as new versions with the reason given,
-// those of the resources keep says (all, when nil).
-func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, tables []seedTable, keep func(string) bool, by model.Stamp, reason string) error {
+// putTables puts the tables of the entries (of the form of seeds/decisions.json, already checked) in force as new versions with the reason given.
+func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, tables []seedTable, by model.Stamp, reason string) error {
 	for _, t := range tables {
-		if !t.isTable() { // a flow: put in force by putFlows, with no resource and no table of its own; a record is made by putRecords; an extend of core's table goes in with core's
-			continue
-		}
-		if keep != nil && !keep(t.Resource) {
-			continue
-		}
-		if _, ok := peers[t.Resource]; !ok && t.Resource == model.ResOutboxMessage { // core's table of a resource only an app with a handler has
+		if !t.goesInForce(peers) {
 			continue
 		}
 		if err := putInForce(ctx, tx, peers, t, by, reason); err != nil {
@@ -967,6 +976,13 @@ func (j *Judge) putTables(ctx context.Context, tx model.Tx, peers map[string]mod
 		}
 	}
 	return nil
+}
+
+// goesInForce says t is a table of a resource of the app, peers: not a flow, put in force by putFlows, with no resource and no table of its own; nor a
+// record, made by putRecords; nor an extend of core's table, which goes in with core's; nor core's table of a resource only an app with a handler has.
+func (t seedTable) goesInForce(peers map[string]model.Resource) bool {
+	_, ok := peers[t.Resource]
+	return t.isTable() && (ok || t.Resource != model.ResOutboxMessage)
 }
 
 // putInForce adds the table of t as the version in force of the permission table of its resource: a version, then the activation of the

@@ -101,17 +101,20 @@ func validate(def []byte, c *catalogue, now time.Time, decision func(string) (st
 		v.top(root)
 	}
 	for i := range v.errs { // a pointer names a member that is there: a member that is missing is told at the object that lacks it
-		for v.errs[i].Field != base && !resolves(root, strings.TrimPrefix(v.errs[i].Field, base)) {
+		for v.errs[i].Field != base {
+			if _, there := valueAt(root, strings.TrimPrefix(v.errs[i].Field, base)); there {
+				break
+			}
 			v.errs[i].Field = v.errs[i].Field[:strings.LastIndex(v.errs[i].Field, "/")]
 		}
 	}
 	return root, v.event, v.errs
 }
 
-// resolves says the JSON Pointer p ("" or "/a/0/b") names a member of x.
-func resolves(x any, p string) bool {
+// valueAt is what the JSON Pointer p ("" or "/a/0/b") names in x; ok is false for a member that is not there.
+func valueAt(x any, p string) (v any, ok bool) {
 	if p == "" {
-		return true
+		return x, true
 	}
 	seg, rest, _ := strings.Cut(p[1:], "/")
 	if rest != "" {
@@ -120,13 +123,15 @@ func resolves(x any, p string) bool {
 	seg = model.PointerUnescape(seg)
 	switch t := x.(type) {
 	case map[string]any:
-		c, ok := t[seg]
-		return ok && resolves(c, rest)
+		if c, ok := t[seg]; ok {
+			return valueAt(c, rest)
+		}
 	case []any:
-		i, err := strconv.Atoi(seg)
-		return err == nil && i >= 0 && i < len(t) && resolves(t[i], rest)
+		if i, err := strconv.Atoi(seg); err == nil && i >= 0 && i < len(t) {
+			return valueAt(t[i], rest)
+		}
 	}
-	return false
+	return nil, false
 }
 
 // dups reports every member name that an object of the document holds twice, at the pointer of its second appearance.

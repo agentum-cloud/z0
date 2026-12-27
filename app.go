@@ -192,13 +192,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		return nil, wrongSetup(err)
 	}
 	c.pins = pins
-	if c.searchFold != nil { // nil leaves each resource the default of the model; before judged, whose flow catalogue reads it
-		rs = slices.Clone(rs)
-		for i := range rs {
-			rs[i].Fold = c.searchFold
-		}
-	}
-	rs = c.judged(rs)
+	rs = c.judged(c.folded(rs))
 	if c.auth != nil { // the catalogue of the automatic scope check: the names the resources derive and their schemas declare (c.auth is shared with newApp and mcpCommand)
 		c.auth.names = map[string]bool{}
 		for _, n := range c.scopeNames(rs) {
@@ -317,6 +311,18 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 		purgeKeys(pctx, store, rs, c.tune.purge(), c.tune, stderr, func(ctx context.Context) { a.retain(ctx, stderr); a.prune(ctx, c.prunes, stderr) })
 	}()
 	return a, nil
+}
+
+// folded is rs with the fold of WithSearchFold; nil leaves each resource the default of the model. It goes before judged, whose flow catalogue reads it.
+func (c config) folded(rs []model.Resource) []model.Resource {
+	if c.searchFold == nil {
+		return rs
+	}
+	rs = slices.Clone(rs)
+	for i := range rs {
+		rs[i].Fold = c.searchFold
+	}
+	return rs
 }
 
 // scopeNames are the names of all scopes of the app whose resources are rs, sorted: what its resources derive and declare, and one for each route
@@ -668,15 +674,11 @@ func sweepFiles(ctx context.Context, rows model.FileStore, st model.Storage, max
 	}
 }
 
-// openStore returns the store and what closes it. The options name the pool first: WithPool (the caller's pool, which stays open).
+// openPool returns a pool whose database answers, and what closes it. The options name it first: WithPool (the caller's pool, which stays open).
 // Else DATABASE_URL does; none is an error.
-func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*postgres.Store, func(), error) {
+func openPool(ctx context.Context, getenv func(string) string, c config) (*pgxpool.Pool, func(), error) {
 	url := getenv("DATABASE_URL")
-	mode := getenv("Z0_SCHEMA_CHECK")
-	switch {
-	case mode != "" && mode != "warn":
-		return nil, nil, wrongSetup(fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode))
-	case c.pool == nil && url == "":
+	if c.pool == nil && url == "" {
 		return nil, nil, wrongSetup(errors.New("no store: set DATABASE_URL"))
 	}
 	pool, closePool := c.pool, func() {}
@@ -697,6 +699,21 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		closePool()
 		return nil, nil, fmt.Errorf("the database does not answer: %w", err)
 	}
+	return pool, closePool, nil
+}
+
+// openStore returns the store over the pool of openPool, whose tables it has checked, and what closes it.
+func openStore(ctx context.Context, rs []model.Resource, getenv func(string) string, stderr io.Writer, c config) (*postgres.Store, func(), error) {
+	mode := getenv("Z0_SCHEMA_CHECK")
+	if mode != "" && mode != "warn" {
+		return nil, nil, wrongSetup(fmt.Errorf("Z0_SCHEMA_CHECK=%q: only warn is known", mode))
+	}
+	pool, closePool, err := openPool(ctx, getenv, c)
+	if err != nil {
+		return nil, nil, err
+	}
+	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
 	if err := checkSchema(cctx, pool, rs, c.extra(rs), c.sql, mode == "warn", stderr); err != nil {
 		closePool()
 		return nil, nil, err

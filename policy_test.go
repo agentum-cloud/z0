@@ -3696,7 +3696,7 @@ func TestTheStartSaysWhyAHandlerHasNoRow(t *testing.T) {
 	}
 }
 
-// The way in for a handler that needs a row the table in force lacks, as docs/operating.md says it: the release that knows the handler and lists no
+// The way in for a handler that needs a row the table in force lacks, as docs/deploy.md says it: the release that knows the handler and lists no
 // Needs starts, an owner puts the table with its row in force there, and the release that lists them starts. The release before refuses the row.
 func TestTheRowOfANewHandlerTakesTwoReleases(t *testing.T) {
 	t.Parallel()

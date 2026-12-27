@@ -205,11 +205,13 @@ func TestTheDeclarationErrorOfTheDocIsReal(t *testing.T) {
 	}
 }
 
-// docs/policy.md is read in one piece by an AI agent (maxPage).
+// docs/policy.md and docs/deploy.md are read in one piece by an AI agent (maxPage).
 func TestThePolicyPageIsShort(t *testing.T) {
 	t.Parallel()
-	if n := utf8.RuneCountInString(read(t, "docs/policy.md")); n >= maxPage {
-		t.Errorf("docs/policy.md has %d characters, want fewer than %d: move a detail to docs/policy-reference.md", n, maxPage)
+	for page, other := range map[string]string{"docs/policy.md": "docs/policy-reference.md", "docs/deploy.md": "docs/operating.md"} {
+		if n := utf8.RuneCountInString(read(t, page)); n >= maxPage {
+			t.Errorf("%s has %d characters, want fewer than %d: move a detail to %s", page, n, maxPage, other)
+		}
 	}
 }
 
