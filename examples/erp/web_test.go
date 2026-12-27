@@ -37,7 +37,8 @@ func screensOf(t *testing.T) func(w *erptest.World) z0.Option {
 }
 
 // webApp serves the ERP as main wires it, with the pages, over TLS on https://localhost and on a database of its own, and gives its address: the two owners of Z0_OWNER;
-// kim, sam and lee of the staff, who may ask for approvals and vote; quotes and a bill that a rule holds back until somebody else approves them; and flows that stop
+// kim, sam and lee of the staff, who may ask for approvals and vote; quotes and a bill of the department accounting that a rule holds back until somebody else
+// approves them; and flows that stop
 // (flowsThatStop).
 func webApp(t *testing.T) string {
 	t.Helper()
@@ -73,6 +74,9 @@ func webApp(t *testing.T) string {
 	}
 	bill := w.Make(sam, "/vendor_bills", fmt.Sprintf(`{"vendor_id":%q,"reference":"B-2041","amount":"60000.00","due_at":%q}`, vendor, time.Now().Add(72*time.Hour).UTC().Format(time.RFC3339)))
 	w.Make(sam, "/vendor_bill_lines", fmt.Sprintf(`{"vendor_bill_id":%q,"description":"Oak boards","qty":100,"unit_price":"600.00"}`, bill))
+
+	// the bills are for the department accounting, and whoever is in it reads their own membership alone
+	w.Department("accounting", []string{"vendor_bill"}, append(staff, w.OwnerID())...)
 
 	flowsThatStop(w, customer, product)
 

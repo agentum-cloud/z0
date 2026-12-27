@@ -93,6 +93,21 @@ test('a person of the staff asks for the approval of a quote, and who wrote it i
   await expect(page.getByText('“Fifteen is too much”')).toBeVisible()
 })
 
+test('a clerk of a department, who reads their own membership alone, asks for the approval of a bill', async ({ page }) => {
+  const bills = (await call(page, 'kim', 'GET', '/vendor_bills'))['items'] as readonly { id: string }[]
+  const seats = (await call(page, 'kim', 'GET', '/group_members'))['items'] as readonly unknown[]
+  expect([bills.length, seats.length]).toEqual([1, 1])
+  await open(page, 'kim', `/vendor_bills/${String(bills[0]?.id)}`)
+  await expect(page.getByText('“Approve” needs the approval of others first')).toBeVisible()
+  await button(page, 'Ask for approval').click()
+  await page.getByRole('link', { name: 'Open the request' }).click()
+  const request = new URL(page.url()).pathname.replace(/^\/app/, '')
+  await expect(page.getByText('You asked for this, so somebody else has to approve it.')).toBeVisible()
+  await open(page, 'lee', request)
+  await button(page, 'Approve').click()
+  await expect(page.getByText('You approved it.')).toBeVisible()
+})
+
 test('who votes in a second tab is told that they have voted', async ({ page, watch }) => {
   watch.forgive(/422/)
   const version = await newVersion(page, 'vendor', { row: { key: 'programs-read', when: { all: [{ field: '$request.action', eq: 'get' }, { field: '$request.kind', eq: 'service' }] }, then: { effect: 'allow' } } }, 'The programs read the vendors')

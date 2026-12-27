@@ -14,6 +14,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -1926,8 +1927,14 @@ func (Waiver) Actions() []Action {
 type Clerk struct{ Schema }
 
 func (Clerk) Fields() []Field {
-	return []Field{String("who").MaxLen(40).Filter(), Bool("lead").Default(false), Int("rank").Default(0)}
+	return []Field{String("who").MaxLen(40).Filter(), Bool("lead").Default(false), Int("rank").Default(0), String("team").MaxLen(20).Optional().Filter(), Bool("review").Optional(),
+		String("boss").MaxLen(40).Optional().Filter()}
 }
+
+// Rumour is a record that nobody but n-dave reads.
+type Rumour struct{ Schema }
+
+func (Rumour) Fields() []Field { return []Field{String("name").MaxLen(20)} }
 
 // waitsVerify is apVerify with a sign-in by password for n-eve, a checked token with no scope to approve for n-fay, and one with none to read for n-gus.
 func waitsVerify(ctx context.Context, tok string) (Principal, error) {
@@ -1977,8 +1984,9 @@ type waFix struct {
 
 func waApp(t *testing.T) waFix {
 	t.Helper()
-	schemas := []Interface{Waiver{}, Clerk{}}
-	opts := append([]Option{WithAuth(authRes, waitsVerify, "https://idp.example.com")}, seedTables(append(openTables(), table{Waiver{}, allowAll()}, table{Clerk{}, allowAll()})...)...)
+	schemas := []Interface{Waiver{}, Clerk{}, Rumour{}}
+	opts := append([]Option{WithAuth(authRes, waitsVerify, "https://idp.example.com")}, seedTables(append(openTables(), table{Waiver{}, allowAll()}, table{Clerk{}, allowAll()},
+		table{Rumour{}, `[{"key":"dave","when":{"field":"$actor.id","eq":"n-dave"},"then":{"effect":"allow"}}]`})...)...)
 	one := pgStoreWith(t, func(c *pgxpool.Config) { c.MaxConns = 1 }, schemas, opts...) // a question asked on a second connection would wait for ever
 	a, err := newEnv(os.Getenv, schemas, append([]Option{one}, opts...)...)
 	if err != nil {
@@ -2575,6 +2583,304 @@ func TestAFlagOnTheRecordOfWhoAsksIsNotTold(t *testing.T) {
 	}
 	if after := told(); after != before {
 		t.Errorf("the flag changes what they are told:\n%s\n%s", before, after)
+	}
+}
+
+// What the rows read of other records is told to who asks where their own list and a get of theirs would give it, by the rows alone. Each case is a table of the
+// clerks, a read of them and two worlds. Of a read that is told the word and the step are right in both; of one that is not, whoever asks sees one list in both
+// worlds, and what they are told is the same byte for byte: the 403, `near` in it, and the document.
+// Law: Controls.told_read_same
+func TestAReadIsToldWhereWhoAsksCouldMakeIt(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	f.rules("waiver", "", waEveryone)
+	id := f.make(apAlice, "/waivers", `{"amount":5}`)
+	const reads, mine, team = `{"field":"$request.action","in":["get","list"]}`, `{"field":"who","eq":{"ref":"$actor.id"}}`, `{"field":"team","in":["accounting","finance"]}`
+	row := func(key, effect, when, fields string) string {
+		if fields != "" {
+			fields = `,"fields":[` + fields + `]`
+		}
+		return `{"key":"` + key + `","when":{"all":[{"field":"$actor.id","ne":"n-dave"},` + when + `]},"then":{"effect":"` + effect + `"` + fields + `}}`
+	}
+	all := func(tests ...string) string { return `{"all":[` + strings.Join(tests, ",") + `]}` }
+	n := func(where string) string { return waCount("n", "clerk", where) }
+	sum := `{"name":"n","value":{"sum":{"resource":"clerk","field":"rank","where":` + mine + `}}}`
+	lists, own := row("lists", "allow", `{"field":"$request.action","eq":"list"}`, ""), row("own-reads", "allow", reads+","+mine, "")
+	clerk := func(who, more string) string { return `{"who":"n-` + who + `"` + more + `}` }
+	const boss, ofCarol = `{"field":"boss","eq":{"ref":"$actor.id"}}`, `,"boss":"n-carol"`
+	ownBoss := row("own-reads", "allow", reads+","+boss, "")
+	const accounting, sales, hidden = `,"team":"accounting"`, `,"team":"sales"`, `,"review":true`
+	const lead = `{"field":"lead","eq":true}`
+	stays, leads := []string{clerk("bob", "")}, []string{clerk("bob", `,"lead":true`)}
+	for _, c := range []struct {
+		name   string
+		inputs string // of the table of the clerks
+		clerks []string
+		read   string // the input n, which counts one more in the second world
+		who    string
+		worlds [2][]string
+		told   bool
+		silent bool // it is not told, though who asks sees the two worlds differ
+	}{
+		{name: "a list open to everybody, and a get of one's own", clerks: []string{lists, row("own-gets", "allow", `{"field":"$request.action","eq":"get"},`+mine, "")}, read: n(lead), worlds: [2][]string{stays, leads}},
+		{name: "a list open to everybody, and no get", clerks: []string{lists}, read: n(lead), worlds: [2][]string{stays, leads}},
+		{name: "a list and a get open to everybody", clerks: []string{row("reads", "allow", reads, "")}, read: n(lead), worlds: [2][]string{stays, leads}, told: true},
+		{name: "a list open to those who are in it, for one who is", inputs: waCount("in", "clerk", mine), clerks: []string{row("clerks", "allow", reads+`,{"field":"$input.in","gte":1}`, "")}, read: n(lead),
+			worlds: [2][]string{append(slices.Clone(stays), clerk("carol", "")), append(slices.Clone(leads), clerk("carol", ""))}, told: true},
+		{name: "a list open to those who are in it, for one who is not", inputs: waCount("in", "clerk", mine), clerks: []string{row("clerks", "allow", reads+`,{"field":"$input.in","gte":1}`, "")}, read: n(lead), worlds: [2][]string{stays, leads}},
+
+		{name: "a department", clerks: []string{own}, read: n(all(mine, team)), worlds: [2][]string{{clerk("carol", sales)}, {clerk("carol", accounting)}}, told: true},
+		{name: "a department, for the agent of a person", who: apAgentBob, clerks: []string{own}, read: n(all(mine, team)), worlds: [2][]string{{clerk("bob", sales)}, {clerk("bob", accounting)}}, told: true},
+		{name: "a department, and nobody reads their own", clerks: []string{row("nobody", "allow", `{"field":"$actor.id","eq":"n-nobody"}`, "")}, read: n(all(mine, team)), worlds: [2][]string{{}, {clerk("carol", accounting)}}},
+		{name: "a department of somebody else", clerks: []string{own}, read: n(all(`{"field":"who","eq":"n-bob"}`, team)), worlds: [2][]string{{}, {clerk("bob", accounting)}}},
+		{name: "a list open by a fact about nobody they know of, for one who sees it empty", inputs: waCount("war", "rumour", `{"field":"name","eq":"war"}`), clerks: []string{row("open", "allow", reads+`,{"field":"$input.war","gte":1}`, "")},
+			read: n(lead), worlds: [2][]string{{`{"name":"peace"}`}, {`{"name":"war"}`}}},
+		{name: "a department, written as a group in a group", clerks: []string{own}, read: n(all(all(mine, team), `{"field":"lead","eq":false}`)), worlds: [2][]string{{clerk("carol", sales)}, {clerk("carol", accounting)}}, told: true},
+		{name: "a department, and one's own are closed to whoever has left", inputs: waCount("left", "clerk", all(mine, `{"field":"rank","eq":9}`)), clerks: []string{own, row("left", "deny", reads+`,{"field":"$input.left","gte":1}`, "")}, read: n(all(mine, team)),
+			worlds: [2][]string{{clerk("carol", sales)}, {clerk("carol", accounting)}}, silent: true},
+		{name: "a department, and one's own are open to clerks alone", inputs: waCount("in", "clerk", mine), clerks: []string{row("own-reads", "allow", reads+","+mine+`,{"field":"$input.in","gte":1}`, "")}, read: n(all(mine, team)),
+			worlds: [2][]string{{clerk("carol", sales)}, {clerk("carol", accounting)}}, silent: true},
+		{name: "a department, by a field that may be empty, and a stranger's record with none", clerks: []string{ownBoss}, read: n(all(boss, team)), worlds: [2][]string{{clerk("eve", accounting+ofCarol)}, {clerk("eve", accounting+ofCarol), clerk("bob", accounting)}}},
+		{name: "how many are one's own, by a field that may be empty, and a stranger's record with none", clerks: []string{ownBoss}, read: n(boss), worlds: [2][]string{{}, {clerk("bob", "")}}},
+		{name: "the department, and the field is not empty", clerks: []string{ownBoss}, read: n(all(boss, `{"field":"boss","ne":null}`, team)), worlds: [2][]string{{clerk("eve", sales+ofCarol), clerk("bob", accounting)}, {clerk("eve", accounting+ofCarol), clerk("bob", accounting)}}, told: true},
+		{name: "how many are one's own, and the field is not empty", clerks: []string{lists}, read: n(all(boss, `{"field":"boss","ne":null}`)), worlds: [2][]string{{clerk("bob", "")}, {clerk("bob", ""), clerk("eve", ofCarol)}}, told: true},
+		{name: "a sum of a field of one's own", clerks: []string{own}, read: sum, worlds: [2][]string{{clerk("carol", "")}, {clerk("carol", `,"rank":1`)}}, told: true},
+		{name: "a value written out settles the row that hides", clerks: []string{own, row("left", "deny", reads+`,{"field":"rank","eq":9}`, "")}, read: n(all(mine, team, `{"field":"rank","eq":1}`)),
+			worlds: [2][]string{{clerk("carol", accounting)}, {clerk("carol", accounting+`,"rank":1`)}}, told: true},
+		{name: "the same row, and no such value", clerks: []string{own, row("left", "deny", reads+`,{"field":"rank","eq":9}`, "")}, read: n(all(mine, team)), worlds: [2][]string{{}, {clerk("carol", accounting+`,"rank":9`)}}},
+		{name: "a record of one's own under review, which the list hides", clerks: []string{own, row("under-review", "deny", reads+`,{"field":"review","eq":true}`, "")}, read: n(all(mine, team)), worlds: [2][]string{{}, {clerk("carol", accounting+hidden)}}},
+		{name: "a list that hides whatever has a review", clerks: []string{own, row("reviewed", "deny", reads+`,{"field":"review","ne":null}`, "")}, read: n(all(mine, team)), worlds: [2][]string{{}, {clerk("carol", accounting+hidden)}}},
+		{name: "a list that hides by other data", inputs: waCount("leads", "clerk", lead), clerks: []string{own, row("closed", "deny", reads+","+mine+`,{"field":"$input.leads","gte":1}`, "")}, read: n(all(mine, team)),
+			worlds: [2][]string{append(slices.Clone(leads), clerk("carol", sales)), append(slices.Clone(leads), clerk("carol", accounting))}},
+		{name: "the team is hidden", clerks: []string{row("own-reads", "allow", reads+","+mine, `"who","rank"`)}, read: n(all(mine, team)), worlds: [2][]string{{clerk("carol", sales)}, {clerk("carol", accounting)}}},
+		{name: "whose the record is is hidden", clerks: []string{row("reads", "allow", reads, `"team"`)}, read: n(all(mine, team)), worlds: [2][]string{{clerk("bob", accounting)}, {clerk("carol", accounting)}}},
+		{name: "the field that is added up is hidden", clerks: []string{row("own-reads", "allow", reads+","+mine, `"who","team"`)}, read: sum, worlds: [2][]string{{clerk("carol", "")}, {clerk("carol", `,"rank":1`)}}},
+		{name: "a field that is not read is hidden", clerks: []string{row("own-reads", "allow", reads+","+mine, `"who","team"`)}, read: n(all(mine, team)), worlds: [2][]string{{clerk("carol", sales)}, {clerk("carol", accounting)}}, told: true},
+		{name: "a get shows less than the list", clerks: []string{row("own-lists", "allow", `{"field":"$request.action","eq":"list"},`+mine, ""), row("own-gets", "allow", `{"field":"$request.action","eq":"get"},`+mine+`,{"field":"rank","ne":2}`, "")},
+			read: n(all(mine, team)), worlds: [2][]string{{clerk("carol", sales+`,"rank":2`)}, {clerk("carol", accounting+`,"rank":2`)}}},
+		{name: "a test for null, on a field that is shown while it is empty", clerks: []string{row("own-reads", "allow", reads+","+mine, `"who","lead","rank","team"`), row("own-empty", "allow", reads+","+mine+`,{"field":"review","eq":null}`, `"review"`)},
+			read: n(all(mine, `{"field":"review","ne":null}`)), worlds: [2][]string{{clerk("carol", "")}, {clerk("carol", hidden)}}},
+		{name: "one's own or in the team", clerks: []string{own}, read: n(`{"any":[` + mine + `,` + team + `]}`), worlds: [2][]string{{}, {clerk("bob", accounting)}}},
+		{name: "a test of other data beside one's own", clerks: []string{own}, read: waCount("leads", "clerk", lead) + "," + n(all(mine, `{"field":"$input.leads","gte":1}`)),
+			worlds: [2][]string{append(slices.Clone(stays), clerk("carol", "")), append(slices.Clone(leads), clerk("carol", ""))}},
+	} {
+		who := cmp.Or(c.who, apCarol)
+		f.rules("clerk", c.inputs, append([]string{`{"key":"dave","when":{"field":"$actor.id","eq":"n-dave"},"then":{"effect":"allow"}}`}, c.clerks...)...)
+		gate := `{"field":"$input.n","gte":1}`
+		for _, w := range []struct {
+			says string
+			rows []string
+			told [2]string // what the document or the 403 has in each world, of a read that is told
+		}{
+			{"_approvable", []string{waEveryone, waDeny("needs-a-vote", waLacks(1)), waDeny("gate", gate)}, [2]string{`"approvable":true`, `"row":"needs-a-vote"`}},
+			{"_refused", []string{waEveryone, waDeny("gate", gate), waDeny("never", `{"field":"amount","gte":1}`)}, [2]string{`"row":"never"`, `"row":"gate"`}},
+			{"near", []string{`{"key":"reads","when":` + reads + `,"then":{"effect":"allow"}}`, waAllow("with", gate+`,{"field":"amount","gte":100}`)}, [2]string{}},
+		} {
+			f.rules("waiver", waCounted("")+","+c.read, w.rows...)
+			var said, seen [2]string
+			for i, world := range c.worlds {
+				var made []string
+				for _, body := range world {
+					of := "/clerks"
+					if strings.HasPrefix(body, `{"name"`) {
+						of = "/rumours"
+					}
+					made = append(made, of+"/"+f.make(apDave, of, body))
+				}
+				code, list := f.do(who, "GET", "/clerks", "")
+				if code != 200 && code != 403 {
+					t.Fatalf("%s: the list: %d %s", c.name, code, list)
+				}
+				for _, change := range []string{`[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}`, `\d{4}-\d\d-\d\dT[0-9:.]+Z`, `"[a-z_]+":null,?`} {
+					list = regexp.MustCompile(change).ReplaceAllString(list, "")
+				}
+				seen[i] = list
+				code, row, word, refusal := f.approve(who, id)
+				if code != 403 {
+					t.Fatalf("%s, %s: the approve is %d %s, want 403", c.name, w.says, code, refusal)
+				}
+				doc := must200(f, who, "/waivers/"+id)
+				if w.says != "_refused" { // (a 403 names the row that refuses, to whoever asks)
+					said[i] = refusal + "\n"
+				}
+				said[i] += doc
+				if c.told && w.told[0] != "" && (!strings.Contains(refusal, w.told[i]) || w.says == "_approvable" && word != (i == 0) || w.says == "_refused" && !strings.Contains(doc, `"row":"`+row+`"`)) {
+					t.Errorf("%s, %s, world %d: want %s and the word %t:\n%s", c.name, w.says, i, w.told[i], i == 0, refusal+"\n"+doc)
+				}
+				if !c.told && word {
+					t.Errorf("%s, world %d: it is said to wait: %s", c.name, i, refusal)
+				}
+				for _, one := range made {
+					if code, b := f.do(apDave, "DELETE", one, "", "If-Match", `"1.z0"`); code != 204 {
+						t.Fatalf("the delete of a clerk: %d %s", code, b)
+					}
+				}
+			}
+			if c.told || c.silent {
+				continue
+			}
+			if seen[0] != seen[1] {
+				t.Fatalf("%s: the two worlds are no pair, who asks tells them apart by the list:\n%s\n%s", c.name, seen[0], seen[1])
+			}
+			if said[0] != said[1] {
+				t.Errorf("%s: %s tells what the list does not:\n%s\n\n%s", c.name, w.says, said[0], said[1])
+			}
+		}
+	}
+}
+
+// Membership says who is in which department, and Expense is approved by accounting: the resources of docs/policy-example.md.
+type Membership struct{ Schema }
+
+func (Membership) Fields() []Field {
+	return []Field{String("person").MaxLen(40).Filter(), Enum("department").Values("accounting", "sales")}
+}
+
+type Expense struct{ Schema }
+
+func (Expense) Fields() []Field {
+	return []Field{Int("amount"), Enum("status").Values("new", "approved").Default("new").Strict()}
+}
+func (Expense) Actions() []Action {
+	return []Action{Act("approve").Sets("status", "approved").From("new")}
+}
+
+// The departments of docs/policy-example.md, as they are written there: who is in accounting is told of an expense that waits for a second yes, by the 403, by the
+// document and over MCP; who is not is told nothing; nobody seats themselves; and with no row to read one's own memberships the rule is the same and nobody is told.
+// Law: Controls.department_keeps_the_word
+func TestTheDepartmentsOfThePolicyPage(t *testing.T) {
+	t.Parallel()
+	page, err := os.ReadFile("docs/policy-example.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, section, _ := strings.Cut(string(page), "\n## Departments\n")
+	seed := regexp.MustCompile("(?s)```json\n(.*?)```").FindStringSubmatch(section)
+	if seed == nil {
+		t.Fatal("docs/policy-example.md has no table of the departments")
+	}
+	schemas := []Interface{Membership{}, Expense{}}
+	opts := append([]Option{WithAuth(authRes, apBoth, "https://idp.example.com"), WithSeed([]byte(seed[1]))}, seedTables(table{approvalRequest{}, allowAll()}, table{approval{}, allowAll()})...)
+	a, err := newEnv(envOf("Z0_OWNER", "n-alice"), schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after(t, a.Close)
+	f := &apFix{t, a}
+	ts := httptest.NewServer(a)
+	after(t, ts.Close)
+	f.make(apAlice, "/memberships", `{"person":"n-carol","department":"accounting"}`)
+	f.make(apAlice, "/memberships", `{"person":"n-dave","department":"sales"}`)
+	if code, b := f.do(apDave, "POST", "/memberships", `{"person":"n-dave","department":"accounting"}`); code != 403 {
+		t.Errorf("dave seats himself: %d %s, want 403", code, b)
+	}
+	if _, b := f.do(apCarol, "GET", "/memberships", ""); !strings.Contains(b, "n-carol") || strings.Contains(b, "n-dave") {
+		t.Errorf("carol lists %s, want her own membership alone", b)
+	}
+	expense := func(amount int) string { return f.make(apBob, "/expenses", fmt.Sprintf(`{"amount":%d}`, amount)) }
+	approve := func(tok, id string, hdr ...string) (int, string) {
+		return f.do(tok, "POST", "/expenses/"+id+"/approve", "", append([]string{"If-Match", `"1.z0"`}, hdr...)...)
+	}
+	voted := func(id string) string {
+		t.Helper()
+		r := f.make(apCarol, "/approval_requests", `{"operation":"approve_expense","record_id":"`+id+`","input":{},"expires_at":"`+inAnHour()+`"}`)
+		if code, b := f.vote(apDave, r); code != 201 {
+			t.Fatalf("the vote: %d %s", code, b)
+		}
+		return r
+	}
+	if code, b := approve(apCarol, expense(500)); code != 200 {
+		t.Errorf("carol approves a small expense: %d %s", code, b)
+	}
+
+	large := expense(5000)
+	code, b := approve(apCarol, large)
+	mustHave(t, "carol approves a large one alone", code, b, 403, `"row":"large-needs-a-second-yes"`, `"approvable":true`)
+	code, b = f.do(apCarol, "GET", "/expenses/"+large, "", "Accept", "application/vnd.z0+json")
+	mustHave(t, "the document that carol reads", code, b, 200, `"_approvable":[{"name":"approve","operation":"approve_expense"}]`)
+	cs := mcpAs(t, ts.URL, "n-carol.agent.n-x") // (whoever signs in to /mcp acts as an agent of a person)
+	if text, isErr := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/expenses") + "/" + large, "control": "approve", "version": 1}); !isErr || !strings.Contains(text, "waits for the approval of others") {
+		t.Errorf("the agent of carol runs it: %v %s, want that it waits", isErr, text)
+	}
+	if code, b := approve(apDave, large); code != 404 || strings.Contains(b, "approvable") {
+		t.Errorf("dave of the sales approves it: %d %s, want 404", code, b)
+	}
+	code, b = approve(apBob, large)
+	mustHave(t, "bob, whose expense it is", code, b, 403, `"row":"not-your-own"`)
+	if strings.Contains(b, "approvable") {
+		t.Errorf("bob is told that a yes of others would let him approve his own: %s", b)
+	}
+
+	// the second yes cannot be gone round: what is approved stays, and nobody changes the amount and approves in one write
+	small := expense(500)
+	patch := func(tok, id, version, body string) (int, string) {
+		return f.do(tok, "PATCH", "/expenses/"+id, body, "If-Match", `"`+version+`.z0"`, "Content-Type", "application/merge-patch+json")
+	}
+	for _, tok := range []string{apBob, apCarol} {
+		if code, b := patch(tok, small, "1", `{"amount":900,"status":"approved"}`); code != 403 {
+			t.Errorf("%s changes the amount and approves in one write: %d %s, want 403", tok, code, b)
+		}
+	}
+	if code, b := f.do(apBob, "POST", "/expenses", `{"amount":5000,"status":"approved"}`); code == 201 {
+		t.Errorf("bob makes an expense that is approved: %s", b)
+	}
+	if code, b := patch(apBob, small, "1", `{"amount":600}`); code != 200 {
+		t.Errorf("bob changes his expense before it is approved: %d %s", code, b)
+	}
+	if code, b := f.do(apCarol, "POST", "/expenses/"+small+"/approve", "", "If-Match", `"2.z0"`); code != 200 {
+		t.Errorf("carol approves it: %d %s", code, b)
+	}
+	code, b = patch(apBob, small, "3", `{"amount":90000}`)
+	mustHave(t, "bob changes what is approved", code, b, 403, `"row":"approved-stays"`)
+	code, b = f.do(apBob, "DELETE", "/expenses/"+small, "", "If-Match", `"3.z0"`)
+	mustHave(t, "bob deletes what is approved", code, b, 403, `"row":"approved-stays"`)
+
+	memberships := f.get(apAlice, "/decisions?resource=membership")["items"].([]any)[0].(map[string]any)
+	ownersAlone, _ := json.Marshal(tableOf("[" + ownersRow + "]"))
+	v := f.make(apAlice, "/decision_versions", `{"decision_id":"`+memberships["id"].(string)+`","table":`+string(ownersAlone)+`}`)
+	if code, b := f.run(apAlice, memberships["id"].(string), v, ""); code != 200 {
+		t.Fatalf("the memberships with no row to read one's own: %d %s", code, b)
+	}
+	code, b = approve(apCarol, large)
+	mustHave(t, "the same with no row to read one's own", code, b, 403, `"row":"large-needs-a-second-yes"`)
+	_, doc := f.do(apCarol, "GET", "/expenses/"+large, "", "Accept", "application/vnd.z0+json")
+	if strings.Contains(b+doc, "approvable") {
+		t.Errorf("carol is told what she may not read: %s %s", b, doc)
+	}
+	if code, b := approve(apCarol, large, "Approval-Request", voted(large)); code != 200 {
+		t.Errorf("carol approves it with the yes of somebody else: %d %s", code, b)
+	}
+}
+
+// Who wrote a record beside its first and its last hand is in no answer, so a count that asks it is told to nobody.
+// Law: Controls.masked_field_tells
+func TestACountOfWhatSomebodyWroteIsNotTold(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	f.rules("waiver", "", waEveryone)
+	id := f.make(apBob, "/waivers", `{"amount":5}`)
+	for says, rows := range map[string][]string{
+		"approvable": {waEveryone, waDeny("needs-a-vote", waLacks(1)), waDeny("gate", `{"field":"$input.n","gte":1}`)},
+		"near":       {`{"key":"reads","when":{"field":"$request.action","ne":"approve"},"then":{"effect":"allow"}}`, waAllow("with", `{"field":"$input.n","gte":1},{"field":"amount","gte":100}`)},
+	} {
+		f.rules("waiver", waCounted("")+","+waCount("n", "waiver", `{"field":"writers","intersects":{"set":["n-carol"]}}`), rows...)
+		var said []string
+		for _, second := range []string{apBob, apCarol} {
+			other := f.make(apBob, "/waivers", `{"amount":1}`)
+			for i, who := range []string{second, apBob} {
+				if code, b := f.do(who, "PATCH", "/waivers/"+other, fmt.Sprintf(`{"amount":%d}`, i+2), "If-Match", fmt.Sprintf(`"%d.z0"`, i+1)); code != 200 {
+					t.Fatalf("the patch: %d %s", code, b)
+				}
+			}
+			_, _, _, refusal := f.approve(apAlice, id)
+			said = append(said, refusal+must200(f, apAlice, "/waivers/"+id))
+			if code, b := f.do(apBob, "DELETE", "/waivers/"+other, "", "If-Match", `"3.z0"`); code != 204 {
+				t.Fatalf("the delete: %d %s", code, b)
+			}
+		}
+		if said[0] != said[1] {
+			t.Errorf("%s says who wrote a record:\n%s\n%s", says, said[0], said[1])
+		}
 	}
 }
 

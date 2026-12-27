@@ -6,7 +6,7 @@ grant is a resource of your own that the rows read.
 
 The actor is the id a middleware of yours gives `z0.WithActor(ctx, id)`, or the token's with `WithAuth` ([auth.md](auth.md)).
 
-Every list and rule is in [policy-reference.md](policy-reference.md), an example [here](policy-example.md).
+Every list and rule: [policy-reference.md](policy-reference.md). Examples: [grants](policy-example.md), [departments](policy-example.md#departments).
 
 ## A permission table
 
@@ -35,7 +35,7 @@ row counts would learn it so: put [a row that refuses them](policy-reference.md#
 
 The app gives its first tables to `z0.WithSeed`; an entry can add rows to the table a plugin or core seeds
 ([`extend`](policy-reference.md#the-table)). After that a table changes through the API: a new `decision_version`, put in force by the
-`activate` action of its `decision`. A version is never edited; a rollback activates an older one.
+`activate` action of its `decision`. No version is edited; a rollback activates an older one.
 
 ## What a row may say
 
@@ -53,7 +53,7 @@ A condition is one test, `{"field": ..., "<operator>": <value>}`, or tests put t
 | `$input.name` | a value the table computes from other records: a count, a sum, a list |
 
 The operators: `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`; for sets `has`, `lacks`, `intersects`. A value is a literal, `null`,
-`{"ref": "$actor.id"}` or `{"now": "-72h"}`. There is no `exists`, no `like` and no code. Three rows most apps need:
+`{"ref": "$actor.id"}` or `{"now": "-72h"}`. There is no `exists`, `like` or code. Three rows most apps need:
 
 ```json
 {"key": "paid-stays", "then": {"effect": "deny"}, "when": {"all": [
@@ -153,4 +153,4 @@ The start refuses to run while a `Need` of a registered handler has no row, and 
 
 A save checks a version against the app: a fault refuses it (422, each at its JSON pointer), and a likely mistake is kept with a
 warning in `decision_version.warnings` (`null_unguarded`: a deny row on an optional field, which an empty value makes refuse).
-`POST /decisions/{id}/evaluate` computes a version and writes nothing: try it before you activate it.
+Try it first: `POST /decisions/{id}/evaluate` computes it and writes nothing.

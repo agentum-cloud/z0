@@ -1,6 +1,6 @@
-# Policy, an example: who may read a document
+# Policy, two examples: who may read a document, and departments
 
-[policy.md](policy.md) teaches the model; this page is one example of a rule that reads other records.
+[policy.md](policy.md) teaches the model; this page has two examples of a rule that reads other records: grants, and [departments](#departments).
 
 A row reads them through the table's `inputs`, named values it reads as `$input.name`: a `count` (or `sum`, `min`, `max`,
 `mean`, `median`) of another resource, the `values` of a field, or a `path` up a self edge. There is no `exists`: "is there one" is a
@@ -86,3 +86,50 @@ ann deletes the grant: 403
 An input reads records as the store holds them, not through their table, so a `sum` sees the records the caller cannot read, and a `sum`
 of no record is 0 (a `count` too; `min`, `max`, `mean` and `median` of none cannot be computed). One record whose `where` cannot be computed makes the
 whole input unknown: an allow row that reads it does not match, a deny row fires.
+
+## Departments
+
+Accounting approves the expenses, and one over 1,000 wants a second yes. Who is in accounting is data too, the resource `Membership`:
+
+- `person`, a `z0.String` that is not `Optional()`: one membership with no person would make the count of everybody uncomputable, and refuse them all;
+- `department`, a `z0.Enum`.
+
+The rule counts the memberships of who asks:
+
+```json
+[{"name": "membership", "resource": "membership", "table": {
+  "hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
+  "rows": [
+    {"key": "owners-seat-people", "then": {"effect": "allow"}, "when": {"field": "$actor.owner", "eq": true}},
+    {"key": "own-reads", "then": {"effect": "allow"}, "when": {"all": [
+      {"field": "$request.action", "in": ["get", "list"]}, {"field": "person", "eq": {"ref": "$actor.id"}}]}}]}},
+ {"name": "expense", "resource": "expense", "table": {
+  "hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
+  "inputs": [
+    {"name": "accounting", "value": {"count": {"resource": "membership", "where": {"all": [
+      {"field": "person", "eq": {"ref": "$actor.id"}}, {"field": "department", "eq": "accounting"}]}}}},
+    {"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
+      {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}},
+      {"field": "verdict", "eq": "approve"}, {"field": "by_author", "eq": false}]}}}}],
+  "rows": [
+    {"key": "own", "then": {"effect": "allow"}, "when": {"field": "created_by", "eq": {"ref": "$actor.id"}}},
+    {"key": "accounting", "then": {"effect": "allow"}, "when": {"all": [
+      {"field": "$request.action", "in": ["get", "list", "approve"]}, {"field": "$input.accounting", "gte": 1}]}},
+    {"key": "approved-stays", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "approved"}]}},
+    {"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "eq": "approve"}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}},
+    {"key": "large-needs-a-second-yes", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "eq": "approve"}, {"field": "amount", "gt": 1000},
+      {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}]}}]
+```
+
+- **Whoever may write a membership decides who is in accounting.** A row that lets people write their own lets them seat themselves. Here the owners alone write one.
+- **`own-reads` lets people read their own memberships**, and nobody else's. The rule counts them with that row or without it.
+- **Without `own-reads` nobody is told that they can ask for an approval.** A clerk is refused by `large-needs-a-second-yes`, and neither the expense nor the 403 says that the yes of somebody else would let them in, so z0 UI has no "Ask for approval".
+  To say it would tell them which department they are in, which nothing lets them read. A row that hides some of their own memberships, or the `department` of them, does the same ([the rule](policy-reference.md#what-waits-for-the-approval-of-others-is-said)).
+- **A row of the memberships that asks an `$input` too takes the word away as well**, "who has left reads nothing" for one. Ask that in the table of the expense, where a count about the person is told.
+- **`approved-stays` keeps what was approved as it was.** Without it whoever made the expense could raise the amount after the yes.
+- **For a tree of departments** (a seat in this department or in one above it, by a `path`), whoever is to be told lists all the departments.
+
+Who may ask and who may vote are rows of `approval_request` and `approval`, which are the owners' until you give more ([approvals](policy-reference.md#approvals)).

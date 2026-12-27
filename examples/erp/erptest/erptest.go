@@ -850,6 +850,32 @@ func (w *World) AddRows(resource string, rows ...string) {
 	w.Put(resource, string(b))
 }
 
+// Department puts tables of the resources in force that ask for a member of the team (a group_member, as the rows of people do) where those of the app's seed ask
+// for any of the staff, and seats the users of ids in it, as the owner. Nobody is given the whole list of who is in which team.
+func (w *World) Department(team string, resources []string, ids ...string) {
+	w.T.Helper()
+	w.admin() // the edge user_id is read as the writer
+	w.AddRows("group_member", ownerRow("world-owner-seats", w.OwnerID(), "create", "get"))
+	for _, id := range ids {
+		w.Make(w.Owner(), "/group_members", `{"user_id":"`+id+`","team":"`+team+`"}`)
+	}
+	for _, r := range resources {
+		_, table := w.table(r)
+		seated := false
+		for _, in := range asList(table["inputs"]) {
+			if in, _ := in.(map[string]any); in["name"] == "staff" {
+				seated = true
+				in["value"] = json.RawMessage(`{"count":{"resource":"group_member","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}},{"field":"team","eq":"` + team + `"}]}}}`)
+			}
+		}
+		if !seated {
+			w.T.Fatalf("the table of %s asks for no staff", r)
+		}
+		b, _ := json.Marshal(table)
+		w.Put(r, string(b))
+	}
+}
+
 // activateOn puts the version vid in force on its parent (in plural: "decisions", "flows") as the owner; it answers the status.
 func (w *World) activateOn(plural, pid, vid string) int {
 	w.T.Helper()

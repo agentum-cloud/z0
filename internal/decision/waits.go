@@ -480,8 +480,9 @@ func (w *word) values(vs []condition.Value) (bool, error) {
 	return true, nil
 }
 
-// value is told of a value. A read of records is when the caller may list them all with every field (no condition reads a Secret one), or when it
-// says no more than how many of them are about the caller ([pinned]); what it compares them with is told in either case.
+// value is told of a value. A read of records is when the caller could make it by their own list ([sight.reads]), or when it says no more than how many of
+// them are about the caller ([pinned]); what it compares them with is told in either case. A path walks whatever is there, so the whole list
+// has to be theirs: with the deleted records, which whoever lists the live ones may list too.
 func (w *word) value(v condition.Value) (bool, error) {
 	if v.Kind == condition.Ref {
 		return w.ref(v.Slot, v.Field)
@@ -489,14 +490,20 @@ func (w *word) value(v condition.Value) (bool, error) {
 	if ok, err := w.values(v.Args); err != nil || !ok {
 		return false, err
 	}
-	if v.Resource == "" {
+	switch {
+	case v.Resource == "":
 		return true, nil
+	case v.Kind == condition.Path:
+		return w.whole(v.Resource)
 	}
+	fields := []string{v.Field} // that it reads ("" of a count)
 	if v.Where != nil {
 		var err error
 		ok := true
 		v.Where.Atoms(func(a *condition.Node) {
-			if strings.HasPrefix(a.Field, "$") && ok && err == nil {
+			if !strings.HasPrefix(a.Field, "$") {
+				fields = append(fields, a.Field)
+			} else if ok && err == nil {
 				ok, err = w.name(a.Field)
 			}
 			for _, x := range a.Vals {
@@ -505,32 +512,25 @@ func (w *word) value(v condition.Value) (bool, error) {
 				}
 			}
 		})
-		if err != nil || !ok || pinned(v) {
+		if err != nil || !ok || pinned(w.p.cat.Resources[v.Resource], v) {
 			return ok && err == nil, err
 		}
 	}
-	return w.whole(v.Resource)
+	return w.reads(v.Resource, v.Where, fields)
 }
 
-// pinned says v, a read with a where, counts the records about the caller and says nothing else of them: one of the top-level tests of its where is
-// that a field is their id, and none is of another field. A record about the caller may hold what they may not read (that they are under review).
-func pinned(v condition.Value) bool {
+// pinned says v, a read of res with a where, counts the records about the caller and says nothing else of them: its where gives a field
+// their id ([ownTest]), and none is of another field. That it is told is decided and no theorem: the number has the records about the caller that their list
+// may hide (Controls.bare_own_count_tells), and nothing of a record about somebody else.
+// Law: Controls.own_read_of_own_records
+func pinned(res model.Resource, v condition.Value) bool {
 	if v.Kind != condition.Aggregate || model.Agg(v.Fn) != model.AggCount {
 		return false
 	}
-	conj := []condition.Node{*v.Where}
-	if v.Where.Op == model.All {
-		conj = v.Where.Subs
-	}
-	i := slices.IndexFunc(conj, func(a condition.Node) bool {
-		return a.Op == model.Eq && !strings.HasPrefix(a.Field, "$") && len(a.Vals) == 1 && a.Vals[0].Kind == condition.Ref && a.Vals[0].RefText() == "$actor.id"
-	})
-	if i < 0 {
-		return false
-	}
-	alone := true
+	field := ownTest(res, v.Where)
+	alone := field != ""
 	v.Where.Atoms(func(a *condition.Node) {
-		alone = alone && (strings.HasPrefix(a.Field, "$") || a.Field == conj[i].Field)
+		alone = alone && (strings.HasPrefix(a.Field, "$") || a.Field == field)
 	})
 	return alone
 }

@@ -81,7 +81,11 @@ func (b *books) paid(bill string) map[string]any {
 // request with a second person's vote (the person makes the cited write, the run waits on the state).
 func TestCase04BillApprovalAndWeeklyRun(t *testing.T) {
 	t.Parallel()
-	b := newBooks(t)
+	billApprovalAndWeeklyRun(t, newBooks(t))
+}
+
+func billApprovalAndWeeklyRun(t *testing.T, b *books) {
+	t.Helper()
 	o, fid := b.Owner(), b.FlowID("ap-weekly-run")
 	if f := b.Get(o, "/flows/"+fid); f["active_version_id"] == nil || f["schedule_started_at"] == nil {
 		t.Fatalf("the weekly run is not in force with its schedule: %v", f)
@@ -158,7 +162,41 @@ func TestCase04BankSendOnce(t *testing.T) {
 // is negative (a negative bill would bring a run under the weekly limit). Each refusal names its row.
 func TestCase04BillRules(t *testing.T) {
 	t.Parallel()
+	billRules(t, newBooks(t))
+}
+
+// byDepartment is newBooks where the rows of what the company pays ask for the department accounting and no more for any of the staff: sam, kim and lee are in it.
+func byDepartment(t *testing.T) *books {
+	t.Helper()
 	b := newBooks(t)
+	b.Department("accounting", []string{"vendor_bill", "vendor_bill_line", "payment_run", "payment"}, b.UserID("sam"), b.UserID("kim"), b.UserID("lee"))
+	return b
+}
+
+// TestCase04BillRulesByDepartment: the rules of the bills are the same where a department has them, and who is in it is told of a bill that waits for others,
+// though they read their own membership alone; whoever is in no department is told nothing.
+func TestCase04BillRulesByDepartment(t *testing.T) {
+	t.Parallel()
+	b := byDepartment(t)
+	billRules(t, b)
+	if own := b.Items(b.kim, "/group_members"); len(own) != 1 || own[0]["user_id"] != b.UserID("kim") {
+		t.Errorf("kim lists the memberships %v, want their own alone", own)
+	}
+	large := b.newBill(b.vendor("V3"), "70000.00", "70000.00")
+	_, _, h := b.Do(b.kim, "GET", "/vendor_bills/"+large, "")
+	if c, out, _ := b.Do(b.Person("max"), "POST", "/vendor_bills/"+large+"/approve", "{}", "If-Match", h.Get("ETag")); c != 404 || out["approvable"] != nil {
+		t.Errorf("max, who is in no department: %d %v, want a 404", c, out)
+	}
+}
+
+// TestCase04WeeklyRunByDepartment is the weekly run where the department has it.
+func TestCase04WeeklyRunByDepartment(t *testing.T) {
+	t.Parallel()
+	billApprovalAndWeeklyRun(t, byDepartment(t))
+}
+
+func billRules(t *testing.T, b *books) {
+	t.Helper()
 	v, other := b.vendor("V1"), b.vendor("V2")
 	ok := b.newBill(v, "10.00", "10.00")
 	if c, out := cited(b.World, b.kim, "/vendor_bills/"+ok, "approve", "", ""); c != 200 {

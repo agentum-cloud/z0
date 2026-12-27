@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -118,10 +119,51 @@ func TestAListIsWholeByAFactOfTheCaller(t *testing.T) {
 		"it holds of them":                      {clerks, true, true, true},
 		"it does not":                           {clerks, false, true, false},
 		"it holds, and is not asked once":       {clerks, true, false, false},
+		"a row that asks nothing":               {`{"key":"all","then":{"effect":"allow"}}`, false, false, true},
 		"a deny row reads a field of the clerk": {clerks + `,{"key":"no-lead","when":{"field":"lead","eq":true},"then":{"effect":"deny"}}`, true, true, false},
 	} {
-		if got, err := plan(c.row).showsAll(t.Context(), callerFacts{holds: c.holds}, req, c.once); err != nil || got != c.want {
+		if got, err := plan(c.row).shows(t.Context(), callerFacts{holds: c.holds}, req, nil, nil, c.once); err != nil || got != c.want {
 			t.Errorf("%s: the list is whole: %v %v, want %v", name, got, err, c.want)
+		}
+	}
+	secret := plan(`{"key":"all","then":{"effect":"allow"}}`)
+	secret.res.Fields = []model.Field{{Name: "who", Type: model.String}, {Name: "pin", Type: model.String, Secret: true}}
+	for field, want := range map[string]bool{"who": true, "pin": false, model.WritersName: false} {
+		if got, err := secret.shows(t.Context(), noRecords{}, req, nil, []string{field}, true); err != nil || got != want {
+			t.Errorf("a read of %s, in a list open to everybody: told %v %v, want %v", field, got, err, want)
+		}
+	}
+	if got, err := plan(clerks).shows(t.Context(), noRecords{}, req, nil, nil, true); err != nil || got {
+		t.Errorf("a Reader that judges no fact of the caller: the list is whole: %v %v, want false", got, err)
+	}
+}
+
+// The list that is asked for whoever sends a write is the one they could ask by themselves: it comes through no handler and cites no request, though the write does.
+func TestTheListIsAskedAsTheirOwn(t *testing.T) {
+	t.Parallel()
+	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{{Name: "title", Type: model.String}}}
+	j := New([]model.Resource{res}, func(context.Context, model.Request) error { return nil }, Options{})
+	for when, want := range map[string]bool{
+		`{"field":"$request.approval_request","ne":null}`: false,
+		`{"field":"$request.handler","eq":"mailer"}`:      false,
+		`{"field":"$request.handler","eq":""}`:            true,
+	} {
+		table := json.RawMessage(`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[{"key":"reads","when":` + when + `,"then":{"effect":"allow"}}]}`)
+		rd := inForceReads{map[string]map[string]any{"d": {"id": "d-id", "name": "d", "resource": "w", "active_version_id": "v1"}}, map[string]map[string]any{"v1": {"id": "v1", "decision_id": "d-id", "table": table}}}
+		s := &sight{j: j, ctx: t.Context(), rd: rd, p: j.compiled("w", table), req: model.Request{Resource: "w", Op: model.OpPatch, Actor: "ana", Kind: "person", At: time.Now(), Handler: "mailer", Approval: model.NewID()}}
+		if got, err := s.whole("w"); err != nil || got != want {
+			t.Errorf("a list open by %s: it is whole: %v %v, want %v", when, got, err, want)
+		}
+	}
+}
+
+// A path is told by the list of the resource it walks, whole or not: whoever lists every live record of it may list the deleted ones too.
+func TestAPathIsToldByTheListItWalks(t *testing.T) {
+	t.Parallel()
+	v := condition.Value{Kind: condition.Path, Fn: "path", Resource: "folder", Field: "parent_id", Args: []condition.Value{{Kind: condition.Literal, Str: true, Text: model.NewID()}}}
+	for _, whole := range []bool{true, false} {
+		if got, err := (&word{sight: sight{masked: true, listed: map[string]bool{"folder": whole}}}).value(v); err != nil || got != whole {
+			t.Errorf("a path over a list that is whole %t is told: %v %v", whole, got, err)
 		}
 	}
 }

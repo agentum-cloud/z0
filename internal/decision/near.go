@@ -119,15 +119,15 @@ func (p *Plan) known(f Facts, atom condition.Node) (v model.Tri, ok bool) {
 }
 
 // readsOf is what the condition n of a request of op reads, sorted: own, the fields of the target record (a field of an atom, $old.f,
-// $record.f, and $new.f but on a create, where $new is the body), and others, the resources it reads (a count, a sum, a list of values, a
-// path), through the inputs it names ($input.x) as far as they go. writers says it reads $request.writers, the stored writers of the record,
-// which no read shows the caller. What else it reads of the request ($actor, $request) is the caller's own and is in none.
-func readsOf(n *condition.Node, inputs []condition.Input, op model.Op) (own, others []string, writers bool) {
+// $record.f, and $new.f but on a create, where $new is the body), and others, the reads it makes of other records (a count, a sum, a list of
+// values, a path), through the inputs it names ($input.x) as far as they go. writers says it reads $request.writers, the stored writers of the record, or those of the
+// records it reads, which no read shows the caller. What else it reads of the request ($actor, $request) is the caller's own and is in none.
+func readsOf(n *condition.Node, inputs []condition.Input, op model.Op) (own []string, others []*condition.Value, writers bool) {
 	seen := map[string]bool{}
 	var value func(*condition.Value)
 	ref := func(slot, name string) {
 		switch {
-		case slot == "request" && name == "writers":
+		case name == model.WritersName && (slot == "request" || slot == condition.RowSlot):
 			writers = true
 		case slot == "old" || slot == condition.RecordSlot || slot == "new" && op != model.OpCreate:
 			own = append(own, name)
@@ -148,12 +148,14 @@ func readsOf(n *condition.Node, inputs []condition.Input, op model.Op) (own, oth
 		case condition.Ref:
 			ref(v.Slot, v.Field)
 		case condition.Aggregate, condition.Values, condition.Path:
-			others = append(others, v.Resource)
+			others = append(others, v)
 			if v.Where != nil {
 				v.Where.Atoms(func(a *condition.Node) { // the side of a comparison that is not a value, `$record.f` or `$input.x` (a bare name is a field of the records read)
 					if f, ok := strings.CutPrefix(a.Field, "$"); ok {
 						slot, name, _ := strings.Cut(f, ".")
 						ref(slot, name)
+					} else {
+						ref(condition.RowSlot, a.Field)
 					}
 				})
 			}
@@ -169,27 +171,49 @@ func readsOf(n *condition.Node, inputs []condition.Input, op model.Op) (own, oth
 	})
 	n.EachValue(value)
 	slices.Sort(own)
-	slices.Sort(others)
-	return slices.Compact(own), slices.Compact(others), writers
+	return slices.Compact(own), others, writers
 }
 
-// showsAll says the caller's list req is every record of the resource p rules, and a get of each hides no field. With once, rows that read no
-// field of the records listed (a count of the caller's own memberships) are judged once, as a fact of the caller, and may show the whole list.
-func (p *Plan) showsAll(ctx context.Context, rd model.Reader, req model.Request, once bool) (bool, error) {
+// shows says that whoever asks the list req of the resource p rules could make a read of its records by it: each record that meets where (nil: every record) is in
+// their list, and a get of it shows them each of fields (nil: every field of an answer). The rows in force say so alone, by what where says of each record it picks
+// ([Plan.given]), and never a record: that a read is not told would else tell whom the list hides. With once there is a second way, by decision and by no theorem:
+// the whole list, where a fact of the caller gives it (a count of their own memberships, [ownTest]). That the word is missing then tells whether that fact holds (Controls.whole_by_a_fact_tells).
+// Law: Controls.told_read_same
+func (p *Plan) shows(ctx context.Context, rd model.Reader, req model.Request, where *condition.Node, fields []string, once bool) (bool, error) {
+	if slices.ContainsFunc(fields, func(name string) bool { return unshown(p.res, name) }) {
+		return false, nil
+	}
 	cr, err := credentialFor(ctx, rd, req.Actor, p.owner)
 	if err != nil {
 		return false, err
 	}
-	_, all, ok, _, err := p.Scope(req, cr)
-	if err == nil && ok && !all && once {
-		all, err = p.scopedByCaller(rd, req, cr)
+	if ok, err := p.showsBy(rd, req, cr, p.given(req, cr, where), fields, false); err != nil || ok || !once {
+		return ok, err
 	}
-	if err != nil || !ok || !all {
-		return false, err
+	return p.showsBy(rd, req, cr, nil, fields, true)
+}
+
+// showsBy is [Plan.shows] in one of its ways: the rows of the list and those of the get show every record that has the values of given, and the mask each of fields.
+// Both rows are asked: the mask of a get leaves out a field that is shown wherever the get's scope is.
+func (p *Plan) showsBy(rd model.Reader, req model.Request, cr Credential, given model.Record, fields []string, once bool) (bool, error) {
+	for _, req.Op = range []model.Op{model.OpList, model.OpGet} {
+		if ok, err := p.showsEach(rd, req, cr, given, once); err != nil || !ok {
+			return false, err
+		}
 	}
-	req.Op = model.OpGet
-	m, err := p.Mask(req, cr)
-	return len(m) == 0, err
+	mask, err := p.Mask(req, cr)
+	for name, c := range mask {
+		if (fields == nil || slices.Contains(fields, name)) && p.judgedBy(given, c) != model.TriTrue {
+			return false, err
+		}
+	}
+	return err == nil, err
+}
+
+// unshown says that no answer has the field name of res, whatever the mask says: a Secret, and who wrote a record.
+func unshown(res model.Resource, name string) bool {
+	f, declared := res.Field(name)
+	return f.Secret || !declared && name == model.WritersName
 }
 
 // An onceReader judges a condition that reads no field of a record: the engine's Reader. A Reader with none shows no list whole by it.
@@ -197,42 +221,131 @@ type onceReader interface {
 	Holds(resource string, c model.Cond) (bool, error)
 }
 
-// scopedByCaller says the rows of the list req that read no field of the records listed show every record: one of them allows, and no deny
-// row may fire (one that reads a record may, for some record).
-func (p *Plan) scopedByCaller(rd model.Reader, req model.Request, cr Credential) (bool, error) {
-	once, ok := rd.(onceReader)
-	if !ok {
-		return false, nil
-	}
+// showsEach says the rows of the read req show every record that has the values of given: one of them allows, and no deny row may fire. With once, a row that
+// reads no field of the records read, and nothing else but records about the caller (a count of their own memberships), is judged once, as a fact of the caller: one
+// about somebody else would tell whether it holds.
+func (p *Plan) showsEach(rd model.Reader, req model.Request, cr Credential, given model.Record, once bool) (bool, error) {
 	as, ds, _, _, err := p.Gather(req, cr)
 	if err != nil {
 		return false, err
 	}
-	judged := judging(func(c model.Cond) (bool, error) { return once.Holds(p.res.Name, c) })
-	blind := func(m match) bool {
+	reader, ok := rd.(onceReader)
+	ofCaller := judging(func(c model.Cond) (bool, error) { return reader.Holds(p.res.Name, c) })
+	judged := func(m match) (model.Tri, error) {
 		if m.row.when == nil {
-			return true
+			return model.TriTrue, nil
 		}
-		own, _, writers := readsOf(m.row.when, m.row.inputs, req.Op)
-		return len(own) == 0 && !writers
+		v := p.judgedBy(given, m.f)
+		if v != model.TriUnknown || !once || !ok {
+			return v, nil
+		}
+		own, others, writers := readsOf(m.row.when, m.row.inputs, req.Op)
+		if len(own) > 0 || writers || slices.ContainsFunc(others, func(r *condition.Value) bool { return ownTest(p.cat.Resources[r.Resource], r.Where) == "" }) {
+			return v, nil
+		}
+		return ofCaller(m)
 	}
 	for _, m := range ds {
-		if !blind(m) {
-			return false, nil
-		}
 		if v, err := judged(m); err != nil || v != model.TriFalse {
 			return false, err
 		}
 	}
 	for _, m := range as {
-		if !blind(m) {
-			continue
-		}
 		if v, err := judged(m); err != nil || v == model.TriTrue {
 			return err == nil, err
 		}
 	}
 	return false, nil
+}
+
+// conjuncts are the conditions that are all true where n is: those of an all at its top, and of each all in it, else n itself.
+func conjuncts(n *condition.Node) (out []condition.Node) {
+	if n.Op != model.All {
+		return []condition.Node{*n}
+	}
+	for i := range n.Subs {
+		out = append(out, conjuncts(&n.Subs[i])...)
+	}
+	return out
+}
+
+// isOwnID says v is the id of who asks.
+func isOwnID(v condition.Value) bool {
+	return v.Kind == condition.Ref && v.Slot == "actor" && v.Field == "id"
+}
+
+// fixes says that a, one of the conjuncts conj of a where on the records of res, gives a field one value on every record that is picked, the caller's id or one that
+// is written out, and is never unknown: the field is never empty, or `ne null` stands beside it. One record of which a where is unknown, whoever's it is, makes the
+// whole read impossible to compute, so an equality on a field that may be empty tells that there is such a record.
+// Law: Controls.empty_known_field_tells
+func fixes(res model.Resource, conj []condition.Node, a condition.Node) bool {
+	if a.Op != model.Eq || strings.HasPrefix(a.Field, "$") || a.Vals[0].Kind != condition.Literal && !isOwnID(a.Vals[0]) || unshown(res, a.Field) {
+		return false
+	}
+	return !nullable(res, a.Field) || slices.ContainsFunc(conj, func(b condition.Node) bool { return b.Field == a.Field && b.Op == model.Ne && isNullTest(b) })
+}
+
+// ownTest is the field of res that where [fixes] to the id of who asks, so that each record it picks is about them: "" for none.
+func ownTest(res model.Resource, where *condition.Node) string {
+	if where == nil {
+		return ""
+	}
+	conj := conjuncts(where)
+	for _, a := range conj {
+		if fixes(res, conj, a) && isOwnID(a.Vals[0]) {
+			return a.Field
+		}
+	}
+	return ""
+}
+
+// given is what where, the condition of a read of the records of p by the caller of req, says that each record it picks holds: the values of the fields that a
+// conjunct of it [fixes].
+func (p *Plan) given(req model.Request, cr Credential, where *condition.Node) model.Record {
+	rec := model.Record{}
+	if where == nil {
+		return rec
+	}
+	env := FactsOf(p.res, req, cr).env(p.res)
+	conj := conjuncts(where)
+	for _, a := range conj {
+		if !fixes(p.res, conj, a) {
+			continue
+		}
+		c, err := a.Bind(env)
+		if err != nil { // one that cannot be bound gives nothing: the read is not told by it
+			continue
+		}
+		if fs, err := p.res.Scope([]model.Cond{c}); err == nil { // the value in the form a record has it
+			rec[fs[0].Field] = fs[0].Value
+		}
+	}
+	return rec
+}
+
+// judgedBy is the condition c of a row of p on every record that has the values of given, and whatever else: an atom on another field, a test for null too, and
+// one that reads data are unknown.
+// Law: Controls.known_sound
+func (p *Plan) judgedBy(given model.Record, c model.Cond) model.Tri {
+	fs, err := p.res.Scope([]model.Cond{c})
+	if err != nil { // what core refuses to ask shows nothing
+		return model.TriUnknown
+	}
+	v, _ := model.Eval(nil, model.Where{Cmp: model.All, Sub: blind(fs, given)}, given) // no read of data is left in it, which alone fails
+	return v
+}
+
+// blind is fs with NULL in place of each atom that reads more than the fields of given.
+func blind(fs []model.Where, given model.Record) []model.Where {
+	out := slices.Clone(fs)
+	for i, f := range fs {
+		if len(f.Sub) > 0 {
+			out[i].Sub = blind(f.Sub, given)
+		} else if !readsShown(fs[i:i+1], given) {
+			out[i] = model.Where{Cmp: model.Null}
+		}
+	}
+	return out
 }
 
 // sight is what the caller of req may see now: the facts told to them. The naming of a refusal's nearest row ([Judge.name]) and the word that a
@@ -245,7 +358,7 @@ type sight struct {
 	req   model.Request
 	cr    Credential
 	holds func(model.Cond) (bool, error)
-	once  bool // of [Plan.showsAll]
+	once  bool // of [Plan.showsEach]
 	// probed is the record that the document of a record is made of, as the caller sees it, when the question is that document's and not a request's: what is told
 	// is then what it shows, and the mask is never asked of the one that a step leaves. A condition of the mask that reads a field it hides would say "shown" of an
 	// empty value that is not empty ([sight.showsEmpty]).
@@ -324,9 +437,17 @@ func (s *sight) whole(res string) (bool, error) {
 	if v, ok := s.listed[res]; ok {
 		return v, nil
 	}
-	s.listed[res] = false
+	v, err := s.reads(res, nil, nil)
+	s.listed[res] = v
+	return v, err
+}
+
+// reads says the caller could make a read of the records of res that meet where by their own list of it, and sees fields of each ([Plan.shows]).
+// Law: Controls.told_read_same
+func (s *sight) reads(res string, where *condition.Node, fields []string) (bool, error) {
 	list := s.req
 	list.Resource, list.Op, list.Action, list.Old, list.New, list.Writers, list.IncludeDeleted = res, model.OpList, "", nil, nil, nil, false
+	list.Handler, list.Approval = "", "" // a list of theirs comes through no handler and cites nothing
 	if err := s.j.core(s.ctx, list); err != nil {
 		if errors.Is(err, model.ErrForbidden) {
 			return false, nil
@@ -337,8 +458,7 @@ func (s *sight) whole(res string) (bool, error) {
 	if err != nil || other == nil || other.Closed != "" {
 		return false, err
 	}
-	s.listed[res], err = other.showsAll(s.ctx, s.rd, list, s.once)
-	return s.listed[res], err
+	return other.shows(s.ctx, s.rd, list, where, fields, s.once)
 }
 
 // name is the [nameFn] of the judge: it sets Near of the refusal w of req by the table in force p (the version in) when the caller could have
@@ -348,7 +468,7 @@ func (s *sight) whole(res string) (bool, error) {
 // cannot see (TestNearIsNoOracle):
 //  1. the table: the caller may get its version, else nothing is named and nothing is read;
 //  2. each conjunct by what it reads, before any row is chosen ([Plan.nearest]): a field of the record, when the get mask of the caller shows
-//     it; another resource, when the caller's list of it is all of it (no scope) and the get mask of it hides nothing; never the stored
+//     it; another resource, when the caller's list of it is all of it (no scope), they may get each and no field is hidden; never the stored
 //     writers. A conjunct told in neither way is not judged, counted or named.
 //
 // The inner questions run the rules on the reader of this refusal: one that allows may set its mask and writes, harmless only because every
@@ -379,8 +499,8 @@ func (j *Judge) name(ctx context.Context, rd model.Reader, p *Plan, in source, r
 				return false, err
 			}
 		}
-		for _, res := range others {
-			if ok, err := s.whole(res); err != nil || !ok {
+		for _, r := range others {
+			if ok, err := s.whole(r.Resource); err != nil || !ok {
 				return false, err
 			}
 		}

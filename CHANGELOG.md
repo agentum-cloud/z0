@@ -86,6 +86,16 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Fixed
 
 - `contrib/audit`: `audit.SQL`, and with it `go run ./z0/trail` of what `z0 init` makes, takes a resource with an edge to one of a module, `identity.User` for example. It said that the target is not a declared resource.
+- A rule that asks for a department says again that an approval is needed: a count of one's own memberships with one more test, `team` is `accounting`, took `_approvable` and `"approvable": true` away from whoever may read their own memberships alone, and with them "Ask for approval" in z0 UI.
+  A row that lets people read their own records is enough now, also for a sum and a list of values ([docs/policy-example.md](docs/policy-example.md#departments), a rule by department as it is written).
+- `_approvable`, `"approvable": true`, `_refused` and `near` could tell a person something of other records that they may not read, when a row counts, sums or lists those. No write was let through by it. It took one of these:
+  - a list that shows them more records than their get does: what a field hidden that way holds;
+  - a count that tests the `writers` of records, which no answer has: who wrote one;
+  - a count on a field that may be empty: whether somebody else has a record with none;
+  - a list that is open while something is true that is not about them: whether it is.
+
+  They are silent there now ([docs/policy-reference.md](docs/policy-reference.md#what-waits-for-the-approval-of-others-is-said)).
+  **If you count the records of who asks by a field that may be empty**, `created_by` or an `Optional()` one, the word goes missing with it: put `{"field": "created_by", "ne": null}` beside the test, in an `all`. What the rule allows stays the same, but that a record with the field empty no longer makes the count uncomputable.
 - An application that is closed as soon as it is open ends without `ERROR outbox: purge failed ... context canceled` in the log.
 - [docs/identity.md](docs/identity.md#the-routes) promised `{Prefix}/token` and `{Prefix}/revoke` also with an `Issuer`, where they are at the root alone, as discovery says. The statement that ends every session names the table and the column that are there. A test runs the SQL of the pages from now on.
 - z0 UI in Safari on a Mac or an iPhone: a list that is turned to its next page begins at its top. It stayed where the button was, for Safari gives no focus to a button that is pressed.

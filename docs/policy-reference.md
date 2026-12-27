@@ -55,8 +55,8 @@ When no deny row fired (or could not be judged), the 403 also carries `near`, wh
 **A condition is told only if the caller could compute its truth by reads it may already make.** One that is not told is not judged, counted or named, whatever its value. A condition is not told when it reads:
 
 - a field of the record the caller's get does not show, directly, or through `$old`, or `$new` on an update or a patch;
-- another resource whose list is not unfiltered for the caller (`all`, no field hidden);
-- `$request.writers`.
+- another resource, unless the caller lists all of it and a get shows them each record with no field hidden;
+- `$request.writers`, or the `writers` of other records.
 
 So `near` (whether it is there, its `row`, its `failed`) is a function of nothing but the told facts and what the 403 says without it (`code`, `decision`, `row`, step-up), the decision whether to name included.
 
@@ -1038,8 +1038,19 @@ Then the table in force judges the write with `$request.approval_request` bound 
 **It grants nothing.** To know it, core asks the whole table once more as for a run whose request the others have approved: a request is cited, the count of its approving votes is met where the vote of somebody else can be one of them, and whatever else reads the approval is unknown.
 So a person whom no vote lets in (the writer of the record, where four eyes are asked) is told nothing, and an unusual row can make the word missing and never false.
 
-**It is missing too where it would tell the person something that they may not read**: a row that hangs on a hidden field, or on a list they may not read whole.
-How many records name the person is no such thing: a count whose one test of them is that a field is `$actor.id`, as the count of their own memberships. A test of any other field of those records is.
+**It is missing too where it would tell the person something that they may not read**: a row that hangs on a hidden field, or on a read of other records that they could not make themselves.
+They could make a count, a sum or a list of values where their rows of that resource, for the list and for the get, show them each record it picks and each field it tests or adds up. The rows in force alone say so, and no record is asked.
+
+Of a record that the read picks, only what the `where` says at its top is known: that a field equals `$actor.id` or a value written out. So a row that asks anything else of the record, a `null` too, takes the word away.
+
+- A field that may be empty counts as known with `{"field": ..., "ne": null}` beside it. One record that has it empty, whoever's it is, makes the whole count [uncomputable](#what-makes-a-where-uncomputable). `created_by` may be empty too.
+- A read that tests the `writers` of records is told to nobody, for no answer has them.
+- A `path` is told to whoever lists all records of the resource it walks.
+- A count whose one test is that such a field is `$actor.id` is always told: it says no more than how many records name the person.
+- A list that a fact of the person opens whole ("whoever is a clerk reads the clerks", a count of records about them) is told where that fact holds.
+- Where people read their own records alone, a row of those records that asks an `$input` too ("who has left reads nothing") takes the word away. Ask the input in the table that counts them.
+
+So the count of one's own memberships in a department is told to whoever may read their own memberships ([departments](policy-example.md#departments)).
 
 And it says that an approval may be needed: where a row hangs on what the person may not see, the word is there also when nobody has to approve.
 
@@ -1060,7 +1071,7 @@ A read that cites the request has the control once the votes allow it, and the c
 
 **It grants nothing, and tells nothing new.** A step stands there only where what the caller may read settles which row refuses it. Whether it stands there says no more than they could compute.
 
-- It is left out where a row that has a part in the answer hangs on a hidden field, on a shown one that is empty and may be hidden, or on records they may not list whole.
+- It is left out where a row that has a part in the answer hangs on a hidden field, on a shown one that is empty and may be hidden, or on a read of other records that they could not make themselves.
   An empty field is shown for sure where the condition that shows it is true and each field it reads has a value: `created_by` is the caller, on a record of their own.
 - It is left out where one row refuses the record as it is and another the record that the step leaves: which of them the 403 names may hang on any other row.
 - It is left out where such a row reads what the request brings, an `Input` of the action: with another value the write may pass.
