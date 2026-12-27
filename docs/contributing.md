@@ -21,7 +21,7 @@ The tests of the root and of each module run two at a time (`Z0_FAST_JOBS=n` set
 
 It runs right after the vet and lint, before any step that costs minutes, in a few seconds and with no PostgreSQL:
 
-- eight cheap tests: the layer rule, the stability pin, the Go API golden, the OpenAPI golden, the three DDL goldens and identity's SQL file in the migrations of `examples/identity`;
+- nine cheap tests: the layer rule, the one home of what is live, the stability pin, the Go API golden, the OpenAPI golden, the three DDL goldens and identity's SQL file in the migrations of `examples/identity`;
 - then `z0vet` over every module of the tree (each `go.mod`).
 
 A red preflight stops the gate before the race tests start. A renamed test fails it too, because each of the eight must pass.

@@ -34,9 +34,9 @@ esac
 exit 0
 `
 
-// preflightCall is the one call of go that bin/check's preflight makes in the root, as stubLog logs it (-v makes the stubs print the eight
+// preflightCall is the one call of go that bin/check's preflight makes in the root, as stubLog logs it (-v makes the stubs print the nine
 // passes the preflight counts).
-const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestStabilityIsComplete|TestTheGoAPIGolden|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden|TestTheExampleMigrationsHoldTheModulesSQL)$ . ./internal/repo ./internal/rest"
+const preflightCall = "go . test -count=1 -v -run ^(TestLayers|TestLiveHasOneHome|TestStabilityIsComplete|TestTheGoAPIGolden|TestOpenAPIGolden|TestDDLGolden|TestEntryDDLGolden|TestTheJoinDDLGolden|TestTheExampleMigrationsHoldTheModulesSQL)$ . ./internal/model ./internal/repo ./internal/rest"
 
 // gateModules are the nested modules of the tree that bin/check vets, lints or tests.
 const gateModules = "internal/z0vet contrib/identity contrib/settings contrib/audit contrib/mail contrib/storage-s3 contrib/ui examples/frontend-server examples/identity examples/oidc-keycloak examples/orders examples/outbox examples/pos-mcp examples/refund examples/memberships examples/relations examples/saas examples/settings-approval examples/erp examples/ui-page"
@@ -487,7 +487,7 @@ func TestCompileBuildsEveryModuleAndRunsNothing(t *testing.T) {
 // TestARedPreflightStartsNoHeavyTest runs the real bin/check in every mode that has the preflight (the full gate, --preflight) in a scratch
 // tree where the root test fails: the only go test that
 // ran is the preflight, the output stops there, and no later step (deadcode, the tests, a module) started. The same for a preflight
-// that passes seven tests of eight (a renamed test drops out of go test -run silently). A green preflight runs once and the gate goes on.
+// that passes eight tests of nine (a renamed test drops out of go test -run silently). A green preflight runs once and the gate goes on.
 func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("sh"); err != nil {
@@ -506,7 +506,7 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 	}{
 		{"full gate", nil, nil, true, "FAIL"},
 		{"preflight", []string{"--preflight"}, nil, true, "FAIL"},
-		{"seven of eight", nil, []string{"SKIP=TestOpenAPIGolden"}, false, "preflight: cheap tests not passed: TestOpenAPIGolden (renamed or removed"},
+		{"eight of nine", nil, []string{"SKIP=TestOpenAPIGolden"}, false, "preflight: cheap tests not passed: TestOpenAPIGolden (renamed or removed"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, stubs := t.TempDir(), t.TempDir()
@@ -544,7 +544,7 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 				t.Errorf("the output does not say %q:\n%s", c.want, out)
 			}
 			args, _ := os.ReadFile(filepath.Join(dir, "log.args"))
-			if lines := strings.Split(strings.TrimSpace(string(args)), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "-count=1 -v -run ^(TestLayers|") || !strings.HasSuffix(lines[0], " . ./internal/repo ./internal/rest") {
+			if lines := strings.Split(strings.TrimSpace(string(args)), "\n"); len(lines) != 1 || !strings.Contains(lines[0], "-count=1 -v -run ^(TestLayers|") || !strings.HasSuffix(lines[0], " . ./internal/model ./internal/repo ./internal/rest") {
 				t.Errorf("want one go test, the preflight, got:\n%s", args)
 			}
 			for _, later := range []string{"deadcode", "go test", "(test)", "bin/scan", "tests, 2 at a time"} {
@@ -580,8 +580,8 @@ func TestARedPreflightStartsNoHeavyTest(t *testing.T) {
 		cmd.Dir = dir
 		cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs, "LOG=" + filepath.Join(dir, "log"), "BREAK=none"}
 		out, err := cmd.CombinedOutput()
-		if err != nil || !strings.Contains(string(out), "bin/check --preflight: ok (8 cheap tests") {
-			t.Fatalf("--preflight with eight passes: err=%v\n%s", err, out)
+		if err != nil || !strings.Contains(string(out), "bin/check --preflight: ok (9 cheap tests") {
+			t.Fatalf("--preflight with nine passes: err=%v\n%s", err, out)
 		}
 		if args, _ := os.ReadFile(filepath.Join(dir, "log.args")); strings.Count(string(args), "\n") != 1 {
 			t.Errorf("--preflight ran more than one go test:\n%s", args)
