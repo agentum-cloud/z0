@@ -4,7 +4,7 @@ Customers, products and orders, with their screens. One person writes an order, 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../docs/screens/order-alice-dark.webp">
-  <img src="../../docs/screens/order-alice-light.webp" width="413" alt="Alice wrote this order, so she gets no Pay. Her screen of the new order SO-2026-0199 has Edit, Cancel, and a menu that holds Delete alone.">
+  <img src="../../docs/screens/order-alice-light.webp" width="413" alt="Alice wrote this order, so she gets no Pay. Her screen of the new order SO-2026-0199 says: not possible for you now, Pay: Four eyes, with a link to the rule. It has Edit, Cancel, and a menu that holds Delete alone.">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../docs/screens/order-bob-dark.webp">
