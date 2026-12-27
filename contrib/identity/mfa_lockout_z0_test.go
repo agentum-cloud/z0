@@ -249,7 +249,7 @@ func TestMFAUncountedRefusals(t *testing.T) {
 	t.Parallel()
 	r, _, tok := mfaUser(t, "ann@example.com")
 	r.enrol(t, tok)
-	r.remove(t, tok, "000000", 403, "invalid_code")
+	r.remove(t, tok, "000000", 409, "authenticator_not_enabled")
 	if n := r.failures(t); n != 0 {
 		t.Fatalf("an unconfirmed factor: %d counted", n)
 	}

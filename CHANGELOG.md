@@ -9,6 +9,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `contrib/identity`: a refresh of a person's own login that asks for fewer scopes is 400 `invalid_scope`, and the refresh token still works. It gave one access token with fewer. Make a key for a program that is to do less, or let it be a client, whose refresh may ask for fewer as before.
   A program that sends the same `scope` at every refresh is refused from the second refresh after a release that adds an action; one that asked for fewer before the upgrade, at its first refresh after it. Leave `scope` out.
 - `contrib/identity`: so a login has no way left to a plugin's own route, one that overrides no action: `scope=routes:<ID>` at a refresh took a person there. Nor has it one to a row that asks for a name in `$request.scopes`, or past a Hook that asks for one ([docs/auth.md](docs/auth.md#scopes-a-hook-asks-the-client-steps-up)): a login holds no name, so it cannot answer their 403. For people, declare an action on a resource and serve it by the route ([docs/plugins.md](docs/plugins.md#routes)); for a program, make a key.
+- `contrib/identity`: `POST /users/{id}/regenerate_recovery_codes` with no second factor on is 409 `factor_not_enabled`, where it was `authenticator_not_enabled`. A person with a passkey alone was refused, and gets codes now. `remove_authenticator` with no authenticator on is 409 `authenticator_not_enabled`, where it was 403 `invalid_code`.
+- `contrib/identity`: `confirm_authenticator` answers an empty `recovery_codes` to a person who has unused ones, by a passkey. A program that shows the codes says then that the person keeps those they have.
+- `contrib/identity`: a mail has a new purpose, `recovery_codes_made` (`PurposeRecoveryCodesMade`). `MailText` has its words. A Transport with words of its own needs them, and a table of `mail` that lists the purposes admits it: until then a factor is added as before, and new codes on their own are refused ([docs/identity.md](docs/identity.md#when-a-message-can-be-lost)).
+- `contrib/identity`: an application that writes the page `recovery_codes` itself (`WithPageHandler`) is asked for it after a person's first passkey too.
 
 ### Added
 
@@ -18,6 +22,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - [Deploy](docs/deploy.md), for whoever never did: the image and the variables of a server, the order of a release, what takes two of them, and the way back. A test runs its commands.
 - `contrib/identity`: an application moves to another address and its people keep their passkeys (Experimental, [docs/identity.md](docs/identity.md#an-application-that-moves-to-another-address)). `identity.WithPasskeys("old.example.app", "https://new.example.com", "https://old.example.app")`
   takes origins of other sites, five at most, and the application then answers `GET /.well-known/webauthn` with them, which browsers ask the old address for (WebAuthn Level 3, 5.11). It was refused at the start. Name only what is yours: whoever can write a page there can sign in as who uses a passkey on it.
+- `contrib/identity`: recovery codes are the person's and no longer the authenticator's ([docs/identity.md](docs/identity.md#the-recovery-codes)). A first passkey brings ten, shown once (`recovery_codes` in the answer of `add_passkey`, and a page of the account), so who loses the one phone gets in with the password and a code, and no administrator.
+  They stay for as long as any second factor is on, go with the last one, and each new set is told by a mail. Whoever had only passkeys before has none until they make some on their account. A row that must not take a code asks `hwk` in `$request.amr`.
 
 ### Changed
 
@@ -33,6 +39,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Database
 
 - `contrib/identity`: the table `token` has a new column, which `migrate diff` writes: `ALTER TABLE "token" ADD COLUMN "whole" boolean NULL;`. Apply it before the new release starts. The release that still runs works beside it, and no row is rewritten.
+- `contrib/identity`: the module's SQL file changed, two functions of it, which `migrate diff` writes; no table changes and no row is rewritten. Apply it before the new release starts. The release that still runs works beside it: it takes no code of a person with passkeys alone yet, and who removes an authenticator there loses the codes with it, as before. A program of the release of before that is started after it refuses the new functions: to go back, its own `migrate diff` writes the old ones again.
 
 ## v0.8.0 - 2026-12-27
 

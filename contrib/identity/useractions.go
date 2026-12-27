@@ -37,8 +37,8 @@ func matchOffboard(_ context.Context, r z0.Request) []string {
 // invitation, and for an
 // action of an administrator on a user (disable, end_sessions or reset_factors), run after its commit
 // (at least once). The action ended its credentials AT the commit, by the marks every verifier reads (sessions_valid_after, factors_reset_at), and the
-// trigger users_cut_tokens revoked the tokens (and so ended the records of their sessions) in the same transaction; a factor reset deleted the factor,
-// its codes, the keys, the grants and the links in it too ([Identity.resetFactorsOf]). This only deletes the open codes under the marks, read now, never
+// trigger users_cut_tokens revoked the tokens (and so ended the records of their sessions) in the same transaction; a factor reset deleted the factors,
+// the recovery codes, the keys, the grants and the links in it too ([Identity.resetFactorsOf]). This only deletes the open codes under the marks, read now, never
 // from the event's action, so a repeated, late or reordered delivery removes only what is dead at that moment and a newer code stays.
 func (m *Identity) collect(ctx context.Context, _ http.Handler, e z0.Event) error {
 	switch {
@@ -139,7 +139,8 @@ func versionFault(r *http.Request, rec map[string]any) int {
 }
 
 // resetFactorsOf is the whole factor reset of the user id in dtx, the transaction of the action: the action (the Hook raises factors_reset_at above
-// every row of the user), then the factor and its recovery codes deleted, then the user's keys, grants and links ([Identity.cutRows]). The user row is
+// every row of the user), then the authenticator deleted, then the user's keys, grants and links ([Identity.cutRows]); the recovery codes go
+// with the last factor (identity.mfa_summary). The user row is
 // written first: the triggers of mfa and recovery write it too, so every writer of a user's factor takes it first (lockUser). It
 // says whether the user had a factor (an enrolment of the authenticator, or a factor on: the authenticator or a passkey): the person is told then.
 // The passkeys go with the keys, the grants and the links (cutRows), each below the cut by its floor.
@@ -152,9 +153,6 @@ func (m *Identity) resetFactorsOf(dtx z0.Tx, id string) (had bool, err error) {
 		return false, err
 	}
 	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM mfa WHERE user_id = $1`, id); err != nil {
-		return false, err
-	}
-	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM recovery WHERE user_id = $1`, id); err != nil {
 		return false, err
 	}
 	// Law: Offboard.cut_all_or_nothing

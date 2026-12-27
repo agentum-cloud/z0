@@ -28,7 +28,7 @@ func (m *Identity) routes() []z0.Route {
 		Method:   http.MethodPost,
 		Path:     "/users/{id}/reset_factors",
 		ID:       "reset_factors_user",
-		Summary:  "An administrator removes the user's second factor and recovery codes: the user's keys, consents and links of before are deleted with them",
+		Summary:  "An administrator removes the user's second factors, the passkeys too, and their recovery codes: the user's keys, consents and links of before are deleted with them",
 		Status:   http.StatusNoContent,
 		AsksRows: true,
 		Handler:  http.HandlerFunc(m.resetFactors),
@@ -101,7 +101,7 @@ func (m *Identity) ownRoutes() []z0.Route {
 
 // factorRoutes are the overrides of the second factor of a user, each on the caller's own record (a person's login, no Via): the answer of
 // enrol_authenticator holds the secret and the otpauth link, shown once; confirm_authenticator and regenerate_recovery_codes answer the recovery codes, a list of
-// strings (z0.Strings: for an Answer only), once.
+// strings (z0.Strings: for an Answer only), once; confirm_authenticator none to a person who has some.
 func (m *Identity) factorRoutes() []z0.Route {
 	post := http.MethodPost
 	return []z0.Route{{
@@ -110,15 +110,15 @@ func (m *Identity) factorRoutes() []z0.Route {
 		Body:    enrolBody, Answer: z0.Body{z0.String("secret"), z0.String("uri")}, Handler: http.HandlerFunc(m.mfaEnrol),
 	}, {
 		Method: post, Path: "/users/{id}/confirm_authenticator", ID: "confirm_authenticator_user",
-		Summary: "Confirm the new authenticator with its first code: the recovery codes are answered once as recovery_codes",
+		Summary: "Confirm the new authenticator with its first code: the recovery codes made with it are answered once as recovery_codes, an empty list for a person who has some",
 		Body:    confirmBody, Answer: z0.Body{z0.Strings("recovery_codes")}, Handler: http.HandlerFunc(m.mfaConfirm),
 	}, {
 		Method: post, Path: "/users/{id}/remove_authenticator", ID: "remove_authenticator_user", Status: http.StatusNoContent,
-		Summary: "Remove the second factor, against a code of the authenticator or a recovery code",
+		Summary: "Remove the authenticator, against a code of it or a recovery code; the passkeys stay",
 		Body:    removeBody, Handler: http.HandlerFunc(m.mfaRemove),
 	}, {
 		Method: post, Path: "/users/{id}/regenerate_recovery_codes", ID: "regenerate_recovery_codes_user",
-		Summary: "Make new recovery codes, the old ones void: they are answered once as recovery_codes, from a login that used the second factor",
+		Summary: "Make new recovery codes for a person with a second factor on, an authenticator or a passkey, the old ones void: they are answered once as recovery_codes, from a login that used one",
 		Body:    enrolBody, Answer: z0.Body{z0.Strings("recovery_codes")}, Handler: http.HandlerFunc(m.mfaRegenerate),
 	}}
 }
@@ -142,7 +142,8 @@ func (m *Identity) passkeyRoutes() []z0.Route {
 	}, {
 		Method: post, Path: "/users/{id}/add_passkey", ID: "add_passkey_user", Status: http.StatusCreated,
 		Summary: "Register a passkey with the answer of the authenticator (WebAuthn RegistrationResponseJSON, and an optional name of at most 100 characters)",
-		Answer:  z0.Body{z0.String("passkey_id").NotEdge().Comment("The id of the passkey made.")}, Handler: http.HandlerFunc(m.addPasskey),
+		Answer: z0.Body{z0.String("passkey_id").NotEdge().Comment("The id of the passkey made."),
+			z0.Strings("recovery_codes").Comment("The recovery codes made with it, shown once; an empty list for a person who has unused ones.")}, Handler: http.HandlerFunc(m.addPasskey),
 	}}
 }
 
@@ -181,13 +182,13 @@ func (m *Identity) signInRoutes() []z0.Route {
 	return []z0.Route{
 		withBody(signupBody, public(post, p+"/signup", "signup", "Sign up (when the application, or the client the body names, allows it) with a password or another provider's proof; the answer is the same for a new and a known address", http.StatusAccepted, m.signup, "create_user")),
 		withBody(credentialsBody, public(post, p+"/login", "login", "Log in with an email and a password; a user with a second factor is answered 401 mfa_required with a challenge", 0, m.login, "create_session")),
-		withBody(mfaLoginBody, public(post, p+"/login/mfa", "login_mfa", "The second step of a login: the challenge with a code of the authenticator or with a recovery code", 0, m.loginMFA, "create_session")),
+		withBody(mfaLoginBody, public(post, p+"/login/mfa", "login_mfa", "The second step of a login: the challenge with a code of the authenticator or with a recovery code, which a person with only passkeys has too", 0, m.loginMFA, "create_session")),
 		withBody(passkeyOptionsBody, public(post, p+"/login/passkey/options", "login_passkey_options", "The options of a sign-in with a passkey (WebAuthn PublicKeyCredentialRequestOptionsJSON), the same for everybody but the challenge; with the challenge of a login's second step, for that step", 0, m.passkeyOptions)),
 		public(post, p+"/login/passkey", "login_passkey", "Sign in with a passkey (WebAuthn AuthenticationResponseJSON), or, with the challenge of a login's second step, answer it", 0, m.passkeyLogin, "create_session"),
 		withBody(enrolChallengeBody, public(post, p+"/login/mfa/enrol", "login_mfa_enrol", "Set up the second factor a login is refused for: the secret of a new authenticator and its otpauth link", http.StatusCreated, m.loginEnrol)),
 		withBody(enrolConfirmBody, public(post, p+"/login/mfa/enrol/confirm", "login_mfa_enrol_confirm", "Confirm the new authenticator with its first code: the pair of the login and the recovery codes, shown once", 0, m.loginEnrolConfirm, "confirm_authenticator_user", "create_session")),
 		withBody(otpBody, public(post, p+"/otp", "otp", "Ask for a code by mail, to verify an address or to reset a password; the answer is the same for every address", http.StatusAccepted, m.otp)),
-		withBody(verifyBody, public(post, p+"/otp/verify", "otp_verify", "Prove an address with the code of a mail: verify an address, reset a password or complete a change of address", 0, m.otpVerify, "verify_email_user", "confirm_email_change_user")),
+		withBody(verifyBody, public(post, p+"/otp/verify", "otp_verify", "Prove an address with the code of a mail: verify an address, reset a password or complete a change of address. After a reset, a person with one recovery code left signs in with the new password and gives it there: a login that began with a mail changes no credential", 0, m.otpVerify, "verify_email_user", "confirm_email_change_user")),
 		withBody(inviteBody, public(post, p+"/invitations/accept", "accept_invitation_by_token", "Accept an invitation with the token of its mail; no session is started", http.StatusNoContent, m.acceptInvitation, "accept_invitation")),
 	}
 }

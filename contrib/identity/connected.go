@@ -198,8 +198,8 @@ func answered(err error, what string) bool {
 // takes no return, and the setting up ends on this page again.
 type accountPage struct {
 	CSRF, Email   string
-	Factor        bool // a second factor is on
-	Authenticator bool // it is, or one of them is, the authenticator, which the recovery codes belong to
+	Factor        bool // a second factor is on: the person has recovery codes, or can make some
+	Authenticator bool // it is, or one of them is, the authenticator
 	CodesLeft     int
 	SetsUp        bool
 	PasswordHref  string
@@ -220,7 +220,7 @@ var accountNotices = map[string]string{
 	"removed":  "The passkey is removed. If your password manager or your device still offers it, delete it there too.",
 }
 
-// Lone says the person's one second factor is one passkey: without it nobody but an administrator lets them in again.
+// Lone says the person's one second factor is one passkey: without it only a recovery code lets them in, or an administrator.
 func (p accountPage) Lone() bool { return len(p.Passkeys) == 1 && !p.Authenticator }
 
 // May is what the application may do, in words.

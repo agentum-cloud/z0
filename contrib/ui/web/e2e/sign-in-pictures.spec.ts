@@ -21,6 +21,26 @@ const SHOTS: readonly SignInPage[] = [
     },
   },
   {
+    name: 'recovery-codes-of-a-passkey',
+    show: async (page) => {
+      await authenticator(page)
+      await signIn(page, await person(page))
+      await page.goto('/account/passkey')
+      await page.getByRole('button', { name: 'Make the passkey' }).click()
+      await heading(page, 'Keep your recovery codes')
+    },
+  },
+  {
+    name: 'account-with-a-passkey-and-codes',
+    show: async (page) => {
+      await authenticator(page)
+      await signIn(page, await person(page))
+      await makePasskey(page, 'My phone')
+      await page.goto('/account')
+      await expect(page.getByText('10 left.')).toBeVisible()
+    },
+  },
+  {
     name: 'app',
     show: async (page) => {
       await signIn(page, await person(page))

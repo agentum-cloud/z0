@@ -306,10 +306,10 @@ func TestAStaleEnrolChallengeServesNothingAfterAPasskey(t *testing.T) {
 		t.Fatal("no factor on after the passkey: the test would prove nothing")
 	}
 	r.call(t, "POST", "/auth/login/mfa/enrol", "", `{"challenge":"`+late+`"}`, 409, "factor_enabled")
-	before := r.count(t, issuedSQL)
+	before, codes := r.count(t, issuedSQL), r.factorState(t)
 	r.confirmWith(t, early, r.code(t, secret, 0), 401, "invalid_code")
-	if n := r.count(t, `SELECT count(*) FROM mfa WHERE confirmed_at IS NOT NULL`) + r.count(t, `SELECT count(*) FROM recovery`); n != 0 || r.count(t, issuedSQL) != before {
-		t.Errorf("a stale challenge enrolled: %d confirmed factors or recovery codes, %d issued", n, r.count(t, issuedSQL)-before)
+	if n := r.count(t, `SELECT count(*) FROM mfa WHERE confirmed_at IS NOT NULL`); n != 0 || r.factorState(t) != codes || r.count(t, issuedSQL) != before {
+		t.Errorf("a stale challenge enrolled: %d confirmed factors, or other recovery codes, %d issued", n, r.count(t, issuedSQL)-before)
 	}
 }
 

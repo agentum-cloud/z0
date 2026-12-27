@@ -37,7 +37,7 @@ token        a token row: digest (unique), kind, family, actor_id → users, ses
              principal_kind, via, client_id, (provider) grant_id → oauth_grants and oauth_client_id → oauth_clients; its end is its soft delete
 otp          a code mailed to an address: id_digest (unique), code_digest, user_id → users, email, purpose, attempts, expires_at, used_at, ...
 mfa          the second factor: user_id → users (unique), secret (a Secret: sealed by core, through Tx.Seal and Tx.Open), last_step, failures, ...
-recovery     the recovery codes: user_id → users, digest (unique with the user), used_at
+recovery     the recovery codes of a person with a second factor on: user_id → users, digest (unique with the user), used_at
 password     user_id → users (unique), hash (argon2id), changed_at
 attempt      the throttle: key, at
 proof_used   the used proofs of a door: digest (unique), expires_at
@@ -330,7 +330,7 @@ and `/email`, and the same for an address that has no user. A later send never c
   - **The guess.** ONE statement counts and judges it: at most 3 judged per challenge, one success, bound to the challenge, the address and exactly the purpose.
     Every refusal (wrong, used, expired, another address or purpose, no user) is the same 401 `invalid_code`; 429 after 5 guesses of a pair.
   - **`verify`** marks the address verified and answers a login: 200 with a pair of tokens, method `email`; 401 `mfa_required` for a user with a second factor.
-  - **`reset`** sets the password, verifies the address, revokes **every** token and key, ends every other open code and answers a login, or 401 `mfa_required` for a user with a second factor: an authenticator and the passkeys stay.
+  - **`reset`** sets the password, verifies the address, revokes **every** token and key, ends every other open code and answers a login, or 401 `mfa_required` for a user with a second factor: an authenticator, the passkeys and the recovery codes stay.
   - **`change`** swaps the address of the user who asked for it (stored in lower case, as core's Email keeps it; 204, no session) and tells the **old** address.
     If another user has the address by then it is a 409 `email_taken`, after the proof, and the code is spent.
 - `POST /users/{id}/change_password` `{"current"?,"new"}` answers 204. It is an override of the action `change_password`, judged by the row `identity-own-user`.
@@ -338,7 +338,7 @@ and `/email`, and the same for an address that has no user. A later send never c
   - It needs the current password OR a login within the last 10 minutes (`auth_time`, which a refresh copies and never renews; a token with none is stale).
     Else it is 401 `insufficient_user_authentication`, the step-up of RFC 9470 with `max_age="600"`. A user with no password sets one this way when the login is fresh.
   - It sets `credentials_changed_at` as a reset does (Lean `credReset`), so the user's API keys, OAuth grants and links to other providers' sign-ins made before it end.
-  - It revokes the user's **other** sessions (the caller's family stays), ends the user's open codes and tells the address (`password_changed`). The authenticator and the passkeys stay as second factors, as at a reset.
+  - It revokes the user's **other** sessions (the caller's family stays), ends the user's open codes and tells the address (`password_changed`). The authenticator, the passkeys and the recovery codes stay, as at a reset.
 - `POST /users/{id}/request_email_change` (Bearer, access token; the override of `request_email_change`, the same row and the same id rule) `{"email","current"?}`, the same freshness rule: 202 `{"challenge","expires_in"}` whether the new
   address is free or taken (for a taken one the row has no user and no mail is sent). The code goes to the NEW address; `POST /otp/verify`
   with purpose `change` completes it, but only while the session that asked for it is alive.
@@ -363,10 +363,10 @@ password) keeps the password: that is the honest path. A reset replaces the pass
 
 ## The second factor
 
-TOTP and recovery codes, asked on every path that ends in a login.
+TOTP, passkeys and one set of recovery codes for the person, asked on every path that ends in a login.
 
 A person manages their factor with four overrides of the user, `POST /users/{id}/enrol_authenticator`, `confirm_authenticator`, `remove_authenticator` and `regenerate_recovery_codes`, and reads its state on the user.
-Only a person's own login may; `confirm_authenticator` and `regenerate_recovery_codes` answer `recovery_codes`.
+Only a person's own login may; `confirm_authenticator`, `regenerate_recovery_codes` and `add_passkey` answer `recovery_codes`.
 
 The routes, the answers, `amr`, the written deviations and the admin's reset of a factor (`reset_factors`) are in [docs/identity.md](../../docs/identity.md#the-second-factor).
 

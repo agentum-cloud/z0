@@ -44,11 +44,14 @@ import (
 // row of z0_owner, a scan of the small table: one relation lock), the read that makes a declaration racing the delete a conflict of it
 // (Accounts.handover_disable_race).
 //
+// The recovery codes of a person with passkeys raised it by one (the bound 37, measured 37), on purpose: the cascade ends the passkey, the last factor, and
+// identity.mfa_summary then looks for the codes that end with it. A person with an authenticator had this read before.
+//
 // The counts hold at max_pred_locks_per_transaction = measuredPredLocks (the gate's server); on another server the test is skipped.
 var siReadBound = map[string]int{
 	"login":       18,
 	"refresh":     20,
-	"user delete": 36,
+	"user delete": 37,
 }
 
 // measuredPredLocks is the max_pred_locks_per_transaction the bounds were measured at.

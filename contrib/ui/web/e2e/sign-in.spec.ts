@@ -131,9 +131,9 @@ test('a passkey signs in alone and as the second step, and after a new password 
   await signOut(page)
   await forgot(page, who.email)
   await heading(page, 'Choose a new password')
-  await expect(page.getByText('Passkeys and an authenticator app stay')).toBeVisible()
+  await expect(page.getByText('Passkeys, an authenticator app and recovery codes stay')).toBeVisible()
   await reset(page, await mailed(page, who.email, 'reset'), ANOTHER)
-  await expect(page.getByRole('status')).toContainText('If you have a passkey or an authenticator app, you are asked for it after the password.')
+  await expect(page.getByRole('status')).toContainText('If you have a passkey or an authenticator app, you are asked for one of them, or for a recovery code, after the password.')
   await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
   await expect(page.getByRole('alert')).toContainText('After a password reset or change, sign in with the new password first')
   await password(page, who, ANOTHER)
@@ -149,7 +149,7 @@ test('a passkey signs in alone and as the second step, and after a new password 
 
   // a change of the password: this browser stays signed in, and the next sign-in asks for the passkey after the new password
   await page.goto('/account/password')
-  await expect(page.getByText('Passkeys and an authenticator app stay')).toBeVisible()
+  await expect(page.getByText('Passkeys, an authenticator app and recovery codes stay')).toBeVisible()
   await change(page, ANOTHER, PASSWORD)
   await heading(page, 'Your account')
   await page.goto('/app/notes')

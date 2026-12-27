@@ -201,7 +201,8 @@ func (m *Identity) passkeyBegin(w http.ResponseWriter, r *http.Request) {
 // passkeyAdd is POST /account/passkey: POST /users/{id}/add_passkey of the person of the browser session, with what the script made of the options. The
 // script sends none when the options were refused, or their login has ended: they are asked for once more here, for what the refusal says to a person. A form
 // with no credential that is not refused leaves a challenge nobody gets, as a begin_passkey nobody finishes does: it needs the same fresh login, and goes
-// at the prune.
+// at the prune. The codes drawn with a passkey are in this answer alone, which no cache keeps: the page of the codes, from which the person goes on to the
+// account.
 func (m *Identity) passkeyAdd(w http.ResponseWriter, r *http.Request) {
 	bs, _, _, ok := m.accountPost(w, r)
 	if !ok {
@@ -217,14 +218,34 @@ func (m *Identity) passkeyAdd(w http.ResponseWriter, r *http.Request) {
 	s := hear(act)
 	switch s.status {
 	case http.StatusCreated:
+		if codes := s.codes(); len(codes) > 0 {
+			m.page(w, r, Page{Name: "recovery_codes", Status: http.StatusOK, Request: accountPath + "?notice=passkey", Codes: codes})
+			return
+		}
 		redirectSeeOther(w, accountPath+"?notice=passkey")
 	case http.StatusOK: // options, and nothing made of them
 		m.showNewPasskey(w, r, bs, http.StatusBadRequest, name, "The passkey was not made. Try again.")
 	default:
+		if s.word("code") == passkeyBad.code && m.madeBefore(r.Context(), bs.actor, in.RawID) {
+			m.render(w, http.StatusConflict, "enrolled", accountPath)
+			return
+		}
 		if fault, answered := m.refusal(w, r, s); !answered {
 			m.showNewPasskey(w, r, bs, s.status, name, fault)
 		}
 	}
+}
+
+// madeBefore says the credential of the id is a passkey of the person already: the form of its registration was sent again (the page of the codes loaded
+// anew, an answer that was lost), and its challenge is spent. The codes were in the first answer. A failed read is a no.
+func (m *Identity) madeBefore(ctx context.Context, actor, rawID string) (made bool) {
+	id, err := webauthn.Base64(rawID)
+	if err != nil {
+		return false
+	}
+	err = m.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM passkey_credential c JOIN passkeys p ON p.id = c.passkey_id
+		WHERE c.credential_digest = $1 AND p.user_id = $2 AND p.deleted_at IS NULL)`, credentialDigest(id), actor).Scan(&made)
+	return err == nil && made
 }
 
 // listed is the passkey id of the person among those the account lists, for a page about it. It answers itself when it is none of them.
@@ -341,7 +362,7 @@ func (m *Identity) showRemove(w http.ResponseWriter, r *http.Request, bs bsessio
 	v := formView{Title: "Remove this passkey?", Intro: "“" + k.Name + "” will not sign you in any more. This cannot be undone: to use that device again, you make a new passkey on it.",
 		Fault: fault, Action: passkeyRemove, Button: "Remove it", Link: accountPath, LinkText: "Keep it", Hidden: map[string]string{"id": k.ID}, Once: true}
 	if alone && !authenticator {
-		v.After = "It is your only second factor. Without it, whoever learns your password can sign in with that alone."
+		v.After = "It is your only second factor. Without it, whoever learns your password can sign in with that alone. Your recovery codes end with it."
 	}
 	m.form(w, r, status, v)
 }
@@ -413,16 +434,25 @@ func (m *Identity) removePasskey(w http.ResponseWriter, r *http.Request, p z0.Pr
 
 // ---- the recovery codes of the account ----
 
-// showCodes shows the page that makes new recovery codes. Somebody with no authenticator has none, and is led to the account.
+// codes are the recovery codes of an answer, none for one that has none.
+func (s *said) codes() []string {
+	var out struct {
+		Codes []string `json:"recovery_codes"`
+	}
+	_ = json.Unmarshal(s.body.Bytes(), &out)
+	return out.Codes
+}
+
+// showCodes shows the page that makes new recovery codes. Somebody with no second factor has none, and is led to the account.
 func (m *Identity) showCodes(w http.ResponseWriter, r *http.Request, bs bsession, status int, fault string) {
-	switch _, authenticator, left, err := m.factorState(r.Context(), bs.actor); {
+	switch on, _, left, err := m.factorState(r.Context(), bs.actor); {
 	case err != nil:
 		m.busyPage(w, err)
-	case !authenticator:
+	case !on:
 		redirectSeeOther(w, accountPath)
 	default:
 		m.form(w, r, status, formView{Title: "Make new recovery codes", Fault: fault, Action: accountCodes, Button: "Make new recovery codes", Link: accountPath, LinkText: "Back to your account", Once: true,
-			Intro: fmt.Sprintf("If you lose your phone, a recovery code signs you in once, after your password. You have %d left.", left),
+			Intro: fmt.Sprintf("If you lose your phone or your passkey, your password and a recovery code sign you in, each code once. You have %d left.", left),
 			After: "You get 10 new ones, shown once. The codes you have now stop working at that moment."})
 	}
 }
@@ -442,13 +472,10 @@ func (m *Identity) codesSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s := hear(func(w http.ResponseWriter) { m.newCodes(w, r, m.who(bs), bs.id, "") })
-	var out struct {
-		Codes []string `json:"recovery_codes"`
-	}
 	switch {
-	case s.status == http.StatusOK && json.Unmarshal(s.body.Bytes(), &out) == nil:
-		m.page(w, r, Page{Name: "recovery_codes", Status: http.StatusOK, Request: accountPath, Codes: out.Codes, Renewed: true})
-	case s.word("code") == authenticatorNotEnabled.code:
+	case s.status == http.StatusOK:
+		m.page(w, r, Page{Name: "recovery_codes", Status: http.StatusOK, Request: accountPath, Codes: s.codes(), Renewed: true})
+	case s.word("code") == factorNotEnabled.code:
 		redirectSeeOther(w, accountPath)
 	default:
 		if fault, answered := m.refusal(w, r, s); !answered {

@@ -159,7 +159,7 @@ func (m *Identity) notice(tx z0.Tx, msg Message) error {
 }
 
 // tellDo runs fn in one [z0.Do] as auth, for a security write that a notice reports and that must never roll back for it (a wrong code's count
-// and its lock, the cleanup of a factor reset). fn queues the notice by tell, which writes it as [Identity.notice] does, in
+// and its lock, the cleanup of a factor reset, a factor added when the notice of the codes drawn with it is refused: [firstCodes]). fn queues the notice by tell, which writes it as [Identity.notice] does, in
 // the same transaction: a write that commits has its notice row and a failure before the COMMIT leaves neither, with one commit. When
 // the notice fails (a refusal of the rows, an error of its write) the Do fails with it, and fn runs once more in a Do of its own with tell
 // writing nothing, so the write commits without its notice; the failure is an error in the log.

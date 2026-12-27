@@ -228,10 +228,10 @@ func (m *Identity) confirmEnrol(r *http.Request, challenge, code string, issue f
 		return out, loginThrottled, retry, nil
 	}
 	d, tries, idle := z0.DigestOf(challenge), m.acct.loginMaxFailures.Get(ctx), m.idle(ctx)
-	shown, digests := newRecovery()
 	var email string
+	var shown []string
 	var done bool
-	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error { // the action confirm_authenticator of the user is the module's confirmed fact (no row), for the person's own record
+	err = m.tellDo(ctx, z0.AsHandler(m.self), func(dtx z0.Tx, tell func(Message) error) error { // the action confirm_authenticator of the user is the module's confirmed fact (no row), for the person's own record
 		tx := dtx.SQL()
 		email, done = "", false
 		var amr string
@@ -260,7 +260,7 @@ func (m *Identity) confirmEnrol(r *http.Request, challenge, code string, issue f
 			return cmp.Or(e, errSpent)
 		}
 		var found bool
-		if email, found, e = m.confirmFactor(ctx, dtx, userID, step, digests); e != nil || !found {
+		if email, shown, found, e = m.confirmFactor(ctx, dtx, userID, step, locale(r), tell); e != nil || !found {
 			return cmp.Or(e, errSpent)
 		}
 		if e = issue(dtx, userID, joinedAMR(strings.Fields(amr))); e != nil { // the rows may have changed since the challenge: nothing above is kept; they are asked on the Do's context, so a row reading the factor just written sees it

@@ -341,7 +341,8 @@ type registrationIn struct {
 // user and to the session of the caller's token: a challenge begun by another session, of the same user too, serves nothing), the
 // credential-write check runs in the same snapshot, the response is verified (§7.1: the client data, the authenticator data with UV, the
 // key and its algorithm), the credential id must be registered nowhere (a deleted passkey's included), the passkey is made above the user's cut
-// K, the rows judge the action, and the person is told. 201 {passkey_id}; a refused answer is 400 invalid_passkey, an id registered already 409
+// K, the rows judge the action, and the person is told. A person with no unused recovery code gets a set with it ([firstCodes]), for the day the passkey is
+// lost. 201 {passkey_id, recovery_codes}, the codes an empty list for one who has some; a refused answer is 400 invalid_passkey, an id registered already 409
 // passkey_registered, a stale login the 401 step-up, a login of one factor while a factor is on 403 mfa_login_required.
 //
 // Law: Passkey.stored_by_owner
@@ -379,7 +380,8 @@ func (m *Identity) registerPasskey(w http.ResponseWriter, r *http.Request, p z0.
 	}
 	ctx, c := r.Context(), caller{id: p.Actor, tokenID: tokenID}
 	var id string
-	done, refused := m.callerTx(w, r, c, true, passkeyWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
+	var codes []string
+	done, refused := m.callerTell(w, r, c, true, passkeyWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow, tell func(Message) error) (*factorNo, error) {
 		tx := dtx.SQL()
 		id = ""
 		if e := lockUser(ctx, tx, c.id); e != nil {
@@ -431,6 +433,9 @@ func (m *Identity) registerPasskey(w http.ResponseWriter, r *http.Request, p z0.
 		if _, e := tx.Exec(ctx, passkeyFlags, id, cred.BS); e != nil {
 			return nil, e
 		}
+		if codes, e = firstCodes(dtx, c.id, email, locale(r), tell); e != nil { // after the passkey, which turned the factor on
+			return nil, e
+		}
 		return nil, m.notice(dtx, Message{To: email, Purpose: PurposeFactorAdded, Locale: locale(r)}) // in the transaction of the passkey: never lost
 	})
 	switch {
@@ -438,8 +443,7 @@ func (m *Identity) registerPasskey(w http.ResponseWriter, r *http.Request, p z0.
 		m.event(r, "passkey", "refused", "user", c.id)
 	case done:
 		m.event(r, "passkey", "ok", "user", c.id, "passkey", id)
-		w.Header().Set("Cache-Control", "no-store")
-		writeJSON(w, http.StatusCreated, map[string]string{"passkey_id": id})
+		writeJSON(w, http.StatusCreated, map[string]any{"passkey_id": id, "recovery_codes": codes})
 	}
 }
 

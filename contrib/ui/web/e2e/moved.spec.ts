@@ -24,7 +24,7 @@ async function makeAt(page: Page, address: string): Promise<void> {
   await page.goto(`${address}/login?return=%2Faccount%2Fpasskey`)
   await password(page, who)
   await page.getByRole('button', { name: 'Make the passkey' }).click()
-  await expect(page.getByRole('status')).toContainText('Your passkey is ready.')
+  await heading(page, 'Keep your recovery codes')
 }
 
 for (const [made, used] of [[OLD, NEW], [NEW, OLD]] as const) {

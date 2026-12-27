@@ -41,7 +41,7 @@ func (User) Fields() []z0.Field {
 		z0.Time("email_verified_at").Optional().Immutable(),
 		z0.Time("disabled_at").Optional().HookSet().Comment("Set: the user cannot log in. The module's actions disable and enable set and clear it."),
 		z0.Time("mfa_confirmed_at").Generated().Comment("The newest confirmation of the user's live second factors (the authenticator confirmed, each passkey not deleted), empty when none is on: kept by a trigger of the database after every write of a factor and every mark, read-only to the API. A row of session reads it with count(user ...)."),
-		z0.Int("recovery_codes_left").Generated().Comment("How many recovery codes of the second factor are unused: kept by a trigger of the database; empty when none is left."),
+		z0.Int("recovery_codes_left").Generated().Comment("How many recovery codes of the person are unused, while a second factor is on, an authenticator or a passkey: kept by a trigger of the database; empty when none is left."),
 		z0.Time("authenticator_confirm_until").Generated().Comment("The instant an enrolled and not yet confirmed authenticator stops waiting for its code (identity.mfa.confirm_ttl from the enrolment): kept by a trigger of the database; empty when no enrolment is half done. An instant that has passed means not pending: compare it with now."),
 		z0.Time("authenticator_locked_until").Generated().Comment("The instant the authenticator's codes stop being refused, after too many wrong ones: kept by a trigger of the database; empty when never locked. An instant that has passed means not locked: compare it with now (a recovery code clears it at once)."),
 		z0.Time("credentials_changed_at").Optional().Immutable().Comment("The instant of the last change that ends the user's keys, consents and links (a password change or reset, the proof of an address that had a password): the module's, read-only. A key, a consent or a link made before it does not authenticate."),
@@ -90,11 +90,11 @@ func (User) Actions() []z0.Action {
 		z0.Act(userActionConfirmAuthenticator).Comment("An authenticator was confirmed with its first code (mfa_confirmed_at follows it). The module's route POST /users/{id}/confirm_authenticator (an override, Only) and the confirmation of a login's enrolment make it; it is a fact the module checked (Confirms), so no row judges it."),
 		z0.Act(userActionRemoveAuthenticator).Comment("The authenticator was removed, against a code or a recovery code (mfa_confirmed_at follows it). The module's route POST /users/{id}/remove_authenticator (an override, Only); a fact the module checked (Confirms), so no row judges it."),
 		z0.Act(userActionBeginPasskey).Comment("A person asked for the options of a new passkey (WebAuthn Level 3 PublicKeyCredentialCreationOptionsJSON): the module's route POST /users/{id}/begin_passkey (an override, Only), judged by the rows. The challenge is bound to the user and to the session that asked."),
-		z0.Act(userActionAddPasskey).Comment("A person registered a passkey with the answer of their authenticator (RegistrationResponseJSON): the module's route POST /users/{id}/add_passkey (an override, Only), judged by the rows. The module makes the passkey."),
+		z0.Act(userActionAddPasskey).Comment("A person registered a passkey with the answer of their authenticator (RegistrationResponseJSON): the module's route POST /users/{id}/add_passkey (an override, Only), judged by the rows. The module makes the passkey, and recovery codes with it for a person who has none, answered once and in no record."),
 		z0.Act(userActionEnrolAuthenticator).Comment("A person asked for a new authenticator: the module's route POST /users/{id}/enrol_authenticator (an override, Only), judged by the rows. The secret is answered once and is in no record."),
-		z0.Act(userActionRegenerateRecoveryCodes).Comment("A person asked for new recovery codes, the old ones void: the module's route POST /users/{id}/regenerate_recovery_codes (an override, Only), judged by the rows. The codes are answered once and are in no record."),
+		z0.Act(userActionRegenerateRecoveryCodes).Comment("A person asked for new recovery codes, the old ones void, and is told by a mail: the module's route POST /users/{id}/regenerate_recovery_codes (an override, Only), judged by the rows. The codes are answered once and are in no record."),
 		z0.Act(userActionEndSessions).HighImpact().Comment("They are signed out everywhere, and can sign in again at once. An app they connected has to sign them in again too. Their API keys go on working."),
-		z0.Act(userActionResetFactors).HighImpact().Comment("Their second factor is removed, with its recovery codes, their passkeys, API keys, connected apps and links to other sign-ins. They are signed out everywhere and have to set these up again. Their password stays."),
+		z0.Act(userActionResetFactors).HighImpact().Comment("Their second factor is removed, with their recovery codes, passkeys, API keys, connected apps and links to other sign-ins. They are signed out everywhere and have to set these up again. Their password stays."),
 		z0.Act(userActionDisable).HighImpact().Comment("They are signed out everywhere and cannot sign in until their account is enabled again. Until then their API keys and the apps they connected do not work either."),
 		z0.Act(userActionEnable).Comment("They can sign in again, and their API keys and the apps they connected work again."),
 		z0.Act(userActionEndOtherSessions).Comment("A person ended every login of their own but the one they asked from: the module's route POST /users/{id}/end_other_sessions (an override, Only), judged by the rows."),
@@ -182,8 +182,8 @@ func (m *Identity) passwordStamp(dtx z0.Tx, userID string) (string, error) {
 
 // endCredentialsOf is the ONE end of a user's credentials, in the Do of a password reset and of the proof of an address: it stamps the user
 // (credentials_changed_at, with set), makes the action of the user ONCE (a record is written once in a Do), revokes every token of the user and deletes
-// the open codes (identity.end_credentials; for the proof of an address, proof, also the password, the second factor and its codes), and deletes the
-// user's keys, grants and links ([Identity.cutRows]; for a proof also the passkeys), all in that one transaction. A reset of a proved address (proof
+// the open codes (identity.end_credentials; for the proof of an address, proof, also the password and the authenticator), and deletes the
+// user's keys, grants and links ([Identity.cutRows]; for a proof also the passkeys), all in that one transaction; the recovery codes go with the last factor. A reset of a proved address (proof
 // false) keeps the second factors, the passkeys too ([Identity.passwordStamp]): a mailbox alone never passes one.
 // Law: ResetFactors.reset_answers_second_step
 func (m *Identity) endCredentialsOf(dtx z0.Tx, userID, action string, set map[string]any, proof bool) error {

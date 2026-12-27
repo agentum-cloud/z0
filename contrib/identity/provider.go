@@ -217,8 +217,8 @@ func (m *Identity) render(w http.ResponseWriter, status int, name string, data a
 // The pages of a forgotten password (/forgot?request=<Request>, the way to it from a login page), of an invitation and of the account, with its passkeys and
 // the button that makes new recovery codes, are the module's own always. They send the person to the login, whose Notice says what was done or asked.
 //
-// The page "recovery_codes" is the answer of the first right code of that form (the person's session is made), and of the button of the account that makes new
-// ones (Renewed: the codes of before are void). Codes are the recovery codes, shown now and never again (the module's page lists them in the element
+// The page "recovery_codes" is the answer of the first right code of that form (the person's session is made), of a passkey made on the page of the account by
+// a person who has no recovery code left, and of the button of the account that makes new ones (Renewed: the codes of before are void). Codes are the recovery codes, shown now and never again (the module's page lists them in the element
 // recovery_codes, copies them with a button of its script, and its form, a GET with the field request, goes on to /consent, which leads to the account too). A
 // handler that writes it shows the codes and goes on to /consent?request=<Request>; one that does not leaves the person with codes they never saw.
 type Page struct {

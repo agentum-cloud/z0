@@ -18,7 +18,8 @@ import (
 const ignoreIt = "If you did not ask for this, ignore this message.\n"
 
 // factorsStay is what the texts of a new password say of the second factors, which a new password keeps.
-const factorsStay = "Your passkeys and your authenticator app stay: if you have one, you are asked for it after the new password. Delete any passkey you do not know.\n"
+const factorsStay = "Your passkeys, your authenticator app and your recovery codes stay: if you have any, you are asked for one of them after the new password. " +
+	"If somebody else may have been in your account, delete any passkey you do not know and make new recovery codes.\n"
 
 // cutToo is what the texts say of the rest that ends with every password and factor of before, for a person may depend on it.
 const cutToo = " Your API keys, connected apps and linked sign-ins ended with it: make again the ones you use."
@@ -89,13 +90,17 @@ func (m *Identity) MailText(client string) func(context.Context, mail.Message) (
 				notYou+"Whoever typed them may know the password you have now.\n")
 		case PurposeFactorAdded:
 			return warning("A second factor was added", "A second factor, a passkey or an authenticator app, was added to "+account+"."+yours,
-				notYou+"Then remove what you did not add. If you are asked for a second factor that you do not have, tell the people who run "+app+".\n")
+				notYou+"Then remove what you did not add, and make new recovery codes: whoever added it may have got some with it. If you are asked for a second factor that you do not have, tell the people who run "+app+".\n")
 		case PurposeFactorRemoved:
 			return warning("A second factor was removed", "A second factor, a passkey or an authenticator app, was removed from "+account+"."+yours,
 				notYou+"Then set up a second factor again.\n")
 		case PurposeFactorReset:
-			return warning("Your second factors were removed", "The people who run "+app+" removed every second factor of your account: the passkeys, the authenticator app and its recovery codes. "+
+			return warning("Your second factors were removed", "The people who run "+app+" removed every second factor of your account: the passkeys, the authenticator app and the recovery codes. "+
 				"Your password alone signs you in now, so set up a second factor again."+cutToo, "If you did not ask them for this, tell them now.\n")
+		case PurposeRecoveryCodesMade:
+			return warning("New recovery codes were made", "New recovery codes were made for "+account+". Each of them signs in once, with your password, in place of your passkey or your authenticator app. "+
+				"Codes you had before do not work any more."+yours,
+				notYou+"Then sign in and make new recovery codes: these then end.\n")
 		case PurposeRecoveryCodeUsed:
 			return warning("A recovery code was used", "One of the recovery codes of "+account+" was used, and it does not work again."+yours+" Make new ones when few are left.",
 				notYou+"Then make new recovery codes: whoever used this one may have the others.\n")

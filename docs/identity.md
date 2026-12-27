@@ -410,7 +410,7 @@ In the module's tables a person's own end of a key and of a consent hold to the 
 | `end_sessions` | `sessions_valid_after` | the logins | the keys and the consents |
 | `disable` | `disabled_at` and `sessions_valid_after` | the logins, for good | the keys and the consents are refused until `enable` |
 | `enable` | clears `disabled_at` and nothing else | nothing | brings back the keys, the consents, the factor and the password; it revives no login |
-| `reset_factors` | `factors_reset_at`, and clears `mfa_confirmed_at` | the factor and its recovery codes, the logins, keys, links and consents | a consent after it is a new grant with its own scopes |
+| `reset_factors` | `factors_reset_at`, and clears `mfa_confirmed_at` | the second factors, the passkeys too, and the recovery codes, the logins, keys, links and consents | a consent after it is a new grant with its own scopes |
 
 **Send `If-Match` with the version of the record.** None is 428, and another version 412. So a second press after an answer that was lost does not remove the factor the person has set up since.
 
@@ -462,8 +462,8 @@ It runs one `z0.Do` of the handler acting for the administrator (`AsHandlerFor`,
 
 1. It asks the rows of the action as the administrator, with their login's claims.
    A stale login is the 401 step-up with `max_age`; a refusal is 403, or 404 when the rows do not let the administrator get the user either.
-2. It writes the action, the user row first, and deletes the factor and its recovery codes.
-3. It deletes the user's keys, grants and links, as "The cut deletes what it ends" says.
+2. It writes the action, the user row first, and deletes the authenticator.
+3. It deletes the user's keys, grants, links and passkeys, as "The cut deletes what it ends" says. The recovery codes end with the last factor.
 
 A refusal of any of these deletes fails it whole, the mark included. The person is told after the commit (`PurposeFactorReset`).
 
@@ -559,7 +559,8 @@ All are live. The default is the `Config` field, or the number the module always
 
 ## The second factor
 
-A person may add a TOTP authenticator (RFC 6238: SHA-1, 6 digits, 30 seconds, a secret of 20 random bytes) and gets 10 recovery codes with it. From then on
+A person may add a TOTP authenticator (RFC 6238: SHA-1, 6 digits, 30 seconds, a secret of 20 random bytes) or a passkey ("Passkeys", below), and gets 10 recovery codes with the first of them
+("The recovery codes", below). From then on
 **every path that ends in a login** (`/login`, `/otp/verify` for `verify` and `reset`, the login page of the provider) stops after the first factor: no token and
 no browser session until the second step. Only a person's own login manages a factor: never a key, an application's token or an agent.
 
@@ -567,9 +568,9 @@ no browser session until the second step. Only a person's own login manages a fa
 |---|---|---|
 | `GET /users/{id}` | Bearer access token of a login | the state of the factor is on the user: `mfa_confirmed_at` (on), `authenticator_confirm_until`, `authenticator_locked_until` and `recovery_codes_left` (see below) |
 | `POST /users/{id}/enrol_authenticator` | Bearer access token of the person's own login (`{id}` is the caller's), a login of the last 10 minutes or `{current}` (the password) | the action `enrol_authenticator` of `user` (the ID `enrol_authenticator_user`), an override judged by the rows (`identity-own-user`): 201 `{secret, uri}` (base32 and `otpauth://`), shown once. The factor is **unconfirmed** and stops nothing; a new call draws a new secret and replaces it. The refusals are below |
-| `POST /users/{id}/confirm_authenticator` | the same token, `{code}` | the action `confirm_authenticator` (a fact the module checked: no row judges it): 200 `{recovery_codes}` (a list of 10 strings, shown once), and the factor is on. The factor must be younger than `identity.mfa.confirm_ttl` (10 minutes). 403 `invalid_code` for a wrong code |
-| `POST /users/{id}/regenerate_recovery_codes` | a login of the last 10 minutes or `{current}`, made **with** the second factor (`amr` has `mfa`) | the action `regenerate_recovery_codes`, judged by the rows: 200 `{recovery_codes}`, a new set, the old one is gone; 403 `mfa_login_required`; 409 `authenticator_not_enabled` |
-| `POST /users/{id}/remove_authenticator` | a login of the last 10 minutes or `{current}`, and `{code}` or `{recovery_code}` | the action `remove_authenticator` (a fact the module checked): 204, the factor and its codes are gone; 403 `invalid_code`, or `authenticator_locked` while locked |
+| `POST /users/{id}/confirm_authenticator` | the same token, `{code}` | the action `confirm_authenticator` (a fact the module checked: no row judges it): 200 `{recovery_codes}` (a list of 10 strings, shown once; empty for a person who has unused ones), and the factor is on. The factor must be younger than `identity.mfa.confirm_ttl` (10 minutes). 403 `invalid_code` for a wrong code |
+| `POST /users/{id}/regenerate_recovery_codes` | a login of the last 10 minutes or `{current}`, made **with** the second factor (`amr` has `mfa`) | the action `regenerate_recovery_codes`, judged by the rows: 200 `{recovery_codes}`, a new set, the old one is gone, and the person is told (`recovery_codes_made`); 403 `mfa_login_required`; 409 `factor_not_enabled` with neither a passkey nor an authenticator |
+| `POST /users/{id}/remove_authenticator` | a login of the last 10 minutes or `{current}`, and `{code}` or `{recovery_code}` | the action `remove_authenticator` (a fact the module checked): 204, the authenticator is gone, and the recovery codes with it when no passkey is left; 403 `invalid_code`, or `authenticator_locked` while locked; 409 `authenticator_not_enabled` when none is on, a passkey or not, and the code is not spent |
 | `POST /login/mfa` | no token; `{challenge, code}` or `{challenge, recovery_code}` | 200 the login (as `/login`); 401 `invalid_code` for every refusal (wrong, used, expired or unknown challenge or code), `authenticator_locked` for a TOTP code of a locked factor; 429 |
 | `POST /login/mfa/enrol` | no token; `{challenge}` of a 401 `mfa_enrolment_required` | 201 `{secret, uri}` as `POST /users/{id}/enrol_authenticator` (a new call replaces an unconfirmed secret); 401 `invalid_code` for every refusal of the challenge (one of `/login/mfa` too); 409 `factor_enabled` when a factor (the authenticator or a passkey) came on meanwhile |
 | `POST /login/mfa/enrol/confirm` | no token; `{challenge, code}` | 200 the login (as `/login`, with the methods `pwd otp mfa`) and `recovery_codes`, shown once; 401 `invalid_code`; 403 `forbidden` when the rows of `session` refuse the login now (nothing is kept); 429 |
@@ -582,19 +583,44 @@ no browser session until the second step. Only a person's own login manages a fa
 
 The four under `/users/{id}` are overrides of a declared [Route](plugins.md), and `{id}` is the caller's own: another person's id is 404, as an unknown one.
 
+### The recovery codes
+
+**A person has one set, whatever their factors are.** A code stands in for a passkey or an authenticator at the second step of a login, once, and nowhere else: after a password it makes a login of two factors, after a code of a mail it does not.
+
+- **The first factor brings the set**, ten codes, in its own transaction. A later factor brings one only when no unused code is left; else its answer is `"recovery_codes": []`.
+- **A new set** (`regenerate_recovery_codes`, or "Make new recovery codes" on the account) takes the place of the one before, whoever drew that.
+- **Each new set is told** by a mail, `recovery_codes_made`, with none of the codes in it.
+- **The last factor takes the set along**, however it ends: a removal, `DELETE /passkeys/{id}`, `reset_factors`, the first proof of the address, the delete of the user. The database does this (`identity.mfa_summary`), for every writer.
+  A new password, by a change or a reset, ends no factor and so no code.
+- **Whoever had only passkeys before the release that brought this** has no code, and none is made for them. They sign in as before, and make a set on their account.
+
+Advise each person to keep the codes away from the phone. Without them, and with every factor lost, only an administrator's `reset_factors` helps.
+
+**The price.** A password and a code can be typed into a false page, and a passkey cannot. A row that must not take them asks `hwk` in `$request.amr`.
+
+**A person who loses the phone** with their one passkey signs in with the password and a code, makes a passkey on the new phone and removes the old one. They need no administrator. Somebody who never had a password gets one first:
+
+1. The reset by mail (`POST {Prefix}/otp`, then `/otp/verify` with a new password) sets it, and answers 401 `mfa_required`.
+2. `POST {Prefix}/login` with that password, then `/login/mfa` with a code: `["pwd","otp","mfa"]`, a login that may change credentials.
+
+**With one code left, leave the challenge of the reset alone** and sign in with the new password. The reset's own login is `["email","otp"]`: it changes no credential, and it would have spent the code.
+The page of a forgotten password gives no login, so there one code is enough.
+
+### Who manages a factor
+
 **The caller is a person's own login**: an access token of the module whose principal is a person with no `Via`.
 A key, an application's token, an agent and a token that acts for someone else get 403, with nothing written and no secret or code answered.
 
 **Where the secret and the codes are.** In no read, event, audit row, outbox row, log or error. Each enrolment draws a new secret, and only the digest of a recovery code is stored.
 The bodies are declared, and the password and the codes are `Secret` in them: no 400 and no log shows them.
-`confirm_authenticator` and `regenerate_recovery_codes` declare their Answer as `z0.Strings("recovery_codes")`, a list of texts.
+`confirm_authenticator`, `add_passkey` and `regenerate_recovery_codes` declare their Answer with `z0.Strings("recovery_codes")`, a list of texts.
 
 **The state of the factor is on the user**, in Generated fields that the database keeps: a trigger of `mfa`, `recovery`, `passkeys` and `users`, with no change of the version or of `updated_at`. No request writes them.
 
 | Field | What it says |
 |---|---|
 | `mfa_confirmed_at` | the newest confirmation of the user's live factors, the authenticator and every passkey; empty when none is on |
-| `recovery_codes_left` | the unused recovery codes of a confirmed authenticator; empty when none |
+| `recovery_codes_left` | the unused recovery codes of a person with a factor on, an authenticator or a passkey; empty when none |
 | `authenticator_confirm_until` | when an enrolled and unconfirmed authenticator stops waiting for its code (`identity.mfa.confirm_ttl` from the enrolment); empty when no enrolment is half done |
 | `authenticator_locked_until` | when the codes stop being refused after too many wrong ones; empty when never locked |
 
@@ -618,13 +644,13 @@ The bodies are declared, and the password and the codes are `Secret` in them: no
   code counts as `otp`. A refresh copies it; a key and a `client_credentials` token have none. A row of the policy reads it, with the age of the login, to ask a
   fresh second factor for an action (`$request.amr`, `$request.auth_age`: [policy-reference.md](policy-reference.md#what-a-table-sees-of-the-request)); the module itself requires no factor of anybody: to require one, write a row on the table of `session`, the login ([policy-reference.md](policy-reference.md), Step-up).
 - **Not done by a confirm.** Sessions and refresh families made before the factor was confirmed stay, with the `amr` they had. A confirm, a new set of recovery codes and a
-  removal end no other session: the person ends them at `GET /sessions`, `DELETE /sessions/{id}` and `POST /users/{id}/end_other_sessions` (all the others at once). A reset of a verified address or a change of password keeps the factor
-  and its recovery codes; a reset still revokes every token and then answers `mfa_required`. A reset of an unverified address is the address's first proof, so it ends the factor and its codes as a verify does ("The pre-hijack"). What both do with a passkey: "Passkeys", below.
+  removal end no other session: the person ends them at `GET /sessions`, `DELETE /sessions/{id}` and `POST /users/{id}/end_other_sessions` (all the others at once). A reset of a verified address or a change of password keeps the factors
+  and the recovery codes; a reset still revokes every token and then answers `mfa_required`. A reset of an unverified address is the address's first proof, so it ends the factors and the codes as a verify does ("The pre-hijack"). What both do with a passkey: "Passkeys", below.
 - **A lost authenticator**: a recovery code, or the person's own `POST /users/{id}/remove_authenticator`, which keeps the keys and ends no session.
   A lost authenticator is often a lost device: the person then resets the password (`POST {Prefix}/otp` with purpose `reset`: every token, browser session and key of the user is revoked),
   or an admin ends the person's sessions (the action `end_sessions` of `user`; keys and consents stay).
 - **Both lost**: an admin resets the factor, the action `reset_factors` of `user` (`POST /users/{id}/reset_factors`) that the admin's rows allow (the command `z0identity mfa reset` is gone).
-  It removes the factor and its recovery codes and is a credential change like a password reset: the user's keys, consents and links are deleted in the same transaction, the tokens end,
+  It removes every factor, the passkeys too, and the recovery codes, and is a credential change like a password reset: the user's keys, consents and links are deleted in the same transaction, the tokens end,
   and the person is told (`PurposeFactorReset`).
 - **The secret is core's Secret.** `mfa.secret` is a Secret field of the Private resource `mfa`, sealed at rest by core under the app's key encryption
   key (`z0.WithKeyEncryptionKey`, required at start): the module seals and opens it through `Tx.Seal` and `Tx.Open` as its handler, at the address of its
@@ -668,7 +694,7 @@ and its form goes on to `/consent?request=...` (button `continue_button`). No la
 **An application that replaces the pages** with `WithPageHandler` writes both:
 
 - `mfa_enrol` (`Page.Name`, with `Page.Secret` and `Page.URI`), and draws `Page.URI` as a QR code with a library of its choice.
-- `recovery_codes`, or its people never see their codes. `Page.Renewed` says they are new ones made from the account, and that the ones of before are void.
+- `recovery_codes`, or its people never see their codes. It is shown after a first passkey too, which the page of the account makes. `Page.Renewed` says they are new ones made from the account, and that the ones of before are void.
 
 ### The lockout
 
@@ -706,7 +732,7 @@ Written deviations:
   authenticator (SP 800-63B 5.1.3.1), so it never makes `mfa`.
 - The TOTP step before the current one is accepted too (RFC 6238 5.2, network delay), so a code lives up to 60 seconds where ASVS V6.5.5 asks 30.
 - The TOTP parameters are constants, not settings (RFC 6238 interop).
-- Recovery codes come as a set of 10, each used once, and a new set at `POST /users/{id}/regenerate_recovery_codes`; not a new code after each use (NIST SP 800-63B-4).
+- Recovery codes come as a set of 10 with the first factor, a passkey too, each used once, and a new set at `POST /users/{id}/regenerate_recovery_codes`; not a new code after each use (NIST SP 800-63B-4).
 
 ### Who writes a credential
 
@@ -730,7 +756,7 @@ Every ceremony requires user verification (a PIN or a biometric on the authentic
 | Route | Takes | Answers |
 |---|---|---|
 | `POST /users/{id}/begin_passkey` | the person's own fresh login (as `enrol_authenticator`) | the action `begin_passkey` (ID `begin_passkey_user`), judged by the rows (`identity-own-user`): 200 `PublicKeyCredentialCreationOptionsJSON`, a discoverable credential, `userVerification: required`, the person's passkeys excluded; the challenge serves this session for 5 minutes |
-| `POST /users/{id}/add_passkey` | the same token; `RegistrationResponseJSON`, and `name` (at most 100 characters, default `Passkey`) | the action `add_passkey`, judged by the rows: 201 `{passkey_id}`, and the person is told (`PurposeFactorAdded`); 400 `invalid_passkey` for an answer that fails a check of §7.1 or a challenge of another session; 409 `passkey_registered` for a credential id registered before (a deleted passkey's too) |
+| `POST /users/{id}/add_passkey` | the same token; `RegistrationResponseJSON`, and `name` (at most 100 characters, default `Passkey`) | the action `add_passkey`, judged by the rows: 201 `{passkey_id, recovery_codes}`, and the person is told (`PurposeFactorAdded`). The codes are ten for a person who had none left, shown once, and else an empty list; 400 `invalid_passkey` for an answer that fails a check of §7.1 or a challenge of another session; 409 `passkey_registered` for a credential id registered before (a deleted passkey's too) |
 | `GET /passkeys`, `GET /passkeys/{id}`, `PATCH /passkeys/{id}` (`name` only), `DELETE /passkeys/{id}` | a person's own, by the rows (`own-passkeys`) | `id`, `name`, `aaguid`, `transports`, `backup_state`, `registered_at`, `created_at`, `last_used_at`; never the public key, the counter or the credential id. A delete is the person's own fresh login (with a factor when one is on: a DELETE from a one-factor login then answers 422 `hook_refused`, where the overrides answer 403 `mfa_login_required`; nothing is deleted either way), never the last way to sign in (422 `database_refused`), is never undone, and the person is told (`PurposeFactorRemoved`) |
 | `POST {Prefix}/login/passkey/options` | no token; `{}`, or `{challenge}` of a 401 `mfa_required` | 200 `PublicKeyCredentialRequestOptionsJSON`: the same for everybody but its challenge (no `allowCredentials`: a passkey names its user, no account is named or probed); counted per address (ten times `identity.throttle.attempts` within `identity.throttle.window`), 429 `too_many_attempts` beyond |
 | `POST {Prefix}/login/passkey` | no token; `AuthenticationResponseJSON`, and `challenge` for a second step | 200 the login (`["hwk","mfa"]`, or after a password `["pwd","hwk","mfa"]`: the passkey must be that user's); 401 `invalid_passkey` for every refusal (§7.2, a counter that does not grow, a flipped backup-eligible flag, no `userHandle`, a deleted or cut passkey, one alone that a password reset or change kept and that has not answered a second step since); 403 `forbidden` from the rows of `session`; 429 |
@@ -741,11 +767,15 @@ Every ceremony requires user verification (a PIN or a biometric on the authentic
 - After a change the session it was made from goes on, and the next sign-in asks for a passkey after the new password.
 - **Until it has answered such a second step, a passkey signs nobody in alone**; from then on it does again, each by its own use.
 - `registered_at` stays; `created_at` of a kept passkey is the instant of the new password.
-- Say in the mails of a reset and of a change that the passkeys stay, and that the person deletes any they do not know (`DELETE /passkeys/{id}`): a new password deletes none.
+- Say in the mails of a reset and of a change that the passkeys and the recovery codes stay, and that whoever fears somebody else was in the account deletes the passkeys they do not know (`DELETE /passkeys/{id}`) and makes new recovery codes: a new password ends none.
 
-**Whoever fears that somebody else is in their account resets the password by mail** and does not only change it: a change keeps the session it is made from, a reset ends every one.
+**Whoever fears that somebody else is in their account** does three things:
 
-**When every factor is lost.** A person with no passkey, authenticator or recovery code left is let in again by an administrator's `reset_factors`
+1. They reset the password by mail, and do not only change it: a change keeps the session it is made from, a reset ends every one.
+2. They delete the passkeys and the authenticator they do not know.
+3. They make new recovery codes. A set that somebody else drew stays through a reset for as long as any factor is on, and only a new set ends it.
+
+**When every factor is lost.** The way in is the password and a recovery code. A person with no passkey, authenticator or recovery code left is let in again by an administrator's `reset_factors`
 alone; the mail is not enough. The administrator makes sure who asks by something else than the mail (a call, a meeting): after `reset_factors` the
 password alone signs in. Advise each person to have a second passkey, or an authenticator beside it. Two cases to know before they come:
 
@@ -759,8 +789,8 @@ password alone signs in. Advise each person to have a second passkey, or an auth
      A table that has such a row with `$actor.owner`, as `owners-offboard` of `examples/identity`, needs no edit: skip this step.
   4. `POST /users/{id}/reset_factors` with the id of the old owner and the `If-Match` of their record, or the same action on their record in z0 UI.
   5. The old owner signs in with the password, and registers a new passkey and an authenticator at once.
-- **A move to another RP ID** (`WithPasskeys`, or another host of the issuer) ends the use of every passkey at once, as a second factor too. Before the
-  move have each person who has only passkeys set up an authenticator; whoever has none after it needs a `reset_factors`.
+- **Another RP ID** (`WithPasskeys`, or another host of the issuer with no `WithPasskeys`) ends the use of every passkey at once, as a second factor too. A person signs in with the password and a recovery code, and makes a new passkey.
+  Whoever has no code left needs a `reset_factors`, so have people with only passkeys look at their codes before it. A move to another address needs no other RP ID: the next section.
 
 **What deletes them.** A factor reset and the first proof of an address (a reset of an unverified one too) delete the person's passkeys with the keys and the links. So does the delete of a user, by an administrator or by the person.
 
@@ -785,7 +815,7 @@ no path, no capital, no `:443`, no `*`. The start refuses anything else, and an 
 - **z0 answers for the names it knows**: put both in `Z0_ALLOWED_HOSTS` ([Operating](operating.md#the-address-and-the-host-names)), or the old address answers 403 to the browser too. An application that `z0 init` made sets that variable in its `deploy.go`, from `PUBLIC_URL`: name the old address there.
 - **At most five other sites**, counted by the name before the public suffix: `lanshop.com` and `lanshop.co.uk` are one.
 - **While both addresses are in use**, `Config.Issuer` is the new one, and the old one redirects its pages. Sessions, tokens and connected apps are of one address: people sign in once at the new one.
-- **The old domain is needed for ever**, by the passkeys made at the new address too, since these are of the same RP ID. When it is lost, sold, or serves no file, passkeys stop at the new address: whoever has an authenticator signs in with the password and a code, and anybody else needs a `reset_factors`. In a browser that does not know related origins they stop from the start. So have people with only passkeys set up an authenticator too.
+- **The old domain is needed for ever**, by the passkeys made at the new address too, since these are of the same RP ID. When it is lost, sold, or serves no file, passkeys stop at the new address, and people sign in with the password and a recovery code. In a browser that does not know related origins they do so from the start.
   Passkeys that do without the old domain need the new address as the RP ID, and are made anew.
 - **Whoever gets the old domain** signs nobody in, as long as no origin on it is named. They can make passkeys vanish from a person's device, or put one of their own in its place there.
 
@@ -1148,20 +1178,22 @@ An administrator turns it off with the setting `mail.send.enabled`: a message is
 | `password_changed` | the password is another; the text says what a reset's does, below |
 | `email_changed` | the address is another; sent to the old address |
 | `login_linked` | a person linked another provider's sign-in. If it was not them, they reset their password by mail, which ends the link too |
-| `authenticator_locked` | too many wrong second-factor codes: use a recovery code, and reset the password by mail if it was not you |
+| `authenticator_locked` | too many wrong codes of the authenticator: use a recovery code or a passkey, and reset the password by mail if it was not you |
 | `factor_added`, `factor_removed` | a second factor was turned on, or removed |
 | `factor_reset` | an administrator removed every one |
+| `recovery_codes_made` | a set of recovery codes was made for you, with your first factor or in the place of the set before it. If it was not you, make new ones: these then end |
 | `recovery_code_used` | one of your recovery codes was spent, at a login or a removal. A factor removed with a recovery code sends both this and `factor_removed` |
 
 **What a text of your own must say.** `MailText` does all of it.
 
 - **The text of a code must say what the code is for and end with "if you did not ask for this, ignore this message".** Anyone can make the module send a code to any address, and that line is what stops the owner from reading it out to a stranger.
 - **A warning, any purpose with no code, must not say "ignore"**: it says what to do.
-- **The text of a reset, and of `PurposePasswordChanged`**, also says that the person's passkeys and authenticator stay, that one of them is asked for after the new password, and to delete any passkey they do not know.
+- **The text of a reset, and of `PurposePasswordChanged`**, also says that the person's passkeys, authenticator and recovery codes stay, that one of them is asked for after the new password, and that whoever fears somebody else was in the account deletes the passkeys they do not know and makes new recovery codes.
+- **The text of `PurposeFactorAdded`** also says to make new recovery codes if it was not the person: whoever added the factor may have got some with it.
 
 ### When a message can be lost
 
-**A crash, a full queue or a flood of requests for codes never loses a notice of a change the person asked for.** It is a row of `mail` in the transaction of that change (`password_changed`, `email_changed`, `login_linked`, `factor_added`, `factor_removed`, `recovery_code_used`).
+**A crash, a full queue or a flood of requests for codes never loses a notice of a change the person asked for.** It is a row of `mail` in the transaction of that change (`password_changed`, `email_changed`, `login_linked`, `factor_added`, `factor_removed`, `recovery_code_used`, `recovery_codes_made`).
 It is queued at the commit and never before it, and it needs no slot. A change that rolls back tells nothing.
 
 - It is a write of the handler `identity` for the person, judged by the row `identity-creates-mail`.
@@ -1170,6 +1202,11 @@ It is queued at the commit and never before it, and it needs no slot. A change t
 **A notice never rolls back a write that tightens security.** The notices of `authenticator_locked` (the wrong-code count and the lock) and of `factor_reset` (the cleanup of the factor) are rows of the same transaction too.
 A committed lock or cleanup has its notice, and a crash before the commit leaves neither.
 When the notice is refused (a row, its write) the transaction runs once more without it: the lock or the cleanup commits alone, and the refusal is an error in the log.
+
+**An application with words or rows of its own for the mails meets a purpose it does not know** when a release brings one, as `recovery_codes_made`. Nobody is kept from adding a factor by that:
+
+- **Your Transport has no text for it.** The mail goes out after the commit, so the factor and its codes are there. An error is tried again, and one that wraps `mail.ErrPermanent` ends the row `failed`; both are in the log. Call `MailText` for what you do not write yourself.
+- **Your table of `mail` lists the purposes it admits.** A factor is added and its codes are drawn all the same, the person is told of the factor (`factor_added`), and the refusal is an error in the log. New codes on their own are refused, 403 `forbidden`, with nothing changed: the mail is the only word of them. Add the purpose to the row.
 
 **A code can be lost, and the person asks again.** It is written in a goroutine after the commit that made it, with a one-minute limit.
 
@@ -2155,10 +2192,10 @@ u, err := ui.New(schema.All, ui.WithName("Notes"), ui.WithSession(id.Session()),
   |---|---|
   | `/forgot`, linked from the sign-in | sends the code of `POST /otp` (`reset`), takes it with a new password, and leads back to the sign-in. It says the same of an address that is known, unknown or disabled. It signs nobody in: a second factor, a passkey too, is asked at the sign-in that follows, after the new password, and the pages say so to everybody. The page of the code can be loaded again while the code is good: this browser keeps what it needs in the cookie `__Host-z0_reset` (HttpOnly), and the address says nothing of the person |
   | `/invitation?token=…&client_id=…`, the link of a mail | accepts an invitation with a password ("Invitations") |
-  | `/account`, the line "Your account" of z0 UI with `ui.WithAccount("/account")` | shows how the person signs in, their passkeys, how many recovery codes are left, the apps they connected and where they are signed in. It disconnects an app, ends a sign-in, sets up a second factor and leads to the pages below. It does not turn a second factor off: a program does, with a code (`POST /users/{id}/remove_authenticator`), or an administrator (`reset_factors`) |
-  | `/account/password` | changes the password, always with the one of now; the other browsers, the keys and the connected apps end, this browser stays signed in, and the passkeys and the authenticator stay as second factors. With a second factor on, a session that was signed in without it is told to sign in again. Somebody who has no password, or forgot it, is led to `/forgot` |
-  | `/account/passkey`, `/account/passkey/rename?id=…`, `/account/passkey/remove?id=…` | make, rename and remove a passkey ("Passkeys"). Before the first one the page says that the password alone signs in no more; before a removal, what is left. The last way to sign in stays |
-  | `/account/codes` | makes 10 new recovery codes for a person with an authenticator, shown once; the ones of before are void at that moment. The page of the codes has a button that copies them |
+  | `/account`, the line "Your account" of z0 UI with `ui.WithAccount("/account")` | shows how the person signs in, their passkeys, how many recovery codes are left (with any second factor on), the apps they connected and where they are signed in. It disconnects an app, ends a sign-in, sets up a second factor and leads to the pages below. It does not turn a second factor off: a program does, with a code (`POST /users/{id}/remove_authenticator`), or an administrator (`reset_factors`) |
+  | `/account/password` | changes the password, always with the one of now; the other browsers, the keys and the connected apps end, this browser stays signed in, and the passkeys, the authenticator and the recovery codes stay. With a second factor on, a session that was signed in without it is told to sign in again. Somebody who has no password, or forgot it, is led to `/forgot` |
+  | `/account/passkey`, `/account/passkey/rename?id=…`, `/account/passkey/remove?id=…` | make, rename and remove a passkey ("Passkeys"). Before the first one the page says that the password alone signs in no more, and after it come the recovery codes, shown once; before a removal, what is left. The last way to sign in stays |
+  | `/account/codes` | makes 10 new recovery codes for a person with a second factor on, an authenticator or a passkey, shown once; the ones of before are void at that moment. The page of the codes has a button that copies them |
 
   Making or removing a passkey and making new codes need a sign-in of the last ten minutes, with the second factor when one is on. Any other leads through the sign-in and back to the same page; nothing is done until the person presses there.
 
@@ -3100,7 +3137,7 @@ A write that a credential or a session licenses reads that credential or session
 ### The pre-hijack
 
 Whoever signs up with someone else's address and a password of their own must not keep that account when the owner proves the address.
-So the proof of an address that was not verified deletes what was set before it, whatever the user holds: the password, the second factor (on or pending) and its recovery codes. It revokes every token and key.
+So the proof of an address that was not verified deletes what was set before it, whatever the user holds: the password, the second factors (on or pending) and the recovery codes. It revokes every token and key.
 Only the code the sign-up answered keeps the password. The owner then sets a password and logs in with no second step.
 
 - A verify, a reset and an invitation accepted all do it, and only for an address not verified yet: a verified user's factor survives each of them.

@@ -48,14 +48,18 @@ func (b *tab) made(t *testing.T, name string, answered map[string]any) answer {
 	return b.form(t, newPasskey, url.Values{"name": {name}, "credential": {jsonAny(answered)}})
 }
 
-// makes adds a passkey of key through the page.
+// makes adds a passkey of key through the page, which ends in the page of the codes for a person who had none left, and goes on to the account.
 func (b *tab) makes(t *testing.T, name string, key *webauthntest.Authenticator) {
 	t.Helper()
 	a, challenge := b.options(t)
 	if a.code != 200 || challenge == "" || a.h.Get("Cache-Control") != "no-store" {
 		t.Fatalf("the options: %d %s", a.code, a.body)
 	}
-	if a = b.made(t, name, key.RegistrationJSON(challenge, pkOrigin, pkRP)); a.code != 303 || a.to != "/account?notice=passkey" {
+	a = b.made(t, name, key.RegistrationJSON(challenge, pkOrigin, pkRP))
+	if a.code == 200 && strings.Contains(a.body, `id="recovery_codes"`) {
+		a = b.open(t, "/consent?request="+url.QueryEscape(html.UnescapeString(one(t, hiddenRequest, a.body))))
+	}
+	if a.code != 303 || a.to != "/account?notice=passkey" {
 		t.Fatalf("a passkey made at the page: %d %q %s", a.code, a.to, a.body)
 	}
 }
@@ -89,7 +93,7 @@ func (r *tokRig) passkeys(t *testing.T, user string) (ids []string, names string
 	return ids, names
 }
 
-// authenticator turns an authenticator on for the user, whose codes nobody can make: for the page of the recovery codes, which belong to one.
+// authenticator turns an authenticator on for the user, whose codes nobody can make.
 func (r *tokRig) authenticator(t *testing.T, user string) {
 	t.Helper()
 	r.sql(t, `INSERT INTO mfa (id, user_id, secret, created_at, confirmed_at) VALUES (gen_random_uuid(), $1, 'x', now(), now())`, user)
@@ -345,6 +349,7 @@ func TestTheRowsJudgeThePasskeyPages(t *testing.T) {
 	b := p.byPasskey(t, key)
 	r.authenticator(t, ann)
 	ids, _ := r.passkeys(t, ann)
+	_, codes, _ := strings.Cut(r.factorState(t), "|")
 	const rules = "The rules of this application do not let you do this."
 	deny := func(res, when string) {
 		t.Helper()
@@ -363,7 +368,7 @@ func TestTheRowsJudgeThePasskeyPages(t *testing.T) {
 		if a := b.form(t, c.path, f); a.code != 403 || !strings.Contains(a.body, rules) {
 			t.Errorf("%s denied: %d %s", c.action, a.code, a.body)
 		}
-		if now, names := r.passkeys(t, ann); !slices.Equal(now, ids) || names != "mine;" || r.count(t, `SELECT count(*) FROM recovery`) != 0 {
+		if now, names := r.passkeys(t, ann); !slices.Equal(now, ids) || names != "mine;" || !strings.HasSuffix(r.factorState(t), codes) {
 			t.Errorf("%s denied wrote something: %v %q", c.action, now, names)
 		}
 		narrow(t, r.srv.URL, identity.RigEntry(c.res))
@@ -438,7 +443,7 @@ func TestTwoRemovalsAtOnceLeaveAWayToSignIn(t *testing.T) {
 	}
 }
 
-// Whoever has an authenticator sees how many recovery codes are left and makes new ones, shown once: the old ones are void, the new ones sign in, a second
+// Whoever has a second factor sees how many recovery codes are left and makes new ones, shown once: the old ones are void, the new ones sign in, a second
 // press makes others, and no later page has any. Whoever has none is led back to the account.
 func TestNewRecoveryCodesOnTheAccountPage(t *testing.T) {
 	t.Parallel()
@@ -471,7 +476,7 @@ func TestNewRecoveryCodesOnTheAccountPage(t *testing.T) {
 	}
 	account("10 left.")
 	r.sql(t, `UPDATE recovery SET used_at = now()`)
-	account("None left.")
+	account("You have none.")
 	if a = b.open(t, newCodes); a.code != 200 || !strings.Contains(a.body, "You have 0 left.") || len(codesOf(a)) != 0 {
 		t.Errorf("the page: %d %s", a.code, a.body)
 	}

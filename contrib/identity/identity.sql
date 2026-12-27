@@ -89,12 +89,11 @@ CREATE OR REPLACE FUNCTION identity.signs_in(uid uuid) RETURNS boolean LANGUAGE 
 $$;
 
 -- end_credentials: the one end of a user's credentials (a reset, the proof of an address): every token ended, the open codes deleted, and, for
--- a proof, the password, the second factor and its codes.
+-- a proof, the password and the authenticator (the recovery codes end with the last factor: mfa_summary).
 CREATE OR REPLACE FUNCTION identity.end_credentials(uid uuid, proof boolean) RETURNS void LANGUAGE sql AS $$
   UPDATE public.token SET deleted_at = now(), deleted_by = NULLIF(current_setting('z0.actor', true), '') WHERE actor_id = uid AND deleted_at IS NULL;
   DELETE FROM public.otp WHERE user_id = uid AND used_at IS NULL;
   DELETE FROM public.password WHERE user_id = uid AND proof;
-  DELETE FROM public.recovery WHERE user_id = uid AND proof;
   DELETE FROM public.mfa WHERE user_id = uid AND proof;
 $$;
 
@@ -150,23 +149,27 @@ CREATE OR REPLACE TRIGGER users_cut_tokens AFTER UPDATE OF sessions_valid_after,
   EXECUTE FUNCTION identity.users_cut_tokens();
 
 -- mfa_summary: the Generated fields of the second factor on the user from the live factors and codes: mfa_confirmed_at, the one copy of the
--- factor set (factor_copy: the TOTP and the passkeys), and the TOTP's recovery_codes_left, authenticator_confirm_until and authenticator_locked_until; mfa_fields calls it
--- after each write of a factor, a code or a mark of the user. No statement writes the copy by hand.
--- Law: IdentityPredicates.factor_on_set
+-- factor set (factor_copy: the TOTP and the passkeys), the recovery_codes_left of the person, who has one set whatever the factors are, and the TOTP's
+-- authenticator_confirm_until and authenticator_locked_until; mfa_fields calls it after each write of a factor, a code or a mark of the user. No
+-- statement writes the copy by hand. Then, with no factor on, it deletes every recovery code of the user, spent or not: whatever ended the last
+-- factor ends the codes in its own transaction, and a code written with no factor on is gone at its commit. (The first statement writes the copy, so it
+-- asks factor_copy; factor_on reads the copy, so it is asked after it.)
+-- Law: IdentityPredicates.factor_on_set, ResetFactors.codes_need_factor, ResetFactors.off_ends_codes
 CREATE OR REPLACE FUNCTION identity.mfa_summary(uid uuid) RETURNS void LANGUAGE sql AS $$
   UPDATE public.users u SET mfa_confirmed_at = v.mfa_confirmed_at, recovery_codes_left = v.recovery_codes_left, authenticator_confirm_until = v.authenticator_confirm_until,
       authenticator_locked_until = v.authenticator_locked_until
   FROM (
     SELECT
       identity.factor_copy(uid) AS mfa_confirmed_at,
-      CASE WHEN identity.totp_on(uid) THEN nullif((SELECT count(*) FROM public.recovery r WHERE r.user_id = uid AND r.used_at IS NULL AND r.deleted_at IS NULL), 0) END AS recovery_codes_left,
+      CASE WHEN identity.factor_copy(uid) IS NOT NULL THEN nullif((SELECT count(*) FROM public.recovery r WHERE r.user_id = uid AND r.used_at IS NULL AND r.deleted_at IS NULL), 0) END AS recovery_codes_left,
       CASE WHEN NOT identity.totp_on(uid) AND f.created_at > identity.cut('F', uid) THEN f.pending_until END AS authenticator_confirm_until,
       CASE WHEN identity.totp_on(uid) THEN f.locked_until END AS authenticator_locked_until
     FROM public.users x LEFT JOIN public.mfa f ON f.user_id = x.id AND f.deleted_at IS NULL
     WHERE x.id = uid
   ) v
   WHERE u.id = uid AND (u.mfa_confirmed_at, u.recovery_codes_left, u.authenticator_confirm_until, u.authenticator_locked_until)
-    IS DISTINCT FROM (v.mfa_confirmed_at, v.recovery_codes_left, v.authenticator_confirm_until, v.authenticator_locked_until)
+    IS DISTINCT FROM (v.mfa_confirmed_at, v.recovery_codes_left, v.authenticator_confirm_until, v.authenticator_locked_until);
+  DELETE FROM public.recovery WHERE user_id = uid AND NOT identity.factor_on(uid);
 $$;
 
 CREATE OR REPLACE FUNCTION identity.mfa_fields() RETURNS trigger LANGUAGE plpgsql AS $$

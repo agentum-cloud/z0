@@ -69,21 +69,20 @@ func (r *tokRig) enrol(t *testing.T, token string) []byte {
 	return secret
 }
 
-// confirmed enrols and confirms, and returns the secret and the recovery codes. The login of token then stands for one made again with the
+// confirmed enrols and confirms, and returns the secret and the recovery codes (new ones, for a person who has some by a passkey). The login of token then stands for one made again with the
 // factor (twoFactor): a credential write of a person with a factor on needs a login that used one, and these tests change credentials in it.
 func (r *tokRig) confirmed(t *testing.T, token string) ([]byte, []string) {
 	t.Helper()
 	secret := r.enrol(t, token)
 	out := r.call(t, "POST", "/auth/mfa/totp/confirm", token, `{"code":"`+r.code(t, secret, 0)+`"}`, 200, "")
-	var codes []string
-	list, _ := out["recovery_codes"].([]any)
-	for _, c := range list {
-		codes = append(codes, c.(string))
+	r.twoFactor(t, token)
+	codes := recoveryCodes(out)
+	if len(codes) == 0 && r.count(t, `SELECT count(*) FROM passkeys WHERE deleted_at IS NULL`) > 0 {
+		codes = recoveryCodes(r.call(t, "POST", "/auth/mfa/recovery", token, `{}`, 200, ""))
 	}
 	if len(codes) != 10 {
 		t.Fatalf("recovery codes: %v", out)
 	}
-	r.twoFactor(t, token)
 	return secret, codes
 }
 
@@ -297,7 +296,7 @@ func TestMFARemove(t *testing.T) {
 	_, codes := r.confirmed(t, tok)
 	r.call(t, "DELETE", "/auth/mfa", tok, `{"recovery_code":"`+codes[3]+`"}`, 204, "")
 	r.factor(t, tok, "none", 0)
-	r.call(t, "DELETE", "/auth/mfa", tok, `{"recovery_code":"`+codes[4]+`"}`, 403, "invalid_code")
+	r.call(t, "DELETE", "/auth/mfa", tok, `{"recovery_code":"`+codes[4]+`"}`, 409, "authenticator_not_enabled")
 }
 
 // A recovery code spent, a factor removed and a factor turned on (enrolledUser checks that one) are each told to the person once, with no

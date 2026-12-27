@@ -95,13 +95,15 @@ export async function authenticator(page: Page): Promise<void> {
   })
 }
 
-/** Makes a passkey on the page of the account, with the name the page proposes or another. */
+/** Makes the first passkey of a person on the page of the account, with the name the page proposes or another, and goes on from the codes it brings. */
 export async function makePasskey(page: Page, name?: string): Promise<void> {
   await page.goto('/account')
   await page.getByRole('link', { name: 'Add a passkey' }).click()
   await heading(page, 'Add a passkey')
   if (name !== undefined) await fill([page.getByLabel('Name'), name])
   await page.getByRole('button', { name: 'Make the passkey' }).click()
+  await heading(page, 'Keep your recovery codes')
+  await page.getByRole('button', { name: 'I have saved them, continue' }).click()
   await expect(page.getByRole('status')).toContainText('Your passkey is ready.')
 }
 

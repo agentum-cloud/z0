@@ -214,6 +214,7 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 	cases := map[string]func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig{
 		"recovery under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			_, codes := newRecovery()
+			exec(t, pool, `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1, 'sealed', now())`, uid) // with no factor on the database keeps no code
 			return rig{write: ser(m, func(ctx context.Context, tx pgx.Tx) error { return replaceRecovery(ctx, tx, uid, codes) }), del: userDel(m, uid), orphans: liveOf(t, pool, "recovery", "user_id", uid), noRow: true}
 		},
 		"password under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
@@ -284,10 +285,10 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 				}
 				delDone := make(chan error, 1)
 				go func() { delDone <- r.del() }()
-				// Exactly one case waits: the writer of an mfa row, parked after its statement, holds a lock of the user's row, and the user's
-				// delete waits for it (a lock wait seen in pg_stat_activity, not a timer); the writer commits first. In every other case the
+				// Two cases wait: the writer of an mfa row and that of the recovery codes of a person with a factor on, parked after the statement, hold a
+				// lock of the user's row (the triggers of both write it), and the user's delete waits for it (a lock wait seen in pg_stat_activity, not a timer); the writer commits first. In every other case the
 				// delete cannot block on the writer (late: it holds no lock yet; the others touch no row the delete writes), and ends by itself.
-				waits := !late && strings.HasPrefix(name, "mfa ")
+				waits := !late && (strings.HasPrefix(name, "mfa ") || strings.HasPrefix(name, "recovery "))
 				var delErr error
 				if waits {
 					for deadline := time.Now().Add(30 * time.Second); ; time.Sleep(20 * time.Millisecond) {

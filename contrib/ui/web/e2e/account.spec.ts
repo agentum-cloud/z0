@@ -117,7 +117,7 @@ test('a forgotten password: the pages say the same of an address that is known, 
   await expect(field(page, 'New password')).toHaveAttribute('autocomplete', 'new-password')
   await reset(page, await mailed(page, known.email, 'reset'), ANOTHER)
   await expect(page).toHaveURL(/\/login\?/)
-  await expect(said(page)).toHaveText('Your password is changed. Sign in with the new one. If you have a passkey or an authenticator app, you are asked for it after the password.')
+  await expect(said(page)).toHaveText('Your password is changed. Sign in with the new one. If you have a passkey or an authenticator app, you are asked for one of them, or for a recovery code, after the password.')
   await old.goto('/app/notes')
   await heading(old, 'Sign in')
   await old.context().close()
@@ -241,11 +241,30 @@ test('a passkey is made on the page of the account, signs in, is renamed and rem
   await expect(page.getByLabel('Name')).toHaveAccessibleDescription(/with no password to type.*your password alone does not sign you in/)
   await fill([page.getByLabel('Name'), 'My laptop'])
   await page.getByRole('button', { name: 'Make the passkey' }).click()
+  await heading(page, 'Keep your recovery codes')
+  const [first = '', next = ''] = await codes(page)
+  expect(await codes(page)).toHaveLength(10)
+  await page.getByRole('button', { name: 'I have saved them, continue' }).click()
   await expect(said(page)).toContainText('Your passkey is ready.')
   await expect(page).toHaveURL('/account?notice=passkey')
-  await expect(page.getByText('This is your only passkey.')).toBeVisible()
+  await expect(page.getByText('This is your only passkey. If you lose it, you need your password and a recovery code.')).toBeVisible()
+  await expect(page.getByText('10 left.')).toBeVisible()
 
-  // the sign-in of before it was made has no second factor: the next step is a new sign-in, and then the page that was asked for
+  // the device is not at hand: the password and one of the codes, each once
+  await signOut(page)
+  for (const [word, landed] of [[first, true], [first, false], [next, true]] as const) {
+    await page.goto('/login?return=%2Faccount')
+    await password(page, who)
+    await heading(page, 'Second factor')
+    await page.getByLabel('Code').fill(word)
+    await page.getByRole('button', { name: 'Continue' }).click()
+    if (landed) await heading(page, 'Your account')
+    else await expect(page.getByLabel('Code')).toHaveAccessibleDescription(/The code is wrong/)
+  }
+  await expect(page.getByText('8 left.')).toBeVisible()
+  await older(page, who)
+
+  // a sign-in that is old: the next step is a new one, and then the page that was asked for
   await page.getByRole('link', { name: 'Remove My laptop' }).click()
   await expect(said(page)).toContainText('This needs a sign-in of the last ten minutes, and one with your second factor')
   await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
@@ -387,6 +406,26 @@ test('the recovery codes are copied, sign in, and are made again', async ({ page
   await page.getByLabel('Code').fill((second[0] ?? '').replaceAll('-', '').toLowerCase()) // as a person types it
   await page.getByRole('button', { name: 'Continue' }).click()
   await expect(page.getByText('9 left.')).toBeVisible()
+})
+
+test('a browser with no script gets the recovery codes, and new ones', async ({ page }) => {
+  const context = await page.context().browser()?.newContext({ ignoreHTTPSErrors: true, javaScriptEnabled: false })
+  if (context === undefined) throw new Error('no browser')
+  const plain = await context.newPage()
+  await plain.goto('/login?return=%2Faccount')
+  await password(plain, await person(page))
+  await plain.getByRole('button', { name: 'Set up a second factor' }).click()
+  await plain.getByLabel('Code of your authenticator').fill(await codeBefore(await plain.locator('#totp_secret').innerText()))
+  await plain.getByRole('button', { name: 'Turn it on and continue' }).click()
+  await heading(plain, 'Keep your recovery codes')
+  await expect(plain.getByRole('listitem')).toHaveCount(10)
+  await expect(plain.getByRole('button', { name: 'Copy the codes' })).toBeHidden()
+  await plain.getByRole('button', { name: 'I have saved them, continue' }).click()
+  await plain.getByRole('link', { name: 'Make new recovery codes' }).click()
+  await plain.getByRole('button', { name: 'Make new recovery codes' }).click()
+  await expect(plain.getByText('the ones you had before do not work any more')).toBeVisible()
+  await expect(plain.getByRole('listitem')).toHaveCount(10)
+  await context.close()
 })
 
 test('the answer of the enrolment is lost, and the person comes to recovery codes all the same', async ({ page, watch }) => {

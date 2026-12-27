@@ -1326,7 +1326,6 @@ CREATE OR REPLACE FUNCTION identity.end_credentials(uid uuid, proof boolean) RET
   UPDATE public.token SET deleted_at = now(), deleted_by = NULLIF(current_setting('z0.actor', true), '') WHERE actor_id = uid AND deleted_at IS NULL;
   DELETE FROM public.otp WHERE user_id = uid AND used_at IS NULL;
   DELETE FROM public.password WHERE user_id = uid AND proof;
-  DELETE FROM public.recovery WHERE user_id = uid AND proof;
   DELETE FROM public.mfa WHERE user_id = uid AND proof;
 $$;
 
@@ -1380,14 +1379,15 @@ CREATE OR REPLACE FUNCTION identity.mfa_summary(uid uuid) RETURNS void LANGUAGE 
   FROM (
     SELECT
       identity.factor_copy(uid) AS mfa_confirmed_at,
-      CASE WHEN identity.totp_on(uid) THEN nullif((SELECT count(*) FROM public.recovery r WHERE r.user_id = uid AND r.used_at IS NULL AND r.deleted_at IS NULL), 0) END AS recovery_codes_left,
+      CASE WHEN identity.factor_copy(uid) IS NOT NULL THEN nullif((SELECT count(*) FROM public.recovery r WHERE r.user_id = uid AND r.used_at IS NULL AND r.deleted_at IS NULL), 0) END AS recovery_codes_left,
       CASE WHEN NOT identity.totp_on(uid) AND f.created_at > identity.cut('F', uid) THEN f.pending_until END AS authenticator_confirm_until,
       CASE WHEN identity.totp_on(uid) THEN f.locked_until END AS authenticator_locked_until
     FROM public.users x LEFT JOIN public.mfa f ON f.user_id = x.id AND f.deleted_at IS NULL
     WHERE x.id = uid
   ) v
   WHERE u.id = uid AND (u.mfa_confirmed_at, u.recovery_codes_left, u.authenticator_confirm_until, u.authenticator_locked_until)
-    IS DISTINCT FROM (v.mfa_confirmed_at, v.recovery_codes_left, v.authenticator_confirm_until, v.authenticator_locked_until)
+    IS DISTINCT FROM (v.mfa_confirmed_at, v.recovery_codes_left, v.authenticator_confirm_until, v.authenticator_locked_until);
+  DELETE FROM public.recovery WHERE user_id = uid AND NOT identity.factor_on(uid);
 $$;
 
 CREATE OR REPLACE FUNCTION identity.mfa_fields() RETURNS trigger LANGUAGE plpgsql AS $$

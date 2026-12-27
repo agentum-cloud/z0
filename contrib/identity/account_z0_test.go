@@ -20,7 +20,14 @@ import (
 
 type inbox chan mail.Message
 
-func (i inbox) send(_ context.Context, m mail.Message) error { i <- m; return nil }
+// send keeps every message but the notice of new recovery codes, which comes beside that of each first factor, in either order: [tokRig.toldOfCodes] reads it
+// where a test asks for it.
+func (i inbox) send(_ context.Context, m mail.Message) error {
+	if m.Purpose != identity.PurposeRecoveryCodesMade {
+		i <- m
+	}
+	return nil
+}
 
 func (i inbox) next(t *testing.T) mail.Message {
 	t.Helper()

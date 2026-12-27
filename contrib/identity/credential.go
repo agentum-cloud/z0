@@ -24,9 +24,9 @@ import (
 //     authenticator and the passkeys), it used one (its amr holds mfa, read from the same login row);
 //  4. a delete never leaves the user without a way to sign in: the trigger passkeys_keep_signin, read after the delete in the same transaction
 //     (the passkey's DELETE is the one credential delete that removes a way in; the authenticator is a second factor only);
-//  5. the authenticator has no DELETE: remove_authenticator alone removes it, against its code;
+//  5. the authenticator has no DELETE: remove_authenticator alone removes it, against its code or a recovery code;
 //  6. a notice follows: the factor added or removed (PurposeFactorAdded in add_passkey's transaction, PurposeFactorRemoved after a passkey's
-//     DELETE, [Identity.collect]).
+//     DELETE, [Identity.collect]), and each new set of recovery codes, whoever drew it ([newSet]).
 
 // credWrite is one credential write as the check reads it.
 type credWrite struct {

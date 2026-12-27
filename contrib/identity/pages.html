@@ -43,13 +43,13 @@
 <button id="enrol_button" type="submit">Turn it on and continue</button></form>{{template "foot"}}{{end}}
 
 {{define "recovery_codes"}}{{template "head" "Recovery codes"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Keep your recovery codes</h1>
-<p>{{if .Renewed}}These are your new recovery codes, and the ones you had before do not work any more.{{else}}Your second factor is on.{{end}} If you lose your phone, each of these codes lets you sign in once. They are shown now and never again: write them down or save them somewhere safe.</p>
+<p>{{if .Renewed}}These are your new recovery codes, and the ones you had before do not work any more.{{else}}Your second factor is on.{{end}} If you lose your phone or your passkey, your password and one of these codes sign you in, each code once. They are shown now and never again: write them down or save them somewhere safe.</p>
 <ul id="recovery_codes" class="codes" role="list">{{range .Codes}}<li><code>{{.}}</code></li>{{end}}</ul>
 <button id="copy_codes" class="second" type="button" data-done="The codes are copied. Paste them where only you can read them, such as your password manager." data-failed="The browser did not copy them: select the codes and copy them yourself." hidden>Copy the codes</button><p id="copied" class="muted under" role="status"></p>
 <form method="get" action="/consent"><input type="hidden" name="request" value="{{.Request}}"><button id="continue_button" type="submit">I have saved them, continue</button></form><script>/*account*/</script>{{template "foot"}}{{end}}
 
 {{define "enrolled"}}{{template "head" "Second factor"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Your second factor is on</h1>
-<p id="message">This code was taken already: the button was pressed twice, or the answer did not reach you. If you have not seen your recovery codes, make new ones: on the page of your account, press “Make new recovery codes”.</p>
+<p id="message">This was done already: the button was pressed twice, or the answer did not reach you. If you have not seen your recovery codes, make new ones: on the page of your account, press “Make new recovery codes”.</p>
 <p><a class="button" id="account_link" href="{{.}}">Go to your account</a></p>{{template "foot"}}{{end}}
 
 {{define "consent"}}{{template "head" "Allow access"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Allow access?</h1>
@@ -73,12 +73,12 @@
 <li><div><b>Password</b></div><a class="button second" id="password_link" href="{{.PasswordHref}}">Change</a></li>
 <li><div><b>Second factor</b><p id="factor" class="muted">{{if .Authenticator}}On. After your password you are asked for a code or a passkey.{{else if .Factor}}On. After your password you are asked for your passkey.{{else}}Off. With one, somebody who learns your password still cannot sign in.{{end}}</p></div>
 {{if and .SetsUp (not .Factor)}}<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="/account"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="setup_button" class="second" type="submit" aria-label="Set up a second factor">Set up</button></form>{{end}}</li>
-{{if .Authenticator}}<li><div><b>Recovery codes</b><p id="codes_left" class="muted">{{if .CodesLeft}}{{.CodesLeft}} left. If you lose your phone, each signs you in once.{{else}}None left. If you lose your phone, you cannot sign in without one.{{end}}</p></div><a class="button second" id="codes_link" href="/account/codes">Make new recovery codes</a></li>{{end}}</ul>
+{{if .Factor}}<li><div><b>Recovery codes</b><p id="codes_left" class="muted">{{if .CodesLeft}}{{.CodesLeft}} left. If you lose your phone or your passkey, your password and one of them sign you in.{{else}}You have none. If you lose your phone or your passkey, you cannot sign in without one.{{end}}</p></div><a class="button second" id="codes_link" href="/account/codes">Make new recovery codes</a></li>{{end}}</ul>
 {{if or .Makes .Passkeys .PasskeysShut}}<h2>Passkeys</h2><p id="passkeys_what" class="muted">A passkey signs you in with your fingerprint, your face or the PIN of your device, with no password to type.</p>
 {{if .PasskeysShut}}<p id="passkeys_shut" class="muted">The rules of {{app}} do not show you all of these now.</p>{{end}}<ul id="passkeys" class="rows" role="list"{{with .Accepted}} data-accepted="{{.}}"{{end}}>
 {{range .Passkeys}}<li><div><b>{{.Name}}</b><p id="passkey-{{.ID}}" class="muted">Made on {{.Made.Format "2 January 2006"}}, {{with .Used}}last used on {{.Format "2 January 2006"}}{{else}}not used yet{{end}}</p></div>
 <div class="two"><a class="button second" href="/account/passkey/rename?id={{.ID}}" aria-label="Rename {{.Name}}" aria-describedby="passkey-{{.ID}}">Rename</a><a class="button second" href="/account/passkey/remove?id={{.ID}}" aria-label="Remove {{.Name}}" aria-describedby="passkey-{{.ID}}">Remove</a></div></li>
-{{end}}</ul>{{if .Makes}}{{if .Lone}}<p id="lone" class="note">This is your only passkey. If you lose it, your password alone does not sign you in, and only the people who run {{app}} can let you in again. Add a second one on another device.</p>{{end}}
+{{end}}</ul>{{if .Makes}}{{if .Lone}}<p id="lone" class="note">This is your only passkey. {{if .CodesLeft}}If you lose it, you need your password and a recovery code. Add a second one on another device.{{else}}If you lose it, only the people who run {{app}} can let you in again. Make recovery codes now, and add a second passkey on another device.{{end}}</p>{{end}}
 <p><a class="button second" id="add_passkey" href="/account/passkey" hidden>Add a passkey</a></p>{{end}}{{end}}
 <h2>Connected apps</h2>{{if .AppsShut}}<p id="apps_shut" class="muted">The rules of {{app}} do not show you these now.</p>{{else if not .Apps}}<p id="no_apps" class="muted">No app is connected to your account.</p>{{end}}<ul id="apps" class="rows" role="list">
 {{range .Apps}}<li><div><b>{{or .Name .ClientID}}</b>{{if .Unknown}} <span class="muted">(nobody has checked who made it)</span>{{end}}
@@ -93,7 +93,7 @@
 
 {{define "passkey"}}{{template "head" "Add a passkey"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Add a passkey</h1>
 {{with .Fault}}<p id="error" class="error" role="alert">{{.}}</p>{{end}}<p id="intro">A passkey signs you in with your fingerprint, your face or the PIN of your device, with no password to type. Your device or your password manager keeps it; {{app}} never sees your fingerprint or your face.</p>
-{{if .First}}<p id="first" class="note">It is your second factor too: from then on your password alone does not sign you in, and the sign-in asks for the passkey after it.</p>{{end}}
+{{if .First}}<p id="first" class="note">It is your second factor too: from then on your password alone does not sign you in, and the sign-in asks for the passkey after it. You get recovery codes with it, for the day you lose it.</p>{{end}}
 <p id="no_ceremony">This browser cannot make a passkey. Open this page in another browser, or on your phone.</p>
 <form id="new_passkey" method="post" action="/account/passkey" data-options="{{.Options}}" hidden><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" id="credential" name="credential">
 <div class="field"><label for="name">Name</label><input id="name" name="name" type="text" autocomplete="off" value="{{.Name}}" maxlength="100" required aria-describedby="{{if .Fault}}error {{end}}intro{{if .First}} first{{end}} name_hint">
