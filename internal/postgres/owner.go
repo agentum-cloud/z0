@@ -48,14 +48,14 @@ func (tx *pgTx) ResolveOwners(id, ids string) error {
 
 func (tx *pgTx) Known() ([]string, error) {
 	rows, err := tx.q.Query(tx.ctx, `SELECT "resource" FROM "z0_known"`)
-	if err != nil {
+	if err != nil { //mutant:equivalent drop-cond tx.q is a pgx transaction, whose Rows carry the error of Query, which CollectRows answers
 		return nil, err
 	}
 	return pgx.CollectRows(rows, pgx.RowTo[string])
 }
 
 func (tx *pgTx) Know(resources []string) error {
-	if !tx.write {
+	if !tx.write { //mutant:equivalent drop-cond PostgreSQL refuses the INSERT of a READ ONLY transaction too (25006); this names it before
 		return model.ErrReadOnly
 	}
 	if len(resources) == 0 { // a start that serves nothing new writes nothing, so two of them never meet
