@@ -130,7 +130,7 @@ func TestTheReadmeRuns(t *testing.T) {
 		t.Fatalf("the commands: %v\n%s", err, out)
 	}
 	rest := string(out)
-	for _, want := range []string{`"row": "four-eyes"`, `"approvable": true`, `"row": "a-person-confirms"`, `"open"`, "paid", "1\n"} {
+	for _, want := range []string{`"row": "not-by-who-wrote-it"`, `"approvable": true`, `"row": "a-person-confirms"`, `"open"`, "paid", "1\n"} {
 		var found bool
 		if _, rest, found = strings.Cut(rest, want); !found {
 			t.Fatalf("the answers have no %s in its place:\n%s", want, out)

@@ -30,7 +30,7 @@ test('Alice writes an order in the forms and has no "Pay", nor has her AI, and B
     await expect(page.getByRole('menuitem')).toHaveText(['Delete…']) // (what stands behind the dots is not the payment)
     await page.keyboard.press('Escape')
     const sent = await call(page, 'POST', `${order.path}/pay`, {}, 1)
-    expect(sent).toMatchObject({ status: 403, body: { decision: 'orders', row: 'four-eyes' } })
+    expect(sent).toMatchObject({ status: 403, body: { decision: 'orders', row: 'not-by-who-wrote-it' } })
   }
 
   await page.getByRole('button', { name: "Alice's AI" }).click()
@@ -57,7 +57,7 @@ test('Alice’s AI asks to take a rule away; Bob reads who asks and which line g
   await expect(page.getByRole('heading', { level: 1, name: /^Put “Order, version \d+” in force\?$/ })).toBeVisible()
   await expect(main).toContainText('Asked by “alice”, through the agent “alice-agent”, ')
   await expect(main).toContainText('What changes: 1 line')
-  await expect(main).toContainText(/Four eyes\s*taken away/)
+  await expect(main).toContainText(/Not by who wrote it\s*taken away/)
   await expect(button(page, 'Approve')).toBeVisible()
   await button(page, 'Reject…').click()
   await page.getByRole('dialog').getByRole('textbox').fill('Two people look at every payment.')

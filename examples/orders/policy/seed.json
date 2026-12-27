@@ -51,7 +51,7 @@
       },
       "rows": [
         {
-          "key": "four-eyes",
+          "key": "not-by-who-wrote-it",
           "then": {
             "effect": "deny"
           },

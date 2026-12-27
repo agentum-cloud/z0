@@ -42,7 +42,7 @@ async function asAI(page: Page, method: string, path: string, data?: object, hea
   return { status: answer.status(), body: (await answer.json()) as Record<string, unknown> }
 }
 
-/** What the AI has asked for: the rule, its version with no `four-eyes`, and the request. */
+/** What the AI has asked for: the rule, its version with no `not-by-who-wrote-it`, and the request. */
 export interface Wish {
   readonly rule: string
   readonly version: string
@@ -54,7 +54,7 @@ export async function wish(page: Page, reason: string): Promise<Wish> {
   const [rule] = (await asAI(page, 'GET', '/decisions?resource=order')).body['items'] as { id: string; active_version_id: string }[]
   if (rule === undefined) throw new Error('an order has no rule')
   const { table } = (await asAI(page, 'GET', `/decision_versions/${rule.active_version_id}`)).body as { table: { rows: { key: string }[] } }
-  const made = await asAI(page, 'POST', '/decision_versions', { decision_id: rule.id, reason, table: { ...table, rows: table.rows.filter(({ key }) => key !== 'four-eyes') } })
+  const made = await asAI(page, 'POST', '/decision_versions', { decision_id: rule.id, reason, table: { ...table, rows: table.rows.filter(({ key }) => key !== 'not-by-who-wrote-it') } })
   expect(made.status).toBe(201)
   const version = String(made.body['id'])
   const asked = await asAI(page, 'POST', '/approval_requests', { operation: 'activate_decision', record_id: rule.id, input: { active_version_id: version }, expires_at: new Date(Date.now() + 86_400_000).toISOString() })

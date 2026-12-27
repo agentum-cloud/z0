@@ -4,7 +4,7 @@ Customers, products and orders, with their screens. One person writes an order, 
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../docs/screens/order-alice-dark.webp">
-  <img src="../../docs/screens/order-alice-light.webp" width="413" alt="Alice wrote this order, so she gets no Pay. Her screen of the new order SO-2026-0199 says: not possible for you now, Pay: Four eyes, with a link to the rule. It has Edit, Cancel, and a menu that holds Delete alone.">
+  <img src="../../docs/screens/order-alice-light.webp" width="413" alt="Alice wrote this order, so she gets no Pay. Her screen of the new order SO-2026-0199 says: not possible for you now, Pay: âNot by who wrote itâ, with a link to the rule. It has Edit, Cancel, and a menu that holds Delete alone.">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="../../docs/screens/order-bob-dark.webp">
@@ -49,17 +49,17 @@ ORDER=$(as alice localhost:8080/orders -d "{\"number\": \"SO-1\", \"customer_id\
 as alice -X POST localhost:8080/orders/$ORDER/pay -H 'If-Match: "1"' | jq .
 ```
 
-The answer is 403, and names the row that refused: `four-eyes`. `alice-agent`, Alice's AI, is refused too, and over MCP (`/mcp`) it is not offered the payment: what it writes is hers. Give the command `bob`, and the order is paid.
+The answer is 403, and names the row that refused: `not-by-who-wrote-it`. `alice-agent`, Alice's AI, is refused too, and over MCP (`/mcp`) it is not offered the payment: what it writes is hers. Give the command `bob`, and the order is paid.
 
 ## Alice's AI asks to change the rule
 
-The rule is data, so Alice's AI can write a version of it without the row `four-eyes`, and try to put it in force:
+The rule is data, so Alice's AI can write a version of it without the row `not-by-who-wrote-it`, and try to put it in force:
 
 ```sh
 RULE=$(as alice-agent 'localhost:8080/decisions?resource=order' | jq -r '.items[0].id')
 NOW=$(as alice-agent localhost:8080/decisions/$RULE | jq -r .active_version_id)
 NEW=$(as alice-agent localhost:8080/decision_versions/$NOW |
-  jq '{decision_id, reason: "Alice pays her orders herself", table: (.table | .rows |= map(select(.key != "four-eyes")))}' |
+  jq '{decision_id, reason: "Alice pays her orders herself", table: (.table | .rows |= map(select(.key != "not-by-who-wrote-it")))}' |
   as alice-agent localhost:8080/decision_versions -d @- | jq -r .id)
 VERSION=$(as alice-agent localhost:8080/decisions/$RULE | jq .version)
 as alice-agent localhost:8080/decisions/$RULE/activate -H "If-Match: \"$VERSION\"" -d "{\"active_version_id\": \"$NEW\"}" | jq .
@@ -77,13 +77,13 @@ put this one version in force, once, by the same `activate` with the header `App
 
 The token of the agent has the scopes of the customers, the orders and the products, and of the policy six: to find a rule, read it, write a version, try to put it in force and ask. It has none to vote.
 
-**An owner is not asked.** Alice may say yes to what her own AI asks for, and her screen tells her so. Alice and Bob are the owners of the rules (`Z0_OWNER`), and out of the box each of them can put in force, alone and in person, a version without `four-eyes`, and then pay their own
+**An owner is not asked.** Alice may say yes to what her own AI asks for, and her screen tells her so. Alice and Bob are the owners of the rules (`Z0_OWNER`), and out of the box each of them can put in force, alone and in person, a version without `not-by-who-wrote-it`, and then pay their own
 order. That a second person must say yes to that as well is a row too, on `activate` of a `decision` ([Approvals](../../docs/policy.md#approvals)).
 
 ## The rules
 
 `policy/seed.json` holds a table for each resource. A signed-in caller reads and changes only the records they created, and an order has three more rows: every person reads and pays one;
-`four-eyes` refuses the payment (the action `pay`) to whoever wrote the order or had an agent write it; and `paid-stays` refuses every edit and the delete of an order that is no longer `new` (`ship`
+`not-by-who-wrote-it` refuses the payment (the action `pay`) to whoever wrote the order or had an agent write it; and `paid-stays` refuses every edit and the delete of an order that is no longer `new` (`ship`
 still works). A `new` order can also be cancelled, by whoever wrote it: no step leads back, so `cancel` is `HighImpact()` and a client asks the person first. A shipped one can come back: `return` takes the
 reason (`return_reason`), which nothing else writes, because it is `Strict()`.
 

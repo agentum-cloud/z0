@@ -16,7 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The demo: policy/seed.json lets every person read and pay an order, and its row four-eyes refuses the payment to whoever wrote the order,
+// The demo: policy/seed.json lets every person read and pay an order, and its row not-by-who-wrote-it refuses the payment to whoever wrote the order,
 // or had an agent write it. Each path to the payment meets the same row. The row paid-stays then refuses every edit and the delete.
 
 const hyper = "application/vnd.z0+json"
@@ -158,7 +158,7 @@ func TestTheAgentOfTheCreatorIsRefusedToo(t *testing.T) {
 
 // withoutFourEyes is the rows of the orders table but the one that refuses a payment to whoever wrote the order.
 func withoutFourEyes(rows []any) []any {
-	return slices.DeleteFunc(rows, func(r any) bool { return r.(map[string]any)["key"] == "four-eyes" })
+	return slices.DeleteFunc(rows, func(r any) bool { return r.(map[string]any)["key"] == "not-by-who-wrote-it" })
 }
 
 // alice's agent may ask for another rule and put none in force by itself: not its own version and not one of alice's, not with a request nobody has
@@ -176,7 +176,7 @@ func TestWhatTheAgentAsksForWaitsForAPerson(t *testing.T) {
 		decision, c, b := draft(t, a, who, "order", withoutFourEyes)
 		var v struct{ ID string }
 		if c != 201 || json.Unmarshal([]byte(b), &v) != nil {
-			t.Fatalf("%s drafts the orders table without four-eyes: %d %s", who, c, b)
+			t.Fatalf("%s drafts the orders table without not-by-who-wrote-it: %d %s", who, c, b)
 		}
 		return decision, v.ID
 	}
@@ -399,7 +399,7 @@ func Example_refusals() {
 	//   "code": "forbidden",
 	//   "decision": "orders",
 	//   "detail": "a policy refused the request",
-	//   "row": "four-eyes",
+	//   "row": "not-by-who-wrote-it",
 	//   "status": 403,
 	//   "title": "Forbidden"
 	// }

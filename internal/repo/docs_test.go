@@ -251,7 +251,7 @@ func TestTheReadmeShowsTheRefusalOfTheDemo(t *testing.T) {
 	}
 }
 
-// The README shows one row of a permission table, and that row is the row `four-eyes` of the seed the demo runs.
+// The README shows one row of a permission table, and that row is the row `not-by-who-wrote-it` of the seed the demo runs.
 func TestTheReadmeShowsTheRowOfTheDemo(t *testing.T) {
 	t.Parallel()
 	var tables []struct {
@@ -263,14 +263,14 @@ func TestTheReadmeShowsTheRowOfTheDemo(t *testing.T) {
 	var want map[string]any
 	for _, table := range tables {
 		for _, row := range table.Table.Rows {
-			if row["key"] == "four-eyes" {
+			if row["key"] == "not-by-who-wrote-it" {
 				want = row
 			}
 		}
 	}
 	blocks := regexp.MustCompile("(?s)```json\n(.*?)```").FindAllStringSubmatch(read(t, "README.md"), -1)
 	if want == nil || len(blocks) != 1 {
-		t.Fatalf("the seed's row four-eyes is %v, README.md has %d JSON blocks, want 1", want, len(blocks))
+		t.Fatalf("the seed's row not-by-who-wrote-it is %v, README.md has %d JSON blocks, want 1", want, len(blocks))
 	}
 	var got map[string]any
 	if err := json.Unmarshal([]byte(blocks[0][1]), &got); err != nil || !reflect.DeepEqual(got, want) {

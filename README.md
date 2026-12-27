@@ -12,7 +12,7 @@ workflows, and a door for AI agents that obeys the same rules as people.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screens/order-alice-dark.webp">
-  <img src="docs/screens/order-alice-light.webp" width="413" alt="Alice wrote this order, so she gets no Pay. Her screen of the new order SO-2026-0199 says: not possible for you now, Pay: Four eyes, with a link to the rule. It has Edit, Cancel, and a menu that holds Delete alone.">
+  <img src="docs/screens/order-alice-light.webp" width="413" alt="Alice wrote this order, so she gets no Pay. Her screen of the new order SO-2026-0199 says: not possible for you now, Pay: âNot by who wrote itâ, with a link to the rule. It has Edit, Cancel, and a menu that holds Delete alone.">
 </picture>
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screens/order-bob-dark.webp">
@@ -99,7 +99,7 @@ func (Order) Writers() bool { return true }
 `Writers` remembers who wrote the order. Then one rule refuses `pay` to whoever wrote it, or had an agent write it:
 
 ```json
-{"key": "four-eyes", "then": {"effect": "deny"}, "when": {"all": [
+{"key": "not-by-who-wrote-it", "then": {"effect": "deny"}, "when": {"all": [
   {"field": "$request.action", "eq": "pay"},
   {"field": "$request.writers", "intersects": {"set": [
     {"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}}
@@ -112,7 +112,7 @@ Alice tries to pay, or sends her agent. Both get this:
   "code": "forbidden",
   "decision": "orders",
   "detail": "a policy refused the request",
-  "row": "four-eyes",
+  "row": "not-by-who-wrote-it",
   "status": 403,
   "title": "Forbidden"
 }
@@ -126,7 +126,7 @@ for a person's yes, so Bob reads what would change:
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screens/rule-asked-dark.webp">
   <img src="docs/screens/rule-asked-light.webp" width="830" alt="What Bob reads: Put Order, version 2, in force? Asked by alice, through the agent alice-agent. What changes: 1 line.
-Four eyes is taken away: now somebody who asks to pay an order that they wrote, or had an agent write, is refused; after, there is no such line any more. At the foot are the buttons Approve and Reject.">
+âNot by who wrote itâ is taken away: now somebody who asks to pay an order that they wrote, or had an agent write, is refused; after, there is no such line any more. At the foot are the buttons Approve and Reject.">
 </picture>
 
 **Out of the box, one owner can still remove this rule alone,** in person. [One more rule](docs/policy.md#approvals) asks a second person

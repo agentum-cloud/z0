@@ -39,7 +39,7 @@ func uiSeed(t *testing.T) []byte {
 		t.Fatal(err)
 	}
 	const alone, notLans = `{"not":{"field":"$actor.id","in":["lan","ann","carol"]}}`, `{"field":"created_by","ne":"lan"}`
-	more := map[string][]string{"four-eyes": {alone}, "paid-stays": {alone}, "persons-read-and-pay": {notLans, `{"field":"$actor.id","ne":"carol"}`}}
+	more := map[string][]string{"not-by-who-wrote-it": {alone}, "paid-stays": {alone}, "persons-read-and-pay": {notLans, `{"field":"$actor.id","ne":"carol"}`}}
 	for _, tb := range tables {
 		if tb["resource"] != "order" {
 			continue
