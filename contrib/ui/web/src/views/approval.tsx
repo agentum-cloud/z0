@@ -12,6 +12,7 @@ import { Exactly } from '../components/exact'
 import { FieldValue } from '../components/field-value'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
+import { PeopleLetIn } from '../components/people-let-in'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { Rows } from '../components/rows'
 import { type Difference, DifferenceOf, headingOf, useDifference } from '../components/rule'
@@ -403,6 +404,8 @@ function Whole({ read, title, again }: { read: ApprovalRead; title: string; agai
             {yours && <AlertDescription>{t('approval.yours-what')}</AlertDescription>}
           </Alert>
         )}
+        {/* (whose yes this is reads the same as whoever puts a version in force themselves) */}
+        {version !== undefined && rule !== undefined && isOpen(asked) && textOf(rule.rule, 'resource') !== '' && <PeopleLetIn table={member(version, 'table')} resource={textOf(rule.rule, 'resource')} />}
         <Card>
           <CardHeader>
             <CardTitle>

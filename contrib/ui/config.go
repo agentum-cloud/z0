@@ -29,6 +29,7 @@ type config struct {
 	Empty      bool                      `json:"empty"`            // the application gave no resource of its own
 	Resources  map[string]resourceConfig `json:"resources"`        // by name, those the person may list (see [UI.resourcesFor])
 	Closed     map[string]linkConfig     `json:"closed,omitempty"` // by name, those with no rule in force, for whoever may write one: their entries are in the menu, and nobody may list them yet (see [UI.closedFor])
+	Shut       map[string]linkConfig     `json:"shut,omitempty"`   // by name, those with a rule in force that does not let this person list them, for whoever may write one: they are in no menu
 	Menus      []menuConfig              `json:"menus"`
 	Lists      []linkConfig              `json:"lists,omitempty"` // the lists of the system that the person may open and that their menu does not have (see [InEveryMenu])
 	Icons      map[string]string         `json:"icons"`           // the drawing of each icon that the menus name, the `d` of one path (see drawings)

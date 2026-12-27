@@ -94,7 +94,7 @@ func (u *UI) pages(api http.Handler) http.Handler {
 	apiPrefix := u.prefix + "/api"
 	strip := http.StripPrefix(apiPrefix, api)
 	rest := u.systemOf(api)
-	closed := func(r *http.Request, answer func(need) error) map[string]linkConfig {
+	closed := func(r *http.Request, answer func(need) error) (none, shut map[string]linkConfig) {
 		return u.closedFor(r, api, answer)
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -121,7 +121,7 @@ func (u *UI) pages(api http.Handler) http.Handler {
 // [Page] that is not this person's answers 403, and its document does not name the page. system
 // gives the places of the menu that are not the application's own, and the pages it added (see [UI.systemOf]), and closed what nobody may use yet (see
 // [UI.closedFor]).
-func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) ([]menuEntry, []page), closed func(*http.Request, func(need) error) map[string]linkConfig) {
+func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) ([]menuEntry, []page), closed func(*http.Request, func(need) error) (none, shut map[string]linkConfig)) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -135,7 +135,7 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 		others, pages := system(r)
 		answer := answersOf(r.Context(), p, z0.Allowed)
 		may := mayOf(answer)
-		c.Closed = closed(r, answer)
+		c.Closed, c.Shut = closed(r, answer)
 		shown, more := u.forMenu(shownTo(slices.Concat(pageEntries(pages), u.entries, others), may, c.Closed), may)
 		c.Lists = more
 		c.Menus, c.Pages, c.Resources = menusOf(shown), pagesOf(shown), u.resourcesFor(may)

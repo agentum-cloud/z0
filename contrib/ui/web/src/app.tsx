@@ -34,6 +34,8 @@ interface AppProps {
 
 const NO_PAGES: Readonly<Record<string, ComponentType>> = {}
 
+const linksOf = (links: UIConfig['closed'] = {}) => Object.entries(links).map(([resource, { path, label }]) => ({ resource, path, label }))
+
 /**
  * The root of the app: the router reads the address, the shell draws the frame and the menu, the page of the route fills it. The client of the API
  * is made here, once, from `config.api`; a test gives the `transport` it wants.
@@ -44,8 +46,9 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
     name: config.name,
     unknown: config.user.kind === 'unknown',
     own: Object.entries(config.resources).flatMap(([resource, { system, link }]) => (system ? [] : [{ resource, path: link.path, label: link.label }])),
-    closed: Object.entries(config.closed ?? {}).map(([resource, { path, label }]) => ({ resource, path, label })),
-  }), [config.name, config.user.kind, config.resources, config.closed])
+    closed: linksOf(config.closed),
+    shut: linksOf(config.shut),
+  }), [config.name, config.user.kind, config.resources, config.closed, config.shut])
   /** Every list this person may open: those of the menu, whose other places are pages of the application, and those that are left out of it. */
   const lists = useMemo(() => {
     const links = [...menus.flatMap((menu) => menu.links).filter((link) => link.one !== '' && closedAt(facts, link.path) === undefined), ...(config.lists ?? [])]
@@ -75,7 +78,7 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   if (entry !== undefined && entry !== from) setFrom(entry)
   const isHidden = 'plural' in route && Object.values(config.resources).some(({ hidden, link }) => hidden && link.path === `/${route.plural}`)
   const place = isHidden && entry === undefined && from !== undefined ? `${from}/` : at
-  const linkOf = (plural: string) => [...lists, ...Object.values(config.closed ?? {})].find((link) => link.path === `/${plural}`)
+  const linkOf = (plural: string) => [...lists, ...Object.values(config.closed ?? {}), ...Object.values(config.shut ?? {})].find((link) => link.path === `/${plural}`)
   /** What the menu calls a list, else its plural in words. */
   const listTitle = (plural: string): string => linkOf(plural)?.label ?? words(plural)
   const oneOf = (plural: string): string => linkOf(plural)?.one ?? t('form.one')

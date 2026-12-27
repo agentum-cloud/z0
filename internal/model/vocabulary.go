@@ -30,6 +30,7 @@ type FieldVocab struct {
 	Enum  []string `json:"enum,omitempty"`
 	Cmps  []string `json:"cmps"`
 	Query bool     `json:"query,omitempty"`
+	Part  string   `json:"part,omitempty"` // of an edge that is a Part(): the resource of the whole, whose version each write of the record bumps
 }
 
 // vocab is the vocabulary of a resource built once, by [Link]: it depends on the fields alone (never on the policy, the data or the
@@ -86,6 +87,9 @@ func (r Resource) buildVocabulary() []FieldVocab {
 		}
 		if f, ok := r.Field(name); ok {
 			v.Enum = slices.Clone(f.Enum)
+			if f.Part {
+				v.Part = f.Target
+			}
 		}
 		v.Query = !r.Private && slices.ContainsFunc(params, func(p Param) bool { return p.Field == name }) // a Private resource has no list to query
 		out = append(out, v)

@@ -7,7 +7,7 @@ import { CircleAlert, UsersRound } from 'lucide-react'
 import { use, useMemo } from 'react'
 import { t } from '../i18n'
 import { manyOf, useCatalogue, useResources } from '../logic/catalogue'
-import { FactsContext } from '../logic/facts'
+import { FactsContext, allOf } from '../logic/facts'
 import { useLoad } from '../logic/load'
 import { type Writers, listsOf, writersOf } from '../logic/people'
 import { readInForce } from '../logic/rule-read'
@@ -18,7 +18,7 @@ import { Skeleton } from './ui/skeleton'
 const NONE: readonly string[] = []
 
 export function PeopleLetIn({ table, resource }: { table: unknown; resource: string }) {
-  const { own, closed } = use(FactsContext)
+  const facts = use(FactsContext)
   const loaded = useLoad('/decisions#in-force', readInForce)
   const inForce = loaded.state === 'ready' ? loaded.data : undefined
   const lists = useMemo(() => listsOf(table), [table])
@@ -29,7 +29,7 @@ export function PeopleLetIn({ table, resource }: { table: unknown; resource: str
   const catalogue = useCatalogue(names.length + leaning.length > 0)
   if (lists.length > 0 && (loaded.state === 'loading' || pages === undefined)) return <Skeleton className="h-16 w-full rounded-xl" />
 
-  const called = (name: string): string => [...own, ...closed].find((one) => one.resource === name)?.label ?? manyOf(catalogue, name)
+  const called = (name: string): string => allOf(facts).find((one) => one.resource === name)?.label ?? manyOf(catalogue, name)
   const writersIn = (name: string): Writers => {
     const page = pages?.get(name)
     if (page === undefined || inForce === undefined) return 'unsure'

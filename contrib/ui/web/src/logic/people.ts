@@ -6,7 +6,7 @@
 // nothing is guessed: a line that is not plainly about the owners is one that might let somebody else in.
 import { t } from '../i18n'
 import { canonicalJson } from '../sdk'
-import { type Choice, EVERYBODY, OWNERS, type People, type Ruled, TEMPLATES, type Table, type Template, tableOf } from './templates'
+import { type Choice, EVERYBODY, OWNERS, type People, type Ruled, TEMPLATES, type Table, type Template, type Whole, keeperOf, offeredFor, tableOf } from './templates'
 import { inputsIn, inputsOf, isObject, rowsIn } from './words'
 
 /**
@@ -31,7 +31,8 @@ const isNoOwner = (part: unknown): boolean => says(part, '$actor.owner', 'eq', f
 /** The operations a comparison of the action names; undefined for any other condition. */
 function named(part: unknown): readonly unknown[] | undefined {
   if (!isObject(part) || part['field'] !== '$request.action' || Object.keys(part).length !== 2) return undefined
-  return 'eq' in part ? [part['eq']] : 'in' in part && Array.isArray(part['in']) ? part['in'] : undefined
+  const asked = 'eq' in part ? [part['eq']] : 'in' in part && Array.isArray(part['in']) ? (part['in'] as unknown[]) : [undefined]
+  return asked.every((name) => typeof name === 'string') ? asked : undefined // (what is worked out when somebody asks may be any of them)
 }
 
 /** What leaves a line open to anybody who signs in: what kind of caller they are, that they are one, and that the record is theirs, which a new one always is. */
@@ -124,6 +125,21 @@ function peopleOf(value: unknown): People | undefined {
   }
 }
 
+/** Whether a rule has the line that keeps the parts of a whole once it is decided, with the count that the line reads, to the letter. */
+function keeps(ruled: Ruled, whole: Whole, table: unknown): boolean {
+  const { name, value, when } = keeperOf(ruled, whole)
+  const isRefusal = (then: unknown): boolean => isObject(then) && then['effect'] === 'deny'
+  return canonicalJson(inputsIn(table).get(name) ?? null) === canonicalJson(value) && rowsIn(table).some((row) => isRefusal(row['then']) && canonicalJson(row['when'] ?? null) === canonicalJson(when))
+}
+
+/**
+ * What the rule in force of a part does once its whole is decided: it keeps the part; or it lets it be changed, where it is one of the ready-made rules without that
+ * line; or it is written in another way, and nobody can say here.
+ */
+export function partsOf(ruled: Ruled, whole: Whole, table: unknown): 'kept' | 'open' | 'unsure' {
+  return keeps(ruled, whole, table) ? 'kept' : choiceOf(ruled, table) === undefined ? 'unsure' : 'open'
+}
+
 /**
  * The choice that makes this very table; undefined when none does. What the table seems to have been chosen by is only where the search begins: the table is made
  * again from it, and it is one of the templates when the two are equal, whatever anybody has written beside it.
@@ -136,17 +152,23 @@ export function choiceOf(ruled: Ruled, table: unknown): Choice | undefined {
   const answers = Object.fromEntries(
     ruled.steps.map(({ name, sets, to }) => {
       const byOthers = lines.some(({ key, conditions }) => key === 'not-your-own' && conditions.some((part) => named(part)?.includes(name) === true))
-      const open = sets === undefined || to === undefined || !lines.some(({ conditions }) => conditions.some((part) => says(part, `$old.${sets}`, 'eq', to)))
+      const open = sets === undefined || to === undefined || !lines.some(({ key, conditions }) => /-stays(-\d+)?$/.test(String(key)) && conditions.some((part) => says(part, `$old.${sets}`, 'eq', to)))
       return [name, { byOthers, open }] as const
     }),
   )
   const text = canonicalJson(table)
-  const made = (template: Template): Choice => ({ template, ...(everybody === undefined ? {} : { everybody }), ...(owners === undefined ? {} : { owners }), answers })
+  const openParts = ruled.wholes.filter((whole) => !keeps(ruled, whole, table)).map(({ edge }) => edge)
+  const made = (template: Template): Choice => ({ openParts, template, ...(everybody === undefined ? {} : { everybody }), ...(owners === undefined ? {} : { owners }), answers })
   return TEMPLATES.map(made).find((choice) => canonicalJson(tableOf(ruled, choice) satisfies Table) === text)
 }
 
-/** What a rule is called when it is one of the ready-made ones. */
+/** What a rule is called when it is one of the ready-made ones that are offered for the resource. */
 export function nameOfTable(ruled: Ruled | undefined, table: unknown): string | undefined {
   const choice = ruled === undefined ? undefined : choiceOf(ruled, table)
-  return choice === undefined ? undefined : t(`choice.name-${choice.template}`)
+  return ruled === undefined || choice === undefined || !offeredFor(ruled).includes(choice.template) ? undefined : t(`choice.name-${choice.template}`)
 }
+
+/** The parts of the program that a rule has lines for: one that writes as itself needs a line, and the app refuses to put a rule in force that has none for it. */
+export const handlersOf = (table: unknown): readonly string[] => [
+  ...new Set(rowsIn(table).flatMap((row) => atomsOf(row['when'])).flatMap((atom) => ('field' in atom && atom.field === '$request.handler' ? Object.values(atom).flat() : [])).filter((name) => typeof name === 'string' && name !== '' && name !== '$request.handler') as string[]),
+]

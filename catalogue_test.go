@@ -1418,6 +1418,49 @@ func (Docket) Actions() []Action {
 	return []Action{Act("close").Sets("state", "closed").From("open").Comment("close the case file")}
 }
 
+// DocketPage is a part of a docket, and was written after another one, of which it is no part.
+type DocketPage struct{ Schema }
+
+func (DocketPage) Fields() []Field { return []Field{String("text").MaxLen(20)} }
+func (DocketPage) Edges() []Edge {
+	return []Edge{To("docket", Docket{}).Part(), To("after", Docket{}).Ref("later_pages").Optional()}
+}
+
+// TestTheCatalogueSaysWhichEdgeIsAPart: a client that writes a rule for the parts of a record asks which edge leads to the whole, for a yes to the whole is worth
+// nothing where its parts may be changed after it. The edge that is a part names its whole, and no other field says anything.
+func TestTheCatalogueSaysWhichEdgeIsAPart(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Docket{}, DocketPage{}}
+	opts := allowTables(schemas...)
+	a, err := New(schemas, append(opts, pgStore(t, schemas, opts...))...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(a)
+	t.Cleanup(func() { ts.Close(); a.Close() })
+	code, _, body := hdo(t, "GET", ts.URL+"/catalogue.json", "")
+	var doc struct {
+		Resources []struct {
+			Name   string
+			Fields []map[string]any
+		}
+	}
+	if err := json.Unmarshal([]byte(body), &doc); code != 200 || err != nil {
+		t.Fatalf("%d %v %.200s", code, err, body)
+	}
+	parts := map[string]any{}
+	for _, r := range doc.Resources {
+		for _, f := range r.Fields {
+			if whole, is := f["part"]; is {
+				parts[r.Name+"."+fmt.Sprint(f["name"])] = whole
+			}
+		}
+	}
+	if want := map[string]any{"docket_page.docket_id": "docket"}; !reflect.DeepEqual(parts, want) {
+		t.Errorf("the edges that are parts: %v, want %v", parts, want)
+	}
+}
+
 func nodeOps(t *testing.T, schemas ...Interface) map[string]Operation {
 	t.Helper()
 	ops, err := Operations(schemas)

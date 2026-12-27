@@ -9,6 +9,7 @@ import { CopyButton } from '../components/copy-button'
 import { Fault } from '../components/fault'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
+import { PartsApart, decidedText } from '../components/parts-apart'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { Alert, AlertDescription } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
@@ -19,17 +20,17 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group'
 import { Skeleton } from '../components/ui/skeleton'
 import { t } from '../i18n'
 import { MeContext } from '../logic/actors'
-import { type ResourcePage, manyOf, useCatalogue, useResource, useResources } from '../logic/catalogue'
+import { type ResourcePage, manyOf, namingOthers, useCatalogue, useResource, useResources } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
-import { FactsContext, type Own } from '../logic/facts'
-import { fieldLabel, isEnum, spaced, textOf, words } from '../logic/fields'
+import { FactsContext, type Own, allOf } from '../logic/facts'
+import { fieldLabel, isEnum, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { writersOf } from '../logic/people'
+import { handlersOf, writersOf } from '../logic/people'
 import { refOptions } from '../logic/refs'
 import { waitingOf } from '../logic/rule'
 import { type ChoiceRead, RULE_VERSIONS, TRAIL, readChoice, readInForce } from '../logic/rule-read'
 import { type Sent, type Trouble, runnerOf } from '../logic/run'
-import { type Answer, type Choice, HOLDS_LOOSE, type People, type Step, TEMPLATES, type Template, asksStays, mayBeEmpty, mayBeOthers, tableOf } from '../logic/templates'
+import { type Answer, type Choice, type People, type Step, TEMPLATES, type Template, type Whole, asksParts, asksStays, mayBeEmpty, mayBeOthers, offeredFor, tableOf } from '../logic/templates'
 import { PrefixContext, navigate, toHref, useLocation } from '../router'
 import type { FieldDoc } from '../sdk'
 import { New } from './record-form'
@@ -130,11 +131,13 @@ interface Listed extends Own {
  * a record, or change one, lets in whom they like, and themselves first. Of the others it is said why they are not.
  */
 function useLists(resource: string) {
-  const { own, closed } = use(FactsContext)
-  // ponytail: the page of each resource of the app, asked for once and only here; the compact catalogue could say which have an edge, when an app has hundreds
-  const others = useMemo(() => [...own, ...closed].filter((one) => one.resource !== resource), [own, closed, resource])
-  const pages = useResources(useMemo(() => others.map((one) => one.resource), [others]))
+  const facts = use(FactsContext)
   const catalogue = useCatalogue()
+  const others = useMemo(() => {
+    const naming = catalogue === undefined || catalogue === 'failed' ? undefined : namingOthers(catalogue)
+    return naming === undefined ? [] : allOf(facts).filter((one) => one.resource !== resource && naming.has(one.resource))
+  }, [facts, catalogue, resource])
+  const pages = useResources(useMemo(() => others.map((one) => one.resource), [others]))
   const rules = useLoad('/decisions#in-force', readInForce)
   return useMemo(() => {
     if (rules.state === 'failed') return rules.problem
@@ -232,10 +235,22 @@ function StepAsked({ step, page, template, answer, onAnswer }: { step: Step; pag
       {asksStays(page.ruled, step) && (
         <Asked question={t('choice.stays', { state: spaced(step.to ?? '').toLocaleLowerCase() })} value={answer.open === true ? 'yes' : 'no'} onPick={(open) => { onAnswer({ ...answer, open: open === 'yes' }) }}>
           <Option value="no" title={t('choice.stays-no')} />
-          <Option value="yes" title={t('choice.stays-yes')} />
+          <Option value="yes" title={t('choice.stays-yes')}>
+            {answer.byOthers === true ? t('choice.stays-yes-what', { state: spaced(step.to ?? '').toLocaleLowerCase() }) : undefined}
+          </Option>
         </Asked>
       )}
     </>
+  )
+}
+
+/** What is asked of a part, of its whole: whether it may be changed once that is decided. */
+function PartAsked({ whole, isOpen, onAnswer }: { whole: Whole; isOpen: boolean; onAnswer: (isOpen: boolean) => void }) {
+  return (
+    <Asked question={t('choice.part', { whole: spaced(whole.resource), state: decidedText(whole) })} value={isOpen ? 'yes' : 'no'} onPick={(value) => { onAnswer(value === 'yes') }}>
+      <Option value="no" title={t('choice.stays-no')} />
+      <Option value="yes" title={t('choice.stays-yes')} />
+    </Asked>
   )
 }
 
@@ -265,21 +280,24 @@ function ForAnAI({ resource, many, safe }: { resource: string; many: string; saf
 const isTemplate = (value: string | undefined): value is Template => TEMPLATES.some((one) => one === value)
 
 function Choose({ resource, many, page, read }: { resource: string; many: string; page: ResourcePage; read: ChoiceRead }) {
-  const { own, closed, unknown } = use(FactsContext)
-  const mine = [...own, ...closed].find((one) => one.resource === resource)
+  const facts = use(FactsContext)
+  const { unknown } = facts
+  const mine = allOf(facts).find((one) => one.resource === resource)
   const [step] = page.ruled.steps
   // where nobody is known to be a person, a line that asks for one lets nobody in: what is left is the rule that has none
   const loose = page.ruled.steps.find((one) => one.loose)
-  const offered = mine === undefined ? [] : !unknown ? (loose === undefined ? TEMPLATES : HOLDS_LOOSE) : step === undefined ? (['owners'] as const) : []
+  const offered = mine === undefined ? [] : !unknown ? offeredFor(page.ruled) : step === undefined ? (['owners'] as const) : []
   const mayWrite = read.makeVersion !== undefined && (read.rule !== undefined || read.makeRule !== undefined)
   const [picked, setPicked] = useState<string | undefined>(offered.length === 0 ? 'ai' : undefined)
   const [everybody, setEverybody] = useState(ALL)
   const [owner, setOwner] = useState(ALL)
   const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({})
+  const [openParts, setOpenParts] = useState<readonly string[]>([])
   const [fault, setFault] = useState<string>()
   const { busy, trouble, save } = useSave(resource, mine, read)
   const { rule } = read
   const waits = rule !== undefined && waitingOf(rule.rule, (rule.versions ?? []).map(({ doc }) => doc), rule.left ?? new Set()).length > 0
+  const handlers = handlersOf(rule?.active === undefined ? undefined : member(rule.active.doc, 'table'))
   const group = useId()
 
   const next = () => {
@@ -292,7 +310,7 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
       return
     }
     setFault(undefined)
-    void save({ template: picked, ...(everybody.people === undefined || picked === 'owners' ? {} : { everybody: everybody.people }), ...(owner.people === undefined ? {} : { owners: owner.people }), answers })
+    void save({ template: picked, ...(everybody.people === undefined || picked === 'owners' ? {} : { everybody: everybody.people }), ...(owner.people === undefined ? {} : { owners: owner.people }), answers, openParts })
   }
   const change = <T,>(set: (value: T) => void) => (value: T) => {
     setFault(undefined)
@@ -314,6 +332,7 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
           </Alert>
         )}
         {rule?.active !== undefined && <p className="text-sm">{t('choice.instead')}</p>}
+        {handlers.length > 0 && <p className="text-sm">{t('choice.handler', { names: handlers.map((name) => `“${name}”`).join(', ') })}</p>}
         {!mayWrite && <p className="text-sm">{t('choice.may-not')}</p>}
         {mine === undefined && <p className="text-sm">{t('choice.not-own')}</p>}
         {mine !== undefined && unknown && <p className="text-sm">{step === undefined ? t('choice.unknown') : t('choice.unknown-steps', { step: spaced(step.name) })}</p>}
@@ -338,6 +357,15 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
             {page.ruled.steps.map((one) => (
               <StepAsked key={one.name} step={one} page={page} template={picked} answer={answers[one.name] ?? {}} onAnswer={(answer) => { setAnswers({ ...answers, [one.name]: answer }) }} />
             ))}
+            {page.ruled.wholes.filter((whole) => asksParts(page.ruled, whole)).map((whole) => (
+              <PartAsked key={whole.edge} whole={whole} isOpen={openParts.includes(whole.edge)} onAnswer={(isOpen) => { setOpenParts(isOpen ? [...openParts, whole.edge] : openParts.filter((edge) => edge !== whole.edge)) }} />
+            ))}
+            {page.ruled.wholes.filter(({ within }) => within.length > 0).map(({ edge, resource: whole, within }) => (
+              <p key={edge} className="text-sm">
+                {t('choice.part-within', { whole: spaced(whole), outer: within.map(spaced).join(', ') })}
+              </p>
+            ))}
+            <PartsApart resource={resource} ruled={page.ruled} />
             {step !== undefined && loose === undefined && <p className="text-sm text-muted-foreground">{t('choice.no-ai')}</p>}
             {loose !== undefined && <p className="text-sm">{t('choice.ai-by-hand', { step: spaced(loose.name) })}</p>}
           </>

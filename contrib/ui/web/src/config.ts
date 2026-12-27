@@ -111,6 +111,8 @@ export interface UIConfig {
   resources: Record<string, ResourceConfig>
   /** By name, the lists of the application that have no rule in force, for whoever may write one: they are in the menu, and nobody may open them yet. */
   closed?: Record<string, LinkConfig>
+  /** By name, those that have one which does not let this person open them, for whoever may write one. The menu does not have them. */
+  shut?: Record<string, LinkConfig>
   menus: MenuConfig[]
   /** The lists of the system that this person may open and that their menu does not have: links lead to them, and names are read from them. */
   lists?: LinkConfig[]
@@ -225,6 +227,8 @@ function link(value: unknown, at: string): LinkConfig {
   return { path: text(o['path'], `${at}.path`), label: text(o['label'], `${at}.label`), one: text(o['one'], `${at}.one`), ...Object.fromEntries(more) }
 }
 
+const links = (value: unknown, at: string): Record<string, LinkConfig> => table(Object.entries(object(value, at)).map(([name, entry]) => [name, link(entry, `${at}.${name}`)] as const))
+
 /** The commands and the numbers of a path: a drawing is no markup, and names no address. */
 const PATH = /^[MmLlHhVvCcSsQqTtAaZz\d\s.,-]*$/
 
@@ -297,7 +301,8 @@ export function parseConfig(source: string): UIConfig {
     assets: texts(o['assets'], 'assets'),
     empty: flag(o['empty'], 'empty'),
     resources: table(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)] as const)),
-    ...(o['closed'] === undefined ? {} : { closed: table(Object.entries(object(o['closed'], 'closed')).map(([name, entry]) => [name, link(entry, `closed.${name}`)] as const)) }),
+    ...(o['closed'] === undefined ? {} : { closed: links(o['closed'], 'closed') }),
+    ...(o['shut'] === undefined ? {} : { shut: links(o['shut'], 'shut') }),
     menus: list(o['menus'], 'menus', menu),
     ...(o['lists'] === undefined ? {} : { lists: list(o['lists'], 'lists', link) }),
     ...(o['icons'] === undefined ? {} : { icons: drawings(o['icons'], 'icons') }),

@@ -32,7 +32,8 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
   test.setTimeout(180_000)
   watch.forgive(/403/)
   await go(page, 'lan', '')
-  await expect(page).toHaveURL(/\/app\/invoices$/)
+  await expect(heading(page, 'Deed lines are not open yet', 2)).toBeVisible() // (the first there is)
+  await go(page, 'lan', '/invoices')
   await expect(heading(page, 'Invoices are not open yet', 2)).toBeVisible()
   await expect(main(page)).toContainText('Nobody may use them yet, not even you. Choose who may do what.')
   await looksRight(page)
@@ -43,7 +44,7 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
   await expect(heading(other, 'Invoices are not open yet', 2)).toBeVisible()
   await expect(main(other)).toContainText('An owner of Shop has to choose who may use them.')
   await expect(other.locator('[data-list] :is(a, button)')).toHaveCount(0)
-  expect(await other.locator('#z0-ui').textContent()).not.toMatch(/invoice|member|product|shift/)
+  expect(await other.locator('#z0-ui').textContent()).not.toMatch(/invoice|member|product|shift|deed/)
   await looksRight(other)
 
   const places = await menu(page)
@@ -107,7 +108,7 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
 
   // the rules say what is still closed, a line for each
   await go(page, 'lan', '/decisions')
-  await expect(main(page).getByRole('list', { name: '3 things are not open yet' }).getByRole('link')).toHaveText(['Members', 'Products', 'Shifts'])
+  await expect(main(page).getByRole('list', { name: '6 things are not open yet' }).getByRole('link')).toHaveText(['Deeds', 'Deed lines', 'Deed marks', 'Members', 'Products', 'Shifts'])
   await expect(main(page).getByRole('list', { name: 'Who may do what' }).getByRole('link', { name: 'Invoice', exact: true })).toBeVisible()
   await looksRight(page, true)
   await other.context().close()
@@ -170,4 +171,39 @@ test('the people in a list stand for everybody, where only an owner may write th
   await expect(main(page)).toContainText('Do not put it in force: I read it in the app and do that myself.')
   await expect(main(page).getByRole('button', { name: 'Next: read the rule' })).toHaveCount(0)
   await looksRight(page)
+})
+
+test('the lines of a deed are asked about, and are kept once the deed is approved', async ({ page, browser, watch }) => {
+  test.setTimeout(180_000)
+  watch.forgive(/403/)
+  await chooseFor(page, 'deed', 'deeds')
+  await choice(page, 'Everybody together').click()
+  await expect(main(page).getByRole('note').filter({ hasText: '“Deed lines” have a rule of their own, which is still to be chosen.' })).toBeVisible()
+  await expect(main(page).getByRole('radiogroup', { name: 'Once 2nd look, may it still be changed?' })).toBeVisible()
+  await looksRight(page)
+  await readIt(page)
+  await putInForce(page)
+
+  await chooseFor(page, 'deed_line', 'deed lines')
+  await choice(page, 'Everybody together').click()
+  await expect(main(page).getByRole('radiogroup', { name: /^Once its deed is approved, .* may it still be changed\?$/ }).getByRole('radio', { name: 'No, by nobody' })).toBeChecked()
+  await looksRight(page)
+  await readIt(page)
+  await expect(main(page)).toContainText('The deed is decided')
+  await looksRight(page)
+  await putInForce(page)
+
+  const other = await (await browser.newContext({ ignoreHTTPSErrors: true })).newPage()
+  await other.goto('/login?as=bob&return=/app')
+  const deed = String((await call(other, 'POST', '/deeds', { name: 'Lease' })).body['id'])
+  const line = await call(other, 'POST', '/deed_lines', { deed_id: deed, amount: '900.00' })
+  expect(line.status).toBe(201)
+  const { version } = (await call(page, 'GET', `/deeds/${deed}`)).body
+  expect((await call(page, 'POST', `/deeds/${deed}/approve`, {}, Number(version))).status).toBe(200)
+  expect((await call(other, 'POST', '/deed_lines', { deed_id: deed, amount: '5000.00' })).body['row']).toBe('the-deed-is-decided')
+  await other.context().close()
+
+  await chooseFor(page, 'deed', 'deeds')
+  await choice(page, 'Owners only').click()
+  await expect(main(page).getByRole('note').filter({ hasText: '“Deed lines” have a rule of their own. By it nobody changes them once their deed is approved' })).toBeVisible()
 })

@@ -215,23 +215,20 @@ func mayOf(answer func(need) error) func(need) bool {
 	return func(n need) bool { return answer(n) == nil }
 }
 
-// closedFor are the application's own resources that have no rule in force, by name, for whoever may write one: they are nobody's yet, and that is said to the
-// person who can change it and to nobody else. A question that no row decided may be of a resource whose rules are silent on this person, so which of them have
-// a rule is read, as this person, from the rules; where that cannot be read, none is said to be closed.
-func (u *UI) closedFor(r *http.Request, api http.Handler, answer func(need) error) map[string]linkConfig {
-	var names []string
+// closedFor are the application's own resources that somebody who may write rules may not list, by name, with their lists: closed, those that have no rule in force,
+// which are nobody's yet, and shut, those that have one. Both are said to that person, who can change it, and to nobody else. Which of them have a rule is read, as
+// this person, from the rules, for no refusal of a question tells the two apart; where that cannot be read, nothing is said.
+func (u *UI) closedFor(r *http.Request, api http.Handler, answer func(need) error) (closed, shut map[string]linkConfig) {
+	refused := map[string]linkConfig{}
 	for name, c := range u.config.Resources {
-		if !c.System && errors.Is(answer(need{name, z0.OpList}), z0.ErrUndetermined) {
-			names = append(names, name)
+		if !c.System && errors.Is(answer(need{name, z0.OpList}), z0.ErrForbidden) {
+			refused[name] = c.Link
 		}
 	}
-	if len(names) == 0 || answer(need{"decision", z0.OpCreate}) != nil || answer(need{"decision_version", z0.OpCreate}) != nil {
-		return nil
+	if len(refused) == 0 || answer(need{"decision", z0.OpCreate}) != nil || answer(need{"decision_version", z0.OpCreate}) != nil {
+		return nil, nil
 	}
-	closed := map[string]linkConfig{}
-	for _, name := range names {
-		closed[name] = u.config.Resources[name].Link
-	}
+	closed, shut = refused, map[string]linkConfig{}
 	for next := "/decisions?limit=200"; next != ""; { // one for each resource of the application, core's too, and its tables of values
 		var page struct {
 			Items []struct {
@@ -242,18 +239,19 @@ func (u *UI) closedFor(r *http.Request, api http.Handler, answer func(need) erro
 		}
 		if !readAs(r, api, next, "application/json", &page) {
 			slog.WarnContext(r.Context(), "ui: the menu could not read which resources have a rule in force, so it does not say which have none")
-			return nil
+			return nil, nil
 		}
 		for _, rule := range page.Items {
-			if rule.Active != "" {
+			if link, is := closed[rule.Resource]; is && rule.Active != "" {
 				delete(closed, rule.Resource)
+				shut[rule.Resource] = link
 			}
 		}
 		if next = ""; page.Next != "" {
 			next = "/decisions?limit=200&cursor=" + url.QueryEscape(page.Next)
 		}
 	}
-	return closed
+	return closed, shut
 }
 
 // shownTo are the entries a person is shown: those whose every question is answered with yes, and the lists that are closed (see [UI.closedFor]).

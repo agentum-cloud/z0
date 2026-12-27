@@ -48,7 +48,7 @@ beforeEach(() => {
 afterEach(cleanup)
 
 /** Opens a page of the app over a service that keeps what is made, as `keep` has it. */
-function open(path: string, { with: with_ = owner, keep = (body) => body, refuse = () => undefined, mayWrite = true, catalogue = CATALOGUE }: { catalogue?: object;  with?: UIConfig; keep?: (body: Json) => Json; refuse?: (asked: Asked, times: number) => Answer | undefined; mayWrite?: boolean } = {}) {
+function open(path: string, { with: with_ = owner, keep = (body) => body, refuse = () => undefined, mayWrite = true, closed = notOpen, catalogue = () => CATALOGUE }: { closed?: () => Answer; catalogue?: (resource: string | null) => object;  with?: UIConfig; keep?: (body: Json) => Json; refuse?: (asked: Asked, times: number) => Answer | undefined; mayWrite?: boolean } = {}) {
   window.history.replaceState(null, '', `/app${path}`)
   const made = new Map<string, Json>()
   let times = 0
@@ -65,12 +65,12 @@ function open(path: string, { with: with_ = owner, keep = (body) => body, refuse
     if (record !== undefined) return { body: { _links: { self: { href: a.path } }, _fields: [], _controls: { patch: { method: 'PATCH', href: a.path, type: 'application/merge-patch+json' } }, ...record } }
     switch (a.path) {
       case '/catalogue.json':
-        return { body: catalogue }
+        return { body: catalogue(a.query.get('resource')) }
       case '/decisions':
       case '/decision_versions':
         return collectionOf(a.path, [], [...made].flatMap(([at, one]) => (at.startsWith(`${a.path}/`) ? [one] : [])), undefined, mayWrite ? create(a.path) : {})
       default:
-        return a.path.startsWith('/invoices') ? notOpen() : problemOf(404, 'Not Found', 'no such record', 'not_found')
+        return a.path.startsWith('/invoices') ? closed() : problemOf(404, 'Not Found', 'no such record', 'not_found')
     }
   })
   render(<App config={with_} transport={transport} />)
@@ -96,6 +96,68 @@ describe('a list with no rule in force', () => {
       expect(screen.queryByRole('link', { name: 'Choose who may use them' })).toBeNull()
       cleanup()
     }
+  })
+})
+
+describe('a rule that the app cannot judge by', () => {
+  it('is said to be broken to whoever may write another, and to nobody else', async () => {
+    const shut: UIConfig = { ...config, shut: { invoice: INVOICES } }
+    open('/invoices', { with: shut })
+    await screen.findByRole('heading', { name: 'The rule of Invoices does not work any more' })
+    expect(main()).not.toContain('not open yet')
+    expect(screen.getByRole('link', { name: 'Choose who may use them' }).getAttribute('href')).toBe('/app/decisions/new?resource=invoice')
+    cleanup()
+    // and a resource of the app's own is chosen for, though its rule leaves this person out
+    open('/decisions/new?resource=invoice', { with: shut })
+    expect(await radio(/^Owners only/)).toBeTruthy()
+    expect(main()).not.toContain('This belongs to a part')
+  })
+
+  it('is said to leave out whoever may write another, where it is the rule that refused them', async () => {
+    const closed = () => problemOf(403, 'Forbidden', 'a policy refused the request')
+    open('/invoices', { with: { ...config, shut: { invoice: INVOICES } }, closed })
+    await screen.findByRole('heading', { name: 'The rule of Invoices leaves you out' })
+    expect(screen.getByRole('link', { name: 'Choose who may use them' }).getAttribute('href')).toBe('/app/decisions/new?resource=invoice')
+    cleanup()
+    open('/invoices', { with: config, closed }) // (somebody who may write none)
+    await screen.findByRole('heading', { name: 'Forbidden' })
+    expect(screen.queryByRole('link', { name: 'Choose who may use them' })).toBeNull()
+  })
+})
+
+describe('the parts of a record', () => {
+  const LINES = { path: '/invoice_lines', label: 'Invoice lines', one: 'invoice line' }
+  const EDGE = { name: 'invoice_id', type: 'ref', required: true, options: { href: '/invoices', value: 'id' } }
+  const lines = CATALOGUE.operations.filter(({ name }) => name !== 'approve').map((one) => ({ ...one, id: `${one.name}_invoice_line`, resource: 'invoice_line', path: one.path.replace('/invoices', '/invoice_lines'), ...(one.name === 'create' ? { fields: [EDGE], input: ['invoice_id'] } : {}) }))
+  /** The page of all, and that of each: what the service answers for `?resource=`. */
+  const of = (resource: string | null) => ({
+    resources: [...CATALOGUE.resources, { name: 'invoice_line', fields: [{ name: 'invoice_id', kind: 'ref', part: 'invoice' }] }].filter(({ name }) => [null, name].includes(resource)),
+    operations: [...CATALOGUE.operations, ...lines].filter((one) => [null, one.resource].includes(resource)),
+  })
+  const both: UIConfig = { ...owner, closed: { invoice: INVOICES, invoice_line: LINES } }
+
+  it('ask whether they may be changed once the whole is decided, and nobody may unless it is said', async () => {
+    const writes = open('/decisions/new?resource=invoice_line', { with: both, catalogue: of })
+    fireEvent.click(await radio(/^Owners only/))
+    const asked = within(screen.getByRole('radiogroup', { name: 'Once its invoice is approved, may it still be changed?' }))
+    expect(asked.getByRole('radio', { name: 'No, by nobody' }).getAttribute('aria-checked')).toBe('true')
+    next()
+    await waitFor(() => { expect(writes()).toHaveLength(2) })
+    expect(JSON.stringify(writes()[1]?.body['table'])).toContain('the-invoice-is-decided')
+    cleanup()
+    const others = open('/decisions/new?resource=invoice_line', { with: both, catalogue: of })
+    fireEvent.click(await radio(/^Owners only/))
+    fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Once its invoice is approved, may it still be changed?' })).getByRole('radio', { name: 'Yes' }))
+    next()
+    await waitFor(() => { expect(others()).toHaveLength(2) })
+    expect(JSON.stringify(others()[1]?.body['table'])).not.toContain('is-decided')
+  })
+
+  it('are named on the page of the whole, with what their own rule does', async () => {
+    open('/decisions/new?resource=invoice', { with: both, catalogue: of })
+    fireEvent.click(await radio(/^Owners only/))
+    await waitFor(() => { expect(main()).toContain('“Invoice lines” have a rule of their own, which is still to be chosen. It says whether they may be changed once their invoice is approved.') })
+    expect(screen.getByRole('link', { name: 'Choose their rule' }).getAttribute('href')).toBe('/app/decisions/new?resource=invoice_line')
   })
 })
 
@@ -139,7 +201,7 @@ describe('the choice of a rule', () => {
 
   it('offers only what lets nobody else write, where a step can be written by hand', async () => {
     const loose = { ...CATALOGUE, operations: CATALOGUE.operations.map((one) => (one.name === 'approve' ? { ...one, sets: '', to: '', fields: [{ name: 'note', type: 'text' }] } : one.name === 'create' ? { ...one, fields: [STATUS, { name: 'note', type: 'text' }] } : one)) }
-    open('/decisions/new?resource=invoice', { catalogue: loose })
+    open('/decisions/new?resource=invoice', { catalogue: () => loose })
     await waitFor(() => { expect(main()).toContain('Whoever may change one of these may also write by hand what “approve” writes.') })
     expect(screen.getAllByRole('radio').map((one) => one.getAttribute('value'))).toEqual(['owners', 'read', 'ai'])
     fireEvent.click(await radio(/^Owners only/))

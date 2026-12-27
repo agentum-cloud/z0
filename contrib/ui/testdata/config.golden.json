@@ -27,6 +27,7 @@
       "create": { "button": "Write the order", "done": "{name} is written" }
     }
   },
+  "shut": { "till": { "path": "/tills", "label": "Tills", "one": "till" } },
   "closed": { "refund": { "path": "/refunds", "label": "Refunds", "one": "refund" } },
   "menus": [
     { "group": "Operations", "icon": "cart", "system": false, "links": [{ "path": "/purchase_orders", "label": "Purchase orders", "one": "purchase order" }] },

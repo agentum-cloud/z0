@@ -12,6 +12,7 @@ import { Link } from '../components/link'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { Rows } from '../components/rows'
 import { Flow } from '../components/flow'
+import { PartsApart } from '../components/parts-apart'
 import { PeopleLetIn } from '../components/people-let-in'
 import { DifferenceOf, Rule, headingOf, rowId, useDifference } from '../components/rule'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
@@ -29,13 +30,14 @@ import { ACTIVATE } from '../logic/approvals'
 import { useResource } from '../logic/catalogue'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
-import { FactsContext, choiceOfRule } from '../logic/facts'
+import { FactsContext, allOf, choiceOfRule } from '../logic/facts'
 import { clip, isTold, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { nameOfTable } from '../logic/people'
 import { type Version, waitingOf, warningsOf } from '../logic/rule'
 import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, holderOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
+import type { Ruled } from '../logic/templates'
 import { useTitle } from '../logic/title'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
 import { Gone } from './Record'
@@ -191,10 +193,11 @@ export function RulesView({ plural, title }: { plural: string; title: string }) 
 interface ReadyMade {
   readonly isKnown: boolean
   readonly nameOf: (version: Doc | undefined) => string | undefined
+  readonly ruled: Ruled | undefined
 }
 function useReadyMade(resource: string | undefined): ReadyMade {
   const page = useResource(resource)
-  return useMemo(() => ({ isKnown: resource === undefined || page !== undefined, nameOf: (version) => (version === undefined || page === undefined || page === 'failed' ? undefined : nameOfTable(page.ruled, member(version, 'table'))) }), [resource, page])
+  return useMemo(() => ({ isKnown: resource === undefined || page !== undefined, nameOf: (version) => (version === undefined || page === undefined || page === 'failed' ? undefined : nameOfTable(page.ruled, member(version, 'table'))), ruled: page === undefined || page === 'failed' ? undefined : page.ruled }), [resource, page])
 }
 
 /** The versions of a rule, the newest first. */
@@ -288,14 +291,14 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
   const { rule: first, versions, active } = read
   const known = useKnown(first)
   const phone = useIsMobile()
-  const { own, closed } = use(FactsContext)
+  const facts = use(FactsContext)
   const ids = useMemo(() => makersOf(versions?.map(({ doc }) => doc) ?? (active === undefined ? [] : [active.doc])), [versions, active])
   const isFlow = holder.resource === 'flow'
   const made = useReadyMade(isFlow ? undefined : ruled(first))
   if (known === undefined) return <Gone plural={holder.list.slice(1)} title={title} />
   const resource = ruled(known)
   const readyMade = made.nameOf(active?.doc)
-  const mayChoose = read.mayWrite === true && [...own, ...closed].some((one) => one.resource === resource)
+  const mayChoose = read.mayWrite === true && allOf(facts).some((one) => one.resource === resource)
   const [name, description] = [titleOfRule(known), textOf(known, 'description')]
   // which version is in force is chosen among them, on the page of each, and not by its name in a list
   const controls = Object.entries(known._controls ?? {}).filter(([one]) => one !== ACTIVATE)
@@ -412,7 +415,7 @@ function Activation({ version, of, holder, name, again }: { version: Doc; of: Ru
   const runner = runnerOf(useHypermedia())
   const { active } = of
   const rule = useKnown(of.rule)
-  const { own, closed } = use(FactsContext)
+  const { own, closed, shut } = use(FactsContext)
   const id = textOf(version, 'id')
   if (rule === undefined) return null
   if (textOf(rule, 'active_version_id') === id) {
@@ -428,8 +431,8 @@ function Activation({ version, of, holder, name, again }: { version: Doc; of: Ru
       </p>
     )
   }
-  // the first rule of a resource opens it: the menu, and what the app says of its list, come with the page
-  const isFirst = closed.some(({ resource }) => resource === ruled(rule))
+  // the first rule of a resource opens it, and so does one in the place of a rule that let this person do nothing: the menu, and what the app says of its list, come with the page
+  const isFirst = [...closed, ...shut].some(({ resource }) => resource === ruled(rule))
   const then = isFirst
     ? () => {
         window.location.reload()
@@ -516,6 +519,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
           </Badge>
         )}
         {isOut && said && resource !== undefined && <PeopleLetIn table={member(version, 'table')} resource={resource} />}
+        {isOut && resource !== undefined && <PartsApart resource={resource} ruled={made.ruled} />}
         {of !== undefined && <Activation version={version} of={of} holder={holder} name={name} again={again} />}
         {typeof change === 'string' && <p className="text-sm">{t(`rule.${change}`)}</p>}
         {typeof change === 'object' && active !== undefined && active.id !== id && <Changes {...change} />}

@@ -1755,6 +1755,7 @@ A test makes the server answer every code and checks each against its row. `inva
 - `fields`, what a condition may name: every declared field but a Secret, and the system columns `id`, `version`, `created_at`, `updated_at`, `created_by`, `updated_by`, `created_kind` and `created_via`. Each has:
   - its `name`, its `kind`, and the values of an Enum in `enum`;
   - `cmps`, the comparisons its type takes: `eq`, `in`, and `gt`, `gte`, `lt`, `lte` for an Int, a Time, a Date and a Decimal. `eq` and `in` stand for `ne` and `not_in` too, and a JSON field is listed with none, for no condition reads it;
+  - `part`, on an edge that is a [`Part()`](relations.md#a-part-of-a-whole), the resource of the whole: `"part": "order"` on the `order_id` of a line. An edge that is none has no such member;
   - `query: true` when the list's query string takes it too, that is a field declared `Filter()` or `id`, `created_at`, `updated_at`.
 
 Both are read from the code that checks them, never from a second list. A test builds a scope for every listed field and comparison on both stores.

@@ -78,16 +78,76 @@ func (Paper) Actions() []z0.Action {
 }
 func (Paper) Writers() bool { return true }
 
-var paperSchemas = append(slices.Clone(shopSchemas), Paper{})
+// Deed has what an application may have beside: states in its own letters, one of them longer than a key may be; a step with an input, two steps on one field and a
+// strict step back; a file; and parts, which are records of their own: its lines, and marks, which may be of no deed.
+type (
+	Deed     struct{ z0.Schema }
+	DeedLine struct{ z0.Schema }
+	DeedMark struct{ z0.Schema }
+)
+
+const longState = "waiting-for-the-answer-of-the-land-registry-and-of-the-other-side"
+
+func (Deed) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("name").MaxLen(100).Title(),
+		z0.Enum("status").Values("New", "Approved", "Void", "2nd look", "đã duyệt", "已批准", "已拒绝", longState).Default("New").Strict(),
+		z0.Text("reason").Optional(),
+		z0.Text("why").Optional().Strict(),
+		z0.File("scan").Accept("image/png").MaxSize(1 << 20).Optional(),
+	}
+}
+
+func (Deed) Actions() []z0.Action {
+	to := func(name, state string) z0.Action { return z0.Act(name).Sets("status", state).From("New") }
+	return []z0.Action{to("approve", "Approved").Input("why"), z0.Act("void").Sets("status", "Void").From("New", "Approved"), to("look", "2nd look"), to("duyet", "đã duyệt"), to("yes", "已批准"), to("no", "已拒绝"),
+		to("wait", longState), z0.Act("reopen").Sets("status", "New").From("Void", "2nd look", "đã duyệt", "已批准", "已拒绝", longState)}
+}
+func (Deed) Writers() bool { return true }
+
+func (DeedLine) Fields() []z0.Field { return []z0.Field{z0.Decimal("amount", 10, 2)} }
+func (DeedLine) Edges() []z0.Edge   { return []z0.Edge{z0.To("deed", Deed{}).Part()} }
+func (DeedMark) Fields() []z0.Field { return []z0.Field{z0.String("word").MaxLen(20)} }
+func (DeedMark) Edges() []z0.Edge   { return []z0.Edge{z0.To("deed", Deed{}).Part().Optional()} }
+
+// A gadget had a colour once, and the next release has none.
+type (
+	coloured struct{ z0.Schema }
+	pale     struct{ z0.Schema }
+)
+
+func (coloured) Fields() []z0.Field {
+	return append(pale{}.Fields(), z0.String("colour").MaxLen(20).Optional())
+}
+func (pale) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(100).Title()} }
+
+func gadgetBefore() z0.Interface {
+	type Gadget struct{ coloured }
+	return Gadget{}
+}
+
+func gadgetNow() z0.Interface {
+	type Gadget struct{ pale }
+	return Gadget{}
+}
+
+// shops are the applications of these tests, each the shop with something beside.
+var shops = map[string][]z0.Interface{
+	"shop":    shopSchemas,
+	"papers":  append(slices.Clone(shopSchemas), Paper{}),
+	"deeds":   append(slices.Clone(shopSchemas), Deed{}, DeedLine{}, DeedMark{}),
+	"gadgets": append(slices.Clone(shopSchemas), gadgetBefore()),
+}
 
 const shopOwner = "lan"
 
 // shop is the application, with the pages at /app, and the accounts of its helpers by their names.
 type shop struct {
-	t   *testing.T
-	app *z0.App
-	mu  sync.Mutex
-	ids map[string]string
+	t    *testing.T
+	app  *z0.App
+	pool *pgxpool.Pool
+	mu   sync.Mutex
+	ids  map[string]string
 }
 
 // verify knows the owner, her helpers by the ids of their accounts, an AI of each ("bob-ai"), each of them through an application that they have signed in to
@@ -113,12 +173,11 @@ func (s *shop) verify(_ context.Context, token string) (z0.Principal, error) {
 	return p, nil
 }
 
-func newShop(t *testing.T, more ...z0.Interface) *shop {
+func newShop(t *testing.T, name string) *shop {
 	t.Helper()
-	schemas := append(slices.Clone(shopSchemas), more...)
 	t.Setenv("Z0_OWNER", shopOwner) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
 	ddl := exec.Command(os.Args[0], "-test.run=^TestTheTablesOfTheShop$")
-	ddl.Env = append(os.Environ(), fmt.Sprintf("Z0_SHOP_DDL=%d", len(schemas)))
+	ddl.Env = append(os.Environ(), "Z0_SHOP_DDL="+name)
 	tables, err := ddl.Output()
 	if err != nil {
 		t.Fatalf("ddl: %v\n%s", err, tables)
@@ -128,10 +187,23 @@ func newShop(t *testing.T, more ...z0.Interface) *shop {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	s := &shop{t: t, ids: map[string]string{shopOwner: shopOwner}}
+	s := &shop{t: t, pool: pool, ids: map[string]string{shopOwner: shopOwner}}
+	s.start(shops[name])
+	for _, name := range []string{"bob", "cara", "dave"} {
+		id := s.want(201, shopOwner, "POST", "/accounts", `{"name":"`+strings.ToUpper(name[:1])+name[1:]+`"}`, 0)["id"].(string)
+		s.mu.Lock()
+		s.ids[name] = id
+		s.mu.Unlock()
+	}
+	return s
+}
+
+// start begins a release of the shop with these resources, on the database there is.
+func (s *shop) start(schemas []z0.Interface) {
+	s.t.Helper()
 	u, err := ui.New(schemas, ui.WithName("Shop"), ui.WithSystem(Account{}), ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: s.verify, Login: "/login"}))
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
 	const people = `[{"name":"accounts","resource":"account","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[
 		{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}},
@@ -141,18 +213,11 @@ func newShop(t *testing.T, more ...z0.Interface) *shop {
 		w.Header().Set("Location", r.URL.Query().Get("return"))
 		w.WriteHeader(http.StatusSeeOther)
 	})
-	s.app, err = z0.New(schemas, u.Plugin(), z0.WithPool(pool), z0.WithSeed([]byte(people)), z0.WithAuth(aud, s.verify, "https://idp.test"), withPublic(login, "/login"))
+	s.app, err = z0.New(schemas, u.Plugin(), z0.WithPool(s.pool), z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)), z0.WithSeed([]byte(people)), z0.WithAuth(aud, s.verify, "https://idp.test"), withPublic(login, "/login"))
 	if err != nil {
-		t.Fatal(err)
+		s.t.Fatal(err)
 	}
-	t.Cleanup(s.app.Close)
-	for _, name := range []string{"bob", "cara", "dave"} {
-		id := s.want(201, shopOwner, "POST", "/accounts", `{"name":"`+strings.ToUpper(name[:1])+name[1:]+`"}`, 0)["id"].(string)
-		s.mu.Lock()
-		s.ids[name] = id
-		s.mu.Unlock()
-	}
-	return s
+	s.t.Cleanup(s.app.Close)
 }
 
 // TestTheTablesOfTheShop prints the tables of the shop when newShop runs this program again for them; it tests nothing.
@@ -163,10 +228,7 @@ func TestTheTablesOfTheShop(t *testing.T) {
 		t.Skip("it prints the tables of the shop for the other tests")
 	}
 	os.Args = []string{os.Args[0], "ddl"}
-	if os.Getenv("Z0_SHOP_DDL") == fmt.Sprint(len(paperSchemas)) {
-		z0.Run(paperSchemas) // exits
-	}
-	z0.Run(shopSchemas) // exits
+	z0.Run(shops[os.Getenv("Z0_SHOP_DDL")]) // exits
 }
 
 func (s *shop) do(who, method, path, body string, version int) (int, map[string]any) {
@@ -210,21 +272,34 @@ func (s *shop) put(resource string, table json.RawMessage) {
 	}
 	rule := items[0].(map[string]any)
 	version := s.want(201, shopOwner, "POST", "/decision_versions", `{"decision_id":"`+rule["id"].(string)+`","table":`+string(table)+`}`, 0)
-	// (but that a record may be changed after its step, where that was the answer)
-	open := (resource == "invoice" || resource == "paper") && !strings.Contains(string(table), "-stays")
-	if version["warnings"] != nil && !open {
+	// (but that a record may be changed after its step, where that was the answer, and that the edge of a mark may be empty, which its line asks beside the count)
+	known := (resource == "invoice" || resource == "paper") && !strings.Contains(string(table), "-stays") || resource == "deed_mark"
+	if version["warnings"] != nil && !known {
 		s.t.Errorf("the rule of the %s is saved with %v", resource, version["warnings"])
 	}
 	s.want(200, shopOwner, "POST", "/decisions/"+rule["id"].(string)+"/activate", `{"active_version_id":"`+version["id"].(string)+`"}`, int(rule["version"].(float64)))
 }
 
-func (s *shop) page(resource string) json.RawMessage {
+// page is what the catalogue says of a resource and of what it is a part of, for tablesOf.
+func (s *shop) page(resource string) string {
 	s.t.Helper()
-	b, err := json.Marshal(s.want(200, shopOwner, "GET", "/catalogue.json?resource="+resource, "", 0))
+	of := func(name string) map[string]any {
+		return s.want(200, shopOwner, "GET", "/catalogue.json?resource="+name, "", 0)
+	}
+	page, wholes := of(resource), map[string]any{}
+	for _, f := range page["resources"].([]any)[0].(map[string]any)["fields"].([]any) {
+		if whole, is := f.(map[string]any)["part"].(string); is {
+			wholes[whole] = of(whole)
+		}
+	}
+	b, err := json.Marshal(struct {
+		Page   any `json:"page"`
+		Wholes any `json:"wholes"`
+	}{page, wholes})
 	if err != nil {
 		s.t.Fatal(err)
 	}
-	return b
+	return string(b)
 }
 
 var shopBodies = map[string]string{"invoice": `{"customer":"Florist","amount":"10.00"}`, "product": `{"name":"Lamp"}`}
@@ -271,7 +346,7 @@ func (s *shop) may(who, resource, writer string) string {
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestEachReadyMadeRuleLetsInWhomItSays(t *testing.T) {
 	needsNode(t)
-	s := newShop(t)
+	s := newShop(t, "shop")
 	own := json.RawMessage(`{"template":"owners"}`)
 	s.put("member", tablesOf(t, s.page("member"), string(own))[0])
 	add := func(name, position string) string {
@@ -355,7 +430,7 @@ func TestEachReadyMadeRuleLetsInWhomItSays(t *testing.T) {
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
 	needsNode(t)
-	s := newShop(t, Paper{})
+	s := newShop(t, "papers")
 	refused := func(what, who, method, path, body string, version int) {
 		t.Helper()
 		if code, doc := s.do(who, method, path, body, version); code != 403 && code != 404 { // (404: they may not even read it)
@@ -415,6 +490,9 @@ func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
 	s.want(200, "lan", "POST", id+"/sign", `{}`, 1)
 	s.want(200, "bob", "PATCH", id, `{"name":"The lease"}`, 2)
 	refused("changed after the step", "bob", "PATCH", id, `{"status":"draft"}`, 3) // (reopened by hand)
+	refused("changed after the step", "bob", "PATCH", id, `{"status":"sent"}`, 3)  // (from where anybody could go on to where only reopen leads)
+	refused("changed after the step", "bob", "PUT", id, `{"name":"Lease"}`, 3)     // (which leaves the state as it is in a new one)
+	s.want(200, "bob", "PUT", id, `{"name":"Lease","status":"signed"}`, 3)
 
 	const managers = `{"resource":"member","edge":"account_id","only":{"field":"position","value":"manager"}}`
 	s.put("member", tablesOf(t, s.page("member"), `{"template":"owners"}`)[0])
@@ -463,6 +541,125 @@ func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
 	s.want(200, "lan-web", "POST", id+"/approve", `{}`, 1)
 }
 
+// allTemplates are the five, with the answers that are there from the first.
+var allTemplates = []string{`{"template":"owners"}`, `{"template":"own"}`, `{"template":"read-own"}`, `{"template":"read"}`, `{"template":"together"}`}
+
+// TestARecordIsKeptWithItsParts: once a deed is approved, or in any other state that a step leads to, nobody adds a line to it, changes one, takes one away, brings
+// one back or moves one in or out, under whatever rule of the lines; where that was the answer they still may. The lines of a deed that is not decided, and the
+// marks that are of no deed, are as the rule says.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestARecordIsKeptWithItsParts(t *testing.T) {
+	needsNode(t)
+	s := newShop(t, "deeds")
+	for _, choice := range append([]string{`{"template":"together","answers":{"approve":{"byOthers":true},"void":{"byOthers":true}}}`}, allTemplates...) {
+		s.put("deed", tablesOf(t, s.page("deed"), choice)[0]) // (states in any letters: each of them is saved, without a warning)
+	}
+	id := func(who, path, body string) string {
+		t.Helper()
+		return s.want(201, who, "POST", path, body, 0)["id"].(string)
+	}
+	version := func(path string) int {
+		return int(s.want(200, "lan", "GET", path, "", 0)["version"].(float64))
+	}
+	const step = "approve"
+	for _, choice := range allTemplates {
+		who := "bob"
+		if strings.Contains(choice, "owners") || strings.Contains(choice, `"read"`) {
+			who = "lan" // (who alone may write a line)
+		}
+		s.put("deed_line", tablesOf(t, s.page("deed_line"), choice)[0])
+		s.put("deed_mark", tablesOf(t, s.page("deed_mark"), choice)[0])
+		for _, way := range []string{"approve", "void", "wait"} {
+			deed, other := id("lan", "/deeds", `{"name":"Lease"}`), id("lan", "/deeds", `{"name":"Another"}`)
+			line := func(of string) string {
+				return "/deed_lines/" + id(who, "/deed_lines", `{"deed_id":"`+of+`","amount":"900.00"}`)
+			}
+			kept, gone, away := line(deed), line(deed), line(other)
+			s.want(204, "lan", "DELETE", gone, "", 1)
+			s.want(200, who, "PATCH", kept, `{"amount":"901.00"}`, 1)
+			s.want(200, "lan", "POST", "/deeds/"+deed+"/"+way, `{}`, version("/deeds/"+deed))
+			for _, by := range []string{who, "lan", "lan-ai"} {
+				for _, try := range []struct {
+					method, path, body string
+					version            int
+				}{
+					{"PATCH", kept, `{"amount":"1.00"}`, 2}, {"PUT", kept, `{"deed_id":"` + deed + `","amount":"1.00"}`, 2}, {"DELETE", kept, "", 2},
+					{"POST", "/deed_lines", `{"deed_id":"` + deed + `","amount":"5000.00"}`, 0}, {"POST", gone + "/restore", "", 2},
+					{"PATCH", kept, `{"deed_id":"` + other + `"}`, 2}, {"PATCH", away, `{"deed_id":"` + deed + `"}`, 1},
+				} {
+					if code, doc := s.do(by, try.method, try.path, try.body, try.version); code != 403 || doc["row"] != "the-deed-is-decided" && (doc["row"] != "default" || by != "bob" || try.path != gone+"/restore") { // (bob may bring none back in any case under "together")
+						t.Errorf("%s, after %s: %s: %s %s %s: %d %v", choice, way, by, try.method, try.path, try.body, code, doc)
+					}
+				}
+			}
+			s.want(200, who, "PATCH", away, `{"amount":"1.00"}`, 1)
+			// a mark of that deed is kept too, and one of none is a record as any
+			if code, _ := s.do(who, "POST", "/deed_marks", `{"deed_id":"`+deed+`","word":"x"}`, 0); code != 403 {
+				t.Errorf("%s, after %s: a mark on the deed: %d", choice, way, code)
+			}
+			mark := "/deed_marks/" + id(who, "/deed_marks", `{"word":"free"}`)
+			s.want(200, who, "PATCH", mark, `{"word":"still"}`, 1)
+			if way != step {
+				s.want(200, "lan", "POST", "/deeds/"+deed+"/reopen", `{}`, version("/deeds/"+deed))
+				s.want(200, who, "PATCH", kept, `{"amount":"2.00"}`, 2) // (a step back, and it is no longer decided)
+			}
+		}
+	}
+	// the answer that a line may still be changed
+	s.put("deed_line", tablesOf(t, s.page("deed_line"), `{"template":"together","openParts":["deed_id"]}`)[0])
+	deed := id("lan", "/deeds", `{"name":"Lease"}`)
+	line := "/deed_lines/" + id("bob", "/deed_lines", `{"deed_id":"`+deed+`","amount":"900.00"}`)
+	s.want(200, "lan", "POST", "/deeds/"+deed+"/approve", `{}`, version("/deeds/"+deed))
+	s.want(200, "bob", "PATCH", line, `{"amount":"1.00"}`, 1)
+}
+
+// TestAStepWithAnInputAndWhatWasDeleted: a step takes its input with it, by its route and by an edit, and nothing beside; two steps on one field and a step back
+// that is a strict one lead where they lead; and what a page of a choice says of deleted records is so.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestAStepWithAnInputAndWhatWasDeleted(t *testing.T) {
+	needsNode(t)
+	s := newShop(t, "deeds")
+	s.put("deed", tablesOf(t, s.page("deed"), `{"template":"together","answers":{"approve":{"byOthers":true}}}`)[0])
+	deed := func(who string) string {
+		return "/deeds/" + s.want(201, who, "POST", "/deeds", `{"name":"Lease"}`, 0)["id"].(string)
+	}
+	id := deed("bob")
+	s.want(403, "bob", "POST", id+"/approve", `{"why":"mine"}`, 1)
+	s.want(403, "cara", "PATCH", id, `{"status":"Approved","name":"Another"}`, 1)
+	s.want(200, "cara", "POST", id+"/approve", `{"why":"it is right"}`, 1)
+	for _, body := range []string{`{"name":"Another"}`, `{"reason":"x"}`, `{"scan":null,"name":"x"}`, `{"status":"New"}`, `{"status":"Void"}`} {
+		if code, doc := s.do("bob", "PATCH", id, body, 2); code != 403 {
+			t.Errorf("bob changes an approved deed, %s: %d %v", body, code, doc)
+		}
+	}
+	s.want(403, "bob", "POST", id+"/void", `{}`, 2)
+	s.want(200, "lan", "POST", id+"/void", `{}`, 2)
+	s.want(403, "lan-ai", "POST", id+"/reopen", `{}`, 3)
+	s.want(200, "lan", "POST", id+"/reopen", `{}`, 3)
+	s.want(200, "bob", "PATCH", id, `{"name":"Another"}`, 4)
+
+	for choice, sees := range map[string]bool{`{"template":"own"}`: false, `{"template":"read-own"}`: true, `{"template":"read"}`: true, `{"template":"together"}`: true} {
+		s.put("product", tablesOf(t, s.page("product"), `{"template":"together"}`)[0])
+		lamp := func(who string) string {
+			id := "/products/" + s.want(201, who, "POST", "/products", shopBodies["product"], 0)["id"].(string)
+			s.want(204, "lan", "DELETE", id, "", 1)
+			return strings.TrimPrefix(id, "/products/")
+		}
+		lans, bobs := lamp("lan"), lamp("bob")
+		s.put("product", tablesOf(t, s.page("product"), choice)[0])
+		items, _ := s.want(200, "bob", "GET", "/products?include_deleted=true&id_in="+lans, "", 0)["items"].([]any)
+		if len(items) == 1 != sees {
+			t.Errorf("%s: bob sees %d deleted products of the owner", choice, len(items))
+		}
+		back, _ := s.do("bob", "POST", "/products/"+bobs+"/restore", "", 2)
+		if (back == 200) != strings.Contains(choice, "own") {
+			t.Errorf("%s: bob brings back what the owner deleted of his: %d", choice, back)
+		}
+	}
+}
+
 // configOf is the config of the page that somebody gets at an address.
 func (s *shop) configOf(who, path string) map[string]json.RawMessage {
 	s.t.Helper()
@@ -486,7 +683,7 @@ func (s *shop) configOf(who, path string) map[string]json.RawMessage {
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestWhatIsNotOpenYetIsSaidToWhoeverMayOpenIt(t *testing.T) {
-	s := newShop(t)
+	s := newShop(t, "shop")
 	named := func(who string) (closed []string, menu string) {
 		doc := s.configOf(who, "/app/invoices")
 		var of map[string]struct{ Path string }
@@ -502,6 +699,15 @@ func TestWhatIsNotOpenYetIsSaidToWhoeverMayOpenIt(t *testing.T) {
 			closed = append(closed, name)
 		}
 		slices.Sort(closed)
+		var shut map[string]json.RawMessage
+		if doc["shut"] != nil {
+			if err := json.Unmarshal(doc["shut"], &shut); err != nil {
+				t.Fatal(err)
+			}
+		}
+		for name := range shut {
+			closed = append(closed, "shut "+name)
+		}
 		return closed, string(bytes.Join([][]byte{doc["menus"], doc["resources"], doc["lists"]}, []byte(" ")))
 	}
 	all := []string{"invoice", "member", "product", "shift"}
@@ -517,11 +723,26 @@ func TestWhatIsNotOpenYetIsSaidToWhoeverMayOpenIt(t *testing.T) {
 		return json.RawMessage(`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + rows + `]}`)
 	}
 	s.put("invoice", silent(`{"key":"cara","when":{"all":[{"field":"$actor.id","in":["`+s.ids["cara"]+`"]},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`))
-	if closed, menu := named(shopOwner); !slices.Equal(closed, all[1:]) || strings.Contains(menu, `"path":"/invoices"`) {
+	if closed, menu := named(shopOwner); !slices.Equal(closed, append(slices.Clone(all[1:]), "shut invoice")) || strings.Contains(menu, `"path":"/invoices"`) {
 		t.Errorf("with a rule that lets the owner do nothing, her page says that %q are closed, and its menu is %s", closed, menu)
 	}
 	if closed, menu := named("cara"); closed != nil || !strings.Contains(menu, `"path":"/invoices"`) {
 		t.Errorf("cara, whom the rule lets in, has %q closed and the menu %s", closed, menu)
+	}
+
+	// a release that takes away a field which a rule reads: the app cannot judge by it, and says to nobody but whoever may mend it that there is a rule
+	s = newShop(t, "gadgets")
+	s.put("gadget", silent(`{"key":"red","when":{"all":[{"field":"$request.action","in":["get","list","create"]},{"field":"colour","eq":"red"}]},"then":{"effect":"allow"}}`))
+	s.app.Close()
+	s.start(append(slices.Clone(shopSchemas), gadgetNow()))
+	if code, doc := s.do(shopOwner, "GET", "/gadgets", "", 0); code != 403 || doc["decision"] != nil {
+		t.Fatalf("a rule that cannot be judged by: %d %v", code, doc)
+	}
+	if closed, _ := named(shopOwner); !slices.Contains(closed, "shut gadget") {
+		t.Errorf("the page of the owner says %q of a rule that does not work", closed)
+	}
+	if closed, _ := named("bob"); closed != nil {
+		t.Errorf("the page of bob says %q of a rule that does not work", closed)
 	}
 	var user struct{ Kind string }
 	for who, kind := range map[string]string{shopOwner: "person", "bob-ai": "agent", "stranger": "unknown"} {
@@ -549,7 +770,7 @@ func TestARuleIsChosenInABrowser(t *testing.T) {
 		project = "choose-webkit"
 	}
 	for _, window := range windows {
-		srv := httptest.NewTLSServer(newShop(t).app)
+		srv := httptest.NewTLSServer(newShop(t, "deeds").app)
 		cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "playwright", "test", "--project="+project)
 		cmd.Dir = "web"
 		cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL, "Z0_E2E_WINDOW="+window)

@@ -40,6 +40,20 @@ export interface Ruled {
   readonly steps: readonly Step[]
   /** It keeps who wrote each record. */
   readonly writers: boolean
+  /** The records that one of this resource is a part of, by the edge: the deed of a line. */
+  readonly wholes: readonly Whole[]
+}
+
+/** A whole, and what is decided about it: a part is a record of its own, with a rule of its own, and a yes to the whole is worth nothing where its parts may be changed after it. */
+export interface Whole {
+  readonly edge: string
+  readonly resource: string
+  /** A record may be a part of none. */
+  readonly optional: boolean
+  /** The states that the steps of the whole lead to, by the field; none before `joined` has them from its own page. */
+  readonly decided: readonly { readonly field: string; readonly values: readonly string[]; readonly optional: boolean }[]
+  /** What the whole is a part of itself: no line of a part of a part can ask about that. */
+  readonly within: readonly string[]
 }
 
 /** The people in a list: those whose id a live record of `resource` holds in `edge`. */
@@ -70,6 +84,8 @@ export interface Choice {
   /** Those who may do as an owner does, beside the owners. */
   readonly owners?: People
   readonly answers?: Readonly<Record<string, Answer>>
+  /** The edges to a whole whose parts may still be changed when it is decided. */
+  readonly openParts?: readonly string[]
 }
 
 type Json = Readonly<Record<string, unknown>>
@@ -116,11 +132,29 @@ export function ruledOf(page: unknown): Ruled {
   const [resource] = listIn(page, 'resources')
   // (a set, which no field that an application declares is)
   const writers = listIn(resource, 'fields').some((field) => field['name'] === 'writers' && textIn(field, 'kind').startsWith('[]'))
-  return { has, steps, writers }
+  const wholes = listIn(resource, 'fields').flatMap((field): Whole[] => {
+    const [edge, part] = [textIn(field, 'name'), textIn(field, 'part')]
+    return part === '' ? [] : [{ edge, resource: part, optional: mayBeEmpty(written.get(edge)), decided: [], within: [] }]
+  })
+  return { has, steps, writers, wholes }
 }
 
-/** The rules by which nobody writes a record but whoever may take its steps too. The others are not offered where a step is loose: what they say of it would not hold. */
-export const HOLDS_LOOSE: readonly Template[] = ['owners', 'read']
+/** The same with what the wholes say of themselves. A step that chooses its state names none that could be asked about, and a step back decides nothing. */
+export const joined = (ruled: Ruled, ruledOfWhole: (resource: string) => Ruled | undefined): Ruled => ({
+  ...ruled,
+  wholes: ruled.wholes.map((one) => {
+    const whole = ruledOfWhole(one.resource)
+    const steps = whole?.steps.filter(({ to, back }) => to !== undefined && !back) ?? []
+    const decided = [...new Set(steps.map(({ sets = '' }) => sets))].map((field) => {
+      const its = steps.filter(({ sets }) => sets === field)
+      return { field, values: [...new Set(its.map(({ to = '' }) => to))], optional: its.some(({ optional }) => optional) }
+    })
+    return { ...one, decided, within: whole?.wholes.map(({ resource: outer }) => outer) ?? [] }
+  }),
+})
+
+/** The rules that are offered for a resource. Where a step is loose, only those by which nobody writes a record but whoever may take its steps too: what the others say of it would not hold. */
+export const offeredFor = ({ steps }: Ruled): readonly Template[] => (steps.some(({ loose }) => loose) ? ['owners', 'read'] : TEMPLATES)
 
 /**
  * Whether it is asked if somebody who did not write a record may take a step: where it is known who wrote it, and where every step leads to a state that is known, for
@@ -155,10 +189,41 @@ const EVERYBODY_MAY: Readonly<Record<Exclude<Template, 'owners'>, { readonly all
   together: { all: [...READS, 'create', 'update', 'patch'] },
 }
 
-const keyOf = (name: string): string => name.replaceAll(/[^A-Za-z0-9]+/g, '-')
+/** The most characters of the key of a line, which begins with a small letter and has no other than small letters, digits and hyphens. */
+const LONGEST = 64
+/**
+ * The key of a line about something that the application has named, in its own letters and at any length: what a refusal says, as far as it can be written so, and with
+ * a number where another line has it already. (An accent goes, and the letter stays; đ is a letter of its own.)
+ */
+function keyFor(taken: readonly Row[], name: string, about: string): string {
+  const letters = name.normalize('NFD').replaceAll(/\p{M}/gu, '').toLowerCase().replaceAll('đ', 'd').replaceAll(/[^a-z0-9]+/g, '-').replaceAll(/^-|-$/g, '')
+  const stem = /^[a-z]/.test(letters) ? letters : letters === '' ? 'state' : `state-${letters}`
+  for (let n = 1; ; n++) {
+    const end = `-${about}${n === 1 ? '' : `-${String(n)}`}`
+    const key = `${stem.slice(0, LONGEST - end.length).replace(/-$/, '')}${end}`
+    if (taken.every((row) => row.key !== key)) return key
+  }
+}
+
+/** The count of a whole that is decided, by the edge of its part, and what a line asks of it. */
+const nameOfWhole = ({ edge }: Whole): string => `decided_${edge.replace(/_id$/, '')}`
+function countOfWhole({ edge, resource, decided }: Whole): Json {
+  const states = decided.map(({ field, values, optional }): Json => (optional ? { all: [{ field, ne: null }, { field, in: values }] } : { field, in: values }))
+  const [first, ...more] = states
+  return { count: { resource, where: { all: [{ field: 'id', eq: { ref: `$record.${edge}` } }, ...(first === undefined ? [] : [more.length === 0 ? first : { any: states }])] } } }
+}
+const PART_WRITES = ['create', 'update', 'patch', 'delete', 'restore']
+/** The line that keeps the parts of a whole once it is decided: it is judged on the record as it is and as it would be, so none is moved in or out either. */
+const lineOfWhole = ({ has }: Ruled, whole: Whole): Json => ({
+  all: [isInAction(PART_WRITES.filter((name) => has.has(name))), ...(whole.optional ? [{ field: whole.edge, ne: null }] : []), { field: `$input.${nameOfWhole(whole)}`, gte: 1 }],
+})
+/** Whether it is asked if the parts of a whole may still be changed when it is decided. */
+export const asksParts = ({ has }: Ruled, { decided }: Whole): boolean => decided.length > 0 && PART_WRITES.some((name) => has.has(name))
+/** The input and the line by which a rule of a part keeps it, for whoever asks if a rule has them. */
+export const keeperOf = (ruled: Ruled, whole: Whole): { readonly name: string; readonly value: Json; readonly when: Json } => ({ name: nameOfWhole(whole), value: countOfWhole(whole), when: lineOfWhole(ruled, whole) })
 
 /** The table of a choice: the whole rule of the resource. */
-export function tableOf(ruled: Ruled, { template, everybody, owners, answers = {} }: Choice): Table {
+export function tableOf(ruled: Ruled, { template, everybody, owners, answers = {}, openParts = [] }: Choice): Table {
   const { has, steps } = ruled
   const answerOf = ({ name }: Step): Answer => (Object.hasOwn(answers, name) ? (answers[name] ?? {}) : {})
   const byOthers = steps.filter((step) => template === 'together' && mayBeOthers(ruled) && answerOf(step).byOthers === true)
@@ -167,28 +232,33 @@ export function tableOf(ruled: Ruled, { template, everybody, owners, answers = {
   const add = (effect: 'allow' | 'deny', key: string, when: Json) => rows.push({ key, then: { effect }, when })
   const names = (some: readonly Step[]) => some.map(({ name }) => name)
 
-  const changes = CHANGES.filter((name) => has.has(name))
+  const isSaid = (when: Json) => rows.some((row) => JSON.stringify(row.when) === JSON.stringify(when)) // two steps that end in one state
+  const refuse = (name: string, about: string, when: Json) => {
+    if (!isSaid(when)) add('deny', keyFor(rows, name, about), when)
+  }
+
+  const [changes, writes] = [CHANGES.filter((name) => has.has(name)), WRITES.filter((name) => has.has(name))]
+  const edits = writes.filter((name) => name !== 'create')
   for (const step of steps) {
-    const { sets = '', to = '', optional } = step
-    if (!asksStays(ruled, step) || answerOf(step).open === true) continue
-    const key = `${keyOf(to)}-stays`
-    const when = { all: [isInAction(changes), ...(optional ? [{ field: `$old.${sets}`, ne: null }] : []), { field: `$old.${sets}`, eq: to }] }
-    if (rows.some((row) => JSON.stringify(row.when) === JSON.stringify(when))) continue // two steps that end in one state
-    add('deny', rows.some((row) => row.key === key) ? `${keyOf(sets)}-${key}` : key, when)
+    const { sets = '', to = '', byHand, optional } = step
+    if (!asksStays(ruled, step)) continue
+    const [state, before] = [`$new.${sets}`, `$old.${sets}`]
+    const isThere = [...(optional ? [{ field: before, ne: null }] : []), { field: before, eq: to }]
+    if (answerOf(step).open !== true) refuse(to, 'stays', { all: [isInAction(changes), ...isThere] })
+    // what may still be changed is all but the state: whoever could leave it by hand could go on from there to where only a step leads
+    else if (byHand && edits.length > 0) refuse(to, 'is-left-by-a-step', { all: [isInAction(edits), ...isThere, { any: [{ field: state, eq: null }, { field: state, ne: to }] }] })
   }
   // And no edit leads there. By hand it would, from a new record or from where the step does not begin. And an edit that takes the step too is asked about twice, as
   // the step and as the edit: whoever approves what somebody else wrote would else change it in that same request, and is not among its writers yet, or take another
   // step with it, of another field, which nobody has asked about. A step back decides nothing, and a person may go back by hand, but no AI does what is a step.
-  const writes = WRITES.filter((name) => has.has(name))
   for (const { sets = '', to = '', back, byHand, optional } of steps) {
-    const by = back ? writes.filter((name) => name !== 'create') : writes
+    const by = back ? edits : writes
     if (to === '' || !(byHand || (byOthers.length > 0 && !back)) || by.length === 0) continue
     const [state, before] = [`$new.${sets}`, `$old.${sets}`]
-    const when = { all: [isInAction(by), ...(back ? [NO_PERSON] : []), ...(optional ? [{ field: state, ne: null }] : []), { field: state, eq: to }, { any: [{ field: before, eq: null }, { field: before, ne: to }] }] }
-    if (rows.some((row) => JSON.stringify(row.when) === JSON.stringify(when))) continue
-    const key = `${keyOf(to)}-by-${back ? 'a-person' : 'the-step-alone'}`
-    add('deny', rows.some((row) => row.key === key) ? `${keyOf(sets)}-${key}` : key, when)
+    refuse(to, back ? 'by-a-person' : 'by-the-step-alone', { all: [isInAction(by), ...(back ? [NO_PERSON] : []), ...(optional ? [{ field: state, ne: null }] : []), { field: state, eq: to }, { any: [{ field: before, eq: null }, { field: before, ne: to }] }] })
   }
+  const kept = ruled.wholes.filter((whole) => asksParts(ruled, whole) && !openParts.includes(whole.edge))
+  for (const whole of kept) refuse(`the ${whole.edge.replace(/_id$/, '')}`, 'is-decided', lineOfWhole(ruled, whole))
   if (byOwners.length > 0) {
     const nobody = [isInAction(names(byOwners)), { field: '$actor.owner', eq: false }, ...(owners === undefined ? [] : [{ field: `$input.${OWNERS}`, lt: 1 }])]
     // (the key is what a refusal says to whoever may not: "Only an owner")
@@ -208,6 +278,6 @@ export function tableOf(ruled: Ruled, { template, everybody, owners, answers = {
     if (byOthers.length > 0) add('allow', 'somebody-else-decides', { all: [everybody === undefined ? { field: '$actor.present', eq: true } : inList(EVERYBODY), isInAction(names(byOthers))] })
     if (toTheirs.length > 0) add('allow', 'your-own', { all: [...who, isInAction(toTheirs), THEIRS] })
   }
-  const inputs = [...(template === 'owners' || everybody === undefined ? [] : [{ name: EVERYBODY, value: countOf(everybody) }]), ...(owners === undefined ? [] : [{ name: OWNERS, value: countOf(owners) }])]
+  const inputs = [...kept.map((whole) => ({ name: nameOfWhole(whole), value: countOfWhole(whole) })), ...(template === 'owners' || everybody === undefined ? [] : [{ name: EVERYBODY, value: countOf(everybody) }]), ...(owners === undefined ? [] : [{ name: OWNERS, value: countOf(owners) }])]
   return { hit: 'PRIORITY', outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, ...(inputs.length === 0 ? {} : { inputs }), rows }
 }

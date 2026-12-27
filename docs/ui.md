@@ -221,20 +221,31 @@ A row is its key in words and what its conditions say: "Somebody asks to approve
 A resource with no rule in force is closed: nobody may use it, not even an owner. Whoever may write its rule, the owners in core's first tables, sees it in the menu all the same, "not open yet", and Rules lists what is closed before anything else.
 Anybody else is told by the page at its address that an owner has to choose, and their page names no closed resource.
 
+**A rule in force may shut its owner out.** Whoever may write the rule is told which it is, on the page of the resource, and is led to the choice of another:
+
+- the rule asks for something that the app has not any more, as after a release that took a field away: everybody is refused;
+- the rule leaves this person out. The resource is not in their menu then.
+
 **An owner chooses one of five rules**, each said in a sentence, and none is ticked:
 
 | The rule | Who signs in | An owner |
 |---|---|---|
 | Owners only | sees nothing | sees and changes all |
 | Each their own | makes records, and sees, changes and deletes what they made | the same |
-| Read all, change your own | reads all, and changes and deletes what they made | the same |
-| Everybody reads, owners write | reads all | the same |
-| Everybody together | reads, makes and changes all | also deletes |
+| Read all, change your own | reads all, the deleted ones too, and changes and deletes what they made | the same |
+| Everybody reads, owners write | reads all, the deleted ones too | the same |
+| Everybody together | reads all, the deleted ones too, makes and changes all | also deletes |
+
+No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-does-not-do) from whoever reads the rest. "Every field" is but those that no answer shows anybody, such as a `Secret()` one. And under the two rules with "own" a person may bring back what an owner deleted of theirs.
 
 - **"Everybody" and "an owner" may be the people in a list.** "Everybody" is whoever signs in, or only the people in a list; what an owner may do, the people in a list may do too.
   A list is a resource of yours with an edge to the user, such as a member of the staff, and an `Enum` of it may narrow it: "Position: Manager".
 - **Each action of the resource is asked about**, and the closed answer is ticked: an owner takes it, and the record is not changed any more in the state it leads to. Under "Everybody together", where the resource keeps its [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record), somebody who did not write the record may take it instead.
   An AI never takes one, whomever it works for. An application that a person signed in through is that person.
+  But two people who both came through one application count as one writer: Cara does not approve there what Bob wrote there, for the application is among the [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record).
+- **What may still be changed after an action is all but the state**, which only an action leaves. A record may then hold another amount than the one that was approved.
+- **The parts of a record have a rule of their own**, as the lines of an order ([`Part()`](relations.md#a-part-of-a-whole)). It asks whether a line may still be changed once its order is approved, and "No" is ticked: nobody then adds, changes, deletes, restores or moves one.
+  The page of the order says of each kind of part whether its rule keeps it. A rule of the lines that is older than the order's action, or than this page, does not: nothing but that page says so. What is a part of a part is not kept by a state of the first.
 - **Nobody comes to that state by another road.** Where its field is no [`Strict()`](schema.md#a-field-that-only-an-action-changes-strict) one, the rule refuses a new record and an edit that writes the state by hand.
   An action that chooses its state itself, or that sets none and fills in a field which an edit may write too, cannot be kept so: then only the rules that let nobody else write are offered, and the page says why.
   An AI that works for an owner may still write it there, and the page says that in place of its promise.
@@ -249,6 +260,8 @@ Anybody else is told by the page at its address that an owner has to choose, and
 - An AI that works for an owner may write such a list, for it may do what its owner may. The page says that too.
 - The rule of the list may change afterwards. So the page of a version that is not in force yet says who may write each list it leans on, counted or read by its ids, whoever wrote the version, and the page of a new rule for the list says which rules lean on it when the rule lets others write it.
 - It reads the rules, and no code: what a plugin of yours writes by itself as a confirmed fact ([`Confirms`](policy-reference.md#a-fact-a-module-checked-itself)) asks no rule, and the page does not see it.
+
+**A plugin that writes one of your resources as itself needs a line for that** ([a module's rows](policy-reference.md#a-modules-rows)), which none of the five has. So the app refuses to put one in force there, and says which line it misses. The page can say so before only where the rule in force has such a line.
 
 **The five are for resources of your own.** What a module brings has its own rule. And they ask whether somebody is a person or an AI: in an application whose sign-in does not say so ([auth.md](auth.md#who-is-calling-the-kind)) they would let nobody in, and the page says that and offers what is left.
 
@@ -657,7 +670,7 @@ The page carries one JSON document, `<script type="application/json" id="z0-ui">
 - the name of the application, the breakpoint, the prefix, the API path and the files;
 - who is signed in: their name, the id of the actor, by which the page knows what is theirs, their mark, and what the sign-in says they are (`kind`: a person, an agent, a service, or unknown);
 - whether the application has a resource of its own at all, and one entry for each resource that this person may list, with its path, what it is called and the columns and groups said for it ([above](#what-you-say-in-go));
-- the lists of the application that have no rule in force (`closed`), for whoever may write one, and for nobody else;
+- the lists of the application that have no rule in force (`closed`), for whoever may write one, and for nobody else; and those whose rule in force lets this person list nothing (`shut`), for the same people;
 - the menus with the drawings of their icons, pages, slots and labels;
 - the lists of the system that this person may open and that their menu does not have, by which the page reads the names of people;
 - the path of the `login`, and `logout` and `account` when the application gave them.

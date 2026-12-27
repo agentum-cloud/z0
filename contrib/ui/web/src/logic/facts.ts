@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What the config of the page says of the app that a screen far from the root asks for: its name, its own resources, and those of them that nobody may use yet,
-// which the server names to nobody but whoever may open them (closedFor of contrib/ui/menu.go).
+// What the config of the page says of the app that a screen far from the root asks for: its name, its own resources, and those of them that
+// nobody may use yet, or not this person, which the server names to nobody but whoever may write their rules (closedFor of contrib/ui/menu.go).
 import { createContext } from 'react'
 
 /** A resource of the app's own, and its list. */
@@ -19,10 +19,15 @@ export interface Facts {
   readonly unknown: boolean
   /** Those this person may list. */
   readonly own: readonly Own[]
+  /** Those that have no rule in force, and those whose rule in force does not let this person list them: both for whoever may write a rule. */
   readonly closed: readonly Own[]
+  readonly shut: readonly Own[]
 }
 
-export const FactsContext = createContext<Facts>({ name: '', unknown: false, own: [], closed: [] })
+export const FactsContext = createContext<Facts>({ name: '', unknown: false, own: [], closed: [], shut: [] })
+
+/** Every resource of the app's own that this person is told of. */
+export const allOf = ({ own, closed, shut }: Facts): readonly Own[] => [...own, ...closed, ...shut]
 
 /** The list of a resource nobody may use yet, for whoever may open it. */
 export const closedAt = ({ closed }: Facts, path: string): Own | undefined => closed.find((one) => one.path === path)

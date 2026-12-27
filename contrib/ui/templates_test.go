@@ -27,11 +27,11 @@ func needsNode(t *testing.T) {
 	}
 }
 
-// tablesOf is what the page makes of these choices for the resource whose page of the catalogue is given.
-func tablesOf(t *testing.T, page json.RawMessage, choices ...string) []json.RawMessage {
+// tablesOf is what the page makes of these choices for a resource, given as {"page", "wholes"}: its page of the catalogue, and those of what it is a part of.
+func tablesOf(t *testing.T, resource string, choices ...string) []json.RawMessage {
 	t.Helper()
 	node := exec.Command("node", templatesScript)
-	node.Stdin, node.Stderr = strings.NewReader(`{"page":`+string(page)+`,"choices":[`+strings.Join(choices, ",")+`]}`), os.Stderr
+	node.Stdin, node.Stderr = strings.NewReader(strings.TrimSuffix(resource, "}")+`,"choices":[`+strings.Join(choices, ",")+`]}`), os.Stderr
 	out, err := node.Output()
 	var tables []json.RawMessage
 	if err != nil || json.Unmarshal(out, &tables) != nil || len(tables) != len(choices) {

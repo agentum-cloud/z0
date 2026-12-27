@@ -4,8 +4,8 @@
 // The tables of the ready-made rules, and who may write a list that one of them leans on. That a real application saves each of them, and lets in whom it says, is
 // templates_test.go and choice_test.go of contrib/ui.
 import { describe, expect, it } from 'vitest'
-import { choiceOf, listsOf, nameOfTable, writersOf } from './people'
-import { type Choice, TEMPLATES, mayBeEmpty, ruledOf, tableOf } from './templates'
+import { choiceOf, handlersOf, listsOf, nameOfTable, partsOf, writersOf } from './people'
+import { type Choice, TEMPLATES, joined, mayBeEmpty, ruledOf, tableOf } from './templates'
 
 const op = (name: string, more: object = {}) => ({ name, op: name, effect: ['list', 'get'].includes(name) ? 'read' : 'write', ...more })
 const step = (name: string, more: object = {}) => op(name, { op: 'patch', ...more })
@@ -28,7 +28,7 @@ describe('ruledOf', () => {
     expect(steps.map(({ name, to, back }) => [name, to, back])).toEqual([['approve', 'approved', false], ['reopen', 'new', true], ['note', undefined, false]])
     expect(writers).toBe(false) // (a field that the application calls so)
     expect(invoice.writers).toBe(true)
-    expect(ruledOf('nothing')).toEqual({ has: new Set(), steps: [], writers: false })
+    expect(ruledOf('nothing')).toEqual({ has: new Set(), steps: [], writers: false, wholes: [] })
   })
 })
 
@@ -88,6 +88,16 @@ describe('tableOf', () => {
     for (const template of TEMPLATES) expect(keys({ template }, loosely({}, APPROVE)), template).toContain('approved-by-the-step-alone')
   })
 
+  it('lets a state be left by a step alone, where the rest may still be changed after it', () => {
+    const FORMS = USUAL.map((name) => op(name, ['create', 'patch'].includes(name) ? { fields: [{ ...STATUS, strict: false, required: true }] } : {}))
+    const of = ruledOf(page([...FORMS, APPROVE]))
+    const open = { template: 'own', answers: { approve: { open: true } } } as const
+    expect(keys(open, of)).toEqual(['approved-is-left-by-a-step', 'approved-by-the-step-alone', 'only-an-owner', 'a-person-decides', 'owners', 'your-own'])
+    expect(row(open, 'approved-is-left-by-a-step', of)).toEqual({ all: [{ field: '$request.action', in: ['update', 'patch'] }, { field: '$old.status', eq: 'approved' }, { any: [{ field: '$new.status', eq: null }, { field: '$new.status', ne: 'approved' }] }] })
+    expect(choiceOf(of, tableOf(of, open))).toMatchObject({ template: 'own', answers: { approve: { open: true } } })
+    expect(keys(open)).toEqual(['only-an-owner', 'a-person-decides', 'owners', 'your-own']) // (a strict one is left by a step in any case)
+  })
+
   it('tells a step that no line can keep: one that chooses its state, or fills in a field as any', () => {
     const FORMS = USUAL.map((name) => op(name, ['create', 'patch'].includes(name) ? { fields: [STATUS, { name: 'priority', type: 'string', options: ['a', 'b'] }, { name: 'credit', type: 'int', strict: true }, { name: 'note', type: 'text' }] } : {}))
     const isLoose = (more: object) => ruledOf(page([...FORMS, step('act', more)])).steps.map(({ loose }) => loose)[0]
@@ -98,7 +108,7 @@ describe('tableOf', () => {
 
   it('keeps two steps that end in one state in one line, and those of two fields apart', () => {
     const two = ruledOf(page([...usual, APPROVE, step('wave_through', { sets: 'status', to: 'approved' }), step('sign', { sets: 'paper', to: 'approved' })]))
-    expect(keys({ template: 'owners' }, two)).toEqual(['approved-stays', 'paper-approved-stays', 'only-an-owner', 'a-person-decides', 'owners'])
+    expect(keys({ template: 'owners' }, two)).toEqual(['approved-stays', 'approved-stays-2', 'only-an-owner', 'a-person-decides', 'owners'])
     expect(keys({ template: 'owners', answers: { approve: { open: true }, sign: { open: true } } }, two)).toEqual(['approved-stays', 'only-an-owner', 'a-person-decides', 'owners'])
   })
 
@@ -107,6 +117,65 @@ describe('tableOf', () => {
     expect(tableOf(plain, { template: 'own', everybody: { resource: 'shift', edge: 'account_id', optional: true } }).inputs).toEqual([{ name: 'people', value: { count: { resource: 'shift', where: { all: [{ field: 'account_id', ne: null }, { field: 'account_id', eq: { ref: '$actor.id' } }] } } } }])
     expect(tableOf(plain, { template: 'owners', everybody: MANAGERS }).inputs).toBeUndefined() // (it speaks of nobody else)
     expect(row({ template: 'read', owners: MANAGERS }, 'only-an-owner-or-somebody-on-the-list')).toEqual({ all: [{ field: '$request.action', in: ['approve'] }, { field: '$actor.owner', eq: false }, { field: '$input.deciders', lt: 1 }] })
+  })
+})
+
+describe('the key of a line', () => {
+  const VALID = /^[a-z][a-z0-9_-]{0,63}$/
+  it('is one that the service takes, whatever letters a state is written in and however long it is, and no two are the same', () => {
+    const states = ['Approved', 'approved', 'APPROVED', '2nd look', 'đã duyệt', 'Đã Duyệt', '已批准', '已拒绝', '—', 'x'.repeat(200), `${'x'.repeat(200)}y`, 'wait-', 'ü']
+    const of = ruledOf(page([...usual.filter(({ name }) => name !== 'create'), op('create', { fields: [{ ...STATUS, strict: false }] }), ...states.map((to, i) => step(`s${String(i)}`, { sets: 'status', to }))], [{ name: 'writers', kind: '[]string' }]))
+    for (const answers of [{}, Object.fromEntries(states.map((_, i) => [`s${String(i)}`, { open: true, byOthers: true }]))]) {
+      const all = keys({ template: 'together', answers }, of)
+      expect(all.filter((key) => !VALID.test(key))).toEqual([])
+      expect(new Set(all).size).toBe(all.length)
+      expect(choiceOf(of, tableOf(of, { template: 'together', answers }))?.template).toBe('together')
+    }
+    expect(keys({ template: 'owners' }, of).slice(0, 8)).toEqual(['approved-stays', 'approved-stays-2', 'approved-stays-3', 'state-2nd-look-stays', 'da-duyet-stays', 'da-duyet-stays-2', 'state-stays', 'state-stays-2'])
+  })
+})
+
+describe('the parts of a record', () => {
+  const deed = ruledOf(page([...usual, APPROVE, step('void', { sets: 'status', to: 'void' }), step('reopen', { sets: 'status', to: 'new' }), step('decide', { sets: 'other' }), step('seal', { sets: 'seal', to: 'wax' })]))
+  const ofDeed = (required: boolean) => ({ operations: USUAL.map((name) => op(name, name === 'create' ? { fields: [{ name: 'deed_id', type: 'ref', ...(required ? { required } : {}) }] } : {})), resources: [{ name: 'line', fields: [{ name: 'deed_id', kind: 'ref', part: 'deed' }, { name: 'after_id', kind: 'ref' }] }] })
+  const line = joined(ruledOf(ofDeed(true)), (name) => (name === 'deed' ? deed : undefined))
+  const [whole] = line.wholes
+  const WRITES = { field: '$request.action', in: ['create', 'update', 'patch', 'delete', 'restore'] }
+
+  it('are kept by a line of their own rule in every state that a step of the whole leads to, under each rule', () => {
+    for (const template of TEMPLATES) {
+      const table = tableOf(line, { template })
+      expect(table.inputs).toEqual([{ name: 'decided_deed', value: { count: { resource: 'deed', where: { all: [{ field: 'id', eq: { ref: '$record.deed_id' } }, { any: [{ field: 'status', in: ['approved', 'void'] }, { all: [{ field: 'seal', ne: null }, { field: 'seal', in: ['wax'] }] }] }] } } } }])
+      expect(table.rows[0]).toEqual({ key: 'the-deed-is-decided', then: { effect: 'deny' }, when: { all: [WRITES, { field: '$input.decided_deed', gte: 1 }] } })
+      expect(choiceOf(line, table)).toMatchObject({ template, openParts: [] })
+      const open = tableOf(line, { template, openParts: ['deed_id'] })
+      expect(open.inputs).toBeUndefined()
+      expect(choiceOf(line, open)).toMatchObject({ template, openParts: ['deed_id'] })
+    }
+    const maybe = joined(ruledOf(ofDeed(false)), () => deed)
+    expect(row({ template: 'own' }, 'the-deed-is-decided', maybe)).toEqual({ all: [WRITES, { field: 'deed_id', ne: null }, { field: '$input.decided_deed', gte: 1 }] })
+    expect(keys({ template: 'own' }, joined(ruledOf(ofDeed(true)), () => plain))).toEqual(['owners', 'your-own']) // (a whole about which nothing is decided)
+  })
+
+  it('are said to be kept, or not, or in a way nobody can tell here', () => {
+    if (whole === undefined) throw new Error('no whole')
+    const kept = tableOf(line, { template: 'own' })
+    expect(partsOf(line, whole, kept)).toBe('kept')
+    expect(partsOf(line, whole, { ...kept, rows: [...kept.rows, { key: 'x', then: { effect: 'allow' }, when: { field: '$actor.id', eq: 'bob' } }] })).toBe('kept') // (a refusal wins)
+    expect(partsOf(line, whole, tableOf(line, { template: 'own', openParts: ['deed_id'] }))).toBe('open')
+    expect(partsOf(line, whole, { ...kept, inputs: [] })).toBe('unsure')
+    expect(partsOf(line, whole, { ...kept, rows: kept.rows.map((one) => ({ ...one, then: { effect: 'allow' } })) })).toBe('unsure')
+    expect(partsOf(line, whole, undefined)).toBe('unsure')
+  })
+})
+
+describe('handlersOf', () => {
+  it('names the parts of the program that a rule has a line for', () => {
+    const when = (condition: object) => ({ rows: [{ key: 'a', when: condition, then: { effect: 'allow' } }] })
+    expect(handlersOf(when({ all: [{ field: '$request.handler', eq: 'till' }, { field: '$request.action', in: ['create'] }] }))).toEqual(['till'])
+    expect(handlersOf(when({ any: [{ field: '$request.handler', in: ['till', 'mail'] }, { field: '$request.handler', eq: '' }] }))).toEqual(['till', 'mail'])
+    expect(handlersOf(when({ field: 'name', eq: '$request.handler' }))).toEqual([])
+    expect(handlersOf(undefined)).toEqual([])
   })
 })
 
@@ -148,6 +217,9 @@ describe('choiceOf', () => {
     expect(nameOfTable(invoice, table)).toBeUndefined()
     for (const no of [undefined, null, 3, {}, { rows: 'no' }, { ...table, inputs: [{ name: 'people', value: { count: { resource: 'x', where: { any: [] } } } }] }]) expect(nameOfTable(plain, no)).toBeUndefined()
     expect(nameOfTable(undefined, table)).toBeUndefined()
+    // nor one that is not offered for the resource, whose sentence would not hold there
+    const loose = ruledOf(page([...usual, step('decide', { sets: 'priority' })].map((one) => (one.name === 'patch' ? { ...one, fields: [{ name: 'priority', type: 'string' }] } : one))))
+    expect(TEMPLATES.map((template) => nameOfTable(loose, tableOf(loose, { template })))).toEqual(['Owners only', undefined, undefined, 'Everybody reads, owners write', undefined])
   })
 })
 
@@ -185,6 +257,11 @@ describe('writersOf', () => {
       { not: owner },
       { field: '$request.action', not_in: ['get', 'list'] },
       { ...owner, ne: false },
+      // an operation that is worked out when somebody asks may be any
+      { field: '$request.action', eq: { ref: '$input.a' } },
+      { field: '$request.action', eq: { concat: ['cre', 'ate'] } },
+      { field: '$request.action', in: [{ ref: '$input.a' }] },
+      { field: '$request.action', in: [{ concat: ['cre', 'ate'] }, 'get'] },
       { field: '$actor.owner', in: [true] },
       'nonsense',
     ]) expect(is(owners, allow('some', when as object)), JSON.stringify(when)).toBe('unsure')

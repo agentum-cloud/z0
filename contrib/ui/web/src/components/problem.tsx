@@ -8,7 +8,7 @@ import { problemTitle, wayOut } from '../logic/problem'
 import { type StepUp, useStepUp } from '../logic/step-up'
 import type { Problem } from '../sdk'
 import { Link } from './link'
-import { type ListOf, NotOpen, isNotOpen } from './not-open'
+import { type ListOf, NotOpen, useNotOpen } from './not-open'
 import { Notice } from './notice'
 import { Alert, AlertDescription, AlertTitle } from './ui/alert'
 import { Button } from './ui/button'
@@ -103,7 +103,8 @@ export function ProblemPanel({ problem, doubt = false }: { problem: Problem; dou
  */
 export function ProblemScreen({ problem, again, level, list }: { problem: Problem; again: () => void; level?: 1 | 2; list?: ListOf }) {
   const step = useStepUp(problem)
-  if (list !== undefined && isNotOpen(problem)) return <NotOpen list={list} {...(level === undefined ? {} : { level })} />
+  const notOpen = useNotOpen(problem, list)
+  if (list !== undefined && notOpen) return <NotOpen list={list} byRule={problem.decision !== undefined} {...(level === undefined ? {} : { level })} />
   if (step !== undefined) {
     return (
       <Notice icon={LogIn} title={t('problem.step-up.title')} action={<SignInAgain step={step} />} alert {...(level === undefined ? {} : { level })}>

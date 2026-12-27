@@ -926,6 +926,19 @@ describe('what this person is not told is not nothing', () => {
   })
 })
 
+it('says before a yes who may write a list of people that the version lets in, as the page of the version does', async () => {
+  const people = { ...tableOf(allow('friends', { all: [asks('approve'), { field: '$input.friends', gte: 1 }] })), inputs: [{ name: 'friends', value: { count: { resource: 'customer', where: { field: 'user_id', eq: { ref: '$actor.id' } } } } }] }
+  const versions = [version(THIRD, '2026-12-03T10:00:00Z', people), ...VERSIONS.slice(1)]
+  const said = 'The people in “customers” are let in by this version. That list is not open yet, so nobody may write it.'
+  open(`/approval_requests/${REQUEST}`, { rule: rule(), versions, requests: [ofRule()] })
+  const note = await screen.findByText(said)
+  const yes = await screen.findByRole('button', { name: 'Approve' })
+  expect(note.compareDocumentPosition(yes) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+  cleanup()
+  open(`/decision_versions/${THIRD}`, { rule: rule(), versions })
+  await screen.findByText(said)
+})
+
 describe('the approvals', () => {
   it('are in three lists: what waits for the person, what they asked, and what is over or has their vote', async () => {
     const at = (n: number, more: object) => request({ id: uuid(20 + n), ...more })
