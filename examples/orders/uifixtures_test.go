@@ -30,12 +30,8 @@ const vnd = "application/vnd.z0+json"
 // two fields of an order and does nothing with one, so there is a reader who meets a masked record.
 func uiSeed(t *testing.T) []byte {
 	t.Helper()
-	raw, err := os.ReadFile("policy/seed.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var tables []map[string]any
-	if err := json.Unmarshal(raw, &tables); err != nil {
+	if err := json.Unmarshal(rules, &tables); err != nil {
 		t.Fatal(err)
 	}
 	const alone, notLans = `{"not":{"field":"$actor.id","in":["lan","ann","carol"]}}`, `{"field":"created_by","ne":"lan"}`

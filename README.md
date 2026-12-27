@@ -21,8 +21,8 @@ workflows, and a door for AI agents that obeys the same rules as people.
 
 One order, two people, one rule. [How](#a-mistake-it-stops)
 
-z0 is an open-source web framework in Go, on PostgreSQL. Your app is code and rules in your own repository, and its screens are drawn from
-them. z0 is not 1.0, and [some things are missing](#what-is-missing). Much of it was written with AI, so [it is checked hard](#why-trust-it).
+z0 is an open-source web framework in Go, on PostgreSQL. Your app is code in your own repository and rules in its own database, and its screens
+are drawn from both. z0 is not 1.0, and [some things are missing](#what-is-missing). Much of it was written with AI, so [it is checked hard](#why-trust-it).
 
 **[Try it](#try-it)** · [How much code](#how-much-code-is-that) · [Roadmap](docs/roadmap.md)
 
@@ -159,13 +159,16 @@ docker compose up
 When it says `serving`, open <http://localhost:8080/forgot> in Chrome or Firefox and give `owner@example.test`, the owner of this app. The code
 is in the inbox at <http://localhost:8025>: no mail leaves your machine. Choose a password, and sign in.
 
-Create an invoice and approve it. Then invite `bob@example.test` under People, Invitations, and open the link in his mail in a private window. He
-does not see your invoice, and cannot approve his own. Both rules are rows of `policy/seed.json`.
+Open Invoices. Nobody may use them until you choose: pick "Each their own", read the rule, and put it in force. Create an invoice and approve it.
+Then invite `bob@example.test` under People, Invitations, and open the link in his mail in a private window. He
+does not see your invoice, and cannot approve his own. You changed no file: the rule is data in your app.
 
 Now ask your coding agent there:
 
 > Read AGENTS.md. Add payments to invoices. Everyone signed in may read invoices and record a payment, but whoever wrote an invoice may
 > not record its payment. Prove both with a test.
+
+It saves the rule for payments and stops. Read it under Rules, and put it in force.
 
 [One small app](docs/start.md) goes on from here.
 

@@ -273,7 +273,7 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 ### How a rule is changed
 
 "Choose another rule" on its page, as above; "Name and description" changes what it is called. For anything else ask your AI, or whoever writes your programs: "Bob may approve invoices up to 100". They save a new version through the API or MCP ([start.md](start.md#4-change-a-rule-while-the-app-runs), [policy.md](policy.md)).
-A changed seed of your repository, or of a module, becomes one at the next start.
+A module whose release changes the rule of its own resource saves one too, at the next start.
 
 - **A new version changes nothing until it is put in force.** Until then it says "Not in force", and its rule, the list of the rules and the menu say that a newer version is not in force.
 - That is said of every version that is newer than the one in force. One that was in force and was left is said so too, but to whoever may read [the audit trail](audit.md), which tells the page which those are.

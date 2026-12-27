@@ -7,11 +7,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -144,8 +146,48 @@ func gadgetNow() z0.Interface {
 	return Gadget{}
 }
 
+// The invoices of the documents: that of z0 init, and what docs/start.md makes of it.
+func invoiceOfInit() z0.Interface {
+	type Invoice struct{ plainInvoice }
+	return Invoice{}
+}
+
+func invoiceOfTheStart() z0.Interface {
+	type Invoice struct{ cancelled }
+	return Invoice{}
+}
+
+type (
+	plainInvoice struct{ z0.Schema }
+	cancelled    struct{ z0.Schema }
+)
+
+func (plainInvoice) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("customer").MaxLen(200).Title().Search().Filter(),
+		z0.Decimal("amount", 10, 2).Filter().Sort(),
+		z0.Date("issued").Label("Date").Filter().Sort(),
+		z0.Text("note").Optional(),
+		z0.Enum("status").Values("new", "approved").Default("new").Strict().Filter(),
+	}
+}
+func (plainInvoice) Actions() []z0.Action {
+	return []z0.Action{z0.Act("approve").Sets("status", "approved").From("new")}
+}
+
+func (cancelled) Fields() []z0.Field {
+	fields := plainInvoice{}.Fields()
+	return append(fields[:len(fields)-1], z0.Enum("status").Values("new", "approved", "cancelled").Default("new").Strict().Filter())
+}
+func (cancelled) Actions() []z0.Action {
+	return append(plainInvoice{}.Actions(), z0.Act("cancel").Sets("status", "cancelled").From("new").HighImpact())
+}
+func (cancelled) Writers() bool { return true }
+
 // shops are the applications of these tests, each the shop with something beside.
 var shops = map[string][]z0.Interface{
+	"init":    {Account{}, invoiceOfInit()},
+	"start":   {Account{}, invoiceOfTheStart()},
 	"shop":    shopSchemas,
 	"papers":  append(slices.Clone(shopSchemas), Paper{}),
 	"deeds":   append(slices.Clone(shopSchemas), Deed{}, DeedLine{}, DeedMark{}),
@@ -707,6 +749,47 @@ func (s *shop) configOf(who, path string) map[string]json.RawMessage {
 		s.t.Fatalf("GET %s as %s: %d", path, who, w.Code)
 	}
 	return doc
+}
+
+// TestTheRulesOfThePagesAreThoseOfTheScreen: the rule that docs/start.md shows as JSON is the one the screen makes of the answers the page names, to the letter,
+// and so is the one by which the tests of what z0 init makes open its invoices.
+//
+//testhygiene:serial newShop sets Z0_OWNER, the environment of the process
+func TestTheRulesOfThePagesAreThoseOfTheScreen(t *testing.T) {
+	needsNode(t)
+	page, err := os.ReadFile("../../docs/start.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, shown, found := strings.Cut(string(page), "```json\n{\"hit\"")
+	shown, _, ended := strings.Cut(shown, "\n```")
+	for _, answer := range []string{"**Each their own**", "Pick **Everybody together**", "For \"Who may approve?\" tick\n**Somebody who did not write it**"} {
+		if !strings.Contains(string(page), answer) {
+			t.Errorf("docs/start.md does not say %q any more", answer)
+		}
+	}
+	if !found || !ended {
+		t.Fatal("docs/start.md shows no rule")
+	}
+	init, err := os.ReadFile("../../cmd/z0/testdata/each-their-own.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, c := range map[string]struct{ choice, table string }{
+		"init":  {`{"template":"own"}`, string(init)},
+		"start": {`{"template":"together","answers":{"approve":{"byOthers":true}}}`, `{"hit"` + shown},
+	} {
+		s := newShop(t, name)
+		var want, got any
+		if err := errors.Join(json.Unmarshal(tablesOf(t, s.page("invoice"), c.choice)[0], &want), json.Unmarshal([]byte(c.table), &got)); err != nil {
+			t.Fatal(err)
+		}
+		if !reflect.DeepEqual(got, want) {
+			b, _ := json.Marshal(want)
+			t.Errorf("%s: the screen makes\n%s\nand the page has\n%s", name, b, c.table)
+		}
+		s.put("invoice", json.RawMessage(c.table))
+	}
 }
 
 // TestWhatIsNotOpenYetIsSaidToWhoeverMayOpenIt: a resource with no rule in force is in the menu of the owner, and is said to be closed; nobody else's page names

@@ -1,9 +1,9 @@
-// Command {{.Name}} is an application on z0 (https://github.com/agentum-cloud/z0). What there is, is in z0/schema; who may do what, in policy/seed.json.
+// Command {{.Name}} is an application on z0 (https://github.com/agentum-cloud/z0). What there is, is in z0/schema; who may do
+// what is chosen in the application, under Rules.
 package main
 
 import (
 	"context"
-	_ "embed"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/audit"
@@ -18,9 +18,6 @@ import (
 const name = {{printf "%q" .Title}} // what the screens and the mails call the application
 
 //go:generate go tool z0 generate ./z0/schema
-
-//go:embed policy/seed.json
-var seed []byte
 
 func main() {
 	d := must(deployment())
@@ -46,5 +43,5 @@ func main() {
 		audit.Plugin(),    // who changed what
 		settings.Plugin(), // what an owner may set while it runs
 		screens.Plugin(),  // z0 UI, at /app
-		z0.WithAuth(d.url, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(d.key, d.previous...), z0.WithSeed(seed), z0.WithSeed(d.client()))
+		z0.WithAuth(d.url, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(d.key, d.previous...), z0.WithSeed(d.client()))
 }

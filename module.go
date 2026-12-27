@@ -11,7 +11,6 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
@@ -137,19 +136,13 @@ func startCtx(ctx context.Context) context.Context {
 // start runs what the options ask of the start: the declaration of owners, then the check of the rows of each handler's Needs, then the stamp of
 // the settings, then the Start of each plugin. rs are the resources as the engine serves them. ctx is the app's. The declaration is the first committed step: a start refused after it keeps the row and the
 // hand-over, and the redeploy of the same set writes nothing. A start that is refused says beside its error which tables in force this release
-// cannot read, and why: such a table admits nobody, so a handler that needs a row of it finds none, and the row is there for whoever looks.
+// cannot read, and why: such a table admits nobody, so a handler that needs a row of it finds none, and the row is there for whoever looks. What is
+// closed is said at the end, as it is then.
 func (a *App) start(ctx context.Context, c config, owners []string, rs []model.Resource, stderr io.Writer) error {
 	_, shut, err := declare(ctx, a, c, owners, stderr) // every resource no table in force rules is closed
 	if err != nil {
 		return err
 	}
-	var closed []string
-	for _, r := range rs {
-		if why, is := shut[r.Name]; is && why == "" {
-			closed = append(closed, r.Plural)
-		}
-	}
-	closedNote(strings.Join(closed, ", "), stderr)
 	stamp := func() error { return stampSettings(ctx, c, a.store, rs, a.snap) }
 	if err := a.ready(a.carry(ctx), c, shut, stamp); err != nil {
 		errs := []error{err}
@@ -158,9 +151,40 @@ func (a *App) start(ctx context.Context, c config, owners []string, rs []model.R
 				errs = append(errs, errors.New("this release cannot read a table in force, so the table admits nobody: "+why))
 			}
 		}
+		sayClosed(c, rs, shut, false, stderr) // no owner can open anything of an application that did not start
 		return errors.Join(errs...)
 	}
+	var owned bool
+	if err := a.store.View(ctx, func(tx model.Tx) (err error) { // again: a plugin's Start may have put a table in force
+		var ids string
+		if ids, err = tx.OwnerIDs(); err == nil {
+			shut, err = c.judge.Start(tx)
+		}
+		owned = ids != ""
+		return err
+	}); err != nil {
+		return err
+	}
+	sayClosed(c, rs, shut, owned, stderr)
 	return nil
+}
+
+// sayClosed prints the resources of rs that shut has with no table in force ([closedNote]). owned says whether an owner was ever declared, by this start or before.
+func sayClosed(c config, rs []model.Resource, shut map[string]string, owned bool, stderr io.Writer) {
+	var closed, own []string
+	for _, r := range rs {
+		if why, is := shut[r.Name]; is && why == "" {
+			closed = append(closed, r.Plural)
+			if !isCoreSchema(r.Name) && len(c.seedMakers[r.Name]) == 0 {
+				own = append(own, r.Plural)
+			}
+		}
+	}
+	pages := ""
+	if c.pages != nil && owned {
+		pages = c.basePath + c.pages.prefix
+	}
+	closedNote(closed, own, pages, stderr)
 }
 
 // ready checks the rows of each handler's Needs, stamps the settings (stamp: [stampSettings]) and runs the Start of each plugin. shut are the

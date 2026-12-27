@@ -11,12 +11,11 @@
 //
 // # z0 init [name] [--module PATH] [--owner ADDRESS]
 //
-// Makes the directory name with a whole application in it: people sign in by mail, have screens at /app, and there is one resource with an action and a rule
-// about it. It needs the network once, for the modules. It asks nothing, and makes nothing when the directory is not empty.
+// Makes the directory name with a whole application in it: people sign in by mail, have screens at /app, and there is one resource with an action. Nobody
+// may use that until the owner chooses who may, on the screen: it is data in the application, and in no file. It needs the network once, for the modules. It asks nothing, and makes nothing when the directory is not empty.
 //
 //   - main.go lists the modules, one on a line; deploy.go reads what differs from one machine to another.
 //   - z0/schema/invoice.go is one resource, to change or to copy.
-//   - policy/seed.json is who may do what with it, at first.
 //   - z0/migrations holds the SQL of the tables, which PostgreSQL reads when it is new.
 //   - compose.yaml runs it on your own machine with a database and an inbox; the Dockerfile is for a server too.
 //   - .env holds the keys of this machine, made for it. README.md says how it runs, and AGENTS.md tells a coding agent where the guide of z0 is.

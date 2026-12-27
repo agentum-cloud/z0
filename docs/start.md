@@ -1,7 +1,7 @@
 # Learn z0 with one small app
 
-You build an app for invoices, one step at a time: Bob writes an invoice, Ann approves it, a workflow cancels what nobody approves, and an
-AI agent works under the same rules. It takes seven short steps, and every step ends in something you can see.
+You build an app for invoices, one step at a time: you choose who may use them, Bob approves what Ann wrote, a workflow cancels what nobody approves,
+and an AI agent works under the same rules. It takes seven short steps, and every step ends in something you can see.
 
 You need Go 1.27 and Docker, and `curl` and `jq` from step 2 on.
 
@@ -19,7 +19,10 @@ You are Ann, who owns this app, and she has no password yet. When it says `servi
 keeps no sign-in from `http://localhost`), give `owner@example.test`, and take the code from the inbox at <http://localhost:8025>: every mail of the app
 ends there, and none leaves your machine. Choose a password, and sign in. From then on the app is at <http://localhost:8080/app>.
 
-Create an invoice under **Invoices**, and press **Approve**. At the foot of it, **What happened** says who did what, and when: the app keeps [a trail](audit.md),
+**Choose who may use the invoices.** Open **Invoices**: nobody may use them yet, not even you. Press **Choose who may use them**, pick **Each their own**, leave
+the answers that are ticked, and press **Next: read the rule**. The page says in sentences who may do what. Press **Put in force…**, and say yes.
+
+Now create an invoice, and press **Approve**. At the foot of it, **What happened** says who did what, and when: the app keeps [a trail](audit.md),
 and you, its owner, may read it.
 
 `z0 init` wrote these files:
@@ -27,13 +30,13 @@ and you, its owner, may read it.
 | File | Holds |
 |---|---|
 | `z0/schema/invoice.go` | what an invoice is, and what can be done with it |
-| `policy/seed.json` | who may do what with it, when the database is new |
 | `z0/migrations/` | the SQL of the tables |
 | `main.go`, `deploy.go` | the modules of the app and how its screens look, and what differs from one machine to another |
 | `compose.yaml`, `Dockerfile` | how it runs here, and its image |
 | `.env` | the keys of this machine. Git leaves it out, and so should you |
 
-There is no handler, no screen and no permission check to write. z0 serves the API and the screens from the first two.
+There is no handler, no screen and no permission check to write. z0 serves the API and the screens from the first. Who may do what is in no file:
+it is data in the app, which you have just chosen, and it is under **System**, **Rules**.
 
 `docker compose down` keeps the people and the invoices. `docker compose down -v` begins again. To give your own address in place of Ann's, make the app
 with `init shop --owner you@example.com`: the mail still goes to the inbox alone.
@@ -94,36 +97,61 @@ cat z0/migrations/*_cancel*.sql | docker compose exec -T trial-db psql -U app -v
 docker compose up --build --force-recreate --detach app
 ```
 
+**Make new invoices from here on.** The app keeps who wrote an invoice from now, and of an older one it does not know. By the rule of the next step nobody approves
+such a one, for it cannot tell whose it is ([how to say it for old records](policy-reference.md#separation-of-duties-the-writers-of-a-record)).
+
 ## 3. Say who may do it
 
-Everything is closed until a row opens it. As `z0 init` wrote the rules, people work with their own invoices, only an owner approves, and what is approved stays.
+By the rule you chose people work with their own invoices, only an owner approves, and what is approved stays. The action `cancel`, which is new, is
+nobody's but an owner's until a rule gives it to others.
 Now Bob joins, and the two work together: both read and write every invoice. But nobody approves an invoice they wrote.
 
 **Invite Bob.** On the screen, under "People" in the menu, open **Invitations** and create one for `bob@example.test`. The inbox has his mail. Open its
 link in a private window, so that you stay Ann in the first, and choose a password for him.
 A new database can invite its people by itself: [several people from the first start](identity.md#several-people-from-the-first-start).
 
-**Write the rules.** Replace `policy/seed.json`:
+**Choose their rule.** As Ann, open **Rules**, then **Invoice**, and press **Choose another rule**. Pick **Everybody together**. For "Who may approve?" tick
+**Somebody who did not write it**, leave the other answers, read the rule, and put it in force. It counts from that moment: nothing is built or started again.
+
+**What the page wrote** is data too, a table of rows. This is how you, a program or an AI write a rule that no page offers. Save it as `rule.json`:
 
 ```json
-[{"name": "invoices", "resource": "invoice", "table": {
-  "hit": "PRIORITY",
+{"hit": "PRIORITY",
   "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
   "default": {"effect": "deny"},
   "rows": [
+    {"key": "approved-stays", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "approved"}]}},
+    {"key": "cancelled-stays", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "cancelled"}]}},
+    {"key": "approved-by-the-step-alone", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "in": ["create", "update", "patch"]}, {"field": "$new.status", "eq": "approved"},
+      {"any": [{"field": "$old.status", "eq": null}, {"field": "$old.status", "ne": "approved"}]}]}},
+    {"key": "cancelled-by-the-step-alone", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "in": ["create", "update", "patch"]}, {"field": "$new.status", "eq": "cancelled"},
+      {"any": [{"field": "$old.status", "eq": null}, {"field": "$old.status", "ne": "cancelled"}]}]}},
+    {"key": "only-an-owner", "then": {"effect": "deny"}, "when":
+      {"all": [{"field": "$request.action", "in": ["cancel"]}, {"field": "$actor.owner", "eq": false}]}},
     {"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [
-      {"field": "$request.action", "eq": "approve"},
+      {"field": "$request.action", "in": ["approve"]},
       {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}},
-    {"key": "signed-in", "then": {"effect": "allow"}, "when": {"all": [
+    {"key": "a-person-decides", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "in": ["approve", "cancel"]}, {"field": "$request.kind", "ne": "person"}]}},
+    {"key": "owners", "then": {"effect": "allow"}, "when": {"field": "$actor.owner", "eq": true}},
+    {"key": "everybody", "then": {"effect": "allow"}, "when": {"all": [
       {"field": "$request.kind", "in": ["person", "agent"]},
-      {"field": "$request.action", "in": ["create", "get", "list", "patch", "approve"]}]}}
-  ]}}]
+      {"field": "$request.action", "in": ["get", "list", "create", "update", "patch"]}]}},
+    {"key": "somebody-else-decides", "then": {"effect": "allow"}, "when":
+      {"all": [{"field": "$actor.present", "eq": true}, {"field": "$request.action", "in": ["approve"]}]}}
+  ]}
 ```
 
-A row has a name, a condition and an effect. A `deny` row wins over every `allow` row. The row `signed-in` admits every person who signs in,
-and an AI that works for one: right for the two of them, and too much for a real app.
+- A row has a name, a condition and an effect. A `deny` row wins over every `allow` row, and what no row allows is refused.
+- `everybody` admits every person who signs in, and an AI that works for one: right for the two of them, and too much for a real app.
+- `not-your-own` keeps an approval from whoever wrote the invoice. `approved-by-the-step-alone` belongs to it: without it Bob could send another amount
+  and `approved` in one request.
 
-**Put them in force.** The file is only the first table of a new database. The rules in force are data in the running app, and Ann owns them. In the second
+**Save it, and put it in force.** Those are two requests: whoever writes the rules saves a version, and a person puts it in force. In the second
 terminal, give yourself a short way to send a request as somebody, with the passwords the two chose (a sign-in lasts an hour):
 
 ```sh
@@ -133,20 +161,23 @@ BOB=$(sign_in bob@example.test 'the password of Bob')
 as() { who=$1; shift; curl -s -H "Authorization: Bearer $who" -H 'Content-Type: application/json' "$@"; }
 ```
 
-Ann saves a new version of the table, then puts it in force. What cannot be saved is not put in force, and the answer says why:
+`RULE` is the rule of the invoice, which the page has made. (For a resource that has none, `POST /decisions` with `{"name": "who-may-use-invoices", "resource": "invoice"}` makes it.)
+What cannot be saved is not put in force, and the answer says why:
 
 ```sh
-TABLE=$(as $ANN 'localhost:8080/decisions?name=invoices' | jq -r '.items[0].id')
-use_rules() {
-  saved=$(jq --arg t "$TABLE" '{decision_id: $t, table: .[0].table}' policy/seed.json | as $ANN localhost:8080/decision_versions -d @-)
-  new=$(printf '%s' "$saved" | jq -er .id) || { printf '%s\n' "$saved"; return 1; }
-  now=$(as $ANN localhost:8080/decisions/$TABLE | jq .version)
-  as $ANN -X POST localhost:8080/decisions/$TABLE/activate -H "If-Match: \"$now\"" -d "{\"active_version_id\": \"$new\"}"
+RULE=$(as $ANN 'localhost:8080/decisions?resource=invoice' | jq -r '.items[0].id')
+save_rule() {
+  saved=$(jq --arg r "$RULE" '{decision_id: $r, table: .}' rule.json | as $ANN localhost:8080/decision_versions -d @-)
+  NEW=$(printf '%s' "$saved" | jq -er .id) || { printf '%s\n' "$saved"; return 1; }
 }
-use_rules
+put_in_force() {
+  now=$(as $ANN localhost:8080/decisions/$RULE | jq .version)
+  as $ANN -X POST localhost:8080/decisions/$RULE/activate -H "If-Match: \"$now\"" -d "{\"active_version_id\": \"$NEW\"}"
+}
+save_rule && put_in_force
 ```
 
-Ann writes an invoice and tries to approve it:
+That is the rule of before, so nothing has changed yet. Ann writes an invoice and tries to approve it:
 
 ```sh
 ID=$(as $ANN localhost:8080/invoices -d '{"customer": "Florist", "issued": "2026-01-15", "amount": "150.00"}' | jq -r .id)
@@ -154,7 +185,7 @@ as $ANN -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}'
 ```
 
 ```json
-{"code":"forbidden","decision":"invoices","detail":"a policy refused the request","row":"not-your-own","status":403,"title":"Forbidden"}
+{"code":"forbidden","decision":"who-may-use-invoices","detail":"a policy refused the request","row":"not-your-own","status":403,"title":"Forbidden"}
 ```
 
 The answer names the row that refused, and her screen has lost the button. Bob may:
@@ -171,36 +202,31 @@ as $BOB -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}' |
 
 ## 4. Change a rule while the app runs
 
-Bob approved 150. Nothing stops Ann from making it 900 now:
-
-```sh
-as $ANN -X PATCH localhost:8080/invoices/$ID -H 'If-Match: "2"' -d '{"amount": "900.00"}' | jq .amount
-```
-
-What is decided should stay. Put this row first in the `rows` of `policy/seed.json`, with a comma after it:
+A large invoice should say why. No page offers that, so write it. Put this row first in the `rows` of `rule.json`, with a comma after it:
 
 ```json
-{"key": "decided-stays", "then": {"effect": "deny"}, "when": {"all": [
-  {"field": "$request.action", "in": ["patch", "cancel"]}, {"field": "$old.status", "in": ["approved", "cancelled"]}]}}
+{"key": "say-why-over-1000", "then": {"effect": "deny"}, "when": {"all": [
+  {"field": "$request.action", "eq": "approve"}, {"field": "amount", "gt": 1000}, {"field": "note", "eq": null}]}}
 ```
 
 Save it, and put it in force:
 
 ```sh
-use_rules
+save_rule && put_in_force
 ```
 
-No restart. The next change is refused:
+No restart. Ann writes a large invoice with no note, and Bob tries to approve it:
 
 ```sh
-as $ANN -X PATCH localhost:8080/invoices/$ID -H 'If-Match: "3"' -d '{"amount": "1.00"}' | jq .row
+ID=$(as $ANN localhost:8080/invoices -d '{"customer": "Carpenter", "issued": "2026-01-16", "amount": "5000.00"}' | jq -r .id)
+as $BOB -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}' | jq .row
 ```
 
 ```json
-"decided-stays"
+"say-why-over-1000"
 ```
 
-A version is never edited. To go back, activate an older one. Bob cannot do any of this. On the screen the versions are under **Rules**, each in
+A version is never edited. To go back, put an older one in force. Bob cannot do any of this. On the screen the versions are under **Rules**, each in
 sentences. More: [policy](policy.md).
 
 ## 5. Let a workflow do the waiting
@@ -229,12 +255,20 @@ use_flow() {
 use_flow
 ```
 
-A workflow has an account of its own, and no rights: it is no person and no agent, so the row `signed-in` does not admit it. Add this row
-to `rows`, and run `use_rules` again:
+A workflow has an account of its own, and no rights: it is no person and no agent, so the row `everybody` does not admit it. Add this row
+to `rows`:
 
 ```json
 {"key": "cancel-late", "then": {"effect": "allow"}, "when": {"all": [
   {"field": "$actor.id", "eq": {"flow": "cancel-late"}}, {"field": "$request.action", "in": ["get", "cancel"]}]}}
+```
+
+And a `deny` row wins. Two of them keep `cancel` for an owner in person: except the workflow from both, then save the rule and put it in force:
+
+```sh
+jq '(.rows[] | select(.key == "only-an-owner" or .key == "a-person-decides") | .when.all) += [{"field": "$actor.id", "ne": {"flow": "cancel-late"}}]' \
+  rule.json > rule.new && mv rule.new rule.json
+save_rule && put_in_force
 ```
 
 Create an invoice, wait half a minute, and look:
@@ -265,16 +299,12 @@ The app is an MCP server already, at `/mcp`. In Claude Code, for example:
 claude mcp add --transport http shop http://localhost:8080/mcp --header "Authorization: Bearer $ANN"
 ```
 
-Ask it to create an invoice and approve it. It creates one. It cannot approve it: the agent acts for Ann, so the row `not-your-own` holds
-for it, and the document it reads does not even offer `approve`. (The token of Ann lasts an hour; [a key for an agent](identity.md#making-a-key)
-lasts longer.)
+Ask it to create an invoice and approve it. It creates one. It approves none, not even one that Bob wrote: the row `a-person-decides` keeps that for a person,
+and the document it reads does not offer `approve`. (The token of Ann lasts an hour; [a key for an agent](identity.md#making-a-key) lasts longer.)
 
-An agent of Bob could approve Ann's invoice. If only a person may, say so. Add this row and run `use_rules`:
-
-```json
-{"key": "people-approve", "then": {"effect": "deny"}, "when": {"all": [
-  {"field": "$request.action", "eq": "approve"}, {"field": "$request.kind", "ne": "person"}]}}
-```
+**Ask it to change the rule**, in your words, such as "Bob approves up to 2,000". It saves a version, as you did
+above, and there it stops: what an AI puts in force waits for [the yes of a person](policy.md#approvals). Under **Rules** you read which lines change, and
+press **Put in force…**, or leave it.
 
 z0 knows an agent by the door it comes through, or by the key that was made for it. An AI that holds a person's own token and calls the API directly passes for that person
 ([who is calling](auth.md#who-is-calling-the-kind)). More: [MCP](mcp.md).
@@ -286,10 +316,10 @@ An agent can also write the app with you. `z0 init` left an `AGENTS.md` that lea
 1. **The address.** The `Dockerfile` is for a server as it is, behind a proxy that ends TLS; `compose.yaml` is for your own machine. A server sets
    `PUBLIC_URL`, the one address of the app, the addresses of the proxy, its own mail server, sender, owner, key and database: `.env.example` says what
    each is. At any address but your own machine the start refuses the inbox and the owner of the trial.
-2. **Rules.** `signed-in` now opens every invoice to every account that can sign in. Say who works with invoices ([policy](policy.md)).
+2. **Rules.** `everybody` now opens every invoice to every account that can sign in. Say who works with invoices: [the people in a list](ui.md#choosing-who-may-use-a-resource).
    Nobody gets an account without an [invitation](identity.md#invitations), until you say so.
 3. **Migrations.** What you did in step 2 is the whole way: `migrate diff NAME` writes a file, you read it, and the tool of your team applies it, with the
-   triggers, before the new app starts ([in which order](deploy.md)). The first rule of a new resource waits until Ann puts it in force, under **Rules**. `go run . migrate lint` says what it does to the data. The [guide](../AGENTS.md#add-a-resource) has the rest.
+   triggers, before the new app starts ([in which order](deploy.md)). Nobody may use a new resource until Ann has chosen who may. `go run . migrate lint` says what it does to the data. The [guide](../AGENTS.md#add-a-resource) has the rest.
 4. **Tests.** Test the refusals too. The [guide](../AGENTS.md) has a whole test to copy, and `.env` the database it runs on:
    `(set -a; . ./.env; go test ./...)`.
 5. **The server.** The first version on a server, each one after it, and the way back: [Deploy](deploy.md). TLS, host names and time limits: [operating an app](operating.md).

@@ -309,6 +309,7 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 	port := site[strings.LastIndex(site, ":")+1:]
 	a := api{t, site}
 	ann := a.owner(in, owner, password)
+	a.chooses(ann, "invoice", eachTheirOwn(t))
 	people := map[string]person{}
 	for _, name := range []string{"bob", "dora", "eve", "fay"} {
 		people[name] = a.joins(in, ann, name+"."+owner, password)
@@ -334,7 +335,7 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 	}
 	known := oldHost{ann: ann.token, bob: bob.email, secret: randomHex(16), passkey: passkey, id: base64.RawURLEncoding.EncodeToString([]byte(randomHex(16))), owner: a.idOf(ann, owner)}
 	known.refresh = member(t, a.want(200, "", "POST", "/auth/login", `{"email":"`+owner+`","password":"`+password+`"}`), "refresh_token")
-	known.key = member(t, a.want(201, ann.token, "POST", "/api_keys", `{"name":"till","kind":"service","scopes":"invoices:read invoices:list","audience":"`+site+`"}`), "digest")
+	known.key = member(t, a.want(201, ann.token, "POST", "/api_keys", `{"name":"till","kind":"agent","scopes":"invoices:read invoices:list","audience":"`+site+`"}`), "digest")
 	_, cookies := a.browses(ann, "/app")
 	for name, value := range cookies {
 		known.cookie += name + "=" + value + "; "
@@ -684,7 +685,7 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 	}
 }
 
-// TestTheSeedInvitesTheFirstPeople: with the entries of docs/identity.md in its seed the first start of an application mails an invitation to each of them,
+// TestTheSeedInvitesTheFirstPeople: with the entries of docs/identity.md given to z0.WithSeed, where the page says, the first start of an application mails an invitation to each of them,
 // which they take as any other, and a second start invites nobody again. Beside it, what docs/policy.md says of a row on an input that reads nothing of the
 // record: who it refuses sees an empty list and no 403.
 func TestTheSeedInvitesTheFirstPeople(t *testing.T) {
@@ -692,8 +693,12 @@ func TestTheSeedInvitesTheFirstPeople(t *testing.T) {
 	_, page, _ := strings.Cut(text(t, "../..", "docs/identity.md"), "\n### Several people from the first start\n")
 	blocks := blocksOf(page)
 	m, owner, in := madeShop(t), ownerOf(t), gateInbox()
-	seed := strings.TrimSuffix(strings.TrimSpace(text(t, m.dir, "policy/seed.json")), "]") + "," + strings.TrimPrefix(blocks[0][1], "[")
-	put(t, filepath.Join(m.dir, "policy", "seed.json"), strings.ReplaceAll(seed, "@example.test", "."+owner))
+	put(t, filepath.Join(m.dir, "people.go"), strings.ReplaceAll(blocks[0][1], "@example.test", "."+owner)+"\n")
+	program, beside := text(t, m.dir, "main.go"), "z0.WithSeed(d.client())"
+	if strings.Count(program, beside) != 1 || !strings.Contains(page, "`"+beside+"`") || !strings.Contains(page, "`z0.WithSeed([]byte(people))`") {
+		t.Fatalf("docs/identity.md gives the people beside another option than main.go of z0 init has")
+	}
+	put(t, filepath.Join(m.dir, "main.go"), strings.Replace(program, beside, beside+", z0.WithSeed([]byte(people))", 1))
 	exe, dsn, over := filepath.Join(m.dir, "app"), m.database(t), map[string]string{"Z0_OWNER": owner}
 	m.goRun(t, "build", "-o", exe, ".")
 	site, stop := m.start(t, exe, dsn, "", over)
@@ -717,6 +722,7 @@ func TestTheSeedInvitesTheFirstPeople(t *testing.T) {
 		t.Errorf("after a second start: %+v, %v", list, err)
 	}
 
+	a.chooses(ann, "invoice", eachTheirOwn(t))
 	invoice := "/invoices/" + member(t, a.want(201, ann.token, "POST", "/invoices", anInvoice), "id")
 	a.putTable(ann, func(table map[string]any) {
 		table["inputs"] = []any{map[string]any{"name": "many", "value": map[string]any{"count": map[string]any{"resource": "user", "where": map[string]any{"field": "id", "eq": map[string]any{"ref": "$actor.id"}}}}}}

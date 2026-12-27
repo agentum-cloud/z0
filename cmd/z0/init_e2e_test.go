@@ -6,8 +6,8 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -24,8 +24,8 @@ import (
 const anInvoice = `{"customer":"A-1","issued":"2026-01-02","amount":"10.00"}`
 
 // firstMinutes is what somebody does with a new application, at a, whose owner by the deploy is owner, and what others try: the owner gets in by the code
-// of the mail and by nothing else, nobody signs up, and z0 UI has the list. The owner writes an invoice and approves it; who comes by an invitation
-// writes one too, does not see the owner's, and is refused the step that the rule keeps for an owner.
+// of the mail and by nothing else, nobody signs up, and nobody may use the invoices, the owner neither, until she chooses a rule. Then z0 UI has the list. The
+// owner writes an invoice and approves it; who comes by an invitation writes one too, does not see the owner's, and is refused the step that the rule keeps for an owner.
 func firstMinutes(t *testing.T, a api, in inbox, owner string) (ann, bob person, invoice string) {
 	t.Helper()
 	const password = "a horse of battery staples"
@@ -42,6 +42,16 @@ func firstMinutes(t *testing.T, a api, in inbox, owner string) (ann, bob person,
 	a.want(403, "", "GET", "/healthz", "", "Host", "shop.example.com") // no name but that of PUBLIC_URL
 
 	ann = a.owner(in, owner, password)
+	for _, try := range [][2]string{{"GET", ""}, {"POST", anInvoice}} {
+		if out := a.want(403, ann.token, try[0], "/invoices", try[1]); !strings.Contains(out, "no rule is in force for invoice") || strings.Contains(out, "No owner") {
+			t.Errorf("the owner of a new application, before she chooses: %s", out)
+		}
+	}
+	if page := a.page(ann, "/app"); !strings.Contains(page, `"closed":{"invoice":{`) {
+		t.Errorf("the owner's page does not say that the invoices are closed:\n%s", page)
+	}
+	a.want(200, ann.token, "GET", "/users", "") // what the modules brought is open
+	a.chooses(ann, "invoice", eachTheirOwn(t))
 	if page := a.page(ann, "/app/invoices"); !strings.Contains(page, `"label":"Invoices"`) || !strings.Contains(page, `"name":"Shop"`) || !strings.Contains(page, owner) {
 		t.Errorf("the page of the invoices, signed in:\n%s", page)
 	}
@@ -62,14 +72,14 @@ func firstMinutes(t *testing.T, a api, in inbox, owner string) (ann, bob person,
 
 	bob = a.joins(in, ann, "bob."+owner, password)
 	his := "/invoices/" + member(t, a.want(201, bob.token, "POST", "/invoices", strings.Replace(anInvoice, "A-1", "B-1", 1)), "id")
-	if out := a.want(403, bob.token, "POST", his+"/approve", `{}`, "If-Match", `"1"`); !strings.Contains(out, `"row":"only-an-owner-approves"`) {
+	if out := a.want(403, bob.token, "POST", his+"/approve", `{}`, "If-Match", `"1"`); !strings.Contains(out, `"row":"only-an-owner"`) {
 		t.Errorf("another row refuses Bob: %s", out)
 	}
 	if list := a.want(200, bob.token, "GET", "/invoices", ""); strings.Contains(list, "A-1") || !strings.Contains(list, "B-1") {
 		t.Errorf("what Bob sees: %s", list)
 	}
 	// the page of his invoice says whose step the next one is, in the words of the rule, and nobody but an owner is told who did what
-	if doc := a.want(200, bob.token, "GET", his, "", "Accept", "application/vnd.z0+json"); !strings.Contains(doc, `"_refused":[{"decision":"invoices","name":"approve","row":"only-an-owner-approves","sets":"status"}]`) {
+	if doc := a.want(200, bob.token, "GET", his, "", "Accept", "application/vnd.z0+json"); !strings.Contains(doc, `"_refused":[{"decision":"who-may-use-invoices","name":"approve","row":"only-an-owner","sets":"status"}]`) {
 		t.Errorf("Bob's invoice does not say whose step it is: %s", doc)
 	}
 	if doc := a.want(200, ann.token, "GET", invoice, "", "Accept", "application/vnd.z0+json"); strings.Contains(doc, `"patch":`) || strings.Contains(doc, `"delete":`) || strings.Contains(doc, `"_refused"`) {
@@ -143,6 +153,9 @@ func TestTheFirstMinutes(t *testing.T) {
 	ann, _, invoice := firstMinutes(t, a, gateInbox(), owner)
 	id := a.idOf(ann, owner)
 	log := stop()
+	if want := "z0: nobody may use invoices yet: an owner opens /app and chooses who may\n"; strings.Count(log, want) != 1 {
+		t.Errorf("the first start does not say who opens the invoices:\n%s", log)
+	}
 	for _, bad := range []string{"differ", "does not match", "no owner", "no user in", owner + ": ", "drift"} {
 		if strings.Contains(log, bad) {
 			t.Errorf("the start says %q:\n%s", bad, log)
@@ -158,7 +171,12 @@ func TestTheFirstMinutes(t *testing.T) {
 		strings.TrimPrefix(invoice, "/invoices/"), id).Scan(&trail); err != nil || trail != "create patch:approve" {
 		t.Errorf("the trail of the invoice: %q, %v", trail, err)
 	}
-	site, _ = m.start(t, m.exe(), dsn, strings.TrimPrefix(site, "http://localhost:"), over)
+	site, stop = m.start(t, m.exe(), dsn, strings.TrimPrefix(site, "http://localhost:"), over)
+	defer func() {
+		if log := stop(); strings.Contains(log, "nobody may use") {
+			t.Errorf("a start with a rule in force says that nobody may use the invoices:\n%s", log)
+		}
+	}()
 	again := api{t, site}
 	if out := again.want(200, again.signIn(owner, ann.password).token, "GET", invoice, ""); member(t, out, "status") != "approved" {
 		t.Errorf("after a second start: %s", out)
@@ -301,8 +319,8 @@ func TestAnApplicationMovesToAnotherAddress(t *testing.T) {
 }
 
 // TestAgentsMDIsWhatAnInitAppRuns: the AGENTS.md init writes leads to the guide of the z0 the app uses, and an agent that follows the guide on
-// a new application, already started once, gets what it says: its resource, the migration that holds that table alone, its seed entry and its
-// test, which passes; the next start keeps the new table as a version not in force, and the owner's activation opens the resource.
+// a new application, already in use, gets what it says: its resource, the migration that holds that table alone, and its test, which passes; the next start
+// has the resource closed. Over MCP the agent saves the rule of the test, may not put it in force, and stops; the owner's yes opens the resource.
 func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the migration changes the schema
@@ -320,21 +338,29 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	for _, b := range regexp.MustCompile("(?s)```(go|json)\n(.*?)```").FindAllStringSubmatch(guide, -1) {
 		blocks[b[1]] = append(blocks[b[1]], b[2])
 	}
-	if len(blocks["go"]) != 2 || len(blocks["json"]) != 3 {
-		t.Fatalf("the guide has %d Go and %d JSON blocks, want a resource, a test, a table and what a rule on the invoice and one on the writers add to it", len(blocks["go"]), len(blocks["json"]))
+	if len(blocks["go"]) != 2 || len(blocks["json"]) != 2 {
+		t.Fatalf("the guide has %d Go and %d JSON blocks, want a resource, a test with the rules, and what a rule on the invoice and one on the writers add to them", len(blocks["go"]), len(blocks["json"]))
+	}
+	_, rules, _ := strings.Cut(blocks["go"][1], "const rules = `")
+	rules, _, _ = strings.Cut(rules, "`")
+	var entries []struct {
+		Resource string
+		Table    map[string]any
+	}
+	if err := json.Unmarshal([]byte(rules), &entries); err != nil || len(entries) != 2 || entries[1].Resource != "payment" {
+		t.Fatalf("the rules of the test of the guide: %+v, %v", entries, err)
 	}
 
 	dsn, dev, owner := m.database(t), pgtest.Scratch(t, ""), ownerOf(t)
 	over := map[string]string{"Z0_OWNER": owner, "Z0_DEV_DATABASE_URL": dev}
-	_, stop := m.start(t, m.exe(), dsn, "", over)
+	site, stop := m.start(t, m.exe(), dsn, "", over)
+	a, in := api{t, site}, gateInbox()
+	const password = "a horse of battery staples"
+	ann := a.owner(in, owner, password)
+	a.chooses(ann, "invoice", eachTheirOwn(t))
 	stop()
 
-	seed := text(t, m.dir, "policy/seed.json")
-	for name, content := range map[string]string{
-		"z0/schema/payment.go": blocks["go"][0],
-		"payment_test.go":      blocks["go"][1],
-		"policy/seed.json":     strings.TrimSuffix(strings.TrimSpace(seed), "]") + "," + blocks["json"][0] + "]",
-	} {
+	for name, content := range map[string]string{"z0/schema/payment.go": blocks["go"][0], "payment_test.go": blocks["go"][1]} {
 		put(t, filepath.Join(m.dir, name), content)
 	}
 	// README.md of the application has the commands that take a change to the database, for one that is called more
@@ -381,50 +407,60 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	app("migrate", "check")
 	m.goRun(t, "test", "-count=1", ".")
 
-	site, stop := m.start(t, exe, dsn, "", over)
+	_, stop = m.start(t, exe, dsn, site[strings.LastIndex(site, ":")+1:], over)
 	defer stop()
-	a, in := api{t, site}, gateInbox()
-	const password = "a horse of battery staples"
-	ann := a.owner(in, owner, password)
+	ann = a.signIn(owner, password)
 	bob := a.joins(in, ann, "bob."+owner, password)
-	a.want(403, ann.token, "GET", "/payments", "")
-	type rec struct {
-		ID, Resource string
-		Active       string `json:"active_version_id"`
-	}
-	list := func(path string) []rec {
+
+	// the rule by the way of the guide: an agent of the owner over MCP finds the resource closed, saves the rule, is refused what puts it in force, and stops
+	mcp := func(tool string, args map[string]any) string {
 		t.Helper()
-		var l struct{ Items []rec }
-		if err := json.Unmarshal([]byte(a.want(200, ann.token, "GET", path, "")), &l); err != nil {
+		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
+		if err != nil {
 			t.Fatal(err)
 		}
-		return l.Items
-	}
-	decisionOf := func(resource string) rec {
-		t.Helper()
-		found := list("/decisions?resource=" + resource)
-		if len(found) != 1 {
-			t.Fatalf("the decisions of %s: %+v", resource, found)
+		var out struct {
+			Result struct{ Content []struct{ Text string } }
 		}
-		return found[0]
+		if err := json.Unmarshal([]byte(a.want(200, ann.token, "POST", "/mcp", string(body), "Accept", "application/json, text/event-stream")), &out); err != nil || len(out.Result.Content) == 0 {
+			t.Fatalf("%s %v: %+v, %v", tool, args, out, err)
+		}
+		return out.Result.Content[0].Text
 	}
-	activate := func(decision, version string) {
+	made := func(list string, input map[string]any) string {
 		t.Helper()
-		_, _, etag := a.do(ann.token, "GET", "/decisions/"+decision, "")
-		a.want(200, ann.token, "POST", "/decisions/"+decision+"/activate", `{"active_version_id":"`+version+`"}`, "If-Match", etag)
+		out := mcp("run", map[string]any{"href": list, "control": "create", "input": input})
+		var answer struct{ Document struct{ ID string } }
+		if err := json.Unmarshal([]byte(out), &answer); err != nil || answer.Document.ID == "" {
+			t.Fatalf("the agent creates in %s: %s", list, out)
+		}
+		return answer.Document.ID
 	}
-	payments := decisionOf("payment")
-	if payments.Active != "" {
-		t.Fatalf("the next start does not keep the new table as a version not in force: %+v", payments)
+	closed := func(when string) {
+		t.Helper()
+		if out := mcp("open", map[string]any{"href": "/payments"}); !strings.Contains(out, "no rule is in force for payment") {
+			t.Errorf("%s: the agent opens the payments: %s", when, out)
+		}
+		a.want(403, ann.token, "GET", "/payments", "")
 	}
-	versions := list("/decision_versions?decision_id=" + payments.ID)
-	if len(versions) != 1 {
-		t.Fatalf("the decision has %d versions, want the one of the seed", len(versions))
+	closed("before there is a rule")
+	if out := mcp("open", map[string]any{"href": "/decisions?resource=payment"}); !strings.Contains(out, `"_items":[]`) {
+		t.Errorf("the payment has a rule before the agent makes one: %s", out)
 	}
-	activate(payments.ID, versions[0].ID)
+	rule := made("/decisions", map[string]any{"name": "who-may-use-payments", "resource": "payment"})
+	version := made("/decision_versions", map[string]any{"decision_id": rule, "table": entries[1].Table})
+	closed("with the rule saved")
+	if out := mcp("run", map[string]any{"href": "/decisions/" + rule, "control": "activate", "input": map[string]any{"active_version_id": version}, "version": "1"}); !strings.Contains(out, "waits for the approval of others") && !strings.Contains(out, "a-person-confirms") {
+		t.Errorf("the agent puts its rule in force: %s", out)
+	}
+	closed("after the agent tried")
+	a.want(200, ann.token, "POST", "/decisions/"+rule+"/activate", `{"active_version_id":"`+version+`"}`, "If-Match", `"1"`) // on the screen: "Put in force"
+	if out := mcp("open", map[string]any{"href": "/payments"}); strings.Contains(out, "no rule is in force") {
+		t.Errorf("after the person's yes: %s", out)
+	}
 	a.want(200, ann.token, "GET", "/payments", "")
 
-	// the second JSON block of the guide, added to the table: whoever wrote the invoice records no payment of it
+	// the first JSON block of the guide, added to the table: whoever wrote the invoice records no payment of it
 	invoices, lastInvoice := 0, ""
 	pay := func(want int, payer, writer person) string {
 		t.Helper()
@@ -432,26 +468,23 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		lastInvoice = member(t, a.want(201, writer.token, "POST", "/invoices", strings.Replace(anInvoice, "A-1", fmt.Sprintf("B-%d", invoices), 1)), "id")
 		return a.want(want, payer.token, "POST", "/payments", `{"amount":"10.00","invoice_id":"`+lastInvoice+`"}`)
 	}
-	// addTo puts the table of a seed entry in force with these inputs and, before its own rows, these rows
-	addTo := func(entry string, inputs, rows []any) {
+	// addTo puts a table in force with these inputs and, before its own rows, these rows
+	addTo := func(resource string, table map[string]any, inputs, rows []any) {
 		t.Helper()
-		var e struct {
-			Resource string
-			Table    map[string]any
-		}
-		if err := json.Unmarshal([]byte(entry), &e); err != nil {
-			t.Fatal(err)
-		}
-		e.Table["rows"] = append(rows, e.Table["rows"].([]any)...)
+		more := maps.Clone(table)
+		more["rows"] = append(rows, table["rows"].([]any)...)
 		if inputs != nil {
-			e.Table["inputs"] = inputs
+			more["inputs"] = inputs
 		}
-		id := decisionOf(e.Resource).ID
-		body, err := json.Marshal(map[string]any{"decision_id": id, "table": e.Table})
+		body, err := json.Marshal(more)
 		if err != nil {
 			t.Fatal(err)
 		}
-		activate(id, member(t, a.want(201, ann.token, "POST", "/decision_versions", string(body)), "id"))
+		a.chooses(ann, resource, string(body))
+	}
+	payment, invoiceTable := entries[1].Table, map[string]any{}
+	if err := json.Unmarshal([]byte(eachTheirOwn(t)), &invoiceTable); err != nil {
+		t.Fatal(err)
 	}
 	pay(201, bob, bob)
 	var kept int
@@ -459,21 +492,20 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		t.Errorf("the trail of the new resource has %d rows (%v), want the payment", kept, err)
 	}
 	var more struct{ Inputs, Rows []any }
-	var entries []json.RawMessage
-	if err := errors.Join(json.Unmarshal([]byte(blocks["json"][1]), &more), json.Unmarshal([]byte(seed), &entries)); err != nil {
+	if err := json.Unmarshal([]byte(blocks["json"][0]), &more); err != nil {
 		t.Fatal(err)
 	}
-	addTo(blocks["json"][0], more.Inputs, more.Rows)
+	addTo("payment", payment, more.Inputs, more.Rows)
 	if refused := pay(403, bob, bob); !strings.Contains(refused, `"not-my-invoice"`) {
 		t.Errorf("another row refused the payment: %s", refused)
 	}
 	pay(400, bob, ann) // unknown_reference: he cannot read her invoice
-	addTo(string(entries[0]), nil, []any{map[string]any{"key": "read", "then": map[string]any{"effect": "allow"},
+	addTo("invoice", invoiceTable, nil, []any{map[string]any{"key": "read", "then": map[string]any{"effect": "allow"},
 		"when": map[string]any{"field": "$request.action", "eq": "get"}}})
 	pay(201, bob, ann) // the rule is about the invoice named, though bob has written others
 	pay(403, ann, ann)
 
-	// the check of the first Go block, and the third JSON block: whoever wrote the payment does not refund it
+	// the check of the first Go block, and the second JSON block: whoever wrote the payment does not refund it
 	a.want(422, bob.token, "POST", "/payments", `{"amount":"0.00","invoice_id":"`+lastInvoice+`"}`)
 	pay(201, bob, ann)
 	refund := func(want int, who person) string {
@@ -483,11 +515,13 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	}
 	refund(200, bob)
 	var writers struct{ Rows []any }
-	if err := json.Unmarshal([]byte(strings.ReplaceAll(blocks["json"][2], `"bob"`, `"`+a.idOf(ann, owner)+`"`)), &writers); err != nil {
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(blocks["json"][1], `"bob"`, `"`+a.idOf(ann, owner)+`"`)), &writers); err != nil {
 		t.Fatal(err)
 	}
-	addTo(blocks["json"][0], nil, writers.Rows)
+	addTo("payment", payment, nil, writers.Rows)
 	refund(200, ann) // the row that lets another person refund
+	his := "/payments/" + member(t, a.want(201, bob.token, "POST", "/payments", `{"amount":"10.00","invoice_id":"`+lastInvoice+`"}`), "id")
+	a.want(403, ann.token, "PATCH", his, `{"amount":"99.00","status":"refunded"}`, "If-Match", `"1"`) // and changes nothing of it in the same request
 	if refused := refund(403, bob); !strings.Contains(refused, `"not-your-own"`) {
 		t.Errorf("another row refused the refund: %s", refused)
 	}

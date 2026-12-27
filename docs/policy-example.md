@@ -112,7 +112,8 @@ The rule counts the memberships of who asks:
       {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}},
       {"field": "verdict", "eq": "approve"}, {"field": "by_author", "eq": false}]}}}}],
   "rows": [
-    {"key": "own", "then": {"effect": "allow"}, "when": {"field": "created_by", "eq": {"ref": "$actor.id"}}},
+    {"key": "own", "then": {"effect": "allow"}, "when": {"all": [
+      {"field": "$request.action", "in": ["get", "list", "create", "update", "patch", "delete"]}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}},
     {"key": "accounting", "then": {"effect": "allow"}, "when": {"all": [
       {"field": "$request.action", "in": ["get", "list", "approve"]}, {"field": "$input.accounting", "gte": 1}]}},
     {"key": "approved-stays", "then": {"effect": "deny"}, "when": {"all": [

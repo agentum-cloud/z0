@@ -35,6 +35,9 @@ func (RefundRequest) Actions() []z0.Action {
 	}
 }
 
+// Writers keeps who wrote a request, so that nobody approves an amount of their own.
+func (RefundRequest) Writers() bool { return true }
+
 // Hook gives a hold its id, and lets no client name it.
 func (RefundRequest) Hook() z0.Hook {
 	return func(_ context.Context, req z0.Request, rec map[string]any) error {

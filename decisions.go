@@ -108,7 +108,8 @@ func plugLoginMethods(names ...string) Option {
 	}
 }
 
-// WithSeed gives first permission tables (Experimental), put in force beside core's by the declaration of the owners (Z0_OWNER):
+// WithSeed gives first permission tables (Experimental), for a test, for rows that a [Need] asks for at the start and for a module's resource. The rules of an
+// application's own resources need none: its owners put them in force while it runs. They are put in force beside core's by the declaration of the owners (Z0_OWNER):
 // data is a JSON array of {"name", "resource", "table"}, each table checked against the app's resources, and of {"name", "definition"}, a flow:
 // made once at the first install, its definition saved as a version after the tables, and put in force when every resource it calls has a
 // table of that start, else left a draft; and of {"name", "resource", "record"}, a first record of a resource a [Plugin] declares (identity's

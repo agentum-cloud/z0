@@ -5,12 +5,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
-	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -41,11 +41,7 @@ func trialApp(pool *pgxpool.Pool, login string) (*z0.App, error) {
 	if err != nil {
 		return nil, err
 	}
-	schemas, _, err := engine()
-	if err != nil {
-		return nil, err
-	}
-	return z0.New(schemas, append(opts, z0.WithPool(pool))...)
+	return z0.New(schema.All, append(opts, z0.WithPool(pool))...)
 }
 
 func (a trial) do(remote, token, method, path, body string, hdr ...string) (int, string, string) {
@@ -100,6 +96,69 @@ func TestTheTrialLogin(t *testing.T) {
 		if got, _, _ := a.do(c.remote, c.token, "GET", "/customers", "", c.hdr...); got != c.want {
 			t.Errorf("%s: %d, want %d", name, got, c.want)
 		}
+	}
+}
+
+// The trial opens the shop on its first start and never again: what an owner changes stays, over a second start, and so does a resource that he closed. Where
+// alice is no owner the trial does not start, and says why.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestTheTrialOpensTheShopOnce(t *testing.T) {
+	pool := database(t)
+	start := func() trial {
+		t.Helper()
+		app, err := trialApp(pool, "1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return trial{t, app}
+	}
+	a := start()
+	inForce := func() (out string) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT string_agg(concat(d.resource, ' ', d.active_version_id, ' ', v.created_by, ' ', (SELECT count(*) FROM decision_versions w WHERE w.decision_id = d.id)), ', ' ORDER BY d.resource)
+			FROM decisions d LEFT JOIN decision_versions v ON v.id = d.active_version_id WHERE d.resource IN ('customer', 'order', 'product')`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if got := inForce(); strings.Count(got, " alice 1") != 3 {
+		t.Errorf("the rules of the first start: %s", got)
+	}
+	decision, c, out := draft(t, a, "bob", "product", func([]any) []any { return []any{} })
+	if c != 201 {
+		t.Fatalf("draft: %d %s", c, out)
+	}
+	if c, b := activate(t, a, "bob", decision, out); c != 200 {
+		t.Fatalf("activate: %d %s", c, b)
+	}
+	a.app.Close()
+	before := inForce()
+	a = start()
+	if now := inForce(); now != before {
+		t.Errorf("the second start: %s, want %s", now, before)
+	}
+	if c, b, _ := a.do(here, "alice", "GET", "/products", ""); c != 403 {
+		t.Errorf("what bob closed is open after a second start: %d %s", c, b)
+	}
+	a.app.Close()
+	if _, err := pool.Exec(t.Context(), `UPDATE decisions SET active_version_id = NULL WHERE resource = 'order'`); err != nil { // as a start that was stopped half way leaves it
+		t.Fatal(err)
+	}
+	a = start()
+	if c, b, _ := a.do(here, "alice", "GET", "/orders", ""); c != 200 {
+		t.Errorf("the start after one that was stopped half way: %d %s", c, b)
+	}
+	if now := inForce(); !strings.HasPrefix(now, before[:strings.Index(before, ", ")]) || !strings.HasSuffix(now, before[strings.LastIndex(before, ", "):]) {
+		t.Errorf("it changed what was in force: %s, was %s", now, before)
+	}
+	a.app.Close()
+	t.Setenv("Z0_OWNER", "bob") //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
+	if app, err := trialApp(database(t), "1"); err == nil || !strings.Contains(err.Error(), "Z0_OWNER=alice,bob") {
+		if app != nil {
+			app.Close()
+		}
+		t.Errorf("a start where alice is no owner: %v", err)
 	}
 }
 
@@ -189,20 +248,16 @@ func TestTheTrialLoginRefusesToStartBeyondLoopback(t *testing.T) {
 	}
 }
 
-// draft sends, as token, a new version of the table of resource: the one of policy/seed.json with its rows as edit leaves them. It returns
+// draft sends, as token, a new version of the table of resource: the one of rules.json with its rows as edit leaves them. It returns
 // the id of the decision and the answer.
 func draft(t *testing.T, a trial, token, resource string, edit func(rows []any) []any) (decision string, code int, answer string) {
 	t.Helper()
-	seed, err := os.ReadFile("policy/seed.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	type seeded struct {
 		Resource string
 		Table    map[string]any
 	}
 	var tables []seeded
-	if err := json.Unmarshal(seed, &tables); err != nil {
+	if err := json.Unmarshal(rules, &tables); err != nil {
 		t.Fatal(err)
 	}
 	table := tables[slices.IndexFunc(tables, func(e seeded) bool { return e.Resource == resource })].Table

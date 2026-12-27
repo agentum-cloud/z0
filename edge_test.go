@@ -556,6 +556,9 @@ type Folio struct{ Schema }
 func (Folio) Fields() []Field {
 	return []Field{String("title").MaxLen(50), Enum("status").Values("draft", "submitted", "approved").Default("draft")}
 }
+func (Folio) Actions() []Action {
+	return []Action{Act("approve").Sets("status", "approved").From("draft", "submitted")}
+}
 func (Folio) Writers() bool { return true }
 
 // FolioLine is a part of a folio.
@@ -576,11 +579,12 @@ func folioSpy(_ context.Context, req Request) {
 	folioSeenMu.Unlock()
 }
 
-// folioRows is the strict rule of docs/policy-reference.md: an approval by one of the writers is refused, an agent's write counting as its person's
-// (the actor and the agent behind them are each asked of the set of writers); the rest is allowed.
-const folioRows = `[{"key":"four-eyes","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$new.status","eq":"approved"},` +
-	`{"field":"$old.status","ne":"approved"},{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}` +
-	`]},"then":{"effect":"deny"}},` + allowRow + `]`
+// folioRows is the first two rows of the strict rule of docs/policy-reference.md (TestTheSamplesOfThePagesPartTheEditFromTheStep has the three): an approval by one of the writers is refused, an agent's write counting as its person's
+// (the actor and the agent behind them are each asked of the set of writers), and so is an edit in the request that approves; the rest is allowed.
+const folioRows = `[{"key":"four-eyes","when":{"all":[{"field":"$request.action","eq":"approve"},` +
+	`{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}]},"then":{"effect":"deny"}},` +
+	`{"key":"approved-by-the-step-alone","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$new.status","eq":"approved"},` +
+	`{"any":[{"field":"$old.status","eq":null},{"field":"$old.status","ne":"approved"}]}]},"then":{"effect":"deny"}},` + allowRow + `]`
 
 // Draft is a whole that keeps no writers; DraftLine is a part of it.
 type Draft struct{ Schema }

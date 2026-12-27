@@ -9,8 +9,15 @@
       "rows": [
         {"key": "clerks", "then": {"effect": "allow"},
          "when": {"all": [{"field": "$request.kind", "eq": "person"}, {"field": "$request.action", "in": ["create", "get", "list", "patch"]}]}},
+        {"key": "not-your-own", "then": {"effect": "deny"},
+         "when": {"all": [{"field": "$request.action", "eq": "approve"}, {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}},
+        {"key": "approved-stays", "then": {"effect": "deny"},
+         "when": {"all": [{"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "approved"}, {"field": "$request.token", "ne": "run"}]}},
+        {"key": "approved-by-the-step-alone", "then": {"effect": "deny"},
+         "when": {"all": [{"field": "$request.action", "in": ["create", "update", "patch"]}, {"field": "$new.status", "eq": "approved"},
+           {"any": [{"field": "$old.status", "eq": null}, {"field": "$old.status", "ne": "approved"}]}]}},
         {"key": "managers-approve", "then": {"effect": "allow"},
-         "when": {"all": [{"field": "$request.action", "eq": "approve"}, {"field": "$actor.id", "in": ["manager"]}, {"field": "created_by", "ne": {"ref": "$actor.id"}}]}}
+         "when": {"all": [{"field": "$request.action", "eq": "approve"}, {"field": "$actor.id", "in": ["manager"]}]}}
       ]
     }
   },

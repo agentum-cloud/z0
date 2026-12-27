@@ -62,7 +62,7 @@ warning was logged at the start.
   gives up after 30 s and reads at most 64 KiB of an answer (`TestPostRefusesRedirect`). **Payees are not modelled:** a transfer names no beneficiary account, so the vendor's bank
   details, where segregation of duties matters most in a real AP, are outside this build.
 - **What the approver saw is what is paid (rows).** An approved bill is never updated or patched (`approved-bill-kept`, on `$old.status`),
-  its lines are frozen with it, and the approve is refused unless `amount` is the sum of its lines (`amount-is-lines`, an input `sum` of
+  its lines are frozen with it, whoever approves changes nothing in the same request (`approved-by-the-step-alone`), and the approve is refused unless `amount` is the sum of its lines (`amount-is-lines`, an input `sum` of
   the lines; a bill with no line cannot be summed, so the row refuses it too). The approval level of case 1 is a row on the amount: over
   50,000.00 the approve needs a second person's vote (`over-approval-level`), and the vote of a writer of the bill does not count (the
   `votes` input leaves out an approval whose `created_by` is in `$request.writers`), so the level asks a third person. No amount or unit price is negative (`Min(0)` on the Decimal: a 400, and a CHECK of the table), so

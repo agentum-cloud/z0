@@ -3,13 +3,13 @@
 
 // The first day with what `z0 init` makes, over http://localhost as docker compose serves it: TestTheFirstMinutesInABrowser of cmd/z0. The page is
 // watched (page.ts), so a violation of the policy and an error of the console fail it.
-import { PASSWORD, comeIn, firstInvoice, firstSignIn, inviteByPage, mailed, main, menu, owner, smallOnes, toast, underToast } from './first'
+import { PASSWORD, chooseFirst, comeIn, firstInvoice, firstSignIn, inviteByPage, mailed, main, menu, owner, smallOnes, toast, underToast } from './first'
 import { call, expect, field, geometry, onPhone, send, test } from './page'
 import { fill } from './people'
 
 const trail = 'What happened'
 
-test('the owner signs in by the code of the inbox, approves an invoice and invites somebody, who may not and is told whose step it is', async ({ page, browser, watch }) => {
+test('the owner signs in by the code of the inbox, chooses who may use the invoices, approves one and invites somebody, who may not and is told whose step it is', async ({ page, browser, watch }) => {
   test.setTimeout(180_000)
   // the bare address leads to the sign-in, which says how a password is got: nobody makes an account here yet
   await page.goto('/')
@@ -17,6 +17,13 @@ test('the owner signs in by the code of the inbox, approves an invoice and invit
   await expect(page.getByText('Here for the first time?')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Create an account' })).toHaveCount(0)
   await firstSignIn(page)
+  // nothing of the shop is open: the menu says so, the page has the choice alone, and what the app is made of is there
+  await expect(menu(page).getByRole('link', { name: 'Invoices not open yet' })).toBeVisible()
+  await expect(main(page)).toContainText('Nobody may use them yet, not even you. Choose who may do what.')
+  await expect(main(page).getByRole('link', { name: 'New invoice' })).toHaveCount(0)
+  await expect(menu(page).getByRole('list', { name: 'People' }).getByRole('link')).toHaveText(['Users', 'Invitations', 'Who may join'])
+  await chooseFirst(page)
+  await expect(menu(page).getByRole('link', { name: 'Invoices', exact: true })).toBeVisible()
   await firstInvoice(page, 'Florist')
   await expect(main(page)).toContainText('1,250.50') // as it was typed
   await expect(page.getByRole('navigation', { name: 'Where you are' })).toHaveText('InvoicesFlorist')
@@ -61,18 +68,18 @@ test('the owner signs in by the code of the inbox, approves an invoice and invit
   await other.keyboard.press('Escape')
   await expect(other.getByRole('dialog', { name: 'Go to a page' })).toHaveCount(0)
   if (await menu(other).isVisible()) await other.getByRole('button', { name: 'Close the menu' }).click()
-  await expect(other.getByRole('note')).toHaveText(/^Not possible for you now“Approve”: Only an owner approves\.\s*$/)
+  await expect(other.getByRole('note')).toHaveText(/^Not possible for you now“Approve”: Only an owner\.\s*$/)
   await expect(other.getByRole('button', { name: 'Approve' })).toHaveCount(0)
   await expect(other.getByText(trail)).toHaveCount(0)
   expect(await geometry(other)).toEqual([])
   await other.getByRole('link', { name: 'Edit' }).click()
-  await expect(main(other)).toContainText('“Approve” changes it, which is not possible for you now: Only an owner approves.')
+  await expect(main(other)).toContainText('“Approve” changes it, which is not possible for you now: Only an owner.')
   await other.goto('/app/invoices')
   await expect(other.getByText('Bakery')).toBeVisible()
   await expect(other.getByText('Florist')).toHaveCount(0)
   const mine = (await call(other, 'GET', '/invoices')).body['items'] as { id: string }[]
   const refused = await call(other, 'POST', `/invoices/${mine[0]?.id ?? ''}/approve`, {}, 1)
-  expect([refused.status, refused.body['row']]).toEqual([403, 'only-an-owner-approves'])
+  expect([refused.status, refused.body['row']]).toEqual([403, 'only-an-owner'])
   expect(asked.filter((path) => path.includes('audit')), 'the page of a helper asks for no trail').toEqual([])
   expect((await call(other, 'GET', '/audits')).status).toBe(403)
 
@@ -86,8 +93,8 @@ test('the owner signs in by the code of the inbox, approves an invoice and invit
   await expect(main(page)).toContainText('You choose one of the ready-made rules, or an AI writes one in your words.')
   await main(page).getByRole('link', { name: 'Invoice', exact: true }).click()
   await expect(main(page).getByRole('note')).toContainText('Version 2 is newer, and not in force')
-  // a new description of the rule is no word on the version, which waits on; the first is the app's own, in words
-  await expect(main(page).getByRole('list', { name: 'Versions' }).getByRole('listitem').last()).toContainText('The first rules, put in force when the app was installed.')
+  // a new description of the rule is no word on the version, which waits on; the first is the one that was chosen
+  await expect(main(page).getByRole('list', { name: 'Versions' }).getByRole('listitem').last()).toContainText('Each their own')
   await main(page).getByRole('link', { name: 'Name and description' }).click()
   await field(page, 'Description').fill('Who may do what with an invoice of the shop')
   await send(page, 'Save')

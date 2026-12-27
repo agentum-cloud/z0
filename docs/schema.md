@@ -26,21 +26,22 @@ docker compose up
 |---|---|
 | `main.go`, `deploy.go` | the `go:generate` directive, the modules (identity, mail, audit, settings, z0 UI) and `z0.Run`; what the environment says |
 | `z0/schema/invoice.go`, `z0/schema/schemas_gen.go` | one resource with one action, and the generated list |
-| `policy/seed.json` | the first permission table: people reach the invoices they created, an owner reaches all, only an owner approves, and what is approved stays |
 | `z0/migrations/`, `z0/trail/` | the SQL of the tables, and the command that prints the triggers of the [audit trail](audit.md) |
 | `compose.yaml`, `.env` | the trial on your own machine: PostgreSQL, an inbox and the application, each on `127.0.0.1` alone; its ports, its keys and the name of its containers, made for it |
 | `Dockerfile`, `.env.example` | the image, for a server too, and what a server sets |
 | `README.md`, `AGENTS.md`, `.gitignore`, `.dockerignore` | how it runs; where an AI agent finds the [guide](../AGENTS.md) of the z0 version in `go.mod`; `.env` left out of git and of the image |
 
-**`<app> init --owner OWNER`** puts the first tables in force ([policy.md](policy.md)): the app's own, and those of the decisions for OWNER, who alone may then change a table.
+Who may use the invoice is in none of them: the owner chooses it in the application, which is closed until then ([start.md](start.md#1-run-it)).
+
+**`<app> init --owner OWNER`** declares the owner, who alone may then put a rule in force ([policy.md](policy.md)), and puts z0's own tables, the modules' and those of `z0.WithSeed` in force.
 It needs PostgreSQL: `DATABASE_URL`, and the tables of the migrations or of `<app> ddl`. The variable `Z0_OWNER` declares the owner at the start in its place.
 
 - The same owner again writes nothing. One declared earlier changes nothing, and the command says so.
-- **An owner never declared before is a hand-over**: the tables of the decisions are put in force for the new one, and the app's own stay as they are.
+- **An owner never declared before is a hand-over**: the tables of the decisions are put in force for the new one, and the rules of your resources stay as they are.
 - OWNER is the actor id as given, unless a module turns it into one (`Plugin.OwnerKey and Plugin.OwnerResolve`): `contrib/identity` finds or makes the user of an email address, whose address must be verified.
-- A start with no owner declared puts the app's own tables in force too, and nobody may change them.
+- A start with no owner declared puts the tables of `z0.WithSeed` in force too, and nobody may change them.
 
-Every resource you add is closed until a table names it. The generated code never executes anything from a table.
+Nobody may use a resource you add until an owner chooses its rule. The generated code never executes anything from a table.
 
 ## 1. A resource
 
@@ -93,9 +94,8 @@ func (Order) Actions() []z0.Action {
 func (Order) Writers() bool { return true }
 ```
 
-A resource needs a permission table: one with none is closed ([policy.md](policy.md), "Closed by default"). `z0 init` writes the one of its invoice, `policy/seed.json`, which `main.go` gives to `z0.WithSeed`.
-
-The orders example keeps its policy as data, so its resources declare no rule. `policy/seed.json` holds owner-only decision tables and, for an order, the rows of the payment, put in force at the first start ([policy.md](policy.md), "The first policy").
+Who may use it is no part of the declaration. That is a permission table, data in the database, which an owner puts in force; a resource with none is closed ([policy.md](policy.md#closed-by-default)).
+The trial login of the example does it for Alice, with [the tables of its people](../examples/orders/rules.json).
 
 `go generate` writes the list of every such type in the package, so the program can name them (there is no registry):
 
@@ -113,12 +113,12 @@ var All = []z0.Interface{Customer{}, Order{}, Product{}}
 The program hands the list to `z0.Run`:
 
 ```go
-// Command orders serves the resources of its schema package. Who may do what is data: policy/seed.json, put in force at the first start.
+// Command orders serves the resources of its schema package. Who may do what is data in its database, which an owner puts in force: the program brings none, and
+// the trial login of dev.go does it for Alice.
 package main
 
 import (
 	"fmt"
-	"log"
 	"os"
 
 	"github.com/agentum-cloud/z0"
@@ -128,38 +128,19 @@ import (
 //go:generate go tool z0 generate ./z0/schema
 
 func main() {
-	schemas, _, err := engine() // the resources and the three of the policy
-	if err != nil {
-		log.Fatal(err)
-	}
 	opts, err := options(os.Getenv)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "orders:", err)
 		os.Exit(2)
 	}
-	z0.Run(schemas, opts...)
+	z0.Run(schema.All, opts...)
 }
 
-// engine is the resources and the options of the policy: the first start puts the tables of policy/seed.json in force, beside those of the
-// decisions themselves, which the owners manage.
-func engine() ([]z0.Interface, []z0.Option, error) {
-	seed, err := os.ReadFile("policy/seed.json")
-	if err != nil {
-		return nil, nil, err
-	}
-	return schema.All, []z0.Option{z0.WithSeed(seed)}, nil
-}
-
-// options is the engine (the first start puts policy/seed.json in force) and, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go
-// with the screens of screens.go, which need somebody signed in.
+// options is, only when ORDERS_DEV_LOGIN is set, the trial login of dev.go with the screens of screens.go, which need somebody signed in.
 // It reads the environment through getenv (os.Getenv in main), so a test gives it its own.
 func options(getenv func(string) string) ([]z0.Option, error) {
-	_, opts, err := engine()
-	if err != nil {
-		return nil, err
-	}
 	if getenv("ORDERS_DEV_LOGIN") == "" {
-		return opts, nil // no login: a request with no user is refused (put z0.WithAuth here in a real application)
+		return nil, nil // no login: a request with no user is refused (put z0.WithAuth here in a real application)
 	}
 	login, err := trialLogin(getenv("Z0_LISTEN"))
 	if err != nil {
@@ -169,7 +150,7 @@ func options(getenv func(string) string) ([]z0.Option, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(append(opts, login...), pages), nil
+	return append(login, pages), nil
 }
 ```
 
@@ -1217,7 +1198,7 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | `migrate check [-dir D]` | fails when the directory does not reach the declarations |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
 | `rewrap` | seals every Secret value again under the current key encryption key, after a rotation, and does nothing else: no message, flow or plugin runs; prints the count, and is exit 1 while a value opens under no key given (see "Secret") |
-| `init --owner OWNER` | puts the first tables in force, with OWNER as the one who may change them (needs `DATABASE_URL`); an owner declared before changes no owner, a new one is a hand-over; see the first steps above and docs/policy.md |
+| `init --owner OWNER` | puts the first tables of z0 and its modules in force, with OWNER as the one who may change them (needs `DATABASE_URL`); an owner declared before changes no owner, a new one is a hand-over; see the first steps above and docs/policy.md |
 
 | Exit code | When |
 |---|---|

@@ -28,10 +28,10 @@ Sign out at the foot of the menu, be Bob, and open the order: he has "Pay", and 
 | File | What it is |
 |---|---|
 | `z0/schema/` | what a customer, a product and an order are, and what can happen to an order |
-| `policy/seed.json` | who may do what |
+| `rules.json` | who may do what |
 | `screens.go` | what z0 cannot know of the screens: the name of the app, the icons, the colours of a status ([z0 UI](../../docs/ui.md)) |
 | `main.go` | the start of the program |
-| `dev.go` | the trial login |
+| `dev.go` | the trial login, which puts the rules in force as Alice |
 
 **`ORDERS_DEV_LOGIN=1` is a trial login with no password,** for your own machine and never for a deployment: whoever chooses a name is that person, and the name is their bearer token too. It refuses to start
 unless `Z0_LISTEN` is empty or a loopback address, and it refuses every request from another machine and every request that carries `Forwarded`, `X-Forwarded-For` or `X-Real-IP`. A proxy or a tunnel on this
@@ -82,13 +82,14 @@ order. That a second person must say yes to that as well is a row too, on `activ
 
 ## The rules
 
-`policy/seed.json` holds a table for each resource. A signed-in caller reads and changes only the records they created, and an order has three more rows: every person reads and pays one;
+`rules.json` holds a table for each resource. A signed-in caller reads and changes only the records they created, and an order has three more rows: every person reads and pays one;
 `not-by-who-wrote-it` refuses the payment (the action `pay`) to whoever wrote the order or had an agent write it; and `paid-stays` refuses every edit and the delete of an order that is no longer `new` (`ship`
 still works). A `new` order can also be cancelled, by whoever wrote it: no step leads back, so `cancel` is `HighImpact()` and a client asks the person first. A shipped one can come back: `return` takes the
 reason (`return_reason`), which nothing else writes, because it is `Strict()`.
 
-The first start puts them in force, beside the tables of the decisions themselves, which the owners manage; after that a table is changed through the API, never by editing the file again. The resources declare
-no rule of their own.
+**No file is read to decide.** On the first start of the trial `openShop` in `dev.go` does what Alice would do on her first day, as Alice: it makes the rule of each resource, saves a version of it, and
+puts that in force. From then on the rules are data in the database, which Alice and Bob change on the screen or through the API; a change of the file changes nothing there. An application of your own has no
+such file: [an owner chooses the rules](../../docs/ui.md#choosing-who-may-use-a-resource), or an AI saves one and stops. The resources declare no rule of their own.
 
 ## The tests
 

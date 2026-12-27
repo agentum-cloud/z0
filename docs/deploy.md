@@ -35,8 +35,8 @@ docker run --detach --name shop-1 --restart unless-stopped --env-file .env.serve
 curl -fsS --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:8081/healthz
 ```
 
-If the last line gives up, `docker logs shop-1` says why. Then point the proxy at `127.0.0.1:8081`, and let the
-owner open `/forgot` and choose a password.
+If the last line gives up, `docker logs shop-1` says why. Then point the proxy at `127.0.0.1:8081`. The owner opens `/forgot`, chooses a
+password, and then [who may use](start.md#1-run-it) what is yours: nobody may before. A rule of your trial is not here: choose or save it again.
 
 ## Every version after it
 
@@ -49,7 +49,7 @@ The version that runs goes on serving until the last step.
 docker build --tag shop:2 .
 ```
 
-**2. Look before you switch.** The new version reads the live database and says what of it would not work any more. It writes nothing and starts nothing:
+**2. Look before you switch.** The new version reads the live database and says what of it would not work any more. It writes and starts nothing:
 
 ```sh
 docker run --rm --env-file .env.server shop:2 check
@@ -61,7 +61,7 @@ docker run --rm --env-file .env.server shop:2 check
 | 1 | it does not. A line for each thing says the rule or the flow, its version and the name that is gone. Repair it [first](#when-it-takes-two-releases) |
 | 2 | it could not look: no connection, no right to read, a table or a column that is missing, a wrong variable. This is never a yes |
 
-In a pipeline, let any code but 0 stop the deploy. `DATABASE_URL` may be that of a role that can only read. The start refuses
+In a pipeline, any code but 0 stops the deploy. `DATABASE_URL` may be that of a role that can only read. The start refuses
 [a little more](operating.md#what-check-does-not-see) than `check` sees: then the new version does not answer, and you do not switch.
 
 **3. Read what the migration does to the data.** On your own machine; `-n 2` judges the last two files, the new ones:
@@ -89,7 +89,7 @@ docker run --rm --env-file .env.server postgres:18 sh -c 'pg_dump --format=custo
 cat z0/migrations/*_due*.sql | docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1'
 ```
 
-If `cat` finds no file, nothing is applied and the exit is still 0: in a pipeline, `set -o pipefail`. A file that begins with `-- atlas:txmode none`
+If `cat` finds no file, the exit is still 0: in a pipeline, `set -o pipefail`. A file that begins with `-- atlas:txmode none`
 goes alone and without the `-1` ([why](schema.md#5-migrations-and-the-check-at-start)).
 
 **6. Look again,** for an owner may have changed a rule meanwhile:
@@ -105,19 +105,18 @@ docker run --detach --name shop-2 --restart unless-stopped --env-file .env.serve
 curl -fsS --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:8082/healthz
 ```
 
-If it does not answer, `docker rm --force shop-2` takes it away, and the old one still serves. When it does, point the proxy at `127.0.0.1:8082`, then
-stop the old version:
+If it does not answer, `docker rm --force shop-2` takes it away. When it does, point the proxy at `127.0.0.1:8082`, then stop the old version:
 
 ```sh
 docker stop -t 120 shop-1
 ```
 
-- **Give it these two minutes** to end its requests, mails and flows. What it leaves when it is killed earlier is done a second time.
-- **Keep one version up at all times.** Timers, schedules and mail run inside the program: while none is up, nothing of it happens.
+- **Give it these two minutes** to end its requests, mails and flows. What it leaves is done a second time.
+- **Keep one version up.** Timers, schedules and mail run inside the program: while none is up, nothing of it happens.
 - **While both run, put no rule in force that names what only the new one knows.** It closes the resource on the old one.
 
-**An upgrade of z0** is a release like any other. Read "Database" in its [changelog](../CHANGELOG.md) before: where the old release does not run on the new
-tables, stop the old version before step 4. From v0.7.0 or before, read [Upgrades](operating.md#upgrades) too.
+**An upgrade of z0** is a release like any other. Read "Database" in its [changelog](../CHANGELOG.md): where the old release does not run on the new
+tables, stop it before step 4. From v0.7.0 or before, read [Upgrades](operating.md#upgrades) too.
 
 ## When it takes two releases
 
@@ -131,7 +130,7 @@ docker run --rm --env-file .env.server shop:3 check
 ```
 
 ```text
-the table "invoices" of "invoice", version 3f0c9b1e-6d0a-4c55-9f0e-1b2a7c8d9e10 in force: /rows/0/when: unknown_name: unknown_path at /all/1/field: "note" is not a field of the record
+the table "who-may-use-invoices" of "invoice", version 3f0c9b1e-6d0a-4c55-9f0e-1b2a7c8d9e10 in force: /rows/0/when: unknown_name: unknown_path at /all/1/field: "note" is not a field of the record
 ```
 
 **The rules.** An owner puts a version of that table in force that does not name `note`, on the screen under System, Rules. The version that runs works with it. A
@@ -177,7 +176,7 @@ A version with a `Need` that no rule in force meets does not start, and the one 
 
 One release: a plugin that is new, or gains a resource, brings [the first rules](plugins.md#the-first-tables-of-a-plugin) of its own resources, and `check` counts
 them. Two when z0 is upgraded [from v0.7.0 or before](operating.md#upgrades): the upgrade alone, then the plugin. A new resource of your own takes one, and is
-closed until an owner puts its rule in force.
+closed until an owner has chosen who may use it.
 
 ## The way back
 
@@ -189,7 +188,7 @@ docker run --rm --env-file .env.server shop:2 check
 
 - **`the app has no resource`, in the line of the table of that resource,** which only the newer version has: this closes nothing of the old one. Leave it.
 - **Any other line:** while the newer version still runs, an owner puts a version in force that does not name what the old one lacks.
-- **Nothing else, and the migrations only added:** switch to the old image as in step 7. What people wrote meanwhile stays. Did you take a resource away? Give
+- **Nothing else, and the migrations only added:** switch to the old image as in step 7. What people wrote stays. Did you take a resource away? Give
   its rules [back first](operating.md#taking-away-a-resource-or-a-value-of-a-status), or it stays closed, and `check` does not say so.
 - **A migration took something away:** only the backup has it, and everything written since is lost. Stop the application, [restore](operating.md#a-backup-every-day)
   `../before-the-drop.dump` into a new, empty database, and start the old version on it.

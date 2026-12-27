@@ -19,8 +19,11 @@ an author read and change their own:
   "rows": [
     {"key": "published", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.present", "eq": true},
       {"field": "$request.action", "in": ["get", "list"]}, {"field": "status", "eq": "published"}]}},
-    {"key": "own", "then": {"effect": "allow"}, "when": {"field": "author", "eq": {"ref": "$actor.id"}}}]}}]
+    {"key": "own", "then": {"effect": "allow"}, "when": {"all": [{"field": "author", "eq": {"ref": "$actor.id"}},
+      {"field": "$request.action", "in": ["get", "list", "create", "patch", "delete"]}]}}]}}]
 ```
+
+Name the operations in every row: one that names none also opens an action you add later.
 
 The judge has three values, as SQL does: TRUE, FALSE or NULL (an empty field, a value that cannot be computed).
 
@@ -28,14 +31,13 @@ The judge has three values, as SQL does: TRUE, FALSE or NULL (an empty field, a 
 - A deny row fires unless its condition is FALSE: a NULL denies.
 - A deny row wins over every allow row, and a request no row allows is denied.
 
-So write a condition that must hold as a deny row: any other allow row passes a condition on one allow row. A condition on a field of
+So write what must hold as a deny row: another allow row passes a condition on one allow row. A condition on a field of
 the record, or on an `$input`, is a filter: a list shows the records an allow row takes, and a get of another is 404, as an absent id. A 403 names the
-table and the row's key, so name a deny row for what the caller must do (`needs-two-approvals`). Who may not read what a deny
-row counts would learn it so: put [a row that refuses them](policy-reference.md#inputs-and-aggregates) before it.
+table and the row's key, so name a deny row for what the caller must do (`needs-two-approvals`). It also [tells what the row
+counts](policy-reference.md#inputs-and-aggregates).
 
-The app gives its first tables to `z0.WithSeed`; an entry can add rows to the table a plugin or core seeds
-([`extend`](policy-reference.md#the-table)). After that a table changes through the API: a new `decision_version`, put in force by the
-`activate` action of its `decision`. No version is edited; a rollback activates an older one.
+A table is data in the running app, in no file: a `decision_version`, saved through the API or MCP, and put in force by the `activate` action
+of its `decision` ([how](policy-reference.md#changing-a-table)). No version is edited; a rollback activates an older one.
 
 ## What a row may say
 
@@ -53,36 +55,40 @@ A condition is one test, `{"field": ..., "<operator>": <value>}`, or tests put t
 | `$input.name` | a value the table computes from other records: a count, a sum, a list |
 
 The operators: `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`; for sets `has`, `lacks`, `intersects`. A value is a literal, `null`,
-`{"ref": "$actor.id"}` or `{"now": "-72h"}`. There is no `exists`, `like` or code. Three rows most apps need:
+`{"ref": "$actor.id"}` or `{"now": "-72h"}`. There is no `exists`, `like` or code. Four rows most apps need:
 
 ```json
-{"key": "paid-stays", "then": {"effect": "deny"}, "when": {"all": [
-  {"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "paid"}]}}
+{"key": "approved-stays", "then": {"effect": "deny"}, "when": {"all": [
+  {"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "in": ["approved", "paid"]}]}}
 {"key": "people-approve", "then": {"effect": "deny"}, "when": {"all": [
   {"field": "$request.action", "eq": "approve"}, {"field": "$request.kind", "ne": "person"}]}}
 {"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "approve"},
   {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}}
+{"key": "approved-by-the-step-alone", "then": {"effect": "deny"}, "when": {"all": [
+  {"field": "$request.action", "in": ["create", "update", "patch"]}, {"field": "$new.status", "eq": "approved"},
+  {"any": [{"field": "$old.status", "eq": null}, {"field": "$old.status", "ne": "approved"}]}]}}
 ```
+
+**`not-your-own` alone is a trap** where the approver may `patch`: they could send another amount with the approval, or after it. The first and the last row go with it.
 
 All: [conditions](policy-reference.md#conditions-as-data), [the request](policy-reference.md#what-a-table-sees-of-the-request).
 
 ## Closed by default
 
-A resource with no table in force refuses every request, over every road, and every start names it on stderr. No switch opens it. A table
-in force that names what a release took away (a field, an action) closes its resource too, and the start says so: before you take a field
-away, put tables in force that do not name it.
+A resource with no table in force refuses every request, over every road, and every start names it. No switch opens it. A table in force that
+names what a release took away (a field, an action) closes its resource too: first put one in force that does not name it.
 
 ## The first policy
 
-z0 ships no policy templates. The deploy declares the owners (`Z0_OWNER`, or `<app> init --owner OWNER`). They may manage core's decision,
-flow and approval resources alone; any other table is the app's or [a plugin's](plugins.md#the-first-tables-of-a-plugin).
+The deploy declares the owners (`Z0_OWNER`, or `<app> init --owner OWNER`), who may manage core's decision, flow and approval resources. A
+resource of yours has no table until an owner chooses one: a [ready-made one on the screen](ui.md#choosing-who-may-use-a-resource), or one that
+you or an AI saves. A plugin brings [those of its own resources](plugins.md#the-first-tables-of-a-plugin).
 
 ## Scopes
 
 A scope says which operation a token may ask for: one exact name per operation, derived from the
-schema (`orders:read`, `orders:pay`; `z0.Scopes` lists them). A row says who may act on which records. A key, and a token
-an application or an outside provider holds, needs both, else `403 insufficient_scope`. A person's own login is judged by the rows alone. A
-scope never grants what the table denies ([which tokens are checked](policy-reference.md#scopes)).
+schema (`orders:read`, `orders:pay`; `z0.Scopes` lists them). A key, and a token an application or an outside provider holds, needs it beside
+the row, else `403 insufficient_scope`; a person's own login is judged by the rows alone ([more](policy-reference.md#scopes)).
 
 ## Reads: the rows filter, the fields mask
 
@@ -97,8 +103,7 @@ field is absent, never `null`:
 {"key": "clerk-reads", "when": {"field": "$request.action", "in": ["get", "list"]}, "then": {"effect": "allow", "fields": ["name", "city"]}}
 ```
 
-The mask is the get's on every read: a list, an expanded edge, the answer of a write; a filter and a sort read a hidden field as empty. It
-hides values, not what the rows select: a row `rank eq 3` that shows only `title` tells the rank by the records it lists.
+The mask is the get's on every read: a list, an expanded edge, the answer of a write; a filter and a sort read a hidden field as empty.
 
 ## Writes: field lists, Strict and the hidden field
 
@@ -109,17 +114,15 @@ cannot put a record out of their own reach.
   action sets and its `Input` are not counted, nor a hook-set field.
 - **Actions.** `$request.action` is the action's name (`z0.Act`) for its route and for a PATCH that makes its edge, so a row on `pay`
   cannot be skipped by a PATCH. A `Strict()` field changes only by an action ([schema.md](schema.md), "Actions").
-- **A hidden field.** A body that names a field the caller's mask hides is a 400 `unknown_field` when a check reads that field's stored value,
-  and a PUT that leaves it out keeps it. Which fields those are, and when a caller can only PATCH, is in the
-  [reference](policy-reference.md#the-fields-a-read-shows).
+- **A hidden field.** A body that names one may be a 400 `unknown_field`, and a PUT that leaves it out keeps it
+  ([reference](policy-reference.md#a-write-that-names-a-hidden-field)).
 
 A write to a record the actor cannot get is 404, whatever the row says.
 
 ## Hooks
 
-A resource's `Hook()` ([schema.md](schema.md#hooks)) runs before the table, so the table judges the record the Hook left. What a Hook writes
-through `z0.WriterFrom(ctx)` is judged by the table of its own resource, for the same actor
-([reference](policy-reference.md#what-a-table-sees-of-a-write)).
+A resource's `Hook()` ([schema.md](schema.md#hooks)) runs before the table, which judges the record it left. What a Hook writes is judged by the
+table of its own resource, for the same actor ([reference](policy-reference.md#what-a-table-sees-of-a-write)).
 
 ## Approvals
 
@@ -140,17 +143,15 @@ is this write, binds it as `$request.approval_request`, and marks it `used` when
 Core's first tables have one such row, `a-person-confirms`: an agent, a key or a service that puts a table or a flow in force cites a request that
 a person approved, the owner it works for too ([the row](policy-reference.md#a-person-confirms-what-an-ai-puts-in-force)).
 
-Whom the votes would let in is told so: `_approvable` of the record, `"approvable": true` of the 403
-([reference](policy-reference.md#approvals)). z0 UI asks for the approval and shows it to the others ([ui.md](ui.md#rules-and-approvals)).
+Whom the votes would let in is told so ([reference](policy-reference.md#approvals)), and z0 UI asks for the approval ([ui.md](ui.md#rules-and-approvals)).
 
 ## Modules and overrides
 
-A module's handler writes as itself: no actor, and `$request.handler` names it. A row that admits it names the handler and the actions, never
-the handler alone ([a sample](policy-reference.md#a-modules-rows)).
-The start refuses to run while a `Need` of a registered handler has no row, and an activation that would leave one without a row is refused.
+A module's handler writes as itself: no actor, and `$request.handler` names it. A row that admits it names the handler and the actions
+([a sample](policy-reference.md#a-modules-rows)). The start and an activation refuse to leave a `Need` of a registered handler without a row.
 
 ## What a save refuses and warns
 
 A save checks a version against the app: a fault refuses it (422, each at its JSON pointer), and a likely mistake is kept with a
-warning in `decision_version.warnings` (`null_unguarded`: a deny row on an optional field, which an empty value makes refuse).
-Try it first: `POST /decisions/{id}/evaluate` computes it and writes nothing.
+warning in `warnings` (`null_unguarded`: a deny row on an optional field, which an empty value makes refuse).
+To try it: `POST /decisions/{id}/evaluate`.

@@ -110,7 +110,7 @@ func webApp(t *testing.T) string {
 	for id := range testers {
 		who = append(who, person{ID: id})
 	}
-	app, err := z0.New(webSchemas, pages, loginRoutes(who), z0.WithPool(pool), z0.WithSeed(uiSeed(t)), z0.WithSeed([]byte(claimSeed)), z0.WithSeed(ui.Seed()),
+	app, err := z0.New(webSchemas, pages, loginRoutes(who, nil), z0.WithPool(pool), z0.WithSeed(uiSeed(t)), z0.WithSeed([]byte(claimSeed)), z0.WithSeed(ui.Seed()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)), z0.WithAuth(aud, webVerify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)

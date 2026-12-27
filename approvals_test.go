@@ -2852,6 +2852,81 @@ func TestTheDepartmentsOfThePolicyPage(t *testing.T) {
 	}
 }
 
+// Pledge keeps who wrote it, and its state changes by the step approve alone: what the samples of the pages say of "not by who wrote it" is tried on it.
+type Pledge struct{ Schema }
+
+func (Pledge) Fields() []Field {
+	return []Field{Int("amount"), Enum("status").Values("new", "approved", "paid").Default("new").Strict()}
+}
+func (Pledge) Actions() []Action {
+	return []Action{Act("approve").Sets("status", "approved").From("new")}
+}
+func (Pledge) Writers() bool { return true }
+
+// The rows of the pages by which nobody approves what they wrote, beside a row that lets everybody do everything: whoever approves the pledge of somebody else
+// changes nothing of it in the same request, for the set of its writers has them only once that is written, and nobody does after it. An edit before it and the
+// step alone are as they were, by its route and by a PATCH.
+func TestTheSamplesOfThePagesPartTheEditFromTheStep(t *testing.T) {
+	t.Parallel()
+	for page, first := range map[string]string{"docs/policy.md": "approved-stays", "docs/policy-reference.md": "four-eyes"} {
+		text, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var rows []json.RawMessage
+		for _, b := range jsonBlock.FindAllStringSubmatch(string(text), -1) {
+			if !strings.HasPrefix(b[1], `{"key": "`+first+`"`) {
+				continue
+			}
+			for d := json.NewDecoder(strings.NewReader(b[1])); d.More(); {
+				var row json.RawMessage
+				if err := d.Decode(&row); err != nil {
+					t.Fatal(err)
+				}
+				rows = append(rows, row)
+			}
+		}
+		if len(rows) < 3 {
+			t.Errorf("%s has %d rows that begin with %q", page, len(rows), first)
+		}
+		table, err := json.Marshal([]any{map[string]any{"name": "pledge", "resource": "pledge", "table": map[string]any{"hit": "PRIORITY", "outputs": []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}},
+			"default": map[string]string{"effect": "deny"}, "rows": append(rows, json.RawMessage(allowRow))}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		schemas, opts := []Interface{Pledge{}}, []Option{WithAuth(authRes, apBoth, "https://idp.example.com"), WithSeed(table)}
+		a, err := newEnv(envOf("Z0_OWNER", "n-alice"), schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after(t, a.Close)
+		f := &apFix{t, a}
+		pledge := func() string { return "/pledges/" + f.make(apBob, "/pledges", `{"amount":100}`) }
+		write := func(want int, row, who, method, path, body, version string) {
+			t.Helper()
+			code, b := f.do(who, method, path, body, "If-Match", `"`+version+`.z0"`)
+			if code != want || row != "" && !strings.Contains(b, `"row":"`+row+`"`) {
+				t.Errorf("%s: %s %s %s by %s: %d %s, want %d %s", page, method, path, body, who, code, b, want, row)
+			}
+		}
+		his := pledge()
+		write(403, "", apBob, "POST", his+"/approve", "", "1")
+		write(403, "approved-by-the-step-alone", apCarol, "PATCH", his, `{"amount":900,"status":"approved"}`, "1")
+		if got := f.get(apCarol, his); got["amount"] != 100.0 || got["status"] != "new" {
+			t.Errorf("%s: after the refusal the pledge is %v", page, got)
+		}
+		write(200, "", apCarol, "PATCH", his, `{"status":"approved"}`, "1")
+		for _, who := range []string{apBob, apCarol} { // what was approved stays, for who wrote it and for who approved it
+			write(403, "approved-stays", who, "PATCH", his, `{"amount":900}`, "2")
+			write(403, "approved-stays", who, "DELETE", his, "", "2")
+		}
+		write(200, "", apCarol, "POST", pledge()+"/approve", "", "1")
+		edited := pledge()
+		write(200, "", apCarol, "PATCH", edited, `{"amount":900}`, "1")
+		write(403, "", apCarol, "POST", edited+"/approve", "", "2") // she is one of its writers now
+	}
+}
+
 // Who wrote a record beside its first and its last hand is in no answer, so a count that asks it is told to nobody.
 // Law: Controls.masked_field_tells
 func TestACountOfWhatSomebodyWroteIsNotTold(t *testing.T) {

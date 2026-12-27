@@ -1282,7 +1282,7 @@ func TestAllowedWithStaleWritersJudgesTheStoredWriters(t *testing.T) {
 		{"dan wrote nothing, the question says he did", "dan", []Author{{Actor: "dan"}}, true},
 		{"dan, no writers named", "dan", nil, true},
 	} {
-		w.expect(c.name, c.actor, Request{Resource: "folio", Op: OpPatch, Old: submitted, New: approved, Writers: c.writers}, c.yes)
+		w.expect(c.name, c.actor, Request{Resource: "folio", Op: OpPatch, Action: "approve", Old: submitted, New: approved, Writers: c.writers}, c.yes)
 	}
 }
 

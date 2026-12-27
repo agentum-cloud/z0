@@ -7,7 +7,7 @@ Tagged with each minor release of z0, and by itself for a fix. A name may change
 ```go
 send, err := mail.SMTP(os.Getenv("SMTP_URL"), os.Getenv("MAIL_FROM"), id.MailText("web"))
 _, mailPlugin := mail.New(send)
-z0.Run(schemas, mailPlugin, z0.WithSeed(seed) /* your own resources: the plugin brings its table */)
+z0.Run(schemas, mailPlugin) // the plugin brings the rule of its resource; those of your own an owner puts in force
 ```
 
 ## Any SMTP server

@@ -4,6 +4,7 @@
 // What `z0 init` makes, on its first day: the steps that the tests of it (first.spec.ts) and its pictures (first-pictures.spec.ts) share, over http://localhost as
 // docker compose serves it.
 import type { Page } from '@playwright/test'
+import { choice, heading, main, putInForce, readIt } from './choose'
 import { call, expect, field, send } from './page'
 import { accept, fill, reset } from './people'
 
@@ -36,7 +37,7 @@ async function signIn(page: Page, email: string): Promise<void> {
 }
 
 export const menu = (page: Page) => page.getByRole('navigation', { name: 'Main menu' })
-export const main = (page: Page) => page.getByRole('main')
+export { main }
 
 /** The first invoice of somebody, by the button of the empty list that they come to when they have signed in; the amount is typed as the page writes one. */
 export async function firstInvoice(page: Page, customer: string, amount = '1,250.50'): Promise<void> {
@@ -58,6 +59,16 @@ export async function firstSignIn(page: Page): Promise<void> {
   await reset(page, await mailed(page, owner, /\b\d{8}\b/), PASSWORD)
   await expect(page.getByLabel('Email')).toHaveValue(owner)
   await signIn(page, owner)
+}
+
+/** The owner's first choice: the app opens on the invoices, which nobody may use yet, and she picks "Each their own", reads it and puts it in force. */
+export async function chooseFirst(page: Page): Promise<void> {
+  await expect(heading(page, 'Invoices are not open yet', 2)).toBeVisible()
+  await main(page).getByRole('link', { name: 'Choose who may use them' }).click()
+  await choice(page, 'Each their own').click()
+  await readIt(page)
+  await putInForce(page)
+  await main(page).getByRole('link', { name: 'Go to Invoices' }).click()
 }
 
 /** The owner invites somebody on the page, and gives the link in the mail. */
@@ -102,12 +113,14 @@ interface Rule {
   readonly active_version_id: string
 }
 
-/** The rule of the invoice, and a version of it that lets Bob approve what is not over a hundred: a program saves it with the sign-in of the owner. */
+/** The rule of the invoice, and a version of it that lets people approve what is theirs and not over a hundred: a program saves it with the sign-in of the owner. */
 export async function smallOnes(page: Page): Promise<{ readonly rule: string; readonly version: string }> {
   const [rule] = (await call(page, 'GET', '/decisions?resource=invoice')).body['items'] as Rule[]
   if (rule === undefined) throw new Error('the invoice has no rule')
   const { table } = (await call(page, 'GET', `/decision_versions/${rule.active_version_id}`)).body as { table: { rows: { key: string; when: { all: object[] } }[] } }
-  const rows = table.rows.map((row) => (row.key === 'only-an-owner-approves' ? { ...row, when: { all: [...row.when.all, { field: 'amount', gt: 100 }] } } : row))
+  const kept = table.rows.map((row) => (row.key === 'only-an-owner' ? { ...row, when: { all: [...row.when.all, { field: 'amount', gt: 100 }] } } : row))
+  const small = { key: 'small-ones', then: { effect: 'allow' }, when: { all: [{ field: '$request.action', eq: 'approve' }, { field: 'amount', lte: 100 }, { field: 'created_by', eq: { ref: '$actor.id' } }] } }
+  const rows = [...kept, small]
   const made = await call(page, 'POST', '/decision_versions', { decision_id: rule.id, table: { ...table, rows }, reason: 'Bob approves what is not over a hundred' })
   expect(made.status).toBe(201)
   return { rule: rule.id, version: String(made.body['id']) }

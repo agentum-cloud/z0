@@ -11,14 +11,18 @@ take the code from the inbox at <http://localhost:8025>. Choose a password, and 
 everybody else comes by an invitation of yours: under "People" in the menu, Invitations. To let customers make an account by themselves, open
 "Who may join" there and choose Open for {{.Title}}.
 
+Nobody may use the invoices yet, you neither. Open Invoices and choose who may: pick a rule, read what it says, and put it in force.
+
 `docker compose down` stops it and keeps the people and the records. `docker compose down -v` begins again. Is a port taken? Change it in `.env`.
 
 | | |
 |---|---|
 | `z0/schema/` | what there is, and what can be done with it |
-| `policy/seed.json` | who may do what: the first rules of a new database. After that they are [changed in the application](https://github.com/agentum-cloud/z0/blob/main/docs/policy.md) |
 | `z0/migrations/` | the SQL of the tables. z0 writes it and never runs it |
 | `main.go`, `deploy.go` | the modules and how the screens look, and what differs from one machine to another |
+
+**Who may do what is in none of them.** It is data in the application: on the screen under System, Rules. There an owner chooses a rule, reads the one that
+[an AI has written](https://github.com/agentum-cloud/z0/blob/main/docs/policy.md), and goes back to an older one.
 
 ## When a resource changes
 
@@ -35,8 +39,7 @@ docker compose up --build --force-recreate --detach app
 
 Read the files before the fifth line. The second file has the triggers that keep [who changed what](https://github.com/agentum-cloud/z0/blob/main/docs/audit.md).
 
-**A new resource needs a rule in `policy/seed.json` too.** A database that is running keeps it closed until an owner puts the rule in force: on the
-screen under System, Rules.
+**Nobody may use a new resource until an owner has chosen who may**, as with the invoices: it is in the menu, "not open yet".
 
 The tests make databases of their own beside that of the application: `(set -a; . ./.env; go test ./...)`, while it runs.
 

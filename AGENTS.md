@@ -4,7 +4,7 @@ For an AI agent, at the version in the app's `go.mod`; the links are files besid
 `go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc -all github.com/agentum-cloud/z0` lists every name.
 [One small app](docs/start.md) shows every part.
 
-z0 serves the API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check for them.
+z0 serves the API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check.
 
 ## Add a resource
 
@@ -34,47 +34,33 @@ func (Payment) Actions() []z0.Action {
 func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule to ask
 ```
 
-   A number people add to and take from (points, stock, money) is no field: [keep its moves](docs/balances.md).
-   Declare no `owner`: z0 writes who made a record in `created_by`. A name in a body that is no field is a 400: do not strip it.
+   What people add to and take from (points, stock, money) is no field: [keep its moves](docs/balances.md).
+   Declare no `owner`: z0 writes who made a record in `created_by`.
 
 2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served. In CI: `go tool z0 generate -check ./z0/schema`.
 3. **`go run . migrate diff NAME`** writes the SQL. z0 never runs it: apply each file with the team's tool. It needs `Z0_DEV_DATABASE_URL`, an empty
-   scratch database, never `DATABASE_URL`. In an app of `z0 init`, run the commands of its `README.md`: without `./z0/trail` the audit
-   trail misses the new resource. On a database made by `go run . ddl`, first commit `go run . migrate diff initial`, marked as applied. Then `go run . migrate lint` and
-   `go run . migrate check`. A rename loses the data ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
-4. **Give it a permission table**, else every request to it is a 403 and the start warns `closed, no table`. It goes into the list of `policy/seed.json`:
-
-```json
-{"name": "payment", "resource": "payment", "table": {
-  "hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
-  "rows": [
-    {"key": "refunded-stays", "then": {"effect": "deny"}, "when": {"all": [
-      {"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "refunded"}]}},
-    {"key": "own", "then": {"effect": "allow"}, "when": {"field": "created_by", "eq": {"ref": "$actor.id"}}}]}}
-```
-
-5. **Test it** (below), refusals too.
+   scratch database, never `DATABASE_URL`. In an app of `z0 init`, run the commands of its `README.md`, `./z0/trail` too. Then `go run . migrate lint` and `go run . migrate check`. A rename loses the data ([migrations](docs/schema.md#5-migrations-and-the-check-at-start)).
+4. **Write its rule, a permission table, and prove it by a test**, refusals too: `rules` in [the test](#test) has one.
+5. **Save the rule, say what it says, and stop.** Until a person puts it in force every request is a 403, `no rule is in force`.
+   On the running app, over `/mcp` ([how](docs/start.md#6-let-an-ai-agent-in); `run`, control `create`), or over the API with
+   [a key of the kind `agent`](docs/identity.md#making-a-key). Ask the person for it, never for a password:
+   - `POST /decisions` `{"name": "who-may-use-payments", "resource": "payment"}`, when `GET /decisions?resource=payment` has none;
+   - `POST /decision_versions` `{"decision_id": "<id>", "table": <the table>}`. A 422 names each fault;
+   - the same for a rule of another resource that has to change: who may read an invoice;
+   - tell the person in everyday words who may do what, and that they read it under **Rules** and press **Put in force**. Do not activate it.
 
 ## Who may do what is rows, never Go
 
-- z0 has no roles and no policy method. A deny row wins, and fires on an unknown value too; what no row allows is refused
-  ([policy](docs/policy.md)).
-- **A seed is first data only.** The first start on a database puts it in force. Later, a start saves an edited or added entry as a
-  version that is *not* in force, your new resource's too, and says so in the log. While you develop, begin your trial database again
-  (`docker compose down -v`), never one that holds data. Else the app's owner (`Z0_OWNER`) activates it
-  ([commands](docs/start.md#3-say-who-may-do-it)): `GET /decisions` finds the decision, `GET /decision_versions?decision_id=<id>` the version, then
-  `POST /decisions/{id}/activate` with `If-Match` and `{"active_version_id": "<id>"}`.
-- **An agent activates with a person's yes** where the sign-in tells a person; without it, a 403 `a-person-confirms`. `POST /approval_requests`
-  `{"operation": "activate_decision", "record_id": "<decision>", "input": {"active_version_id": "<id>"}, "expires_at": "<time>"}`, ask the owner to
-  approve, then activate with the header `Approval-Request: <id>` (over `/mcp`, `approval_request` of `run`).
+- There are no roles. A deny row wins, and fires on an unknown value too; what no row allows is refused ([policy](docs/policy.md)).
+- **The rules are data in the app, in no file.** To change one, save a whole new version and stop, as above. Never use SQL.
+- **What an agent puts in force waits for a person's yes**, where the sign-in tells a person: else a 403 `a-person-confirms`. Asked to do it, make
+  [an approval request](docs/policy-reference.md#approvals), and activate with `Approval-Request: <id>`.
 - **Never name another owner to get past a refusal.** It shuts the owner out, drops the rows they added
-  to core's tables, and cannot be undone. Ask the owner.
-- **A module brings its own tables**: copy none, extend one with `"extend": true`. `z0 init` lists [sign-in](docs/identity.md#install), mail, audit, settings and z0 UI.
-- To change a table in force, `POST /decision_versions` `{"decision_id", "table"}`, then activate. A version is never edited; a rollback activates
-  an old one. Never write them with SQL.
-- **A rule about the record an edge names** counts it in an input ([aggregates](docs/policy-reference.md#the-record-in-an-aggregate)). The table
-  above lets ann record a payment of her own invoice. These two members refuse that; whoever may pay needs a row of the invoice's table
-  to read it:
+  to core's tables, and cannot be undone.
+- **A module brings its own tables**, in force at once: [sign-in](docs/identity.md#install), mail, audit, settings, z0 UI.
+- **Name the operations in each row**: one that names none opens the next action too.
+- **A rule about the record an edge names** counts it in an input ([aggregates](docs/policy-reference.md#the-record-in-an-aggregate)). By the rule
+  of the test ann may record a payment of her own invoice. These two members refuse that; whoever may pay needs a row to read the invoice:
 
 ```json
 {"inputs": [{"name": "mine", "value": {"count": {"resource": "invoice", "where": {"all": [
@@ -85,7 +71,7 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 
 - **"Not whoever wrote it"** is a row too, with `Writers()` on the resource. The first row refuses a refund to whoever wrote the payment, their
   agent included ([writers](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record)). Whoever may refund
-  needs a row to `get` and `refund`, like the second:
+  needs a row to `get` and `refund`, like the second. With `patch` in it, [one row more](docs/policy.md#what-a-row-may-say):
 
 ```json
 {"rows": [{"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "refund"},
@@ -95,38 +81,37 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 ```
 
 - `$request.kind` tells a `person` from an `agent` or a `service`. "Only a person" is a deny row with `ne` `"person"`.
-  Outside `/mcp`, an AI with a person's token passes as that person ([auth](docs/auth.md)).
+  An AI with a person's token on the API passes for them ([auth](docs/auth.md)).
 - A 403 names the deny `row` that fired: change the request or the table, not the code.
 
 ## Steps, edges, effects
 
-- A step of a record is a declared action. `refund` is `POST /payments/{id}/refund`, with its own scope (`payments:refund`), and rows read its
-  name in `$request.action`. A PATCH that makes the same step *is* that action. `Strict()` leaves no other way
+- A step of a record is a declared action. `refund` is `POST /payments/{id}/refund`, with its own scope (`payments:refund`), and rows read it
+  in `$request.action`. A PATCH that makes the same step *is* that action. `Strict()` leaves no other way
   ([actions](docs/schema.md#actions)).
 - `HighImpact()` marks what pays, deletes or sends outside, so a client asks its person first. It refuses nothing.
 - An edge `invoice` makes the field `invoice_id`: do not declare it. A body that names a record the caller cannot get is a 400
   `unknown_reference`.
-- A check no row can say is a [Hook](docs/schema.md#hooks). It runs in the transaction and may run again: no mail, no HTTP call. Those go in a
+- A check no row can say is a [Hook](docs/schema.md#hooks). It may run twice: no mail, no HTTP call. Those go in a
   handler of `z0.WithPlugin`, run after the commit, at least once ([outbox](docs/outbox.md)).
 
 ## What a client meets
 
 - A write to a record needs `If-Match` with the `ETag` it read: 428 without, 412 when stale. Never fill it in on the
-  server: who forgot it would overwrite unseen changes. To retry safely, send an `Idempotency-Key`.
-- An unknown query parameter is a 400. A record the caller may not see is a 404. The next page is in
-  the `Link` header.
-- With `Accept: application/vnd.z0+json`, a record lists its `_controls`. One the user may not use now is absent: build no URL
+  server. To retry safely, send an `Idempotency-Key`.
+- A record the caller may not see is a 404. The next page is in the `Link` header.
+- With `Accept: application/vnd.z0+json`, a record lists its `_controls`, those the user may use now: build no URL
   ([hypermedia](docs/hypermedia.md#6-controls)). `GET /catalogue.json` lists every operation.
 
 ## When it does not start
 
-- *does not match the declarations*: apply the migration. `Z0_SCHEMA_CHECK=warn` only hides the fault.
+- *does not match the declarations*: apply the migration.
 - *let a request with no user in*: add a sign-in ([auth](docs/auth.md)).
 
 ## Test
 
-`Z0_TEST_PG` names a PostgreSQL 18 whose user may create databases (in `.env` after `z0 init`); with none, the tests fail. `z0.WithActor` sets no kind: to test a row on
-`$request.kind`, give `z0.WithAuth` a verifier of the test. In package `main`:
+`Z0_TEST_PG` names a PostgreSQL 18 whose user may create databases (in `.env` after `z0 init`). `z0.WithActor` sets no kind: to test a row on
+`$request.kind`, give `z0.WithAuth` a verifier of the test. `z0.WithSeed` puts rules in force for a test. In package `main`:
 
 ```go
 package main
@@ -147,6 +132,18 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(pgtest.Run(m)) }
 
+const rules = `[{"name": "i", "resource": "invoice", "table": {
+  "hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+  "rows": [{"key": "test", "then": {"effect": "allow"}, "when": {"field": "$request.action", "in": ["create", "get"]}}]}},
+ {"name": "p", "resource": "payment", "table": {
+  "hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
+  "rows": [
+    {"key": "refunded-stays", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "refunded"}]}},
+    {"key": "own", "then": {"effect": "allow"}, "when": {"all": [
+      {"field": "$request.action", "in": ["get", "list", "create", "patch", "delete", "refund"]},
+      {"field": "created_by", "eq": {"ref": "$actor.id"}}]}}]}}]`
+
 func TestRefund(t *testing.T) {
 	var tables []string
 	files, _ := filepath.Glob("z0/migrations/*.sql")
@@ -159,7 +156,7 @@ func TestRefund(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	app, err := z0.New(schema.All, z0.WithSeed(seed), z0.WithPool(pool))
+	app, err := z0.New(schema.All, z0.WithSeed([]byte(rules)), z0.WithPool(pool))
 	if err != nil {
 		t.Fatal(err)
 	}

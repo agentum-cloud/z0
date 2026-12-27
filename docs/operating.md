@@ -297,8 +297,8 @@ SELECT t.what, t.which, coalesce(u.email, t.who, 'no person') AS "written by", t
 cat ../look.sql | docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1'
 ```
 
-"No person" is the start, a module or somebody at the database, and the names and times are rows as well, which can be written. So go by what it says: hold the rules against `policy/seed.json`, and read
-what you do not know, by `SELECT "table" FROM decision_versions WHERE id::text = 'its version'` or `SELECT definition FROM flow_versions WHERE id::text = 'its version'`. End what is not yours, by the same command:
+"No person" is the start, a module or somebody at the database, and the names and times are rows as well, which can be written. So go by what it says: ask the owners which rule they chose for each resource, and read
+what they do not know, by `SELECT "table" FROM decision_versions WHERE id::text = 'its version'` or `SELECT definition FROM flow_versions WHERE id::text = 'its version'`. End what is not yours, by the same command:
 
 | Not yours | What ends it |
 |---|---|

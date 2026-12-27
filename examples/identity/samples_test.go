@@ -28,7 +28,6 @@ import (
 
 var (
 	ctx    = context.Background()
-	seed   []byte
 	schema struct{ All []z0.Interface }
 	_      = os.Getenv
 	_, _   = hex.DecodeString("")

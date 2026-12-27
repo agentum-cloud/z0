@@ -69,6 +69,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   Whoever may write a record and not read it, by the rows, has no control in the answer: a step that hides the record from its writer answers 200 with none. A client that only writes, and goes on by the controls, needs a row that lets it read.
   A token without the scope to read is no such thing: its answers have the controls it has the scopes for.
 - z0 UI: what z0 stamps on every record stands closed under "About this record"; on a phone a message has a place of its own, and lies over nothing.
+- **`z0 init` writes no file of rules.** Nobody may use the invoices of a new application, its owner neither, until they have opened them and chosen who may: the start says so, and the menu, and the 403. The rule is data in the application from the first one on.
+  - **An application that was made before stays as it is.** Its `policy/seed.json` and the `z0.WithSeed` in its `main.go` do what they did, and nothing that is in force changes by the upgrade, with the file, with a changed one or without it. You may take both away.
+  - `z0.WithSeed` stays, for a test, for the rows a `Need` asks for, for rows added to the table of a module, for the first records of one, and for a ready-made package of modules ([docs/policy-reference.md](docs/policy-reference.md#a-seed-document)). The first people are invited by it, as before ([docs/identity.md](docs/identity.md#several-people-from-the-first-start)).
+  - [AGENTS.md](AGENTS.md) and [docs/start.md](docs/start.md) teach it so: an AI writes a rule, proves it by a test, saves it in the application and stops, and a person puts it in force.
+- The lines of a start on what is closed say that an owner puts a table in force, and with screens there is one line more, for the resources of your own: `z0: nobody may use invoices yet: an owner opens /app and chooses who may`.
 - `z0 init` makes an invoice with a customer, by whom it is called, and no number that somebody has to invent. What is approved stays as it is. An application that was made before stays as it is.
 - A create that a table refuses for the sign-in is answered with the 401 that asks for a newer or a stronger one, also where a row beside it reads the new record, as every other write was; and the document keeps its control. It was a plain 403 ([docs/policy-reference.md](docs/policy-reference.md#step-up)).
 - The 403 of a resource with no table in force says so to whoever is signed in, over REST, in a batch and over MCP: no rule is in force, a draft of its table may be saved, and a person puts it in force; with no owner declared yet, that one has to be first, and how. It said "a policy refused the request", as a table that refuses does. The code is `forbidden` still, with no `decision` and no `row`
@@ -89,6 +94,9 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Fixed
 
+- Our samples of "nobody approves what they wrote" have two rows more beside `not-your-own`: the step stands alone (`approved-by-the-step-alone`), and what is approved stays (`approved-stays`), as the rules that the screen makes have them.
+  They are in [docs/policy.md](docs/policy.md#what-a-row-may-say), [docs/policy-reference.md](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record), [docs/start.md](docs/start.md) and the examples.
+  **If you copied such a rule from us before,** save a version of it with both rows, for each step that somebody else than the writer takes, and put it in force.
 - `contrib/audit`: `audit.SQL`, and with it `go run ./z0/trail` of what `z0 init` makes, takes a resource with an edge to one of a module, `identity.User` for example. It said that the target is not a declared resource.
 - A rule that asks for a department says again that an approval is needed: a count of one's own memberships with one more test, `team` is `accounting`, took `_approvable` and `"approvable": true` away from whoever may read their own memberships alone, and with them "Ask for approval" in z0 UI.
   A row that lets people read their own records is enough now, also for a sum and a list of values ([docs/policy-example.md](docs/policy-example.md#departments), a rule by department as it is written).

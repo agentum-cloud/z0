@@ -87,8 +87,9 @@ func blocksOf(page string) [][2]string {
 }
 
 // TestTheStartPageRuns: what z0 init makes becomes the app of docs/start.md by the blocks of the page alone, in their order: its Go file, the migration,
-// its rules, each command, each row where the page adds it, the flow; and each answer the page shows is the one the command before it printed. Five
-// things differ: Docker is not asked (TestAStrangerStartsAnApplication does), what the page does on the screen is done by the API, the app has another
+// its rule, each command, each row where the page adds it, the flow; and each answer the page shows is the one the command before it printed. Five
+// things differ: Docker is not asked (TestAStrangerStartsAnApplication does), what the page does on the screen is done by the API (TestTheFirstMinutesInABrowser
+// has the first choice, and TestTheRulesOfThePagesAreThoseOfTheScreen of contrib/ui holds the rule to the screen), the app has another
 // address and other people, the wait of the flow is a second in place of 20, and the agent of the page is a call of the MCP server. Beside the page it
 // asks that what the page calls closed is closed. It needs a PostgreSQL, an inbox, curl and jq.
 func TestTheStartPageRuns(t *testing.T) {
@@ -108,6 +109,8 @@ func TestTheStartPageRuns(t *testing.T) {
 	a := api{t, url}
 	ann := a.owner(in, owner, passwords[0][2])
 	bob := a.joins(in, ann, "bob."+owner, passwords[1][2])
+	a.want(403, ann.token, "GET", "/invoices", "")
+	a.chooses(ann, "invoice", eachTheirOwn(t))
 	invoice := func(number string) string {
 		t.Helper()
 		return "/invoices/" + member(t, a.want(201, ann.token, "POST", "/invoices", `{"customer":"`+number+`","issued":"2026-01-15","amount":"150.00"}`), "id")
@@ -131,7 +134,7 @@ func TestTheStartPageRuns(t *testing.T) {
 	}
 	here := strings.NewReplacer("localhost:8080", strings.TrimPrefix(url, "http://"), "owner@example.test", owner, "bob@example.test", "bob."+owner, `"20s"`, `"1s"`,
 		"sleep 30", `until [ "$(as $ANN 'localhost:8080/invoices?customer=Bakery' | jq -r '.items[0].status')" = cancelled ]; do sleep 0.1; done`)
-	printed, rows, answers, useRules, learnt := "", 0, 0, false, false
+	printed, rows, answers, saves, learnt := "", 0, 0, false, false
 	for _, b := range blocks[1:] { // the first is the three commands
 		kind, text := b[0], here.Replace(here.Replace(b[1])) // (twice: what stands for the sleep has the address too)
 		var row struct{ Key string }
@@ -166,35 +169,28 @@ func TestTheStartPageRuns(t *testing.T) {
 			_, stop = m.start(t, exe, dsn, url[strings.LastIndex(url, ":")+1:], over)
 			defer stop()
 		case strings.HasPrefix(text, "claude "):
-		case strings.HasPrefix(text, "["):
-			put(t, filepath.Join(m.dir, "policy", "seed.json"), text)
+		case strings.HasPrefix(text, `{"hit"`):
+			a.chooses(ann, "invoice", text) // on the screen
+			put(t, filepath.Join(m.dir, "rule.json"), text)
 		case kind == "sh":
 			if regexp.MustCompile(`(?m)(^|\s)#`).MatchString(text) {
 				t.Errorf("a comment in a block that is pasted into zsh, which takes none there:\n%s", text)
 			}
-			printed = sh.run(text)
-			useRules = useRules || strings.Contains(text, "use_rules()")
+			if printed = sh.run(text); strings.HasSuffix(text, "save_rule && put_in_force") && !strings.Contains(printed, `"active_version_id"`) {
+				t.Fatalf("the rule is not in force: %s", printed)
+			}
+			saves = saves || strings.Contains(text, "save_rule()")
 		case strings.Contains(text, `"trigger"`):
 			put(t, filepath.Join(m.dir, "flow.json"), text)
 		case row.Key != "":
 			rows++
-			if row.Key == "people-approve" {
-				if made := invoice("A-3"); approves(ann, made) || !approves(bob, made) {
-					t.Error("the agent of ann approves her invoice, or the agent of bob does not")
-				}
-			}
 			if row.Key == "cancel-late" { // the flow has no row of its own, and may not even read the invoice
 				if out := a.want(422, ann.token, "POST", "/flow_runs", `{"flow_id":"`+sh.run("echo $FLOW")+`","record_id":"`+strings.TrimPrefix(invoice("A-0"), "/invoices/")+`"}`); !strings.Contains(out, `"flow_not_allowed"`) {
 					t.Errorf("a flow with no row: %s", out)
 				}
 			}
 			put(t, filepath.Join(m.dir, "row.json"), text)
-			sh.run(`jq --slurpfile row row.json '.[0].table.rows |= $row + .' policy/seed.json > seed.new && mv seed.new policy/seed.json`)
-			if useRules {
-				if out := sh.run("use_rules"); !strings.Contains(out, `"active_version_id"`) {
-					t.Fatalf("the row %s is not in force: %s", row.Key, out)
-				}
-			}
+			sh.run(`jq --slurpfile row row.json '.rows |= $row + .' rule.json > rule.new && mv rule.new rule.json`)
 		default:
 			answers++
 			if !strings.HasSuffix("\n"+printed, "\n"+text) {
@@ -202,20 +198,23 @@ func TestTheStartPageRuns(t *testing.T) {
 			}
 		}
 	}
-	if rows != 3 || answers != 4 || !learnt {
-		t.Errorf("docs/start.md has %d rows and %d answers, want 3 and 4, and the commands that apply the migration: %t; does this test still read it?", rows, answers, learnt)
+	if rows != 2 || answers != 4 || !learnt || !saves {
+		t.Errorf("docs/start.md has %d rows and %d answers, want 2 and 4, the way to save a rule, and the commands that apply the migration: %t; does this test still read it?", rows, answers, learnt)
 	}
 
 	if flow := sh.run("jq -c .steps[0].wait.timeout flow.json"); flow != `"72h"` {
 		t.Errorf("the flow cancels what the agent makes: it waits %s", flow)
 	}
 	last := invoice("A-4")
-	if approves(bob, last) {
-		t.Error("an agent approves after people-approve")
+	if approves(bob, last) || approves(ann, last) {
+		t.Error("an agent approves, and the page says that only a person does")
 	}
-	a.want(403, ann.token, "POST", last+"/cancel", `{}`, "If-Match", `"1"`)
-	a.want(403, ann.token, "DELETE", last, "", "If-Match", `"1"`)
-	if got := sh.run(`jq --arg t "$TABLE" '{decision_id: $t, table: .[0].table}' policy/seed.json | as $BOB ` + url + `/decision_versions -d @- | jq .status`); got != "403" {
+	a.want(403, bob.token, "POST", last+"/cancel", `{}`, "If-Match", `"1"`)
+	a.want(403, bob.token, "DELETE", last, "", "If-Match", `"1"`)
+	if out := a.want(403, bob.token, "PATCH", last, `{"amount":"900.00","status":"approved"}`, "If-Match", `"1"`); !strings.Contains(out, `"approved-by-the-step-alone"`) {
+		t.Errorf("bob changes the amount and approves in one request: %s", out)
+	}
+	if got := sh.run(`jq --arg r "$RULE" '{decision_id: $r, table: .}' rule.json | as $BOB ` + url + `/decision_versions -d @- | jq .status`); got != "403" {
 		t.Errorf("bob saves a version of the rules: %s", got)
 	}
 	a.want(200, bob.token, "POST", last+"/approve", `{}`, "If-Match", `"1"`)

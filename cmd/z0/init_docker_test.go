@@ -124,6 +124,10 @@ func TestAStrangerStartsAnApplication(t *testing.T) {
 	ann, bob, invoice := firstMinutes(t, one.api, one.inbox, one.owner)
 	two.serves()
 	lan := two.api.owner(two.inbox, two.owner, "eleven red umbrellas")
+	if out := two.api.want(403, lan.token, "GET", "/invoices", ""); !strings.Contains(out, "no rule is in force for invoice") {
+		t.Errorf("the second application of the name has the rule of the first: %s", out)
+	}
+	two.api.chooses(lan, "invoice", eachTheirOwn(t))
 	if list := two.api.want(200, lan.token, "GET", "/invoices", ""); strings.Contains(list, "A-1") {
 		t.Errorf("the second application of the name has the records of the first: %s", list)
 	}
@@ -151,8 +155,8 @@ func TestAStrangerStartsAnApplication(t *testing.T) {
 		}
 	}
 	one.serves()
-	bob = one.api.signIn(bob.email, bob.password) // a token holds the actions there were when it was made
-	one.api.want(200, bob.token, "POST", mine+"/cancel", `{}`, "If-Match", `"1"`)
+	one.api.want(403, one.api.signIn(bob.email, bob.password).token, "POST", mine+"/cancel", `{}`, "If-Match", `"1"`) // the rule in force does not know the action
+	one.api.want(200, one.api.signIn(one.owner, ann.password).token, "POST", mine+"/cancel", `{}`, "If-Match", `"1"`)
 
 	for name, want := range map[string]int{"localhost": 200, "evil.example": 403} { // a page of another site, whose name is made this machine's
 		api{t, string(one.inbox)}.want(want, "", "GET", "/api/v1/messages", "", "Host", name)

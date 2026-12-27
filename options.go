@@ -83,10 +83,15 @@ type config struct {
 
 // closedNote is the line of assemble, which ddl, migrate and generate do not run because they serve nothing: a resource with no table
 // in force answers every request with a refusal, and the line names these resources (their URL names) and how to give them a table.
-func closedNote(names string, stderr io.Writer) {
-	if names != "" {
-		_, _ = fmt.Fprintf(stderr, "z0: closed, no table: %s\n  every request to them is refused; to open them write a permission table for each "+
-			"(docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` puts the first tables in force)\n", names)
+// own are those among them that the application itself declares, and pages where an owner of it chooses who may use them, "" when there is no such place: in
+// everyday words, for whoever starts a new application and wonders where it is.
+func closedNote(closed, own []string, pages string, stderr io.Writer) {
+	if len(closed) > 0 {
+		_, _ = fmt.Fprintf(stderr, "z0: closed, no table: %s\n  every request to them is refused, until an owner puts a permission table in force for each "+
+			"(docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` declares the owner, and opens z0's own)\n", strings.Join(closed, ", "))
+	}
+	if len(own) > 0 && pages != "" {
+		_, _ = fmt.Fprintf(stderr, "z0: nobody may use %s yet: an owner opens %s and chooses who may\n", strings.Join(own, ", "), pages)
 	}
 }
 

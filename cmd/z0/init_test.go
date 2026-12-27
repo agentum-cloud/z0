@@ -111,7 +111,7 @@ func TestInitExitCodes(t *testing.T) {
 		"here, with resources":     {map[string]string{"go.mod": gomod, "z0/x": ""}, nil, "z0 already exists"},
 		"here, with secrets":       {map[string]string{"go.mod": gomod, ".env": "A=1"}, nil, ".env already exists"},
 		"here, as another module":  {map[string]string{"go.mod": gomod}, []string{"--module", "example.com/other"}, "go.mod says example.com/mine"},
-		"here, by a dot":           {map[string]string{"go.mod": gomod, "policy/x": ""}, []string{"."}, "policy already exists"},
+		"here, by a dot":           {map[string]string{"go.mod": gomod, "deploy.go/x": ""}, []string{"."}, "deploy.go already exists"},
 		"in no directory there is": {nil, []string{"none/shop"}, "none"},
 	} {
 		t.Run(name, func(t *testing.T) {

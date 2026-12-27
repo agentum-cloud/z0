@@ -18,7 +18,7 @@ send, err := mail.SMTP(os.Getenv("SMTP_URL"), os.Getenv("MAIL_FROM"), id.MailTex
 if err != nil { log.Fatal(err) }
 _, mailPlugin := mail.New(send) // contrib/mail: nobody can prove an address, so nobody can log in, without it
 z0.Run(schema.All, id.Plugin(), mailPlugin, // the plugin brings the module's types; declare your own User, below, to add fields
-    z0.WithSeed(seed), z0.WithKeyEncryptionKey(kek), // seed: the rules of your own resources; the module brings those of its own (docs/identity.md, "The first tables")
+    z0.WithKeyEncryptionKey(kek), // the module brings the rules of its resources (docs/identity.md, "The first tables"); those of your own an owner puts in force
     z0.WithAuth("https://api.example.com", id.Verify, id.Issuer()))
 ```
 

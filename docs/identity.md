@@ -45,15 +45,15 @@ z0.Run(schema.All,
 	mailPlugin,
 	z0.WithAuth(address, id.Verify, id.Issuer()),
 	z0.WithKeyEncryptionKey(kek),
-	z0.WithSeed(seed), // who may do what with your own resources
 )
 ```
 
 `go run . migrate diff sign-in` writes the tables of both modules and their SQL into your next migration; apply it with your tool. On your own machine
 `go run . ddl | psql "$DATABASE_URL"` makes the whole database instead, with `APP_KEK` set.
 
-- **Your seed is about your own data alone.** The rules of the accounts, the keys, the logins and the mail come with the modules: ["The first tables"](#the-first-tables).
-  You copy none of them. To let somebody do more, add a row with an entry marked `extend`; to say all of it yourself, give a table of your own.
+- **The rules of the accounts, the keys, the logins and the mail come with the modules:** ["The first tables"](#the-first-tables). You copy none of them.
+  An owner changes one as any other rule. To begin with a row more, give `z0.WithSeed` an entry marked `extend`; to say all of it yourself, a table of your own.
+- **Who may use your own resources** is no part of the program: they are closed until an owner has chosen a rule for each ([policy.md](policy.md#the-first-policy)).
 - **An application that runs already** adds the lines too: the first start with them puts their tables in force ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). `Z0_OWNER`
   is an address of mail from then on. With an `Issuer` there is one step more: "The pages, added to an application that runs already", below.
 - **A field of your own** on the user: `type User struct { z0.Schema; identity.User }` in your schemas takes the place of the module's. Hold `z0.Schema` as well,
@@ -89,14 +89,17 @@ added: without it invitations are mailed and accepted, and one that nobody answe
 
 ### Several people from the first start
 
-Put their invitations into the seed, `policy/seed.json` in what `z0 init` makes. The first start makes them, and each person gets the mail with the link:
+Give their invitations to `z0.WithSeed`. In what `z0 init` makes they are a file `people.go`, and `main.go` gets `z0.WithSeed([]byte(people))` beside `z0.WithSeed(d.client())`.
+The first start makes them, and each person gets the mail with the link:
 
-```json
-[{"name": "the-deploy-invites", "resource": "invitation", "extend": true, "table": {"rows": [
+```go
+package main
+
+const people = `[{"name": "the-deploy-invites", "resource": "invitation", "extend": true, "table": {"rows": [
   {"key": "the-deploy-invites", "then": {"effect": "allow"}, "when": {"all": [
     {"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "create"}]}}]}},
  {"name": "invite-bob", "resource": "invitation", "record": {"email": "bob@example.test"}},
- {"name": "invite-cy", "resource": "invitation", "record": {"email": "cy@example.test"}}]
+ {"name": "invite-cy", "resource": "invitation", "record": {"email": "cy@example.test"}}]`
 ```
 
 - **Only the first start on a database reads them.** Whoever comes later, and whoever let the seven days pass, is invited by the owner.

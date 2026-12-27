@@ -4,6 +4,7 @@
 // The pictures of the first day with what `z0 init` makes, for a person to look at: Z0_UI_PICTURES=<folder> with TestTheFirstMinutesInABrowser of cmd/z0. They are no
 // test: nothing compares them.
 import type { Page } from '@playwright/test'
+import { choice, heading, putInForce, readIt } from './choose'
 import { comeIn, firstInvoice, firstSignIn, inviteByPage, main, menu, owner, smallOnes, toast } from './first'
 import { call, expect, test } from './page'
 import { fill } from './people'
@@ -37,6 +38,15 @@ test('the first day', async ({ page, browser, watch }) => {
   test.setTimeout(600_000)
   watch.forgive(/./)
   await firstSignIn(page)
+  await expect(heading(page, 'Invoices are not open yet', 2)).toBeVisible()
+  await take(page, 'invoices-closed')
+  await take(page, 'menu-owner-closed', withSystem)
+  await page.goto('/app/decisions/new?resource=invoice')
+  await expect(choice(page, 'Each their own')).toBeVisible()
+  await take(page, 'invoices-choose', async () => choice(page, 'Each their own').click(), true)
+  await readIt(page)
+  await take(page, 'invoices-read', undefined, true)
+  await putInForce(page)
   await page.goto('/app/invoices/new')
   await take(page, 'invoice-new', async () => fill([field(page, 'Customer'), 'Florist'], [field(page, 'Amount'), '1,250']).then(() => field(page, 'Customer').focus()))
   await page.goto('/app/invoices')

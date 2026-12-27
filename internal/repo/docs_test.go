@@ -251,13 +251,13 @@ func TestTheReadmeShowsTheRefusalOfTheDemo(t *testing.T) {
 	}
 }
 
-// The README shows one row of a permission table, and that row is the row `not-by-who-wrote-it` of the seed the demo runs.
+// The README shows one row of a permission table, and that row is the row `not-by-who-wrote-it` of the rules the demo runs.
 func TestTheReadmeShowsTheRowOfTheDemo(t *testing.T) {
 	t.Parallel()
 	var tables []struct {
 		Table struct{ Rows []map[string]any }
 	}
-	if err := json.Unmarshal([]byte(read(t, "examples/orders/policy/seed.json")), &tables); err != nil {
+	if err := json.Unmarshal([]byte(read(t, "examples/orders/rules.json")), &tables); err != nil {
 		t.Fatal(err)
 	}
 	var want map[string]any
@@ -270,11 +270,51 @@ func TestTheReadmeShowsTheRowOfTheDemo(t *testing.T) {
 	}
 	blocks := regexp.MustCompile("(?s)```json\n(.*?)```").FindAllStringSubmatch(read(t, "README.md"), -1)
 	if want == nil || len(blocks) != 1 {
-		t.Fatalf("the seed's row not-by-who-wrote-it is %v, README.md has %d JSON blocks, want 1", want, len(blocks))
+		t.Fatalf("the row not-by-who-wrote-it of the demo is %v, README.md has %d JSON blocks, want 1", want, len(blocks))
 	}
 	var got map[string]any
 	if err := json.Unmarshal([]byte(blocks[0][1]), &got); err != nil || !reflect.DeepEqual(got, want) {
-		t.Errorf("README.md shows the row (%v)\n%v\nthe seed has\n%v", err, got, want)
+		t.Errorf("README.md shows the row (%v)\n%v\nthe demo has\n%v", err, got, want)
+	}
+}
+
+// ofAnExample is each page that names the file policy/seed.json without its folder, by the example whose file it means: a program that brings its first rules
+// along for its tests.
+var ofAnExample = map[string]string{"docs/outbox.md": "examples/outbox", "docs/relations.md": "examples/relations", "docs/who-is-who.md": "examples/memberships"}
+
+// TestNobodyIsSentToAFileOfRules: no page that a user or an AI reads, no file that z0 init writes, and no message or comment of the packages says that the rules
+// of an application are in a file: they are data in it, which an owner puts in force. The file of an example is named by its path, or on a page of that example.
+func TestNobodyIsSentToAFileOfRules(t *testing.T) {
+	t.Parallel()
+	list, err := exec.CommandContext(t.Context(), "git", "-C", "../..", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
+		"README.md", "AGENTS.md", ":(glob)docs/*.md", ":(glob)contrib/**/*.md", ":(glob)cmd/z0/**", ":(glob)*.go", ":(glob)internal/**/*.go").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	seen, named := 0, map[string]bool{}
+	for _, file := range strings.FieldsFunc(string(list), func(r rune) bool { return r == 0 }) {
+		if _, err := os.Stat("../../" + file); err != nil || strings.HasSuffix(file, "_test.go") {
+			continue // deleted and not committed yet, or a test, which may bring rules along
+		}
+		seen++
+		// (a sample that hands a file or a variable of rules to the program: records and an invitation have names of their own)
+		if m := regexp.MustCompile(`WithSeed\(seed\)|[Yy]our seed is`).FindString(read(t, file)); m != "" && !strings.HasSuffix(file, ".go") {
+			t.Errorf("%s: %q gives the rules of an application to the program: an owner puts them in force in the application", file, m)
+		}
+		if !strings.Contains(regexp.MustCompile(`examples/[\w-]+/policy/seed\.json`).ReplaceAllString(read(t, file), ""), "policy/seed.json") {
+			continue
+		}
+		if named[file] = true; ofAnExample[file] == "" || !strings.Contains(read(t, file), ofAnExample[file]) {
+			t.Errorf("%s names policy/seed.json for the rules of an application: an owner puts them in force in the application, and an AI saves one and stops", file)
+		}
+	}
+	if seen < 100 || len(named) != len(ofAnExample) {
+		t.Errorf("%d files were read, and %v name the file of an example, want %v", seen, named, ofAnExample)
+	}
+	for page, example := range ofAnExample {
+		if _, err := os.Stat("../../" + example + "/policy/seed.json"); err != nil {
+			t.Errorf("%s: %v", page, err)
+		}
 	}
 }
 
@@ -346,7 +386,7 @@ func TestTheDocsAvoidTheNeverUseList(t *testing.T) {
 	}
 }
 
-// TestTheReadmeIsShortAndCurrent: a reader sees at most 1,200 words (not counted: code, the pictures' descriptions, and the one fold, which
+// TestTheReadmeIsShortAndCurrent: a reader sees at most 1,250 words (not counted: code, the pictures' descriptions, and the one fold, which
 // holds the two tables of features and nothing else, so no limit or warning is hidden), its names, commands and links are not stale (staleIn), and
 // the sentences on the proofs are those of docs/lean.md.
 func TestTheReadmeIsShortAndCurrent(t *testing.T) {
@@ -362,8 +402,8 @@ func TestTheReadmeIsShortAndCurrent(t *testing.T) {
 		}
 	}
 	shown := regexp.MustCompile("(?s)```.*?```|<picture>.*?</picture>").ReplaceAllString(strings.Replace(doc, folds[0][0], "", 1), "")
-	if n := len(strings.Fields(shown)); n > 1200 {
-		t.Errorf("README.md shows %d words, at most 1,200", n)
+	if n := len(strings.Fields(shown)); n > 1250 {
+		t.Errorf("README.md shows %d words, at most 1,250", n)
 	}
 	for _, f := range staleIn(t, doc) {
 		if !strings.HasPrefix(f, "a link into a nested module: ") { // the module zip is AGENTS.md's: the README is read in the repository

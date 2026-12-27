@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"flag"
 	"io"
 	"io/fs"
@@ -1375,12 +1376,12 @@ const coreClosed = "decisions, decision_versions, flows, flow_versions, flow_run
 
 // coreNote is the start line of an app without WithRules whose own resources all have a rule: core's resources are closed
 // until a table of theirs is in force.
-const coreNote = "z0: closed, no table: " + coreClosed + "\n  every request to them is refused; to open them write " +
-	"a permission table for each (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` puts the first tables in force)\n"
+const coreNote = "z0: closed, no table: " + coreClosed + "\n  every request to them is refused, until an owner " +
+	"puts a permission table in force for each (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` declares the owner, and opens z0's own)\n"
 
 // serveNote is coreNote of a served app: serve runs the flow engine, a handler, so core's outbox_message resource is listed first of core's.
-const serveNote = "z0: closed, no table: outbox_messages, " + coreClosed + "\n  every request to them is refused; to open them write " +
-	"a permission table for each (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` puts the first tables in force)\n"
+const serveNote = "z0: closed, no table: outbox_messages, " + coreClosed + "\n  every request to them is refused, until an owner " +
+	"puts a permission table in force for each (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` declares the owner, and opens z0's own)\n"
 
 // TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt: it starts (serve and mcp too), says on stderr which resources are closed and how
 // to give them a rule, and nothing is refused at start any more.
@@ -1414,6 +1415,90 @@ func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
 	defer a.Close()
 	if want := "z0: closed, no table: alphas, bares, " + coreClosed + "\n"; strings.Count(e.String(), want) != 1 {
 		t.Errorf("the start line is not %q once: %q", want, e.String())
+	}
+}
+
+// TestTheStartSaysWhoOpensWhatNobodyMayUse: in everyday words the start names the resources of the application itself that have no rule, and the page where an
+// owner chooses who may use them; none of z0 or of a plugin, and nothing where there is no such page, no owner, or a rule for each. It is said as it is once the plugins have started, and an
+// owner who was declared before this start is one.
+func TestTheStartSaysWhoOpensWhatNobodyMayUse(t *testing.T) {
+	t.Parallel()
+	verify := func(context.Context, string) (Principal, error) { return Principal{}, ErrInvalidToken }
+	_, pages := WithPlugin(Plugin{Name: "screens", Pages: func(http.Handler) http.Handler { return http.NotFoundHandler() }, PagesPrefix: "/app",
+		Session: Session{Cookie: "__Host-s", Login: "/login", Verify: verify}, Routes: []Route{{Method: "GET", Path: "/login", ID: "get_login", Summary: "The login", Public: true, Handler: http.NotFoundHandler()}}})
+	_, module := WithPlugin(Plugin{Name: "module", Schemas: []Interface{Bare2{}}})
+	auth, schemas := WithAuth(authRes, verify, "https://idp.test"), []Interface{Alpha{}, Bare{}}
+	all := []Interface{Alpha{}, Bare{}, Bare2{}}
+	for name, c := range map[string]struct {
+		owner string
+		opts  []Option
+		want  string
+	}{
+		"two of its own":      {"ann", []Option{pages, module, auth}, "z0: nobody may use alphas, bares yet: an owner opens /app and chooses who may\n"},
+		"under a prefix":      {"ann", append(allowTables(Alpha{}), pages, module, auth, WithBasePath("/shop")), "z0: nobody may use bares yet: an owner opens /shop/app and chooses who may\n"},
+		"a rule for each":     {"ann", append(allowTables(Alpha{}, Bare{}), pages, module, auth), ""},
+		"no page":             {"ann", []Option{module, auth}, ""},
+		"nobody who may open": {"", []Option{pages, module, auth}, ""},
+	} {
+		var e syncBuffer
+		cfg := newConfig(append(c.opts, pgStore(t, all, c.opts...)))
+		a, err := newApp(context.Background(), resourcesOf(t, append(slices.Clone(schemas), cfg.pluginSchemas...)...), envOf("Z0_OWNER", c.owner), &e, cfg)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		a.Close()
+		if got := e.String(); strings.Count(got, "nobody may use") != strings.Count(c.want, "nobody may use") || !strings.Contains(got, c.want) || !strings.Contains(got, "z0: closed, no table: ") {
+			t.Errorf("%s: the start says %q, want %q", name, got, c.want)
+		}
+	}
+
+	opts := []Option{pages, module, auth}
+	store := pgStore(t, all, opts...)
+	start := func(owner string, more ...Option) string {
+		t.Helper()
+		var e syncBuffer
+		cfg := newConfig(append(append(slices.Clone(opts), store), more...))
+		a, err := newApp(context.Background(), resourcesOf(t, append(slices.Clone(schemas), cfg.pluginSchemas...)...), envOf("Z0_OWNER", owner), &e, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		a.Close()
+		return e.String()
+	}
+	if got := start("ann"); !strings.Contains(got, "nobody may use alphas, bares yet") {
+		t.Errorf("the start that declares the owner: %q", got)
+	}
+	if got := start(""); !strings.Contains(got, "nobody may use alphas, bares yet") {
+		t.Errorf("a start after it that names no owner: %q", got)
+	}
+	_, opens := WithPlugin(Plugin{Name: "opens", Start: func(ctx context.Context) error {
+		ann, ids := As(Principal{Actor: "ann", Kind: KindPerson}), [2]string{}
+		if err := Do(ctx, ann, func(tx Tx) error {
+			d, err := tx.Create("decision", map[string]any{"name": "bare", "resource": "bare"})
+			if err != nil {
+				return err
+			}
+			v, err := tx.Create("decision_version", map[string]any{"decision_id": d["id"], "table": tableOf("[" + allowRow + "]")})
+			if err == nil {
+				ids = [2]string{d["id"].(string), v["id"].(string)}
+			}
+			return err
+		}); err != nil {
+			return err
+		}
+		return Do(ctx, ann, func(tx Tx) error {
+			_, err := tx.Action("decision", ids[0], "activate", map[string]any{"active_version_id": ids[1]})
+			return err
+		})
+	}})
+	if got := start("", opens); !strings.Contains(got, "nobody may use alphas yet") || strings.Contains(got, "bares") {
+		t.Errorf("a start whose plugin puts a table in force: %q", got)
+	}
+	var e syncBuffer
+	_, fails := WithPlugin(Plugin{Name: "fails", Start: func(context.Context) error { return errors.New("not today") }})
+	cfg := newConfig(append(slices.Clone(opts), store, fails))
+	if _, err := newApp(context.Background(), resourcesOf(t, append(slices.Clone(schemas), cfg.pluginSchemas...)...), envOf("Z0_OWNER", "ann"), &e, cfg); err == nil || strings.Contains(e.String(), "opens /app") {
+		t.Errorf("a start that is refused sends nobody to its pages: %v, %q", err, e.String())
 	}
 }
 

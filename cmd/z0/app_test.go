@@ -343,6 +343,40 @@ func (a api) owner(in inbox, email, password string) person {
 	return a.signIn(email, password)
 }
 
+// eachTheirOwn is the table that the screen makes of its rule "Each their own" for the invoice of z0 init (TestTheRulesOfThePagesAreThoseOfTheScreen of contrib/ui).
+func eachTheirOwn(t testing.TB) string {
+	t.Helper()
+	b, err := os.ReadFile("testdata/each-their-own.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+// chooses is an owner who puts a rule in force for a resource by the requests of the screen: the rule, where there is none yet, a version of it, and the yes.
+func (a api) chooses(owner person, resource, table string) {
+	a.t.Helper()
+	var list struct {
+		Items []struct {
+			ID      string
+			Version int
+		}
+	}
+	if err := json.Unmarshal([]byte(a.want(200, owner.token, "GET", "/decisions?resource="+resource, "")), &list); err != nil {
+		a.t.Fatal(err)
+	}
+	if len(list.Items) == 0 {
+		made := a.want(201, owner.token, "POST", "/decisions", `{"name":"who-may-use-`+resource+`s","resource":"`+resource+`"}`)
+		list.Items = append(list.Items, struct {
+			ID      string
+			Version int
+		}{member(a.t, made, "id"), 1})
+	}
+	d := list.Items[0]
+	version := member(a.t, a.want(201, owner.token, "POST", "/decision_versions", `{"decision_id":"`+d.ID+`","table":`+table+`}`), "id")
+	a.want(200, owner.token, "POST", "/decisions/"+d.ID+"/activate", `{"active_version_id":"`+version+`"}`, "If-Match", fmt.Sprintf(`"%d"`, d.Version))
+}
+
 // joins is somebody whom by invites, and who takes the invitation by the link in the mail.
 func (a api) joins(in inbox, by person, email, password string) person {
 	a.t.Helper()

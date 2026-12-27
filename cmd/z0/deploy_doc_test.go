@@ -76,30 +76,22 @@ func (a api) putTable(p person, change func(table map[string]any)) {
 	a.t.Helper()
 	var list struct {
 		Items []struct {
-			ID, ActiveVersionID string
-			Version             int
+			Active string `json:"active_version_id"`
 		}
 	}
-	read := func(path string, v any) {
-		a.t.Helper()
-		if err := json.Unmarshal([]byte(strings.ReplaceAll(a.want(200, p.token, "GET", path, ""), "active_version_id", "ActiveVersionID")), v); err != nil {
-			a.t.Fatal(err)
-		}
+	if err := json.Unmarshal([]byte(a.want(200, p.token, "GET", "/decisions?resource=invoice", "")), &list); err != nil || len(list.Items) != 1 {
+		a.t.Fatalf("the decisions of the invoice: %+v, %v", list, err)
 	}
-	read("/decisions?resource=invoice", &list)
-	if len(list.Items) != 1 {
-		a.t.Fatalf("the decisions of the invoice: %+v", list)
-	}
-	d := list.Items[0]
 	var version struct{ Table map[string]any }
-	read("/decision_versions/"+d.ActiveVersionID, &version)
+	if err := json.Unmarshal([]byte(a.want(200, p.token, "GET", "/decision_versions/"+list.Items[0].Active, "")), &version); err != nil {
+		a.t.Fatal(err)
+	}
 	change(version.Table)
-	body, err := json.Marshal(map[string]any{"decision_id": d.ID, "table": version.Table})
+	table, err := json.Marshal(version.Table)
 	if err != nil {
 		a.t.Fatal(err)
 	}
-	id := member(a.t, a.want(201, p.token, "POST", "/decision_versions", string(body)), "id")
-	a.want(200, p.token, "POST", "/decisions/"+d.ID+"/activate", `{"active_version_id":"`+id+`"}`, "If-Match", fmt.Sprintf(`"%d"`, d.Version))
+	a.chooses(p, "invoice", string(table))
 }
 
 // TestTheDeployPageRuns: the commands of docs/deploy.md, in their order, take what z0 init makes to a server, a second version with a new field in its place,
@@ -256,6 +248,8 @@ func TestTheDeployPageRuns(t *testing.T) {
 		switch {
 		case strings.Contains(block, "--name shop-1"):
 			ann = at(1).owner(gateInbox(), owner, "a horse of battery staples")
+			at(1).want(403, ann.token, "GET", "/invoices", "")
+			at(1).chooses(ann, "invoice", eachTheirOwn(t))
 			sells(1)
 		case strings.Contains(block, "--name shop-2"):
 			sells(1) // both are up

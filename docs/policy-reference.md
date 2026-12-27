@@ -6,12 +6,10 @@ reads, the fault codes, the warnings of a save, the bounds and what a policy doe
 
 ## The table
 
-An app gives its first tables as a JSON list of `{"name", "resource", "table"}` to `z0.WithSeed(data)`; the examples keep it in `policy/seed.json`. The example table here is the posts table of [policy.md](policy.md#a-permission-table).
+A table is the `table` of a `decision_version`, and its resource is that of the `decision` the version is of ([how it is saved](#changing-a-table)). The example table here is the posts table of [policy.md](policy.md#a-permission-table).
 
-- A table that does not check against the app stops the start.
-- **A seed is the first table of a resource only.** A later change is a new version.
 - A row for the owners reads `$actor.owner` (["What a table sees of the request"](#what-a-table-sees-of-the-request)) and names no id.
-- What several documents may say of one resource, the mark `extend` and first records are under ["A seed document"](#a-seed-document), below.
+- What a module, a test or the first start can bring is under ["A seed document"](#a-seed-document), below.
 
 The parts of a table:
 
@@ -79,7 +77,16 @@ A module asks the table a question with `z0.Allowed` and gets yes or no. The 403
 
 ### A seed document
 
-`WithSeed` may be given more than once: the app's own tables and those of a module that keeps a resource of its own, as `contrib/identity` does for `session`.
+**The rules of an app are in no file**: its owners choose them or have them written while it runs, and they are data in its database. `z0.WithSeed(data)` puts tables in force at the first start, for these:
+
+- first records of a module, as the client that people sign in through, and [first flows](#seed-flows);
+- rows added to the table of a module (`extend`);
+- the rows that a handler's `Need` asks for before the app starts;
+- a test, which has a database of its own;
+- a ready-made package of several modules, which brings its rules with its code ([`app.Seed`](schema.md#4-the-generator), the [example ERP](../examples/erp/README.md)).
+
+`data` is a JSON list of `{"name", "resource", "table"}`. A table that does not check against the app stops the start.
+It is the first table of a resource only: a later start saves a changed one as a version that is not in force. `WithSeed` may be given more than once.
 
 **One table for a resource.** The entries are taken in the order given, and a resource or a name given twice stops the start (exit 2), naming both entries.
 
@@ -115,7 +122,7 @@ every start says so with lines on stderr naming the closed resources; a test of 
 
 ```text
 z0: closed, no table: invoices, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, flow_tasks, approval_requests, approvals
-  every request to them is refused; to open them write a permission table for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` puts the first tables in force)
+  every request to them is refused, until an owner puts a permission table in force for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` declares the owner, and opens z0's own)
 ```
 
 **What the 403 says.** To whoever is signed in the `detail` says that no rule is in force for the resource, and how one gets there: a draft of its table, which a person puts in force.
@@ -128,7 +135,7 @@ table on some resources prints the same lines for the ones with none, for exampl
 
 ```text
 z0: closed, no table: customers, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, flow_tasks, approval_requests, approvals
-  every request to them is refused; to open them write a permission table for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` puts the first tables in force)
+  every request to them is refused, until an owner puts a permission table in force for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` declares the owner, and opens z0's own)
 ```
 
 Reachable whatever the tables, as they are documents and transports, not resources: `/`, `/openapi.json`, `/_explorer`, `/healthz` and
@@ -136,13 +143,14 @@ the MCP `initialize` and `tools/list`.
 
 ## The first policy
 
-z0 ships no policy templates (`z0 init` writes one first table, for its example resource).
+A resource of yours begins closed, and an owner chooses its first rule: on the screen, where z0 UI has five ready-made ones ([ui.md](ui.md#choosing-who-may-use-a-resource)), or by [saving a version](#changing-a-table) through the API or MCP.
+Core has no template and no role. A start puts in force what z0 and the plugins bring for their own resources, and what the program gives to [`WithSeed`](#a-seed-document).
 
 **The owners are declared by the deploy**: `Z0_OWNER` (a comma list), or `<app> init --owner OWNER` for one OWNER, after `<app> ddl` (it needs `DATABASE_URL`).
 
 - OWNER is the actor id as given unless a module turns it into one (`Plugin.OwnerKey and Plugin.OwnerResolve`): `contrib/identity` finds or makes the verified user of an email address.
 - `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2).
-- Until `init --owner` has run nobody may change a table, and the app's own seed tables are in force from the first start.
+- Until `init --owner` has run nobody may change a table.
 - Nothing else writes the owners: the force commands (`policy force-activate`, `settings force`) are gone.
 
 **What the first tables of core let the owners do**, by a row on `$actor.owner`, and nothing else: they manage the two decision resources, the seven of the flows and the two approval resources.
@@ -150,7 +158,7 @@ Of the flows ([flow.md](flow.md)) they author and activate, start a run by hand 
 One yes is asked: the row `a-person-confirms` on `activate` of `decision` and of `flow` ([below](#a-person-confirms-what-an-ai-puts-in-force)).
 An app's own table lets the owners do more by such a row of its own, as `examples/identity` does for its users and invitations, and a hand-over moves it with no edit.
 
-**Tables to copy**: the `policy/seed.json` files of `examples/` and the files of `internal/decision/apptest/testdata/examples`. Copy one and change the resources and the ids. `scopes` are the words no operation names that a `$request.scopes` atom may test.
+**Tables to begin from**: what the screen saves for one of its five, which `GET /decision_versions/{id}` shows, and the examples of [policy-example.md](policy-example.md).
 
 ### Declaring the owners, and a hand-over
 
@@ -207,9 +215,10 @@ A flow that calls a resource nobody seeded keeps a version that is not in force,
 
 The two approval resources, `approval_request` and `approval`, are core's too (see "Approvals" below).
 
-After the first start a table changes through the API like any record:
+A table is written and changed through the API like any record:
 
-1. Create a new version. A version is never edited.
+1. Create a version: `POST /decision_versions` with `{"decision_id", "table"}` and a `reason`. A version is never edited.
+   A resource with no `decision` gets one first: `POST /decisions` with `{"name": "who-may-use-invoices", "resource": "invoice"}`.
 2. `POST /decisions/{id}/activate` with `If-Match` (the revision of the decision) and `{"active_version_id": "<version>"}` puts it in force. No `If-Match` is 428, a stale one 412.
 
 - Only `activate` on the decision moves `active_version_id`: a PATCH or PUT of it is 400 `immutable`.
@@ -1174,12 +1183,22 @@ When an AI agent acts for a person, the write is recorded as `{Actor: person, Vi
 write is a writer, and another person approves. The agent that wrote is a writer too, and so is the agent the approver acts through:
 
 ```json
-{"key": "four-eyes", "when": {"all": [{"field": "$request.action", "eq": "patch"}, {"field": "$new.status", "eq": "approved"},
-  {"field": "$old.status", "ne": "approved"}, {"field": "$request.writers",
-  "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}, "then": {"effect": "deny"}}
+{"key": "four-eyes", "when": {"all": [{"field": "$request.action", "eq": "approve"},
+  {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}, "then": {"effect": "deny"}}
+{"key": "approved-by-the-step-alone", "when": {"all": [{"field": "$request.action", "in": ["create", "update", "patch"]},
+  {"field": "$new.status", "eq": "approved"},
+  {"any": [{"field": "$old.status", "eq": null}, {"field": "$old.status", "ne": "approved"}]}]}, "then": {"effect": "deny"}}
+{"key": "approved-stays", "when": {"all": [{"field": "$request.action", "in": ["update", "patch", "delete"]},
+  {"field": "$old.status", "eq": "approved"}]}, "then": {"effect": "deny"}}
 ```
 
-`TestTheStrictRuleOfTheExample` runs it: Ana's agent drafts and submits, and Ana is refused, the agent is refused, Carol approves; Carol creates, Ana's
+**The three rows go together wherever somebody may also change the record.** The first asks who wrote it before this request, and the others keep what was approved to what was seen:
+
+- **The step stands alone.** A `PATCH` with a new amount and the status `approved` in one is asked about as the action and as the `patch`, and the second row refuses the `patch`.
+  The step alone, by its route or by a `PATCH` of the status, passes.
+- **What is approved stays.** The third row refuses an edit after it, to the writer and to who approved. Where a later state follows, as `paid`, name that too.
+
+`TestTheStrictRuleOfTheExample` runs the first: Ana's agent drafts and submits, and Ana is refused, the agent is refused, Carol approves; Carol creates, Ana's
 agent edits a line, Carol submits, Ana is refused and Dan approves. `TestTheApproversOwnAgentIsCountedByTheExample` runs the agent of the approver.
 There is no row for a relaxation (the person who instructed an agent approving the agent's draft): the set cannot say that every writer is an agent of the approver.
 A company of one person that lets a writer approve leaves the row out, and the set is still kept.

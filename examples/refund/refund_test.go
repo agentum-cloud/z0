@@ -9,7 +9,11 @@ import (
 // The rows of policy/seed.json, said again: a table is put in force whole, so the rows that name the flow are added to these.
 const (
 	clerksRow   = `{"key":"clerks","then":{"effect":"allow"},"when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$request.action","in":["create","get","list","patch"]}]}}`
-	managersRow = `{"key":"managers-approve","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$actor.id","in":["manager"]},{"field":"created_by","ne":{"ref":"$actor.id"}}]}}`
+	managersRow = `{"key":"managers-approve","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$actor.id","in":["manager"]}]}}`
+	aloneRow    = `{"key":"approved-by-the-step-alone","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$new.status","eq":"approved"},{"any":[{"field":"$old.status","eq":null},{"field":"$old.status","ne":"approved"}]}]}}`
+	ownRow      = `{"key":"not-your-own","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}]}}`
+	staysRow    = `{"key":"approved-stays","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$old.status","eq":"approved"},{"field":"$request.token","ne":"run"}]}}`
+	requestRows = clerksRow + "," + ownRow + "," + staysRow + "," + aloneRow + "," + managersRow
 	readRow     = `{"key":"people-read","then":{"effect":"allow"},"when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$request.action","in":["get","list"]}]}}`
 )
 
@@ -18,7 +22,7 @@ const (
 func (w *world) refundFlow(timeout string) string {
 	w.t.Helper()
 	fid, vid := w.flow("refund", refund.Definition(timeout))
-	w.put("refund_request", tableJSON(clerksRow+","+managersRow+`,{"key":"flow","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"$request.action","in":["get","list","hold","release","patch"]}]}}`))
+	w.put("refund_request", tableJSON(requestRows+`,{"key":"flow","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"$request.action","in":["get","list","hold","release","patch"]}]}}`))
 	w.put("payout", tableJSON(readRow+`,{"key":"flow-pays","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"$request.action","eq":"create"},{"field":"$input.settled","gte":1}]}}`,
 		`{"name":"settled","value":{"count":{"resource":"refund_request","where":{"all":[{"field":"id","eq":{"ref":"$record.refund_request_id"}},`+
 			`{"any":[{"field":"status","eq":"approved"},{"field":"amount","lte":100}]}]}}}}`))
@@ -111,7 +115,7 @@ const (
 func TestRefundCompensateAfterWait(t *testing.T) {
 	w := newWorld(t)
 	fid, vid := w.flow("refund", refund.Definition("72h"))
-	w.put("refund_request", tableJSON(clerksRow+","+managersRow+`,{"key":"flow","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"$request.action","in":["get","list","hold","release","patch"]}]}}`))
+	w.put("refund_request", tableJSON(requestRows+`,{"key":"flow","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.id","eq":"`+fid+`"},{"field":"$request.action","in":["get","list","hold","release","patch"]}]}}`))
 	w.put("payout", tableJSON(readRow)) // no row names the flow: the payment is refused
 	w.activate(vid)
 	req := w.make("clerk", "/refund_requests", `{"amount":150,"channel":"web"}`)
@@ -152,5 +156,40 @@ func TestRefundCompensateAfterWait(t *testing.T) {
 	}
 	if code := w.move("admin", "/flow_runs/"+run, "compensate"); code == 200 || len(undos()) != 1 {
 		t.Errorf("compensate of a compensated run: %d", code)
+	}
+}
+
+// TestAManagerApprovesWhatWasAsked: whoever approves the request of somebody else changes nothing of it, in the same request or before it, for they would
+// approve an amount of their own; and what is approved stays, for everybody. The rows of the tests beside the flow are those of the file.
+//
+//testhygiene:serial os.Setenv: the environment is the process's
+func TestAManagerApprovesWhatWasAsked(t *testing.T) {
+	w := newWorld(t)
+	patch := func(who, req, body, version, row string) {
+		t.Helper()
+		if code, m, _ := w.do(who, "PATCH", req, body, "If-Match", version); code != 403 || m["row"] != row {
+			t.Errorf("%s sends %s: %d %v, want 403 %s", who, body, code, m, row)
+		}
+	}
+	for _, rows := range []string{"of the file", "of the tests"} {
+		req := "/refund_requests/" + w.make("clerk", "/refund_requests", `{"amount":150}`)
+		patch("manager", req, `{"amount":9000,"status":"approved"}`, `"1"`, "approved-by-the-step-alone")
+		if got := w.get("clerk", req); got["amount"] != 150.0 || got["status"] != "new" {
+			t.Errorf("the rows %s: after the refusal the request is %v", rows, got)
+		}
+		if code := w.move("manager", req, "approve"); code != 200 {
+			t.Errorf("the rows %s: the manager approves: %d", rows, code)
+		}
+		for _, who := range []string{"clerk", "manager"} {
+			patch(who, req, `{"amount":77}`, `"2"`, "approved-stays")
+		}
+		edited := "/refund_requests/" + w.make("clerk", "/refund_requests", `{"amount":150}`)
+		if code, m, _ := w.do("manager", "PATCH", edited, `{"amount":9000}`, "If-Match", `"1"`); code != 200 {
+			t.Fatalf("the rows %s: the manager edits: %d %v", rows, code, m)
+		}
+		if code, m, _ := w.do("manager", "POST", edited+"/approve", "", "If-Match", `"2"`); code != 403 || m["row"] != "not-your-own" {
+			t.Errorf("the rows %s: the manager approves an amount of their own: %d %v", rows, code, m)
+		}
+		w.put("refund_request", tableJSON(requestRows))
 	}
 }

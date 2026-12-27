@@ -57,7 +57,7 @@ func (PointMove) Edges() []z0.Edge {
 func (PointMove) Immutable() bool { return true }
 ```
 
-Add these two tables to the list in `policy/seed.json`:
+These are the rules of the two:
 
 ```json
 [{"name": "cards", "resource": "card", "table": {
@@ -101,7 +101,7 @@ Add these two tables to the list in `policy/seed.json`:
   ]}}]
 ```
 
-Then make the migration and put the rules in force ([how](../AGENTS.md#add-a-resource)).
+Make the migration, and save each `table`: an owner puts it in force ([how](../AGENTS.md#add-a-resource)).
 
 - **Nobody changes or deletes a move**, an owner neither, nor a card.
 - **`not-enough-points` holds for everybody**, an AI and a workflow too. A workflow that gives points needs

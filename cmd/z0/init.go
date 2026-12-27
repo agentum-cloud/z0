@@ -46,7 +46,6 @@ var written = []struct {
 	{"deploy.go", "deploy.go", 0o644},
 	{"z0/schema/invoice.go", "invoice.go", 0o644},
 	{"z0/trail/main.go", "trail.go", 0o644},
-	{"policy/seed.json", "seed.json", 0o644},
 	{"compose.yaml", "compose.yaml", 0o644},
 	{"Dockerfile", "Dockerfile", 0o644},
 	{".env", "env", 0o600},
@@ -163,7 +162,8 @@ func (s starter) create(ctx context.Context) (err error) {
 		say(s.out, "    cd "+s.dir)
 	}
 	say(s.out, "    docker compose up\n\nThen open http://localhost:8080/forgot in Chrome or Firefox, give "+owner+
-		", and take the code from the inbox at http://localhost:8025. Choose a password, and sign in. README.md says the rest.")
+		", and take the code from the inbox at http://localhost:8025. Choose a password, and sign in. "+
+		"Nobody may use the invoices yet: open them, and choose who may. README.md says the rest.")
 	return nil
 }
 

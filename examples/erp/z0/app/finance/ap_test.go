@@ -199,6 +199,9 @@ func billRules(t *testing.T, b *books) {
 	t.Helper()
 	v, other := b.vendor("V1"), b.vendor("V2")
 	ok := b.newBill(v, "10.00", "10.00")
+	if c, out := patch(b.World, b.kim, "/vendor_bills/"+ok, `{"vendor_id":"`+other+`","status":"approved"}`); !erptest.Refused(c, out, "approved-by-the-step-alone") {
+		t.Errorf("kim names another vendor and approves in one request: %d %v", c, out)
+	}
 	if c, out := cited(b.World, b.kim, "/vendor_bills/"+ok, "approve", "", ""); c != 200 {
 		t.Fatalf("approve the bill: %d %v", c, out)
 	}
