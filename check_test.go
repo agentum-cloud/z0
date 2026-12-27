@@ -553,6 +553,9 @@ func TestCheckAsksTheNeedsOfTheTablesThatWillBeInForce(t *testing.T) {
 				t.Errorf("exit %d, want %d: %s", code, want, errs)
 			}
 			tells(t, found, c.wants...)
+			if i := slices.IndexFunc(found, func(line string) bool { return strings.HasSuffix(line, ": ") }); i >= 0 {
+				t.Errorf("a cure is promised and none is given: %q", found[i])
+			}
 			_, err := port(t, u, c.owners, []Interface{Harbour{}}, append([]Option{seedOf(harbourTable)}, c.opts...)...)
 			if (err == nil) != (code == 0) {
 				t.Errorf("check says %d, and the start: %v", code, err)

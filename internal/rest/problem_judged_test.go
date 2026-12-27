@@ -4,6 +4,7 @@
 package rest
 
 import (
+	"fmt"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -55,5 +56,16 @@ func TestOnlyARequestsOwnResourceIsToldToHaveNoRule(t *testing.T) {
 		if got := strings.Contains(w.Body.String(), word); got != c.told || c.actor.Anonymous != (w.Code == 401) {
 			t.Errorf("%s: %d %s; told %t, want %t", name, w.Code, w.Body, got, c.told)
 		}
+	}
+}
+
+// A module's own refusal is an error of its own, with no resource and no row: the 403 has the plain words.
+func TestA403OfARefusalThatIsNotTheTablesHasThePlainWords(t *testing.T) {
+	t.Parallel()
+	w := httptest.NewRecorder()
+	ctx := model.WithActor(t.Context(), model.Actor{ID: "a"})
+	resourceHandler{r: model.Resource{Name: "job"}}.forbidden(w, httptest.NewRequestWithContext(ctx, "GET", "/jobs", nil), fmt.Errorf("not now: %w", model.ErrForbidden))
+	if w.Code != 403 || strings.Contains(w.Body.String(), "no rule is in force") {
+		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
