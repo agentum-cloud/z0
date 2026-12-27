@@ -1929,7 +1929,7 @@ func (Clerk) Fields() []Field {
 	return []Field{String("who").MaxLen(40).Filter(), Bool("lead").Default(false), Int("rank").Default(0)}
 }
 
-// waitsVerify is apVerify with a sign-in by password for n-eve, and a checked token with no scope to approve for n-fay.
+// waitsVerify is apVerify with a sign-in by password for n-eve, a checked token with no scope to approve for n-fay, and one with none to read for n-gus.
 func waitsVerify(ctx context.Context, tok string) (Principal, error) {
 	p, err := apVerify(ctx, tok)
 	switch p.Actor {
@@ -1937,6 +1937,8 @@ func waitsVerify(ctx context.Context, tok string) (Principal, error) {
 		p.Claims = map[string]any{"token_kind": "access", "amr": []string{"pwd"}, "auth_time": time.Now().Unix()}
 	case "n-fay":
 		p.Scopes = []string{"waivers:read"}
+	case "n-gus":
+		p.Scopes = []string{"waivers:create", "waivers:update", "waivers:approve"}
 	}
 	return p, err
 }
@@ -2238,6 +2240,116 @@ func TestAMaskThatReadsWhatItHidesMakesNoStep(t *testing.T) {
 	}
 }
 
+// An empty field that the get shows is told: the condition that shows it is true on what the person sees, and reads nothing that is empty there. So the word on
+// one's own record stays, and the step is said where the empty field refuses it.
+// Law: Controls.word_waits
+func TestAnEmptyFieldOfOnesOwnRecordIsTold(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	get := `{"field":"$request.action","in":["get","list"]}`
+	mask := func(when string) string {
+		return `{"key":"own","when":{"all":[` + get + `,` + when + `]},"then":{"effect":"allow"}},{"key":"others","when":` + get + `,"then":{"effect":"allow","fields":["status","amount","created_by"]}},` +
+			`{"key":"writes","when":{"field":"$request.action","not_in":["get","list"]},"then":{"effect":"allow"}}`
+	}
+	own, owned, needsOwner := `{"field":"created_by","eq":{"ref":"$actor.id"}}`, waDeny("owned", `{"field":"owner","ne":null}`), waDeny("needs-owner", `{"field":"owner","eq":null}`)
+	for name, c := range map[string]struct {
+		who, mask, body string
+		waits           bool     // under the rows that want a vote and refuse an owner
+		refused         []string // under the row that wants an owner
+	}{
+		"one's own, with no owner":          {apBob, own, `{"amount":5}`, true, []string{"approve status allow-waiver needs-owner"}},
+		"one's own, with an owner":          {apBob, own, `{"amount":5,"owner":"n-alice"}`, false, nil},
+		"another's, whose owner is hidden":  {apCarol, own, `{"amount":5}`, false, nil},
+		"another's, who has one":            {apCarol, own, `{"amount":5,"owner":"n-alice"}`, false, nil},
+		"shown while a hidden one is empty": {apBob, `{"field":"later","eq":null}`, `{"amount":5}`, false, nil},
+		"shown by one of two, an empty one": {apBob, `{"any":[` + own + `,{"field":"later","eq":null}]}`, `{"amount":5}`, false, nil},
+	} {
+		f.rules("waiver", "", waEveryone)
+		id := f.make(apBob, "/waivers", c.body)
+		f.rules("waiver", waCounted(""), mask(c.mask), waDeny("needs-a-vote", waLacks(1)), owned)
+		if names, _ := f.waits(c.who, id); slices.Contains(names, "approve") != c.waits {
+			t.Errorf("%s: the document says that %q waits, want the approve %t", name, names, c.waits)
+		}
+		f.rules("waiver", "", mask(c.mask), needsOwner)
+		if got, doc := f.refused(c.who, id); !slices.Equal(got, c.refused) {
+			t.Errorf("%s: the document says %q, want %q: %s", name, got, c.refused, doc)
+		}
+	}
+}
+
+// A token that writes and may not read goes on by the controls of the answer, those that it has the scope for.
+func TestAWriteByATokenThatMayNotReadHasItsControls(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	f.rules("waiver", "", waEveryone)
+	code, b := f.do("n-gus.person", "POST", "/waivers", `{"amount":5}`, "Accept", "application/vnd.z0+json")
+	var doc struct {
+		ID       string
+		Controls map[string]any `json:"_controls"`
+	}
+	if err := json.Unmarshal([]byte(b), &doc); code != 201 || err != nil || doc.Controls["approve"] == nil || doc.Controls["patch"] == nil {
+		t.Fatalf("the answer of the create: %d %s, want its controls", code, b)
+	}
+	if code, b := f.do("n-gus.person", "GET", "/waivers/"+doc.ID, ""); code != 403 {
+		t.Errorf("the token reads: %d %s, want 403", code, b)
+	}
+	if code, b := f.do("n-gus.person", "POST", "/waivers/"+doc.ID+"/approve", "", "If-Match", `"1.z0"`); code != 200 {
+		t.Errorf("the approve that the answer offered: %d %s", code, b)
+	}
+}
+
+// Where one row refuses the record that a step leaves and another row the stored record, the document says no step: which of them the 403 names may hang on what
+// the caller may not see, as on who wrote the record.
+// Law: Controls.refused_tells_nothing_new
+func TestAStepThatTwoRowsRefuseIsNotSaid(t *testing.T) {
+	t.Parallel()
+	f := waApp(t)
+	reads := `{"key":"reads","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["status","amount"]}}`
+	everybody, leads := waAllow("everybody", `{"field":"$actor.present","eq":true}`), waCount("leads", "clerk", `{"field":"lead","eq":true}`)
+	toApproved, fromDraft := waDeny("not-to-approved", `{"field":"status","eq":"approved"}`), waDeny("not-from-draft", `{"field":"status","eq":"draft"}`)
+	cases := map[string]struct {
+		inputs string
+		rows   []string
+		named  int  // how many rows the 403s name, whoever wrote it and whether there is a lead clerk
+		said   bool // by the document
+	}{
+		"one row":            {"", []string{everybody, toApproved}, 1, true},
+		"two rows":           {"", []string{everybody, toApproved, fromDraft}, 1, false},
+		"and a hidden count": {leads, []string{waAllow("with-a-lead", `{"field":"$input.leads","gte":1}`), toApproved, fromDraft}, 1, false},
+		"and none allows it": {"", []string{waAllow("alice", `{"field":"$actor.id","eq":"n-alice"}`), toApproved, fromDraft}, 1, false},
+		"and the writers":    {"", []string{everybody, toApproved, fromDraft, waDeny("alice-wrote", `{"field":"$request.writers","has":"n-alice"}`)}, 2, false},
+	}
+	named := map[string]map[string]bool{}
+	for _, lead := range []bool{false, true} {
+		f.rules("clerk", "", waEveryone)
+		if lead {
+			f.make(apDave, "/clerks", `{"who":"n-dave","lead":true}`)
+		}
+		f.rules("clerk", "", `{"key":"nobody","when":{"field":"$actor.id","eq":"n-nobody"},"then":{"effect":"allow"}}`)
+		for name, c := range cases {
+			for _, writer := range []string{apBob, apAlice} {
+				f.rules("waiver", "", waEveryone)
+				id := f.make(writer, "/waivers", `{"amount":5}`)
+				f.rules("waiver", c.inputs, append([]string{reads}, c.rows...)...)
+				steps, doc := f.refused(apCarol, id)
+				_, row, _, _ := f.approve(apCarol, id)
+				if named[name] == nil {
+					named[name] = map[string]bool{}
+				}
+				named[name][row] = true
+				if said := slices.ContainsFunc(steps, func(s string) bool { return strings.HasPrefix(s, "approve ") }); said != c.said {
+					t.Errorf("%s, a lead clerk %t, written by %s: the document says the step %t, want %t: %s and the 403 names %s", name, lead, writer, said, c.said, doc, row)
+				}
+			}
+		}
+	}
+	for name, c := range cases {
+		if len(named[name]) != c.named {
+			t.Errorf("%s: the 403s name %v, want %d", name, named[name], c.named)
+		}
+	}
+}
+
 // A step whose refusal reads what the request brings is not said to be somebody else's: the same person takes it, with the value the row asks for.
 // Law: Controls.refused_tells_nothing_new
 func TestAStepThatTheInputDecidesIsNotSaid(t *testing.T) {
@@ -2309,6 +2421,12 @@ func TestTheAnswerOfAWriteSaysWhatTheReadSays(t *testing.T) {
 	}
 	if seen["a hidden holdtrue"] != seen["a hidden holdfalse"] || seen["showntrue"] == seen["shownfalse"] {
 		t.Errorf("the hold is told by the controls where it is hidden, or not where it is shown: %v", seen)
+	}
+	// the answer of a delete offers what may be done with a deleted record
+	f.rules("waiver", "", waEveryone)
+	gone := f.make(apBob, "/waivers", `{"amount":5}`)
+	if code, b := f.do(apBob, "DELETE", "/waivers/"+gone, "", append([]string{"If-Match", `"1.z0"`}, hyper...)...); code != 200 || !strings.Contains(parts(b), `"restore"`) {
+		t.Errorf("the answer of a delete: %d %s, want the control restore", code, b)
 	}
 	// who may write a record and not read it back is offered nothing by the answer
 	f.rules("waiver", "", `{"key":"drops","when":{"field":"$request.action","in":["create","patch","approve"]},"then":{"effect":"allow"}}`)

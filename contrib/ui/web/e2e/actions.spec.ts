@@ -421,14 +421,19 @@ test.describe('with a finger', () => {
     let onRows = 0
     for (let i = 0; i < 40; i++) {
       await page.keyboard.press('Tab')
-      const { over, row } = await page.evaluate(() => {
+      const isRow = await page.evaluate(() => {
         const at = document.activeElement
-        const said = document.querySelector('[data-sonner-toast][data-front="true"]')?.getBoundingClientRect().top ?? 0
-        return { over: (at?.getBoundingClientRect().bottom ?? 0) - said, row: at?.closest('[data-list]') !== null && at?.closest('[data-sonner-toast]') === null }
+        return at?.closest('[data-list]') !== null && at?.closest('[data-sonner-toast]') === null
       })
-      if (!row) continue
+      if (!isRow) continue
       onRows++
-      expect(over, 'how far what has the focus goes under the message').toBeLessThanOrEqual(0)
+      const under = () =>
+        page.evaluate(() => {
+          const said = document.querySelector('[data-sonner-toast][data-front="true"]')?.getBoundingClientRect().top ?? 0
+          return (document.activeElement?.getBoundingClientRect().bottom ?? 0) - said
+        })
+      // (asked again: the WebKit of Linux moves the page to what has the focus with the next frame, and not at once)
+      await expect.poll(under, { message: 'how far what has the focus goes under the message', timeout: 2000 }).toBeLessThanOrEqual(0)
     }
     expect(onRows).toBeGreaterThan(20)
   })

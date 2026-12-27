@@ -908,19 +908,17 @@ func TestWritableAbsentBesideAMask(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		ts := wApp(t, mk, wRow("read", "allow", readA, ""), wRow("hide", "deny", readA, "", `{"field":"rank","gt":5}`), wRow("edit", "allow", patchA, ""))
-		for _, c := range []struct {
-			rank      string
-			wantNames []string // nil: no member
-		}{{"3", nil}, {"9", []string{}}} {
+		// a patch that hides the record from its writer leaves an answer with no control: the read of the record has none, for it is a 404
+		for rank, offered := range map[string]bool{"3": true, "9": false} {
 			id := newWslip(t, ts, wBody)
 			_, h, _ := hdo(t, "GET", ts.URL+"/wslips/"+id, "")
-			code, _, out := hdo(t, "PATCH", ts.URL+"/wslips/"+id, `{"rank":`+c.rank+`}`, "Content-Type", "application/merge-patch+json", "If-Match", h.Get("ETag"), "Accept", "application/vnd.z0+json")
+			code, _, out := hdo(t, "PATCH", ts.URL+"/wslips/"+id, `{"rank":`+rank+`}`, "Content-Type", "application/merge-patch+json", "If-Match", h.Get("ETag"), "Accept", "application/vnd.z0+json")
 			if code != 200 {
 				t.Fatalf("patch: %d %s", code, out)
 			}
 			present, writable, names := patchControl(t, out)
-			if !present || writable != (c.wantNames != nil) || len(names) != len(c.wantNames) {
-				t.Errorf("rank %s: patch offered %v, member %v %v, want %v", c.rank, present, writable, names, c.wantNames)
+			if present != offered || writable || len(names) != 0 {
+				t.Errorf("rank %s: patch offered %v, member %v %v, want it offered %v, with no member", rank, present, writable, names, offered)
 			}
 		}
 	})

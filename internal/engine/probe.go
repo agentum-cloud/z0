@@ -264,8 +264,9 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 
 // refusedStep is what the document of old says of a step that the caller has no control for, whose refusal is ref: the row that refuses it, as the facts told to
 // them have it on the record the step leaves and on the stored one, which is then the row of the 403. It is nil where those facts do not settle both
-// ([model.Resource.Tells]), so that the step stands in the document, or does not, by nothing the caller may not read; and where no row had a word in it (a
-// module's claim, a rule that failed) or nobody asks: a visitor is asked for a token and never told what a rule holds. The Hook of the resource is not run.
+// ([model.Resource.Tells]), or one row refuses the one and another row the other, so that the step stands in the document, or does not, by nothing the caller may
+// not read. It is nil too where no row had a word in it (a module's claim, a rule that failed) or nobody asks: a visitor is asked for a token and never told what
+// a rule holds. The Hook of the resource is not run.
 // Law: Controls.refused_is_so
 func refusedStep(ctx context.Context, rd *reader, r model.Resource, ref *model.Refusal, old, rec model.Record, asks []model.Request) (*Step, error) {
 	if a := model.ActorFrom(ctx); a.ID == "" || a.Anonymous || r.Tells == nil || !byRows(ref) || len(asks) != 1 {
@@ -274,6 +275,9 @@ func refusedStep(ctx context.Context, rd *reader, r model.Resource, ref *model.R
 	row := ""
 	told, err := askAgain(ctx, rd, r, old, rec, asks, func(ctx context.Context, rd model.Reader, req model.Request, one model.Record, holds func(model.Cond) (bool, error)) (bool, error) {
 		its, told, err := r.Tells(ctx, rd, req, one, holds)
+		if row != "" && its != "" && its != row {
+			return false, err // which of the two the 403 names may hang on any other row, also on one that is not told
+		}
 		row = cmp.Or(row, its)
 		return told, err
 	})
@@ -319,7 +323,7 @@ func Probe(ctx context.Context, s model.Store, r model.Resource, id string, offe
 	var d Denied
 	err := s.View(ctx, func(tx model.Tx) error {
 		p := newProber(tx, offers)
-		rec, ok, shown, err := getMask(ctx, tx, r, id, true)
+		rec, ok, shown, err := getMask(unchecked(ctx), tx, r, id, true) // (a token that writes and has no scope to read goes on by the controls)
 		if _, refused := errors.AsType[*model.Refusal](err); refused || err == nil && !ok {
 			if rec, ok, err = tx.Get(r.Name, id); err != nil || !ok {
 				return err

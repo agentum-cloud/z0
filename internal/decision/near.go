@@ -247,8 +247,8 @@ type sight struct {
 	holds func(model.Cond) (bool, error)
 	once  bool // of [Plan.showsAll]
 	// probed is the record that the document of a record is made of, as the caller sees it, when the question is that document's and not a request's: what is told
-	// is then what it shows, and the mask is not asked again of it, nor of the one that a step leaves. A condition of the mask that reads a field it hides would
-	// say "shown" of an empty value that is not empty.
+	// is then what it shows, and the mask is never asked of the one that a step leaves. A condition of the mask that reads a field it hides would say "shown" of an
+	// empty value that is not empty ([sight.showsEmpty]).
 	probed model.Record
 	masked bool
 	mask   map[string]model.Cond
@@ -278,7 +278,11 @@ func (s *sight) hidden(field string) (bool, error) {
 		return false, nil
 	}
 	if s.probed != nil {
-		return s.probed[field] == nil, nil // (a field that is shown and empty is not told: it reads as one that is hidden)
+		if s.probed[field] != nil {
+			return false, nil
+		}
+		shown, err := s.showsEmpty(c)
+		return !shown, err
 	}
 	if s.holds == nil {
 		return true, nil
@@ -291,6 +295,25 @@ func (s *sight) hidden(field string) (bool, error) {
 		}
 	}
 	return !s.shown[field], nil
+}
+
+// showsEmpty says that an empty field of the probed record is empty, and not hidden: the condition of the mask that shows it is TRUE on what the document shows, and
+// each field that condition reads has a value there, so it is TRUE on the stored record as well. One that reads more than fields and values says nothing.
+func (s *sight) showsEmpty(c model.Cond) (bool, error) {
+	fs, err := s.p.res.Scope([]model.Cond{c})
+	if err != nil || !readsShown(fs, s.probed) {
+		return false, err
+	}
+	return model.HoldsOn(s.p.res, nil, s.probed)(c) // (no read of data is left in it)
+}
+
+// readsShown says that fs read fields of the record alone, compared with values, and that rec has a value of each.
+func readsShown(fs []model.Where, rec model.Record) bool {
+	isExpr := func(v any) bool { _, is := v.(*model.Expr); return is }
+	return !slices.ContainsFunc(fs, func(f model.Where) bool {
+		many, _ := f.Value.([]any)
+		return f.Left != nil || f.Resource != "" || isExpr(f.Value) || slices.ContainsFunc(many, isExpr) || f.Field != "" && rec[f.Field] == nil || !readsShown(f.Sub, rec)
+	})
 }
 
 // whole says the caller's list of res is all of it, and no field of it is hidden from them.

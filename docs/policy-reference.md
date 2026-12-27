@@ -1035,6 +1035,8 @@ So a person whom no vote lets in (the writer of the record, where four eyes are 
 **It is missing too where it would tell the person something that they may not read**: a row that hangs on a hidden field, or on a list they may not read whole.
 How many records name the person is no such thing: a count whose one test of them is that a field is `$actor.id`, as the count of their own memberships. A test of any other field of those records is.
 
+And it says that an approval may be needed: where a row hangs on what the person may not see, the word is there also when nobody has to approve.
+
 Three things follow for who writes a table:
 
 - a rule that asks both for votes and for a second factor (or a new sign-in) says neither, until one of the two is there;
@@ -1053,6 +1055,8 @@ A read that cites the request has the control once the votes allow it, and the c
 **It grants nothing, and tells nothing new.** A step stands there only where what the caller may read settles which row refuses it. Whether it stands there says no more than they could compute.
 
 - It is left out where a row that has a part in the answer hangs on a hidden field, on a shown one that is empty and may be hidden, or on records they may not list whole.
+  An empty field is shown for sure where the condition that shows it is true and each field it reads has a value: `created_by` is the caller, on a record of their own.
+- It is left out where one row refuses the record as it is and another the record that the step leaves: which of them the 403 names may hang on any other row.
 - It is left out where such a row reads what the request brings, an `Input` of the action: with another value the write may pass.
 - It is left out for a visitor, for an action that a module claims or serves, in a list, and where the write waits for an approval (above).
 - **A count of the records about the caller is the exception,** as for an approval: `count(watch where who = $actor.id)` names its row though they may not list `watch`. Whom such a row is about reads its key on the page of the record, so do not call it `under-investigation`.
