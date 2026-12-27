@@ -16,6 +16,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   a resource the program has not any more, each older version of a flow that a run still follows, and each `Need` of a handler that no table will meet. Exit 1 with a finding, 0 with none, 2 when it could not look. It writes nothing, takes no lock that a write waits for, and works for a role that may only read.
 - `migrate lint -n N` judges the last N migrations, and none with `-n 0`, so that a pipeline asks of the files a change adds (Experimental).
 - [Deploy](docs/deploy.md), for whoever never did: the image and the variables of a server, the order of a release, what takes two of them, and the way back. A test runs its commands.
+- `contrib/identity`: an application moves to another address and its people keep their passkeys (Experimental, [docs/identity.md](docs/identity.md#an-application-that-moves-to-another-address)). `identity.WithPasskeys("old.example.app", "https://new.example.com", "https://old.example.app")`
+  takes origins of other sites, five at most, and the application then answers `GET /.well-known/webauthn` with them, which browsers ask the old address for (WebAuthn Level 3, 5.11). It was refused at the start. Name only what is yours: whoever can write a page there can sign in as who uses a passkey on it.
 
 ### Changed
 
@@ -26,6 +28,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   - a plugin's own route whose scope is in the list lets the person in, and a row on `$request.scopes` and a Hook find the names of the list. These were refused before the upgrade, and are again after the refresh.
 - `z0 init` leaves `*.dump` out of git and of the image, for the backups of [docs/deploy.md](docs/deploy.md).
 - The refusal of a start for a `Need` on a new resource of the application itself leads to [docs/deploy.md](docs/deploy.md#a-handler-needs-a-row).
+- `contrib/identity`: the start refuses an origin in `WithPasskeys` that no browser sends, so that it never took part: `https://example.com:443`, a capital, letters beyond ASCII, a `*`, a dot at the end. Write it as the browser does. Where `WithPasskeys` is not given, the origin of an issuer that is spelled so is put right.
 
 ### Database
 

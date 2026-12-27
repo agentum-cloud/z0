@@ -18,6 +18,8 @@ takes them for a part of the value. `.env.example` says more of each.
 | `APP_KEK` | the key that seals the secrets: `openssl rand -hex 32`, once. Keep a copy apart from the backups: no other key opens them |
 | `SMTP_URL`, `MAIL_FROM` | the mail server and the sender, for the codes of the sign-in |
 
+Will the address change one day? People's passkeys are of the first one, so [name both](identity.md#an-application-that-moves-to-another-address) before you change `PUBLIC_URL`, and keep the old name.
+
 Has the database a certificate of its own, or its address a parameter? Then [two things more](operating.md#the-address-of-the-database).
 
 Build the image, make the tables (z0 writes the SQL and never runs it), and start:

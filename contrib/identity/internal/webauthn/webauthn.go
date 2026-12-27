@@ -69,7 +69,7 @@ func Text(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
 type Expect struct {
 	Type      string   // TypeCreate or TypeGet
 	Challenge string   // the challenge the options carried, as base64url
-	Origins   []string // the origins of the app (§13.4.9): the response's must be one of them, exactly
+	Origins   []string // the origins the app has named (§13.4.9, and §5.11 for those of another site than the RP ID's): the response's must be one of them, exactly
 	RPID      string   // the RP ID: the authenticator data's rpIdHash is its SHA-256
 }
 
@@ -91,7 +91,9 @@ func ChallengeOf(clientDataJSON []byte) (string, error) {
 }
 
 // checkClient is §7.1 steps 7 to 10 and §7.2 steps 10 to 13: the type, the challenge, an expected origin, and no cross-origin call (an iframe
-// of another origin: z0 offers no related origins, §5.11).
+// of another origin). An origin of another site than the RP ID's (§5.11) is expected when the app has named it, as any other is: that the RP ID's domain
+// names it too is the browser's to ask.
+// Law: Passkey.origin_only
 func (e Expect) checkClient(raw []byte) error {
 	var c clientData
 	if err := json.Unmarshal(raw, &c); err != nil {

@@ -41,8 +41,7 @@ var (
 // passkeysHere says a passkey made or used at the pages of the module is taken: their origin is one of [WithPasskeys], which it is by default. An application
 // that keeps its passkeys to an origin of its own offers none here.
 func (m *Identity) passkeysHere() bool {
-	origin, _ := m.origin()
-	return slices.Contains(m.opt.origins, origin)
+	return slices.Contains(m.opt.origins, webOrigin(m.cfg.Issuer))
 }
 
 // credentialReady says the login of bs is one that may write a credential now, as [credCheck] will ask in the transaction of the write: of the last

@@ -14,6 +14,8 @@ import (
 	"strings"
 	"time"
 
+	"golang.org/x/net/publicsuffix"
+
 	"github.com/agentum-cloud/z0"
 )
 
@@ -117,22 +119,42 @@ type options struct {
 	prefix, appName        string   // the prefix of the application's pages, and what the module's pages call the application ("": the host)
 	rpID                   string   // the RP ID of the passkeys ("": the host of Issuer, else of Resource)
 	origins                []string // the origins whose passkey ceremonies are taken (nil: the origin of Issuer, else of Resource)
+	related                []string // those of origins that are not on the RP ID (WebAuthn Level 3 §5.11), which the RP ID's domain has to name too
 }
 
 // WithPasskeys sets the relying party of the passkeys (W3C WebAuthn Level 3): rpID, the RP ID a passkey is bound to (a host, such as
 // example.com), and origins, the origins of the pages that call navigator.credentials (such as https://app.example.com), each https (http for
-// localhost only) on rpID or a host below it (§5.1.4.1, §13.4.9). Without it the RP ID is the host of Config.Issuer (else of Config.Resource)
-// and the one origin is that address's: a single-origin app needs no option. A passkey works only at the RP ID it was made for: changing it
-// leaves every passkey made before unusable, as a second factor too, so whoever has no other one is let in again by an administrator's reset_factors
-// alone. Before such a move have each person set up an authenticator (docs/identity.md, "Passkeys").
+// localhost only), as a browser writes it (§5.1.4.1, §13.4.9). Without it the RP ID is the host of Config.Issuer (else of Config.Resource)
+// and the one origin is that address's: a single-origin app needs no option.
+//
+// An origin on rpID or a host below it needs no more. Any other is of another site, https alone, and its passkeys work where the domain rpID says so
+// (§5.11): the application answers GET /.well-known/webauthn with these origins, and browsers read it at https://<rpID>. At most five sites, counted
+// by the name before the public suffix. So an application moves to another address and keeps its passkeys:
+//
+//	identity.WithPasskeys("old.example.app", "https://new.example.com", "https://old.example.app")
+//
+// Name only what is yours: whoever can put a page or a script at an origin named here can sign in as any person who uses a passkey on it, and what
+// they do then stays when the name goes. The domain of the RP ID is needed for as long as its passkeys are (docs/identity.md, "An application that moves to
+// another address"). A passkey works only at the RP ID it was made for: changing rpID leaves every one made before unusable, as a second
+// factor too, so whoever has no other one is let in again by an administrator's reset_factors alone. Before such a change have each person set up an
+// authenticator.
+//
+// Law: Passkey.named_only
+// The control, an origin that is read from a request: Passkey.request_origin_admits_any.
 func WithPasskeys(rpID string, origins ...string) Option {
 	return func(o *options) { o.rpID, o.origins = rpID, append([]string(nil), origins...) }
 }
 
+// maxRelated is how many sites besides the RP ID's the passkeys may be of: a browser reads five at the least (WebAuthn Level 3 §5.11.1), and what it does
+// with a sixth is its own matter.
+const maxRelated = 5
+
 // passkeyParty checks the relying party of the passkeys against the address the module serves (from: Issuer, else Resource) and fills the
-// defaults: the RP ID is a host with no port, every origin an https origin (http for localhost) with no path whose host is the RP ID or below it.
+// defaults: the RP ID is a host with no port, every origin is one as a browser writes it ([webOrigin]: a browser's is compared whole), https (http for
+// localhost), and one whose host is neither the RP ID nor below it is https on a name that has an owner (no address, no public suffix).
 func (o *options) passkeyParty(from string) error {
-	u, err := url.Parse(from)
+	own := webOrigin(from)
+	u, err := url.Parse(own)
 	if err != nil {
 		return err
 	}
@@ -140,23 +162,35 @@ func (o *options) passkeyParty(from string) error {
 		o.rpID = u.Hostname()
 	}
 	if len(o.origins) == 0 {
-		o.origins = []string{u.Scheme + "://" + u.Host}
+		o.origins = []string{own}
 	}
 	if o.rpID == "" || strings.ContainsAny(o.rpID, "/:@?#% ") || o.rpID != strings.ToLower(o.rpID) {
 		return errors.New("identity: WithPasskeys: the RP ID is a host in lower case with no scheme, port or path, such as example.com")
 	}
+	sites := map[string]bool{}
+	o.related = nil
 	for _, s := range o.origins {
 		ou, err := url.Parse(s)
-		host := ""
-		if err == nil {
-			host = ou.Hostname()
+		if err != nil || webOrigin(s) != s || strings.Contains(s, "*") || strings.HasSuffix(ou.Hostname(), ".") {
+			return fmt.Errorf("identity: WithPasskeys: %q is not an origin as a browser writes it: https, the host in lower case and in ASCII, a port that is not 443, and no more, such as https://example.com", s)
 		}
-		local := host == "localhost" || host == "127.0.0.1" || host == "::1"
-		secure := err == nil && (ou.Scheme == "https" || ou.Scheme == "http" && local)
-		if !secure || ou.User != nil || ou.Path != "" || ou.RawQuery != "" || ou.Fragment != "" ||
-			s != ou.Scheme+"://"+ou.Host || host != o.rpID && !strings.HasSuffix(host, "."+o.rpID) {
-			return fmt.Errorf("identity: WithPasskeys: %q is not an https origin (http for localhost) on the RP ID %s or a host below it", s, o.rpID)
+		host := ou.Hostname()
+		if host == o.rpID || strings.HasSuffix(host, "."+o.rpID) {
+			if ou.Scheme != "https" && host != "localhost" && host != "127.0.0.1" {
+				return fmt.Errorf("identity: WithPasskeys: %q is not https (http is for localhost)", s)
+			}
+			continue
 		}
+		domain, err := publicsuffix.EffectiveTLDPlusOne(host)
+		if _, notAddress := netip.ParseAddr(host); err != nil || notAddress == nil || ou.Scheme != "https" {
+			return fmt.Errorf("identity: WithPasskeys: %q is not on the RP ID %s, so it has to be https on a domain of your own", s, o.rpID)
+		}
+		site, _, _ := strings.Cut(domain, ".")
+		sites[site] = true
+		o.related = append(o.related, s)
+	}
+	if len(sites) > maxRelated {
+		return fmt.Errorf("identity: WithPasskeys: %d sites besides the RP ID %s: a browser reads %d", len(sites), o.rpID, maxRelated)
 	}
 	return nil
 }

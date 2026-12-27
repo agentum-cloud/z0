@@ -769,6 +769,31 @@ password alone signs in. Advise each person to have a second passkey, or an auth
 **An app whose pages run on another origin than its API** sets the RP ID and the origins with `identity.WithPasskeys(rpID, origins...)`. By default the RP ID is the host of the issuer (else of the resource) and that is the one origin.
 Where the origins do not hold the issuer's, a passkey made or used at the module's own pages would be refused, so these offer none (`Page.Options` is `""`) and `enroll` is left out.
 
+#### An application that moves to another address
+
+A passkey is of the address it was made at, the RP ID, and a browser shows it at no other site. Name the new address beside the old one, and people go on with the passkeys they have (WebAuthn Level 3, 5.11):
+
+```go
+identity.WithPasskeys("lan-shop.example.app", "https://lanshop.com", "https://lan-shop.example.app")
+```
+
+The first is the RP ID, and it stays the old address for as long as those passkeys are to work. The others are every origin whose pages use a passkey, as a browser writes it:
+no path, no capital, no `:443`, no `*`. The start refuses anything else, and an origin of another site that is not `https` on a domain somebody can own.
+
+- **The application answers `GET /.well-known/webauthn`** with the origins of other sites, those alone. With none named the path is a 404. A browser reads it at `https://lan-shop.example.app` before the page at `lanshop.com` may use a passkey, so the old address keeps serving the application, or that file, over https.
+  The standard has browsers follow a redirect from there to another https address; that is not tested here.
+- **z0 answers for the names it knows**: put both in `Z0_ALLOWED_HOSTS` ([Operating](operating.md#the-address-and-the-host-names)), or the old address answers 403 to the browser too. An application that `z0 init` made sets that variable in its `deploy.go`, from `PUBLIC_URL`: name the old address there.
+- **At most five other sites**, counted by the name before the public suffix: `lanshop.com` and `lanshop.co.uk` are one.
+- **While both addresses are in use**, `Config.Issuer` is the new one, and the old one redirects its pages. Sessions, tokens and connected apps are of one address: people sign in once at the new one.
+- **The old domain is needed for ever**, by the passkeys made at the new address too, since these are of the same RP ID. When it is lost, sold, or serves no file, passkeys stop at the new address: whoever has an authenticator signs in with the password and a code, and anybody else needs a `reset_factors`. In a browser that does not know related origins they stop from the start. So have people with only passkeys set up an authenticator too.
+  Passkeys that do without the old domain need the new address as the RP ID, and are made anew.
+- **Whoever gets the old domain** signs nobody in, as long as no origin on it is named. They can make passkeys vanish from a person's device, or put one of their own in its place there.
+
+**Name only what is yours.** Whoever can put a page or a script at an origin you name can sign in here as any person who uses a passkey on that page, and can then do all that person can: add a passkey of their own, which goes on working after the name is taken away, and make new recovery codes.
+Unname an origin before you give its domain up. If somebody else had it, each person deletes the passkeys they do not know and makes new recovery codes, or an administrator uses `reset_factors`.
+
+#### On the pages
+
 **The provider's pages run the ceremony.** The login page and the second-step page each carry a form `passkey_form` and one script, allowed by its SHA-256 in their `Content-Security-Policy`.
 No other script runs, and `connect-src 'self'` is for its options. Where the browser has WebAuthn the script shows the form. On its submit it:
 

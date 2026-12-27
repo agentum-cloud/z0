@@ -762,3 +762,17 @@ func (m *Identity) passkeyEndpoints(w http.ResponseWriter, _ *http.Request) {
 	w.Header().Set("Cache-Control", "public, max-age=300")
 	_ = json.NewEncoder(w).Encode(at)
 }
+
+// relatedOrigins is the document by which the domain of the RP ID lets pages of other sites use its passkeys (WebAuthn Level 3 §5.11, /.well-known/webauthn):
+// the origins of [WithPasskeys] that are not on the RP ID, whatever the request says of itself, and 404 when there is none. A browser asks https://<RP ID> for
+// it, so the application answers it at every host it takes requests for. It lets nobody in: a ceremony is judged by the list of the application itself.
+// Law: Passkey.two_lists
+func (m *Identity) relatedOrigins(w http.ResponseWriter, _ *http.Request) {
+	if len(m.opt.related) == 0 {
+		problem(w, http.StatusNotFound, "no_such_path", "no such route", 0)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "public, max-age=300")
+	_ = json.NewEncoder(w).Encode(map[string][]string{"origins": m.opt.related})
+}

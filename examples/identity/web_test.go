@@ -47,13 +47,20 @@ func webSeed() []byte {
 	return []byte("[" + strings.Join(out, ",") + "]")
 }
 
-// webApp serves this app as main wires it over TLS on https://localhost, on a database of its own, with one route of the tests', and gives its address.
-func webApp(t *testing.T) string {
+// webApp serves this app as main wires it over TLS on https://localhost, on a database of its own, with one route of the tests', and gives its address. With moved
+// the address of the app is another, https://lanshop.test, and its passkeys are of the one it had before, https://lan-shop.test.
+func webApp(t *testing.T, moved bool) string {
 	t.Helper()
 	pool := migrated(t)
 	srv := httptest.NewUnstartedServer(nil)
-	base := "https://localhost" + srv.Listener.Addr().String()[strings.LastIndex(srv.Listener.Addr().String(), ":"):]
+	served := "https://localhost" + srv.Listener.Addr().String()[strings.LastIndex(srv.Listener.Addr().String(), ":"):]
+	base := served
 	id, err := users(base)
+	if moved {
+		base = "https://lanshop.test"
+		id, err = identity.New(t.Context(), nil, identity.Config{Prefix: "/auth", Resource: base, Issuer: base}, identity.WithAppName(appName),
+			identity.WithPasskeys("lan-shop.test", base, "https://lan-shop.test"))
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +95,12 @@ func webApp(t *testing.T) string {
 		t.Fatal(err)
 	}
 	srv.Config.Handler = app
+	if moved { // as behind a proxy that does not forward the names; else they are in Z0_ALLOWED_HOSTS
+		srv.Config.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.Host = "localhost"
+			app.ServeHTTP(w, r)
+		})
+	}
 	srv.StartTLS()
 	t.Cleanup(srv.Close)
 	// every browser of the tests has one address, which the throttle of the sign-in counts
@@ -106,7 +119,7 @@ func webApp(t *testing.T) string {
 		}
 	}()
 	t.Cleanup(func() { stop(); <-done })
-	return base
+	return served
 }
 
 // people is a plugin of the tests alone. POST /test/person makes a person with a verified address, the password of these tests and one note, and answers
@@ -205,15 +218,31 @@ func TestTheSignInInABrowser(t *testing.T) {
 	case os.Getenv("Z0_WEB_FIREFOX") != "":
 		project = []string{"--project=sign-in-firefox"}
 	}
+	inBrowser(t, webApp(t, false), project...)
+}
+
+// inBrowser runs the browser tests of a project against the app at the address.
+func inBrowser(t *testing.T, address string, project ...string) {
+	t.Helper()
 	args := append([]string{"exec", "playwright", "test"}, project...)
 	if only := os.Getenv("Z0_WEB_E2E"); only != "1" { // a part of the title of the tests to run, for the one who writes them
 		args = append(args, "--grep", only)
 	}
 	cmd := exec.CommandContext(t.Context(), "pnpm", args...)
 	cmd.Dir = "../../contrib/ui/web" // the browser tests of the web package
-	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+webApp(t))
+	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+address)
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("the browser tests: %v", err)
 	}
+}
+
+// TestThePasskeysAfterAMoveInABrowser is what a browser does of an app that moved to another address and named it (identity.WithPasskeys): it reads the file of
+// the old address and lets the new one use its passkeys (contrib/ui/web/e2e/moved.spec.ts). In Chromium alone, which is told where names that no DNS has are.
+func TestThePasskeysAfterAMoveInABrowser(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("Z0_WEB_E2E") == "" {
+		t.Skip("the browser tests run under bin/check --web-e2e")
+	}
+	inBrowser(t, webApp(t, true), "--project=moved")
 }

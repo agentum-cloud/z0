@@ -5,6 +5,7 @@ package identity
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -54,8 +55,9 @@ func TestTheCredentialCheckHoldsEachCondition(t *testing.T) {
 	}
 }
 
-// The relying party of the passkeys: the RP ID and the origins default to the address the module serves, and a party an authenticator would
-// refuse (an origin of another site, http off localhost, a path, an RP ID with a port) is refused at New.
+// The relying party of the passkeys: the RP ID and the origins default to the address the module serves. An origin of another site is taken when it is https on
+// a domain somebody can own, and is in the list the browsers read; one on the RP ID or below it is not in that list. What no browser would send, or
+// takes no part (http off localhost, a path, another spelling of an origin, a public suffix, an address, a sixth site, an RP ID with a port), is refused at New.
 func TestThePasskeyPartyIsTheModulesAddress(t *testing.T) {
 	t.Parallel()
 	o := options{}
@@ -67,16 +69,51 @@ func TestThePasskeyPartyIsTheModulesAddress(t *testing.T) {
 		t.Errorf("an app below the RP ID: %v", err)
 	}
 	for name, bad := range map[string]options{
-		"another site":    {rpID: "example.com", origins: []string{"https://example.net"}},
-		"a suffix only":   {rpID: "example.com", origins: []string{"https://badexample.com"}},
-		"http":            {rpID: "example.com", origins: []string{"http://app.example.com"}},
-		"a path":          {rpID: "example.com", origins: []string{"https://app.example.com/x"}},
-		"a port in RP ID": {rpID: "example.com:443"},
-		"upper case":      {rpID: "Example.com"},
+		"http on another site":     {rpID: "example.com", origins: []string{"http://example.net"}},
+		"localhost, another site":  {rpID: "example.com", origins: []string{"http://localhost:8080"}},
+		"the default port":         {rpID: "example.com", origins: []string{"https://lanshop.com:443"}},
+		"the default port, on it":  {rpID: "example.com", origins: []string{"https://example.com:443"}},
+		"upper case in an origin":  {rpID: "example.com", origins: []string{"https://Lanshop.com"}},
+		"upper case, on it":        {rpID: "example.com", origins: []string{"https://App.example.com"}},
+		"letters beyond ASCII":     {rpID: "example.com", origins: []string{"https://l\u00e4den.example"}},
+		"a pattern":                {rpID: "example.com", origins: []string{"https://*.lanshop.com"}},
+		"a pattern, on it":         {rpID: "example.com", origins: []string{"https://*.example.com"}},
+		"a last dot":               {rpID: "example.com", origins: []string{"https://lanshop.com."}},
+		"a slash":                  {rpID: "example.com", origins: []string{"https://lanshop.com/"}},
+		"a user":                   {rpID: "example.com", origins: []string{"https://lan@lanshop.com"}},
+		"a public suffix":          {rpID: "example.com", origins: []string{"https://com"}},
+		"a public suffix of two":   {rpID: "example.com", origins: []string{"https://co.uk"}},
+		"the suffix of a platform": {rpID: "example.com", origins: []string{"https://github.io"}},
+		"a name of one label":      {rpID: "example.com", origins: []string{"https://intranet"}},
+		"an address":               {rpID: "example.com", origins: []string{"https://203.0.113.7"}},
+		"an address of version 6":  {rpID: "example.com", origins: []string{"https://[2001:db8::1]"}},
+		"nothing":                  {rpID: "example.com", origins: []string{""}},
+		"null":                     {rpID: "example.com", origins: []string{"null"}},
+		"six sites":                {rpID: "example.com", origins: []string{"https://a.com", "https://b.com", "https://c.com", "https://d.com", "https://e.com", "https://f.com"}},
+		"http":                     {rpID: "example.com", origins: []string{"http://app.example.com"}},
+		"a path":                   {rpID: "example.com", origins: []string{"https://app.example.com/x"}},
+		"a port in RP ID":          {rpID: "example.com:443"},
+		"upper case":               {rpID: "Example.com"},
 	} {
 		if err := bad.passkeyParty("https://example.com"); err == nil {
 			t.Errorf("%s: no refusal", name)
 		}
+	}
+	// five sites, one of them under two suffixes and at two names; another list than that of the RP ID's own
+	moved := options{rpID: "lan-shop.example.app", origins: []string{"https://lanshop.com", "https://lan-shop.example.app", "https://www.lanshop.com:8443", "https://lanshop.co.uk", "https://lan.github.io", "https://b.com",
+		"https://xn--lden-loa.example", "https://notlan-shop.example.app"}}
+	if err := moved.passkeyParty("https://lanshop.com"); err != nil || slices.Contains(moved.related, "https://lan-shop.example.app") || len(moved.related) != 7 {
+		t.Errorf("an app that moved: %v, and the browsers are told of %v", err, moved.related)
+	}
+	for issuer, want := range map[string]bool{"https://lanshop.com/auth": true, "https://lan-shop.example.app": true, "https://c.com": false} { // the pages offer a passkey where one is taken
+		if m := (&Identity{cfg: Config{Issuer: issuer}, opt: moved}); m.passkeysHere() != want {
+			t.Errorf("the pages at %s offer a passkey: %v", issuer, !want)
+		}
+	}
+	// an issuer that is spelled as no browser does is served at the origin a browser sends
+	spelled := options{}
+	if err := spelled.passkeyParty("https://L\u00e4den.example:443/auth"); err != nil || spelled.rpID != "xn--lden-loa.example" || !slices.Equal(spelled.origins, []string{"https://xn--lden-loa.example"}) || spelled.related != nil {
+		t.Errorf("an issuer in letters beyond ASCII: %v %q %v", err, spelled.rpID, spelled.origins)
 	}
 	local := options{}
 	if err := local.passkeyParty("http://localhost:8080"); err != nil || local.rpID != "localhost" || local.origins[0] != "http://localhost:8080" {

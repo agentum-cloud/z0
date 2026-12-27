@@ -65,8 +65,8 @@ func TestTheDeclaredRoutesAreTheOldPublicPathsOfEachMode(t *testing.T) {
 			t.Errorf("%s:\n got %v\nwant %v", c.name, got, want)
 		}
 	}
-	if n := len(publicRoutes(off)); n != 12 {
-		t.Errorf("provider off: %d public routes, want 12", n)
+	if n := len(publicRoutes(off)); n != 13 { // the twelve of its paths, and the document of the passkeys' other origins
+		t.Errorf("provider off: %d public routes, want 13", n)
 	}
 	for _, d := range publicRoutes(m) { // the pair of the provider answers a script of a registered origin, and each reads the client's Authorization
 		if d.ID == "token" || d.ID == "revoke" {

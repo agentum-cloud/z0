@@ -38,6 +38,8 @@ func (m *Identity) routes() []z0.Route {
 		rs = append(rs, z0.Route{Method: http.MethodGet, Path: passkeyEndpointsPath, ID: "passkey_endpoints", Summary: "The Passkey Endpoints document: where a passkey is made and managed",
 			Public: true, CrossOrigin: true, Handler: publicDocument(m.passkeyEndpoints)})
 	}
+	// with no provider too: its people make passkeys all the same
+	rs = append(rs, public(http.MethodGet, relatedOriginsPath, "webauthn_origins", "The origins of other sites that use this application's passkeys (WebAuthn Level 3, 5.11), for browsers; 404 when none is named", 0, m.relatedOrigins))
 	for _, p := range m.providerPaths() { // the public documents (discovery, the JWKS): a script of any origin reads them
 		d := z0.Route{Method: http.MethodGet, Path: p, ID: discoveryID(p), Summary: "The discovery document (RFC 8414, OpenID Connect Discovery)",
 			Public: true, CrossOrigin: true, Handler: publicDocument(m.serveMetadata)}
@@ -123,6 +125,9 @@ func (m *Identity) factorRoutes() []z0.Route {
 
 // passkeyEndpointsPath is the well-known address of the Passkey Endpoints document (W3C Editor's Draft).
 const passkeyEndpointsPath = "/.well-known/passkey-endpoints" // #nosec G101 -- a URL path, no credential
+
+// relatedOriginsPath is the well-known address of the document of [Identity.relatedOrigins] (WebAuthn Level 3 §5.11).
+const relatedOriginsPath = "/.well-known/webauthn"
 
 // passkeyRoutes are the overrides that register a passkey, each on the caller's own record (a person's own fresh login, no Via): begin_passkey
 // answers PublicKeyCredentialCreationOptionsJSON, add_passkey takes the RegistrationResponseJSON (WebAuthn Level 3 §5.1; the bodies of
