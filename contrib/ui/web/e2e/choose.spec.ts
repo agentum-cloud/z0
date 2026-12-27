@@ -187,6 +187,7 @@ test('the lines of a deed are asked about, and are kept once the deed is approve
   await chooseFor(page, 'deed_line', 'deed lines')
   await choice(page, 'Everybody together').click()
   await expect(main(page).getByRole('radiogroup', { name: /^Once its deed is approved, .* may it still be changed\?$/ }).getByRole('radio', { name: 'No, by nobody' })).toBeChecked()
+  await expect(main(page)).toContainText('It is still possible to send (with “Sent on”).') // (and not to grant, which sets no state)
   await looksRight(page)
   await readIt(page)
   await expect(main(page)).toContainText('The deed is decided')
@@ -201,9 +202,10 @@ test('the lines of a deed are asked about, and are kept once the deed is approve
   const { version } = (await call(page, 'GET', `/deeds/${deed}`)).body
   expect((await call(page, 'POST', `/deeds/${deed}/approve`, {}, Number(version))).status).toBe(200)
   expect((await call(other, 'POST', '/deed_lines', { deed_id: deed, amount: '5000.00' })).body['row']).toBe('the-deed-is-decided')
+  expect((await call(page, 'POST', `/deed_lines/${String(line.body['id'])}/grant`, { credit: '500.00' }, 1)).body['row']).toBe('the-deed-is-decided')
   await other.context().close()
 
   await chooseFor(page, 'deed', 'deeds')
   await choice(page, 'Owners only').click()
-  await expect(main(page).getByRole('note').filter({ hasText: '“Deed lines” have a rule of their own. By it nobody changes them once their deed is approved' })).toBeVisible()
+  await expect(main(page).getByRole('note').filter({ hasText: '“Deed lines” have a rule of their own. By it nobody changes them once their deed is approved' }).filter({ hasText: 'It is still possible to send (with “Sent on”).' })).toBeVisible()
 })

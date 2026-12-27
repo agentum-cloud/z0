@@ -14,6 +14,12 @@ export interface Step {
   /** The field it changes and the state it ends in, where that is always the same one. */
   readonly sets?: string
   readonly to?: string
+  /** The field whose state it changes, whether or not that is always the same one; empty for a step that sets none, which is an edit by another name. */
+  readonly field: string
+  /** The states it begins in; none where that is any. */
+  readonly from: readonly string[]
+  /** What it is given. */
+  readonly takes: readonly FieldDoc[]
   /** It leads back to the state in which a record is made, so nothing is decided by it. */
   readonly back: boolean
   /** A record may have no state at all. */
@@ -127,7 +133,8 @@ export function ruledOf(page: unknown): Ruled {
       const state = written.get(sets)
       const byHand = state !== undefined && state.strict !== true
       const loose = sets === '' ? fieldsIn(one).some((field) => field.strict !== true && written.has(field.name)) : to === '' && byHand
-      return { name, ...(sets === '' || to === '' ? {} : { sets, to }), back: to !== '' && state?.default === to, optional: mayBeEmpty(state), byHand, chooses: sets !== '' && to === '', loose }
+      const from = Array.isArray(one['from']) ? one['from'].filter((value) => typeof value === 'string') : []
+      return { name, ...(sets === '' || to === '' ? {} : { sets, to }), field: sets, from, takes: fieldsIn(one).filter((field): field is Json & FieldDoc => typeof field.name === 'string' && typeof field.type === 'string'), back: to !== '' && state?.default === to, optional: mayBeEmpty(state), byHand, chooses: sets !== '' && to === '', loose }
     })
   const [resource] = listIn(page, 'resources')
   // (a set, which no field that an application declares is)
@@ -162,8 +169,16 @@ export const offeredFor = ({ steps }: Ruled): readonly Template[] => (steps.some
  */
 export const mayBeOthers = ({ writers, steps }: Ruled): boolean => writers && !steps.some(({ chooses }) => chooses)
 
+/** What "may it still be changed" is about: these of the operations that every resource may have, and each step that sets no state, which is an edit by another name. */
+const editing = ({ has, steps }: Ruled, usual: readonly string[]): readonly string[] => [...usual.filter((name) => has.has(name)), ...steps.filter(({ field }) => field === '').map(({ name }) => name)]
+/**
+ * The steps that stay open to a record that nobody may change any more: those that set a state, which are the stages of its life. After a step they are those that
+ * begin where it ends; of a part, whose own state nobody knows here, all of them.
+ */
+export const staysOpen = ({ steps }: Ruled, after?: Step): readonly Step[] => steps.filter(({ field, from }) => field !== '' && (after?.to === undefined || field !== after.sets || from.length === 0 || from.includes(after.to)))
+
 /** Whether it is asked if a record may still be changed after a step: where the step sets a state that is not the one it began in, and a record can be changed at all. */
-export const asksStays = ({ has }: Ruled, step: Step): boolean => step.to !== undefined && !step.back && CHANGES.some((name) => has.has(name))
+export const asksStays = (ruled: Ruled, step: Step): boolean => step.to !== undefined && !step.back && editing(ruled, CHANGES).length > 0
 
 /** The names of the two counts, of which a line reads one. */
 export const EVERYBODY = 'people'
@@ -214,11 +229,11 @@ function countOfWhole({ edge, resource, decided }: Whole): Json {
 }
 const PART_WRITES = ['create', 'update', 'patch', 'delete', 'restore']
 /** The line that keeps the parts of a whole once it is decided: it is judged on the record as it is and as it would be, so none is moved in or out either. */
-const lineOfWhole = ({ has }: Ruled, whole: Whole): Json => ({
-  all: [isInAction(PART_WRITES.filter((name) => has.has(name))), ...(whole.optional ? [{ field: whole.edge, ne: null }] : []), { field: `$input.${nameOfWhole(whole)}`, gte: 1 }],
+const lineOfWhole = (ruled: Ruled, whole: Whole): Json => ({
+  all: [isInAction(editing(ruled, PART_WRITES)), ...(whole.optional ? [{ field: whole.edge, ne: null }] : []), { field: `$input.${nameOfWhole(whole)}`, gte: 1 }],
 })
 /** Whether it is asked if the parts of a whole may still be changed when it is decided. */
-export const asksParts = ({ has }: Ruled, { decided }: Whole): boolean => decided.length > 0 && PART_WRITES.some((name) => has.has(name))
+export const asksParts = (ruled: Ruled, { decided }: Whole): boolean => decided.length > 0 && editing(ruled, PART_WRITES).length > 0
 /** The input and the line by which a rule of a part keeps it, for whoever asks if a rule has them. */
 export const keeperOf = (ruled: Ruled, whole: Whole): { readonly name: string; readonly value: Json; readonly when: Json } => ({ name: nameOfWhole(whole), value: countOfWhole(whole), when: lineOfWhole(ruled, whole) })
 
@@ -237,7 +252,7 @@ export function tableOf(ruled: Ruled, { template, everybody, owners, answers = {
     if (!isSaid(when)) add('deny', keyFor(rows, name, about), when)
   }
 
-  const [changes, writes] = [CHANGES.filter((name) => has.has(name)), WRITES.filter((name) => has.has(name))]
+  const [changes, writes] = [editing(ruled, CHANGES), WRITES.filter((name) => has.has(name))]
   const edits = writes.filter((name) => name !== 'create')
   for (const step of steps) {
     const { sets = '', to = '', byHand, optional } = step

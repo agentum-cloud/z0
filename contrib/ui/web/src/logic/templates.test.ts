@@ -5,7 +5,7 @@
 // templates_test.go and choice_test.go of contrib/ui.
 import { describe, expect, it } from 'vitest'
 import { choiceOf, handlersOf, listsOf, nameOfTable, partsOf, writersOf } from './people'
-import { type Choice, TEMPLATES, joined, mayBeEmpty, ruledOf, tableOf } from './templates'
+import { type Choice, TEMPLATES, asksStays, joined, mayBeEmpty, ruledOf, staysOpen, tableOf } from './templates'
 
 const op = (name: string, more: object = {}) => ({ name, op: name, effect: ['list', 'get'].includes(name) ? 'read' : 'write', ...more })
 const step = (name: string, more: object = {}) => op(name, { op: 'patch', ...more })
@@ -166,6 +166,34 @@ describe('the parts of a record', () => {
     expect(partsOf(line, whole, { ...kept, inputs: [] })).toBe('unsure')
     expect(partsOf(line, whole, { ...kept, rows: kept.rows.map((one) => ({ ...one, then: { effect: 'allow' } })) })).toBe('unsure')
     expect(partsOf(line, whole, undefined)).toBe('unsure')
+  })
+})
+
+describe('a step that sets no state', () => {
+  const SENT = step('send', { sets: 'status', to: 'sent', from: ['new'], fields: [{ name: 'sent_on', type: 'date' }] })
+  const GRANT = step('grant', { fields: [{ name: 'credit', type: 'int', strict: true }] })
+  const of = ruledOf(page([...usual, SENT, step('deliver', { sets: 'status', to: 'delivered', from: ['sent'] }), step('reopen', { sets: 'status', to: 'new', from: ['delivered'] }), step('seal', { sets: 'seal', to: 'wax', from: ['ink'] }), step('move', { sets: 'status' }), GRANT, step('touch')]))
+
+  it('is an edit by another name: it is refused with the edits of a record that stays as it is, and of a part', () => {
+    expect(row({ template: 'owners' }, 'sent-stays', of)).toEqual({ all: [{ field: '$request.action', in: ['update', 'patch', 'delete', 'grant', 'touch'] }, { field: '$old.status', eq: 'sent' }] })
+    const deed = ruledOf(page([...usual, APPROVE]))
+    const part = joined({ ...of, wholes: [{ edge: 'deed_id', resource: 'deed', optional: false, decided: [], within: [] }] }, () => deed)
+    expect(row({ template: 'owners' }, 'the-deed-is-decided', part)).toEqual({ all: [{ field: '$request.action', in: ['create', 'update', 'patch', 'delete', 'restore', 'grant', 'touch'] }, { field: '$input.decided_deed', gte: 1 }] })
+    const [whole] = part.wholes
+    if (whole === undefined) throw new Error('no whole')
+    // a rule from before the part had such a step does not keep it
+    expect(partsOf(part, whole, tableOf({ ...part, steps: part.steps.filter(({ name }) => name !== 'grant') }, { template: 'owners' }))).toBe('unsure')
+    expect(partsOf(part, whole, tableOf(part, { template: 'owners' }))).toBe('kept')
+    // and it is asked about where nothing else changes a record
+    expect(ruledOf(page([op('list'), op('get'), APPROVE, GRANT])).steps.map((one, _, steps) => asksStays({ has: new Set(), steps, writers: false, wholes: [] }, one))).toEqual([true, false])
+  })
+
+  it('leaves open the steps that set one, those that begin where a step ends, or in any state of another field', () => {
+    const after = (name: string) => staysOpen(of, of.steps.find((one) => one.name === name)).map((one) => one.name)
+    expect(after('send')).toEqual(['deliver', 'seal', 'move'])
+    expect(after('deliver')).toEqual(['reopen', 'seal', 'move'])
+    expect(staysOpen(of).map((one) => one.name)).toEqual(['send', 'deliver', 'reopen', 'seal', 'move'])
+    expect(staysOpen(ruledOf(page([...usual, GRANT])))).toEqual([])
   })
 })
 

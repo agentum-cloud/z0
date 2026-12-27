@@ -79,7 +79,7 @@ func (Paper) Actions() []z0.Action {
 func (Paper) Writers() bool { return true }
 
 // Deed has what an application may have beside: states in its own letters, one of them longer than a key may be; a step with an input, two steps on one field and a
-// strict step back; a file; and parts, which are records of their own: its lines, and marks, which may be of no deed.
+// strict step back; a step that sets no state; a file; and parts, which are records of their own: its lines, and marks, which may be of no deed.
 type (
 	Deed     struct{ z0.Schema }
 	DeedLine struct{ z0.Schema }
@@ -94,19 +94,32 @@ func (Deed) Fields() []z0.Field {
 		z0.Enum("status").Values("New", "Approved", "Void", "2nd look", "đã duyệt", "已批准", "已拒绝", longState).Default("New").Strict(),
 		z0.Text("reason").Optional(),
 		z0.Text("why").Optional().Strict(),
+		z0.Decimal("credit", 10, 2).Optional().Strict(),
 		z0.File("scan").Accept("image/png").MaxSize(1 << 20).Optional(),
 	}
 }
 
 func (Deed) Actions() []z0.Action {
 	to := func(name, state string) z0.Action { return z0.Act(name).Sets("status", state).From("New") }
-	return []z0.Action{to("approve", "Approved").Input("why"), z0.Act("void").Sets("status", "Void").From("New", "Approved"), to("look", "2nd look"), to("duyet", "đã duyệt"), to("yes", "已批准"), to("no", "已拒绝"),
+	return []z0.Action{to("approve", "Approved").Input("why"), z0.Act("void").Sets("status", "Void").From("New", "Approved").Input("why"), z0.Act("grant").Input("credit"), to("look", "2nd look"), to("duyet", "đã duyệt"), to("yes", "已批准"), to("no", "已拒绝"),
 		to("wait", longState), z0.Act("reopen").Sets("status", "New").From("Void", "2nd look", "đã duyệt", "已批准", "已拒绝", longState)}
 }
 func (Deed) Writers() bool { return true }
 
-func (DeedLine) Fields() []z0.Field { return []z0.Field{z0.Decimal("amount", 10, 2)} }
-func (DeedLine) Edges() []z0.Edge   { return []z0.Edge{z0.To("deed", Deed{}).Part()} }
+func (DeedLine) Fields() []z0.Field {
+	return []z0.Field{
+		z0.Decimal("amount", 10, 2),
+		z0.Decimal("credit", 10, 2).Optional().Strict(),
+		z0.Enum("state").Values("new", "sent").Default("new").Strict(),
+		z0.Date("sent_on").Optional().Strict(),
+	}
+}
+
+func (DeedLine) Edges() []z0.Edge { return []z0.Edge{z0.To("deed", Deed{}).Part()} }
+
+func (DeedLine) Actions() []z0.Action {
+	return []z0.Action{z0.Act("grant").Input("credit"), z0.Act("send").Sets("state", "sent").From("new").Input("sent_on")}
+}
 func (DeedMark) Fields() []z0.Field { return []z0.Field{z0.String("word").MaxLen(20)} }
 func (DeedMark) Edges() []z0.Edge   { return []z0.Edge{z0.To("deed", Deed{}).Part().Optional()} }
 
@@ -545,7 +558,7 @@ func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
 var allTemplates = []string{`{"template":"owners"}`, `{"template":"own"}`, `{"template":"read-own"}`, `{"template":"read"}`, `{"template":"together"}`}
 
 // TestARecordIsKeptWithItsParts: once a deed is approved, or in any other state that a step leads to, nobody adds a line to it, changes one, takes one away, brings
-// one back or moves one in or out, under whatever rule of the lines; where that was the answer they still may. The lines of a deed that is not decided, and the
+// one back, moves one in or out, or writes into one by a step that sets no state, under whatever rule of the lines; where that was the answer they still may. The lines of a deed that is not decided, and the
 // marks that are of no deed, are as the rule says.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
@@ -575,7 +588,8 @@ func TestARecordIsKeptWithItsParts(t *testing.T) {
 			line := func(of string) string {
 				return "/deed_lines/" + id(who, "/deed_lines", `{"deed_id":"`+of+`","amount":"900.00"}`)
 			}
-			kept, gone, away := line(deed), line(deed), line(other)
+			kept, gone, away, goes := line(deed), line(deed), line(other), line(deed)
+			s.want(200, "lan", "POST", goes+"/grant", `{"credit":"5.00"}`, 1)
 			s.want(204, "lan", "DELETE", gone, "", 1)
 			s.want(200, who, "PATCH", kept, `{"amount":"901.00"}`, 1)
 			s.want(200, "lan", "POST", "/deeds/"+deed+"/"+way, `{}`, version("/deeds/"+deed))
@@ -587,12 +601,20 @@ func TestARecordIsKeptWithItsParts(t *testing.T) {
 					{"PATCH", kept, `{"amount":"1.00"}`, 2}, {"PUT", kept, `{"deed_id":"` + deed + `","amount":"1.00"}`, 2}, {"DELETE", kept, "", 2},
 					{"POST", "/deed_lines", `{"deed_id":"` + deed + `","amount":"5000.00"}`, 0}, {"POST", gone + "/restore", "", 2},
 					{"PATCH", kept, `{"deed_id":"` + other + `"}`, 2}, {"PATCH", away, `{"deed_id":"` + deed + `"}`, 1},
+					{"POST", kept + "/grant", `{"credit":"500.00"}`, 2},
 				} {
 					if code, doc := s.do(by, try.method, try.path, try.body, try.version); code != 403 || doc["row"] != "the-deed-is-decided" && (doc["row"] != "default" || by != "bob" || try.path != gone+"/restore") { // (bob may bring none back in any case under "together")
 						t.Errorf("%s, after %s: %s: %s %s %s: %d %v", choice, way, by, try.method, try.path, try.body, code, doc)
 					}
 				}
 			}
+			if code, doc := s.do("lan", "POST", "/batch", `{"operations":[{"resource":"deed_lines","op":"grant","id":"`+strings.TrimPrefix(kept, "/deed_lines/")+`","if_match":2,"body":{"credit":"500.00"}}]}`, 0); code != 403 {
+				t.Errorf("%s, after %s: a grant in a batch: %d %v", choice, way, code, doc)
+			}
+			if code, doc := s.do("lan", "PATCH", goes, `{"state":"sent","sent_on":"2027-01-02","amount":"1.00"}`, 2); code != 403 || doc["row"] != "the-deed-is-decided" {
+				t.Errorf("%s, after %s: an amount that goes with the step: %d %v", choice, way, code, doc)
+			}
+			s.want(200, "lan", "POST", goes+"/send", `{"sent_on":"2027-01-02"}`, 2) // (a stage of its own life, with its day)
 			s.want(200, who, "PATCH", away, `{"amount":"1.00"}`, 1)
 			// a mark of that deed is kept too, and one of none is a record as any
 			if code, _ := s.do(who, "POST", "/deed_marks", `{"deed_id":"`+deed+`","word":"x"}`, 0); code != 403 {
@@ -614,7 +636,8 @@ func TestARecordIsKeptWithItsParts(t *testing.T) {
 	s.want(200, "bob", "PATCH", line, `{"amount":"1.00"}`, 1)
 }
 
-// TestAStepWithAnInputAndWhatWasDeleted: a step takes its input with it, by its route and by an edit, and nothing beside; two steps on one field and a step back
+// TestAStepWithAnInputAndWhatWasDeleted: a step takes its input with it, by its route and by an edit, and nothing beside; one that sets no state is an edit, and is
+// refused with the others; two steps on one field and a step back
 // that is a strict one lead where they lead; and what a page of a choice says of deleted records is so.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
@@ -634,8 +657,16 @@ func TestAStepWithAnInputAndWhatWasDeleted(t *testing.T) {
 			t.Errorf("bob changes an approved deed, %s: %d %v", body, code, doc)
 		}
 	}
+	for _, by := range []string{"lan", "bob"} { // (the strict amount that only this step writes)
+		if code, doc := s.do(by, "POST", id+"/grant", `{"credit":"500.00"}`, 2); code != 403 || doc["row"] != "approved-stays" {
+			t.Errorf("%s grants a credit to an approved deed: %d %v", by, code, doc)
+		}
+	}
+	another := deed("bob")
+	s.want(200, "lan", "POST", another+"/grant", `{"credit":"500.00"}`, 1)
 	s.want(403, "bob", "POST", id+"/void", `{}`, 2)
-	s.want(200, "lan", "POST", id+"/void", `{}`, 2)
+	s.want(403, "lan", "PATCH", id, `{"status":"Void","why":"a mistake","name":"Another"}`, 2)
+	s.want(200, "lan", "POST", id+"/void", `{"why":"a mistake"}`, 2)
 	s.want(403, "lan-ai", "POST", id+"/reopen", `{}`, 3)
 	s.want(200, "lan", "POST", id+"/reopen", `{}`, 3)
 	s.want(200, "bob", "PATCH", id, `{"name":"Another"}`, 4)

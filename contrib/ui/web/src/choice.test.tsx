@@ -153,6 +153,30 @@ describe('the parts of a record', () => {
     expect(JSON.stringify(others()[1]?.body['table'])).not.toContain('is-decided')
   })
 
+  it('say what can still be done with one that nobody changes any more, and what is written with it', async () => {
+    const step = (resource: string, name: string, more: object) => ({ id: `${name}_${resource}`, name, op: 'patch', resource, path: `/${resource}s/{id}/${name}`, effect: 'write', ...more })
+    const more = [
+      step('invoice_line', 'send', { sets: 'status', to: 'sent', from: ['new'], fields: [{ name: 'sent_on', type: 'date' }, { name: 'by', type: 'string', label: 'Carrier' }] }),
+      step('invoice_line', 'grant', { fields: [{ name: 'credit', type: 'int', strict: true }] }),
+      step('invoice', 'void', { sets: 'status', to: 'void', from: ['new', 'approved'] }),
+    ]
+    const catalogue = (resource: string | null) => ({ ...of(resource), operations: [...of(resource).operations, ...more.filter((one) => [null, one.resource].includes(resource))] })
+    open('/decisions/new?resource=invoice_line', { with: both, catalogue })
+    fireEvent.click(await radio(/^Owners only/))
+    const said = 'It is still possible to send (with “Sent on” and “Carrier”).'
+    const no = (question: string) => {
+      const answer = within(screen.getByRole('radiogroup', { name: question })).getByRole('radio', { name: 'No, by nobody' })
+      return document.getElementById(answer.getAttribute('aria-describedby') ?? '')?.textContent
+    }
+    expect(no('Once its invoice is approved or void, may it still be changed?')).toBe(said)
+    expect(no('Once sent, may it still be changed?')).toBeUndefined() // (nothing begins there)
+    cleanup()
+    open('/decisions/new?resource=invoice', { with: both, catalogue })
+    fireEvent.click(await radio(/^Owners only/))
+    expect(no('Once approved, may it still be changed?')).toBe('It is still possible to approve or void.') // (that step begins anywhere)
+    expect(no('Once void, may it still be changed?')).toBe('It is still possible to approve.')
+  })
+
   it('are named on the page of the whole, with what their own rule does', async () => {
     open('/decisions/new?resource=invoice', { with: both, catalogue: of })
     fireEvent.click(await radio(/^Owners only/))

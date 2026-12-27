@@ -939,6 +939,23 @@ it('says before a yes who may write a list of people that the version lets in, a
   await screen.findByText(said)
 })
 
+it('says before a yes what the rules of the parts do once a record is decided, as the page of the version does', async () => {
+  const edge = { name: 'quote_id', type: 'ref', required: true, options: { href: '/quotes', value: 'id' } }
+  const parts = { resources: [...CATALOGUE.resources, { name: 'refund', fields: [{ name: 'quote_id', kind: 'ref', part: 'quote' }] }], operations: [...CATALOGUE.operations.map((one) => ({ op: one.name === 'approve' ? 'patch' : one.name, effect: 'write', ...one })), { id: 'create_refund', name: 'create', op: 'create', resource: 'refund', path: '/refunds', effect: 'write', input: ['quote_id'], fields: [edge] }] }
+  const answers = ({ path, query }: Asked) => {
+    const isAsked = (name: string) => [null, name].includes(query.get('resource'))
+    return path === '/catalogue.json' ? { body: { resources: parts.resources.filter(({ name }) => isAsked(name)), operations: parts.operations.filter(({ resource }) => isAsked(resource)) } } : undefined
+  }
+  const said = '“Refunds” have a rule of their own, which is still to be chosen. It says whether they may be changed once their quote is approved.'
+  open(`/approval_requests/${REQUEST}`, { rule: rule(), versions: VERSIONS, requests: [ofRule()], answers })
+  const note = await screen.findByText(said)
+  const yes = await screen.findByRole('button', { name: 'Approve' })
+  expect(note.compareDocumentPosition(yes) & Node.DOCUMENT_POSITION_FOLLOWING).not.toBe(0)
+  cleanup()
+  open(`/decision_versions/${THIRD}`, { rule: rule(), versions: VERSIONS, answers })
+  await screen.findByText(said)
+})
+
 describe('the approvals', () => {
   it('are in three lists: what waits for the person, what they asked, and what is over or has their vote', async () => {
     const at = (n: number, more: object) => request({ id: uuid(20 + n), ...more })

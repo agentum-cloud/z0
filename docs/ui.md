@@ -244,8 +244,11 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
   An AI never takes one, whomever it works for. An application that a person signed in through is that person.
   But two people who both came through one application count as one writer: Cara does not approve there what Bob wrote there, for the application is among the [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record).
 - **What may still be changed after an action is all but the state**, which only an action leaves. A record may then hold another amount than the one that was approved.
+- **"No, by nobody" is said to an action too that sets no state**: "grant a credit" is an edit by another name, an owner's too. An action that sets a state stays open, for it is a stage of the record's life, and the page names it with what it takes: "It is still possible to send (with “Sent on”)."
+  A card in the state `active` to which an action adds points takes "Yes".
 - **The parts of a record have a rule of their own**, as the lines of an order ([`Part()`](relations.md#a-part-of-a-whole)). It asks whether a line may still be changed once its order is approved, and "No" is ticked: nobody then adds, changes, deletes, restores or moves one.
   The page of the order says of each kind of part whether its rule keeps it. A rule of the lines that is older than the order's action, or than this page, does not: nothing but that page says so. What is a part of a part is not kept by a state of the first.
+  Whoever may write lines and not read the order learns by the refusal that it is decided, if they know its id: so it is with [every refusal over a count](policy-reference.md#inputs-and-aggregates).
 - **Nobody comes to that state by another road.** Where its field is no [`Strict()`](schema.md#a-field-that-only-an-action-changes-strict) one, the rule refuses a new record and an edit that writes the state by hand.
   An action that chooses its state itself, or that sets none and fills in a field which an edit may write too, cannot be kept so: then only the rules that let nobody else write are offered, and the page says why.
   An AI that works for an owner may still write it there, and the page says that in place of its promise.

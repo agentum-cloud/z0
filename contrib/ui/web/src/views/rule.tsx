@@ -37,7 +37,6 @@ import { nameOfTable } from '../logic/people'
 import { type Version, waitingOf, warningsOf } from '../logic/rule'
 import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, holderOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
-import type { Ruled } from '../logic/templates'
 import { useTitle } from '../logic/title'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
 import { Gone } from './Record'
@@ -193,11 +192,10 @@ export function RulesView({ plural, title }: { plural: string; title: string }) 
 interface ReadyMade {
   readonly isKnown: boolean
   readonly nameOf: (version: Doc | undefined) => string | undefined
-  readonly ruled: Ruled | undefined
 }
 function useReadyMade(resource: string | undefined): ReadyMade {
   const page = useResource(resource)
-  return useMemo(() => ({ isKnown: resource === undefined || page !== undefined, nameOf: (version) => (version === undefined || page === undefined || page === 'failed' ? undefined : nameOfTable(page.ruled, member(version, 'table'))), ruled: page === undefined || page === 'failed' ? undefined : page.ruled }), [resource, page])
+  return useMemo(() => ({ isKnown: resource === undefined || page !== undefined, nameOf: (version) => (version === undefined || page === undefined || page === 'failed' ? undefined : nameOfTable(page.ruled, member(version, 'table')))}), [resource, page])
 }
 
 /** The versions of a rule, the newest first. */
@@ -519,7 +517,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
           </Badge>
         )}
         {isOut && said && resource !== undefined && <PeopleLetIn table={member(version, 'table')} resource={resource} />}
-        {isOut && resource !== undefined && <PartsApart resource={resource} ruled={made.ruled} />}
+        {isOut && resource !== undefined && <PartsApart resource={resource} />}
         {of !== undefined && <Activation version={version} of={of} holder={holder} name={name} again={again} />}
         {typeof change === 'string' && <p className="text-sm">{t(`rule.${change}`)}</p>}
         {typeof change === 'object' && active !== undefined && active.id !== id && <Changes {...change} />}

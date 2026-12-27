@@ -9,7 +9,7 @@ import { CopyButton } from '../components/copy-button'
 import { Fault } from '../components/fault'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
-import { PartsApart, decidedText } from '../components/parts-apart'
+import { PartsApart, decidedText, openText } from '../components/parts-apart'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { Alert, AlertDescription } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
@@ -30,7 +30,7 @@ import { refOptions } from '../logic/refs'
 import { waitingOf } from '../logic/rule'
 import { type ChoiceRead, RULE_VERSIONS, TRAIL, readChoice, readInForce } from '../logic/rule-read'
 import { type Sent, type Trouble, runnerOf } from '../logic/run'
-import { type Answer, type Choice, type People, type Step, TEMPLATES, type Template, type Whole, asksParts, asksStays, mayBeEmpty, mayBeOthers, offeredFor, tableOf } from '../logic/templates'
+import { type Answer, type Choice, type People, type Step, TEMPLATES, type Template, type Whole, asksParts, asksStays, mayBeEmpty, mayBeOthers, offeredFor, staysOpen, tableOf } from '../logic/templates'
 import { PrefixContext, navigate, toHref, useLocation } from '../router'
 import type { FieldDoc } from '../sdk'
 import { New } from './record-form'
@@ -234,7 +234,9 @@ function StepAsked({ step, page, template, answer, onAnswer }: { step: Step; pag
       )}
       {asksStays(page.ruled, step) && (
         <Asked question={t('choice.stays', { state: spaced(step.to ?? '').toLocaleLowerCase() })} value={answer.open === true ? 'yes' : 'no'} onPick={(open) => { onAnswer({ ...answer, open: open === 'yes' }) }}>
-          <Option value="no" title={t('choice.stays-no')} />
+          <Option value="no" title={t('choice.stays-no')}>
+            {openText(staysOpen(page.ruled, step))}
+          </Option>
           <Option value="yes" title={t('choice.stays-yes')}>
             {answer.byOthers === true ? t('choice.stays-yes-what', { state: spaced(step.to ?? '').toLocaleLowerCase() }) : undefined}
           </Option>
@@ -245,10 +247,12 @@ function StepAsked({ step, page, template, answer, onAnswer }: { step: Step; pag
 }
 
 /** What is asked of a part, of its whole: whether it may be changed once that is decided. */
-function PartAsked({ whole, isOpen, onAnswer }: { whole: Whole; isOpen: boolean; onAnswer: (isOpen: boolean) => void }) {
+function PartAsked({ whole, stays, isOpen, onAnswer }: { whole: Whole; stays: string | undefined; isOpen: boolean; onAnswer: (isOpen: boolean) => void }) {
   return (
     <Asked question={t('choice.part', { whole: spaced(whole.resource), state: decidedText(whole) })} value={isOpen ? 'yes' : 'no'} onPick={(value) => { onAnswer(value === 'yes') }}>
-      <Option value="no" title={t('choice.stays-no')} />
+      <Option value="no" title={t('choice.stays-no')}>
+        {stays}
+      </Option>
       <Option value="yes" title={t('choice.stays-yes')} />
     </Asked>
   )
@@ -358,14 +362,14 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
               <StepAsked key={one.name} step={one} page={page} template={picked} answer={answers[one.name] ?? {}} onAnswer={(answer) => { setAnswers({ ...answers, [one.name]: answer }) }} />
             ))}
             {page.ruled.wholes.filter((whole) => asksParts(page.ruled, whole)).map((whole) => (
-              <PartAsked key={whole.edge} whole={whole} isOpen={openParts.includes(whole.edge)} onAnswer={(isOpen) => { setOpenParts(isOpen ? [...openParts, whole.edge] : openParts.filter((edge) => edge !== whole.edge)) }} />
+              <PartAsked key={whole.edge} whole={whole} stays={openText(staysOpen(page.ruled))} isOpen={openParts.includes(whole.edge)} onAnswer={(isOpen) => { setOpenParts(isOpen ? [...openParts, whole.edge] : openParts.filter((edge) => edge !== whole.edge)) }} />
             ))}
             {page.ruled.wholes.filter(({ within }) => within.length > 0).map(({ edge, resource: whole, within }) => (
               <p key={edge} className="text-sm">
                 {t('choice.part-within', { whole: spaced(whole), outer: within.map(spaced).join(', ') })}
               </p>
             ))}
-            <PartsApart resource={resource} ruled={page.ruled} />
+            <PartsApart resource={resource} />
             {step !== undefined && loose === undefined && <p className="text-sm text-muted-foreground">{t('choice.no-ai')}</p>}
             {loose !== undefined && <p className="text-sm">{t('choice.ai-by-hand', { step: spaced(loose.name) })}</p>}
           </>

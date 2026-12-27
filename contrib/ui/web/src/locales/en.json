@@ -474,6 +474,8 @@
   "choice.step-only": "Only an owner may {step}.",
   "choice.stays": "Once {state}, may it still be changed?",
   "choice.stays-no": "No, by nobody",
+  "choice.still": "It is still possible to {steps}.",
+  "choice.step-with": "{step} (with {fields})",
   "choice.stays-yes": "Yes",
   "choice.stays-yes-what": "Then somebody may write another amount into what is {state}, and it still counts as {state}.",
   "choice.part": "Once its {whole} is {state}, may it still be changed?",
