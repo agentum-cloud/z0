@@ -237,6 +237,7 @@ Anybody else is told by the page at its address that an owner has to choose, and
   An AI never takes one, whomever it works for. An application that a person signed in through is that person.
 - **Nobody comes to that state by another road.** Where its field is no [`Strict()`](schema.md#a-field-that-only-an-action-changes-strict) one, the rule refuses a new record and an edit that writes the state by hand.
   An action that chooses its state itself, or that sets none and fills in a field which an edit may write too, cannot be kept so: then only the rules that let nobody else write are offered, and the page says why.
+  An AI that works for an owner may still write it there, and the page says that in place of its promise.
 - **Whoever approves what somebody else wrote changes nothing else in the same request.** An edit and the step in one `PATCH` is asked about as both, and the rule refuses the edit, an owner's too: who sends it is not among the writers yet.
 - **Every line names its operations**, but the one of the owners. So an action that you add to the resource later is the owners' until a rule gives it to others.
 - **The choice puts nothing in force.** It saves a version of the whole rule, as a program would, and leads to its page, which says it in sentences made from what was saved. "Put in force…" is there. Over a rule that is in force it is a whole new version: no line of the old one is kept in it.

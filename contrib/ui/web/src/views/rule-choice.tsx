@@ -338,7 +338,8 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
             {page.ruled.steps.map((one) => (
               <StepAsked key={one.name} step={one} page={page} template={picked} answer={answers[one.name] ?? {}} onAnswer={(answer) => { setAnswers({ ...answers, [one.name]: answer }) }} />
             ))}
-            {step !== undefined && <p className="text-sm text-muted-foreground">{t('choice.no-ai')}</p>}
+            {step !== undefined && loose === undefined && <p className="text-sm text-muted-foreground">{t('choice.no-ai')}</p>}
+            {loose !== undefined && <p className="text-sm">{t('choice.ai-by-hand', { step: spaced(loose.name) })}</p>}
           </>
         )}
         {trouble !== undefined && <ProblemPanel problem={trouble.problem} doubt={trouble.kind === 'unknown'} />}

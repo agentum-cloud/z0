@@ -144,6 +144,7 @@ function countOf({ resource, edge, optional, only }: People): Json {
 const isInAction = (names: readonly string[]): Json => ({ field: '$request.action', in: names })
 const inList = (name: string): Json => ({ field: `$input.${name}`, gte: 1 })
 const PEOPLE: Json = { field: '$request.kind', in: ['person', 'agent'] }
+const NO_PERSON: Json = { field: '$request.kind', ne: 'person' }
 const THEIRS: Json = { field: 'created_by', eq: { ref: '$actor.id' } }
 
 /** What everybody may do by each of them, to every record and to those they made themselves. */
@@ -177,14 +178,15 @@ export function tableOf(ruled: Ruled, { template, everybody, owners, answers = {
   }
   // And no edit leads there. By hand it would, from a new record or from where the step does not begin. And an edit that takes the step too is asked about twice, as
   // the step and as the edit: whoever approves what somebody else wrote would else change it in that same request, and is not among its writers yet, or take another
-  // step with it, of another field, which nobody has asked about.
+  // step with it, of another field, which nobody has asked about. A step back decides nothing, and a person may go back by hand, but no AI does what is a step.
   const writes = WRITES.filter((name) => has.has(name))
   for (const { sets = '', to = '', back, byHand, optional } of steps) {
-    if (to === '' || back || !(byHand || byOthers.length > 0) || writes.length === 0) continue
+    const by = back ? writes.filter((name) => name !== 'create') : writes
+    if (to === '' || !(byHand || (byOthers.length > 0 && !back)) || by.length === 0) continue
     const [state, before] = [`$new.${sets}`, `$old.${sets}`]
-    const when = { all: [isInAction(writes), ...(optional ? [{ field: state, ne: null }] : []), { field: state, eq: to }, { any: [{ field: before, eq: null }, { field: before, ne: to }] }] }
+    const when = { all: [isInAction(by), ...(back ? [NO_PERSON] : []), ...(optional ? [{ field: state, ne: null }] : []), { field: state, eq: to }, { any: [{ field: before, eq: null }, { field: before, ne: to }] }] }
     if (rows.some((row) => JSON.stringify(row.when) === JSON.stringify(when))) continue
-    const key = `${keyOf(to)}-by-the-step-alone`
+    const key = `${keyOf(to)}-by-${back ? 'a-person' : 'the-step-alone'}`
     add('deny', rows.some((row) => row.key === key) ? `${keyOf(sets)}-${key}` : key, when)
   }
   if (byOwners.length > 0) {
@@ -193,7 +195,7 @@ export function tableOf(ruled: Ruled, { template, everybody, owners, answers = {
     add('deny', owners === undefined ? 'only-an-owner' : 'only-an-owner-or-somebody-on-the-list', { all: nobody })
   }
   if (byOthers.length > 0) add('deny', 'not-your-own', { all: [isInAction(names(byOthers)), { field: '$request.writers', intersects: { set: [{ ref: '$actor.id' }, { ref: '$actor.via' }] } }] })
-  if (steps.length > 0) add('deny', 'a-person-decides', { all: [isInAction(names(steps)), { field: '$request.kind', ne: 'person' }] })
+  if (steps.length > 0) add('deny', 'a-person-decides', { all: [isInAction(names(steps)), NO_PERSON] })
 
   add('allow', 'owners', { field: '$actor.owner', eq: true })
   if (owners !== undefined) add('allow', 'as-an-owner', { all: [inList(OWNERS), isInAction([...USUAL.filter((name) => has.has(name)), ...names(steps)])] })

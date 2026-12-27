@@ -105,6 +105,7 @@ describe('the choice of a rule', () => {
     const writes = open('/decisions/new?resource=invoice', { keep: (body) => ('table' in body ? { ...body, table: other } : body) })
     expect(screen.queryAllByRole('radio', { checked: true })).toEqual([])
     fireEvent.click(await radio(/^Each their own/))
+    expect(main()).toContain('An AI takes no such step, whomever it works for.')
     next()
     await screen.findByRole('heading', { level: 1, name: 'Invoice, version 1' })
     const chosen = tableOf(ruledOf(CATALOGUE), { template: 'own' })
@@ -141,6 +142,9 @@ describe('the choice of a rule', () => {
     open('/decisions/new?resource=invoice', { catalogue: loose })
     await waitFor(() => { expect(main()).toContain('Whoever may change one of these may also write by hand what “approve” writes.') })
     expect(screen.getAllByRole('radio').map((one) => one.getAttribute('value'))).toEqual(['owners', 'read', 'ai'])
+    fireEvent.click(await radio(/^Owners only/))
+    expect(main()).toContain('An AI that works for an owner may write by hand what “approve” writes.')
+    expect(main()).not.toContain('An AI takes no such step')
   })
 
   it('offers none for a part that brought its own rule, and says who may write one', async () => {

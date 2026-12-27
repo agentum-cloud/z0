@@ -83,7 +83,9 @@ describe('tableOf', () => {
     expect(by(loosely({ required: true }, APPROVE))).toEqual({ all: [to, { field: '$new.status', eq: 'approved' }, not] })
     expect(by(loosely({}, APPROVE))).toEqual({ all: [to, { field: '$new.status', ne: null }, { field: '$new.status', eq: 'approved' }, not] })
     expect(by(invoice)).toBeUndefined() // (a strict one is changed by its steps alone)
-    expect(keys({ template: 'own' }, loosely({}, step('reopen', { sets: 'status', to: 'new' })))).toEqual(['only-an-owner', 'a-person-decides', 'owners', 'your-own'])
+    expect(keys({ template: 'own' }, loosely({}, step('reopen', { sets: 'status', to: 'new' })))).toEqual(['new-by-a-person', 'only-an-owner', 'a-person-decides', 'owners', 'your-own'])
+    // under every rule: an AI of an owner may edit under them all
+    for (const template of TEMPLATES) expect(keys({ template }, loosely({}, APPROVE)), template).toContain('approved-by-the-step-alone')
   })
 
   it('tells a step that no line can keep: one that chooses its state, or fills in a field as any', () => {

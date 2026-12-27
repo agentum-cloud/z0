@@ -210,7 +210,9 @@ func (s *shop) put(resource string, table json.RawMessage) {
 	}
 	rule := items[0].(map[string]any)
 	version := s.want(201, shopOwner, "POST", "/decision_versions", `{"decision_id":"`+rule["id"].(string)+`","table":`+string(table)+`}`, 0)
-	if version["warnings"] != nil && strings.Contains(string(table), "approved-stays") == (resource == "invoice") { // (but that an approved one may be changed, where that was the answer)
+	// (but that a record may be changed after its step, where that was the answer)
+	open := (resource == "invoice" || resource == "paper") && !strings.Contains(string(table), "-stays")
+	if version["warnings"] != nil && !open {
 		s.t.Errorf("the rule of the %s is saved with %v", resource, version["warnings"])
 	}
 	s.want(200, shopOwner, "POST", "/decisions/"+rule["id"].(string)+"/activate", `{"active_version_id":"`+version["id"].(string)+`"}`, int(rule["version"].(float64)))
@@ -382,6 +384,30 @@ func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
 		refused(choice, "bob", "PATCH", draft, `{"status":"draft"}`, 5)               //
 		s.want(200, "lan", "POST", draft+"/reopen", `{}`, 5)                          // a step back, which decides nothing: a new one has the same state
 		s.want(200, "bob", "PATCH", draft, `{"name":"Lease"}`, 6)
+	}
+	// and where nobody but an owner writes, an AI of hers takes no step by hand either
+	for _, choice := range []string{`{"template":"owners"}`, `{"template":"read"}`, `{"template":"read","answers":{"sign":{"open":true},"seal":{"open":true}}}`} {
+		s.put("paper", tablesOf(t, s.page("paper"), choice)[0])
+		paper := func(status string) string {
+			return "/papers/" + s.want(201, "lan-ai", "POST", "/papers", `{"name":"Lease","status":"`+status+`"}`, 0)["id"].(string)
+		}
+		draft, sent := paper("draft"), paper("sent")
+		for _, status := range []string{"draft", "sent"} {
+			id := paper(status)
+			refused(choice, "lan-ai", "PATCH", id, `{"status":"signed"}`, 1)
+			refused(choice, "lan-ai", "PATCH", id, `{"name":"The lease","status":"signed"}`, 1)
+			refused(choice, "lan-ai", "PUT", id, `{"name":"Lease","status":"signed"}`, 1)
+			refused(choice, "lan-ai", "PATCH", id, `{"seal":"wax"}`, 1)
+		}
+		refused(choice, "lan-ai", "POST", "/papers", `{"name":"Lease","status":"signed"}`, 0)
+		refused(choice, "lan-ai", "POST", "/papers", `{"name":"Lease","seal":"wax"}`, 0)
+		refused(choice, "lan-ai", "POST", sent+"/sign", `{}`, 1)
+		refused(choice, "lan-ai", "PATCH", sent, `{"status":"draft"}`, 1) // (what reopen writes)
+		s.want(200, "lan-ai", "PATCH", draft, `{"name":"The lease","status":"sent"}`, 1)
+		s.want(200, "lan", "POST", sent+"/sign", `{}`, 1)
+		refused(choice, "lan-ai", "PATCH", sent, `{"status":"draft"}`, 2)
+		refused(choice, "lan-ai", "POST", sent+"/reopen", `{}`, 2)
+		s.want(200, "lan", "POST", sent+"/reopen", `{}`, 2)
 	}
 	// what may still be changed after the step is, and by the step alone it came there
 	s.put("paper", tablesOf(t, s.page("paper"), `{"template":"own","answers":{"sign":{"open":true}}}`)[0])

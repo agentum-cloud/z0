@@ -472,6 +472,7 @@
   "choice.stays-no": "No, by nobody",
   "choice.stays-yes": "Yes",
   "choice.no-ai": "An AI takes no such step, whomever it works for.",
+  "choice.ai-by-hand": "An AI that works for an owner may write by hand what “{step}” writes. No ready-made rule can keep that for a person here.",
   "choice.next": "Next: read the rule",
   "choice.none": "Choose one of them first.",
   "choice.none-list": "Choose a list first.",
