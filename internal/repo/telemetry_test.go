@@ -42,6 +42,7 @@ var notACall = map[string]string{
 	"https://github.com/agentum-cloud/z0": "a link in the files that z0 init writes",
 	"https://github.com/agentum-cloud/z0/blob/main/docs/audit.md":                                                 "a link in the files that z0 init writes",
 	"https://github.com/agentum-cloud/z0/blob/main/docs/deploy.md":                                                "a link in the files that z0 init writes",
+	"https://github.com/agentum-cloud/z0/blob/main/docs/operating.md#the-key-encryption-key":                      "a link in the files that z0 init writes",
 	"https://github.com/agentum-cloud/z0/blob/main/docs/policy.md":                                                "a link in the files that z0 init writes",
 	"https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#sign-up-modes-of-a-client":                    "a link in the files that z0 init writes",
 	"https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#an-application-that-moves-to-another-address": "a link in the files that z0 init writes",

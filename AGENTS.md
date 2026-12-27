@@ -1,6 +1,6 @@
 # AGENTS.md: writing an application on z0
 
-For an AI agent that writes one. It matches the version in the app's `go.mod`; the links are files beside it, in the directory
+For an AI agent, at the version in the app's `go.mod`; the links are files beside it, in the directory
 `go list -m -f '{{.Dir}}' github.com/agentum-cloud/z0` prints. `go doc -all github.com/agentum-cloud/z0` lists every name.
 [One small app](docs/start.md) shows every part.
 
@@ -111,9 +111,10 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 
 ## What a client meets
 
-- A write to a record needs `If-Match` with the `ETag` it read: 428 without, 412 when stale. Do not fill it in on the
-  server: a client that forgot it would overwrite what it never saw. To retry safely, send an `Idempotency-Key`.
-- An unknown query parameter is a 400. A record the caller may not see is a 404.
+- A write to a record needs `If-Match` with the `ETag` it read: 428 without, 412 when stale. Never fill it in on the
+  server: who forgot it would overwrite unseen changes. To retry safely, send an `Idempotency-Key`.
+- An unknown query parameter is a 400. A record the caller may not see is a 404. The next page is in
+  the `Link` header.
 - With `Accept: application/vnd.z0+json`, a record lists its `_controls`. One the user may not use now is absent: build no URL
   ([hypermedia](docs/hypermedia.md#6-controls)). `GET /catalogue.json` lists every operation.
 

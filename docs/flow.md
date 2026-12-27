@@ -263,6 +263,8 @@ effect is made once. A refused call is an incident, with the steps already done 
   - an RFC 3339 literal with an offset, after the save and after the activation (`past_deadline`);
   - or `$input.<field>` or `$steps.<step>.<output>` of kind time. A date has no time of day, so it is refused, `not_an_instant`.
 
+  **A deadline in a variable of the environment reaches no flow**, for a definition is data. Give the record a field of kind time that says when, and name it here as `$input.<field>`, or start a flow by it ("[Dates](#dates)").
+
   A reference is read once, when the wait is made, and never again: editing the record later moves nothing. Three cases then:
 
   - **Further than 90 days away**: it is cut to 90 days.

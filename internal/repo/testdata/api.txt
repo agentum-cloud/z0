@@ -608,6 +608,8 @@ func String(name string) *FieldBuilder
 
 func Strings(name string) *FieldBuilder
 
+func TableName(s Interface) string
+
 func Text(name string) *FieldBuilder
 
 func Time(name string) *FieldBuilder

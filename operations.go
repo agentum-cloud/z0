@@ -41,6 +41,17 @@ func ResourceName(s Interface) string {
 	return r.Name
 }
 
+// TableName is the name of the table that holds the records of s, "order_lines" for OrderLine, and "" for a schema that has none: a type with no name and
+// an Unstored resource. It asks nothing of the other resources, so code that writes SQL for a table (an audit trigger) needs no list that holds the
+// target of every edge. Experimental.
+func TableName(s Interface) string {
+	r, _, _ := resourceOf(s) // its errors are those of the declaration, which New reports
+	if r.Unstored {
+		return ""
+	}
+	return r.Plural
+}
+
 // Columns lists the columns of s: those z0 adds to every table (id, version, created_at, updated_at, created_by, updated_by, created_kind and
 // created_via; the two of a delete are left out), then the declared fields and the edges (customer_id, its Target the resource it points to),
 // and last the Secrets, each marked Secret, so that code that copies the columns of a record (an audit trigger) leaves them out. A schema with

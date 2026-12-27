@@ -20,6 +20,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   a resource the program has not any more, each older version of a flow that a run still follows, and each `Need` of a handler that no table will meet. Exit 1 with a finding, 0 with none, 2 when it could not look. It writes nothing, takes no lock that a write waits for, and works for a role that may only read.
 - `migrate lint -n N` judges the last N migrations, and none with `-n 0`, so that a pipeline asks of the files a change adds (Experimental).
 - [Deploy](docs/deploy.md), for whoever never did: the image and the variables of a server, the order of a release, what takes two of them, and the way back. A test runs its commands.
+- [Take over a running application](docs/operating.md#take-over-a-running-application), for whoever gets a dump, the source and the key from another host: what is restored, what the old host knew and is cut off, the change of the key, the start, and the passkeys when
+  the old address is gone. Beside it [a backup every day](docs/operating.md#a-backup-every-day) and its restore. A test runs both on a dump.
+- [Several people from the first start](docs/identity.md#several-people-from-the-first-start): invitations in the seed of a new application, which the first start mails.
+- What `z0 init` makes reads the key of before from `APP_KEK_PREVIOUS`, beside `APP_KEK`, so that the key can be changed ([docs/operating.md](docs/operating.md#the-key-encryption-key)). An application that was made before gives it to `z0.WithKeyEncryptionKey` by a line of its own.
+- `z0.TableName(s)` is the name of the table of a schema (Experimental), for code that writes SQL.
 - `contrib/identity`: an application moves to another address and its people keep their passkeys (Experimental, [docs/identity.md](docs/identity.md#an-application-that-moves-to-another-address)). `identity.WithPasskeys("old.example.app", "https://new.example.com", "https://old.example.app")`
   takes origins of other sites, five at most, and the application then answers `GET /.well-known/webauthn` with them, which browsers ask the old address for (WebAuthn Level 3, 5.11). It was refused at the start. Name only what is yours: whoever can write a page there can sign in as anybody who uses a passkey there. API keys are of one address and are made anew.
 - `contrib/identity`: recovery codes are the person's and no longer the authenticator's ([docs/identity.md](docs/identity.md#the-recovery-codes)). A first passkey brings ten, shown once (`recovery_codes` in the answer of `add_passkey`, and a page of the account), so who loses the one phone gets in with the password and a code, and no administrator.
@@ -35,6 +40,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `z0 init` leaves `*.dump` out of git and of the image, for the backups of [docs/deploy.md](docs/deploy.md).
 - The refusal of a start for a `Need` on a new resource of the application itself leads to [docs/deploy.md](docs/deploy.md#a-handler-needs-a-row).
 - `contrib/identity`: the start refuses an origin in `WithPasskeys` that no browser sends, so that it never took part: `https://example.com:443`, a capital, letters beyond ASCII, a `*`, a dot at the end. Write it as the browser does. Where `WithPasskeys` is not given, the origin of an issuer that is spelled so is put right.
+
+### Fixed
+
+- `contrib/audit`: `audit.SQL`, and with it `go run ./z0/trail` of what `z0 init` makes, takes a resource with an edge to one of a module, `identity.User` for example. It said that the target is not a declared resource.
+- [docs/identity.md](docs/identity.md#the-routes) promised `{Prefix}/token` and `{Prefix}/revoke` also with an `Issuer`, where they are at the root alone, as discovery says. The statement that ends every session names the table and the column that are there. A test runs the SQL of the pages from now on.
 
 ### Database
 

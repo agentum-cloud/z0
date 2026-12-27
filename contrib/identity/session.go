@@ -478,7 +478,7 @@ func (p pair) json() map[string]any {
 	return out
 }
 
-// revoke is POST /revoke (and POST {Prefix}/revoke, the same handler), RFC 7009. A client authenticates as at /token (the same code and the
+// revoke is POST /revoke (POST {Prefix}/revoke without the provider), RFC 7009. A client authenticates as at /token (the same code and the
 // same throttle of failures); a request that names no client is the holder of a login's token. It answers 200 for a token that is not one
 // (§2.2), 400 invalid_request without a token, 400 unauthorized_client for a token issued to another party than the one that asks (§2.1: the
 // request is refused and the token stays as it is), and 503 when it could not write. A client's requests that END NOTHING are counted by

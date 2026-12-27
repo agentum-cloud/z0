@@ -321,6 +321,14 @@ func theServer(t *testing.T, a *trial) {
 	answers(t, site.base, func() string { out, _ := said(exec.Command("docker", "logs", container)); return out })
 	site.want(200, "", "GET", "/login?return=/app", "", "Host", name)
 	site.want(403, "", "GET", "/login?return=/app", "", "Host", "www.example.com")
+	server["APP_KEK"], server["APP_KEK_PREVIOUS"] = randomHex(32), server["APP_KEK"] // the key changes, by the image alone: the first signing key is sealed again
+	rewrap := []string{"run", "--rm", "--network", a.project + "_default"}
+	for k, v := range server {
+		rewrap = append(rewrap, "--env", k+"="+v)
+	}
+	if out, code := said(exec.Command("docker", append(rewrap, a.project+"-app", "rewrap")...)); code != 0 || !strings.Contains(out, "rewrap: 1 values sealed again") {
+		t.Errorf("rewrap in the image: exit %d\n%s", code, out)
+	}
 	if got := site.crowd("Host", name); got != http.StatusUnauthorized {
 		t.Errorf("behind a proxy, after the wrong passwords of a stranger, somebody else is answered %d, want 401", got)
 	}

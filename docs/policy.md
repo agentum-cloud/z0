@@ -6,7 +6,7 @@ grant is a resource of your own that the rows read.
 
 The actor is the id a middleware of yours gives `z0.WithActor(ctx, id)`, or the token's with `WithAuth` ([auth.md](auth.md)).
 
-Every list and rule is in [policy-reference.md](policy-reference.md), an example in [policy-example.md](policy-example.md).
+Every list and rule is in [policy-reference.md](policy-reference.md), an example [here](policy-example.md).
 
 ## A permission table
 
@@ -29,7 +29,7 @@ The judge has three values, as SQL does: TRUE, FALSE or NULL (an empty field, a 
 - A deny row wins over every allow row, and a request no row allows is denied.
 
 So write a condition that must hold as a deny row: any other allow row passes a condition on one allow row. A condition on a field of
-the record is a filter: a list shows the records an allow row takes, and a get of another is 404, as an absent id. A 403 names the
+the record, or on an `$input`, is a filter: a list shows the records an allow row takes, and a get of another is 404, as an absent id. A 403 names the
 table and the row's key, so name a deny row for what the caller must do (`needs-two-approvals`). Who may not read what a deny
 row counts would learn it so: put [a row that refuses them](policy-reference.md#inputs-and-aggregates) before it.
 
@@ -64,7 +64,7 @@ The operators: `eq`, `ne`, `in`, `not_in`, `gt`, `gte`, `lt`, `lte`; for sets `h
   {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}}
 ```
 
-All of them: [conditions](policy-reference.md#conditions-as-data), [the request](policy-reference.md#what-a-table-sees-of-the-request).
+All: [conditions](policy-reference.md#conditions-as-data), [the request](policy-reference.md#what-a-table-sees-of-the-request).
 
 ## Closed by default
 
@@ -153,4 +153,4 @@ The start refuses to run while a `Need` of a registered handler has no row, and 
 
 A save checks a version against the app: a fault refuses it (422, each at its JSON pointer), and a likely mistake is kept with a
 warning in `decision_version.warnings` (`null_unguarded`: a deny row on an optional field, which an empty value makes refuse).
-`POST /decisions/{id}/evaluate` computes a version and writes nothing: try a table before you activate it.
+`POST /decisions/{id}/evaluate` computes a version and writes nothing: try it before you activate it.

@@ -1,6 +1,6 @@
 # Deploy
 
-This page puts your application on a server, and later a new version in the place of the one that runs, so that nobody is shut out and nothing is lost. You need a server with Docker, a PostgreSQL 18, a mail server, and a proxy that ends TLS.
+This page puts your application on a server, and each new version in its place, with nobody shut out and nothing lost. Does it run already, at another host? [Take it over](operating.md#take-over-a-running-application). You need a server with Docker, a PostgreSQL 18, a mail server, and a proxy that ends TLS.
 
 The example is `shop`, made by `z0 init shop` ([start](start.md)). Each version has a number: the image `shop:1`, then `shop:2`.
 
@@ -15,7 +15,7 @@ takes them for a part of the value. `.env.example` says more of each.
 | `PUBLIC_URL` | the address people open: `https://` and the name. Passkeys and API keys are of it: [before you change it](identity.md#an-application-that-moves-to-another-address) |
 | `TRUSTED_PROXIES` | the addresses of the proxy, as the application sees them |
 | `Z0_OWNER` | the email address of who owns the rules |
-| `APP_KEK` | the key that seals the secrets: `openssl rand -hex 32`, once. Keep a copy apart from the backups: no other key opens them |
+| `APP_KEK` | the key that seals the secrets: `openssl rand -hex 32`, once. Keep a copy apart from the backups: no other opens them ([to change it](operating.md#the-key-encryption-key)) |
 | `SMTP_URL`, `MAIL_FROM` | the mail server and the sender, for the codes of the sign-in |
 
 Has the database a certificate of its own, or its address a parameter? Then [two things more](operating.md#the-address-of-the-database).
@@ -77,7 +77,7 @@ Silence means that nothing is lost. The old version works on the new tables for 
 - **A field that must have a value takes two releases:** `Optional()` first, and required when every record has one. So does a new name:
   add the new field, copy the data, drop the old one.
 
-**4. Back up,** and look whether the file is as large as you expect. It holds everything of everybody.
+**4. Back up,** and look whether the file is as large as you expect. ([Every night too](operating.md#a-backup-every-day).)
 
 ```sh
 docker run --rm --env-file .env.server postgres:18 sh -c 'pg_dump --format=custom "$DATABASE_URL"' > ../before-2.dump
@@ -191,12 +191,8 @@ docker run --rm --env-file .env.server shop:2 check
 - **Any other line:** while the newer version still runs, an owner puts a version in force that does not name what the old one lacks.
 - **Nothing else, and the migrations only added:** switch to the old image as in step 7. What people wrote meanwhile stays. Did you take a resource away? Give
   its rules [back first](operating.md#taking-away-a-resource-or-a-value-of-a-status), or it stays closed, and `check` does not say so.
-- **A migration took something away:** only the backup has it, and everything written since is lost. Stop the application, make a new, empty
-  database, name it in `DATABASE_URL`, and keep the old one. Then start the old version on this:
-
-```sh
-docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'pg_restore --exit-on-error --no-owner --dbname "$DATABASE_URL"' < ../before-the-drop.dump
-```
+- **A migration took something away:** only the backup has it, and everything written since is lost. Stop the application, [restore](operating.md#a-backup-every-day)
+  `../before-the-drop.dump` into a new, empty database, and start the old version on it.
 
 What does not go back: a mail that was sent and a call that a flow made, and after a restore those since the backup are made **again**; the rules after a change of
 `Z0_OWNER`; the first rules of a plugin that was added; and what was sealed with [a new key](operating.md#the-key-encryption-key).

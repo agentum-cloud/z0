@@ -11,7 +11,8 @@ z0.Run(schema.All, append([]z0.Option{audit.Plugin()}, myOptions...)...)
 `audit.SQL(schema.All, off...)` prints the migration file:
 
 - the function `z0_audit()`;
-- one `AFTER INSERT OR UPDATE OR DELETE` row trigger for each stored resource of the list, but `audit` itself and the names in `off`;
+- one `AFTER INSERT OR UPDATE OR DELETE` row trigger for each stored resource of the list, but `audit` itself and the names in `off`.
+  An edge may lead to a resource that is not in the list, a module's (`identity.User`);
 - the triggers of core's `decision` and `flow`. The other resources of core have none; add them to the list to keep their trail.
 
 **To install it**, copy the file into the migration directory and run `migrate hash`, as for any hand-written file ([schema.md](schema.md), "Migrations and the check at start").
@@ -39,6 +40,8 @@ A module whose SQL file is fixed hands it to `Plugin.SQL`, and the start compare
 An activation leaves a row with `action` `activate` and `changes` `{"active_version_id": [old, new]}`, and the `record_version` is the revision the activation produced. Core's `decision` and `flow` hold no Secret field, and a test pins it.
 
 **No revision is missing.** A write that moves the version of a record and no user field of it (the bump a `Part` child makes in its parent) leaves a row with `changes` `{}`. A write that changes neither leaves none.
+
+**A `Decimal` is a number here** (`150.00`), as PostgreSQL writes it into JSON, and a text in the API (`"150.00"`). A program that compares the two makes both the same first.
 
 The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md)).
 

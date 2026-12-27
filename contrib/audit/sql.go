@@ -90,15 +90,12 @@ $f$, current_schema()); END $z0$;
 var coreAudited = []string{"decision", "flow"}
 
 // SQL is the migration file of the trail: the function, and for each stored resource of rs, and for core's decision and flow, the trigger
-// that calls it after every insert, update and delete. It skips a resource that has no table, the resource audit and the names in off. The statements
+// that calls it after every insert, update and delete. It skips a resource that has no table, a Private one, the resource audit and the names in off. An
+// edge may lead to a resource that is not in rs, a module's. The statements
 // are idempotent: run it again, after a resource is added, as a new migration file. The user fields come from the schema (a field of the
 // table z0 keeps itself is none of them), so a column a trigger of yours adds is not in the trail.
 // Law: Audit.audit_row_of_commit
 func SQL(rs []z0.Interface, off ...string) (string, error) {
-	ops, err := z0.Operations(rs)
-	if err != nil {
-		return "", err
-	}
 	system, err := z0.Columns(bare{})
 	if err != nil {
 		return "", err
@@ -108,20 +105,16 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 	}
 	var b strings.Builder
 	b.WriteString(function)
-	trigger := func(name string, user []string) {
-		i := slices.IndexFunc(ops, func(o z0.Operation) bool { return o.Resource == name && o.Op == z0.OpList })
-		if i < 0 { // Unstored: no list, no table
-			return
-		}
+	trigger := func(name, table string, user []string) {
 		slices.Sort(user)
 		j, _ := json.Marshal(user) // a list of strings always marshals
-		table := strings.ReplaceAll(strings.TrimPrefix(ops[i].Path, "/"), "-", "_")
 		fmt.Fprintf(&b, "\nCREATE OR REPLACE TRIGGER %q AFTER INSERT OR UPDATE OR DELETE ON %q FOR EACH ROW EXECUTE FUNCTION z0_audit('%s', '%s');\n",
 			table+"_audit", table, name, strings.ReplaceAll(string(j), "'", "''"))
 	}
 	for _, s := range rs {
-		name := z0.ResourceName(s)
-		if name == "audit" || slices.Contains(off, name) {
+		// one resource at a time: the target of an edge may be a module's (identity.User), which the list of an application does not have
+		name, table := z0.ResourceName(s), z0.TableName(s)
+		if p, ok := s.(interface{ Private() bool }); name == "audit" || table == "" || slices.Contains(off, name) || ok && p.Private() {
 			continue
 		}
 		fs, err := z0.Columns(s)
@@ -134,15 +127,15 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 				user = append(user, f.Name)
 			}
 		}
-		trigger(name, user)
+		trigger(name, table, user)
 	}
 	// no schema of core's is public: its user fields are the properties its get answers, less those a resource of one field answers too
 	// (the columns z0 keeps), and core keeps no Secret
-	bareOps, err := z0.Operations([]z0.Interface{bare{}})
+	ops, err := z0.Operations([]z0.Interface{bare{}})
 	if err != nil {
 		return "", err
 	}
-	kept, err := answered(bareOps, "bare")
+	kept, err := answered(ops, "bare")
 	if err != nil {
 		return "", err
 	}
@@ -160,7 +153,7 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 				user = append(user, k)
 			}
 		}
-		trigger(name, user)
+		trigger(name, name+"s", user)
 	}
 	return b.String(), nil
 }

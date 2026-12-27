@@ -20,7 +20,8 @@ import (
 )
 
 // dockerOfTheTest answers the commands of docs/deploy.md: an image is the program that `go build` makes of the same files, a container a process of it with
-// the variables of the file alone, read as Docker reads one, on the port that is published. A flag that it does not know ends it.
+// the variables of the file alone, read as Docker reads one, on the port that is published. The tools of PostgreSQL are those of its real image, which $DOCKER
+// runs on the network of this machine, where the database of a test is. A flag that it does not know ends it.
 const dockerOfTheTest = `#!/bin/sh
 set -eu
 is() { echo "$STUB/$1" | tr : -; }
@@ -35,10 +36,11 @@ stop)
 	kill -TERM "$pid"
 	while kill -0 "$pid" 2>/dev/null; do sleep 0.1; done ;;
 run)
-	detach= name= at=127.0.0.1:0
+	detach= name= at=127.0.0.1:0 stdin=
 	while :; do
 		case $1 in
 		--rm) shift ;;
+		--interactive) stdin=$1; shift ;;
 		--detach) detach=1; shift ;;
 		--name) name=$2; shift 2 ;;
 		--restart) [ "$2" = unless-stopped ]; shift 2 ;;
@@ -50,6 +52,7 @@ run)
 		*) break ;;
 		esac
 	done
+	[ "$1" != postgres:18 ] || { shift; exec "$DOCKER" run --rm $stdin --network host --env DATABASE_URL postgres:18.7 "$@"; }
 	image=$(is "$1"); shift
 	export Z0_LISTEN="$at"
 	[ -n "$detach" ] || exec "$image" "$@"
@@ -61,6 +64,15 @@ esac
 
 // putRules puts the table of the invoice in force with the rows that change makes of those there are.
 func (a api) putRules(p person, change func(rows []any) []any) {
+	a.t.Helper()
+	a.putTable(p, func(table map[string]any) {
+		rows, _ := table["rows"].([]any)
+		table["rows"] = change(rows)
+	})
+}
+
+// putTable puts the table of the invoice in force as change leaves it.
+func (a api) putTable(p person, change func(table map[string]any)) {
 	a.t.Helper()
 	var list struct {
 		Items []struct {
@@ -81,8 +93,7 @@ func (a api) putRules(p person, change func(rows []any) []any) {
 	d := list.Items[0]
 	var version struct{ Table map[string]any }
 	read("/decision_versions/"+d.ActiveVersionID, &version)
-	rows, _ := version.Table["rows"].([]any)
-	version.Table["rows"] = change(rows)
+	change(version.Table)
 	body, err := json.Marshal(map[string]any{"decision_id": d.ID, "table": version.Table})
 	if err != nil {
 		a.t.Fatal(err)
@@ -94,7 +105,7 @@ func (a api) putRules(p person, change func(rows []any) []any) {
 // TestTheDeployPageRuns: the commands of docs/deploy.md, in their order, take what z0 init makes to a server, a second version with a new field in its place,
 // and a third without a field that a rule names. Beside the page it asks that nobody is shut out: at each step the version that is to serve takes an
 // invoice, also the old one on the tables of the new. Three things differ: Docker is dockerOfTheTest (TestAStrangerStartsAnApplication has the real one), what psql
-// is given is sent by this test, and pg_dump and pg_restore are not run, only looked for in their place: a backup before each migration.
+// is given is sent by this test, and pg_dump is not run, only looked for in its place: a backup before each migration (TestARunningApplicationIsTakenOver runs it).
 func TestTheDeployPageRuns(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t)
@@ -214,11 +225,6 @@ func TestTheDeployPageRuns(t *testing.T) {
 			backups++
 			_, file, _ := strings.Cut(block, `' > ../`) // beside the directory of the application, and named as git and the image leave out
 			hides(file)
-			continue
-		case strings.Contains(block, "pg_restore"):
-			if backups != 2 || !strings.HasSuffix(block, "< ../before-the-drop.dump") {
-				t.Errorf("%s: of no backup of the page", block)
-			}
 			continue
 		case strings.Contains(block, "build --tag shop:2"):
 			changes("due", note, note+due)

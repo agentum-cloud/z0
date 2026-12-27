@@ -95,6 +95,21 @@ added: without it invitations are mailed and accepted, and one that nobody answe
    the same `email` and `purpose`, and a `password`. Until the owner has done it, every start logs a warning.
 3. The others come by an invitation of the owner, or sign up where that is open: `POST /auth/signup`, then `POST /auth/otp/verify` with the purpose `verify`.
 
+### Several people from the first start
+
+Put their invitations into the seed, `policy/seed.json` in what `z0 init` makes. The first start makes them, and each person gets the mail with the link:
+
+```json
+[{"name": "the-deploy-invites", "resource": "invitation", "extend": true, "table": {"rows": [
+  {"key": "the-deploy-invites", "then": {"effect": "allow"}, "when": {"all": [
+    {"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "create"}]}}]}},
+ {"name": "invite-bob", "resource": "invitation", "record": {"email": "bob@example.test"}},
+ {"name": "invite-cy", "resource": "invitation", "record": {"email": "cy@example.test"}}]
+```
+
+- **Only the first start on a database reads them.** Whoever comes later, and whoever let the seven days pass, is invited by the owner.
+- **The seed cannot say what somebody is**: a team or a role is a record that names the id of the person, and there is none before the accept. The owner makes it then.
+
 ## The flows
 
 Paths are under `Config.Prefix`. A JSON route reads its body through its declared `z0.Body`, which is also the route's OpenAPI schema, before anything is counted or judged.
@@ -134,6 +149,9 @@ One deviation: these two answer a throttle (429) and a database that cannot answ
 None of the error codes that §5.2 lists for the token endpoint fits those two. The status and the header are what a client acts on.
 
 ### The routes
+
+The token and the revocation have one address each, which the discovery document names.
+Without an `Issuer` they are `POST {Prefix}/revoke` and `POST {Prefix}/token`. With one they are `POST /revoke` and `POST /token`, and there is nothing under the `Prefix`: a 401, as for every path that is none.
 
 | Route | Takes | Answers |
 |---|---|---|
@@ -278,8 +296,9 @@ A session that times out with no write stays listed, refused by every verifier, 
 - Keys are not sessions, and `DELETE` does not touch them.
 - **Every session of one person** (each login, each browser session and the tokens applications hold for them; keys and consents stay) ends by the action `end_sessions` of `user`, `POST /users/{id}/end_sessions`.
   An admin's rows allow it; with no such row nothing does it (the command `z0identity session end` and `identity.EndSessions` are gone).
-- **The sessions of all users** at once (ASVS V7.4.5) are not supported: no route and no command ends them.
-  Whoever holds the database runs `UPDATE identity.token SET revoked_at = now() WHERE revoked_at IS NULL` in a `SERIALIZABLE` transaction, again after a serialization failure. It writes no record.
+- **The sessions of all users** at once (ASVS V7.4.5) have no route and no command.
+  Whoever holds the database runs `UPDATE token SET deleted_at = now() WHERE deleted_at IS NULL` in a `SERIALIZABLE` transaction, again after a serialization failure.
+  It ends every login, every session of a browser and what connected applications hold, and the database ends the records of the sessions with them. Keys and consents stay.
 
 ### Your own keys and your own record
 
@@ -667,7 +686,7 @@ A row of `session` can let a person in only with a second factor (such as `perso
 **When it is offered.** The rows refuse the password login of a person who has no confirmed factor, and the same question with the methods `pwd otp mfa` at age 0 would be allowed.
 A refusal nothing lifts stays `403 forbidden` with no challenge: no row decided, or a row denies the person with a factor too.
 
-**The challenge** is a row of `identity.token` of kind `enrol`, with the life and the tries of the second step (`identity.mfa.login_ttl`, `identity.mfa.login_max_failures`).
+**The challenge** is a row of `token` of kind `enrol`, with the life and the tries of the second step (`identity.mfa.login_ttl`, `identity.mfa.login_max_failures`).
 It opens the two routes above and nothing else: it is not a Bearer token, `/login/mfa` never reads it, and these two never read a `mfa` challenge.
 
 - With no key encryption key the answer is `503 mfa_unavailable` (logged, no row).
@@ -830,7 +849,8 @@ curl https://lan-shop.example.app/.well-known/webauthn
 
 **3. Change `PUBLIC_URL`** to the new address, by a release as any other. Everything but the passkeys is of one address:
 
-- **People** sign in once at the new one.
+- **People** sign in once at the new one: a browser sends its cookie to the old address alone. The session itself goes on for whoever brings the cookie along. To end them all: ["The sessions"](#the-sessions).
+- **The client `web`** of what `z0 init` makes keeps the old address among its `redirect_uris`, for a record of the seed is made once. The third step of ["Take over"](operating.md#take-over-a-running-application) has the statement that changes it.
 - **API keys** stop at that moment, those of a till or a nightly import too: 401. Make each anew right after the switch, and put it into its program.
 - **Connected apps** are connected again.
 
@@ -1308,7 +1328,7 @@ It carries no nonce: there is no account yet to draw one. The `aud` binds it to 
 
 **Once.** A second use, at a sign-up or at an accept, is the same refusal and writes nothing. A door that writes nothing spends nothing.
 
-- The digest of a proof that a door used is kept in `identity.proof_used`, in the transaction of the door, until `max(exp, iat + 1 hour) + 5 minutes`.
+- The digest of a proof that a door used is kept in `proof_used`, in the transaction of the door, until `max(exp, iat + 1 hour) + 5 minutes`.
   1 hour is the upper bound of `identity.proof.max_age`, so raising the setting later reopens nothing. 5 minutes is the most clock skew `oidc` allows past `exp` (`oidc.MaxClockSkew`).
 - The digest is of what the verifier vouched for (`iss`, `sub`, `iat`, and `jti` when there is one), not of the token's bytes: an ES256 or ES384 signature `(r, s)` is also valid as `(r, n-s)`, another string of the same proof.
 - Two tokens of one person issued in the same second with no `jti` are one proof, and the second is refused.
@@ -1524,7 +1544,7 @@ A signature is `Identity.Sign(ctx, claimsJSON, typ)`.
 - It goes through the engine as the handler in two transactions, a create of the next key and then the action `rotate`, each with its outbox row and the Hook of the key.
 - Replicas that start together make one. A unique index allows one active and one next key for each algorithm, and the writers of one algorithm queue on an advisory lock; the later ones find the key made.
 
-**An algorithm added later** to an application that already runs (the table `identity.signing_horizon` has its row) cannot sign at once.
+**An algorithm added later** to an application that already runs (the table `signing_horizon` has its row) cannot sign at once.
 The database gives its first key the same wait as any next key, the later of the max-age last seen and the horizon, and `rotate` is refused until then.
 
 - The start ends OK, with that key made and published in the JWKS as `next`, and logs a warning that names the algorithm and the instant it can sign (`can_sign_at`).
@@ -1539,11 +1559,19 @@ With the setting `identity.signing_key.rotate_every` the module does both itself
 **The wait.** A rotate refuses (`ErrKeyNotPublished`; through the API its words in a 422) until the next key has been published for the setting `identity.signing_key.jwks_max_age` (default 10 minutes).
 That is the time clients and resource servers had to fetch it.
 
+**A key that leaked** has to go at once, and a rotate is too slow for it: the new key waits for the max-age, and the old one is listed for the retired window more. Stop the application, and in the database:
+
+```sql
+TRUNCATE signing_keys, signing_horizon;
+```
+
+The start makes a new key and signs with it at once, as in a new application. Another application may hold the old list for the max-age: until it asks again it takes what the old key signed, and refuses what the new one did.
+
 **The way out.** A retired key stays in the JWKS for `identity.signing_key.retired_window` (default 24 hours: at least the life of the longest token it signed) and then leaves it; its row stays.
 
 Both settings are live; an app that wants a person to confirm a change of them adds a row ("Settings a person confirms"). The key encryption key is changed as written under "Changing the key encryption key".
 
-**Lowering the max-age does not shorten a wait already owed.** A client may hold a JWKS answer for the max-age it announced, so the module keeps a horizon (the table `identity.signing_horizon`, migration `20261214000000`).
+**Lowering the max-age does not shorten a wait already owed.** A client may hold a JWKS answer for the max-age it announced, so the module keeps a horizon (the table `signing_horizon`, migration `20261214000000`).
 When it sees the setting change, it raises the horizon to the later of itself and then plus the old value, and a next key signs no earlier than it.
 
 The database counts both, on its own clock and in the transaction of the key row (the trigger of `signing_keys`, migration `20261216000000`), whether the API or the schedule writes:
@@ -1583,7 +1611,7 @@ With an `Issuer` the start opens the active and next signing keys first: an app 
 - for a factor, have an admin reset it (the action `reset_factors` of `user`);
 - for a signing key, leave it when it is retired: a key row is never deleted, so `rewrap` names it still.
 
-**If the old key leaked together with the database, sealing again is not enough**: what it sealed is known, so rotate the signing keys and have the factors enrolled anew.
+**If the old key leaked together with the database, sealing again is not enough**: what it sealed is known. So replace the signing keys at once ("[Rotation](#rotation)") and have the authenticators enrolled anew.
 
 ## The authorization server
 
@@ -1601,7 +1629,8 @@ It serves, at the host root:
 | `GET` and `POST /login` | the sign-in page |
 | `GET` and `POST /consent` | the consent page |
 | `POST /logout` | ends the browser session |
-| `POST /token` | the one token endpoint, the same as `{Prefix}/token`, with one form reader and one error writer (RFC 6749 5.2) |
+| `POST /revoke` | "Revocation", below |
+| `POST /token` | the one token endpoint, with one form reader and one error writer (RFC 6749 5.2) |
 
 A client may post to `/authorize` from its own site. The `303` lets the session cookie, which is `SameSite=Lax`, go with the `GET`, and every check is the `GET`'s.
 
@@ -1876,7 +1905,7 @@ They are declared routes (`Form: true`, a `z0.Body` each): the members of RFC 67
 
 ### Revocation (RFC 7009)
 
-`POST /revoke` (also `POST {Prefix}/revoke`, the same handler) takes a form, with the limits of `/token`: at most 16 KiB, no query, and a script of another origin only as at `/token` (see "Browser clients and CORS").
+`POST /revoke` takes a form, with the limits of `/token`: at most 16 KiB, no query, and a script of another origin only as at `/token` (see "Browser clients and CORS").
 
 **Who asks.** A request that names no client is the holder of a login's token.
 A client authenticates with the code of `/token` and the same counters of failures: a public client by its `client_id`, a confidential one by its secret. A correct secret is accepted whatever the counters say.
@@ -2126,7 +2155,7 @@ It answers `GET` and `POST` with a Bearer token in the header. The body is not r
 - `revocation_endpoint` and `revocation_endpoint_auth_methods_supported` (`none`, `client_secret_basic`, `client_secret_post`);
 - `response_types_supported: ["code"]`, `response_modes_supported: ["query"]`, `subject_types_supported: ["public"]`;
 - `id_token_signing_alg_values_supported`: RS256, and ES256 when the application added it;
-- `scopes_supported`: the declared scopes, `openid` among them, never `identity:keys`;
+- `scopes_supported`: the declared scopes, `openid` among them, never `identity:keys`. They are those of every module too, some two hundred names in what `z0 init` makes, until `identity.WithScopes` lists yours ("[Scopes in a row](#scopes-in-a-row)");
 - `claims_supported`: the claims the module really emits;
 - `acr_values_supported`, always, with the one multi-factor URI above: an Issuer cannot start without a key encryption key, so the second factor is always on offer;
 - the three defaults that would claim too much, written out as `false`: `claims_parameter_supported`, `request_parameter_supported` and `request_uri_parameter_supported`.
@@ -2514,7 +2543,7 @@ So one that returns with other ones ends the consents as at any refetch.
 **The requester** is a Digest the module sets: the SHA-256 of the key of the address that caused the fetch (an IPv4 address, an IPv6 /64). No answer, event or audit row holds it.
 It pseudonymises the address and no more: the digest is not keyed, so a reader of the table or of a dump finds the address by trying every candidate.
 
-The registrations (`identity.registration`, who made a dynamic client) stay private, as an address is. The dynamic clients are `GET /oauth_clients?source=dynamic`.
+The registrations (`registration`, who made a dynamic client) stay private, as an address is. The dynamic clients are `GET /oauth_clients?source=dynamic`.
 
 ### What the consent page says of such a client
 

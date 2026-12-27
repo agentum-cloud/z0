@@ -99,6 +99,7 @@ Now Bob joins, and the two work together: both read and write every invoice. But
 
 **Invite Bob.** On the screen, under "People" in the menu, open **Invitations** and create one for `bob@example.test`. The inbox has his mail. Open its
 link in a private window, so that you stay Ann in the first, and choose a password for him.
+A new database can invite its people by itself: [several people from the first start](identity.md#several-people-from-the-first-start).
 
 **Write the rules.** Replace `policy/seed.json`:
 

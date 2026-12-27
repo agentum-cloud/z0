@@ -30,3 +30,15 @@ func TestTheTrailSkipsAPrivateResource(t *testing.T) {
 		t.Errorf("the trail of a Private resource:\n%s", sql)
 	}
 }
+
+// An edge leads to a resource that the list does not have, as one to a module's does (identity.User): the resource has its trigger, and the other has none.
+func TestAnEdgeToAResourceOfAModuleNeedsNoEntryInTheList(t *testing.T) {
+	t.Parallel()
+	sql, err := audit.SQL([]z0.Interface{Line{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(sql, `ON "orders"`) || !strings.Contains(sql, `ON "lines" FOR EACH ROW EXECUTE FUNCTION z0_audit('line', '["order_id","title"]')`) {
+		t.Errorf("the trail of a resource whose edge leads out of the list:\n%s", sql)
+	}
+}

@@ -150,7 +150,10 @@ verify := func(ctx context.Context, t string) (z0.Principal, error) {
 
 A person makes the link themselves (`POST /users/{id}/begin_link`, then `POST /users/{id}/link`): "Sign-in through another provider" in [docs/identity.md](../../docs/identity.md). Call `Linked` before the app runs: until then both routes answer 404.
 
-`POST {Prefix}/token`, form body `grant_type=refresh_token&refresh_token=...[&resource=...]`: 200 as the login, `Cache-Control: no-store`.
+The token and the revocation have one address each, which the discovery document names.
+Without an `Issuer` they are `POST {Prefix}/revoke` and `POST {Prefix}/token`. With one they are `POST /revoke` and `POST /token`, and there is nothing under the `Prefix`: a 401, as for every path that is none.
+
+The token endpoint takes the form body `grant_type=refresh_token&refresh_token=...[&resource=...]`: 200 as the login, `Cache-Control: no-store`.
 A refusal is 400 `{"error":"invalid_grant"}`, for an access token or a key at `/token` too. Two others leave the refresh token unused:
 
 - `invalid_target`: a `resource` that is not an audience of the token.
@@ -163,9 +166,9 @@ A refusal is 400 `{"error":"invalid_grant"}`, for an access token or a key at `/
 - **The grace never returns the pair of an answer that was lost.** It is for two refreshes that race, so a client refreshes one at a time (single flight) and logs in again when it lost an answer.
 
 **Send no `Authorization` header to `/token` or `/revoke`**: the token goes in the form, and a header there is a client's `Basic` or it is 401 `invalid_client`.
-A public client names itself by `client_id` in the form or by `Basic` with an empty password (not one of a metadata document, which sends no header), and a secret from it is 401 (without `Config.Issuer`, `{Prefix}/revoke` ignores it).
+A public client names itself by `client_id` in the form or by `Basic` with an empty password (not one of a metadata document, which sends no header), and a secret from it is 401 (without `Config.Issuer`, the revocation ignores it).
 
-`POST {Prefix}/revoke` (and `POST /revoke` with `Config.Issuer`), form body `token=...`: 200 `{}` for a token that is none or unknown (RFC 7009), 400 `invalid_request` for a missing or empty token. A client authenticates
+The revocation takes the form body `token=...`: 200 `{}` for a token that is none or unknown (RFC 7009), 400 `invalid_request` for a missing or empty token. A client authenticates
 as at `/token` (`client_id`, and its secret) and revokes only the tokens it was issued (a token issued to another party is 400 `unauthorized_client` and untouched); a request that names no client revokes a login's token or key. A refresh
 token ends its family, an access token of a client that token only, one of a login its family; a key is deleted. It answers 503 when the write failed. With
 
@@ -231,7 +234,7 @@ The guide is [docs/identity.md](../../docs/identity.md#the-provider-keys-the-jwk
 
 - **The keys** are the resource `SigningKey`, table `signing_keys`, migrations `20261203000003` and `20261203000004`.
 - **Through the API**: `POST /signing_keys` and the actions `rotate` and `retire` (only as the step of a rotate).
-  The trigger of `signing_keys` and the horizon `identity.signing_horizon` hold them (migrations `20261212000000` to `20261214000000` and `20261216000000`).
+  The trigger of `signing_keys` and the horizon `signing_horizon` hold them (migrations `20261212000000` to `20261214000000` and `20261216000000`).
 - **The settings**: `identity.signing_key.jwks_max_age`, `identity.signing_key.retired_window` and `identity.signing_key.rotate_every`, which makes the hourly prune rotate on a schedule; 0 is off.
 - **The JOSE code** (RS256 and ES256 on the standard library, a verifier whose algorithm the caller pins and the key decides) is `internal/jose`.
 
@@ -375,7 +378,7 @@ of the app's key encryption key is core's `rewrap` command (the second factors a
 
 ## The throttle
 
-Each attempt writes one row per key to `identity.attempt` in a statement of its own (a blind insert, committed before anything else of the attempt), and then a read-only transaction
+Each attempt writes one row per key to `attempt` in a statement of its own (a blind insert, committed before anything else of the attempt), and then a read-only transaction
 counts the rows of each key in the window (`at >= now() - window`, closed); the attempt is admitted iff the count is at most the limit, so
 under any interleaving at most the limit are judged.
 

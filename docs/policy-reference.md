@@ -672,6 +672,9 @@ So a person who may read none of the records learns what they add up to: they as
 - `spend-your-own` in [Keep a balance right](balances.md#the-way) is such a row. Test it with one text for every number.
 - A request that no allow row could admit by the request and the actor alone is refused before a sum is asked: then there is nothing to learn.
 
+**A row on an `$input` filters a read.** So whoever it refuses gets no 403: a list is a 200 with nothing in it and a get a 404, also where the input reads no field of the record.
+A list is a 403 when the request and the actor alone refuse it.
+
 **It reads the live records of `resource` as the store holds them**, not through the rule of that resource. `where` is judged in three values for each record: FALSE leaves a record out, TRUE takes it,
 and a record whose `where` cannot be computed makes the whole aggregate not computable, never "no match".
 

@@ -41,5 +41,5 @@ func main() {
 		audit.Plugin(),    // who changed what
 		settings.Plugin(), // what an owner may set while it runs
 		screens.Plugin(),  // z0 UI, at /app
-		z0.WithAuth(d.url, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(d.key), z0.WithSeed(seed), z0.WithSeed(d.client()))
+		z0.WithAuth(d.url, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(d.key, d.previous...), z0.WithSeed(seed), z0.WithSeed(d.client()))
 }

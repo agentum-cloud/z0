@@ -6,6 +6,8 @@ package identity
 import (
 	"fmt"
 	"net/http"
+	"net/url"
+	"os"
 	"slices"
 	"strings"
 	"testing"
@@ -116,5 +118,44 @@ func TestUserinfoNeedsItsRouteScope(t *testing.T) {
 	tok := issued(t, m, c, "ann@example.com", "scope", "openid", "resource", rsA)["access_token"].(string)
 	if out := about(t, m, a, tok); out["active"] != true || strings.Contains(scopeOf(out), "routes:") || scopeOf(out) != "openid" {
 		t.Errorf("introspection: %v", out)
+	}
+}
+
+// docs/identity.md names the token and the revocation where each mode serves them, and nowhere promises them elsewhere: one address for each, the one the
+// discovery document gives a client (RFC 8414, which RFC 7009 2 leaves the address to).
+func TestThePageNamesTheTokenRoutesWhereTheyAre(t *testing.T) {
+	t.Parallel()
+	off := newModule(t, newDB(t, nil), nil)
+	on, _, _ := pm(t)
+	at := func(m *Identity) string {
+		var out []string
+		for _, p := range publicPathsOf(m) {
+			if rest := strings.TrimPrefix(p, m.cfg.Prefix); rest == tokenPath || rest == revokePath {
+				out = append(out, "`POST "+strings.Replace(p, m.cfg.Prefix, "{Prefix}", 1)+"`")
+			}
+		}
+		return strings.Join(out, " and ")
+	}
+	want := fmt.Sprintf("Without an `Issuer` they are %s. With one they are %s, and there is nothing under the `Prefix`", at(off), at(on))
+	for _, page := range []string{"../../docs/identity.md", "README.md"} {
+		b, err := os.ReadFile(page)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := string(b)
+		if !strings.Contains(doc, want) {
+			t.Errorf("%s does not say: %s", page, want)
+		}
+		for _, wrong := range []string{"{Prefix}/token", "{Prefix}/revoke"} {
+			if n := strings.Count(doc, wrong); n != 1 {
+				t.Errorf("%s names %s %d times, want the one sentence above", page, wrong, n)
+			}
+		}
+	}
+	a := newAgent(t, on)
+	for path, want := range map[string]int{"/auth/revoke": http.StatusUnauthorized, "/revoke": http.StatusOK} {
+		if got := a.do("POST", path, url.Values{"token": {"z0rt_none"}}).Code; got != want {
+			t.Errorf("POST %s with an Issuer: %d, want %d", path, got, want)
+		}
 	}
 }

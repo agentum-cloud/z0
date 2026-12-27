@@ -343,7 +343,14 @@ func (a api) joins(in inbox, by person, email, password string) person {
 // page is what a browser shows p at path, after the sign-in page it was sent to.
 func (a api) page(p person, path string) string {
 	a.t.Helper()
-	cookies := map[string]string{} // (a cookie jar of Go sends no Secure cookie to http://localhost, and a browser does)
+	page, _ := a.browses(p, path)
+	return page
+}
+
+// browses is page, with the cookies that the browser has then.
+func (a api) browses(p person, path string) (page string, cookies map[string]string) {
+	a.t.Helper()
+	cookies = map[string]string{} // (a cookie jar of Go sends no Secure cookie to http://localhost, and a browser does)
 	client := http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
 	send := func(method, to string, form url.Values) string {
 		for range 10 {
@@ -390,5 +397,5 @@ func (a api) page(p person, path string) string {
 	}
 	form.Set("username", p.email)
 	form.Set("password", p.password)
-	return send("POST", "/login", form)
+	return send("POST", "/login", form), cookies
 }

@@ -82,6 +82,7 @@ that are running, then it leaves the registry of instances. A program killed bef
 the message is delivered a second time ([outbox.md](outbox.md)).
 
 How long to wait before you kill it, how the old and the new version run side by side, and what takes two releases: [Deploy](deploy.md).
+Another machine, or another host: [Take over a running application](#take-over-a-running-application).
 
 ## Behind a pooler
 
@@ -113,12 +114,15 @@ When it is full, PostgreSQL sums the old ones up and cancels transactions that c
 
 An app that keeps a `Secret()` field, its own or a module's, needs a key of 32 bytes, which it gets from the option
 `WithKeyEncryptionKey`, never from a variable of z0's own. It does not start without one. The bullets under "Sealed at rest" in
-[schema.md](schema.md), "Secret", say which app needs one, what a wrong key does, and what a rename does. To rotate it:
+[schema.md](schema.md), "Secret", say which app needs one, what a wrong key does, and what a rename does.
+
+What `z0 init` makes reads the current key from `APP_KEK` and, while it changes, a second one from `APP_KEK_PREVIOUS`, which only opens. A `deploy.go` that names `APP_KEK` alone gets the second
+key by a line of your own: `z0.WithKeyEncryptionKey(current, previous)`. To rotate it:
 
 1. Deploy the new key as a previous one, the old key still current, on every instance. An instance that lacks the new key fails on what is
    sealed under it, so without this step a rolling deploy of step 2 fails writes. An app that stops all its instances first may skip it.
 2. Deploy the new key as the current one and the old key as a previous one, on every instance.
-3. Run `<app> rewrap`, until it fails on nothing.
+3. Run `<app> rewrap`, until it fails on nothing: `docker run --rm --env-file .env.server shop:1 rewrap`.
 4. Deploy without the old key.
 5. Keep the old key safe while anything sealed under it is left: the dead rows of the tables and every backup made before step 3 ("Old copies",
    in the same section). Then destroy it.
@@ -142,6 +146,125 @@ role needs nothing more. The role the app runs as never needs anything. Without 
 field that its index is missing, and answers a search by reading every row ([schema.md](schema.md#search), "Search").
 
 Renaming a type or a field is, to the migration, a drop and an add, which loses the data. How to do it without: [Deploy](deploy.md#every-version-after-it), step 3.
+
+## A backup every day
+
+One file has everything of everybody. This makes it, and the second command reads it once, for a file that was cut short is no backup:
+
+```sh
+docker run --rm --env-file .env.server postgres:18 sh -c 'pg_dump --format=custom "$DATABASE_URL"' > ../shop-$(date +%F).dump
+docker run --rm --interactive postgres:18 pg_restore --file=/dev/null < ../shop-$(date +%F).dump
+```
+
+Put the two into a script that begins with `set -e` and a `cd` to the directory of `.env.server`. A timer of the server runs it every night (`cron`, `systemd`), and tells somebody when it exits with another
+code than 0. Then three things lie elsewhere:
+
+- **The dumps, on another machine**, or the disk that dies takes both. They hold the names and the records in clear: whoever reads one reads all of it.
+- **`.env.server`, in a third place**, a password manager for example. Without `APP_KEK` a dump gives back the records and no secret, and with it beside the dump the seal is worth nothing.
+- **The files**, where you gave `Plugin.Storage` another store than the database: copy that store too.
+
+**To restore,** stop the application, make a new, empty database, and name it in `DATABASE_URL`. Keep the old one until all is well:
+
+```sh
+docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --dbname "$DATABASE_URL"' < ../shop-$(date +%F).dump
+```
+
+Then `check`, and start. Everything is as it was at the hour of the dump: what was sent since is sent again, and who was signed out or disabled since is not.
+[One statement](identity.md#the-sessions) signs everybody out. Try the restore once before you need it.
+
+## Take over a running application
+
+Hoa takes the shop over from the old host, who gives her a dump of the database, the source and `APP_KEK`. She wants everybody and everything in it, and the old host out.
+**Let the old host stop the application before the dump.** What people write there afterwards is lost, and as long as both run, both send the mails.
+
+**1. The variables.** Make a new, empty database and the file `.env.server` of [Deploy](deploy.md#the-first-version). Four of them are not as in a new shop:
+
+| Variable | What to write |
+|---|---|
+| `PUBLIC_URL` | the address the shop has from now on |
+| `Z0_OWNER` | what the old host had. Another address hands the rules over, for good |
+| `APP_KEK` | a new one: `openssl rand -hex 32` |
+| `APP_KEK_PREVIOUS` | the one of the old host, for step 4 alone |
+
+**2. Restore.**
+
+```sh
+docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --dbname "$DATABASE_URL"' < ../shop.dump
+```
+
+**3. Cut off what the old host knew,** before the first start. Save this as `../takeover.sql`, with the two addresses changed to yours, the old one first. Is the address the same?
+Leave the two as they are, and nothing of it changes. The file is for the modules that `z0 init` lists: take out the line of one you do not have.
+
+```sql
+-- The sign-ins, the API keys, the connected applications and their secrets, the codes that wait, the invitations nobody took, and the mails with either.
+UPDATE token SET deleted_at = now() WHERE deleted_at IS NULL;
+UPDATE api_keys SET deleted_at = now(), version = version + 1 WHERE deleted_at IS NULL;
+UPDATE oauth_grants SET deleted_at = now(), version = version + 1 WHERE deleted_at IS NULL;
+UPDATE oauth_client_secrets SET deleted_at = now(), version = version + 1 WHERE deleted_at IS NULL;
+DELETE FROM otp WHERE used_at IS NULL;
+UPDATE invitations SET status = 'revoked', token_digest = NULL, updated_at = now(), version = version + 1 WHERE status = 'pending' AND deleted_at IS NULL;
+UPDATE mails SET status = 'dropped', code = NULL, updated_at = now(), version = version + 1 WHERE status = 'queued' AND code IS NOT NULL;
+-- The keys that sign for other applications: the start makes a new one.
+TRUNCATE signing_keys, signing_horizon;
+-- The applications people sign in through send them back to the new address.
+UPDATE oauth_clients SET redirect_uris = replace(redirect_uris::text, '"https://old.example.com/', '"https://shop.example.com/')::jsonb,
+    post_logout_redirect_uris = replace(post_logout_redirect_uris::text, '"https://old.example.com/', '"https://shop.example.com/')::jsonb,
+    updated_at = now(), version = version + 1
+ WHERE deleted_at IS NULL AND concat(redirect_uris, post_logout_redirect_uris) LIKE '%"https://old.example.com/%';
+-- What to look at.
+SELECT 'invite again: ' || email AS look FROM invitations WHERE status = 'revoked' AND updated_at = now()
+UNION ALL SELECT 'sends people to: ' || name || ' ' || concat(redirect_uris, post_logout_redirect_uris) FROM oauth_clients WHERE deleted_at IS NULL
+UNION ALL SELECT 'waits to be sent: ' || count(*) || ' of ' || handler FROM z0_outbox WHERE status IN ('pending', 'claimed') GROUP BY handler;
+```
+
+```sh
+cat ../takeover.sql | docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1'
+```
+
+All of it happens or nothing. Read what it prints:
+
+- **An address that is not yours** in "sends people to" gets the sign-ins of whoever uses it. End that client before the start: `UPDATE oauth_clients SET deleted_at = now(), version = version + 1 WHERE name = 'its name'`.
+- **What waits** goes out at the start. What the old host sent after the dump goes out twice.
+
+**4. The key.** Everything sealed is sealed again with yours:
+
+```sh
+docker build --tag shop:1 .
+docker run --rm --env-file .env.server shop:1 check
+docker run --rm --env-file .env.server shop:1 rewrap
+```
+
+When `rewrap` exits with 0, take the line `APP_KEK_PREVIOUS` out of `.env.server`. Keep the old key with the old dump, which opens with no other.
+
+**5. Start,** with the last command of [the first version](deploy.md#the-first-version), and point the proxy at it. People sign in with the password they have. Then invite again whom step 3 named, and
+make each API key and each secret of an application anew. An application that checks sign-ins made here fetches the new key within ten minutes,
+and takes the old one until then.
+Look under People and under Rules, too: disable an account you do not know, and read who wrote the rules that are in force.
+
+### The passkeys, when the old address is not yours
+
+A passkey is of the address it was made at. Do you have the old one too? Then [people keep theirs](identity.md#an-application-that-moves-to-another-address). If not, no passkey works any more, and whoever has one
+signs in with the password and a recovery code. Who has no code would stay outside. This, after step 3, takes the second factor of those people away, as an administrator's `reset_factors` does, and says who they are:
+
+```sql
+UPDATE users SET factors_reset_at = now(), updated_at = now(), version = version + 1
+ WHERE mfa_confirmed_at IS NOT NULL AND recovery_codes_left IS NULL AND NOT identity.totp_on(id) AND deleted_at IS NULL
+RETURNING email;
+```
+
+They sign in with the password alone, or choose one at `/forgot`. Everybody then removes the old passkey on their account and adds a new one.
+
+### When you do not trust the old host
+
+The passwords are kept as hashes, and still whoever ran the shop could read each one as it was typed, and has the secret of each authenticator, with the key that opened it. This, after step 3, ends both:
+
+```sql
+DELETE FROM password;
+DELETE FROM mfa;
+```
+
+Everybody chooses a new password at `/forgot`, by a code in their mail, and sets the authenticator up again. The passkeys and their recovery codes stay.
+What a `Secret()` field of your own holds, the password of another service for example, the old host had too: change it where it comes from. And a copy of the records stays with the old host, whatever you do here.
 
 ## Taking away a resource, or a value of a status
 

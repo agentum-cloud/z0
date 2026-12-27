@@ -149,6 +149,7 @@ func TestTheStartIsRefused(t *testing.T) {
 		"another name beside it":           {map[string]string{"Z0_ALLOWED_HOSTS": "shop.example.com,www.example.com"}, server, []string{"Z0_ALLOWED_HOSTS", "deploy.go"}},
 		"no key":                           {map[string]string{"APP_KEK": ""}, nil, []string{"APP_KEK"}},
 		"half a key":                       {map[string]string{"APP_KEK": strings.Repeat("0", 32)}, nil, []string{"APP_KEK"}},
+		"half a key of before":             {map[string]string{"APP_KEK_PREVIOUS": strings.Repeat("0", 32)}, nil, []string{"APP_KEK_PREVIOUS is not a key"}},
 		"no mail server":                   {map[string]string{"SMTP_URL": ""}, nil, []string{"SMTP server"}},
 		"the .env of the trial":            {map[string]string{"PUBLIC_URL": "https://shop.example.com", "SMTP_URL": "smtp://trial-inbox:1025?tls=off"}, nil, []string{"SMTP_URL (tls=off), MAIL_FROM (@example.test), Z0_OWNER (@example.test)"}},
 		"the inbox of the trial":           {map[string]string{"SMTP_URL": "smtp://trial-inbox:1025?tls=off"}, server, []string{"still there: SMTP_URL (tls=off)\n"}},

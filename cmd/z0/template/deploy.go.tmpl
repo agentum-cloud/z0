@@ -17,6 +17,7 @@ import (
 type deploy struct {
 	url, smtp, from string
 	key             []byte
+	previous        [][]byte // the key of before, while it changes: it opens and seals nothing
 	proxies         []netip.Prefix
 }
 
@@ -31,8 +32,15 @@ func deployment() (deploy, error) {
 	if hosts := os.Getenv("Z0_ALLOWED_HOSTS"); hosts != "" && hosts != u.Hostname() {
 		return d, errors.New("Z0_ALLOWED_HOSTS says something else than PUBLIC_URL, which is the one address: take it away. For a move to another address name both in this file, deploy.go: https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#an-application-that-moves-to-another-address")
 	}
-	if d.key, err = hex.DecodeString(os.Getenv("APP_KEK")); err != nil || len(d.key) != 32 {
-		return d, errors.New("APP_KEK is not a key of 64 hex digits: openssl rand -hex 32 makes one, and it must stay the same")
+	if d.key, err = key("APP_KEK"); err != nil {
+		return d, err
+	}
+	if os.Getenv("APP_KEK_PREVIOUS") != "" {
+		old, err := key("APP_KEK_PREVIOUS")
+		if err != nil {
+			return d, err
+		}
+		d.previous = append(d.previous, old)
 	}
 	for _, p := range strings.FieldsFunc(os.Getenv("TRUSTED_PROXIES"), func(r rune) bool { return r == ',' || r == ' ' }) {
 		network, err := netip.ParsePrefix(p)
@@ -50,6 +58,15 @@ func deployment() (deploy, error) {
 		}
 	}
 	return d, os.Setenv("Z0_ALLOWED_HOSTS", u.Hostname())
+}
+
+// key is the 32 bytes of a variable.
+func key(name string) ([]byte, error) {
+	k, err := hex.DecodeString(os.Getenv(name))
+	if err != nil || len(k) != 32 {
+		return nil, fmt.Errorf("%s is not a key of 64 hex digits: openssl rand -hex 32 makes one, and it must stay the same", name)
+	}
+	return k, nil
 }
 
 // elsewhere is what another machine than one's own needs.
