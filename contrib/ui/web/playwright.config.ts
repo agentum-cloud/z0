@@ -53,6 +53,7 @@ export default defineConfig({
     { name: 'board-pictures', testMatch: /board-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
     // What `z0 init` makes, over http://localhost: TestTheFirstMinutesInABrowser of cmd/z0.
     { name: 'first', testMatch: /\/first\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    { name: 'first-pictures', testMatch: /first-pictures\.spec\.ts$/, use: { ...devices['Desktop Chrome'], deviceScaleFactor: 2 } },
     // The application of examples/identity after a move to another address: TestThePasskeysAfterAMoveInABrowser. The two names are of no DNS and the browser is
     // told where they are, at the port of https as the names have none; only Chromium can be, and only it has an authenticator to answer with.
     {

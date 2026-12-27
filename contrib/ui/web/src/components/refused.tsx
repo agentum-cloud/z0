@@ -1,19 +1,19 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { type ReactNode, useEffect, useState } from 'react'
+import { Lock } from 'lucide-react'
+import { type ReactNode, use, useEffect, useState } from 'react'
 import { t } from '../i18n'
+import { NO_ROW, keptToSay, rowText } from '../logic/actions'
+import { MeContext } from '../logic/actors'
 import { useHypermedia } from '../logic/client'
-import { words } from '../logic/fields'
-import { pathOfRule } from '../logic/rule-read'
+import { RULES, pathOfRule } from '../logic/rule-read'
 import { type Doc, type Problem, link } from '../sdk'
 import { Link } from './link'
 import { ProblemPanel } from './problem'
 import { RelatedLinks } from './related-links'
 import { rowId } from './rule'
-
-/** What a refusal calls the case that no row decided: no allow row fits (docs/policy.md). */
-const NO_ROW = 'default'
+import { Alert, AlertDescription, AlertTitle } from './ui/alert'
 
 /** The way to a rule, and in it to the row that refused, for whoever may read the rules; nothing for anybody else, and while that is not known. */
 export function ToRule({ of, row, className = 'inline-block py-0.5 underline underline-offset-4 hover:text-primary', children }: { of: { readonly name: string } | { readonly resource: string }; row: string; className?: string; children: ReactNode }) {
@@ -73,7 +73,7 @@ export function Refused({ problem, doc, asked = true }: { problem: Problem; doc?
         <>
           <p>{t('trouble.forbidden')}</p>
           {/* the key of a deny row is named for what the person has to do ("needs-two-approvals", docs/policy.md), so it is said in words */}
-          {row !== '' && <p>{row === NO_ROW ? t('trouble.rule-default') : t('trouble.rule', { rule: words(row.replaceAll('-', '_')) })}</p>}
+          {row !== '' && <p>{row === NO_ROW ? t('trouble.rule-default') : t('trouble.rule', { rule: rowText(row) })}</p>}
           {approvable === true && <p>{t(asked ? 'trouble.approvable' : 'trouble.approvable-edit')}</p>}
           {row !== '' && decision !== '' && (
             <p>
@@ -92,4 +92,34 @@ export function Refused({ problem, doc, asked = true }: { problem: Problem; doc?
       return said === undefined ? <ProblemPanel problem={problem} /> : <p>{t(said)}</p>
     }
   }
+}
+
+/** The steps of a record that the rules keep for somebody else, each with the line that says so, for whoever looks for a button that is not there. */
+export function KeptSteps({ doc }: { doc: Doc }) {
+  const mayRead = use(MeContext).lists.has(RULES) // (whoever may not is not made to ask for it)
+  const kept = keptToSay(doc)
+  if (kept.length === 0) return null
+  return (
+    <Alert role="note">
+      <Lock aria-hidden="true" />
+      <AlertTitle>{t('kept.title')}</AlertTitle>
+      <AlertDescription className="wrap-anywhere">
+        <ul className="flex flex-col gap-1">
+          {kept.map(({ label, decision, row }) => (
+            <li key={label}>
+              <bdi>{t(row === undefined ? 'kept.none' : 'kept.row', { action: label, ...(row === undefined ? {} : { rule: rowText(row) }) })}</bdi>
+              {mayRead && row !== undefined && decision !== undefined && (
+                <>
+                  {' '}
+                  <ToRule of={{ name: decision }} row={row}>
+                    {t('trouble.rule-look')}
+                  </ToRule>
+                </>
+              )}
+            </li>
+          ))}
+        </ul>
+      </AlertDescription>
+    </Alert>
+  )
 }

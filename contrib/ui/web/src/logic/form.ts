@@ -9,7 +9,7 @@ import { t } from '../i18n'
 import { type Doc, type FieldDoc, type FieldProblem, type Problem, type StoredFile, NullMemberError, keepsNumbers, mergePatch, parseJson, pointer } from '../sdk'
 import { dayOf, instant, startOf } from './days'
 import { durationText } from './duration'
-import { bytes, isEnum, member } from './fields'
+import { bytes, isEnum, member, numberText } from './fields'
 
 /** What is sent: a new record, the fields that were changed, the whole record (where the service offers no `patch`), or what an action takes. */
 export type Operation = 'create' | 'patch' | 'update' | 'action'
@@ -160,31 +160,48 @@ export function join(slots: readonly Slot[], first: Values, mine: Values, now: V
 
 // ---- What is wrong with a value, in words
 
-const point = new Intl.NumberFormat().formatToParts(1.5).find((part) => part.type === 'decimal')?.value
+const PARTS = new Intl.NumberFormat(undefined, { useGrouping: 'always' }).formatToParts(1234567.5)
+const point = PARTS.find((part) => part.type === 'decimal')?.value ?? '.'
+const mark = PARTS.find((part) => part.type === 'group')?.value ?? ''
+/** The spaces a number may have between its thousands are one to a person, and so are the two forms of the apostrophe. */
+const even = (text: string): string => text.replace(/\s/g, ' ').replace(/’/g, "'")
+
+/** One mark, three digits behind it and nothing else: thousands to one country, and to the next a number with three digits after its point. */
+const isEitherWay = (typed: string): boolean => (mark === ',' || mark === '.') && /^[+-]?[1-9]\d{0,2}[.,]\d{3}$/.test(typed) && typed.includes(mark)
 
 /**
- * A decimal as the service writes one, or undefined when it is none. A person whose numbers have a comma for the point may type it (the keys of their phone
- * have no other); no mark between thousands is read, because one country's is the point of another.
+ * A number typed as the page itself writes it to this person, with its thousands marked ("1,250.50" where 1250.50 is shown so), as the service writes it. Undefined
+ * for any other text, one that is read in two ways among them; a whole number (`whole`) is read in one.
  */
-export function decimalOf(typed: string): { readonly text: string; readonly whole: string; readonly part: string } | undefined {
-  const plain = typed.trim()
-  const m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(point === ',' && !plain.includes('.') ? plain.replace(',', '.') : plain)
-  const [, sign = '', before = '', part = ''] = m ?? []
-  if (m === null || before + part === '') return undefined
-  const whole = before.replace(/^0+(?=\d)/, '') || '0'
-  return { text: `${sign === '-' && /[1-9]/.test(whole + part) ? '-' : ''}${whole}${part === '' ? '' : `.${part}`}`, whole: whole === '0' ? '' : whole, part }
+function asShown(typed: string, whole: boolean): string | undefined {
+  if (mark === '' || (!whole && isEitherWay(typed))) return undefined
+  const plain = even(typed).replaceAll(even(mark), '').replace(point, '.')
+  return plain !== typed && even(numberText(plain, whole ? undefined : true)) === even(typed) ? plain : undefined
 }
 
 /**
- * What is wrong with a decimal that this person may mean in two ways: where the comma is the point of their numbers, 12500 is shown to them as "12.500", and
- * the same text is 12.5 to the service. `first` is what the input was given, which is the text of the service and has one meaning.
+ * A decimal as the service writes one, or undefined when it is none. A person whose numbers have a comma for the point may type it (the keys of their phone
+ * have no other). Marks between thousands are read where they stand as the page writes them, and nowhere else, because one country's is the point of another.
+ */
+export function decimalOf(typed: string, whole = false): { readonly text: string; readonly whole: string; readonly part: string } | undefined {
+  const plain = asShown(typed.trim(), whole) ?? typed.trim()
+  const m = /^([+-]?)(\d*)(?:\.(\d*))?$/.exec(point === ',' && !plain.includes('.') ? plain.replace(',', '.') : plain)
+  const [, sign = '', before = '', part = ''] = m ?? []
+  if (m === null || before + part === '') return undefined
+  const digits = before.replace(/^0+(?=\d)/, '') || '0'
+  return { text: `${sign === '-' && /[1-9]/.test(digits + part) ? '-' : ''}${digits}${part === '' ? '' : `.${part}`}`, whole: digits === '0' ? '' : digits, part }
+}
+
+/**
+ * What is wrong with a decimal that this person may mean in two ways: 12500 is shown to one as "12,500" and to another as "12.500", and the first is 12.5 to that
+ * other, as the second is to the service. `first` is what the input was given, which is the text of the service and has one meaning.
  */
 export function twoWays(typed: string, first: string): string | undefined {
   const plain = typed.trim()
-  const [, sign = '', whole = '', part = ''] = /^([+-]?)([1-9]\d{0,2})\.(\d{3})$/.exec(plain) ?? []
-  if (point !== ',' || whole === '' || plain === first) return undefined
+  if (!isEitherWay(plain) || plain === first) return undefined
+  const [whole = '', part = ''] = plain.split(mark)
   const after = part.replace(/0+$/, '')
-  return t('check.two-ways', { typed: plain, whole: `${sign}${whole}${part}`, part: `${sign}${whole}${after === '' ? '' : `,${after}`}` })
+  return t('check.two-ways', { typed: plain, whole: `${whole}${part}`, part: `${whole}${after === '' ? '' : `${point}${after}`}` })
 }
 
 /** Which of two exact numbers is the larger: a whole number, and a decimal as `decimalOf` writes it. */
@@ -236,13 +253,14 @@ function readText({ field }: Slot, typed: string): Read {
 
 function readNumber({ field, kind }: Slot, typed: string): Read {
   const { minimum, maximum, precision = Number.POSITIVE_INFINITY, scale = Number.POSITIVE_INFINITY } = field
-  const found = decimalOf(typed)
-  if (found === undefined || (kind === 'int' && /[.,]/.test(typed))) return formOf(field.type)
+  const whole = kind === 'int'
+  const found = decimalOf(typed, whole)
+  if (found === undefined || (whole && (found.part !== '' || /[.,]$/.test(typed.trim())))) return formOf(field.type)
   if (found.part.length > scale) return scale === 0 ? formOf('int') : fault('digits-after', { count: scale })
   if (found.whole.length > precision - scale) return fault('digits-before', { count: precision - scale })
   if (minimum !== undefined && compare(found.text, minimum) < 0) return fault('too-small', { min: minimum })
   if (maximum !== undefined && compare(found.text, maximum) > 0) return fault('too-large', { max: maximum })
-  return { value: kind === 'int' ? Number(found.text) : found.text }
+  return { value: whole ? Number(found.text) : found.text }
 }
 
 /** A duration in milliseconds, which its input holds as a number and says in days, hours and minutes. */

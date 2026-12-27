@@ -179,7 +179,7 @@ func TestRefund(t *testing.T) {
 		}
 		return w.Header().Get("Location"), w.Header().Get("ETag")
 	}
-	invoice, _ := do(201, "ann", "POST", "/invoices", "", `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`)
+	invoice, _ := do(201, "ann", "POST", "/invoices", "", `{"customer":"Ada","issued":"2026-01-02","amount":"10.00"}`)
 	payment, etag := do(201, "ann", "POST", "/payments", "", `{"amount":"10.00","invoice_id":"`+path.Base(invoice)+`"}`)
 	do(404, "bob", "GET", payment, "", "")
 	do(428, "ann", "POST", payment+"/refund", "", `{}`)

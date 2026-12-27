@@ -4,8 +4,8 @@
 // A rule and its versions, in place of the records they are kept as (`decision`, `decision_version`): what the rule in force says, in sentences; the
 // versions there have been; and of one version what it would change, before it is put in force. A flow is held as a rule is (`flow`, `flow_version`), so its
 // pages are these too, with its steps where a rule has its lines.
-import { ChevronRight, Pencil } from 'lucide-react'
-import { type ReactNode, useMemo, useSyncExternalStore } from 'react'
+import { ChevronRight, FileClock, Pencil } from 'lucide-react'
+import { type ReactNode, use, useMemo, useSyncExternalStore } from 'react'
 import { RecordActions } from '../components/actions'
 import { Actors, Maker } from '../components/actor'
 import { Link } from '../components/link'
@@ -13,6 +13,7 @@ import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { Rows } from '../components/rows'
 import { Flow } from '../components/flow'
 import { DifferenceOf, Rule, headingOf, rowId, useDifference } from '../components/rule'
+import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
@@ -22,14 +23,14 @@ import { WaitsFor, activateAction, timeText } from '../components/waits'
 import { t } from '../i18n'
 import { useIsMobile } from '../lib/use-mobile'
 import { type RuleChange, editOf } from '../logic/actions'
-import { makersOf } from '../logic/actors'
+import { MeContext, makersOf, throughOf } from '../logic/actors'
 import { ACTIVATE } from '../logic/approvals'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { clip, isTold, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { type Version, warningsOf } from '../logic/rule'
-import { type Holder, type RuleRead, changeOfVersion, holderOf, readRule, readVersion, unreadOf } from '../logic/rule-read'
+import { type Version, isWaiting, warningsOf } from '../logic/rule'
+import { type Holder, RULE_VERSIONS, type RuleRead, changeOfVersion, holderOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
@@ -93,41 +94,66 @@ export function Page({ name, about, buttons, foot, children }: { name: string; a
   )
 }
 
-// (as many as an app has: one for each resource, and its tables of values)
-const readRules = async (hm: Hypermedia, path: string, signal: AbortSignal) => hm.list(`${path}?limit=200`, { pages: 10, signal })
+/**
+ * The rules, and which of them have a version that waits: as many as an app has, one for each resource, and its tables of values. `#versions` behind the path says
+ * that this person may read the versions.
+ */
+async function readRules(hm: Hypermedia, address: string, signal: AbortSignal) {
+  const [path = '', versions] = address.split('#')
+  const [read, waiting] = await Promise.all([hm.list(`${path}?limit=200`, { pages: 10, signal }), versions === undefined ? undefined : waitingRules(hm)])
+  return read.ok ? { ...read, data: { ...read.data, waiting: waiting ?? new Set<string>() } } : read
+}
+
+/** Where it is written how a rule is changed, which no page of the app does. */
+const HOW = 'https://github.com/agentum-cloud/z0/blob/main/docs/ui.md#how-a-rule-is-changed'
+
+/** How a rule comes to say something else: nobody finds a button for it, and whoever looks for one is told here. */
+const HowToChange = () => (
+  <p className="text-sm text-muted-foreground">
+    {t('rule.how')}{' '}
+    <a href={HOW} target="_blank" rel="noreferrer" className="inline-block py-0.5 underline underline-offset-4 hover:text-primary">
+      {t('rule.how-more')}
+    </a>
+  </p>
+)
 
 /** The rules of one kind, by what they are called. */
-function Kind({ title, rules }: { title: string; rules: readonly Doc[] }) {
+function Kind({ title, rules, waiting }: { title: string; rules: readonly Doc[]; waiting: ReadonlySet<string> }) {
   if (rules.length === 0) return null
   const about = (rule: Doc): string => (!isTold(rule, 'active_version_id') ? t('rule.unsure') : textOf(rule, 'active_version_id') === '' ? t(ruled(rule) === undefined ? 'rule.none-values' : 'rule.none') : clip(textOf(rule, 'description')))
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold">{title}</h2>
-      <Rows label={title} rows={rules.map((rule) => ({ id: textOf(rule, 'id'), to: `/decisions/${textOf(rule, 'id')}`, title: titleOfRule(rule), ...(about(rule) === '' ? {} : { about: <bdi>{about(rule)}</bdi> }) })).toSorted((a, b) => a.title.localeCompare(b.title))} />
+      <Rows label={title} rows={rules.map((rule) => ({ id: textOf(rule, 'id'), to: `/decisions/${textOf(rule, 'id')}`, title: titleOfRule(rule), ...(waiting.has(textOf(rule, 'id')) ? { mark: t('rule.waits') } : {}), ...(about(rule) === '' ? {} : { about: <bdi>{about(rule)}</bdi> }) })).toSorted((a, b) => a.title.localeCompare(b.title))} />
     </section>
   )
 }
 
+const NO_RULES = { items: [] as readonly Doc[], waiting: new Set<string>() as ReadonlySet<string> }
+
 /** Every rule of the app: who may do what with each resource, and then the tables of values. */
 export function RulesView({ plural, title }: { plural: string; title: string }) {
   useTitle(title)
-  const loaded = useLoad(`/${plural}`, readRules)
-  const items = loaded.state === 'ready' ? loaded.data.items : []
+  const loaded = useLoad(`/${plural}${use(MeContext).lists.has(RULE_VERSIONS) ? '#versions' : ''}`, readRules)
+  const { items, waiting } = loaded.state === 'ready' ? loaded.data : NO_RULES
   return (
     <div data-home tabIndex={-1} className="flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-6 outline-none">
-      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+      <div className="flex flex-col gap-1">
+        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
+        <HowToChange />
+      </div>
       {loaded.state === 'loading' && <Loading />}
       {loaded.state === 'failed' && <ProblemPanel problem={loaded.problem} />}
       {loaded.state === 'ready' && items.length === 0 && <p className="text-sm text-muted-foreground">{t('rule.no-rules')}</p>}
-      <Kind title={t('rule.of-records')} rules={items.filter((rule) => ruled(rule) !== undefined)} />
-      <Kind title={t('rule.of-values')} rules={items.filter((rule) => ruled(rule) === undefined)} />
+      <Kind title={t('rule.of-records')} rules={items.filter((rule) => ruled(rule) !== undefined)} waiting={waiting} />
+      <Kind title={t('rule.of-values')} rules={items.filter((rule) => ruled(rule) === undefined)} waiting={waiting} />
       {loaded.state === 'ready' && loaded.data.more !== undefined && <p className="text-sm text-muted-foreground">{t('approval.more')}</p>}
     </div>
   )
 }
 
 /** The versions of a rule, the newest first. */
-function Versions({ versions, active, holder }: { versions: readonly Version[]; active: Version | undefined; holder: Holder }) {
+function Versions({ versions, active, waiting, holder }: { versions: readonly Version[]; active: Version | undefined; waiting: readonly Version[]; holder: Holder }) {
   return (
     <Card id="versions" className="scroll-mt-20">
       <CardHeader>
@@ -144,6 +170,7 @@ function Versions({ versions, active, holder }: { versions: readonly Version[]; 
                   {version.number === undefined ? madeOn(version.doc) : t('rule.number', { number: version.number })}
                 </Link>
                 {version.id === active?.id && <Badge variant="secondary">{t('rule.in-force')}</Badge>}
+                {waiting.includes(version) && <Badge variant="outline">{t('rule.not-in-force')}</Badge>}
                 <span className="text-muted-foreground">
                   <Written version={version.doc} />
                 </span>
@@ -161,10 +188,14 @@ function Versions({ versions, active, holder }: { versions: readonly Version[]; 
   )
 }
 
-/** Who wrote a version, and when: "you, 25 Dec 2026, 10:12". */
+/**
+ * Who wrote a version, and when: "you, 25 Dec 2026, 10:12". No page writes one, so whatever has no agent of its own was a program that had the sign-in of a
+ * person, and that is said: it may have been an AI, and the service cannot tell.
+ */
 const Written = ({ version }: { version: Doc }) => (
   <>
     <Maker of={version} />
+    {textOf(version, 'created_kind') === 'person' && throughOf(version).length === 0 && `, ${t('rule.by-program')}`}
     {`, ${madeOn(version)}`}
   </>
 )
@@ -221,6 +252,8 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
   const controls = Object.entries(known._controls ?? {}).filter(([one]) => one !== ACTIVATE)
   const target = { doc: { ...known, _controls: Object.fromEntries(controls) }, fields: known._fields ?? [], called: name }
   const unread = unreadOf({ ...read, rule: known })
+  const waiting = (versions ?? []).filter(({ doc }) => isWaiting(known, doc))
+  const [newest] = waiting
   return (
     <Actors ids={ids}>
       <Page
@@ -247,7 +280,7 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
               <Button asChild variant="outline">
                 <Link to={`${holder.list}/${textOf(known, 'id')}/edit`}>
                   <Pencil aria-hidden="true" />
-                  {t('action.edit')}
+                  {t('rule.edit')}
                 </Link>
               </Button>
             )}
@@ -261,15 +294,30 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
             <bdi>{description}</bdi>
           </p>
         )}
+        {newest !== undefined && (
+          <Alert role="note">
+            <FileClock aria-hidden="true" />
+            <AlertTitle>{t(newest.number === undefined ? 'rule.waits' : 'rule.waits-number', { number: newest.number ?? '' })}</AlertTitle>
+            <AlertDescription>
+              <p>
+                {t('rule.waits-what')}{' '}
+                <Link to={`${holder.versions}/${newest.id}`} className="inline-block py-0.5 underline underline-offset-4 hover:text-primary">
+                  {t('rule.waits-see')}
+                </Link>
+              </p>
+            </AlertDescription>
+          </Alert>
+        )}
         {active === undefined || unread !== undefined ? (
           <p className="text-sm">{t(unread !== undefined ? `rule.${unread}` : isFlow ? 'flow.none' : resource === undefined ? 'rule.none-values' : 'rule.none')}</p>
         ) : (
           <>
             <Held holder={holder} version={active.doc} resource={resource} />
             <Warnings version={active.doc} />
+            {!isFlow && <HowToChange />}
           </>
         )}
-        {versions !== undefined && versions.length > 0 && <Versions versions={versions} active={active} holder={holder} />}
+        {versions !== undefined && versions.length > 0 && <Versions versions={versions} active={active} waiting={waiting} holder={holder} />}
         {children}
       </Page>
     </Actors>
@@ -362,6 +410,8 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
   const change = of === undefined ? undefined : changeOfVersion(of, version)
   const said = isTold(version, holder.holds) && (change !== 'unsure' || resource !== undefined)
   const target = { doc: version, fields: version._fields ?? [], called: name }
+  /** It is known which version is in force, and it is not this one. */
+  const isOut = of !== undefined && isTold(of.rule, 'active_version_id') && active?.id !== id
   return (
     <Actors ids={ids}>
       <Page
@@ -381,6 +431,11 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
         buttons={!phone && <RecordActions target={target} bar={false} />}
         foot={phone && <RecordActions target={target} bar />}
       >
+        {isOut && (
+          <Badge variant="outline" className="self-start">
+            {t('rule.not-in-force')}
+          </Badge>
+        )}
         {of !== undefined && <Activation version={version} of={of} holder={holder} name={name} again={again} />}
         {typeof change === 'string' && <p className="text-sm">{t(`rule.${change}`)}</p>}
         {typeof change === 'object' && active !== undefined && active.id !== id && <Changes {...change} />}

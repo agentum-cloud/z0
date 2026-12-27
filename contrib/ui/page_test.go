@@ -254,7 +254,7 @@ func TestAPageAtTheListOfAPluginGivesWayToTheList(t *testing.T) {
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 	t.Cleanup(func() { slog.SetDefault(before) })
 	schemas := []z0.Interface{OrderRow{}, InvoiceRow{}, NoteRow{}} // the app has the memos too, as a plugin's
-	u, err := ui.New(schemas, ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: menuVerify, Login: "/login"}), ui.Bundle(built(nil)),
+	u, err := ui.New(schemas, ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: menuVerify, Login: "/login"}), ui.Bundle(built(nil)), ui.InEveryMenu("memo_row"),
 		ui.Page("/memo_rows", "My memos", ui.Need("order_row", z0.OpList)), ui.Page("/ui_themes/mine", "My theme", ui.Need("invoice_row", z0.OpList)), ui.Page("/board", "Board", ui.Need("order_row", z0.OpList)))
 	if err != nil {
 		t.Fatal(err)

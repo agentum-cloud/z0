@@ -73,7 +73,7 @@ export function Question({ saying: { title, body, away, next }, onAway, onClosed
   return (
     <AlertDialog open onOpenChange={onAway}>
       <AlertDialogContent
-        className="max-h-[calc(100dvh-2rem)] overflow-y-auto"
+        className="max-h-[calc(100dvh-2rem)] overflow-y-auto pb-0"
         onCloseAutoFocus={(event) => {
           if (onClosed === undefined) return
           event.preventDefault()
@@ -88,8 +88,8 @@ export function Question({ saying: { title, body, away, next }, onAway, onClosed
             <div className="flex w-full min-w-0 flex-col gap-3 wrap-anywhere">{body}</div>
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {/* (the name of a record on a button may be longer than a phone is wide: it goes on in a second line) */}
-        <AlertDialogFooter className="min-w-0 *:h-auto *:min-h-9 *:min-w-0 *:wrap-anywhere *:whitespace-normal">
+        {/* (in sight however long the question is, which scrolls behind it; the name of a record on a button may be longer than a phone is wide: it goes on in a second line) */}
+        <AlertDialogFooter className="sticky bottom-0 -mx-6 min-w-0 rounded-b-lg bg-background px-6 pb-6 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-background before:to-transparent *:h-auto *:min-h-9 *:min-w-0 *:wrap-anywhere *:whitespace-normal">
           <AlertDialogCancel>{away}</AlertDialogCancel>
           {next !== undefined && <Yes next={next} />}
         </AlertDialogFooter>

@@ -389,6 +389,7 @@ type JudgeFunc func(ctx context.Context, r Reader, req Request) (Verdict, error)
 // A WaitsFunc says of the request req, which the rule has just refused, whether it only waits for the approval of others: whether the same rule
 // allows it, on the record rec that holds judges, to one run that cites a request everybody else approved, and whether saying so tells the caller nothing
 // they could not know. row is the row the refusal names, "" when it was named for another question of the same write too. It grants nothing.
+// [Resource.Tells] is one too, and says that second half alone, of the name of the row.
 // Law: Controls.word_waits
 type WaitsFunc func(ctx context.Context, r Reader, req Request, rec Record, row string, holds func(Cond) (bool, error)) (bool, error)
 

@@ -176,7 +176,7 @@ function Span(props: EditorProps) {
   const whole = facet.ops.get('gte')?.type === 'int'
   function apply() {
     // (read as in a form: a person whose numbers have a comma for the point types one, and it is asked for with a point)
-    const [a = '', b = ''] = [from, to].map((typed) => decimalOf(typed)?.text ?? typed.trim())
+    const [a = '', b = ''] = [from, to].map((typed) => decimalOf(typed, whole)?.text ?? typed.trim())
     const at = [...(a !== '' && !accepts(facet, 'gte', a) ? ['from' as const] : []), ...(b !== '' && !accepts(facet, upper, b) ? ['to' as const] : [])]
     const twice = whole ? [] : ([['from', from, tests.get('gte')], ['to', to, tests.get(upper)]] as const).flatMap(([end, typed, first = '']) => { const said = twoWays(typed, first); return said === undefined ? [] : [{ said, at: [end] }] })
     if (twice[0] !== undefined) setFault(twice[0])

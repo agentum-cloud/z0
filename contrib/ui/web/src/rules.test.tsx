@@ -32,6 +32,7 @@ const config: UIConfig = {
     { group: '', icon: '', system: false, links: [{ path: '/quotes', label: 'Quotes', one: 'quote' }, { path: '/customers', label: 'Customers', one: 'customer' }] },
     { group: '', icon: '', system: true, links: [{ path: '/approval_requests', label: 'Approvals', one: 'request for approval' }, { path: '/decisions', label: 'Rules', one: 'rule' }, { path: '/users', label: 'Users', one: 'user' }] },
   ],
+  lists: [{ path: '/decision_versions', label: 'Versions of the rules', one: 'version of a rule' }],
 }
 
 beforeEach(() => {
@@ -182,9 +183,9 @@ describe('a rule', () => {
     expect(refused.textContent).toContain('is above 20, with fewer than 2 votes')
     expect(refused.textContent).toContain('is above 10, with fewer than 1 vote')
     expect(main().split('votes: approvals by people who did not ask for it')).toHaveLength(2)
-    expect(main()).toContain('A warning was kept when this was saved.')
+    expect(main()).toContain('It works as it is written, and nothing has to be done. For the next version there is a note.')
     expect(main()).not.toContain('null_unguarded')
-    fireEvent.click(screen.getByRole('button', { name: 'Details for the one who writes it' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Notes for whoever writes the next version' }))
     await waitFor(() => { expect(main()).toContain('Over 20null_unguarded: look') })
   })
 
@@ -192,6 +193,59 @@ describe('a rule', () => {
     const odd = tableOf(deny('odd', { all: [asks('approve'), { field: 'discount_pct', sounds_like: 'ten' }] }), reads)
     open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, odd)] })
     expect((await part('Refused when')).textContent).toContain('{"field":"discount_pct","sounds_like":"ten"}')
+  })
+
+  it('says of a version that waits that it does: at its rule, in the list, in the menu and on its own page; and of one that was passed over nothing', async () => {
+    const written = [version(THIRD, '2026-12-03T10:00:00Z', NEXT_TABLE), version(SECOND, '2026-12-02T10:00:00Z', NOW_TABLE)]
+    /** The rule was written last at this time: by the activation of the second version, or by one of the third that was taken back. */
+    const service = (at: string) => {
+      const mine = { ...rule(RULE_SEEN), updated_at: at }
+      const answers = (a: Asked): Answer | undefined => {
+        if (a.path === '/decisions') return collectionOf('/decisions', [{ name: 'name', type: 'string', title: true }], [mine])
+        return a.path === '/decision_versions' && !a.query.has('decision_id') ? { body: { items: written } } : undefined
+      }
+      return { rule: mine, versions: written, answers }
+    }
+    const system = () => screen.findByRole('button', { name: /^System/ })
+    open('/decisions', service('2026-12-02T10:00:00Z'))
+    const row = (await screen.findByRole('list', { name: 'Who may do what' })).textContent
+    expect(row).toBe('QuoteA version waits')
+    const menu = within(screen.getByRole('navigation', { name: 'Main menu' }))
+    expect(await menu.findByRole('link', { name: 'Rules 1 has a version that is not in force yet' })).toBeTruthy()
+    fireEvent.click(await system())
+    expect((await system()).getAttribute('aria-label')).toBe('System 1 has a version that is not in force yet')
+    cleanup()
+    open(`/decisions/${RULE}`, service('2026-12-02T10:00:00Z'))
+    const said = await screen.findByRole('note')
+    expect(said.textContent).toContain('Version 2 is not in force yet')
+    expect(within(said).getByRole('link').getAttribute('href')).toBe(`/app/decision_versions/${THIRD}`)
+    expect(main()).toContain('No page of the app writes a rule.')
+    cleanup()
+    open(`/decision_versions/${THIRD}`, service('2026-12-02T10:00:00Z'))
+    await waitFor(() => { expect(main()).toContain('Not in force') })
+    cleanup()
+    open('/decisions', service('2026-12-04T10:00:00Z'))
+    expect((await screen.findByRole('list', { name: 'Who may do what' })).textContent).toBe('Quote')
+    cleanup()
+    open(`/decisions/${RULE}`, service('2026-12-04T10:00:00Z'))
+    await part('Refused when')
+    expect(screen.queryByRole('note')).toBeNull()
+    cleanup()
+    const seen = service('2026-12-02T10:00:00Z')
+    open(`/decisions/${RULE}`, { ...seen, rule: { ...seen.rule, active_version_id: undefined, _controls: {} } }) // (which one is in force is hidden, so nobody can say that this one is not)
+    await waitFor(() => { expect(main()).toContain('Versions') })
+    expect(screen.queryByRole('note')).toBeNull()
+  })
+
+  it('says that a program wrote a version with the sign-in of a person, and names the agent that had its own', async () => {
+    const by = async (more: object, text: string) => {
+      open(`/decision_versions/${THIRD}`, { rule: rule(), versions: [version(THIRD, NOW, NEXT_TABLE, more), version(SECOND, BEFORE, NOW_TABLE)] })
+      await waitFor(() => { expect(main()).toContain(`Written by ${text}, `) })
+      cleanup()
+    }
+    await by({ created_kind: 'person' }, 'Bob, through a program')
+    await by({ created_kind: 'person', created_via: 'helper' }, 'Bob, through the agent “helper”')
+    await by({ created_kind: 'agent' }, 'Bob, an AI')
   })
 
   it('has its versions, the newest first, each with who wrote it and why, and says which is in force', async () => {
@@ -780,7 +834,7 @@ describe('what this person is not told is not nothing', () => {
     open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ created_by: undefined })], votes: [{ id: uuid(50), approval_request_id: REQUEST, verdict: 'reject', by_author: false, created_at: NOW }] })
     await waitFor(() => { expect(main()).toContain('Asked by somebody you may not see') })
     expect((await part('Votes')).textContent).toContain('Somebody you may not see rejected it')
-    for (const [kind, text] of [['person', 'somebody you may not see'], [undefined, 'the app itself']] as const) {
+    for (const [kind, text] of [['person', 'somebody you may not see, through a program'], [undefined, 'the app itself']] as const) {
       cleanup()
       open(`/decision_versions/${THIRD}`, { rule: rule(), versions: [{ ...next, created_by: undefined, created_kind: kind }, now] })
       await waitFor(() => { expect(main()).toContain(`Written by ${text}`) })
@@ -1021,7 +1075,7 @@ describe('a hostile text', () => {
   const evil = tableOf(deny(EVIL, { all: [asks('approve'), { field: EVIL, eq: EVIL }] }), allow('javascript:alert(1)', { [EVIL]: EVIL }))
   const nothingRuns = () => {
     expect(document.querySelectorAll('img, script, iframe')).toHaveLength(0)
-    for (const link of document.querySelectorAll('a[href]')) expect(link.getAttribute('href')).toMatch(/^(\/app[/?#]|#|\/app$)/)
+    for (const link of document.querySelectorAll('a[href]')) expect(link.getAttribute('href')).toMatch(/^(\/app[/?#]|#|\/app$|https:\/\/github\.com\/agentum-cloud\/z0\/blob\/main\/docs\/ui\.md#how-a-rule-is-changed$)/)
   }
 
   it('in a rule, its rows and its reasons is text, and stands alone', async () => {

@@ -10,7 +10,7 @@ import { ReloadButton } from '../components/reload-button'
 import { Button } from '../components/ui/button'
 import type { MenuConfig, UIConfig } from '../config'
 import { t } from '../i18n'
-import { viewsOf } from '../registry'
+import { OVER, viewsOf } from '../registry'
 import { PrefixContext, type Route, navigate, toHref } from '../router'
 import { List } from '../views/List'
 import { Record } from '../views/Record'
@@ -42,7 +42,8 @@ export function RoutePage({ route, config, pages, menus, own, listTitle, oneOf }
     case 'list': {
       const { list: Own } = viewsOf(route.plural, own)
       if (Own !== undefined) return <Own plural={route.plural} title={listTitle(route.plural)} />
-      return <List key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} />
+      const Over = Object.hasOwn(OVER, route.plural) ? OVER[route.plural] : undefined
+      return <List key={route.plural} plural={route.plural} title={listTitle(route.plural)} one={oneOf(route.plural)} noNew={only === true} over={Over === undefined ? undefined : <Over />} />
     }
     case 'record': {
       const { record: Own = Record, under = route.plural } = viewsOf(route.plural, own)

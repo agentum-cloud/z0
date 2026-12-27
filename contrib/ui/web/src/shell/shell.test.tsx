@@ -3,11 +3,15 @@
 
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import type { ReactNode } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../../testdata/config.golden.json'
 import oldConfig from '../../../testdata/config.v0.7.0.json'
+import { problemOf, serve } from '../__fixtures__/service'
 import type { MenuConfig, UIConfig } from '../config'
+import { HypermediaContext } from '../logic/client'
 import { PrefixContext } from '../router'
+import { createHypermedia } from '../sdk'
 import { cleanMenu, findPlaces, initials, isCurrent, letters, menuOf, placesOf } from './menu'
 import { Shell } from './shell'
 
@@ -34,13 +38,18 @@ afterEach(() => {
   window.history.replaceState(null, '', '/')
 })
 
+/** The service, which the menu asks what waits; nobody here may read that. */
+const Api = ({ children }: { children: ReactNode }) => <HypermediaContext value={createHypermedia(serve(() => problemOf(403, 'Forbidden', 'no')).transport)}>{children}</HypermediaContext>
+
 function shell({ path = '/orders', menus = [OWN, SYSTEM], ...more }: { path?: string; menus?: MenuConfig[] } & Partial<UIConfig> = {}) {
   const config: UIConfig = { ...golden, ...more }
   return render(
     <PrefixContext value="/app">
-      <Shell config={config} menus={menus} path={path} trail={{ title: 'Orders' }}>
-        <h1>content</h1>
-      </Shell>
+      <Api>
+        <Shell config={config} menus={menus} path={path} trail={{ title: 'Orders' }}>
+          <h1>content</h1>
+        </Shell>
+      </Api>
     </PrefixContext>,
   )
 }
@@ -222,9 +231,11 @@ describe('the groups an application has made of its menu', () => {
   it('are read of a config of v0.7.0, which has the names of its icons and no drawing', () => {
     render(
       <PrefixContext value="/app">
-        <Shell config={old} menus={old.menus} path="/purchase_orders" trail={{ title: 'Purchase orders' }}>
-          x
-        </Shell>
+        <Api>
+          <Shell config={old} menus={old.menus} path="/purchase_orders" trail={{ title: 'Purchase orders' }}>
+            x
+          </Shell>
+        </Api>
       </PrefixContext>,
     )
     expect(drawn()).toEqual(['Operations', 'Purchase orders', 'System'])
@@ -255,7 +266,7 @@ describe('the search', () => {
     search.focus()
     fireEvent.click(search)
     fireEvent.change(await screen.findByRole('combobox'), { target: { value: 'nothing' } })
-    expect(screen.getAllByText('No page of yours is called so.').length).toBeGreaterThan(0)
+    expect(screen.getAllByText(/^No page is called so\. This finds pages, and no records/).length).toBeGreaterThan(0)
     fireEvent.keyDown(screen.getByRole('combobox'), { key: 'Escape' })
     await waitFor(() => { expect(document.activeElement).toBe(search) })
   })
@@ -439,9 +450,11 @@ describe('the person at the foot', () => {
       delete config.account
       render(
         <PrefixContext value="/app">
-          <Shell config={href === undefined ? config : { ...config, logout: href, account: href }} menus={[OWN]} path="/orders" trail={{ title: 'Orders' }}>
-            x
-          </Shell>
+          <Api>
+            <Shell config={href === undefined ? config : { ...config, logout: href, account: href }} menus={[OWN]} path="/orders" trail={{ title: 'Orders' }}>
+              x
+            </Shell>
+          </Api>
         </PrefixContext>,
       )
       expect(within(menu()).queryByRole('menuitem')).toBeNull()

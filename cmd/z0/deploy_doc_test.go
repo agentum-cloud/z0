@@ -172,7 +172,7 @@ func TestTheDeployPageRuns(t *testing.T) {
 	sells := func(version int) { // the owner makes an invoice on the version, and finds it
 		t.Helper()
 		made++
-		body := fmt.Sprintf(`{"number":"D-%d","issued":"2026-01-02","amount":"10.00"}`, made)
+		body := fmt.Sprintf(`{"customer":"D-%d","issued":"2026-01-02","amount":"10.00"}`, made)
 		at(version).want(200, ann.token, "GET", "/invoices/"+member(t, at(version).want(201, ann.token, "POST", "/invoices", body), "id"), "")
 	}
 	// changes is what the page takes as done: the resource is changed, and its migration written by the commands of the README of the application
@@ -260,11 +260,11 @@ func TestTheDeployPageRuns(t *testing.T) {
 		case strings.Contains(block, "--name shop-2"):
 			sells(1) // both are up
 			sells(2)
-			at(2).want(201, ann.token, "POST", "/invoices", `{"number":"with-due","issued":"2026-01-02","amount":"10.00","due":"2026-02-02"}`)
+			at(2).want(201, ann.token, "POST", "/invoices", `{"customer":"with-due","issued":"2026-01-02","amount":"10.00","due":"2026-02-02"}`)
 		case strings.Contains(block, "--name shop-3"):
 			sells(2)
 			sells(3)
-			at(3).want(400, ann.token, "POST", "/invoices", `{"number":"with-note","issued":"2026-01-02","amount":"10.00","note":"n"}`)
+			at(3).want(400, ann.token, "POST", "/invoices", `{"customer":"with-note","issued":"2026-01-02","amount":"10.00","note":"n"}`)
 		case strings.Contains(block, "stop -t 120 shop-1"):
 			if answered(at(1).base + "/healthz") {
 				t.Error("the first version still answers")

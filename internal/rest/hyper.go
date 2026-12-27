@@ -85,7 +85,7 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		}
 		links[in.Name] = link(h.root(req) + "/" + in.Plural + "?" + url.QueryEscape(in.Field) + "=" + id)
 	}
-	controls, waits := map[string]any{}, []map[string]any{}
+	controls, waits, refused := map[string]any{}, []map[string]any{}, []map[string]any{}
 	for _, op := range h.ops {
 		if op.On != model.OnRecord || !op.Writes && op.Read == nil && !fileOffered(op, rec) || op.Needs == model.StateLive && !live || op.Needs == model.StateDeleted && live || op.Action != nil && op.Action.Field != "" && !op.Action.Offered(rec) {
 			continue
@@ -93,6 +93,8 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 		if !h.shows(req, op, denied, id) {
 			if denied.Waits(h.r.Name, id, model.Op(op.Name)) {
 				waits = append(waits, h.approvable(req, op))
+			} else if step, ok := denied.Refused(h.r.Name, id, model.Op(op.Name)); ok {
+				refused = append(refused, refusedDoc(op, step))
 			}
 			continue
 		}
@@ -121,6 +123,9 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 	if len(waits) > 0 {
 		doc["_approvable"] = waits
 	}
+	if len(refused) > 0 {
+		doc["_refused"] = refused
+	}
 	if withFields {
 		doc["_fields"] = h.fields(req, h.replaceDocs)
 	}
@@ -135,6 +140,16 @@ func (h resourceHandler) approvable(req *http.Request, op operation) map[string]
 		w["fields"] = h.fields(req, h.actionDocs[op.Action.Name])
 	}
 	return w
+}
+
+// refusedDoc is what the document says of a step of the record that the rows refuse this caller, which has no control: its name, the field it moves, and the
+// table and the row of the 403 where they may be told.
+func refusedDoc(op operation, step engine.Step) map[string]any {
+	d := map[string]any{"name": op.Name, "sets": op.Action.Field}
+	if step.Row != "" {
+		d["decision"], d["row"] = step.Table, step.Row
+	}
+	return d
 }
 
 // cite gives the control c of op the header that runs it with the approval_request this read cites, when that request is for op: a client sends

@@ -179,8 +179,8 @@ describe('a new record', () => {
     await settled()
     expect(faultOf(total)).toEqual(['false'])
     fireEvent.blur(total)
-    await waitFor(() => { expect(faultOf(total)).toEqual(['true', 'Write a whole number with no marks in it, such as 1200.']) })
-    expect(heard()).toBe('Total: Write a whole number with no marks in it, such as 1200.') // once, by the name of the field
+    await waitFor(() => { expect(faultOf(total)).toEqual(['true', 'Write a whole number, such as 1200.']) })
+    expect(heard()).toBe('Total: Write a whole number, such as 1200.') // once, by the name of the field
     expect(screen.queryByRole('alert')).toBeNull()
     fireEvent.change(total, { target: { value: 'xy' } })
     await settled()
@@ -447,6 +447,7 @@ describe('an edit', () => {
     const { bodies, sent } = open(EDIT, { write: () => ({ body: later(2, { total: 12 }) }) })
     expect(value(await field('Number'))).toBe('SO-1')
     expect(screen.getByText('It is not changed here, but by: Pay, Cancel.')).toBeTruthy()
+    expect(screen.queryByText(/an action of the record/)).toBeNull()
     await waitFor(() => { expect(screen.getByRole('combobox', { name: /^Customer/ }).textContent).toBe('Ada') })
     await type(/^Total/, '12')
     await type(/^Contact/, '')
@@ -1065,7 +1066,7 @@ describe('the groups an application has made', () => {
       ['Whom it is for', ['Contact', 'Customer']],
       ['Money', ['Total']],
       ['Other', ['Number', 'Status']],
-      ['About this record', ['Id', 'Created', 'Updated', 'Version']],
+      ['About this record', []], // (closed until it is opened)
     ])
     cleanup()
     open(NEW, { groups })

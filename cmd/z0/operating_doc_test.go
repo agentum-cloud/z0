@@ -272,7 +272,7 @@ func extension(t *testing.T, dsn string) {
 	t.Helper()
 	db := connect(t, dsn)
 	defer func() { _ = db.Close(t.Context()) }()
-	if _, err := db.Exec(t.Context(), "CREATE EXTENSION pg_trgm"); err != nil {
+	if _, err := db.Exec(t.Context(), "CREATE EXTENSION IF NOT EXISTS pg_trgm"); err != nil {
 		t.Fatal(err)
 	}
 }

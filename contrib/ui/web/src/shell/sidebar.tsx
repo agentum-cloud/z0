@@ -6,7 +6,7 @@
 // the menu folds to its icons, each with a tooltip, and an entry with others under it opens them in a panel beside it. On a phone it is a Sheet, and there a
 // button has no tooltip: that of the button that takes the focus as the sheet opens, though hidden, took the first Escape for itself.
 import { ChevronRight, Search, X } from 'lucide-react'
-import { use, useEffect, useId, useRef, useState } from 'react'
+import { type ReactNode, use, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { Link } from '../components/link'
 import { Button } from '../components/ui/button'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
@@ -32,7 +32,8 @@ import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { keepIfMoved } from '../lib/focus'
 import { keepFold, readFolds } from '../logic/mode'
-import { MOST_WAITING, useWaiting } from '../logic/waiting'
+import { RULES } from '../logic/rule-read'
+import { MOST_WAITING, useWaiting, useWaitingRules } from '../logic/waiting'
 import { PrefixContext } from '../router'
 import { CONTENT, focusContent } from './content'
 import { type Menu, type Opener, type Place, initials, isCurrent, isInside, isOpener, letters } from './menu'
@@ -59,6 +60,8 @@ interface Around {
   readonly isOpen: (at: string, usual: boolean) => boolean
   readonly setOpen: (at: string, open: boolean) => void
   readonly onNavigate: () => void
+  /** How many wait under each place, by its path: the rules with a version that nobody has put in force. */
+  readonly waits: ReadonlyMap<string, number>
 }
 
 /**
@@ -82,7 +85,9 @@ export function AppSidebar({ name, user, account, logout, menu, path, onFind }: 
   const close = () => {
     setOpenMobile(false)
   }
-  const around: Around = { path, folded, ...useFolds(menu, path, user.mark), onNavigate: close }
+  const rules = useWaitingRules(path) ?? 0
+  const waits = useMemo(() => new Map([[RULES, rules]]), [rules])
+  const around: Around = { path, folded, ...useFolds(menu, path, user.mark), onNavigate: close, waits }
   const { approvals, sections, system } = menu
   const sidebar = (
     <Sidebar collapsible="icon">
@@ -207,7 +212,7 @@ function Find({ onFind }: { onFind: () => void }) {
 }
 
 /** An entry that leads to a page; `more` stands behind its name, and `says` is that name with it, for whoever does not see it. */
-function Leads({ place, path, folded, onNavigate, more, says }: Around & { place: Place; more?: React.ReactNode; says?: string | undefined }) {
+function Leads({ place, path, folded, onNavigate, more, says }: Around & { place: Place; more?: ReactNode; says?: string | undefined }) {
   const { isMobile } = useSidebar()
   const current = isCurrent(place, path)
   return (
@@ -225,6 +230,17 @@ function Leads({ place, path, folded, onNavigate, more, says }: Around & { place
   )
 }
 
+/** How many wait, behind the name of where they do. */
+const Count = ({ children }: { children: ReactNode }) => (
+  <span className="min-w-5 shrink-0 rounded-full border border-transparent bg-sidebar-primary px-1.5 text-center text-xs font-semibold text-sidebar-primary-foreground tabular-nums">{children}</span>
+)
+
+/** The same at an icon alone. */
+const Dot = () => <span aria-hidden="true" className="absolute top-0.5 right-0.5 size-2 rounded-full border-4 border-sidebar-primary" />
+
+/** What a place is called for whoever does not see the number behind it. */
+const saysWaiting = (name: string, count: number): string | undefined => (count === 0 ? undefined : t('shell.rules-wait', { name, count }))
+
 /** The approvals, with how many wait for this person; none is said when there is none, or when nobody can say. */
 function Approvals(around: Around & { place: Place }) {
   const count = useWaiting(around.path) ?? 0
@@ -237,11 +253,9 @@ function Approvals(around: Around & { place: Place }) {
       // (each is drawn with a border, which a contrast theme keeps)
       more={
         count === 0 ? undefined : around.folded ? (
-          <span aria-hidden="true" className="absolute top-0.5 right-0.5 size-2 rounded-full border-4 border-sidebar-primary" />
+          <Dot />
         ) : (
-          <span className="min-w-5 shrink-0 rounded-full border border-transparent bg-sidebar-primary px-1.5 text-center text-xs font-semibold text-sidebar-primary-foreground tabular-nums">
-            {isMany ? t('shell.more', { most: MOST_WAITING }) : count}
-          </span>
+          <Count>{isMany ? t('shell.more', { most: MOST_WAITING }) : count}</Count>
         )
       }
     />
@@ -304,9 +318,12 @@ function Opens({ opener, atTheFoot = false, ...around }: Around & { opener: Open
   const isIn = isInside(opener, path)
   const isHere = isIn && !open
   const hasIcons = places.some(({ icon }) => icon !== undefined)
+  /** Under a closed entry its number says what is under it. */
+  const inside = open ? 0 : places.reduce((sum, place) => sum + (around.waits.get(place.path) ?? 0), 0)
   return (
     <SidebarMenuItem className={cn(isHere && [BAR, 'before:top-1.5 before:-left-2'])}>
       <SidebarMenuButton
+        aria-label={saysWaiting(label, inside)}
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         aria-current={isHere ? 'true' : undefined}
@@ -318,18 +335,23 @@ function Opens({ opener, atTheFoot = false, ...around }: Around & { opener: Open
       >
         <Mark of={opener} folded={false} />
         <Name>{label}</Name>
+        {inside > 0 && ' '}
+        {inside > 0 && <Count>{inside}</Count>}
         <Chevron open={open} />
       </SidebarMenuButton>
       {open && (
         <SidebarMenuSub id={id} aria-label={label} data-goes-on={atTheFoot || undefined} className={cn('mr-0 gap-0.5 pr-0', atTheFoot && 'max-h-[30svh] overflow-y-auto overscroll-contain')}>
           {places.map((place) => {
             const current = isCurrent(place, path)
+            const count = around.waits.get(place.path) ?? 0
             return (
               <SidebarMenuSubItem key={place.path} ref={current === undefined ? undefined : inSight} className={cn(current !== undefined && [BAR, 'before:-left-2.5'])}>
                 <SidebarMenuSubButton asChild isActive={current !== undefined} className={cn(ROW, 'min-h-7 py-1')}>
-                  <Link to={place.path} aria-current={current} onNavigate={around.onNavigate}>
+                  <Link to={place.path} aria-label={saysWaiting(place.label, count)} aria-current={current} onNavigate={around.onNavigate}>
                     {hasIcons && <Picture of={place.icon} />}
                     <Name>{place.label}</Name>
+                    {count > 0 && ' '}
+                    {count > 0 && <Count>{count}</Count>}
                   </Link>
                 </SidebarMenuSubButton>
               </SidebarMenuSubItem>
@@ -342,17 +364,20 @@ function Opens({ opener, atTheFoot = false, ...around }: Around & { opener: Open
 }
 
 /** What is under an entry of the folded menu: a menu beside its icon, with the arrows, Escape and the focus of one. */
-function Panel({ opener, path, onNavigate }: Around & { opener: Opener }) {
+function Panel({ opener, path, onNavigate, waits }: Around & { opener: Opener }) {
   const gone = useRef(false)
   const { label, places } = opener
   const isHere = isInside(opener, path)
+  const inside = places.reduce((sum, place) => sum + (waits.get(place.path) ?? 0), 0)
+  const says = saysWaiting(label, inside)
   return (
     <SidebarMenuItem className={cn(isHere && [BAR, 'before:-left-2'])}>
       <DropdownMenu>
         <DropdownMenuTrigger asChild>
-          <SidebarMenuButton tooltip={tip(label)} isActive={isHere} aria-current={isHere ? 'true' : undefined} className={ROW}>
+          <SidebarMenuButton tooltip={tip(says ?? label)} aria-label={says} isActive={isHere} aria-current={isHere ? 'true' : undefined} className={ROW}>
             <Mark of={opener} folded />
             <Name>{label}</Name>
+            {inside > 0 && <Dot />}
           </SidebarMenuButton>
         </DropdownMenuTrigger>
         <DropdownMenuContent
@@ -378,6 +403,7 @@ function Panel({ opener, path, onNavigate }: Around & { opener: Opener }) {
               <DropdownMenuItem key={place.path} asChild className={cn(current !== undefined && [BAR, 'bg-accent font-semibold before:left-0 before:border-popover-foreground'])}>
                 <Link
                   to={place.path}
+                  aria-label={saysWaiting(place.label, waits.get(place.path) ?? 0)}
                   aria-current={current}
                   onNavigate={() => {
                     gone.current = true
@@ -385,6 +411,8 @@ function Panel({ opener, path, onNavigate }: Around & { opener: Opener }) {
                   }}
                 >
                   <bdi className="min-w-0 wrap-anywhere">{place.label}</bdi>
+                  {(waits.get(place.path) ?? 0) > 0 && ' '}
+                  {(waits.get(place.path) ?? 0) > 0 && <Count>{waits.get(place.path)}</Count>}
                 </Link>
               </DropdownMenuItem>
             )

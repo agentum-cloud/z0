@@ -6,6 +6,7 @@ package ui_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -64,11 +65,11 @@ func menuSeed(t *testing.T) []byte {
 	return []byte("[" + strings.Join(entries, ",") + "]")
 }
 
-// menuVerify knows two people: a clerk, and an accountant who holds the scope "billing".
+// menuVerify knows three people: a clerk, a manager, and an accountant who holds the scope "billing".
 func menuVerify(_ context.Context, tok string) (z0.Principal, error) {
 	p := z0.Principal{Actor: tok, Kind: z0.KindPerson, Audience: []string{aud, aud + "/mcp"}}
 	switch tok {
-	case "clerk":
+	case "clerk", "manager":
 	case "accountant":
 		// a token that holds a name of the catalogue is checked: the accountant holds the read scope of every list of the menu
 		p.Scopes = []string{"invoice_rows:list", "memo_rows:list", "note_rows:list", "order_rows:list", "ui_appearances:read", "ui_appearances:list", "ui_themes:read", "ui_themes:list"}
@@ -81,7 +82,7 @@ func menuVerify(_ context.Context, tok string) (z0.Principal, error) {
 func newMenuSite(t *testing.T, opts ...ui.Option) *site {
 	t.Helper()
 	schemas := []z0.Interface{ui.UITheme{}, ui.UIAppearance{}, OrderRow{}, InvoiceRow{}, MemoRow{}, NoteRow{}}
-	u, err := ui.New(schemas, append([]ui.Option{ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: menuVerify, Login: "/login"})}, opts...)...)
+	u, err := ui.New(schemas, append([]ui.Option{ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: menuVerify, Login: "/login"}), ui.InEveryMenu("ui_theme", "ui_appearance")}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -132,6 +133,14 @@ func (s *site) menu(who string) (own, system []menuLink) {
 	return groups[0].Links, groups[1].Links
 }
 
+// listsOf is the member lists of the config, which is absent where there is none.
+func listsOf(doc map[string]json.RawMessage) json.RawMessage {
+	if doc["lists"] == nil {
+		return json.RawMessage("[]")
+	}
+	return doc["lists"]
+}
+
 func paths(links []menuLink) []string {
 	var out []string
 	for _, l := range links {
@@ -167,6 +176,52 @@ func TestTheMenuHoldsWhatThePersonMayListAndNothingElse(t *testing.T) {
 	for _, cookie := range []string{"", "__Host-z0_session=nobody"} {
 		if a := s.do("GET", "/app", cookie, navigation); a.status != 303 || strings.Contains(a.body, "z0-ui") {
 			t.Errorf("GET /app with the cookie %q = %d; want 303 with no config", cookie, a.status)
+		}
+	}
+}
+
+// The group of the system is for whoever may read the rules. Anybody else has of it what the application names, and of the rest, which they may open all the same,
+// the page is told the lists and no menu: their addresses open, and the names of people are read from them.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestTheGroupOfTheSystemIsForWhoeverMayReadTheRules(t *testing.T) {
+	t.Setenv("Z0_OWNER", "manager") //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
+	schemas := []z0.Interface{ui.UITheme{}, ui.UIAppearance{}, OrderRow{}, InvoiceRow{}, MemoRow{}, NoteRow{}}
+	session := ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: menuVerify, Login: "/login"})
+	for _, c := range []struct {
+		opts        []ui.Option
+		menu, lists []string
+	}{
+		{nil, nil, []string{"/ui_appearances", "/ui_themes"}},
+		{[]ui.Option{ui.InEveryMenu("ui_theme")}, []string{"/ui_themes"}, []string{"/ui_appearances"}},
+	} {
+		u, err := ui.New(schemas, append([]ui.Option{session}, c.opts...)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := serveMenuSite(t, u)
+		groups := func(who string) (system, lists []string) {
+			_, doc := s.page(who)
+			var menus []menuGroup
+			var others []menuLink
+			if err := errors.Join(json.Unmarshal(doc["menus"], &menus), json.Unmarshal(listsOf(doc), &others)); err != nil {
+				t.Fatal(err)
+			}
+			for _, g := range menus {
+				if g.System {
+					system = append(system, paths(g.Links)...)
+				}
+			}
+			return system, paths(others)
+		}
+		if system, lists := groups("clerk"); !slices.Equal(system, c.menu) || !slices.Equal(lists, c.lists) {
+			t.Errorf("the clerk has the system %v and the lists %v; want %v and %v", system, lists, c.menu, c.lists)
+		}
+		if system, lists := groups("manager"); !slices.Contains(system, "/decisions") || !slices.Contains(system, "/ui_themes") || !slices.Equal(lists, []string{"/decision_versions"}) {
+			t.Errorf("the owner has the system %v and the lists %v; want all of it in the menu, and the versions of the rules beside it", system, lists)
+		}
+		if a := s.do("GET", "/app/api/ui_appearances", "__Host-z0_session=clerk", fetch); a.status != 200 {
+			t.Errorf("a list that is not in the menu = %d; want 200: it is no permission", a.status)
 		}
 	}
 }

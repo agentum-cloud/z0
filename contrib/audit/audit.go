@@ -14,7 +14,7 @@ import "github.com/agentum-cloud/z0"
 // the system columns created_by, created_kind, created_via and created_at, set by the trigger. The row is never changed. A Secret or
 // Digest field the write changed (core's announcement says which), a field the policy hid on the record and any field of a write the
 // trigger was not told of are {"changed":true}, never a value; a Secret or Digest field the write left as it was is not in it. Which request
-// may read it is a row of the policy: the first table of the module has none, so the trail is closed.
+// may read it is a row of the policy: the first table of the module lets the owners, and nobody else.
 type Audit struct{ z0.Schema }
 
 // Fields lists the members of a row.
@@ -34,9 +34,12 @@ func (Audit) Fields() []z0.Field {
 // Immutable: a trail is never changed.
 func (Audit) Immutable() bool { return true }
 
-// firstTable is the first permission table of the resource. It has no row, so nobody reads the trail: whose business it is to know what everybody did is
-// for the application to say, by an entry of its seed marked "extend" (docs/audit.md, "Who may read it").
-const firstTable = `[{"name":"audit","resource":"audit","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[]}}]`
+// firstTable is the first permission table of the resource. Its one row lets the owners read the trail, who may give themselves that row in any case; who else may
+// is for the application to say, by an entry of its seed marked "extend" (docs/audit.md, "Who may read it"). An application that had the module before the row
+// keeps the table it has in force, and finds this one as a draft (docs/plugins.md, "The first tables of a plugin"). The key is none that docs/audit.md gave as an
+// example before, for a key is given once.
+const firstTable = `[{"name":"audit","resource":"audit","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` +
+	`{"key":"audit-owners-read","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}}]}}]`
 
 // Plugin is what an app gives z0.Run (one app only: a plugin registers once): the resource [Audit] and the handler named audit, whose Only claims
 // the create and the delete of an audit row (a claim on delete covers the erase), so no request creates a row (a forged trail), deletes one or

@@ -129,7 +129,8 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 		c.User.ID, c.User.Mark = p.Actor, markOf(p)
 		others, pages := system(r)
 		may := mayOf(r.Context(), p, z0.Allowed)
-		shown := shownTo(slices.Concat(pageEntries(pages), u.entries, others), may)
+		shown, more := u.forMenu(shownTo(slices.Concat(pageEntries(pages), u.entries, others), may), may)
+		c.Lists = more
 		c.Menus, c.Pages, c.Resources = menusOf(shown), pagesOf(shown), u.resourcesFor(may)
 		c.Icons = u.iconsOf(c.Menus)
 		c.Refused = refused(strings.TrimPrefix(r.URL.Path, u.prefix), pages, c.Pages)

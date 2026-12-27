@@ -16,7 +16,7 @@ test('a version is put in force by two owners, and the one before it again the s
 
   await open(page, 'owner', next.rulePath)
   await title(page, 'Contract')
-  await expect(page.getByRole('list', { name: 'Versions' }).getByRole('listitem').filter({ hasText: 'In force' })).toContainText('Version 1')
+  await expect(page.getByRole('list', { name: 'Versions' }).getByRole('listitem').filter({ has: page.getByText('In force', { exact: true }) })).toContainText('Version 1')
   await page.getByRole('link', { name: 'Version 2' }).click()
   await title(page, 'Contract, version 2')
   await expect(change(page)).toContainText(/Now.*fewer than 1.*After.*fewer than 2/)

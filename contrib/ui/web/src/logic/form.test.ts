@@ -4,7 +4,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import exchanges from '../../packages/sdk/src/__fixtures__/exchanges.json'
 import { type Doc, type FieldDoc, parseJson } from '../sdk'
-import { HALF, type Held, type Operation, bodyOf, changedIn, fileFault, hintOf, join, placed, read, resolverOf, slotsOf, valuesOf } from './form'
+import { HALF, type Held, type Operation, bodyOf, changedIn, faultOf, fileFault, hintOf, join, placed, read, resolverOf, slotsOf, valuesOf } from './form'
 
 const LINKS = { _links: { self: { href: '/things/1' } } }
 const doc = (members: object): Doc => ({ ...LINKS, ...members })
@@ -117,8 +117,12 @@ describe('what is wrong with a value', () => {
       [{ type: 'int', minimum: -9007199254740991, maximum: 9007199254740991 }, '9007199254740992', /^Not more than/],
       [{ type: 'decimal', precision: 6, scale: 2 }, '1.234', /^At most 2 digits after/],
       [{ type: 'decimal', precision: 6, scale: 2 }, '12345', /^At most 4 digits before/],
-      [{ type: 'decimal', precision: 6, scale: 2 }, '1,250.50', /no mark between/],
-      [{ type: 'decimal', precision: 6, scale: 2 }, '1e3', /no mark between/],
+      [{ type: 'decimal', precision: 6, scale: 2 }, '1,250', /^Write a number, such as/],
+      [{ type: 'decimal', precision: 6, scale: 2 }, '12,50.50', /^Write a number, such as/],
+      [{ type: 'decimal', precision: 6, scale: 2 }, '1.250,50', /^Write a number, such as/],
+      [{ type: 'decimal', precision: 9, scale: 2 }, '1,250,50', /^Write a number, such as/],
+      [{ type: 'decimal', precision: 6, scale: 2 }, '1e3', /^Write a number, such as/],
+      [{ type: 'int' }, '12,345.0', /whole number/],
       [{ type: 'decimal', precision: 6, scale: 2, minimum: 0 }, '-0.01', /^Not less than 0/],
       [{ type: 'email' }, 'ada', /ada@example.com/],
       [{ type: 'phone' }, '0912 345 678', /country code/],
@@ -138,12 +142,20 @@ describe('what is wrong with a value', () => {
     for (const [field, typed, words] of wrong) expect(said(field, typed).fault, `${field.type} ${typed}`).toMatch(words)
   })
 
+  it('of a decimal that two countries read in two ways is which two they are', () => {
+    const slot = slotOf({ type: 'decimal', precision: 12, scale: 3 })
+    expect(['1,250', '-12,500', '1,250.5', '1.250', '1,250,000'].map((typed) => faultOf(slot, typed, ''))).toEqual(['“1,250” can be read in two ways. Write 1250 or 1.25.', '“-12,500” can be read in two ways. Write -12500 or -12.5.', undefined, undefined, undefined])
+  })
+
   it('is nothing for what the service takes, which is sent as the service writes it', () => {
     const right: readonly (readonly [Partial<FieldDoc> & { type: string }, string, unknown])[] = [
       [{ type: 'int' }, ' 007 ', 7],
       [{ type: 'int' }, '-3', -3],
       [{ type: 'decimal', precision: 30, scale: 2 }, '0012345678901234567890.10', '12345678901234567890.10'],
       [{ type: 'decimal', precision: 4, scale: 2 }, '.5', '0.5'],
+      [{ type: 'decimal', precision: 6, scale: 2 }, ' 1,250.50 ', '1250.50'], // as the page writes it
+      [{ type: 'decimal', precision: 9, scale: 2 }, '-1,250,000', '-1250000'],
+      [{ type: 'int' }, '12,345', 12345],
       [{ type: 'decimal', precision: 4, scale: 2 }, '-0', '0'],
       [{ type: 'phone' }, '+84 (912) 345-678', '+84912345678'],
       [{ type: 'email' }, ' ngô@example.com ', 'ngô@example.com'],
@@ -184,7 +196,7 @@ describe('what is wrong with a value', () => {
     const slots = slotsOf('patch', [{ name: 'n', type: 'int' }, { name: 'made', type: 'int', readOnly: true }], doc({ n: 1, made: 2 }))
     const options = { fields: {}, shouldUseNativeValidation: false }
     const { errors } = await resolverOf(slots)({ n: 'x', made: 'x' }, undefined, options)
-    expect(Object.entries(errors).map(([name, error]) => [name, error?.message])).toEqual([['n', 'Write a whole number with no marks in it, such as 1200.']])
+    expect(Object.entries(errors).map(([name, error]) => [name, error?.message])).toEqual([['n', 'Write a whole number, such as 1200.']])
     expect((await resolverOf(slots)({ n: '2', made: 'x' }, undefined, options)).errors).toEqual({})
   })
 })

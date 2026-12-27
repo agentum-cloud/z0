@@ -12,7 +12,7 @@ const NOTHING = { filters: new Map<string, string>() }
 /** The logic as it is for a person whose numbers have a comma for the point: it reads that once, when it is loaded. */
 beforeEach(() => {
   vi.resetModules()
-  vi.spyOn(Intl.NumberFormat.prototype, 'formatToParts').mockReturnValue([{ type: 'decimal', value: ',' }])
+  vi.spyOn(Intl.NumberFormat.prototype, 'formatToParts').mockReturnValue([{ type: 'group', value: '.' }, { type: 'decimal', value: ',' }])
 })
 afterEach(() => {
   cleanup()

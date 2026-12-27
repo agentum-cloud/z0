@@ -32,6 +32,13 @@ export interface ResourceConfig {
   system: boolean
   /** The tone of the values of an Enum, by the field and the value. */
   tones?: Record<string, Record<string, string>>
+  /** What the application calls the making of one, and what came of it, with {name} where the record is named. */
+  create?: CreateConfig
+}
+
+export interface CreateConfig {
+  button: string
+  done: string
 }
 
 export interface LinkConfig {
@@ -97,6 +104,8 @@ export interface UIConfig {
   /** Those this person may list, by name. */
   resources: Record<string, ResourceConfig>
   menus: MenuConfig[]
+  /** The lists of the system that this person may open and that their menu does not have: links lead to them, and names are read from them. */
+  lists?: LinkConfig[]
   /** The drawings of the icons the menus name, each the `d` of one path. */
   icons?: Record<string, string>
   pages: PageConfig[]
@@ -192,7 +201,13 @@ function resource(value: unknown, at: string): ResourceConfig {
     hidden: flag(o['hidden'], `${at}.hidden`),
     system: flag(o['system'], `${at}.system`),
     ...(o['tones'] === undefined ? {} : { tones: table(Object.entries(object(o['tones'], `${at}.tones`)).map(([name, entry]) => [name, textMap(entry, `${at}.tones.${name}`)] as const)) }),
+    ...(o['create'] === undefined ? {} : { create: creation(o['create'], `${at}.create`) }),
   }
+}
+
+function creation(value: unknown, at: string): CreateConfig {
+  const o = object(value, at)
+  return { button: text(o['button'], `${at}.button`), done: text(o['done'], `${at}.done`) }
 }
 
 function link(value: unknown, at: string): LinkConfig {
@@ -268,6 +283,7 @@ export function parseConfig(source: string): UIConfig {
     empty: flag(o['empty'], 'empty'),
     resources: table(Object.entries(object(o['resources'], 'resources')).map(([name, entry]) => [name, resource(entry, `resources.${name}`)] as const)),
     menus: list(o['menus'], 'menus', menu),
+    ...(o['lists'] === undefined ? {} : { lists: list(o['lists'], 'lists', link) }),
     ...(o['icons'] === undefined ? {} : { icons: drawings(o['icons'], 'icons') }),
     pages: list(o['pages'], 'pages', page),
     ...(o['refused'] === undefined ? {} : { refused: flag(o['refused'], 'refused') }),

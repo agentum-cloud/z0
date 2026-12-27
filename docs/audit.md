@@ -61,14 +61,20 @@ A row never holds a value it should not. In `changes` a field is `{"changed":tru
 
 ## Who may read it
 
-`audit` is a declared resource, judged by the rows of the policy like any other, and **closed until a row opens it**: the first table that comes with the module has no row, so every request to `/audits` is a 403. An entry of your seed that extends it, such as
+`audit` is a declared resource, judged by the rows of the policy like any other. The first table that comes with the module has one row, `audit-owners-read`: **the owners read the trail, and nobody else**.
+An owner may change any rule, this one too, so the row gives them nothing they could not take. Everybody else gets a 403 of `/audits`.
+
+In [z0 UI](ui.md#what-happened-to-a-record) whoever may read the trail finds on the page of each record who did what, and when. Nobody else's page says that there is one.
+
+**An application that had the module before that row** keeps the table it has in force. The start saves the new one [as a draft](plugins.md#the-first-tables-of-a-plugin), and an owner reads it under Rules and puts it in force, or leaves it.
+
+**What the owners read there is what everybody wrote**, also of a record that your rules keep from them. The values of [a field that a rule hides](#hidden-fields) are not in it. To keep the trail from the owners, or one resource out of it,
+put a table in force that refuses it. An entry of your seed that extends the table opens it to more people:
 
 ```json
 {"name":"trail","resource":"audit","extend":true,"table":{"rows":[
-  {"key":"owners-read-audit","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.owner","eq":true}]},"then":{"effect":"allow"}}]}}
+  {"key":"accountants-read","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","in":["<the id of a user>"]}]},"then":{"effect":"allow"}}]}}
 ```
-
-opens the reads to whom it names.
 
 **No row lets a request create, delete or erase a row**, and no code of the app touches the trail. `audit.Plugin()` registers the resource `Audit` and the handler `audit`, whose `Only` claims the create, the delete and the erase, so the engine refuses them before any row is asked.
 The rows are never edited: the resource is Immutable. `audit.SQL` takes the list it is given: add `audit.Audit{}` to it.

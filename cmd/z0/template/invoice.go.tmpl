@@ -9,9 +9,9 @@ type Invoice struct{ z0.Schema }
 // Fields lists what an invoice holds.
 func (Invoice) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("number").MaxLen(100).Unique().Title().Filter(),
-		z0.Date("issued").Filter().Sort(),
+		z0.String("customer").MaxLen(200).Title().Search().Filter(),
 		z0.Decimal("amount", 10, 2).Filter().Sort(),
+		z0.Date("issued").Label("Date").Filter().Sort(),
 		z0.Text("note").Optional(),
 		z0.Enum("status").Values("new", "approved").Default("new").Strict().Filter(),
 	}

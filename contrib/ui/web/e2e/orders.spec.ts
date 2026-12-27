@@ -39,7 +39,7 @@ test('Alice writes an order in the forms and has no "Pay", nor has her AI, and B
 
   await read(page, 'Bob Keller', order)
   await expect(page.getByRole('link', { name: 'Edit' })).toHaveCount(0)
-  await expect(page.getByRole('main').getByRole('button')).toHaveText(['Toggle Sidebar', 'Pay'])
+  await expect(page.getByRole('main').getByRole('button')).toHaveText(['Toggle Sidebar', 'Pay', 'About this record'])
   await button(page, 'Pay').click()
   await expect(page.locator('dd').getByText('Paid')).toBeVisible()
 })

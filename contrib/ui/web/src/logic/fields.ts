@@ -224,11 +224,17 @@ export function exactValue(field: FieldDoc, value: unknown): string {
   return date.getTime() % 1000 === 0 && !/\.\d*[1-9]/.test(String(value)) ? TIME_EXACT.format(date) : String(value)
 }
 
+/** The ways somebody proved who they are, by the words of RFC 8176, which every sign-in writes alike: "pwd otp". */
+const METHODS = /(?:^|_)amr$/
+const methodsText = (value: string): string => value.split(' ').map((word) => (AMR.has(word) ? t(`amr.${word}`) : word)).join(', ')
+const AMR: ReadonlySet<string> = new Set(['pwd', 'email', 'otp', 'hwk', 'swk', 'mfa', 'fed'])
+
 /** A value as text: a number with its thousands marked (`always`: a short whole number too), Yes or No for a Bool, a time and a day in the language of the browser, a file as its name and size, another object as its JSON. */
 export function formatValue(field: FieldDoc, value: unknown, always = false): string {
   if (isNumber(field) && value !== undefined && value !== null && typeof value !== 'boolean') return isNumberOfRecord(field) ? digitsOf(value) : numberText(digitsOf(value), always || field.type === 'decimal')
   switch (typeof value) {
     case 'string': {
+      if (field.type === 'string' && METHODS.test(field.name)) return methodsText(value)
       const day = field.type === 'date' ? startOf(value) : undefined
       if (day !== undefined) return DAY.format(day)
       const date = field.type === 'time' ? new Date(value) : undefined

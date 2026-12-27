@@ -651,7 +651,7 @@ export const SCREENS: readonly Screen[] = [
       })
       await open(page, 'carol', '/customers')
       await expect(page.getByRole('heading', { name: 'Nothing here yet' })).toBeVisible()
-      await expect(page.getByRole('main')).toContainText('None can be added on this page.')
+      await expect(page.getByRole('main')).toContainText('What is added shows up here.')
       await expect(page.getByRole('link', { name: /^New/ })).toHaveCount(0)
     },
   },
@@ -917,16 +917,21 @@ export async function pressEveryControl(page: Page, watch: Watch, screen: Screen
   expect(count).toBeGreaterThan(0)
   for (let i = part; i < count; i += screen.parts ?? 1) {
     const control = (await show()).nth(i)
-    const { name, link, typed, skip, here } = await control.evaluate((e) => ({
+    const { name, link, typed, skip, here, outside } = await control.evaluate((e) => ({
       name: `${e.getAttribute('role') ?? e.tagName} "${(e.getAttribute('aria-label') ?? (e as HTMLElement).innerText).trim()}"`,
       link: e.tagName === 'A',
       // an input is used by typing in it, a select and a file by choosing
       typed: e.tagName === 'INPUT' ? ({ date: '2026-08-01', 'datetime-local': '2026-08-01T10:30', file: 'file' }[(e as HTMLInputElement).type] ?? 'SO-7') : e.tagName === 'TEXTAREA' ? 'SO-7' : e.tagName === 'SELECT' ? 'select' : undefined,
       skip: e.getAttribute('href') === '#content',
+      outside: e.getAttribute('target') === '_blank' ? (e.getAttribute('href') ?? '') : undefined,
       // the link to the page one is on leads nowhere, rightly, and one of a few that is chosen is chosen
       here: e.hasAttribute('aria-current') || (/^(menuitem)?radio$/.test(e.getAttribute('role') ?? '') && e.getAttribute('aria-checked') === 'true') || (e.textContent === 'Keep mine' && e.getAttribute('aria-pressed') === 'true'),
     }))
     if (here) continue
+    if (outside !== undefined) { // (the documentation, in a tab of its own: no test asks another site for it)
+      expect(outside, name).toMatch(/^https:\/\/github\.com\/agentum-cloud\/z0\/blob\/main\/docs\//)
+      continue
+    }
     await (skip ? control.focus() : control.hover())
     await page.waitForTimeout(300)
     const [before, requests] = [await seen(page), asked]

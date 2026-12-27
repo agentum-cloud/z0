@@ -120,6 +120,8 @@ export function New({ plural, title, one, within }: { plural: string; title: str
   const prefix = use(PrefixContext)
   if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} level={levelOf(within)} />
   const { fields, controls } = loaded.data
+  /** What the application calls the making of one. */
+  const words = saidOf(hm).get(`/${plural}`)?.create
   const create = controls['create']
   if (create === undefined || !isWrite(create)) return <NotOffered level={levelOf(within)} draft={draft} fields={fields} title={t('form.no-new')} hint={t('form.no-new-hint')} to={`/${plural}`} back={t('record.gone-list', { plural: title })} />
 
@@ -136,12 +138,12 @@ export function New({ plural, title, one, within }: { plural: string; title: str
         fields={fields}
         groups={saidOf(hm).get(`/${plural}`)?.groups}
         control={create}
-        word={t('form.create')}
+        word={words?.button ?? t('form.create')}
         {...(within === undefined ? { another: t('form.another') } : {})}
         away={t('action.dismiss')}
         onDone={(now, more) => {
           const name = now === undefined ? '' : textOfName(nameOfRecord(hm, fields, now))
-          toast.success(t('form.created', { name: clip(name, 60) }), more ? { action: { label: t('list.open'), onClick: () => { navigate(pathOf(now)) } } } : {})
+          toast.success(words === undefined ? t('form.created', { name: clip(name, 60) }) : words.done.replaceAll('{name}', () => clip(name, 60)), more ? { action: { label: t('list.open'), onClick: () => { navigate(pathOf(now)) } } } : {})
           void runner.showOnce(now, fields)
           if (within?.onDone !== undefined) {
             setRound((n) => n + 1) // the page stays, and its form begins anew

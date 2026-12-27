@@ -29,7 +29,8 @@ type config struct {
 	Empty      bool                      `json:"empty"`     // the application gave no resource of its own
 	Resources  map[string]resourceConfig `json:"resources"` // by name, those the person may list (see [UI.resourcesFor])
 	Menus      []menuConfig              `json:"menus"`
-	Icons      map[string]string         `json:"icons"` // the drawing of each icon that the menus name, the `d` of one path (see drawings)
+	Lists      []linkConfig              `json:"lists,omitempty"` // the lists of the system that the person may open and that their menu does not have (see [InEveryMenu])
+	Icons      map[string]string         `json:"icons"`           // the drawing of each icon that the menus name, the `d` of one path (see drawings)
 	Pages      []pageConfig              `json:"pages"`
 	Refused    bool                      `json:"refused,omitempty"` // the address that was asked for is a page this person does not have (see Page): it is answered 403, and not named
 	Slots      []slotConfig              `json:"slots"`
@@ -53,8 +54,14 @@ type resourceConfig struct {
 	Lines   []linesConfig                `json:"lines"`
 	Widgets map[string]string            `json:"widgets"`
 	Hidden  bool                         `json:"hidden"`
-	System  bool                         `json:"system"`          // it is not one of the application's own (WithSystem)
-	Tones   map[string]map[string]string `json:"tones,omitempty"` // of the values of an Enum, by the field and the value (see [Tones])
+	System  bool                         `json:"system"`           // it is not one of the application's own (WithSystem)
+	Tones   map[string]map[string]string `json:"tones,omitempty"`  // of the values of an Enum, by the field and the value (see [Tones])
+	Create  *createConfig                `json:"create,omitempty"` // what the application calls the making of one (see [CreateWords])
+}
+
+type createConfig struct {
+	Button string `json:"button"`
+	Done   string `json:"done"`
 }
 
 type groupConfig struct {

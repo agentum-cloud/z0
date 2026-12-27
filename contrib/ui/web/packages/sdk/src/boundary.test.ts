@@ -146,6 +146,8 @@ describe('a document whose links, fields or controls are not what they promise',
     ['a control with no href', '{"_links":{},"_controls":{"create":{"method":"POST"}}}'],
     ['a control whose fields are not fields', '{"_links":{},"_controls":{"search":{"method":"GET","href":"/a","fields":[5]}}}'],
     ['what waits for others with no operation', '{"_links":{},"_approvable":[{"name":"approve"}]}'],
+    ['a refused step with no name', '{"_links":{},"_refused":[{"row":"four-eyes"}]}'],
+    ['a refused step in no list', '{"_links":{},"_refused":{"name":"approve"}}'],
     ['what waits for others in no list', '{"_links":{},"_approvable":{"name":"approve","operation":"approve_order"}}'],
     ['an embedded record that is no document','{"_links":{},"_embedded":{"lines":{}}}'],
   ]

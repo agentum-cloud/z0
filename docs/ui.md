@@ -5,7 +5,7 @@ API. It is new and not finished ([stability](stability.md): Experimental).
 
 | There is | There is not yet |
 |---|---|
-| a menu of the lists this person may open, with the application's own first and z0's and the modules' in one group, "System" | a group of the menu for a page of your own |
+| a menu of the lists this person may open, the application's own, and for whoever runs the application those of z0 and the modules in one group, "System" | a group of the menu for a page of your own |
 | the sections and the icons of the menu, the columns of a list, the colours of its words and the sections of a record and its form, said in Go ([below](#what-you-say-in-go)) | the lines of a document in its form, another input for a field |
 | [a page of your own](#a-page-of-your-own), written in React with z0's own list, form and actions | a part of your own in the middle of one of z0's screens, or one of them replaced |
 | the list of a resource with its search, filters, order and columns ([below](#the-list)), and each record; a field the person may not see is not there | a filter kept under a name, a choice of columns that outlives the visit, choosing several rows |
@@ -32,6 +32,7 @@ u, err := ui.New(schema.All, ui.WithSession(id.Session()),
 	ui.Resource("invoice", ui.Icon("receipt-text")),
 	ui.Resource("quote", ui.Icon("file-text"),
 		ui.Tones("status", map[string]string{"approved": "success", "rejected": "danger"}),
+		ui.CreateWords("Write the quote", "{name} is ready to be sent."),
 		ui.Columns("subject", "customer_id", "status", "created_at"),
 		ui.Groups(
 			ui.Group("Offer", "subject", "customer_id"),
@@ -48,6 +49,8 @@ u, err := ui.New(schema.All, ui.WithSession(id.Session()),
 | `ui.Tones(field, tones)` | the colour of the words of an Enum, in the list and on the record: `neutral`, `info`, `success`, `warning` or `danger`, which are colours of [the theme](#the-theme) | neutral. The word is always there: a colour never says it alone |
 | `ui.Columns(members...)` | the columns of the list, in this order; the first is the link to the record. [More](#the-columns-of-a-list) | the field with `Title()`, the records it names, then the others, six at most, and when it was changed |
 | `ui.Groups(ui.Group(label, members...)...)` | the sections of the record, which are those of its form. What is in none stands in the last, "Other": a field that you add later is seen without a change here | one section |
+| `ui.CreateWords(button, done)` | the button that makes one, and what is said once it is there, with `{name}` where the record is named: "Send the invitation", "{name} is invited. The mail is on its way." | "Create", and "… is created" |
+| `ui.InEveryMenu(names...)` | what of the group "System" stands in the menu of whoever may list it. [More](#who-has-the-group-system) | the group is for those who may read the rules |
 | `ui.Hidden()` | no entry in the menu, for what is read on the page of another record, such as the lines of an order | an entry |
 
 A resource is named as in the API (`purchase_order`), a member as in the documents (`total`; the edge `customer` is `customer_id`); a list has `created_at` and `updated_at` besides.
@@ -73,12 +76,12 @@ A resource is named as in the API (`purchase_order`), a member as in the documen
 
 **In the menu a person finds:**
 
-- "Search" at the top, and ⌘K or Ctrl K anywhere but in a field somebody types in: it goes to a page of their menu by any part of its name, with or without its accents. It searches no records;
+- "Search" at the top, and ⌘K or Ctrl K anywhere but in a field somebody types in: it goes to a page of their menu by any part of its name, with or without its accents. It searches no records, and says so to whoever finds nothing;
 - "Approvals" first, for whoever may list them, with the number of the requests that wait for this person, by the rule by which [the page of the approvals](#rules-and-approvals) puts them in order.
   It counts to 20, and says nothing when it cannot be read. It costs one read of the open requests in a minute, and three more or so where there are any;
 - what is in no group under a line of its own;
 - the entry they are on with a bar, bold; when what it is in is closed, that has the bar;
-- "System" at the foot, whose list fades out while there is more to scroll to;
+- "System" at the foot, with the number of the rules that have a version which nobody has put in force yet, and "Rules" in it with the same; its list fades out while there is more to scroll to;
 - folded to its icons, what is under an entry in a panel beside it;
 - on a phone the menu in a sheet, which a button and the back button close.
 
@@ -107,7 +110,7 @@ The three most useful filters stand over the list (words first, then records, th
 - **On a phone** they are in a sheet with the order, and a record is its name with the next three things and their words. What was changed in the sheet is one step of the history: the back button closes the sheet and leaves the filters.
 - **On a small tablet** the menu begins folded, so that there is room for a table; folded, each list has its icon, or the first letters of its name.
 
-**An empty list has the button that makes a record** for whoever the API offers it to, and says to anybody else that none can be added there. A list that a filter has emptied says so, and offers to take the filters away.
+**An empty list has the button that makes a record** for whoever the API offers it to; anybody else finds no button, and nothing that speaks of one. A list that a filter has emptied says so, and offers to take the filters away.
 
 **A list opens with the newest record first**, and says so over its rows. The API itself gives the oldest first when no order is asked: the page asks for `-created_at` in the call, by which every resource can be sorted, and leaves it out of the address.
 Any other order is in the address, the oldest first (`sort=created_at`) too.
@@ -141,7 +144,7 @@ The headers stay at the top of the window while the rows go by, where the table 
 
 ## A record and its actions
 
-A record shows its fields, a link to each list the document names (the orders of a customer), and what this person may do to it now.
+A record shows its fields, a link to each list the document names (the orders of a customer), and what this person may do to it now. What z0 stamps on every record (its id, its version, when it was made) is under "About this record", which is closed until it is opened.
 
 The page draws no action of its own: it reads the `_controls` of the document ([hypermedia.md](hypermedia.md#6-controls)), so what you declare in the schema and allow in the permission table is what a person gets:
 
@@ -153,6 +156,8 @@ The page draws no action of its own: it reads the `_controls` of the document ([
 | nothing: every resource can be changed | "Edit", where the document has the control `patch`, or `update` and no `patch` |
 | the delete, the restore and the erase every resource has | "Delete…" and "Erase…", which ask first, and "Restore" |
 
+**Say `HighImpact()` of an action that ends something or takes it away**, such as a revoke or a cancel: it asks first, and it is never the one dark button, which is for the first action that runs at once. Where there is none, no button is dark.
+
 The first two actions have buttons, those that run at once before those that ask; the others are in a menu, and what takes the record away is the last of it. On a phone they stand at the foot of the window. A row has the same actions, all in its menu.
 
 **A question names the record and says what will happen**, and its first button does nothing. It says it in your words, the `Comment` of the action: `Act("return").HighImpact().Comment("The customer is told, and the goods go back.")`.
@@ -160,11 +165,17 @@ Without one the document says only that the action is high impact and which fiel
 
 - **The button that does it** is pale and takes no press for the first half second: the question opens under the finger that asked for it, and a double tap would answer it unread. A key that is held down presses once.
 - **While an action runs** its button says so and takes no second press. Nothing is said to be done before the service says it.
+- **On a phone that line has room of its own**, over the buttons at the foot, and lies over nothing. Whatever opens, a menu or a question, is over it.
 - **Then a line at the foot says it**, with "Restore" when the answer offers it (that one stays until the person puts it away, or deletes another), and the record is drawn from the answer. The answer about one record waits while the question about another is open.
 - A row that was changed keeps its place until the list is read again, one that no longer fits the filter and one that was deleted too.
 
 **A restore is no undo.** A delete takes the records with it that name this one by an edge with `Cascade()`, and a restore does not bring them back ([schema.md](schema.md)).
 The document names the lists of a record and not whether its records go with it, so where it names one the question says that they may.
+
+**A step that is somebody else's is said**, where the person looks for its button: "Not yours to do. “Approve”: Only an owner approves." The words are the key of the row that refuses it, so name a deny row for who may, or for what has to be done.
+
+- It is said of an action that moves a field (`Sets`), when the record is in a state that takes it, and in the form of an edit beside that field. An action that no row allows is said only to whoever finds no other step here: it may be a flow's.
+- **A row that hangs on what the person may not see is not named**: they read that the rules do not let them, or nothing ([policy-reference.md](policy-reference.md#the-steps-that-somebody-else-takes)).
 
 **An action that was not done says why, and what to do next:**
 
@@ -184,6 +195,11 @@ A sign-in with no scope of the catalogue is judged by the table alone ([policy.m
 
 An action begins with a press and with nothing else: no address, no `#` and no step back runs one. The second press of a double click or a double tap goes to the control the first one was for, and to nothing that has come in its place.
 
+### What happened to a record
+
+With [`contrib/audit`](audit.md) the page of a record says who did what to it, and when, the newest first: "Approve · Lan, 27 Dec 2026, 14:02", and of an edit which fields changed, from what to what. It is there for whoever may list `/audits`, the owners at first.
+The page of anybody else asks for nothing and does not say that there is a trail. A value stands there only when the page shows the person that field too, and a long text, a file or another record is said by the name of its field.
+
 ## Rules and approvals
 
 The permission tables of the application are "Rules", in the group "System" of the menu, for whoever may read them (the owners, in core's first tables).
@@ -195,8 +211,16 @@ A row is its key in words and what its conditions say: "Somebody asks to approve
   What else an input is stands once on the page, under the first line that calls it by its name: "votes: approvals by people who neither asked for it nor wrote the quote". Under the lines it says what becomes of one that cannot be answered.
 - **The words are made from the table by one grammar**, for every application alike: a field is called by its `Label`, a row and such an input by the name you gave them. So give them names that a person can read.
 - A condition the page has no words for is shown as it is written, and is never left out. A character that nobody sees (a mark of no width, a space of another kind) is written out by its number: "a⟨U+200B⟩b".
-- What the save warned of is behind "Details for the one who writes it".
-- The page writes no rule: a new version comes from the API, from an agent or from your repository ([policy.md](policy.md)).
+- What the save warned of is behind "Notes for whoever writes the next version". The rule works as it is written: nothing has to be done.
+
+### How a rule is changed
+
+No page writes a rule, and "Name and description" changes what it is called. To change what it says, ask your AI, or whoever writes your programs: "Bob may approve invoices up to 100". They save a new version through the API or MCP ([start.md](start.md#4-change-a-rule-while-the-app-runs), [policy.md](policy.md)).
+A changed seed of your repository, or of a module, becomes one at the next start.
+
+- **A new version changes nothing until it is put in force.** Until then it says "Not in force", its rule says that a version waits, and so do the list of the rules and the menu. One that was made before the rule was last written does not wait: it was passed over.
+- **Read what it would change, then press "Put in force…"** on its page. An AI needs [the yes of a person](policy.md#approvals) for that.
+- **"Written by" names the agent** where it had a token of its own. "Through a program" is said of whatever used the sign-in of a person, an AI too: z0 cannot tell them apart ([auth.md](auth.md#who-is-calling-the-kind)).
 
 **A new version is judged by its difference.** Its page shows each row that is new, taken away or changed, as it is now and as it would be, and counts those that stay.
 In a table of values, where the first line that fits decides, a new line says where it stands. "Put in force…" shows the same before the yes, and so does "Go back to this…" on an older one.
@@ -295,7 +319,7 @@ Going back to the default can be asked of a second person as any other action. T
 |---|---|
 | `String`, `Email`, `Phone`, `URL`, `Domain`, `IP`, `CIDR` | a line; on a phone, with the keys for it. A phone number may be typed with spaces |
 | `Text`, `JSON` | several lines. A JSON text is read as it is typed, and its numbers stay exact however long they are |
-| `Int`, `Decimal` | a number with no marks between the thousands. A decimal is a text from the key to the database, never a float; a person whose numbers have a comma for the point may type one, and is asked which they mean by "12.500", which is shown to them for 12500 |
+| `Int`, `Decimal` | a number, with or without its thousands marked as the page shows them to this person: "1,250.50" for one, "1.250,50" for another. What two countries read in two ways, "1,250", is not guessed: the page asks which they mean. A decimal is a text from the key to the database, never a float |
 | `Bool`, `Enum` | all the words in sight when there are three at most, else a select. "Not given" is one of them for an `Optional()` field |
 | `Date`, `Time` | the date input of the browser; a time is by the person's own clock, whose zone is said |
 | an edge (`z0.To`) | the record, found by a part of its name as in the filter of a list. A record the person may not read is "Unavailable", and nothing of its id is shown; one they may read that has no name is "Record 1a2b3c4d", the first characters of its id, as on its own page |
@@ -308,7 +332,8 @@ A form is called by the name of the resource: "New purchase order" for the type 
 - **The order.** The field that names the record comes first, then the records it names, then the others in the order you declared them, or all of them in [the groups you name](#what-you-say-in-go). A group does not fold, so a fault in it is never out of sight.
 - A field that may be left out is called "optional"; one with a `Default` begins with it and is not called required, nor is one that a Hook fills in.
 
-**What is not written here is shown with the reason**, or is not there. A new record is not asked for what an action sets (`Strict()`) or the application fills in (`HookSet()`, `Generated()`). An edit shows both as text, with the actions that do change it, and an `Immutable()` field too.
+**What is not written here is shown with the reason**, or is not there. A new record is not asked for what an action sets (`Strict()`) or the application fills in (`HookSet()`, `Generated()`).
+An edit shows both as text, with the actions that do change it, or whose step that is, and an `Immutable()` field too.
 A field that the `writable` of the document leaves out is shown when it has a value, and is absent otherwise, because it may have one that this person cannot see.
 
 **A fault is said at its field, in words**, when the field is left or the form is sent, and never while it is typed: typing takes the fault away, and it is judged again when the field is left.
@@ -591,6 +616,7 @@ The page carries one JSON document, `<script type="application/json" id="z0-ui">
 - who is signed in: their name, the id of the actor, by which the page knows what is theirs, and their mark;
 - whether the application has a resource of its own at all, and one entry for each resource that this person may list, with its path, what it is called and the columns and groups said for it ([above](#what-you-say-in-go));
 - the menus with the drawings of their icons, pages, slots and labels;
+- the lists of the system that this person may open and that their menu does not have, by which the page reads the names of people;
 - the path of the `login`, and `logout` and `account` when the application gave them.
 
 `pages` holds the path and the title of each [page](#a-page-of-your-own) this person has, and `refused` says that the address asked for is one they have not.
@@ -602,7 +628,14 @@ For now an application declares no lines, widgets, slots or labels, so those lis
 
 **Every other resource the application serves is in the group "System"**, the last: z0's decisions and flows, the users and clients of a module.
 
-- It begins with Rules, Flows, Flow runs and Settings, and goes on by title (the approvals stand at the top of the whole menu).
+#### Who has the group System
+
+Whoever may read the rules of the application: the owners, in core's first tables, and whom you let list `decision`. To anybody else it says nothing they need, for what is theirs of it, their sessions, keys and passkeys, is on the page of their account.
+
+- `ui.InEveryMenu("login_identity", "session")` names what stands in the menu of everybody the rules let list it.
+- It is no permission: a page that is left out opens at its address, and links lead to it. The approvals are not of the group, and stand at the top for whoever may list them.
+
+- It begins with Rules, Flows, Flow runs, Settings and "Audit trail", and goes on by title (the approvals stand at the top of the whole menu).
 - What is read on the page of another record is not in it, though its address opens: the versions of a rule and of a flow, the votes, the steps, waits and scans of a run.
 - It is closed until the person opens it or the page is in it, and absent for a person who may list nothing in it.
 - The theme's two resources are always there, wherever you list them. An application whose theme has a `Base` gives it to `ui.New` too, `append(slices.Clone(schema.All), th)`: the page then draws that base.

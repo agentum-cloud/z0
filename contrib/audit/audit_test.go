@@ -578,13 +578,89 @@ func TestSQLSkipsWhatItShould(t *testing.T) {
 	}
 }
 
-// The table of the module has no row: nobody reads the trail until an entry of the application's seed adds one to it.
-func TestTheTrailIsClosedUntilTheApplicationExtendsItsTable(t *testing.T) {
-	t.Parallel()
-	const extend = `[{"name":"trail","resource":"audit","extend":true,"table":{"rows":[{"key":"alice-reads","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"alice"}]},"then":{"effect":"allow"}}]}}]`
-	for seed, want := range map[string]int{`[]`: 403, extend: 200} {
-		if c, b := newRig(t, []byte(seed)).ask("GET", "/audits", ""); c != want {
-			t.Errorf("the trail under %s: %d %s, want %d", seed, c, b, want)
+// askAs sends one request as who, with the version of a record when one is given.
+func (g *rig) askAs(who, method, path, body string, etag ...string) (int, string) {
+	g.t.Helper()
+	r, err := http.NewRequest(method, g.ts.URL+path, strings.NewReader(body))
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	r.Header.Set("Authorization", "Bearer "+who)
+	r.Header.Set("Content-Type", "application/json")
+	for _, v := range etag {
+		r.Header.Set("If-Match", v)
+	}
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	out, _ := io.ReadAll(resp.Body)
+	return resp.StatusCode, string(out)
+}
+
+// The table of the module lets the owners read the trail and nobody else; an entry of the application's seed that extends it opens it to more, and nobody may write it.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestTheOwnersReadTheTrailAndNobodyElseDoes(t *testing.T) {
+	t.Setenv("Z0_OWNER", "olga") //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
+	const extend = `[{"name":"trail","resource":"audit","extend":true,"table":{"rows":[{"key":"owners-read-audit","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"alice"}]},"then":{"effect":"allow"}}]}}]`
+	for seed, want := range map[string]map[string]int{`[]`: {"olga": 200, "alice": 403, "bob": 403}, extend: {"olga": 200, "alice": 200, "bob": 403}} {
+		g := newRig(t, []byte(seed))
+		for who, code := range want {
+			if c, b := g.askAs(who, "GET", "/audits", ""); c != code {
+				t.Errorf("%s lists the trail under %s: %d %s, want %d", who, seed, c, b, code)
+			}
+			if c, b := g.askAs(who, "POST", "/audits", `{"resource":"note","record_id":"1","record_version":1,"op":"create","changes":{}}`); c != 403 {
+				t.Errorf("%s writes the trail: %d %s, want 403", who, c, b)
+			}
+		}
+	}
+}
+
+// An application that had the module when its table had no row keeps the trail closed, to the owners too, and finds the new table as a version that is not in force:
+// an owner puts it in force. The key of the row is not the one that docs/audit.md gave as an example then, which such an application may have in its seed.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestTheRowOfTheOwnersIsADraftWhereTheModuleWasBefore(t *testing.T) {
+	t.Setenv("Z0_OWNER", "olga") //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
+	was := table("audit")
+	g := newRig(t, []byte("["+was+"]"))
+	if c, b := g.askAs("olga", "GET", "/audits", ""); c != 403 {
+		t.Fatalf("the trail of before, as an owner: %d %s, want 403", c, b)
+	}
+	all, err := z0.Scopes(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	person := func(ctx context.Context, tok string) (z0.Principal, error) {
+		p, err := verify(all)(ctx, tok)
+		p.Kind, p.Claims = z0.KindPerson, map[string]any{"token_kind": "access"}
+		return p, err
+	}
+	now, err := z0.New(own, audit.Plugin(), z0.WithPool(g.pool), z0.WithKeyEncryptionKey(kekA), z0.WithAuth(aud, person, "https://idp.test"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(now.Close)
+	ts := httptest.NewServer(now)
+	t.Cleanup(ts.Close)
+	g = &rig{t, ts, g.pool, now}
+	if c, b := g.askAs("olga", "GET", "/audits", ""); c != 403 {
+		t.Fatalf("after the upgrade the trail is open: %d %s", c, b)
+	}
+	var id, draft string
+	var version int
+	if err := g.pool.QueryRow(t.Context(), `SELECT d.id, d.version, v.id FROM decisions d JOIN decision_versions v ON v.decision_id = d.id AND v.id <> d.active_version_id
+		WHERE d.resource = 'audit' AND v."table"::text LIKE '%audit-owners-read%'`).Scan(&id, &version, &draft); err != nil {
+		t.Fatalf("no version with the row of the owners waits: %v", err)
+	}
+	if c, b := g.askAs("olga", "POST", "/decisions/"+id+"/activate", `{"active_version_id":"`+draft+`"}`, fmt.Sprintf(`"%d"`, version)); c != 200 {
+		t.Fatalf("an owner puts it in force: %d %s", c, b)
+	}
+	for who, want := range map[string]int{"olga": 200, "bob": 403} {
+		if c, b := g.askAs(who, "GET", "/audits", ""); c != want {
+			t.Errorf("%s lists the trail then: %d %s, want %d", who, c, b, want)
 		}
 	}
 }

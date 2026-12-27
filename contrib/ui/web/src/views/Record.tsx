@@ -1,17 +1,20 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { FileQuestion, Pencil, Trash2 } from 'lucide-react'
+import { ChevronRight, FileQuestion, Pencil, Trash2 } from 'lucide-react'
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react'
 import { RecordActions } from '../components/actions'
 import { FieldValue } from '../components/field-value'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
 import { ProblemScreen } from '../components/problem'
+import { KeptSteps } from '../components/refused'
 import { RelatedLinks } from '../components/related-links'
+import { Trail } from '../components/trail'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
+import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
 import { Skeleton } from '../components/ui/skeleton'
 import { RecordWaits } from '../components/waits'
 import { t } from '../i18n'
@@ -49,23 +52,59 @@ function Part({ title, children }: { title: string; children: ReactNode }) {
   )
 }
 
-export function Facts({ title, entries, doc, labels }: { title: string; entries: readonly Entry[]; doc: Doc; labels: Labels }) {
-  if (entries.length === 0) return null
+interface FactsProps {
+  title: string
+  entries: readonly Entry[]
+  doc: Doc
+  labels: Labels
+}
+
+export function Facts({ title, ...facts }: FactsProps) {
+  if (facts.entries.length === 0) return null
   return (
     <Part title={title}>
-      <dl className="grid gap-x-8 gap-y-5 text-sm sm:grid-cols-2">
-        {entries.map(({ field, value }) => (
-          <div key={field.name} className={cn('flex min-w-0 flex-col gap-1', isJSON(field, value) && 'sm:col-span-2')}>
-            <dt className="text-muted-foreground">
-              <bdi>{fieldLabel(field)}</bdi>
-            </dt>
-            <dd className="break-words">
-              <FieldValue field={field} doc={doc} labels={labels} />
-            </dd>
-          </div>
-        ))}
-      </dl>
+      <Entries {...facts} />
     </Part>
+  )
+}
+
+const Entries = ({ entries, doc, labels }: Omit<FactsProps, 'title'>) => (
+  <dl className="grid gap-x-8 gap-y-5 text-sm sm:grid-cols-2">
+    {entries.map(({ field, value }) => (
+      <div key={field.name} className={cn('flex min-w-0 flex-col gap-1', isJSON(field, value) && 'sm:col-span-2')}>
+        <dt className="text-muted-foreground">
+          <bdi>{fieldLabel(field)}</bdi>
+        </dt>
+        <dd className="break-words">
+          <FieldValue field={field} doc={doc} labels={labels} />
+        </dd>
+      </div>
+    ))}
+  </dl>
+)
+
+/** What the service stamps on every record, which few people ask for: closed until somebody does. */
+function Stamps({ title, ...facts }: FactsProps) {
+  return (
+    <Card>
+      <Collapsible className="flex flex-col gap-6">
+        <CardHeader>
+          <CardTitle>
+            <h2>
+              <CollapsibleTrigger className="group/stamps -my-2 flex w-full items-center gap-2 rounded-sm py-2 text-left outline-none focus-visible:ring-2 focus-visible:ring-ring">
+                {title}
+                <ChevronRight aria-hidden="true" className="ml-auto size-4 text-muted-foreground transition-transform group-data-[state=open]/stamps:rotate-90" />
+              </CollapsibleTrigger>
+            </h2>
+          </CardTitle>
+        </CardHeader>
+        <CollapsibleContent>
+          <CardContent>
+            <Entries {...facts} />
+          </CardContent>
+        </CollapsibleContent>
+      </Collapsible>
+    </Card>
   )
 }
 
@@ -108,6 +147,7 @@ function Details({ doc, path, level }: { doc: Doc; path: string; level: 1 | 2 })
         </Alert>
       )}
       <RecordWaits target={target} />
+      <KeptSteps doc={doc} />
       {sectionsOf(saidOf(hm).get(path.slice(0, path.lastIndexOf('/')))?.groups ?? [], key, ({ field }) => field.name).map(({ label, items }) => (
         <Facts key={items[0]?.field.name} title={label ?? t('record.key')} entries={items} doc={doc} labels={labels} />
       ))}
@@ -116,7 +156,8 @@ function Details({ doc, path, level }: { doc: Doc; path: string; level: 1 | 2 })
           <RelatedLinks doc={doc} />
         </Part>
       )}
-      <Facts title={t('record.system')} entries={system} doc={doc} labels={labels} />
+      <Trail path={path} doc={doc} fields={fields} />
+      <Stamps title={t('record.system')} entries={system} doc={doc} labels={labels} />
       {phone && <RecordActions target={target} bar />}
     </article>
   )

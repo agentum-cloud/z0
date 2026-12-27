@@ -2,9 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, describe, expect, it } from 'vitest'
 import { standInForABrowser } from '../__fixtures__/browser'
+import { MeContext } from '../logic/actors'
 import { HypermediaContext } from '../logic/client'
 import { PrefixContext } from '../router'
 import { createHypermedia } from '../sdk'
@@ -21,13 +22,16 @@ const full = exchanges.record.response.body
 const masked = exchanges['masked-record'].response.body
 const id = full.id
 const customerId = full.customer_id
+const [ME, BOB] = ['00000001-0000-4000-8000-000000000000', '00000002-0000-4000-8000-000000000000']
 
-function open(answer: (asked: Asked) => Answer | Promise<Answer>) {
+function open(answer: (asked: Asked) => Answer | Promise<Answer>, lists: readonly string[] = []) {
   const { transport, asked } = serve(answer)
   render(
     <PrefixContext value="/app">
       <HypermediaContext value={createHypermedia(transport)}>
-        <RecordScreen plural="orders" id={id} title="Orders" />
+        <MeContext value={{ id: ME, lists: new Set(lists) }}>
+          <RecordScreen plural="orders" id={id} title="Orders" />
+        </MeContext>
       </HypermediaContext>
     </PrefixContext>,
   )
@@ -51,6 +55,8 @@ describe('Record', () => {
     expect(screen.getByRole('status').textContent).toBe('Loading')
     expect((await screen.findByRole('heading', { level: 1 })).textContent).toBe('SO-1') // no title field is marked: the first field the record holds names it
     expect(sections()).toEqual(['Details', 'About this record'])
+    expect(terms()).toEqual(['Number', 'Status', 'Total', 'Contact', 'Customer'])
+    fireEvent.click(screen.getByRole('button', { name: 'About this record' }))
     expect(terms()).toEqual(['Number', 'Status', 'Total', 'Contact', 'Customer', 'Id', 'Created', 'Updated', 'Version'])
     const ref = await screen.findByRole('link', { name: 'Ada' })
     expect(ref.getAttribute('href')).toBe(`/app/customers/${customerId}`)
@@ -75,7 +81,7 @@ describe('Record', () => {
   it('has no row for a field the viewer is masked from', async () => {
     open(service(masked))
     await screen.findByRole('heading', { level: 1 })
-    expect(terms()).toEqual(['Number', 'Status', 'Id', 'Created', 'Updated', 'Version'])
+    expect(terms()).toEqual(['Number', 'Status'])
     expect(screen.queryByText('Total')).toBeNull()
     expect(screen.queryByText('Customer')).toBeNull()
   })
@@ -134,5 +140,77 @@ describe('Record', () => {
     expect(await heading()).toBe(`Record ${id.slice(0, 8)}`)
     expect(document.querySelector('h1 code')?.textContent.trim()).toBe(id.slice(0, 8))
     expect(document.querySelector('h1')?.textContent).not.toContain(customerId)
+  })
+})
+
+describe('a step that is somebody else’s', () => {
+  const step = { name: 'pay', sets: 'status', decision: 'orders', row: 'only-an-owner-pays' }
+  const note = async (doc: object) => {
+    open(service(doc))
+    await screen.findByRole('heading', { level: 1 })
+    const said = screen.queryByRole('note')?.textContent.trim()
+    cleanup()
+    return said
+  }
+
+  it('is said in the words of the row that keeps it, and with no words of a row where the document has none', async () => {
+    expect(await note({ ...full, _refused: [step] })).toBe('Not yours to do“Pay”: Only an owner pays.')
+    expect(await note({ ...full, _controls: {}, _refused: [{ name: 'pay', sets: 'status' }] })).toBe('Not yours to do“Pay”: the rules do not let you.')
+  })
+
+  it('that no row allows is said only to whoever finds no step of their own, and none is made up', async () => {
+    const nobodys = [{ ...step, row: 'default' }]
+    expect(Object.keys(full._controls)).toContain('cancel')
+    expect(await note({ ...full, _refused: nobodys })).toBeUndefined()
+    expect(await note({ ...full, _controls: {}, _refused: nobodys })).toBe('Not yours to do“Pay”: the rules do not let you.')
+    expect(await note({ ...full, _controls: {} })).toBeUndefined()
+  })
+})
+
+describe('the trail of a record', () => {
+  const at = (minute: number) => `2026-12-27T14:0${String(minute)}:00Z`
+  const entry = (n: number, more: object) => ({ id: `0000000${String(n)}-1111-4000-8000-000000000000`, resource: 'order', record_id: id, record_version: n, created_at: at(n), created_by: BOB, created_kind: 'person', changes: {}, ...more })
+  const entries = [
+    entry(3, { op: 'patch', action: 'pay', changes: { status: ['new', 'paid'] } }),
+    entry(2, { op: 'patch', created_by: ME, changes: { total: [10, 12], contact: { changed: true }, customer_id: [customerId, BOB], salary: [1, 2] } }),
+    entry(1, { op: 'create', changes: { number: 'SO-1' } }),
+  ]
+  const kept = (rows: readonly Record<string, unknown>[] = entries) => (asked: Asked): Answer => {
+    if (asked.path === '/') return { body: { _links: { item: [{ name: 'order', href: '/orders' }] } } }
+    if (asked.path === '/audits') return collectionOf('/audits', [], rows)
+    if (asked.path === '/catalogue.json') return { body: { resources: [{ name: 'user', actor: true }], operations: [{ id: 'list_users', name: 'list', resource: 'user', path: '/users' }] } }
+    if (asked.path === '/users') return collectionOf('/users', [{ name: 'name', type: 'string', title: true }], [{ id: BOB, name: 'Bob' }])
+    return service()(asked)
+  }
+
+  it('says who did what and when, the newest first, to whoever may read it', async () => {
+    const asked = open(kept(), ['/audits', '/users'])
+    const list = await screen.findByRole('list', { name: 'What happened' })
+    await waitFor(() => { expect(list.textContent).toContain('Bob') })
+    const said = within(list).getAllByRole('listitem').map((item) => [...item.querySelectorAll('p')].map((p) => p.textContent.replace(/, \w+ \d+, 2026.*$/, '')))
+    expect(said).toEqual([
+      ['Pay · Bob', 'Status: New → Paid'],
+      ['Changed · You', 'Total: 10 → 12', 'Contact', 'Customer', 'Salary'], // (no value of a field the page does not show, nor of one the trail keeps none of)
+      ['Created · Bob'],
+    ])
+    expect(within(list).getAllByRole('time').map((time) => time.getAttribute('datetime'))).toEqual([at(3), at(2), at(1)])
+    expect(asked.filter(({ path }) => path === '/audits').map(({ href }) => href)).toEqual([`/audits?resource=order&record_id=${id}&sort=-created_at&limit=20`])
+  })
+
+  it('is not asked for, and not spoken of, on the page of anybody else', async () => {
+    const asked = open(kept(), ['/users'])
+    await screen.findByRole('link', { name: 'Ada' })
+    expect(asked.some(({ path }) => path === '/audits')).toBe(false)
+    expect(document.body.textContent).not.toMatch(/What happened|trail/i)
+  })
+
+  it('is left out where it cannot be read, or has nothing', async () => {
+    for (const answer of [kept([]), (asked: Asked) => (asked.path === '/audits' ? problemOf(403, 'Forbidden', 'no') : kept()(asked))]) {
+      const asked = open(answer, ['/audits'])
+      await waitFor(() => { expect(asked.some(({ path }) => path === '/audits')).toBe(true) })
+      await screen.findByRole('link', { name: 'Ada' })
+      expect(screen.queryByRole('heading', { name: 'What happened' })).toBeNull()
+      cleanup()
+    }
   })
 })

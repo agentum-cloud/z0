@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ArrowDownUp, ChevronLeft, ChevronRight, ChevronsLeft, Inbox, Plus, SearchX, TriangleAlert, X } from 'lucide-react'
-import { type RefObject, use, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, type RefObject, use, useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react'
 import { Heading } from '../components/heading'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
@@ -46,12 +46,23 @@ function changeOf(step: Step): unknown {
 
 const NONE: readonly string[] = []
 
+interface ListProps {
+  plural: string
+  title: string
+  one: string
+  at?: string
+  /** None is made with a form, whatever the document offers. */
+  noNew?: boolean | undefined
+  /** What stands between the title and the list. */
+  over?: ReactNode
+}
+
 /**
  * The list of a resource. What it shows is what its address says, and nothing else says it. `title` is what the menu calls the list, and `one` a record of it.
  * `at` is the path of the page of the application it stands on, whose address then says it; without one the page is the list's own.
  * It has the columns the application names, where it names some (`saidOf`).
  */
-export function List({ plural, title, one, at }: { plural: string; title: string; one: string; at?: string }) {
+export function List({ plural, title, one, at, noNew = false, over }: ListProps) {
   const hm = useHypermedia()
   const said = saidOf(hm).get(`/${plural}`)?.columns ?? NONE
   const visit = visitOf(hm)
@@ -129,6 +140,7 @@ export function List({ plural, title, one, at }: { plural: string; title: string
     setChosen({})
   }
 
+  const mayMake = basis?.create === true && !noNew
   const busy = loaded.state === 'loading' && page !== undefined
   const filtered = query.filters.size > 0
   const leftOut = listed?.refused === true ? [...dropped, 'cursor'] : dropped
@@ -141,7 +153,7 @@ export function List({ plural, title, one, at }: { plural: string; title: string
   const asRead = page?.listed.rows
   const rows = useMemo(() => latestRows(became, asRead ?? []), [became, asRead])
   const draw = { plural, title, fields: basis?.fields ?? [], rows, columns, visible, busy, onOpen: open }
-  const none = loaded.state === 'failed' || page === undefined || rows.length > 0 ? undefined : page.places.length > 1 || page.places[0]?.cursor !== '' ? NONE_HERE : filtered ? NONE_FOUND : basis?.create === true ? NONE_FIRST : NONE_YET
+  const none = loaded.state === 'failed' || page === undefined || rows.length > 0 ? undefined : page.places.length > 1 || page.places[0]?.cursor !== '' ? NONE_HERE : filtered ? NONE_FOUND : mayMake ? NONE_FIRST : NONE_YET
   const order = can === undefined || basis === undefined || rows.length === 0 ? undefined : sortText(can, basis.fields, query)
   return (
     <section ref={root} data-list className="flex min-w-0 flex-1 flex-col gap-4">
@@ -165,8 +177,9 @@ export function List({ plural, title, one, at }: { plural: string; title: string
             {rows.length > 0 && <ColumnMenu columns={columns} visible={visible} onColumn={onColumn} onUsual={onUsual} />}
           </>
         )}
-        {basis?.create === true && <NewLink plural={plural} one={one} short={narrow} />}
+        {mayMake && <NewLink plural={plural} one={one} short={narrow} />}
       </Heading>
+      {over}
       {basis === undefined && loaded.state === 'loading' && <Skeleton className={cn('h-9', !narrow && 'max-w-64')} />}
       {basis !== undefined && (basis.first.size > 0 || filtered) && <ListToolbar basis={basis} query={query} change={change} onReset={reset} resets={resets} narrow={narrow} />}
       {leftOut.length > 0 && can !== undefined && <LeftOut names={[...new Set(leftOut.map((name) => paramLabel(can, name)))]} />}

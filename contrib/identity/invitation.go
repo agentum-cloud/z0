@@ -75,7 +75,7 @@ func (Invitation) Indexes() []z0.Index { return []z0.Index{z0.Fields("token_dige
 func (Invitation) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act(inviteActionSend).Comment("Mail the token to the address, once: the module does it when an invitation is made."),
-		z0.Act(inviteActionRevoke).Sets("status", inviteStatusRevoked).From(inviteStatusPending).Comment("Revoke the invitation: its token stops working. A delete does not."),
+		z0.Act(inviteActionRevoke).Sets("status", inviteStatusRevoked).From(inviteStatusPending).HighImpact().Comment("The link in the mail stops working. Whoever is to come after all needs a new invitation."),
 		z0.Act(inviteActionExpire).Sets("status", inviteStatusExpired).From(inviteStatusPending).Comment("Mark an invitation nobody answered: the seed flow calls it at the deadline."),
 		z0.Act(inviteActionAccept).Sets("status", inviteStatusAccepted).From(inviteStatusPending).Comment("The module's own: POST {Prefix}/invitations/accept makes it."),
 	}

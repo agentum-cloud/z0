@@ -206,15 +206,37 @@ func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request
 // Law: Controls.unanswered_no_word
 func waiting(ctx context.Context, rd *reader, r model.Resource, err error, old, rec model.Record, asks ...model.Request) error {
 	ref, ok := errors.AsType[*model.Refusal](err)
-	if !ok || r.Waits == nil || ref.Cause != nil || len(ref.Scopes) > 0 || ref.Why == nil || ref.Why.StepUp || asks[0].Outer != nil {
+	if !ok || !byRows(ref) || asks[0].Outer != nil {
 		return err
+	}
+	if yes, dbErr := ofRefusal(ctx, rd, r, r.Waits, ref.Why.Row, old, rec, asks); dbErr != nil || !yes {
+		return cmp.Or(dbErr, err)
+	}
+	for _, req := range asks {
+		if _, lacks := checkToken(ctx, r, req, nil); lacks != nil {
+			return err
+		}
+	}
+	ref.Approvable = true
+	return err
+}
+
+// byRows says the refusal ref is the rows' own: no rule failed, no scope is missing, and no stronger login lifts it.
+func byRows(ref *model.Refusal) bool {
+	return ref.Cause == nil && len(ref.Scopes) == 0 && ref.Why != nil && !ref.Why.StepUp
+}
+
+// ofRefusal asks a second question of a write of r that the rows refused by row, once for each question of the write and each of its records, in the
+// same transaction, and says whether every answer is yes. One that cannot be answered is a no, and is logged; err is the database's alone.
+func ofRefusal(ctx context.Context, rd *reader, r model.Resource, ask model.WaitsFunc, row string, old, rec model.Record, asks []model.Request) (bool, error) {
+	if ask == nil {
+		return false, nil
 	}
 	again := &reader{tx: rd.tx, peers: rd.peers, memo: rd.memo}
 	if again.memo == nil {
 		again.memo = newMemo() // nothing is written any more under this refusal
 	}
 	inside := asking(ctx, again)
-	row := ref.Why.Row
 	if len(asks) > 1 {
 		row = "" // it is of one of the questions, and says nothing of the other
 	}
@@ -225,27 +247,23 @@ func waiting(ctx context.Context, rd *reader, r model.Resource, err error, old, 
 			}
 			var readErr error
 			on := model.HoldsOn(r, again.readTx(), one)
-			waits, askErr := r.Waits(inside, again, asked(req), one, row, func(c model.Cond) (bool, error) {
+			yes, askErr := ask(inside, again, asked(req), one, row, func(c model.Cond) (bool, error) {
 				in, err := on(c)
 				readErr = cmp.Or(readErr, err)
 				return in, err
 			})
 			if dbErr := cmp.Or(again.dbErr, readErr); dbErr != nil {
-				return dbErr
+				return false, dbErr
 			}
 			if askErr != nil {
 				slog.ErrorContext(ctx, "z0: policy error", "resource", r.Name, "error", askErr)
 			}
-			if askErr != nil || !waits {
-				return err
+			if askErr != nil || !yes {
+				return false, nil
 			}
 		}
-		if _, lacks := checkToken(ctx, r, req, nil); lacks != nil {
-			return err
-		}
 	}
-	ref.Approvable = true
-	return err
+	return true, nil
 }
 
 // Holds is whether the condition c, which reads no field of a record of the resource, is true: a rule that asks one thing of a whole list (a count

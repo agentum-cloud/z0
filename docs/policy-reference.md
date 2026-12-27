@@ -1043,6 +1043,19 @@ Three things follow for who writes a table:
 
 A read that cites the request has the control once the votes allow it, and the control has `Approval-Request` among its `headers`, so a client runs it as any other.
 
+#### The steps that somebody else takes
+
+(Experimental.) The hypermedia document of one record lists in `_refused` the actions that move a field of it, that its state takes, and that the table refuses this caller now. Each has:
+
+- `name`, and `sets`, the field it moves;
+- the `decision` and the `row` that the 403 of the same request names, so a client can say who may: `only-an-owner-approves`.
+
+**It grants nothing, and tells nothing new.**
+
+- The row is left out where it would tell the caller what they may not read: when it, or a row before it, hangs on a hidden field or on records they may not list whole.
+- The step is left out where a row cannot be judged on the record as the caller sees it: nobody can say then that the write is refused.
+- It is left out too for a visitor, for an action that a module claims or serves, in a list, and where the write waits for an approval (above).
+
 #### Four eyes, and a person who confirms
 
 The four-eyes row is data (the example table `internal/decision/apptest/testdata/examples/decisions-four-eyes.json`): an `activate` of a `decision` is refused unless a cited request has an approving vote that is not by an author.

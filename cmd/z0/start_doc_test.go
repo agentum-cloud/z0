@@ -110,7 +110,7 @@ func TestTheStartPageRuns(t *testing.T) {
 	bob := a.joins(in, ann, "bob."+owner, passwords[1][2])
 	invoice := func(number string) string {
 		t.Helper()
-		return "/invoices/" + member(t, a.want(201, ann.token, "POST", "/invoices", `{"number":"`+number+`","issued":"2026-01-15","amount":"150.00"}`), "id")
+		return "/invoices/" + member(t, a.want(201, ann.token, "POST", "/invoices", `{"customer":"`+number+`","issued":"2026-01-15","amount":"150.00"}`), "id")
 	}
 	a.want(200, ann.token, "POST", invoice("S-1")+"/approve", `{}`, "If-Match", `"1"`)
 	stop()
@@ -130,7 +130,7 @@ func TestTheStartPageRuns(t *testing.T) {
 		return true
 	}
 	here := strings.NewReplacer("localhost:8080", strings.TrimPrefix(url, "http://"), "owner@example.test", owner, "bob@example.test", "bob."+owner, `"20s"`, `"1s"`,
-		"sleep 30", `until [ "$(as $ANN 'localhost:8080/invoices?number=A-2' | jq -r '.items[0].status')" = cancelled ]; do sleep 0.1; done`)
+		"sleep 30", `until [ "$(as $ANN 'localhost:8080/invoices?customer=Bakery' | jq -r '.items[0].status')" = cancelled ]; do sleep 0.1; done`)
 	printed, rows, answers, useRules, learnt := "", 0, 0, false, false
 	for _, b := range blocks[1:] { // the first is the three commands
 		kind, text := b[0], here.Replace(here.Replace(b[1])) // (twice: what stands for the sleep has the address too)

@@ -26,7 +26,7 @@ docker compose up
 |---|---|
 | `main.go`, `deploy.go` | the `go:generate` directive, the modules (identity, mail, audit, settings, z0 UI) and `z0.Run`; what the environment says |
 | `z0/schema/invoice.go`, `z0/schema/schemas_gen.go` | one resource with one action, and the generated list |
-| `policy/seed.json` | the first permission table: people reach the invoices they created, an owner reaches all, and only an owner approves |
+| `policy/seed.json` | the first permission table: people reach the invoices they created, an owner reaches all, only an owner approves, and what is approved stays |
 | `z0/migrations/`, `z0/trail/` | the SQL of the tables, and the command that prints the triggers of the [audit trail](audit.md) |
 | `compose.yaml`, `.env` | the trial on your own machine: PostgreSQL, an inbox and the application, each on `127.0.0.1` alone; its ports, its keys and the name of its containers, made for it |
 | `Dockerfile`, `.env.example` | the image, for a server too, and what a server sets |

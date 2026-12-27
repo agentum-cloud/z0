@@ -12,7 +12,7 @@ export function NoneFound({ text, busy = false }: { text: string; busy?: boolean
   const count = useCommandState((state) => state.filtered.count)
   return (
     <>
-      {!busy && <CommandEmpty aria-hidden="true">{text}</CommandEmpty>}
+      {!busy && <CommandEmpty aria-hidden="true"><span className="block px-4 text-balance">{text}</span></CommandEmpty>}
       <output className="sr-only">{!busy && count === 0 ? text : ''}</output>
     </>
   )

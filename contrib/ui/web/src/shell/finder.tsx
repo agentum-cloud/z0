@@ -115,7 +115,7 @@ function Pages({ places, onGone }: { places: readonly Found[]; onGone: () => voi
           </CommandItem>
         ))}
       </CommandList>
-      <NoneFound text={t('shell.search-none')} />
+      <NoneFound text={`${t('shell.search-none')} ${t('shell.search-pages')}`} />
     </Command>
   )
 }

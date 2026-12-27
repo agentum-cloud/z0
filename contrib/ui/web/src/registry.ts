@@ -4,6 +4,7 @@
 // The one place that says which resource has a screen of its own; every other is drawn by the general ones (views/List.tsx, views/Record.tsx). It is by the
 // name of the list in the address, which is core's own for these and the same in every app.
 import type { ComponentType } from 'react'
+import { Invited } from './components/invited'
 import { ApprovalView, ApprovalsView } from './views/approval'
 import { FlowView, FlowsView } from './views/flow'
 import { RunView, RunsView } from './views/flow-run'
@@ -33,7 +34,12 @@ const VIEWS: Readonly<Record<string, Views>> = {
   flow_steps: { under: 'flow_runs' },
   flow_waits: { under: 'flow_runs' },
   settings: { list: SettingsView, record: SettingsView, only: true },
+  // (a session is made by signing in, and by nothing a person could fill in, though the rules let them, for that is what a sign-in asks)
+  sessions: { only: true },
 }
+
+/** What stands over a list of a module, also where the application has given the list a place among its own. */
+export const OVER: Readonly<Record<string, ComponentType>> = { users: Invited }
 
 const NONE: Views = {}
 

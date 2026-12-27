@@ -208,6 +208,8 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
 - **What others have to approve** has no control. `_approvable` of a record lists it: `name`, the `operation` that an `approval_request` names, and the
   `fields` it takes; a refusal that votes would lift has `problem.approvable`. Once the request has its votes, read the record with
   `get(href, { approval: id })` and run the control you find: its `headers` cite the request.
+- **A step that somebody else takes** has no control either. `_refused` of a record lists it: its `name`, the field it `sets`, and the `decision` and the `row` that
+  refuse it, as the 403 would name them, where they may be told. Say it where the person looks for the button.
 - **Drafts.** Make a draft when a form is drawn and keep it until the change is saved. It carries one request (its method, href and body, keys in any
   order): a changed body needs a new draft. In a browser `newDraft` needs HTTPS (`crypto.randomUUID`). `newDraft(key)` is one whose request was sent before
   the page was loaded again: keep its `key` with what was typed.

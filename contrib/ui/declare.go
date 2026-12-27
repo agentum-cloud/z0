@@ -18,6 +18,7 @@ type declared struct {
 	menus     []menuGroup
 	submenus  []menuGroup
 	icons     [][2]string // the label of a [Menu] or a [Submenu], and the name of its icon
+	everybody []string    // the resources of [InEveryMenu]
 }
 
 // shownResource is one [Resource].
@@ -28,6 +29,7 @@ type shownResource struct {
 	hidden  bool
 	icon    *string
 	tones   []fieldTones
+	create  []createConfig
 }
 
 // fieldTones is one [Tones].
@@ -42,7 +44,7 @@ type menuGroup struct {
 	names []string
 }
 
-// ResourceOption says one thing of how the pages show a resource: [Columns], [Groups], [Hidden], [Icon], [Tones].
+// ResourceOption says one thing of how the pages show a resource: [Columns], [Groups], [Hidden], [Icon], [Tones], [CreateWords].
 type ResourceOption func(*shownResource)
 
 // Resource says how the pages show one of the resources whose schemas [New] is given, by its name ("purchase_order"). What it does not say is as it is without
@@ -92,6 +94,21 @@ func Icon(name string) ResourceOption { return func(r *shownResource) { r.icon =
 // value as the schema has it. A value that is not named is neutral. The word is always there, so a colour never says anything alone.
 func Tones(field string, tones map[string]string) ResourceOption {
 	return func(r *shownResource) { r.tones = append(r.tones, fieldTones{field, maps.Clone(tones)}) }
+}
+
+// CreateWords says what the making of a record of the resource is called, where "Create" is not the word for it: the button that sends the form, and what is said
+// once it was done, with {name} where the record is named: CreateWords("Send the invitation", "{name} is invited. The mail is on its way."). Say no more there
+// than is so when the record is there: what a handler does afterwards may still fail.
+func CreateWords(button, done string) ResourceOption {
+	return func(r *shownResource) { r.create = append(r.create, createConfig{button, done}) }
+}
+
+// InEveryMenu names resources of the group "System" that whoever the rules let list them finds in the menu. Without it that group is for those who may read the
+// rules of the application (the owners, in core's first tables): what else a person may list of it, their own sessions and passkeys, is on the page of their
+// account ([WithAccount]). It is no permission and takes none away: their pages open as before. A name is one of the API of the application ("passkey"); one that
+// is none is said in the log. The requests for an approval are not of the group: they stand at the top for whoever may list them.
+func InEveryMenu(names ...string) Option {
+	return func(u *UI) { u.said.everybody = append(u.said.everybody, names...) }
 }
 
 // toneNames are the tones there are, which the page has a colour for each (web/src/components/value.tsx).
@@ -170,6 +187,7 @@ func (u *UI) declare(ops []z0.Operation, given []string) (errs faults) {
 		r.checkColumns(&errs, where, fields[r.name])
 		r.checkGroups(&errs, where, fields[r.name])
 		conf.Tones = r.checkTones(&errs, where, fields[r.name])
+		conf.Create = r.checkCreate(&errs, where)
 		u.config.Resources[r.name] = conf
 		if r.icon != nil {
 			u.icons[r.name] = *r.icon
@@ -255,6 +273,20 @@ func (r shownResource) checkGroups(errs *faults, where string, fields []z0.FormF
 			grouped = append(grouped, m)
 		}
 	}
+}
+
+// checkCreate gives the words for the making of a record; nil when the application says none.
+func (r shownResource) checkCreate(errs *faults, where string) *createConfig {
+	if len(r.create) == 0 {
+		return nil
+	}
+	if len(r.create) > 1 {
+		errs.add(where, "CreateWords is given twice")
+	}
+	if c := r.create[0]; strings.TrimSpace(c.Button) == "" || strings.TrimSpace(c.Done) == "" {
+		errs.add(where, "CreateWords: the button and what is said afterwards both have words")
+	}
+	return &r.create[0]
 }
 
 // checkTones gives the tones of the resource as the config has them; nil when it names none.

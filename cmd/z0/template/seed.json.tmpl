@@ -3,6 +3,8 @@
   "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
   "default": {"effect": "deny"},
   "rows": [
+    {"key": "approved-stays", "then": {"effect": "deny"}, "when": {"all": [
+      {"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "approved"}]}},
     {"key": "only-an-owner-approves", "then": {"effect": "deny"}, "when": {"all": [
       {"field": "$request.action", "eq": "approve"}, {"field": "$actor.owner", "eq": false}]}},
     {"key": "owners", "then": {"effect": "allow"}, "when": {"field": "$actor.owner", "eq": true}},

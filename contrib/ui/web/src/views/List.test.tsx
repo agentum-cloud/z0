@@ -287,7 +287,7 @@ describe('what a list says when it has no rows', () => {
     }
     expect(await said({ create: { method: 'POST', href: '/orders', fields: [] } })).toEqual(['Records show up here once they are made.', [['New record', '/app/orders/new']]])
     cleanup()
-    expect(await said({})).toEqual(['None can be added on this page. Load it again to see records added since.', []])
+    expect(await said({})).toEqual(['What is added shows up here.', []])
   })
 
   it('says that nothing matches the filters, and takes them away', async () => {

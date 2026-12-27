@@ -19,7 +19,8 @@ You are Ann, who owns this app, and she has no password yet. When it says `servi
 keeps no sign-in from `http://localhost`), give `owner@example.test`, and take the code from the inbox at <http://localhost:8025>: every mail of the app
 ends there, and none leaves your machine. Choose a password, and sign in. From then on the app is at <http://localhost:8080/app>.
 
-Create an invoice under **Invoices**, and press **Approve**.
+Create an invoice under **Invoices**, and press **Approve**. At the foot of it, **What happened** says who did what, and when: the app keeps [a trail](audit.md),
+and you, its owner, may read it.
 
 `z0 init` wrote these files:
 
@@ -53,9 +54,9 @@ type Invoice struct{ z0.Schema }
 // Fields lists what an invoice holds.
 func (Invoice) Fields() []z0.Field {
 	return []z0.Field{
-		z0.String("number").MaxLen(100).Unique().Title().Filter(),
-		z0.Date("issued").Filter().Sort(),
+		z0.String("customer").MaxLen(200).Title().Search().Filter(),
 		z0.Decimal("amount", 10, 2).Filter().Sort(),
+		z0.Date("issued").Label("Date").Filter().Sort(),
 		z0.Text("note").Optional(),
 		z0.Enum("status").Values("new", "approved", "cancelled").Default("new").Strict().Filter(),
 	}
@@ -65,7 +66,7 @@ func (Invoice) Fields() []z0.Field {
 func (Invoice) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act("approve").Sets("status", "approved").From("new"),
-		z0.Act("cancel").Sets("status", "cancelled").From("new"),
+		z0.Act("cancel").Sets("status", "cancelled").From("new").HighImpact(),
 	}
 }
 
@@ -73,7 +74,8 @@ func (Invoice) Actions() []z0.Action {
 func (Invoice) Writers() bool { return true }
 ```
 
-`Strict()` says that the status changes by an action and in no other way. Each action is a route of its own
+`Strict()` says that the status changes by an action and in no other way, and `HighImpact()` that a person is asked before it is done.
+Each action is a route of its own
 (`POST /invoices/{id}/approve`), a button on the screen, and something an AI agent can be offered. More: [resources](schema.md).
 
 The database must learn of it. In a second terminal, in the directory `shop`:
@@ -94,7 +96,7 @@ docker compose up --build --force-recreate --detach app
 
 ## 3. Say who may do it
 
-Everything is closed until a row opens it. As `z0 init` wrote the rules, people work with their own invoices, and only an owner approves.
+Everything is closed until a row opens it. As `z0 init` wrote the rules, people work with their own invoices, only an owner approves, and what is approved stays.
 Now Bob joins, and the two work together: both read and write every invoice. But nobody approves an invoice they wrote.
 
 **Invite Bob.** On the screen, under "People" in the menu, open **Invitations** and create one for `bob@example.test`. The inbox has his mail. Open its
@@ -147,7 +149,7 @@ use_rules
 Ann writes an invoice and tries to approve it:
 
 ```sh
-ID=$(as $ANN localhost:8080/invoices -d '{"number": "A-1", "issued": "2026-01-15", "amount": "150.00"}' | jq -r .id)
+ID=$(as $ANN localhost:8080/invoices -d '{"customer": "Florist", "issued": "2026-01-15", "amount": "150.00"}' | jq -r .id)
 as $ANN -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}'
 ```
 
@@ -238,9 +240,9 @@ to `rows`, and run `use_rules` again:
 Create an invoice, wait half a minute, and look:
 
 ```sh
-as $ANN localhost:8080/invoices -d '{"number": "A-2", "issued": "2026-01-16", "amount": "20.00"}'
+as $ANN localhost:8080/invoices -d '{"customer": "Bakery", "issued": "2026-01-16", "amount": "20.00"}'
 sleep 30
-as $ANN 'localhost:8080/invoices?number=A-2' | jq '.items[0].status'
+as $ANN 'localhost:8080/invoices?customer=Bakery' | jq '.items[0].status'
 ```
 
 ```json

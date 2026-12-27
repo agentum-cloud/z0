@@ -86,7 +86,7 @@ export function ActionMenu({ target, actions, edit, running, label, size, varian
 }
 
 /** The bar of a phone: at the foot of the window, where a thumb is, over the page that goes under it. */
-export const FOOT = 'sticky bottom-0 z-10 -mx-4 -mb-4 border-t bg-background px-4 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] md:-mx-6 md:-mb-6 md:px-6'
+export const FOOT = 'sticky bottom-0 z-10 -mx-4 -mb-4 border-t bg-background px-4 pt-[calc(0.75rem+var(--told))] pb-[max(0.75rem,env(safe-area-inset-bottom))] md:-mx-6 md:-mb-6 md:px-6'
 
 /** The most actions that have a button of their own on a record; what takes the record away never has one. */
 const BUTTONS = 2

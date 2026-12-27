@@ -7,7 +7,7 @@ import { type ComponentProps, type ReactNode, type Ref, useId, useMemo, useRef, 
 import { type Control as FormControl, useController } from 'react-hook-form'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
-import { actionsOf } from '../logic/actions'
+import { actionsOf, keptOf, rowText } from '../logic/actions'
 import { partsOf, typedOf, unitsOf } from '../logic/duration'
 import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
 import { HALF, type Held, type Slot, faultOf, hintOf, isSame, keysOfNumber, read } from '../logic/form'
@@ -355,13 +355,21 @@ function DurationInput({ field, held, onChange, onBlur, inputRef, invalid, neede
   )
 }
 
+/** What changes a field that no form writes: the actions that this person may do, else those that the rules keep for somebody else, with the line that says so. */
+function whyStrict(field: FieldDoc, doc: Doc): string {
+  const by = actionsOf(doc).filter(({ control, fields }) => control.sets === field.name || fields.some(({ name }) => name === field.name))
+  if (by.length > 0) return t('form.why-strict-by', { actions: by.map(({ label }) => label).join(', ') })
+  const kept = keptOf(doc).filter(({ sets }) => sets === field.name)
+  if (kept.length === 0) return t('form.why-strict')
+  return kept.map(({ label, row }) => t(row === undefined ? 'form.why-strict-none' : 'form.why-strict-kept', { action: label, ...(row === undefined ? {} : { rule: rowText(row) }) })).join(' ')
+}
+
 /** A field that this form does not write: its value, and why. */
 function ReadOnly({ slot: { field, why = 'may-not' }, doc }: { slot: Slot; doc: Doc }) {
   const labels = useRefLabels(
     useMemo(() => [field], [field]),
     useMemo(() => [doc], [doc]),
   )
-  const by = actionsOf(doc).filter(({ control, fields }) => control.sets === field.name || fields.some(({ name }) => name === field.name))
   return (
     <Field className="min-w-0 gap-1.5">
       <FieldTitle>
@@ -370,7 +378,7 @@ function ReadOnly({ slot: { field, why = 'may-not' }, doc }: { slot: Slot; doc: 
       <div className="min-w-0 text-sm wrap-anywhere">
         <FieldValue field={field} doc={doc} labels={labels} />
       </div>
-      <FieldDescription>{why === 'strict' && by.length > 0 ? t('form.why-strict-by', { actions: by.map(({ label }) => label).join(', ') }) : t(`form.why-${why}`)}</FieldDescription>
+      <FieldDescription>{why === 'strict' ? whyStrict(field, doc) : t(`form.why-${why}`)}</FieldDescription>
     </Field>
   )
 }

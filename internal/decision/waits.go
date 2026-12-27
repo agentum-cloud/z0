@@ -93,6 +93,74 @@ func (j *Judge) Waits(resource string) model.WaitsFunc {
 	}
 }
 
+// Tells says of a request that the rows have just refused whether the document of the record may say which row it was ([model.Resource.Tells]); the
+// arguments are those of [Judge.Waits]. A 403 names the row to whoever sends the request; a document that names it says it to whoever reads the record, so it
+// says no more than the caller could compute: the rows that decide which one is named are each TRUE or FALSE by the facts told to them, or read no other.
+// These are the deny rows up to the one named when told facts make that one TRUE, and every row of the table when they do not (it could not be judged, or no
+// row refused).
+// Law: Controls.told_same
+func (j *Judge) Tells(resource string) model.WaitsFunc {
+	return func(ctx context.Context, rd model.Reader, req model.Request, rec model.Record, row string, holds func(model.Cond) (bool, error)) (bool, error) {
+		if row == "" || req.Actor == "" || req.Anonymous || ctx.Value(activatingKey{}) != nil {
+			return false, nil
+		}
+		_, p, err := j.inForce(rd, resource)
+		if err != nil || p == nil || p.Closed != "" {
+			return false, err
+		}
+		cr, err := credentialFor(ctx, rd, req.Actor, p.owner)
+		if err != nil {
+			return false, err
+		}
+		w := &word{sight: sight{j: j, ctx: ctx, rd: rd, p: p, req: req, cr: cr, holds: holds, once: true}, rec: rec, inputs: map[string]bool{}, run: p, runs: req}
+		if told, err := w.fieldsTold(); err != nil || !told {
+			return false, err
+		}
+		return w.names(row)
+	}
+}
+
+// names is [Judge.Tells] of the rows.
+func (w *word) names(row string) (bool, error) {
+	env := FactsOf(w.p.res, w.req, w.cr).env(w.p.res)
+	before := true // whether every deny row so far is settled by what is told
+	all := true
+	for i := range w.p.rows {
+		r := &w.p.rows[i]
+		v, settled, err := w.settles(env, r)
+		if err != nil {
+			return false, err
+		}
+		all = all && settled
+		if r.then.Effect != deny {
+			continue
+		}
+		before = before && settled
+		if r.key == row && v == model.TriTrue {
+			return before, nil
+		}
+	}
+	return all, nil
+}
+
+// settles is what the told facts make of the row r, and whether they alone do.
+func (w *word) settles(env condition.Env, r *planRow) (v model.Tri, settled bool, err error) {
+	if r.when == nil {
+		return model.TriTrue, true, nil
+	}
+	f, told, err := w.blind(env, r, r.when)
+	if err != nil {
+		return model.TriUnknown, false, err
+	}
+	v, constant := model.ConstOf(f)
+	if !constant {
+		if v, err = triOn(w.holds, f); err != nil {
+			return v, false, err
+		}
+	}
+	return v, told || v != model.TriUnknown, nil
+}
+
 // passes says the table allows req by cr on the record holds judges, the judge's own answer ([Plan.answer], then core's test of the scope).
 func (p *Plan) passes(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (bool, error) {
 	f, all, ok, _, err := p.Scope(req, cr)
@@ -274,23 +342,11 @@ func (w *word) tells(row string) (bool, error) {
 	named := slices.IndexFunc(w.p.rows, func(r planRow) bool { return r.key == row })
 	for i := range w.run.rows {
 		r := &w.run.rows[i]
-		if r.when == nil {
-			continue
-		}
-		f, told, err := w.blind(env, r, r.when)
+		_, settled, err := w.settles(env, r)
 		if err != nil {
 			return false, err
 		}
-		if told {
-			continue
-		}
-		v, constant := model.ConstOf(f)
-		if !constant {
-			if v, err = triOn(w.holds, f); err != nil {
-				return false, err
-			}
-		}
-		if v == model.TriUnknown && (i >= named || r.then.Effect != deny || !w.sure(r.when)) {
+		if !settled && (i >= named || r.then.Effect != deny || !w.sure(r.when)) {
 			return false, nil
 		}
 	}

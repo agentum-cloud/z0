@@ -30,6 +30,18 @@ type Denied struct {
 	ops      map[deniedKey]map[model.Op]bool
 	writable map[deniedKey][]string
 	waits    map[deniedKey]map[model.Op]bool
+	steps    map[deniedKey]map[model.Op]Step
+}
+
+// Step is what the document of one record says of a step that the state of the record takes and the rows refuse this caller now: the table and the row
+// that refuse it, both "" where naming the row would tell what the caller may not read.
+type Step struct{ Table, Row string }
+
+// Refused is the [Step] op of record id of resource, which Has leaves out and which waits for nobody's approval: an action that moves a field, of the one
+// record that is read, that the engine serves itself. It says no more than the 403 of the same request, and grants nothing.
+func (d Denied) Refused(resource, id string, op model.Op) (Step, bool) {
+	s, ok := d.steps[deniedKey{resource, id}][op]
+	return s, ok
 }
 
 // Waits says op of record id of resource, which Has leaves out, only waits for the approval of others: the document of one record says so, that of a
@@ -68,7 +80,7 @@ func newProber(tx model.Tx, offers Offers) *prober {
 	if offers == nil {
 		return nil
 	}
-	return &prober{tx: tx, offers: offers, memo: newMemo(), denied: Denied{ops: map[deniedKey]map[model.Op]bool{}, writable: map[deniedKey][]string{}, waits: map[deniedKey]map[model.Op]bool{}}}
+	return &prober{tx: tx, offers: offers, memo: newMemo(), denied: Denied{ops: map[deniedKey]map[model.Op]bool{}, writable: map[deniedKey][]string{}, waits: map[deniedKey]map[model.Op]bool{}, steps: map[deniedKey]map[model.Op]Step{}}}
 }
 
 // record probes the one record of r that is read, as records does, and what waits for the approval of others besides.
@@ -136,16 +148,19 @@ func (p *prober) collection(ctx context.Context, r model.Resource) error {
 
 func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model.Record) error {
 	for _, op := range p.offers(r.Name, old) {
-		denied, waits, writable, err := p.denies(ctx, r, op, old)
+		denied, waits, step, writable, err := p.denies(ctx, r, op, old)
 		if err != nil {
 			return err
 		}
 		k := deniedKey{r.Name, id}
 		if denied {
 			if p.denied.ops[k] == nil {
-				p.denied.ops[k], p.denied.waits[k] = map[model.Op]bool{}, map[model.Op]bool{}
+				p.denied.ops[k], p.denied.waits[k], p.denied.steps[k] = map[model.Op]bool{}, map[model.Op]bool{}, map[model.Op]Step{}
 			}
 			p.denied.ops[k][op], p.denied.waits[k][op] = true, waits
+			if step != nil {
+				p.denied.steps[k][op] = *step
+			}
 		}
 		if writable != nil {
 			p.denied.writable[k] = writable
@@ -168,12 +183,14 @@ func (p *prober) ops(ctx context.Context, r model.Resource, id string, old model
 // The action of a module's route that asks the rows itself (model.Served.AsksRows) is asked as its handler's own question is, and offered on a yes and on
 // the step-up alone.
 //
-// waits says a denied operation that the state of the record allows only waits for the approval of others ([waiting]), asked for the one record read.
+// waits says a denied operation that the state of the record allows only waits for the approval of others ([waiting]), asked for the one record read; step
+// is what the document says of one that waits for nobody and is a step of the record ([refusedStep]).
 // Law: OverridePaths.marked_as_rest
-func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (denied, waits bool, writable []string, err error) {
+func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old model.Record) (denied, waits bool, step *Step, writable []string, err error) {
 	var rec model.Record
 	possible := true           // the state of the record takes the action
 	asked := false             // the action is a route's
+	moves := false             // it is an action that moves a field, and the engine's
 	ctx = model.WithProbe(ctx) // the refusal hides the control and is sent to no one: no row nearest is named
 	if op == model.OpPatch {
 		ctx = model.WithWritesAsked(ctx)
@@ -190,7 +207,7 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 		// write is 403 or not found for any other
 		activate := string(op) == model.ActionActivate
 		if !model.ActorFrom(ctx).Persons() || (old[d.Name] == nil) != activate || activate && !model.InWindow(old, req.At) {
-			return true, false, nil, nil
+			return true, false, nil, nil, nil
 		}
 		id, _ := old["id"].(string)
 		ctx = withCore(ctx, r, id, string(op)) // asked as core's action, as OpActivate and OpRegenerate ask it
@@ -202,7 +219,7 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 		if asked = m.Served != nil; asked { // (only a route that asks the rows is probed: rest.controlOps)
 			ctx = asOwnerOf(ctx, r, m)
 		}
-		possible = m.Field == "" || m.Offered(old)
+		possible, moves = m.Field == "" || m.Offered(old), m.Field != "" && !asked
 		req.Op, req.Action = model.OpPatch, m.Name
 		rec = maps.Clone(old)
 		if !m.Any && m.Field != "" {
@@ -225,19 +242,42 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 		if denied && p.one && possible {
 			err = waiting(ctx, rd, r, err, old, rec, asksOf(r, req, old, rec)...)
 			if _, still := errors.AsType[*model.Refusal](err); !still {
-				return false, false, nil, err
+				return false, false, nil, nil, err
 			}
-			waits = ref.Approvable
+			if waits = ref.Approvable; moves && !waits {
+				if step, err = refusedStep(ctx, rd, r, ref, old, rec, asksOf(r, req, old, rec)); err != nil {
+					return false, false, nil, nil, err
+				}
+			}
 		}
-		return denied, waits, writable, nil
+		return denied, waits, step, writable, nil
 	}
 	if err != nil || !in {
-		return !in && err == nil, false, nil, err
+		return !in && err == nil, false, nil, nil, err
 	}
 	if op == model.OpPatch {
 		writable, err = writableOf(r, rd, rec)
 	}
-	return false, false, writable, err
+	return false, false, nil, writable, err
+}
+
+// refusedStep is what the document of old says of a step that the refusal ref keeps from the caller, nil where nothing can be said: the refusal is not the
+// rows' own (a claim of a module, a rule that failed); a row could not be judged on the record as the caller sees it, which is what the probe judges, so
+// the write may pass on the stored one; or nobody asks, for a visitor is asked for a token and never told what a rule holds. The row is named as the 403
+// names it, and only where what decides that it is this one is told to the caller already ([model.Resource.Tells]).
+// Law: Controls.told_same
+func refusedStep(ctx context.Context, rd *reader, r model.Resource, ref *model.Refusal, old, rec model.Record, asks []model.Request) (*Step, error) {
+	if a := model.ActorFrom(ctx); a.ID == "" || a.Anonymous || !byRows(ref) || ref.Why.Code == model.CodeUndetermined {
+		return nil, nil
+	}
+	told, err := ofRefusal(ctx, rd, r, r.Tells, ref.Why.Row, old, rec, asks)
+	if err != nil {
+		return nil, err
+	}
+	if !told {
+		return &Step{}, nil
+	}
+	return &Step{Table: ref.Why.Table, Row: ref.Why.Row}, nil
 }
 
 // writableOf is the `writable` member of the patch control of rec, which the rule allowed: nil (no member) when the rule said nothing of

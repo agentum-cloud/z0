@@ -44,12 +44,12 @@ export function Content({ path, trail, children }: { path: string; trail: Trail;
       <header className="flex h-14 shrink-0 items-center gap-2 border-b px-4">
         <SidebarTrigger className="-ml-1 size-8" aria-label={t('shell.toggle')} aria-expanded={isMobile ? openMobile : open} />
         <Separator orientation="vertical" className="mr-2 data-[orientation=vertical]:h-4" />
-        <Breadcrumb aria-label={t('shell.trail')} className="min-w-0">
+        <Breadcrumb aria-label={t('shell.trail')} className="min-w-0 flex-1">
           <BreadcrumbList className="flex-nowrap">
             {trail.parent !== undefined && (
               <>
-                {/* the way back keeps its place: a long name of the record is cut first */}
-                <BreadcrumbItem className="max-w-1/2 min-w-0 shrink-0">
+                {/* the way back keeps its place: a long name of the record is cut first, and it only where that is not enough */}
+                <BreadcrumbItem className="min-w-0">
                   <BreadcrumbLink asChild className="truncate py-1">
                     <Link to={trail.parent.path} step={trail.parent.step}>
                       {trail.parent.title}
@@ -59,7 +59,7 @@ export function Content({ path, trail, children }: { path: string; trail: Trail;
                 <BreadcrumbSeparator />
               </>
             )}
-            <BreadcrumbItem className="min-w-0">
+            <BreadcrumbItem className="min-w-12 shrink-[9999]">
               <BreadcrumbPage className="truncate">
                 <bdi>{trail.title}</bdi>
               </BreadcrumbPage>

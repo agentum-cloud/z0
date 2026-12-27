@@ -8,10 +8,11 @@ import { type Asked, VOTES, askedOf, createOf, isActivate } from './approvals'
 import type { RuleChange } from './actions'
 import { isTold, member, textOf } from './fields'
 import type { Wanted } from './refs'
-import { type Version, versionsOf } from './rule'
+import { type Version, isWaiting, versionsOf } from './rule'
 import { perClient } from './store'
 
-const RULES = '/decisions'
+export const RULES = '/decisions'
+export const RULE_VERSIONS = '/decision_versions'
 /** Where a rule and a flow are kept, and their versions: one of them is in force, by the action every such resource has. */
 export interface Holder {
   readonly resource: 'decision' | 'flow'
@@ -22,7 +23,7 @@ export interface Holder {
   readonly holds: 'table' | 'definition'
 }
 const HOLDERS: Readonly<Record<string, Holder>> = {
-  decision: { resource: 'decision', list: RULES, versions: '/decision_versions', key: 'decision_id', holds: 'table' },
+  decision: { resource: 'decision', list: RULES, versions: RULE_VERSIONS, key: 'decision_id', holds: 'table' },
   flow: { resource: 'flow', list: '/flows', versions: '/flow_versions', key: 'flow_id', holds: 'definition' },
 }
 export const holderOf = (resource: string): Holder | undefined => (Object.hasOwn(HOLDERS, resource) ? HOLDERS[resource] : undefined)
@@ -87,6 +88,26 @@ async function withVersions(hm: Hypermedia, holder: Holder, rule: Doc, signal: A
 export async function readRule(hm: Hypermedia, path: string, signal: AbortSignal): Promise<Result<RuleRead>> {
   const read = await hm.get(path, { signal })
   return read.ok ? { ...read, data: await withVersions(hm, holderAt(path), read.data, signal) } : read
+}
+
+/** How many of the newest versions are looked at for one that waits, each with the whole of its table. */
+const NEWEST = 50
+const itemsOf = (page: unknown): readonly Doc[] => (typeof page === 'object' && page !== null && 'items' in page && Array.isArray(page.items) ? (page.items as unknown[]).filter((one): one is Doc => typeof one === 'object' && one !== null) : [])
+
+/**
+ * The ids of the rules that have a version which waits to be put in force; undefined when that cannot be read. The versions are read as plain JSON: nothing is
+ * done with them here, and the service then asks no rule what may be.
+ */
+export async function waitingRules(hm: Hypermedia): Promise<ReadonlySet<string> | undefined> {
+  const [rules, versions] = await Promise.all([hm.list(`${RULES}?limit=200`, { pages: 10 }), hm.json(`${RULE_VERSIONS}?${new URLSearchParams({ sort: '-created_at', limit: String(NEWEST) }).toString()}`)])
+  if (!rules.ok || !versions.ok) return undefined
+  const byId = new Map(rules.data.items.map((rule) => [textOf(rule, 'id'), rule]))
+  return new Set(
+    itemsOf(versions.data).flatMap((version) => {
+      const rule = byId.get(textOf(version, 'decision_id'))
+      return rule !== undefined && isWaiting(rule, version) ? [textOf(rule, 'id')] : []
+    }),
+  )
 }
 
 /** One version, and its rule when this person may read it. */

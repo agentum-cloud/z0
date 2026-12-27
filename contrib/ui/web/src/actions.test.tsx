@@ -101,7 +101,7 @@ describe('which actions a record has', () => {
   it('are none for a person who may do none, and nothing is drawn of them', async () => {
     open(() => ({ body: paid }), { read: () => exchanges['masked-record'].response.body })
     await screen.findByRole('article')
-    expect(within(screen.getByRole('article')).queryAllByRole('button')).toEqual([])
+    expect(within(screen.getByRole('article')).queryAllByRole('button').map((one) => one.textContent)).toEqual(['About this record'])
   })
 
   it('stand at the foot of a phone, the same', async () => {

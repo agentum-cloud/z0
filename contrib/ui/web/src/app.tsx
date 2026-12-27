@@ -41,9 +41,9 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   const menus = useMemo(() => cleanMenu(config.prefix, config.menus), [config.prefix, config.menus])
   /** Every list this person may open: those of the menu, whose other places are pages of the application, and those that are left out of it. */
   const lists = useMemo(() => {
-    const links = menus.flatMap((menu) => menu.links).filter((link) => link.one !== '')
+    const links = [...menus.flatMap((menu) => menu.links).filter((link) => link.one !== ''), ...(config.lists ?? [])]
     return [...links, ...Object.values(config.resources).flatMap(({ link }) => (links.some(({ path }) => path === link.path) ? [] : [link]))]
-  }, [menus, config.resources])
+  }, [menus, config.resources, config.lists])
   const hm = useMemo(() => {
     const client = createHypermedia(markedAs(config.user.mark, transport ?? createTransport({ baseUrl: config.api })))
     for (const { path, one, label } of lists) {

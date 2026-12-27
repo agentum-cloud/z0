@@ -1,17 +1,17 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// How many requests for an approval wait for this person, which the menu says wherever they are. It costs one read of the open requests in a minute, and only
+// How many requests for an approval wait for this person, and how many rules have a version that waits, which the menu says wherever they are. The first costs one read of the open requests in a minute, and only
 // where there is one the votes on them and the records they are about: the same reads by which the page of the approvals puts them in order (`standingOf`).
 import { use, useEffect, useSyncExternalStore } from 'react'
-import { type Doc, type Hypermedia, type Listing, type Result, link } from '../sdk'
+import { type Hypermedia, type Listing, type Result, link } from '../sdk'
 import { type Me, MeContext } from './actors'
 import { REQUESTS, VOTES, type Vote, askedOf, createOf, standingOf, voteOf } from './approvals'
 import { useHypermedia } from './client'
 import { textOf } from './fields'
 import { namesOf } from './names'
 import { labelOf, namesIn, readLabels } from './refs'
-import { pathsOf, recordsOf } from './rule-read'
+import { RULES, RULE_VERSIONS, pathsOf, recordsOf, waitingRules } from './rule-read'
 import { runnerOf } from './run'
 import { createStore, perClient } from './store'
 
@@ -52,50 +52,53 @@ async function count(hm: Hypermedia, me: Me): Promise<number | undefined> {
   return Math.min(found, MOST_WAITING + 1)
 }
 
-/** A vote, and a request, by the address of what was acted on. */
-const isAbout = (doc: Doc | undefined): boolean => /\/approval(?:_request)?s\//.test(link(doc ?? { _links: {} }, 'self') ?? '')
-
-const waitingOf = perClient((hm) => {
-  const { get, set, subscribe } = createStore<number | undefined>(undefined)
-  const { done } = runnerOf(hm)
-  let at = -Infinity
-  let last = 0
-  // Here, and not where the number is drawn: on a phone nothing draws it while a person votes. What was known, or is on its way, is of before the vote.
-  done.subscribe(() => {
-    if (!isAbout(done.get())) return
-    at = -Infinity
-    last++
-    set(undefined)
+/** Something that waits for this person, counted beside whatever page they are on. `about` is of the addresses of what changes it when it is acted on. */
+const counterOf = (counted: (hm: Hypermedia, me: Me) => Promise<number | undefined>, about: RegExp) =>
+  perClient((hm) => {
+    const { get, set, subscribe } = createStore<number | undefined>(undefined)
+    const { done } = runnerOf(hm)
+    let at = -Infinity
+    let last = 0
+    // Here, and not where the number is drawn: on a phone nothing draws it while a person votes. What was known, or is on its way, is of before the vote.
+    done.subscribe(() => {
+      if (!about.test(link(done.get() ?? { _links: {} }, 'self') ?? '')) return
+      at = -Infinity
+      last++
+      set(undefined)
+    })
+    return {
+      get,
+      subscribe,
+      done,
+      /** Reads it when what is known is old, or `now`. */
+      ask(me: Me, now = false) {
+        if (!now && Date.now() - at < FRESH_MS) return
+        at = Date.now()
+        const mine = ++last
+        counted(hm, me).then(
+          (found) => {
+            if (mine === last) set(found)
+          },
+          () => {
+            if (mine === last) set(undefined) // the service could not be reached: the page itself says so
+          },
+        )
+      },
+    }
   })
-  return {
-    get,
-    subscribe,
-    done,
-    /** Reads it when what is known is old, or `now`. */
-    ask(me: Me, now = false) {
-      if (!now && Date.now() - at < FRESH_MS) return
-      at = Date.now()
-      const mine = ++last
-      count(hm, me).then(
-        (found) => {
-          if (mine === last) set(found)
-        },
-        () => {
-          if (mine === last) set(undefined) // the service could not be reached: the page itself says so
-        },
-      )
-    },
-  }
-})
 
-/** The number of the requests that wait for this person; undefined while nobody can say. It is read as a page is opened, once in a minute at most, and at once on the page of the approvals, after a vote and when the person comes back to the tab. */
-export function useWaiting(path: string): number | undefined {
+const requests = counterOf(count, /\/approval(?:_request)?s\//)
+/** The rules that have a version which waits; none for whoever may not read them. */
+const rules = counterOf(async (hm, me) => (me.lists.has(RULES) && me.lists.has(RULE_VERSIONS) ? (await waitingRules(hm))?.size : 0), /\/decision(?:_version)?s\//)
+
+/** It is read as a page is opened, once in a minute at most, and at once on the page it is of, after something was done to it and when the person comes back to the tab. */
+function useCounter(counter: typeof requests, path: string, page: string): number | undefined {
   const hm = useHypermedia()
   const me = use(MeContext)
-  const waiting = waitingOf(hm)
+  const waiting = counter(hm)
   useEffect(() => {
-    waiting.ask(me, path === REQUESTS)
-  }, [waiting, me, path])
+    waiting.ask(me, path === page)
+  }, [waiting, me, path, page])
   useEffect(
     () =>
       waiting.done.subscribe(() => {
@@ -114,3 +117,8 @@ export function useWaiting(path: string): number | undefined {
   }, [waiting, me])
   return useSyncExternalStore(waiting.subscribe, waiting.get)
 }
+
+/** The number of the requests that wait for this person; undefined while nobody can say. */
+export const useWaiting = (path: string): number | undefined => useCounter(requests, path, REQUESTS)
+/** The number of the rules that have a version which nobody has put in force yet; undefined while nobody can say. */
+export const useWaitingRules = (path: string): number | undefined => useCounter(rules, path, RULES)

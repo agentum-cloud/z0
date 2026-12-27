@@ -6,7 +6,7 @@
 import { t } from '../i18n'
 import { type Doc, canonicalJson } from '../sdk'
 import type { Names } from './actors'
-import { member, textOf } from './fields'
+import { isTold, member, textOf } from './fields'
 import { type Leaf, exactly } from './exact'
 import { reveal } from './looks'
 import { type Pair, sideOf } from './shown'
@@ -171,6 +171,12 @@ export interface Version {
 }
 
 const madeAt = (doc: Doc): string => textOf(doc, 'created_at')
+
+/**
+ * Whether a version waits to be put in force: it is not, and it was made since the rule was last written, which each activation does. So one that was put in force
+ * and left again does not wait, nor does one that was passed over for a newer.
+ */
+export const isWaiting = (rule: Doc, version: Doc): boolean => isTold(rule, 'active_version_id') && textOf(rule, 'active_version_id') !== textOf(version, 'id') && madeAt(version) !== '' && madeAt(version) >= textOf(rule, 'updated_at')
 
 /** The versions of a rule, the newest first. `more`: there are older ones that were not read, so nobody can say which number each has. */
 export function versionsOf(docs: readonly Doc[], more: boolean): readonly Version[] {

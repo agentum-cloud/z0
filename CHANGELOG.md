@@ -30,8 +30,22 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `contrib/identity`: recovery codes are the person's and no longer the authenticator's ([docs/identity.md](docs/identity.md#the-recovery-codes)). A first passkey brings ten, shown once (`recovery_codes` in the answer of `add_passkey`, and a page of the account), so who loses the one phone gets in with the password and a code, and no administrator.
   They stay for as long as any second factor is on, go with the last one, and each new set is told by a mail. Whoever had only passkeys before has none until they make some on their account. A row that must not take a code asks `hwk` in `$request.amr`.
 
+- The document of a record says which step is somebody else's (Experimental, [docs/policy-reference.md](docs/policy-reference.md#the-steps-that-somebody-else-takes)). `_refused` lists the actions that its state takes and that the rules refuse this caller, with the row of the 403, and names no row that hangs on what the caller may not see.
+  z0 UI says it on the record and in its form: "Not yours to do. “Approve”: Only an owner approves." `@agentum-cloud/z0-sdk` has the type `RefusedStep`.
+- z0 UI: whoever may read the trail of `contrib/audit` finds on the page of each record who did what, and when ([docs/ui.md](docs/ui.md#what-happened-to-a-record)).
+- z0 UI: a rule with a version that nobody has put in force yet says so, in the menu, in the list of the rules, at the rule and at the version. The page of a rule says [how a rule is changed](docs/ui.md#how-a-rule-is-changed), and that a program wrote a version with somebody's sign-in.
+- `contrib/ui`: `ui.CreateWords(button, done)` names the button that makes a record, and says what came of it: "Send the invitation".
+- z0 UI takes a number as it writes one: `1,250.50` for a person who sees `1,250.50`. `1,250` alone is asked about, as it was.
+- z0 UI: the list of the users names who is invited and has not come in yet.
+
 ### Changed
 
+- `contrib/audit`: **the first table of the module lets the owners read the trail**, where it let nobody. A new application has it in force. An application that has the module keeps its trail closed, and finds the new table as a draft under Rules, for an owner to put in force or to leave ([docs/audit.md](docs/audit.md#who-may-read-it)).
+  An entry of your seed that extends the table must not call a row `audit-owners-read`.
+- `contrib/ui`: the group "System" of the menu is for whoever may read the rules, the owners in core's first tables. Anybody else found there every list of z0 and the modules that they may open; those pages open as before. `ui.InEveryMenu(names...)` puts one back in the menu of everybody who may list it ([docs/ui.md](docs/ui.md#who-has-the-group-system)).
+- `contrib/identity`: `revoke` of an invitation is high impact, so a client asks its person first. It is refused to nobody by that.
+- z0 UI: what z0 stamps on every record stands closed under "About this record"; on a phone a message has a place of its own, and lies over nothing.
+- `z0 init` makes an invoice with a customer, by whom it is called, and no number that somebody has to invent. What is approved stays as it is. An application that was made before stays as it is.
 - `contrib/identity`: who is signed in uses a new action or resource of a release at once, as the rules say. They were refused, 403 `insufficient_scope`, until their next refresh, up to an hour. A connected application, a key and a machine client gain nothing by a release, as before ([docs/identity.md](docs/identity.md#a-new-release-and-who-is-signed-in)).
 - Nobody is signed out by the upgrade. A login of before it is held to the list of its release until its next refresh, so for at most the life of an access token (`identity.token.access_ttl`, an hour):
   - a new action is refused, as until now;

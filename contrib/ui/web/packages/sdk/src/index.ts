@@ -15,6 +15,7 @@ export {
   type Links,
   type Method,
   type RefOptions,
+  type RefusedStep,
   type SearchValue,
   type WriteMethod,
   isWrite,

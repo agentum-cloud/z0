@@ -21,7 +21,7 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-const anInvoice = `{"number":"A-1","issued":"2026-01-02","amount":"10.00"}`
+const anInvoice = `{"customer":"A-1","issued":"2026-01-02","amount":"10.00"}`
 
 // firstMinutes is what somebody does with a new application, at a, whose owner by the deploy is owner, and what others try: the owner gets in by the code
 // of the mail and by nothing else, nobody signs up, and z0 UI has the list. The owner writes an invoice and approves it; who comes by an invitation
@@ -63,6 +63,19 @@ func firstMinutes(t *testing.T, a api, in inbox, owner string) (ann, bob person,
 	}
 	if list := a.want(200, bob.token, "GET", "/invoices", ""); strings.Contains(list, "A-1") || !strings.Contains(list, "B-1") {
 		t.Errorf("what Bob sees: %s", list)
+	}
+	// the page of his invoice says whose step the next one is, in the words of the rule, and nobody but an owner is told who did what
+	if doc := a.want(200, bob.token, "GET", his, "", "Accept", "application/vnd.z0+json"); !strings.Contains(doc, `"_refused":[{"decision":"invoices","name":"approve","row":"only-an-owner-approves","sets":"status"}]`) {
+		t.Errorf("Bob's invoice does not say whose step it is: %s", doc)
+	}
+	if doc := a.want(200, ann.token, "GET", invoice, "", "Accept", "application/vnd.z0+json"); strings.Contains(doc, `"patch":`) || strings.Contains(doc, `"delete":`) || strings.Contains(doc, `"_refused"`) {
+		t.Errorf("an approved invoice offers what the rules refuse: %s", doc)
+	}
+	if out := a.want(200, ann.token, "GET", "/audits?resource=invoice&record_id="+strings.TrimPrefix(invoice, "/invoices/")+"&sort=-created_at", ""); !regexp.MustCompile(`"action":"approve".*"op":"create"`).MatchString(out) {
+		t.Errorf("what the owner reads of the trail: %s", out)
+	}
+	if page := a.page(bob, "/app"); strings.Contains(page, `"system":true`) || strings.Contains(page, "audit") {
+		t.Errorf("the menu of Bob has the group of the system, or his page speaks of the trail:\n%s", page)
 	}
 	if page := a.page(bob, "/app"); invites.MatchString(page) {
 		t.Errorf("Bob is offered what he may not open:\n%s", page)
@@ -442,7 +455,7 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 }
 
 // TestTheFirstMinutesInABrowser is the page's own way through firstMinutes, in Chromium on http://localhost (bin/check --web-e2e asks for it): the forgotten
-// password, the code of the inbox, the sign-in, an invoice and its action, an invitation, and what the invited person is not offered.
+// password, the code of the inbox, the sign-in, an invoice and its action, an invitation, what the invited person is not offered and is told, and a rule that waits.
 func TestTheFirstMinutesInABrowser(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("Z0_WEB_E2E") == "" {
@@ -450,7 +463,11 @@ func TestTheFirstMinutesInABrowser(t *testing.T) {
 	}
 	m, owner := madeShop(t), ownerOf(t)
 	site, _ := m.start(t, m.exe(), m.database(t), "", map[string]string{"Z0_OWNER": owner})
-	c := exec.CommandContext(t.Context(), "pnpm", "exec", "playwright", "test", "--project=first")
+	project := "first"
+	if os.Getenv("Z0_UI_PICTURES") != "" { // the folder that contrib/ui/web/scripts/pictures.sh names
+		project = "first-pictures"
+	}
+	c := exec.CommandContext(t.Context(), "pnpm", "exec", "playwright", "test", "--project="+project)
 	c.Dir = "../../contrib/ui/web"
 	c.Env = append(os.Environ(), "Z0_E2E_URL="+site, "Z0_E2E_OWNER="+owner, "Z0_E2E_INBOX="+string(gateInbox()))
 	c.Stdout, c.Stderr = os.Stdout, os.Stderr

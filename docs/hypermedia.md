@@ -34,7 +34,7 @@ accepts either.
 ## 3. Documents
 
 Every document is a JSON object. A member starting with `_` is reserved to this type, and no field of a resource can
-start with one. A document has `_links`, and MAY have `_fields`, `_controls`, `_approvable` (§6) and `_items`. Every `href` is a
+start with one. A document has `_links`, and MAY have `_fields`, `_controls`, `_approvable`, `_refused` (§6) and `_items`. Every `href` is a
 path from the root of the host, so nothing needs its name; it holds the prefix `http.StripPrefix` took off or `WithBasePath` names.
 
 ### 3.1 Entry
@@ -205,10 +205,12 @@ The names:
 | `search` | GET | collection | lists records | none; the values are the query string | 200, a collection |
 | `batch` | POST | the entry | makes up to 100 changes to any resources in one transaction (§6.2) | `{"operations": [...]}` | 200, `{"results": [...]}` |
 
-A write control is left out when the table would deny it now; a table that fails or asks for a step-up leaves it in, and an offered control may still be refused. `high_impact` changes no permission.
+A write control is left out when the table would deny it now; one that fails or asks for a step-up leaves it in. An offered control may still be refused. `high_impact` changes no permission.
 
-`_approvable`, on one record read by itself, lists the writes that others can approve ([policy.md](policy.md#approvals)): `name`, `operation` and `fields`. A read that cites
-the request (`Approval-Request: <id>`) has the control once the votes allow it, with that header in its `headers`.
+`_approvable`, on one record read alone, lists writes others can approve ([policy.md](policy.md#approvals)): `name`, `operation` and `fields`. A read that cites
+the request (`Approval-Request: <id>`) has the control once the votes allow it, with that header.
+
+`_refused` lists [the steps that somebody else takes](policy-reference.md#the-steps-that-somebody-else-takes): `name`, `sets`, `decision`, `row`.
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write on a record
 that changed is refused with 412: the client reads it again and runs the control it finds. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428
@@ -290,7 +292,7 @@ server checks every request. A client learns that a service needs a token from t
 ## 9. Versioning
 
 Members and control names MAY be added. Nothing is removed and no meaning changes within `application/vnd.z0+json`, except what
-docs/stability.md marks Experimental (today `_approvable`, and `search` in an edge filter's `options`); a break is a new media type. A new
+docs/stability.md marks Experimental (today `_approvable`, `_refused`, and `search` in an edge filter's `options`); a break is a new media type. A new
 member MUST NOT be needed to run a control.
 
 ## 10. Taken from

@@ -52,6 +52,8 @@
   }
   /* What the actions that stand at the foot of a phone take of the window: neither a toast nor what has the focus is under them. */
   html {
+    --told: 0px;
+    --told-at: 0px;
     --foot: 1rem;
   }
   html:has([data-over='true']) {
@@ -59,7 +61,7 @@
   }
   /* (of what is not one of them: a padding of the page would scroll it each time one of them is pressed) */
   :is([data-home], form):has(> [data-over='true']) :is(a, button, input, select, textarea, [tabindex='-1']):not([data-over] *) {
-    scroll-margin-bottom: var(--foot);
+    scroll-margin-bottom: calc(var(--foot) + var(--told));
   }
   /* What the browser draws itself (a scroll bar) is dark or light with the page. */
   .dark {
@@ -157,6 +159,23 @@ search input[data-slot='input']:focus-visible {
 /* A toast that waits for the person lies over the foot of the page: a list ends so far above it that the buttons that turn its pages come out from under it. */
 html:has([data-sonner-toast]) [data-list] {
   padding-bottom: 6rem;
+}
+
+/* On a phone a toast has a place of its own (components/toasts.tsx): in the bar of the actions, which grows by it, or in a band at the foot of the window, and the
+   page is longer by that, so that nothing it has stays under it. */
+html[style*='--told']:not(:has([data-over='true'])) {
+  #content {
+    padding-bottom: calc(var(--told) + 1.5rem);
+  }
+  body::after {
+    content: '';
+    position: fixed;
+    inset: auto 0 0;
+    z-index: 39;
+    height: calc(var(--told) + 0.5rem);
+    border-top: 1px solid var(--border);
+    background: var(--background);
+  }
 }
 
 /* A phone may draw the text at twice its size: the sheet of the menu is as wide as its text, and leaves a way back to the page. */

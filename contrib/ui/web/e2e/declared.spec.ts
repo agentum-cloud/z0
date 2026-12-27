@@ -18,7 +18,7 @@ test.use({ viewport: { width: 1440, height: 900 } })
 test('the groups of the menu open and close, with the mouse and with the keyboard, and are the next time as they were left', async ({ page }) => {
   await open(page, 'sam', '/contracts')
   await title(page, 'Contracts')
-  await expect(menu(page).getByRole('button')).toHaveText(['Sales', 'Contracts', 'Shop', 'Lead routing', 'Money', 'Payments', 'Accounting', 'Purchasing', 'Stock', 'People', 'Access', 'Payroll', 'Support', 'Agents', 'System']) // ("Connections" is of what sam may not list)
+  await expect(menu(page).getByRole('button')).toHaveText(['Sales', 'Contracts', 'Shop', 'Lead routing', 'Money', 'Payments', 'Accounting', 'Purchasing', 'Stock', 'People', 'Access', 'Payroll', 'Support', 'Agents']) // ("Connections" is of what sam may not list)
   for (const section of ['Sales', 'Money', 'Purchasing', 'Stock', 'People', 'Support']) await expect(group(page, section)).toHaveAttribute('aria-expanded', 'true')
   await expect(group(page, 'Contracts')).toHaveAttribute('aria-expanded', 'true') // the page is in it
   await expect(place(page, 'All contracts')).toHaveAttribute('aria-current', 'page')
@@ -46,8 +46,10 @@ test('the groups of the menu open and close, with the mouse and with the keyboar
 test('the entry of the page is in sight in a menu longer than the window, and the system stays at the foot', async ({ page }) => {
   await open(page, 'sam', '/notifications')
   await expect(place(page, 'Notifications')).toBeInViewport({ ratio: 1 })
-  await expect(group(page, 'System')).toBeInViewport({ ratio: 1 })
   await expect(page.getByRole('button', { name: 'Search' })).toBeInViewport({ ratio: 1 })
+  await expect(menu(page).getByRole('button', { name: /^System/ })).toHaveCount(0) // (it is for whoever may read the rules)
+  await open(page, 'owner', '/decisions')
+  await expect(group(page, 'System')).toBeInViewport({ ratio: 1 })
 })
 
 test('on a phone the groups are in the sheet, open there and stay open for the next time', async ({ page }) => {

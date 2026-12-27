@@ -44,7 +44,7 @@ func (e menuEntry) asks() []need {
 // They are the system's wherever the application lists them: [New] reads the base theme from its list.
 var ownTitles = map[string][2]string{"ui_theme": {"Themes", "theme"}, "ui_appearance": {"Theme in force", "theme in force"}}
 
-// systemFirst are the resources of core that the group of the system begins with, in this order, before the others by their titles: what waits for a
+// systemFirst are the resources of core, and two of its modules, that the group of the system begins with, in this order, before the others by their titles: what waits for a
 // person, what they may do, and what runs by itself. A title is given where the plural is not what a person calls it.
 var systemFirst = []struct{ resource, title, one string }{
 	{"approval_request", "Approvals", "request for approval"},
@@ -52,6 +52,7 @@ var systemFirst = []struct{ resource, title, one string }{
 	{"flow", "Flows", "flow"},
 	{"flow_run", "Flow runs", "flow run"},
 	{"setting", "Settings", "setting"},
+	{"audit", "Audit trail", "entry of the audit trail"},
 }
 
 // systemUnder are the resources of core whose records a person reads on the page of another: the versions of a rule or of a flow, the votes on a
@@ -138,6 +139,11 @@ func (u *UI) systemOf(api http.Handler) func(*http.Request) ([]menuEntry, []page
 		slices.SortFunc(found, func(a, b menuEntry) int {
 			return cmp.Or(cmp.Compare(systemPlace(a.resource), systemPlace(b.resource)), strings.Compare(a.link.Label, b.link.Label))
 		})
+		for _, name := range u.said.everybody {
+			if !slices.Contains(u.hidden, name) && !slices.ContainsFunc(found, func(e menuEntry) bool { return e.resource == name }) {
+				slog.ErrorContext(r.Context(), "ui: InEveryMenu names no resource of the group of the system", "resource", name)
+			}
+		}
 		kept = found
 		return kept, pages
 	}
@@ -213,6 +219,23 @@ func shownTo(entries []menuEntry, may func(need) bool) []menuEntry {
 		}
 	}
 	return shown
+}
+
+// forMenu parts the entries a person may be shown: those of their menu, and the lists of the system that are left out of it, which their pages still open and read
+// names from. The group of the system is for whoever runs the application, and that is for its rules to say: it is whoever may read them. Anybody else has of it
+// what the application names ([InEveryMenu]).
+func (u *UI) forMenu(shown []menuEntry, may func(need) bool) (menu []menuEntry, others []linkConfig) {
+	for _, e := range shown {
+		if e.system && e.resource != "approval_request" && !slices.Contains(u.said.everybody, e.resource) && !may(need{"decision", z0.OpList}) {
+			others = append(others, e.link)
+			continue
+		}
+		menu = append(menu, e)
+	}
+	if may(need{"decision", z0.OpList}) && may(need{"decision_version", z0.OpList}) { // read by the page to say that one waits (systemUnder: no place of its own)
+		others = append(others, linkConfig{Path: "/decision_versions", Label: "Versions of the rules", One: "version of a rule"})
+	}
+	return menu, others
 }
 
 // menusOf is the menu of the entries a person is shown, in their order: the pages of the application, the groups it has made, its resources that are in none, and
