@@ -5,10 +5,9 @@
 [![npm](https://img.shields.io/npm/v/@agentum-cloud/z0-sdk)](https://www.npmjs.com/package/@agentum-cloud/z0-sdk)
 [![license](https://img.shields.io/github/license/agentum-cloud/z0)](LICENSE)
 
-**Let AI build your business app, in code you can still read.**
+### AI agents can work in your business app. Your rules still decide.
 
-You describe your business: what an order is, who may pay it, what happens next. z0 runs the rest: the web API, sign-in, permissions,
-workflows, and a door for AI agents that obeys the same rules as people.
+If your AI agent is an employee, z0 is the workplace: the records, the workflows, and the rules.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/screens/order-alice-dark.webp">
@@ -19,63 +18,32 @@ workflows, and a door for AI agents that obeys the same rules as people.
   <img src="docs/screens/order-bob-light.webp" width="413" alt="Bob did not write it, so he may pay it. His screen of the same order has one button, Pay.">
 </picture>
 
-One order, two people, one rule. [How](#a-mistake-it-stops)
+Alice wrote this order, so she cannot pay it. Neither can her AI agent. Bob can. [How](#a-mistake-it-stops)
 
-z0 is an open-source web framework in Go, on PostgreSQL. Your app is code in your own repository and rules in its own database, and its screens
-are drawn from both. z0 is not 1.0, and [some things are missing](#what-is-missing). Much of it was written with AI, so [it is checked hard](#why-trust-it).
+z0 is an open-source Go framework for business apps, on PostgreSQL. You say what an order is and what can be done to it. z0 serves the API,
+the screens, the sign-in, the workflows and a door for AI agents, and asks the same rules at every one of them.
 
-**[Try it](#try-it)** · [How much code](#how-much-code-is-that) · [Roadmap](docs/roadmap.md)
+**[Try it](#try-it)** · [What you get](#what-you-get) · [Roadmap](docs/roadmap.md)
 
-## Why z0 exists
+z0 is not 1.0, and [some things are missing](#what-is-missing). Much of it was written with AI, so [it is checked hard](#why-trust-it).
 
-AI can build an app in an afternoon. Who checks it?
+| | You | For example |
+|---|---|---|
+| **1** | Say what you work with. Your AI writes it down in Go | "An order has a customer and a total. It can be paid, shipped, cancelled." |
+| **2** | Choose who may do what, on a screen | "Nobody pays an order they wrote." |
+| **3** | Let people and AI in | One set of records, one set of rules |
 
-In a general framework, your AI writes every endpoint, every permission check and every test. It spends tokens to write them, and again
-each time it reads them. One forgotten check is a hole. A few months later nobody controls the code, the AI included.
+## Why z0
 
-Most of that code is the same in every app. So z0 holds it once, where it can be checked properly. Your AI writes only what
-is special about your business.
+AI can build an app in an afternoon. Who checks it? z0 holds the code that is the same in every app once, where it can be checked properly.
+Your AI writes only what is special about your business.
 
-## Declare once, get all of this
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/declare-once-dark.svg">
-  <img src="docs/diagrams/declare-once-light.svg" width="830" alt="Declare once. On the left you declare an order: its number, status, total and contact, and what can be done to it: pay, ship, cancel and return.
-From that z0 serves an API with OpenAPI 3.1, links and actions in answers (HATEOAS), and tools for AI agents through an MCP server.
-Also included: a policy engine that takes your rules as data, a workflow engine that takes your steps as data, and sign-in with OIDC for people and AI.
-Under both stand the screens: lists, forms and approvals, on a desk and a phone. Rules and workflows are changed through the same API and MCP.">
-</picture>
-
-| You get | What it does for you |
+| Without z0 | With z0 |
 |---|---|
-| **A web API** with OpenAPI 3.1 | Any website, phone app or program can use your app. |
-| **Answers that show the next step** (HATEOAS) | Each record says what this caller may do with it now |
-| **Screens** ([z0 UI](docs/ui.md)) | A module you add: lists, forms, approvals and your rules in sentences, with no front end to write. [A page of your own](docs/ui.md#a-page-of-your-own) stands beside them |
-| **An MCP server** | AI agents work in your app with two tools, `open` and `run` |
-| **Sign-in for people and AI** | A module you add: passwords, passkeys, second factors, API keys, OAuth and OpenID Connect. An AI gets in with its person's consent, and only the scopes granted |
-| **A policy engine** | Who may do what is data. Everything is closed until a rule opens it |
-| **A workflow engine** | Steps that wait for days, survive a restart, undo, and run on a schedule |
-| **What bigger companies ask for** | Approval by a second person, a history of changes (a module), encrypted secrets |
-
-Rules and workflows are data, so a person, or an AI with a person's yes, changes them while the app runs.
-
-## One data model for everything
-
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/one-model-dark.svg">
-  <img src="docs/diagrams/one-model-light.svg" width="830" alt="One data model. A refund request holds an amount of 150, asked by Ann, status new. The same record feeds a rule and a workflow.
-The rule: a manager approves, never the one who asked. The workflow has four steps, each with an operation the API already has: Ann asks for a refund; over 100, it waits for a manager; the refund is paid; the customer gets mail.
-Rules are checked at every step.">
-</picture>
-
-Often data, permissions and automation are three systems, glued together. In z0 they are one model:
-
-- **Your data is ready for rules.** A rule can read the fields you declare, except secrets, files and free-form JSON.
-- **Your operations are ready for workflows.** Create, read, list, change, delete, or an action of your own such as `approve`: each can
-  be a step. Uploads, downloads and batches cannot.
-
-z0 checks each rule and each workflow against your app when it is saved, and every step of a workflow must pass the rules too.
-[examples/refund](examples/refund/README.md) runs this approval and payment.
+| Your AI writes a permission check for every endpoint. One forgotten check is a hole | One rule, asked on every path |
+| You hide the button, but the API still takes the request | The API refuses it too, from a person or an AI, and names the rule |
+| An AI changes who may do what, and you find out later | It waits for a person's yes, who reads what would change |
+| Data, permissions and automation are three systems, glued together | One model: a rule reads your fields, and every step of a workflow asks your rules |
 
 ## A mistake it stops
 
@@ -132,6 +100,26 @@ for a person's yes, so Bob reads what would change:
 **Out of the box, one owner can still remove this rule alone,** in person. [One more rule](docs/policy.md#approvals) asks a second person
 for that too. [Run it](examples/orders/README.md), with these screens.
 
+## What you get
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/diagrams/declare-once-dark.svg">
+  <img src="docs/diagrams/declare-once-light.svg" width="830" alt="Declare once. On the left you declare an order: its number, status, total and contact, and what can be done to it: pay, ship, cancel and return.
+From that z0 serves an API with OpenAPI 3.1, links and actions in answers (HATEOAS), and tools for AI agents through an MCP server.
+Also included: a policy engine that takes your rules as data, a workflow engine that takes your steps as data, and sign-in with OIDC for people and AI.
+Under both stand the screens: lists, forms and approvals, on a desk and a phone. Rules and workflows are changed through the same API and MCP.">
+</picture>
+
+| You get | What it does for you |
+|---|---|
+| **[Rules](docs/policy.md)** | Who may do what is data. Everything is closed until a rule opens it. Change a rule while the app runs: you, or your AI with your yes |
+| **[A history](docs/audit.md)** | An owner sees who did what, person or AI, on the page of each record |
+| **[Automation](docs/flow.md)** | Workflows that wait for days, survive a restart, undo, and run on a schedule. [A refund, approved and paid](examples/refund/README.md) |
+| **[Sign-in](docs/identity.md)** | People by password or passkey, AI agents by OAuth with their person's consent, programs by an API key |
+| **[Screens](docs/ui.md)** | Lists, forms and approvals, with no front end to write. [A page of your own](docs/ui.md#a-page-of-your-own) stands beside them |
+| **[A door for AI](docs/mcp.md)** | An MCP server with two tools, `open` and `run`. Each record says what this caller may do with it now |
+| **[A web API](docs/schema.md)** | OpenAPI 3.1, for any website, phone app or program |
+
 ## How much code is that?
 
 Our [example ERP](examples/erp/README.md) runs twenty business cases, from quotes to payroll, on **1,264 lines of Go, 138 of SQL and
@@ -139,12 +127,6 @@ Our [example ERP](examples/erp/README.md) runs twenty business cases, from quote
 
 Its tests are not counted, its screens are [z0's](docs/ui.md), and its bank and other outside services are stand-ins. We have not built it
 in another framework to compare.
-
-## Who it is for
-
-- **You run a business** and build with AI. You read the rules on a screen; to change one, ask your AI, and see what changes before you
-  say yes.
-- **You code with AI.** You review business logic, not the hundredth permission check.
 
 ## Try it
 
