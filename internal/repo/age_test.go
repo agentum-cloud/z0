@@ -4,6 +4,7 @@
 package repo
 
 import (
+	"encoding/json"
 	"fmt"
 	"maps"
 	"os/exec"
@@ -306,5 +307,18 @@ func TestTheClockOfTheRowsIsKept(t *testing.T) {
 	// a renamed row renamed again leaves its key with no row
 	if got := oldRows(tagged, renamedNow, 3, ex, map[string]string{"New": "Moved", "Newer": "Moved"}, []string{"Dropped"}); len(got) != 1 || got[0] != "a rename to a row that is not there: Newer" {
 		t.Errorf("a rename to a row that is not there must fail: %v", got)
+	}
+}
+
+// TestTheSDKHasTheVersionOfTheChangelog: npm gets the SDK from the tag, and a tag does not move. package.test.ts asks the same, and a change of the changelog alone does not run it.
+func TestTheSDKHasTheVersionOfTheChangelog(t *testing.T) {
+	t.Parallel()
+	newest := regexp.MustCompile(`(?m)^## (v\S+)`).FindStringSubmatch(read(t, "CHANGELOG.md"))
+	var sdk struct{ Version string }
+	if err := json.Unmarshal([]byte(read(t, "contrib/ui/web/packages/sdk/package.json")), &sdk); err != nil {
+		t.Fatal(err)
+	}
+	if newest == nil || newest[1] != "v"+sdk.Version {
+		t.Errorf("the newest release of CHANGELOG.md is %q, and the SDK has the version %s", newest, sdk.Version)
 	}
 }

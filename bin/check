@@ -156,7 +156,8 @@ runnamed() {
 	rm -f "$log"
 }
 # docs: the tests that read a document, by the code of the tests: a function that names a .md file outside a comment, and each test of its package that
-# calls such a function when it is no test itself. internal/repo is run whole, for nearly all of it reads the tree.
+# calls such a function when it is no test itself. It does not see a page that is named in a variable of the package, through two functions, or by its
+# directory alone: no test does that. internal/repo is run whole, for nearly all of it reads the tree.
 docs() {
 	named=$(git ls-files -- '*_test.go' ':!internal/repo' | awk '{d=$0; if (!sub(/\/[^\/]*$/, "", d)) d="."; print d}' | sort -u | while read -r dir; do
 		# shellcheck disable=SC2046

@@ -5,6 +5,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      docs:
+        description: only what a change of documents alone can break (bin/check --docs)
+        type: boolean
+        default: false
 permissions:
   contents: read
 concurrency:
@@ -27,6 +32,7 @@ jobs:
   # bin/check in parts, each on a machine of its own: --static, --tests of every job and --web-e2e of each browser are the full gate. A part of
   # --web-e2e downloads its browser first
   check:
+    if: ${{ !inputs.docs }}
     strategy:
       fail-fast: false
       matrix:
@@ -89,3 +95,23 @@ jobs:
           path: /tmp/z0-ui-e2e
           retention-days: 7
           if-no-files-found: ignore
+  # asked for by hand, for a commit that differs from a checked one in documents alone. A pull request and main get the whole gate
+  docs:
+    if: ${{ inputs.docs }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the stability test reads docs/stability.md at each release tag
+          persist-credentials: false
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: docker compose up -d
+      - run: bin/licenses -check # THIRD_PARTY.md is made, and a hand may have changed it
+      - run: bin/check --docs
+        env:
+          Z0_TEST_TIMEOUT: 30m
