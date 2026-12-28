@@ -41,12 +41,12 @@ afterEach(() => {
 /** The service, which the menu asks what waits; nobody here may read that. */
 const Api = ({ children }: { children: ReactNode }) => <HypermediaContext value={createHypermedia(serve(() => problemOf(403, 'Forbidden', 'no')).transport)}>{children}</HypermediaContext>
 
-function shell({ path = '/orders', menus = [OWN, SYSTEM], ...more }: { path?: string; menus?: MenuConfig[] } & Partial<UIConfig> = {}) {
+function shell({ path = '/orders', menus = [OWN, SYSTEM], title = 'Orders', ...more }: { path?: string; menus?: MenuConfig[]; title?: string } & Partial<UIConfig> = {}) {
   const config: UIConfig = { ...golden, ...more }
   return render(
     <PrefixContext value="/app">
       <Api>
-        <Shell config={config} menus={menus} path={path} trail={{ title: 'Orders' }}>
+        <Shell config={config} menus={menus} path={path} trail={{ title }}>
           <h1>content</h1>
         </Shell>
       </Api>
@@ -63,6 +63,20 @@ describe('the shell on a desk', () => {
     expect(container.querySelector('#content')?.contains(screen.getByRole('heading', { level: 1 }))).toBe(true)
     expect(screen.getByRole('link', { name: 'Northwind Orders' }).getAttribute('href')).toBe('/app/')
     expect(within(screen.getByRole('navigation', { name: 'Where you are' })).getByText('Orders')).toBeTruthy()
+  })
+
+  it('has a way to read a name whole that is cut in the line at the top, and none for one that is not', async () => {
+    const long = 'Cancel what nobody approves: Bakery of the old town and its four daughters'
+    const whole = { name: /^Show the whole text/ }
+    shell({ title: long })
+    expect(screen.queryByRole('button', whole)).toBeNull()
+    cleanup()
+    const isCut = vi.spyOn(HTMLElement.prototype, 'scrollWidth', 'get').mockReturnValue(900)
+    shell({ title: long })
+    const trail = screen.getByRole('navigation', { name: 'Where you are' })
+    fireEvent.click(within(trail).getByRole('button', whole))
+    expect((await screen.findByRole('dialog')).textContent).toBe(long)
+    isCut.mockRestore()
   })
 
   it('marks the page shown with aria-current="page", and the list a record is in with "true"', () => {

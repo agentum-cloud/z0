@@ -392,12 +392,12 @@ function Kept({ row, step, about }: { row: StepRow; step: Step; about: About }) 
   ))
 }
 
-/** What became of a wait. */
-function waitText(wait: Doc, names: RecordNames): string {
+/** What became of a wait. `waiting` is how one that goes on is said: whole, or with no verb, behind the word that says that the run waits. */
+function waitText(wait: Doc, names: RecordNames, waiting: 'waiting' | 'for' = 'waiting'): string {
   const [from, to, until] = [textOf(wait, 'created_at'), textOf(wait, 'updated_at'), timeText(textOf(wait, 'deadline'))]
   const record = names({ resource: textOf(wait, 'resource'), id: textOf(wait, 'record_id') }).text
   const status = textOf(wait, 'status')
-  return t(`run.wait-${['waiting', 'matched', 'timed_out', 'cancelled', 'gone'].includes(status) ? status : 'waiting'}`, { record, far: spanText(from, to), until })
+  return t(`run.wait-${['matched', 'timed_out', 'cancelled', 'gone'].includes(status) ? status : waiting}`, { record, far: spanText(from, to), until })
 }
 
 /** The most records of a list that are drawn one by one. */
@@ -601,10 +601,10 @@ function WholeRun({ read, run, again }: { read: RunRead; run: Doc; again: () => 
         name={name}
         about={
           <>
-            <p className="flex flex-wrap items-center gap-x-2 text-foreground">
-              <Badge variant={stopped ? 'destructive' : 'secondary'}>{stateOf(run, waiting !== undefined)}</Badge>
+            <p className="leading-6 text-foreground">
+              <Badge className="mr-1" variant={stopped ? 'destructive' : 'secondary'}>{stateOf(run, waiting !== undefined)}</Badge>{' '}
               {stopped && <bdi>{stepName === undefined ? t('run.since', { at: timeText(textOf(run, 'updated_at')) }) : t('run.at', { step: stepName, at: timeText(textOf(run, 'updated_at')) })}</bdi>}
-              {!stopped && waiting !== undefined && status === 'running' && <bdi>{waitText(waiting, names)}</bdi>}
+              {!stopped && waiting !== undefined && status === 'running' && <bdi>{waitText(waiting, names, 'for')}</bdi>}
             </p>
             <p className="mt-1">
               <Started run={run} />

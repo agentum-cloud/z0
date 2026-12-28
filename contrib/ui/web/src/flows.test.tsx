@@ -467,6 +467,17 @@ describe('a run that did more than the page reads', () => {
   })
 })
 
+describe('a run that waits', () => {
+  it('says that it waits once, and for what', async () => {
+    const wait = { id: uuid(300), flow_run_id: RUN, node: 'approve', status: 'waiting', resource: 'quote', record_id: QUOTE, deadline: '2027-01-01T10:00:00Z', created_at: LONG_AGO, updated_at: LONG_AGO }
+    open(PAGE, { run: run({ status: 'running', _controls: {} }), waits: [wait] })
+    await whole()
+    const about = screen.getByRole('heading', { level: 1 }).parentElement?.querySelector('p')?.textContent ?? ''
+    expect(about).toMatch(/^Waits for quote “Two tables”, until .+ at the latest$/)
+    expect(about.match(/waits/gi)).toHaveLength(1)
+  })
+})
+
 describe('the runs', () => {
   it('have the stopped ones first, each with its flow, its record, why and since', async () => {
     open('/flow_runs', { steps: [step('approve', 'failed', refusedBy('customer-on-hold'))] })

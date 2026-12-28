@@ -59,6 +59,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - z0 UI: a name, an address or an id that begins a sentence of a rule keeps its letters: "bob@example.com asks to approve", where it was "Bob@example.com".
 - z0 UI: a question that is longer than the window says that there is more to read, until its end is in sight, and no line of it is seen under its buttons. A page down leaves no line out, and what has the focus stands above the buttons. In a low window "Put in force" looked as if all of it had been read.
 - z0 UI in Safari: a page of a menu opened now and then scrolled down, 185 pixels and more, and stayed so. Safari may run the page before its stylesheet has come, and the window was scrolled to an entry of a menu that nothing held in its place yet. The page is drawn once its stylesheets are there. With a build of your own (`ui.Bundle`), take `@agentum-cloud/z0-ui` of this release and build again.
+- z0 UI: the page of a run says "Waits" once, and a name that is cut in the line at the top of a page has a button that shows it whole.
 
 ### Database
 

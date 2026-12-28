@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ReactNode, useEffect, useRef } from 'react'
+import { Cut } from '../components/cut'
 import { Link } from '../components/link'
 import { Breadcrumb, BreadcrumbItem, BreadcrumbLink, BreadcrumbList, BreadcrumbPage, BreadcrumbSeparator } from '../components/ui/breadcrumb'
 import { Separator } from '../components/ui/separator'
@@ -59,10 +60,14 @@ export function Content({ path, trail, children }: { path: string; trail: Trail;
                 <BreadcrumbSeparator />
               </>
             )}
-            <BreadcrumbItem className="min-w-12 shrink-[9999]">
-              <BreadcrumbPage className="truncate">
-                <bdi>{trail.title}</bdi>
-              </BreadcrumbPage>
+            <BreadcrumbItem className="min-w-12 shrink-[9999] min-[320px]:min-w-20">
+              <Cut text={trail.title} one>
+                {(title) => (
+                  <BreadcrumbPage>
+                    <bdi>{title}</bdi>
+                  </BreadcrumbPage>
+                )}
+              </Cut>
             </BreadcrumbItem>
           </BreadcrumbList>
         </Breadcrumb>

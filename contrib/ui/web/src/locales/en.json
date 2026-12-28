@@ -1194,6 +1194,7 @@
   "run.try-expected": "Refused, {at}, which the flow expects.",
   "run.made": "It made",
   "run.wait-waiting": "Waits for {record}, until {until} at the latest",
+  "run.wait-for": "for {record}, until {until} at the latest",
   "run.wait-matched": "It came after {far}.",
   "run.wait-timed_out": "It did not come by {until}.",
   "run.wait-cancelled": "The wait was given up after {far}.",
