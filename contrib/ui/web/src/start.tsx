@@ -29,10 +29,27 @@ function screenOf(pages: Pages) {
 export function start({ pages = {} }: { readonly pages?: Pages } = {}): void {
   const container = document.getElementById('root')
   if (container === null) throw new Error('the page has no #root')
-  shareNonce(document)
-  createRoot(container).render(
-    <StrictMode>
-      <Guarded>{screenOf(pages)}</Guarded>
-    </StrictMode>,
-  )
+  const draw = () => {
+    shareNonce(document)
+    createRoot(container).render(
+      <StrictMode>
+        <Guarded>{screenOf(pages)}</Guarded>
+      </StrictMode>,
+    )
+  }
+  // WebKit may run the page before it has its stylesheets. What is measured, and what is brought into sight, would be of a page that nobody sees: the menu
+  // stands over the content there, and the window, scrolled to an entry of it, stays so.
+  const late = document.readyState === 'complete' ? [] : [...document.querySelectorAll<HTMLLinkElement>('link[rel="stylesheet"]')].filter(({ sheet }) => sheet === null)
+  if (late.length === 0) {
+    draw()
+    return
+  }
+  // (one that failed before this ran says nothing any more: then it is the `load` of the window, which nothing else waits for)
+  void Promise.race([over(window, 'load'), Promise.all(late.map((link) => over(link, 'load', 'error')))]).then(draw)
 }
+
+/** Once one of these events has come. */
+const over = (of: EventTarget, ...events: readonly string[]) =>
+  new Promise<void>((resolve) => {
+    for (const event of events) of.addEventListener(event, () => { resolve() }, { once: true })
+  })

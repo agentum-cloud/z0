@@ -238,6 +238,33 @@ test('the pages give all 200 orders, each once, and begin at their top', async (
   await expect(page.getByRole('button', { name: 'Next' })).toHaveCount(0)
 })
 
+test('a page whose stylesheet comes late begins at its top all the same, and has the entry of its list in sight', async ({ page }) => {
+  await page.route('**/*.css', async (route) => {
+    await new Promise((resolve) => { setTimeout(resolve, 700) })
+    await route.continue()
+  })
+  await showList(page)
+  await expect(page.getByRole('navigation', { name: 'Main menu' }).getByRole('link', { name: 'Orders' })).toBeInViewport({ ratio: 1 })
+  expect(await page.evaluate(() => window.scrollY)).toBe(0)
+})
+
+test('a page is drawn when its stylesheets are there, whatever else is still on its way', async ({ page }) => {
+  await page.addInitScript(() => {
+    const picture = new Image()
+    picture.src = '/never.png'
+    Object.assign(window, { z0Never: picture })
+  })
+  await page.route('**/never.png', () => undefined) // (it is never answered, so the page has no `load`)
+  await page.route('**/*.css', async (route) => {
+    await new Promise((resolve) => { setTimeout(resolve, 700) })
+    await route.continue()
+  })
+  await page.request.get('/login?as=alice')
+  await page.goto('/app/orders', { waitUntil: 'commit' })
+  await expect(rows(page)).toHaveCount(51)
+  expect(await page.evaluate(() => document.readyState)).toBe('interactive')
+})
+
 test('an answer that comes after a newer one changes nothing', async ({ page }) => {
   await showList(page)
   let release: () => void = () => undefined

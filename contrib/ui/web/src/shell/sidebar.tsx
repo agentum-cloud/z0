@@ -77,9 +77,7 @@ const ROW = 'h-auto min-h-8 hover:bg-sidebar-accent/60 data-[active=true]:font-s
 
 /** Brings the entry that the page is at into sight, which may be under the edge of a long menu: the `ref` of it alone, so it is called as one becomes that. */
 const inSight = (entry: HTMLElement | null) => {
-  const show = () => entry?.scrollIntoView({ block: 'nearest' })
-  show()
-  if (document.readyState !== 'complete') window.addEventListener('load', show, { once: true }) // (WebKit may start the page before it has its stylesheet, when nothing scrolls yet)
+  entry?.scrollIntoView({ block: 'nearest' })
 }
 
 export function AppSidebar({ name, user, account, logout, menu, path, onFind }: AppSidebarProps) {
