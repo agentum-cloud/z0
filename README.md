@@ -10,15 +10,15 @@
 If your AI agent is an employee, z0 is the workplace: the records, the workflows, and the rules.
 
 <picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screens/order-alice-dark.webp">
-  <img src="docs/screens/order-alice-light.webp" width="413" alt="Alice wrote this order, so she gets no Pay. Her screen of the new order SO-2026-0199 says: not possible for you now, Pay: âNot by who wrote itâ, with a link to the rule. It has Edit, Cancel, and a menu that holds Delete alone.">
-</picture>
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="docs/screens/order-bob-dark.webp">
-  <img src="docs/screens/order-bob-light.webp" width="413" alt="Bob did not write it, so he may pay it. His screen of the same order has one button, Pay.">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/film-dark.webp">
+  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/film-light.webp" width="830" alt="A silent film of 99 seconds. Bob&#39;s AI tries to approve an invoice, and is refused with 403 and the name of the rule, only-an-owner.
+Then from the start: Lan has Claude Code build an invoice app, signs in, invites Bob, and chooses who may use the invoices. Bob writes one, and neither he nor his AI may approve it.
+Lan&#39;s AI writes a new rule. It counts once she has read it and put it in force, and Bob approves. A workflow waits three days and survives a restart. An invoice tells who did what.">
 </picture>
 
-Alice wrote this order, so she cannot pay it. Neither can her AI agent. Bob can. [How](#a-mistake-it-stops)
+Alice wrote an order, so she cannot pay it. Neither can her AI agent. Bob can. [How](#a-mistake-it-stops)
 
 z0 is an open-source Go framework for business apps, on PostgreSQL. You say what an order is and what can be done to it. z0 serves the API,
 the screens, the sign-in, the workflows and a door for AI agents, and asks the same rules at every one of them.
@@ -46,6 +46,15 @@ Your AI writes only what is special about your business.
 | Data, permissions and automation are three systems, glued together | One model: a rule reads your fields, and every step of a workflow asks your rules |
 
 ## A mistake it stops
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screens/order-alice-dark.webp">
+  <img src="docs/screens/order-alice-light.webp" width="413" alt="Alice wrote this order, so she gets no Pay. Her screen of the new order SO-2026-0199 says: not possible for you now, Pay: âNot by who wrote itâ, with a link to the rule. It has Edit, Cancel, and a menu that holds Delete alone.">
+</picture>
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/screens/order-bob-dark.webp">
+  <img src="docs/screens/order-bob-light.webp" width="413" alt="Bob did not write it, so he may pay it. His screen of the same order has one button, Pay.">
+</picture>
 
 Alice writes an order. Somebody else must pay it. You hide her button, but the API still takes the request, from her or her AI agent.
 
