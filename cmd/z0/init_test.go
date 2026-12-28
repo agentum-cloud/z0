@@ -328,6 +328,59 @@ func TestTheDatabaseReadsTheMigrations(t *testing.T) {
 	}
 }
 
+// pointer is the command by which the AGENTS.md of the application says where the guide of its z0 is.
+func (m made) pointer(t *testing.T) string {
+	t.Helper()
+	_, cmd, _ := strings.Cut(text(t, m.dir, "AGENTS.md"), "\n    ")
+	cmd, _, _ = strings.Cut(cmd, "\n")
+	return cmd
+}
+
+// guide is the directory that the pointer prints.
+func (m made) guide(t *testing.T) string {
+	t.Helper()
+	c := exec.Command("sh", "-c", m.pointer(t))
+	c.Dir, c.Env = m.dir, append(os.Environ(), "GOPROXY=off", "GOFLAGS=")
+	out, err := c.Output()
+	if err != nil {
+		t.Fatalf("%q: %v", m.pointer(t), err)
+	}
+	return strings.TrimSpace(string(out))
+}
+
+// TestThePointerFindsTheGuide: in an application whose z0 is a directory, as this one is, with a vendor/ and without, the pointer prints the directory that has
+// the guide, and changes no file. The skill has the same command.
+func TestThePointerFindsTheGuide(t *testing.T) {
+	t.Parallel()
+	m := madeShop(t)
+	root, err := filepath.Abs("../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if skill := text(t, root, "skills/z0-business-app/SKILL.md"); !strings.Contains(skill, "\n"+m.pointer(t)+"\n") {
+		t.Errorf("the skill does not say %q", m.pointer(t))
+	}
+	held := func() (all string) {
+		for _, file := range []string{"go.mod", "go.sum", "AGENTS.md"} {
+			all += text(t, m.dir, file)
+		}
+		return all
+	}
+	for _, vendor := range []bool{false, true} {
+		if vendor {
+			m.goRun(t, "mod", "vendor")
+		}
+		before := held()
+		if at := m.guide(t); at != root {
+			t.Errorf("vendor/ %t: the pointer prints %q, want %s", vendor, at, root)
+		}
+		text(t, m.guide(t), "AGENTS.md")
+		if held() != before {
+			t.Errorf("vendor/ %t: the pointer changes a file", vendor)
+		}
+	}
+}
+
 // TestInitIsOfItsOwnRelease: the application gets the z0 that made it, and its modules at the newest fix of the same minor release, or at the same commit;
 // a z0 that go get cannot find is refused before anything is written.
 func TestInitIsOfItsOwnRelease(t *testing.T) {

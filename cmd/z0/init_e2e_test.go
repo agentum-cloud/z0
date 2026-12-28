@@ -318,28 +318,28 @@ func TestAnApplicationMovesToAnotherAddress(t *testing.T) {
 	stop()
 }
 
-// TestAgentsMDIsWhatAnInitAppRuns: the AGENTS.md init writes leads to the guide of the z0 the app uses, and an agent that follows the guide on
+// TestAgentsMDIsWhatAnInitAppRuns: the AGENTS.md init writes leads to the guide of the z0 the app uses, and an agent that follows the guide, and its map, on
 // a new application, already in use, gets what it says: its resource, the migration that holds that table alone, and its test, which passes; the next start
 // has the resource closed. Over MCP the agent saves the rule of the test, may not put it in force, and stops; the owner's yes opens the resource.
 func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the migration changes the schema
 	m := madeShop(t)
-	_, cmd, _ := strings.Cut(text(t, m.dir, "AGENTS.md"), "\n    ")
-	cmd, _, _ = strings.Cut(cmd, "\n")
-	where := exec.Command("sh", "-c", cmd)
-	where.Dir, where.Env = m.dir, append(os.Environ(), "GOPROXY=off", "GOFLAGS=")
-	at, err := where.Output()
-	if err != nil {
-		t.Fatalf("%q: %v", cmd, err)
-	}
-	guide := text(t, strings.TrimSpace(string(at)), "AGENTS.md")
+	at := m.guide(t)
+	guide := text(t, at, "AGENTS.md")
 	blocks := map[string][]string{}
 	for _, b := range regexp.MustCompile("(?s)```(go|json)\n(.*?)```").FindAllStringSubmatch(guide, -1) {
 		blocks[b[1]] = append(blocks[b[1]], b[2])
 	}
-	if len(blocks["go"]) != 2 || len(blocks["json"]) != 2 {
-		t.Fatalf("the guide has %d Go and %d JSON blocks, want a resource, a test with the rules, and what a rule on the invoice and one on the writers add to them", len(blocks["go"]), len(blocks["json"]))
+	if len(blocks["go"]) != 2 || len(blocks["json"]) != 1 {
+		t.Fatalf("the guide has %d Go and %d JSON blocks, want a resource, a test with the rules, and what a rule on the writers adds to them", len(blocks["go"]), len(blocks["json"]))
+	}
+	// what a rule on the invoice adds to them is in the section that the map of the guide names for it
+	_, section, _ := strings.Cut(text(t, at, "docs/policy-reference.md"), "\n### The record in an aggregate\n")
+	section, _, _ = strings.Cut(section, "\n#")
+	notMine := slices.DeleteFunc(blocksOf(section), func(b [2]string) bool { return b[0] != "json" || !strings.Contains(b[1], `"not-my-invoice"`) })
+	if len(notMine) != 1 || !strings.Contains(guide, "`policy-reference`: The record in an aggregate") {
+		t.Fatalf("%d blocks of the section on the record in an aggregate add to the rules of the guide, want 1, and the map leads there", len(notMine))
 	}
 	_, rules, _ := strings.Cut(blocks["go"][1], "const rules = `")
 	rules, _, _ = strings.Cut(rules, "`")
@@ -463,7 +463,7 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	}
 	a.want(200, ann.token, "GET", "/payments", "")
 
-	// the first JSON block of the guide, added to the table: whoever wrote the invoice records no payment of it
+	// the JSON block of the section on the record in an aggregate, added to the table: whoever wrote the invoice records no payment of it
 	invoices, lastInvoice := 0, ""
 	pay := func(want int, payer, writer person) string {
 		t.Helper()
@@ -495,7 +495,7 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		t.Errorf("the trail of the new resource has %d rows (%v), want the payment", kept, err)
 	}
 	var more struct{ Inputs, Rows []any }
-	if err := json.Unmarshal([]byte(blocks["json"][0]), &more); err != nil {
+	if err := json.Unmarshal([]byte(notMine[0][1]), &more); err != nil {
 		t.Fatal(err)
 	}
 	addTo("payment", payment, more.Inputs, more.Rows)
@@ -508,7 +508,7 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	pay(201, bob, ann) // the rule is about the invoice named, though bob has written others
 	pay(403, ann, ann)
 
-	// the check of the first Go block, and the second JSON block: whoever wrote the payment does not refund it
+	// the check of the first Go block, and the JSON block of the guide: whoever wrote the payment does not refund it
 	a.want(422, bob.token, "POST", "/payments", `{"amount":"0.00","invoice_id":"`+lastInvoice+`"}`)
 	pay(201, bob, ann)
 	refund := func(want int, who person) string {
@@ -518,7 +518,7 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	}
 	refund(200, bob)
 	var writers struct{ Rows []any }
-	if err := json.Unmarshal([]byte(strings.ReplaceAll(blocks["json"][1], `"bob"`, `"`+a.idOf(ann, owner)+`"`)), &writers); err != nil {
+	if err := json.Unmarshal([]byte(strings.ReplaceAll(blocks["json"][0], `"bob"`, `"`+a.idOf(ann, owner)+`"`)), &writers); err != nil {
 		t.Fatal(err)
 	}
 	addTo("payment", payment, nil, writers.Rows)

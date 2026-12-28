@@ -9,10 +9,12 @@ import (
 	"go/token"
 	"io/fs"
 	"os"
+	"os/exec"
 	"path"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"unicode/utf8"
@@ -184,6 +186,86 @@ func TestAStaleAgentsMDIsFound(t *testing.T) {
 	} {
 		if f := staleIn(t, bad); len(f) != 1 || !strings.Contains(f[0], want) {
 			t.Errorf("%.40s: %q, want one fault %q", bad, f, want)
+		}
+	}
+}
+
+// theSection is the command of AGENTS.md that prints one section of a page: of this one, or of another by its title and its page.
+const theSection = `sed -n '/^#* Actions/,/^#/p' DIR/docs/schema.md`
+
+// mapFaults is what is wrong with the table of guide that leads from a task to sections, whose pages are in dir/docs, and how many sections it names.
+// Each is printed by the command of the guide itself.
+func mapFaults(t *testing.T, guide, dir string) (faults []string, sections int) {
+	t.Helper()
+	_, table, _ := strings.Cut(guide, "\n| Task | Page: sections |\n|---|---|\n")
+	table, _, _ = strings.Cut(table, "\n\n")
+	for row := range strings.Lines(table) {
+		cells, page := strings.Split(strings.Trim(row, "| \n"), " | "), ""
+		for title := range strings.SplitSeq(cells[len(cells)-1], "; ") {
+			if m := regexp.MustCompile("^`([\\w-]+)`: (.+)$").FindStringSubmatch(title); m != nil {
+				page, title = m[1], m[2]
+			}
+			sections++
+			fault := func(what string) { faults = append(faults, page+": "+title+": "+what) }
+			doc, err := os.ReadFile(filepath.Join(dir, "docs", page+".md"))
+			if err != nil {
+				fault("no such page")
+				continue
+			}
+			if n := len(regexp.MustCompile(`(?m)^#* `+regexp.QuoteMeta(title)).FindAll(doc, -1)); n != 1 {
+				fault("it begins " + strconv.Itoa(n) + " lines")
+				continue
+			}
+			show := exec.CommandContext(t.Context(), "sh", "-c", strings.NewReplacer("Actions", title, "schema", page, "DIR", ".").Replace(theSection))
+			show.Dir = dir
+			out, err := show.CombinedOutput()
+			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+			switch {
+			case err != nil || !strings.HasPrefix(lines[0], "#"):
+				fault("not printed: " + lines[0])
+			case utf8.RuneCount(out) >= maxPage:
+				fault("too long")
+			case strings.Count(string(out), "```")%2 != 0 || slices.ContainsFunc(lines[1:max(1, len(lines)-1)], func(line string) bool { return strings.HasPrefix(line, "#") }):
+				fault("cut short: a line inside it begins with #")
+			}
+		}
+	}
+	return faults, sections
+}
+
+// TestTheMapLeadsToItsSections: each title of the table of AGENTS.md is one section of its page, which the command of the guide prints whole and within what an
+// agent is shown in one piece. The skill has the same command.
+func TestTheMapLeadsToItsSections(t *testing.T) {
+	t.Parallel()
+	guide := read(t, "AGENTS.md")
+	for _, doc := range []string{guide, read(t, "skills/z0-business-app/SKILL.md")} {
+		if !strings.Contains(doc, "\n"+theSection+"\n") {
+			t.Errorf("a guide does not say, on a line of its own: %s\n%.200s", theSection, doc)
+		}
+	}
+	faults, sections := mapFaults(t, guide, "../..")
+	for _, f := range faults {
+		t.Errorf("AGENTS.md: %s", f)
+	}
+	if sections < 15 {
+		t.Errorf("the table of AGENTS.md names %d sections: does this test still read it?", sections)
+	}
+
+	dir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(dir, "docs"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	page := "# A page\n## 1. Good: `x`\ntext\n### Below\n## Twice\n## Twice more\n## Long\n" + strings.Repeat("é", maxPage) + "\n## Cut\n```sh\n# a comment\n```\n## In/two\n## Last\ntext\n"
+	if err := os.WriteFile(filepath.Join(dir, "docs", "a.md"), []byte(page), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for cell, want := range map[string]string{
+		"`a`: 1. Good; Last": "", "`a`: Gone": "begins 0 lines", "`a`: Twice": "begins 2 lines", "`a`: Long": "too long", "`a`: Cut": "cut short", "`a`: In/two": "not printed",
+		"`b`: Last": "no such page",
+	} {
+		got, _ := mapFaults(t, "\n| Task | Page: sections |\n|---|---|\n| a task | "+cell+" |\n\nmore", dir)
+		if want == "" && len(got) != 0 || want != "" && (len(got) != 1 || !strings.Contains(got[0], want)) {
+			t.Errorf("%s: %q, want %q", cell, got, want)
 		}
 	}
 }

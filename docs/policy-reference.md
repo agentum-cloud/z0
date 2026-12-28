@@ -1523,6 +1523,15 @@ A condition in the `where` of an aggregate may compare with a field of the recor
 - **A NULL on either side matches nothing**: a record with no team is read by nobody, a membership with no team grants nothing, and a seat with no limit approves nothing.
 - **A list and a get** run it as one correlated subquery in the statement of the scope, so a record the rule refuses can be neither counted, filtered nor ordered. The aggregate counts as one in the bounds.
 
+By the rule of the test in [AGENTS.md](../AGENTS.md#test) ann may record a payment of her own invoice. These two members, added to it, refuse that. Whoever may pay needs a row to read the invoice:
+
+```json
+{"inputs": [{"name": "mine", "value": {"count": {"resource": "invoice", "where": {"all": [
+  {"field": "id", "eq": {"ref": "$record.invoice_id"}}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}}}}],
+ "rows": [{"key": "not-my-invoice", "then": {"effect": "deny"}, "when": {"all": [
+   {"field": "$request.action", "in": ["create", "update", "patch"]}, {"field": "$input.mine", "gte": 1}]}}]}
+```
+
 **Which record is judged:**
 
 | The write | The record |

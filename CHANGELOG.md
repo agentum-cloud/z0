@@ -8,6 +8,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - **A skill for a coding agent** (Experimental, `skills/z0-business-app`): what it asks a person before it writes code, how it makes an application or finds the guide of the z0 that one uses, and what it never does: act as a person, put a rule in force, widen one to get past a refusal.
   It is no part of what `z0 init` writes.
+- `AGENTS.md`, the guide of an AI agent, begins with a table that leads from a task to the section of `docs/` that says it, and with the command that prints one section. A test holds each to its page.
 - The migration stops whoever writes `.Secret()` on a field that has values ([docs/schema.md](docs/schema.md#a-field-that-has-values-becomes-a-secret)). Until now `migrate diff` said "no changes", `<app> check` and the start said nothing, the old text stayed readable in the table, and each record with a value answered 500 to a patch, an action and a delete.
   Now the column of every Secret has a check that takes NULL and what has the form of a seal, the migration that adds it is refused where text stands and changes nothing, and `<app> check` and the start name a check that is missing. The page says how such a field becomes a Secret, in two releases.
 
@@ -20,6 +21,9 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - "What happened to this record" names whoever began a flow: "The flow Follow-up, begun by you", where it said "through the agent you", and "Something you may not see, begun by Bob" to whoever may not see the flow. The page of a run says the same of a run that another flow started.
   "Through an agent" is said where the record says that it was one, and "through a program" elsewhere, as of an application that somebody signed in to.
+- The command in the `AGENTS.md` of a new application finds the guide of its z0 also with a `vendor/` directory, and in a fresh clone whose modules are not fetched yet. It printed an empty line there. In an application you have, put it in the place of the other:
+  `go list -mod=readonly -f '{{.Module.Dir}}' github.com/agentum-cloud/z0`.
+- "What happened to this record" names whoever began a flow: "The flow Follow-up, begun by you", where it said "through the agent you". The page of a run says the same of a run that another flow started, and only an agent is called one.
 
 ### Database
 
