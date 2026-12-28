@@ -6,6 +6,7 @@ package identity
 import (
 	"context"
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"sync"
@@ -170,11 +171,19 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 					guess = code
 				}
 				body := creds{"challenge": ch, "email": "ann@example.com", "purpose": "reset", "code": guess, "password": "a brand new password"}
-				addr := fmt.Sprintf("10.%d.0.%d:1", round, i)
-				c, out, h := post(m, "/auth/otp/verify", addr, body)
+				// each time from an address of its own: a guess that was not judged is counted by the throttle all the same, and a sixth one of the
+				// same address is a 429
+				tries := 0
+				send := func() (int, string, http.Header) {
+					tries++
+					return post(m, "/auth/otp/verify", fmt.Sprintf("10.%d.%d.%d:1", round*16+tries/256, tries%256, i), body)
+				}
+				c, out, h := send()
 				// a 503 is a bounded refusal that judged nothing (no hash slot free in a second, or a write the database could not serialize within
-				// its budget on a loaded machine): the client sends the guess again, so in the end every guess is judged
-				for end := time.Now().Add(pgtest.Patience); c == 503 && time.Now().Before(end); c, out, h = post(m, "/auth/otp/verify", addr, body) {
+				// its budget on a loaded machine), and so is a 409 contention (its writes kept clashing): the client sends the guess again, so in the
+				// end every guess is judged
+				again := func() bool { return c == 503 || c == 409 && strings.Contains(out, `"code":"contention"`) }
+				for end := time.Now().Add(pgtest.Patience); again() && time.Now().Before(end); c, out, h = send() {
 					if h.Get("Retry-After") == "1" && strings.Contains(out, `"code":"unavailable"`) {
 						hashBusy.Add(1)
 					} else {
@@ -189,6 +198,7 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 					refused.Add(1)
 				default:
 					others.Add(1)
+					t.Logf("round %d: another answer: %d %s", round, c, out)
 				}
 			}()
 		}
@@ -202,7 +212,7 @@ func TestVerifyConcurrentGuesses(t *testing.T) {
 		if wins.Load()+refused.Load() == 0 {
 			t.Errorf("round %d: no guess was judged (%d answered 503 for want of a hash slot)", round, hashBusy.Load())
 		}
-		t.Logf("round %d: %d guesses sent again after a 503 for want of a hash slot, %d after a 503 of the database", round, hashBusy.Load(), dbBusy.Load())
+		t.Logf("round %d: %d guesses sent again after a 503 for want of a hash slot, %d after a 503 or a 409 of the database", round, hashBusy.Load(), dbBusy.Load())
 		if round == 3 && wins.Load() != 1 && wins.Load()+refused.Load() > 0 { // every judged guess is right: the first spends the challenge
 			t.Errorf("round %d: %d successes of a code that is right every time", round, wins.Load())
 		}

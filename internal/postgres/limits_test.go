@@ -13,8 +13,10 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Every transaction z0 begins carries two server-side bounds, local to it (set_config(..., true) in the BEGIN, so they hold behind a pooler
@@ -353,5 +355,39 @@ func TestAViewCarriesTheIdleBound(t *testing.T) {
 		return tx.QueryRow(ctx, `SELECT extract(epoch FROM current_setting('transaction_timeout')::interval)::float8`).Scan(&length)
 	}); err != nil || length != 0 {
 		t.Errorf("a View under a deadline: transaction_timeout %vs (%v), want 0", length, err)
+	}
+}
+
+// begins keeps the statements that begin a transaction.
+type begins struct{ sql []string }
+
+func (b *begins) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if strings.HasPrefix(d.SQL, "BEGIN") {
+		b.sql = append(b.sql, d.SQL)
+	}
+	return ctx
+}
+func (*begins) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+// Anomaly ruled out: a look at the rules that makes a write of the running version fail. A SERIALIZABLE read takes part in the conflicts of the
+// writes beside it; a REPEATABLE READ one that is read only does not.
+func TestTheRulesAreReadInAReadOnlyTransaction(t *testing.T) {
+	t.Parallel()
+	var seen begins
+	c, err := pgxpool.ParseConfig(pgtest.Scratch(t, ""))
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.ConnConfig.Tracer = &seen
+	pool, err := pgxpool.NewWithConfig(t.Context(), c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if _, err := postgres.ReadRules(t.Context(), pool, nil); err != nil {
+		t.Fatal(err)
+	}
+	if len(seen.sql) != 1 || !strings.HasPrefix(seen.sql[0], "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY") {
+		t.Errorf("the rules are read in %q, want one transaction that is REPEATABLE READ READ ONLY", seen.sql)
 	}
 }
