@@ -263,6 +263,17 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lis
 		}
 		p := fmt.Sprintf("%s/inputs/%d", tp, i)
 		detail := fmt.Sprintf("the read of %s by %s finds its records by no index: declare one, z0.Fields(%q) in Indexes() of %s", v.Resource, field, field, v.Resource)
+		if i := slices.IndexFunc(ws, func(w model.Where) bool { return res.Indexed(w.Field) }); i >= 0 { // it is there, and another one would not help
+			// (short: an answer cuts a long detail)
+			detail = fmt.Sprintf("the read of %s by %s finds its records by no index: %s leads one, but %s does not narrow, `eq` to a value or to a field of the record does",
+				v.Resource, ws[i].Field, ws[i].Field, comparison(ws[i]))
+			if j := slices.IndexFunc(ws, func(w model.Where) bool { _, ok := model.Narrow(w); return ok }); j >= 0 { // (Narrowed was false, so its field leads none)
+				detail += fmt.Sprintf("; with z0.Fields(%q) in Indexes() of %s, %s does", ws[j].Field, v.Resource, ws[j].Field)
+			}
+			if correlated[in.Name] {
+				detail += "; or list by who asks first, then count by a field of the record with `eq` (docs/policy-reference.md, \"A list by who asks, then the count\")"
+			}
+		}
 		if correlated[in.Name] {
 			f.add(p, condition.FaultUnindexedRead, "%s; it names the record judged, so it would run once for each record", detail)
 			continue
@@ -703,7 +714,7 @@ func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, fie
 	}
 	field = "a field"
 	for _, a := range conj {
-		if a.Op == model.All || a.Op == model.Any || a.Op == model.Not || strings.HasPrefix(a.Field, "$") || len(a.Vals) != 1 {
+		if a.Op == model.All || a.Op == model.Any || a.Op == model.Not || strings.HasPrefix(a.Field, "$") || len(a.Vals) == 0 {
 			continue
 		}
 		if field == "a field" {
@@ -711,6 +722,7 @@ func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, fie
 		}
 		var val any = "constant"
 		switch x := a.Vals[0]; {
+		case len(a.Vals) > 1: // the list of an `in`, which narrows nothing
 		case x.Kind == condition.Nil:
 			val = nil
 		case x.Kind == condition.Ref && x.Slot == condition.RecordSlot:
@@ -727,6 +739,17 @@ func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, fie
 		ws = append(ws, model.Where{Field: a.Field, Cmp: a.Op, Value: val})
 	}
 	return ws, field
+}
+
+// comparison is what w is, for the fault of a read that it does not narrow.
+func comparison(w model.Where) string {
+	switch {
+	case w.Cmp != model.Eq:
+		return fmt.Sprintf("`%s`", w.Cmp)
+	case w.Value == nil:
+		return "`eq` to null"
+	}
+	return "`eq` to a value that is worked out"
 }
 
 // checkAtom is what the shared check does not know: the closed domains and names of the app. A name outside them would leave a deny row

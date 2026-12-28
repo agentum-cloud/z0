@@ -23,6 +23,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   Every other request asks first, as before: a link, a form of another site or of a sibling host, a request that says neither. Where a logout may redirect to is judged as before.
 - `contrib/identity`: the pages of the sign-in say what to do where there is no passkey (Experimental, [docs/identity.md](docs/identity.md#on-the-pages)): sign in with the password and add one under "Your account". The login page says it alike to everybody; the second step names the code or the device the person has, and sends nobody to a recovery code who has none left, with a locked authenticator too.
   Where the browser can look on the device alone, as Chrome does since version 149, the first press opens no dialog when there is none, and a second button then looks on a phone or a security key. Pages an app writes itself (`WithPageHandler`) are not touched.
+- A save that refuses a rule for `unindexed_read` advises no index on a field that has one, as `id` has. It says that the comparison, an `in` for example, does not narrow the read, which other field would with an index, and how to write it ([docs/policy-reference.md](docs/policy-reference.md#a-list-by-who-asks-then-the-count)). What is refused is the same.
 
 ## v0.9.0 - 2026-12-28
 

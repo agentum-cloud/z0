@@ -172,3 +172,28 @@ func TestARecordFieldOfAWhereAtomMakesTheReadCorrelated(t *testing.T) {
 		t.Errorf("warns %v lists %v, want the uncorrelated read warned and listed alone", warns, lists)
 	}
 }
+
+// The refusal of a read by no index names the field that needs one. Of a field that leads one already it says that its comparison does not narrow, how to write
+// the read, and which other field would.
+func TestTheRefusalOfAnUnindexedReadNamesWhatWouldHelp(t *testing.T) {
+	t.Parallel()
+	cat := AppOf(model.Link([]model.Resource{genUser(false)}))
+	const turned, record = "A list by who asks, then the count", `{"field":"created_by","ne":{"ref":"$record.created_by"}}`
+	for where, want := range map[string]struct{ says, not string }{
+		`{"field":"name","eq":{"ref":"$record.name"}}`:                                     {`declare one, z0.Fields("name")`, turned},
+		`{"all":[{"field":"id","in":{"ref":"$input.v"}},` + record + `]}`:                  {"id leads one, but `in` does not narrow", "z0.Fields"},
+		`{"all":[{"field":"id","in":["a","b"]},` + record + `]}`:                           {"id leads one, but `in` does not narrow", "z0.Fields"},
+		`{"all":[{"field":"id","ne":{"ref":"$record.id"}},{"field":"name","ne":"x"}]}`:     {"id leads one, but `ne` does not narrow", "z0.Fields"},
+		`{"all":[{"field":"id","ne":{"ref":"$record.id"}},{"field":"name","eq":"x"}]}`:     {`; with z0.Fields("name") in Indexes() of user, name does`, "declare one"},
+		`{"all":[{"field":"id","eq":null},` + record + `]}`:                                {"id leads one, but `eq` to null does not narrow", "z0.Fields"},
+		`{"any":[{"field":"id","eq":{"ref":"$record.id"}},{"field":"name","eq":"x"}]}`:     {"by a field finds its records by no index", turned},
+		`{"all":[{"field":"name","ne":{"ref":"$record.name"}},{"field":"name","eq":"x"}]}`: {`declare one, z0.Fields("name")`, turned},
+	} {
+		var f faults
+		checkReads(&f, cat, []byte(`[{"name":"v","value":{"values":{"resource":"user","field":"id","where":{"field":"id","eq":{"ref":"$record.id"}}}}},`+
+			`{"name":"n","value":{"count":{"resource":"user","where":`+where+`}}}]`), "")
+		if len(f) != 1 || f[0].Code != condition.FaultUnindexedRead || f[0].Field != "/inputs/1" || !strings.Contains(f[0].Detail, want.says) || strings.Contains(f[0].Detail, want.not) {
+			t.Errorf("%s: %+v\nwant one that says %q and not %q", where, f, want.says, want.not)
+		}
+	}
+}

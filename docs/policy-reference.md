@@ -800,11 +800,34 @@ A save of a decision version (a create) first resolves the flows a table names (
 - **A correlated one is refused** at its input, because it runs once for each record of a list. The detail names the resource and the field and how to declare the index (`z0.Fields(...)` in `Indexes()`).
 - **One that reads only the caller and the request is a warning**: it runs once a request.
 - **An allow row of a get or a list** that tests `F in` an uncorrelated list, where `F` leads no index, warns at its `when`.
+- **Where the field leads an index already**, as `id` always does, the detail says that the comparison does not narrow, and declaring an index changes nothing: write the read as below.
 - The check asks the function the store narrows the SQL by, so the two agree. A `path` is narrowed by its walk; one with a `key` is refused unless the resource it walks declares the unique pair of its key and edge (above).
 
 A list binds the members of each uncorrelated list its scope tests, so PostgreSQL answers each branch of an `any` of allow rows by its own index.
 When the column of each branch leads an index, a list reads index entries in proportion to the actor's matches plus one page, not the table.
 z0 claims this work bound; it does not claim to close timing channels (planner statistics, shared buffers).
+
+#### A list by who asks, then the count
+
+"Nobody releases a pay run that has a bill of theirs in it": the lines of the pay run name its bills. Written from the record to who asks, the second input is refused.
+It counts bills by `id` with an `in`, so it would read every bill for each pay run of a list:
+
+```json
+[{"name": "run_bills", "value": {"values": {"resource": "pay_run_line", "field": "supplier_bill_id", "where": {"field": "pay_run_id", "eq": {"ref": "$record.id"}}}}},
+ {"name": "own_bills", "value": {"count": {"resource": "supplier_bill", "where": {"all": [
+  {"field": "id", "in": {"ref": "$input.run_bills"}}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}}}}]
+```
+
+Turned round it is saved, and says the same. The list is of who asks and names no record, so it is read once a request. The count goes by a field of the record with `eq`, and the edge `pay_run_id` leads an index:
+
+```json
+[{"name": "my_bills", "value": {"values": {"resource": "supplier_bill", "field": "id", "where": {"field": "created_by", "eq": {"ref": "$actor.id"}}}}},
+ {"name": "own_bills", "value": {"count": {"resource": "pay_run_line", "where": {"all": [
+  {"field": "pay_run_id", "eq": {"ref": "$record.id"}}, {"field": "supplier_bill_id", "in": {"ref": "$input.my_bills"}}]}}}}]
+```
+
+The row is the same for both: `{"field": "$input.own_bills", "gte": 1}` in a deny row. The save still warns of the list, which reads every bill once a request, until `z0.Fields("created_by")` is in `Indexes()` of the bill.
+With that index the first way is saved too, for its `created_by` narrows then; it reads all the bills of who asks again for each pay run.
 
 These are warnings only:
 

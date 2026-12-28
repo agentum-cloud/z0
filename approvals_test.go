@@ -2927,6 +2927,118 @@ func TestTheSamplesOfThePagesPartTheEditFromTheStep(t *testing.T) {
 	}
 }
 
+// blocksUnder are the JSON blocks of docs/policy-reference.md from the heading on, up to the text until.
+func blocksUnder(t *testing.T, heading, until string) (out []string) {
+	t.Helper()
+	page, err := os.ReadFile("docs/policy-reference.md")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, part, _ := strings.Cut(string(page), "\n"+heading+"\n")
+	part, _, found := strings.Cut(part, until)
+	if !found {
+		t.Fatalf("the page has no %q with %q after it", heading, until)
+	}
+	for _, b := range jsonBlock.FindAllStringSubmatch(part, -1) {
+		out = append(out, b[1])
+	}
+	return out
+}
+
+// SupplierBill, PayRun, PayRunLine, Colleague and Controller are the resources of two samples of docs/policy-reference.md.
+type (
+	SupplierBill struct {
+		Schema
+		indexed bool // its created_by
+	}
+	PayRun     struct{ Schema }
+	PayRunLine struct{ Schema }
+	Colleague  struct{ Schema }
+	Controller struct{ Schema }
+)
+
+func (SupplierBill) Fields() []Field { return []Field{Int("amount")} }
+func (b SupplierBill) Indexes() []Index {
+	if b.indexed {
+		return []Index{Fields("created_by")}
+	}
+	return nil
+}
+func (PayRun) Fields() []Field {
+	return []Field{Enum("status").Values("new", "released").Default("new")}
+}
+func (PayRun) Actions() []Action {
+	return []Action{Act("release").Sets("status", "released").From("new")}
+}
+func (PayRunLine) Fields() []Field { return []Field{String("note").MaxLen(20).Optional()} }
+func (PayRunLine) Edges() []Edge {
+	return []Edge{To("pay_run", PayRun{}), To("supplier_bill", SupplierBill{})}
+}
+func (Colleague) Fields() []Field  { return []Field{String("name").MaxLen(20)} }
+func (Colleague) Actor() bool      { return true }
+func (Controller) Fields() []Field { return []Field{String("note").MaxLen(20).Optional()} }
+func (Controller) Edges() []Edge   { return []Edge{To("user", Colleague{})} }
+
+// payRuns is an application of schemas with the owner n-alice, everything open but what entries say of a resource.
+func payRuns(t *testing.T, schemas []Interface, entries ...string) *apFix {
+	t.Helper()
+	opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com"), seedOf(entries...)}
+	a, err := newEnv(envOf("Z0_OWNER", "n-alice"), schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after(t, a.Close)
+	return &apFix{t, a}
+}
+
+// payRunTable is the entry of the table of pay_run with the inputs and a deny row, beside one that lets everybody do everything.
+func payRunTable(inputs, deny string) string {
+	return `{"name":"pay-runs","resource":"pay_run","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"inputs":` + inputs + `,"rows":[` + allowRow + `,` + deny + `]}}`
+}
+
+// The pair of the page of a read by a field that leads an index already: the first is refused in words that ask for no index on that field, and the second is
+// saved, with the one warning the page speaks of, and keeps a pay run from whoever wrote a bill in it.
+func TestTheSampleOfAListByWhoAsks(t *testing.T) {
+	t.Parallel()
+	pair := blocksUnder(t, "#### A list by who asks, then the count", "These are warnings only:")
+	if len(pair) != 2 {
+		t.Fatalf("%d blocks, want the read before and after", len(pair))
+	}
+	const deny = `{"key":"not-your-own-bills","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","eq":"release"},{"field":"$input.own_bills","gte":1}]}}`
+	f := payRuns(t, []Interface{SupplierBill{}, PayRun{}, PayRunLine{}}, firstTable("supplier_bill", "all", ""), firstTable("pay_run_line", "all", ""), payRunTable(pair[1], deny))
+	var rules struct{ Items []struct{ ID string } }
+	if _, b := f.do(apAlice, "GET", "/decisions?resource=pay_run", ""); json.Unmarshal([]byte(b), &rules) != nil || len(rules.Items) != 1 {
+		t.Fatalf("the rule of the pay run: %s", b)
+	}
+	save := func(inputs string) (int, string) {
+		var entry struct{ Table json.RawMessage }
+		if err := json.Unmarshal([]byte(payRunTable(inputs, deny)), &entry); err != nil {
+			t.Fatal(err)
+		}
+		return f.do(apAlice, "POST", "/decision_versions", `{"decision_id":"`+rules.Items[0].ID+`","table":`+string(entry.Table)+`}`)
+	}
+	code, b := save(pair[0])
+	mustHave(t, "the read before", code, b, 422, "unindexed_read", "/inputs/1", "id leads one, but `in` does not narrow", `z0.Fields(\"created_by\")`, "A list by who asks, then the count")
+	if strings.Contains(b, "declare") {
+		t.Errorf("the refusal advises an index that is there: %s", b)
+	}
+	code, b = save(pair[1])
+	if mustHave(t, "the read after", code, b, 201, `"field":"/inputs/0"`); strings.Count(b, `"unindexed_read"`) != 1 {
+		t.Errorf("the read after is warned of otherwise than once, for its list: %s", b)
+	}
+	// with the index that the page names the first way is in force from the first start, and nothing is warned of
+	indexed := payRuns(t, []Interface{SupplierBill{indexed: true}, PayRun{}, PayRunLine{}}, firstTable("supplier_bill", "all", ""), firstTable("pay_run_line", "all", ""), payRunTable(pair[0], deny))
+	if code, b = indexed.do(apAlice, "GET", "/decision_versions?limit=100", ""); code != 200 || !strings.Contains(b, `"run_bills"`) || strings.Contains(b, "unindexed_read") {
+		t.Errorf("the read before, with the index: %d %s", code, b)
+	}
+	bill, run := f.make(apBob, "/supplier_bills", `{"amount":5}`), f.make(apCarol, "/pay_runs", `{}`)
+	f.make(apCarol, "/pay_run_lines", `{"pay_run_id":"`+run+`","supplier_bill_id":"`+bill+`"}`)
+	code, b = f.do(apBob, "POST", "/pay_runs/"+run+"/release", "", "If-Match", `"1.z0"`)
+	mustHave(t, "a pay run with a bill of who asks", code, b, 403, "not-your-own-bills")
+	code, b = f.do(apDave, "POST", "/pay_runs/"+run+"/release", "", "If-Match", `"1.z0"`)
+	mustHave(t, "a pay run with none of who asks", code, b, 200)
+}
+
 // Who wrote a record beside its first and its last hand is in no answer, so a count that asks it is told to nobody.
 // Law: Controls.masked_field_tells
 func TestACountOfWhatSomebodyWroteIsNotTold(t *testing.T) {
