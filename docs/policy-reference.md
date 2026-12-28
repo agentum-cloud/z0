@@ -1144,6 +1144,16 @@ A read that cites the request has the control once the votes allow it, and the c
 - `name`, and `sets`, the field it moves;
 - the `decision` and the `row` that the 403 of the same request names, so a client can say who may: `only-an-owner-approves`. The row is `default` where every row is false.
 
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/refusal-still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/refusal-still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/refusal-dark.webp">
+  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/refusal-light.webp" width="600"
+    alt="A refusal names its rule. Bob&#39;s page of an invoice says: not possible for you now, Approve: Only an owner. He presses Read the rule, and its line is marked.">
+</picture>
+
+In the film Lan lets Bob read the rules, which a new application does not.
+
 **It grants nothing, and tells nothing new.** A step stands there only where what the caller may read settles which row refuses it. Whether it stands there says no more than they could compute.
 
 - It is left out where a row that has a part in the answer hangs on a hidden field, on a shown one that is empty and may be hidden, or on a read of other records that they could not make themselves.
