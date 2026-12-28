@@ -39,6 +39,9 @@ func newToken(prefix string) (token, digest string) {
 	return token, z0.DigestOf(token)
 }
 
+// claimKeyScopes is the claim of a person's own login with the scopes that its row keeps, separated by spaces: those a key which it makes may have.
+const claimKeyScopes = "key_scopes"
+
 // list is a list of names as a column holds it: separated by single spaces, never NULL (an empty list is "").
 func list(names []string) string { return strings.Join(names, " ") }
 
@@ -80,7 +83,7 @@ const touchKey = `UPDATE api_keys SET last_used_at = now() WHERE id = (SELECT id
 // before or by ONE indexed SELECT; there is no cache, so a revoked token stops at once. A pool or context error is returned as it is
 // (z0 answers 503): never anonymous. A token issued to an OAuth client and a key have CheckScopes set: z0 holds them to the scopes the user consented to or the minter chose. A person's own login carries no scope names (the row keeps the list for the trigger that bounds a key) and is not checked: the table alone judges it, by every release from its sign-in on. The one exception is a login that a release up to v0.8.0
 // issued: it is held to its list until its next refresh. The Principal of a client's token has the scopes and audiences of the row as they are, and Claims "token_kind"
-// ("access" or "key"), "token_id", "exp" (Unix seconds; absent for a key that does not expire) and, for an access token, "auth_time" (Unix seconds) and "amr". Its Kind: an access token has the kind
+// ("access" or "key"), "token_id", "exp" (Unix seconds; absent for a key that does not expire) and, for an access token, "auth_time" (Unix seconds) and "amr", and, for a person's own login, "key_scopes", those a key of it may have. Its Kind: an access token has the kind
 // and the Via its row stores (a login's is a person's, with no Via; a row that stores any other word is refused and logged); a key has the kind its minter gave it, agent or service (an agent key has Via, its id); a key minted before the kind existed is
 // [z0.KindUnknown] until it is minted again. A client's token that holds the scope openid also holds the scopes of the two routes of /userinfo
 // (OpenID Connect Core 5.3: the rule is OpenID's, so it is derived here, in one place, and stored nowhere: the token response, the
@@ -130,6 +133,9 @@ func (m *Identity) principal(ctx context.Context, token string) (z0.Principal, e
 		}
 		// Law: ScopeCheck.issued_token_always_checked
 		claims := map[string]any{"token_kind": tokenKindAccess, "token_id": id, "auth_time": authTime.Unix(), "amr": amr, "client_id": clientID, "exp": expires.Unix()}
+		if unchecked { // what a key of this login may have, which its Scopes do not say: for the words of a refusal alone (beyondLogin)
+			claims[claimKeyScopes] = scopeList
+		}
 		if clientID == "" { // sid: the family of a login's token, the id of its session record (the Hook of Session: the caller's own session needs no step-up); a client's family has no record
 			claims["sid"] = family
 		}

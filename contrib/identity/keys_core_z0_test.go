@@ -77,7 +77,7 @@ func TestAStaleLoginGetsTheStepUpOnCreateAndActivateButTheRowsAreFirst(t *testin
 
 // The trigger holds a key within its minter's token, in the write's transaction: a create whose audience is not the token's, whose scope the
 // token lacks, or that names identity:keys (a scope that no longer exists, whoever holds it) is a 422 and makes no key; the activate meets
-// the same function but holds no bound. The Hook has no copy of the bound.
+// the same function but holds no bound. The Hook says which scope or address it is, and the trigger is what holds it.
 func TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
@@ -348,5 +348,42 @@ func TestTheScopeIdentityKeysIsInNoList(t *testing.T) {
 	c, doc, _ := r.do(t, "GET", "/openapi.json", s(tk, "access_token"), "")
 	if raw := toJSON(doc); c != 200 || strings.Contains(raw, "identity:keys") || !strings.Contains(raw, "api_keys:create") {
 		t.Errorf("the OpenAPI document: %d, holds identity:keys %v, holds api_keys:create %v", c, strings.Contains(raw, "identity:keys"), strings.Contains(raw, "api_keys:create"))
+	}
+}
+
+// A key asked for with a scope or an address that the login has not says which, and what the login has: its own, and nothing of whether there is such a scope.
+func TestAKeyRefusedForAScopeSaysWhichAndWhatTheLoginHas(t *testing.T) {
+	t.Parallel()
+	r := mintRig(t, "", "")
+	annID, tk := r.user(t, "ann@example.com")
+	acc := s(tk, "access_token")
+	refused := func(scopes, audience, field string, says ...string) {
+		t.Helper()
+		c, out, _ := r.do(t, "POST", "/api_keys", acc, `{"name":"k","kind":"agent","scopes":"`+scopes+`","audience":"`+audience+`"}`)
+		text := toJSON(out)
+		if c != 422 || !strings.Contains(text, `"field":"`+field+`"`) || strings.Contains(text, "no longer valid") {
+			t.Errorf("%s for %s: %d %s, want a 422 at %s", scopes, audience, c, text, field)
+		}
+		for _, want := range says {
+			if !strings.Contains(text, want) {
+				t.Errorf("%s for %s: %s, want %q in it", scopes, audience, text, want)
+			}
+		}
+	}
+	// the login of a person has every scope that the app has: one that is no scope at all is told alike
+	refused("notes:fly", resource, "/scopes", "notes:fly", "notes:list")
+	// a resource that is written wrong has none beside it, and the list is cut: the way to its scopes is said before that
+	refused("note:read", resource, "/scopes", "note:read", "/catalogue.json?resource=")
+	refused("notes:read", resource+" https://other.example", "/audience", "https://other.example", resource)
+	// a login that a release of before narrowed
+	if _, err := r.pool.Exec(context.Background(), `UPDATE token SET whole = NULL, scopes = 'api_keys:activate api_keys:create notes:list' WHERE actor_id = $1 AND kind = 'access'`, annID); err != nil {
+		t.Fatal(err)
+	}
+	refused("notes:list notes:read notes:fly", resource, "/scopes", "notes:read", "notes:fly", "notes:list, api_keys:activate, api_keys:create") // (those of the same list first)
+	if n := r.count(t, `SELECT count(*) FROM api_keys`); n != 0 {
+		t.Errorf("%d keys made by refused requests", n)
+	}
+	if c, out, _ := r.do(t, "POST", "/api_keys", acc, keyBody("agent", "notes:list")); c != 201 { // the control
+		t.Errorf("a key within the login: %d %v", c, out)
 	}
 }

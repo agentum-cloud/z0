@@ -47,6 +47,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `open` of `/mcp` says what to open in place of an answer that is too long, and what it says fits ([docs/mcp.md](docs/mcp.md#2-two-tools)): of `/openapi.json` and of the catalogue the rows of one resource, `/catalogue.json?resource=<name>`, with the href of each where it has them. It advised a smaller limit of every document.
   Of the rows of one resource it leaves out the schemas of the answers and the table of the problems where they are too long, and names both in `cut`. So an agent reads there how a rule and a flow are written, which no answer gave it. No answer has escapes of HTML in it any more (`\u0026` for `&`).
 - How deep the conditions of a rule may nest is said where one is written ([docs/policy-reference.md](docs/policy-reference.md#what-is-refused-when-the-document-is-read)): in the schema of a table and of a flow, and in the words for an AI in z0 UI. The refusal names the row or the input that is too deep, by its pointer, and how to write it flatter. What is refused is the same.
+- `contrib/identity`: `POST /api_keys` with a scope or an address that the caller's login has not says which, where the scopes stand, and what that login has (Experimental, [docs/identity.md](docs/identity.md#making-a-key)): 422 `hook_refused`, with `/scopes` or `/audience` in `errors`. It was 422 `database_refused`, "the minter's token is no longer valid". It is said before the rows of `api_key` are asked, as the other faults of a key are.
+  The Principal of a person's own login has the claim `key_scopes`, the scopes that a key of it may have.
 
 ### Database
 

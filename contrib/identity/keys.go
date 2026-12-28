@@ -4,8 +4,10 @@
 package identity
 
 import (
+	"cmp"
 	"context"
 	"errors"
+	"slices"
 	"strings"
 	"time"
 
@@ -117,6 +119,46 @@ func (k APIKey) Hook() z0.Hook {
 	}
 }
 
+// beyondLogin says which scopes and addresses the key rec asks for that the login which makes it has not, and what that has: whoever asks is told of their own
+// login which to leave out. It decides nothing: the trigger api_keys_minter_check holds the bound in the write, on the row of the token, and refuses what is
+// left, a token that has ended among it.
+func beyondLogin(p z0.Principal, rec map[string]any) (errs []error) {
+	scopes := p.Scopes
+	if !p.CheckScopes {
+		kept, mine := p.Claims[claimKeyScopes].(string)
+		if !mine { // a Principal that another verifier made
+			return nil
+		}
+		scopes = strings.Fields(kept)
+	} else if !slices.Contains(scopes, "api_keys:create") { // it makes no key at all: core's 403 says so
+		return nil
+	}
+	for _, of := range []struct {
+		field, what string
+		has         []string
+	}{{"scopes", "scope", scopes}, {"audience", "address", p.Audience}} {
+		has := slices.Clone(of.has)
+		lacks := slices.DeleteFunc(strings.Fields(asString(rec[of.field])), func(one string) bool { return slices.Contains(has, one) })
+		if len(lacks) == 0 {
+			continue
+		}
+		far := func(one string) int { // 0 of a resource that is asked for: those come first, for a long list is cut
+			of, _, _ := strings.Cut(one, ":")
+			if slices.ContainsFunc(lacks, func(l string) bool { return strings.HasPrefix(l, of+":") }) {
+				return 0
+			}
+			return 1
+		}
+		slices.SortStableFunc(has, func(a, b string) int { return cmp.Compare(far(a), far(b)) })
+		detail := "a key has no " + of.what + " that the login which makes it has not. Not of this login: " + strings.Join(lacks, ", ") + ". "
+		if of.field == "scopes" { // (before what may be cut)
+			detail += "Each operation of /catalogue.json?resource=<name> says its scope. "
+		}
+		errs = append(errs, z0.FieldError{Field: "/" + of.field, Code: "invalid", Detail: detail + "It has: " + cmp.Or(strings.Join(has, ", "), "none")})
+	}
+	return errs
+}
+
 // mint fills a create (the caller passed Hook's gate) and refuses what the columns do not: a key with no kind, too long a list, an end not in
 // the future or later than the longest life.
 func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, kind string) error {
@@ -133,6 +175,7 @@ func (k APIKey) mint(ctx context.Context, p z0.Principal, rec map[string]any, ki
 	if a, _ := rec["audience"].(string); len(strings.Fields(a)) > maxKeyAudience {
 		errs = append(errs, z0.FieldError{Field: "/audience", Code: "too_many", Detail: "a key has at most 8 addresses"})
 	}
+	errs = append(errs, beyondLogin(p, rec)...)
 	ttl := k.ttl
 	if ttl == nil {
 		ttl = newMaxKeyTTL(90 * day)

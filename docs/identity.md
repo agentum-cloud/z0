@@ -231,13 +231,14 @@ The refusals are core's, in this order:
 
 1. **400** for a body that is not the resource's: a `kind` that is neither word, a member the Hook sets, a malformed list.
 2. **422** from the Hook: a missing `kind` (naming `/kind`), more than 32 scopes or 8 addresses, an `expires_at` that is past or later than `identity.api_key.max_ttl`.
+   So is a scope or an address that the caller's own login has not: `errors` names which, at `/scopes` or `/audience`, and what that login has. It says nothing of whether there is such a scope.
 3. **403** from the rows of `api_key`, `key-limit` among them.
 4. **403** for a token that is not a person's own login: a key, a connector's token, a token that acts through an agent,
    a minter that is not a person making a key of another kind, or a `z0.Do` of a module.
 5. **401** `insufficient_user_authentication` (`max_age="600"`) for a person's login older than 10 minutes, a refresh included.
    The rows come first, so a deny row is the 403 of the row, never the step-up.
-6. **422** from the trigger `api_keys_minter_check`, in the write's transaction: a scope or an audience the minter's token lacks,
-   `identity:keys` (it exists no more), and a minter that is gone.
+6. **422** `database_refused` from the trigger `api_keys_minter_check`, in the write's transaction, which holds the bound of 2 whatever the Hook said:
+   `identity:keys` (it exists no more), and a minter that is gone meanwhile.
 
 A minter that is not a person (an agent making an agent key, a service a service key) has no login to be fresh and is asked for none. Where the rows allow it, its key is 201, `pending`, with no `digest`.
 
@@ -1080,7 +1081,7 @@ A database outage is the error itself (503), never anonymous.
 A row that needs `token_kind` sees none (the direct row: [oidc README](../contrib/identity/oidc/README.md), "The Principal").
 
 That holds for any verifier, not only `oidc`. `Linked` copies the Claims and drops the names z0 keeps for itself (`oidc.OwnClaims`):
-`token_kind`, `token_id`, `sid`, and the names of a flow run's token, `run_id`, `key`, `node` and `trigger_key`.
+`token_kind`, `token_id`, `sid`, `key_scopes`, and the names of a flow run's token, `run_id`, `key`, `node` and `trigger_key`.
 So a verifier of your own cannot pass a sign-in off as the module's login or a run's token, nor the provider's own session (`sid`) for the module's login family.
 
 **Several providers.** Call `Linked` once for each provider (Google and Microsoft, say). The module keeps every wrapped verifier for the proofs of a link and accepts a proof when one of them verifies it, so a person may link a pair of each.

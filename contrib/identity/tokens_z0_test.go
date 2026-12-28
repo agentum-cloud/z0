@@ -786,7 +786,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		if identity.Owns(tok) {
 			return r.m.Verify(ctx, tok)
 		}
-		return z0.Principal{Actor: mallory, Scopes: []string{"api_keys:create", "api_keys:activate"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person, so the trigger's claim check is what refuses it
+		return z0.Principal{Actor: mallory, Scopes: []string{"api_keys:create", "api_keys:activate", "notes:read"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person who has the scope, so the trigger's claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID, "auth_time": time.Now().Unix()}}, nil
 	}
 	app, err := identity.NewApp(append(r.m.Resources(), Note{}), r.m.Plugin(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")) // the rows are in force: the rig's app took the seed
