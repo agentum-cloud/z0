@@ -196,6 +196,22 @@ describe('the trail of a record', () => {
     expect(asked.filter(({ path }) => path === '/audits').map(({ href }) => href)).toEqual([`/audits?resource=order&record_id=${id}&sort=-created_at&limit=20`])
   })
 
+  it('names the agent that somebody acted through, to whoever may read its name', async () => {
+    const KEY = 'cccccccc-1111-4000-8000-000000000000'
+    const via = [entry(3, { op: 'patch', action: 'pay', created_kind: 'agent', created_via: KEY })]
+    const keyed = (mayRead: boolean) => (asked: Asked): Answer => {
+      if (asked.path === '/catalogue.json') return { body: { resources: [{ name: 'user', actor: true }, { name: 'api_key', actor: true }], operations: [{ id: 'list_users', name: 'list', resource: 'user', path: '/users' }, { id: 'list_api_keys', name: 'list', resource: 'api_key', path: '/api_keys' }] } }
+      if (asked.path === '/api_keys') return collectionOf('/api_keys', [{ name: 'name', type: 'string' }], mayRead ? [{ id: KEY, name: 'Claude' }] : [])
+      return kept(via)(asked)
+    }
+    for (const [mayRead, said] of [[true, /^Pay · Bob, through the agent Claude, /], [false, /^Pay · Bob, through an agent, /]] as const) {
+      open(keyed(mayRead), ['/audits', '/users', '/api_keys'])
+      const list = await screen.findByRole('list', { name: 'What happened' })
+      await waitFor(() => { expect(within(list).getByRole('listitem').textContent).toMatch(said) })
+      cleanup()
+    }
+  })
+
   it('says in words that a side of a change is hidden', async () => {
     const hidden = { changed: true }
     open(kept([entry(3, { op: 'patch', action: 'pay', changes: { status: [hidden, 'paid'], total: [10, hidden] } }), entry(2, { op: 'patch', changes: { status: [hidden, null], total: hidden } })]), ['/audits', '/users'])

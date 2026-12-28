@@ -202,6 +202,10 @@ An action begins with a press and with nothing else: no address, no `#` and no s
 
 With [`contrib/audit`](audit.md) the page of a record says who did what to it, and when, the newest first: "Approve · Lan, 27 Dec 2026, 14:02", and of an edit which fields changed, from what to what. It is there for whoever may list `/audits`, the owners at first.
 Where [the trail keeps no value](audit.md#hidden-fields) of one side, as of what was there before somebody who may not read the record changed it, the line says "hidden": "Status: hidden → Approved".
+
+What an agent did for somebody names the agent, "Lan, through the agent Claude", where the rules let the reader read its name, and else says "through an agent".
+With the rule that `contrib/identity` brings, a key is shown to the person it was made for and to nobody else, not even an owner.
+
 The page of anybody else asks for nothing and does not say that there is a trail. A value stands there only when the page shows the person that field too, and a long text, a file or another record is said by the name of its field.
 
 ## Rules and approvals
