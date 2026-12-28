@@ -71,11 +71,13 @@ function Yes({ next }: { next: Next }) {
 function useMore() {
   const box = useRef<HTMLDivElement>(null)
   const [more, setMore] = useState(false)
+  const [long, setLong] = useState(false)
   const [foot, setFoot] = useState(0)
   useLayoutEffect(() => {
     const element = box.current
     if (element === null) return undefined
     const measure = () => {
+      setLong(element.scrollHeight - element.clientHeight > 1)
       setMore(element.scrollHeight - element.scrollTop - element.clientHeight > 1)
       setFoot(element.querySelector<HTMLElement>('[data-slot="alert-dialog-footer"]')?.offsetHeight ?? 0)
     }
@@ -88,7 +90,7 @@ function useMore() {
       element.removeEventListener('scroll', measure)
     }
   }, [])
-  return { box, more, foot }
+  return { box, long, more, foot }
 }
 
 interface QuestionProps {
@@ -100,7 +102,7 @@ interface QuestionProps {
 }
 
 export function Question({ saying: { title, body, away, next }, onAway, onClosed }: QuestionProps) {
-  const { box, more, foot } = useMore()
+  const { box, long, more, foot } = useMore()
   return (
     <AlertDialog open onOpenChange={onAway}>
       <AlertDialogContent
@@ -127,8 +129,9 @@ export function Question({ saying: { title, body, away, next }, onAway, onClosed
         <AlertDialogFooter className={cn('sticky -bottom-px -mx-6 min-w-0 items-stretch rounded-b-lg border-t border-transparent bg-background px-6 pt-2 pb-6 sm:items-center *:[button]:h-auto *:[button]:min-h-9 *:[button]:min-w-0 *:[button]:wrap-anywhere *:[button]:whitespace-normal', more && 'border-border')}>
           <AlertDialogCancel>{away}</AlertDialogCancel>
           {next !== undefined && <Yes next={next} />}
-          {more && (
-            <p aria-hidden="true" className="flex items-center gap-1 text-xs text-muted-foreground sm:order-first sm:mr-auto">
+          {/* (its place is kept at the end too: a foot that grows would lie over what has just taken the focus) */}
+          {long && (
+            <p aria-hidden="true" className={cn('flex items-center gap-1 text-xs text-muted-foreground sm:order-first sm:mr-auto', !more && 'invisible')}>
               <ChevronDown className="size-3.5" />
               {t('question.more')}
             </p>

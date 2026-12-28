@@ -208,11 +208,11 @@ for (const [where, size] of [['a low window of a phone', { width: 390, height: 5
     const count = await question.getByRole('button').count()
     for (let i = 0; i < count; i++) {
       await page.keyboard.press('Tab')
-      const under = await question.evaluate((of) => {
+      const under = () => question.evaluate((of) => {
         const [now, foot] = [document.activeElement, of.querySelector('[data-slot="alert-dialog-footer"]')]
         return now !== null && foot !== null && !foot.contains(now) && now.getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 1 ? now.textContent : ''
       })
-      expect(under).toBe('')
+      await expect.poll(under).toBe('') // (asked again: the WebKit of Linux moves the box to what has the focus with the next frame)
     }
   })
 }
