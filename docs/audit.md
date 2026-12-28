@@ -132,7 +132,8 @@ They never read the old value of what they patch, nor what a Hook made of it. A 
 
 Decide it before you apply the `z0_audit()` that keeps what was sent: a row is never edited, so a value that is in one leaves it only by [an erase of its record](#who-may-read-it).
 
-- **A field**: declare it [`Secret()`](schema.md#secret), or leave it out of the `fields` of a row that reads the resource.
+- **A field**: leave it out of the `fields` of each row by which its writers read the resource. The trail then has its name and not its value.
+- **A new field, or one that has no value yet**, can be [`Secret()`](schema.md#secret). Not one that has values: they are not sealed by the declaration, and each record with one can no longer be changed.
 - **A resource, out of the trail**: name it among those left out, in `audit.SQL` and in `audit.Of`, and drop the trigger it has.
 - **A resource, from some readers**: a deny row in the table of `audit`, on its field `resource`.
 

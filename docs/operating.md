@@ -413,6 +413,7 @@ It is no answer to these:
 
 - The start refuses a rule that lets a visitor in where nobody signs in, unless the address is this machine's own.
 - It refuses a new owner in `Z0_OWNER` whose account cannot be one, a record of the seed that a first install cannot make, and what a plugin asks in its `Bind` and `Start`.
+- The audit trail is of that last kind: `check` says nothing of a trigger or a `z0_audit()` that is missing or old. The start says it, or refuses with [`audit.Required()`](audit.md).
 - What the records hold: a value of a status that is gone, above.
 - A resource that is closed because no table of it is in force: that may be meant.
 

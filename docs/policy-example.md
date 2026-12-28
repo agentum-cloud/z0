@@ -168,7 +168,9 @@ The rule counts the votes on this run whose `created_by` is in the list of the g
 
 Counted the other way round, the controllers whose `user_id` is in the list of who said yes, the rule says the same, but for a vote with nobody's name on it ([both ways](policy-reference.md#who-wrote-a-record-beside-a-list-of-people)).
 
-The first tables of the approvals let the owners alone vote. These entries of [a seed](policy-reference.md#a-seed-document) let the group read the requests and the votes of a pay run, and vote, and nothing of another operation; an owner of an application that runs saves the same inputs and rows in a new version of each table:
+The first tables of the approvals let the owners alone ask and vote. Whoever is to ask and is no owner needs a row of `approval_request` too: `create`, `get` and `list`, where `operation` is `release_pay_run` and `created_by` is `$actor.id`.
+
+The group votes by rows of its own. These entries of [a seed](policy-reference.md#a-seed-document) let the group read the requests and the votes of a pay run, and vote, and nothing of another operation; an owner of an application that runs saves the same inputs and rows in a new version of each table:
 
 ```json
 [{"name": "controllers-vote", "resource": "approval", "extend": true, "table": {
