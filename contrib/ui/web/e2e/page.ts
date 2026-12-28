@@ -47,6 +47,8 @@ export const test = base.extend<{ watch: Watch }>({
       })
       await use({ forgive: (line) => forgiven.push(line) })
       expect(seen.filter((line) => !(line.startsWith('console: ') && forgiven.some((pattern) => pattern.test(line))))).toEqual([])
+      // a request may still be on its way through a route of the test, whose end is no fault of the page
+      await page.unrouteAll({ behavior: 'ignoreErrors' })
     },
     { auto: true },
   ],
