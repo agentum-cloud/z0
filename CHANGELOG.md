@@ -30,7 +30,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The commands for a change of a resource, in the `README.md` of a new application and in [docs/start.md](docs/start.md#2-say-what-can-happen), wait a second between the migration and the one of the trail. Both could get the same second in their names, and then the order of the two was chance.
   In an application you have, write `sleep 1; ` before `go run ./z0/trail` in its `README.md`.
 - `examples/erp` pays every approved bill that is due within a week. A bill due within a week of the first start of the application was approved and never paid: the weekly run took the bills that a flow on their date had marked, and a date that came due before a flow was in force makes no run.
-  Now the run asks for the bills by their date, and the flow `ap-due`, the action `fall_due` and the field `due` are gone. **Who runs this ERP** puts three versions in force and drops a column ([how](examples/erp/README.md#from-v0100)); the first of the runs after it pays what was left out.
+  Now the run asks for the bills by their date, and the flow `ap-due`, the action `fall_due` and the field `due` are gone. **Who runs this ERP** puts three versions in force and drops a column ([how](examples/erp/README.md#from-v0100)). The next run then pays what was left out: a bill that was paid another way meanwhile is marked paid first.
+- A weekly run of `examples/erp` that meets a bill another run has taken passes over it. It stopped there, and the bills it had taken before were never paid.
 - [The page of flows](docs/flow.md#dates) says which dates a flow leaves out when it is put in force, how to list them and what to do.
 
 ### Database

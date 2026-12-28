@@ -96,8 +96,8 @@ run). Measures it cost:
 | schema Go (`agents.go`) | 105 lines, 4 resources |
 | logic, integration Go, SQL | 0 |
 | seed JSON | 75 lines: 4 tables, 34 rows (agent_profile 8, agent_task 10, outbound_message 14, agent_notice 2), 4 flows (7 steps); 1 flow name in `seed/identity.json`'s `flows-get-users`; on support's `ticket` and `lead` (the agent's suspend and sponsor) 8 inputs and 4 rows, 12 lines; on finance's `payment_run` (case 19) 11 inputs and 8 rows, 19 lines |
-| tests (`agents_test.go`) | 765 lines, including `assist`, `standing`, `admin`, `lists` and case 19's `ledger` (40 lines that make a payment run as finance's tests do) |
-| rows the tests add | owner admin rows on `agent_profile` (create, get), `oauth_client` (get, patch), `user` (disable), `staff_member` (delete), `bank_connection`, `vendor_bill` (get); the actors' ask and vote rows on core's `approval_request` and `approval` |
+| tests (`agents_test.go`) | 729 lines, including `assist`, `standing`, `admin`, `lists` and case 19's `ledger` (40 lines that make a payment run as finance's tests do) |
+| rows the tests add | owner admin rows on `agent_profile` (create, get), `oauth_client` (get, patch), `user` (disable), `staff_member` (delete), `bank_connection`; the actors' ask and vote rows on core's `approval_request` and `approval` |
 
 Wall time (`go test ./z0/app/agents/`, ten tests in parallel, 2026-12-20): 20.7 s.
 

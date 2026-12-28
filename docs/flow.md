@@ -341,10 +341,9 @@ refused on `$old` and `$new` as on `$input`.
 
 **A date that came due before the version was put in force makes no run:**
 
-- **Which.** With the trigger above, in force since 28 December 09:00 (`activated_at` of the flow), every invoice due up to 31 December 09:00, 72 hours later, whenever it is written.
+- **Which.** The trigger above, put in force on 28 December at 09:00 (`activated_at` of the flow): due 31 December 09:00 or earlier, no run, even if written later.
 - **What to do.** List them, `GET /invoices?status=open&due_at_lte=2026-12-31T09:00:00Z` (`activated_at` less the `offset`), and start the flow on each by hand, `POST /flow_runs` with `{"flow_id", "record_id"}`.
-  A second flow, on `invoice.create`, takes those written later.
-- **Each new version draws the line again,** at its own activation. A flow that must leave none out asks for the dates itself: a schedule with an `each` over `{"status": "open", "due_at_lte": {"now": "72h"}}`, whose steps move the record to another status.
+- **Each new version draws the line again,** at its own activation. A flow that must leave none out, those written late too, asks for the dates itself: a schedule with an `each` over `{"status": "open", "due_at_lte": {"now": "72h"}}`, whose steps move the record to another status.
   The weekly payments of `examples/erp` do so.
 
 How it works:

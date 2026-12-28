@@ -112,11 +112,11 @@
 {"name":"ap-weekly-run","title":"Pay the bills of the week","definition":{"trigger":{"schedule":{"cron":"0 9 * * 4","tz":"Europe/Paris"}},"steps":[
  {"stepId":"run","operationId":"create_payment_run","requestBody":{"status":"draft"},"outputs":{"id":"$response.body#/id"}},
  {"stepId":"bills","each":{"operationId":"list_vendor_bills","parameters":{"status":"approved","due_at_lte":{"now":"168h"}}},"steps":[
-  {"stepId":"pay","operationId":"create_payment","requestBody":{"payment_run_id":"$steps.run.id","vendor_bill_id":"$item.id","amount":"$item.amount"}},
-  {"stepId":"take","operationId":"schedule_vendor_bill","parameters":{"id":"$item.id"}}]},
- {"stepId":"submit","when":{"field":"$steps.bills.count","gt":0},"operationId":"submit_payment_run","parameters":{"id":"$steps.run.id"}},
- {"stepId":"approved","when":{"field":"$steps.bills.count","gt":0},"wait":{"record":{"resource":"payment_run","id":"$steps.run.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}},
- {"stepId":"send","when":{"field":"$steps.bills.count","gt":0},"each":{"operationId":"list_payments","parameters":{"payment_run_id":"$steps.run.id"}},"steps":[
+  {"stepId":"pay","operationId":"create_payment","requestBody":{"payment_run_id":"$steps.run.id","vendor_bill_id":"$item.id","amount":"$item.amount"},"expect":["unique_conflict"]},
+  {"stepId":"take","when":{"field":"$steps.pay.code","eq":null},"operationId":"schedule_vendor_bill","parameters":{"id":"$item.id"}}]},
+ {"stepId":"submit","when":{"field":"$steps.bills.count","gt":{"ref":"$steps.bills.failed"}},"operationId":"submit_payment_run","parameters":{"id":"$steps.run.id"}},
+ {"stepId":"approved","when":{"field":"$steps.bills.count","gt":{"ref":"$steps.bills.failed"}},"wait":{"record":{"resource":"payment_run","id":"$steps.run.id"},"until":{"field":"status","eq":"approved"},"timeout":"72h"}},
+ {"stepId":"send","when":{"field":"$steps.bills.count","gt":{"ref":"$steps.bills.failed"}},"each":{"operationId":"list_payments","parameters":{"payment_run_id":"$steps.run.id"}},"steps":[
   {"stepId":"release","operationId":"release_payment","parameters":{"id":"$item.id"}}]}]}},
 {"name":"gl-close","title":"Close the period","definition":{"trigger":{"at":{"resource":"fiscal_period","field":"close_from"},"criteria":{"field":"$input.status","eq":"open"}},"steps":[
  {"stepId":"start","operationId":"start_close_fiscal_period","parameters":{"id":"$input.id"}},

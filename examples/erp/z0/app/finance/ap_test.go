@@ -326,17 +326,17 @@ func TestCase04FirstWeek(t *testing.T) {
 	if _, err := b.Pool.Exec(t.Context(), `UPDATE vendor_bills SET due_at = due_at - interval '4 days' WHERE id = $1`, ten); err != nil { // four days go by
 		t.Fatal(err)
 	}
-	pair := []string{b.startWeek(), b.startWeek()} // the one that comes second finds the bill taken: it has nothing to pay, or stops at its payment
-	b.Eventually("one of the two runs waits for its approval and the other has stopped", func() bool {
-		waits, stopped := 0, 0
+	pair := []string{b.startWeek(), b.startWeek()} // the one that comes second finds the bill taken, and has nothing to pay
+	b.Eventually("one of the two runs waits for its approval and the other has ended", func() bool {
+		waits, ended := 0, 0
 		for _, r := range pair {
 			if b.WaitStatus(r) == "waiting" {
 				waits++
-			} else if s := b.Get(b.Owner(), "/flow_runs/"+r)["status"]; s == "completed" || s == "incident" {
-				stopped++
+			} else if b.Get(b.Owner(), "/flow_runs/"+r)["status"] == "completed" {
+				ended++
 			}
 		}
-		return waits == 1 && stopped == 1
+		return waits == 1 && ended == 1
 	})
 	for _, r := range b.Items(b.sam, "/payment_runs?status=submitted") {
 		if c := b.Move(b.kim, "/payment_runs/"+r["id"].(string), "approve", ""); c != 200 {
@@ -359,5 +359,53 @@ func TestCase04FirstWeek(t *testing.T) {
 	}
 	if len(held) != 3 {
 		t.Errorf("the bank holds %d transfers, want 3: %v", len(held), held)
+	}
+}
+
+// TestCase04RunBesideAnother: a weekly run that meets a bill another run has taken since it listed the bills passes over it and goes on: the bills before
+// and after it are paid by this run, and that one by the other. A run whose every bill was taken asks for no approval. The moment between the list and
+// the payment is made by hand: the bill is approved again while the other run's payment of it is there.
+func TestCase04RunBesideAnother(t *testing.T) {
+	t.Parallel()
+	b := newBooks(t)
+	v := b.vendor("V1")
+	first, taken, last := b.newBill(v, "1.00", "1.00"), b.newBill(v, "2.00", "2.00"), b.newBill(v, "3.00", "3.00") // the order of the list
+	approve := func(paths ...string) {
+		t.Helper()
+		for _, p := range paths {
+			if c, out := cited(b.World, b.kim, p, "approve", "", ""); c != 200 {
+				t.Fatalf("approve %s: %d %v", p, c, out)
+			}
+		}
+	}
+	status := func(s string) {
+		t.Helper()
+		if _, err := b.Pool.Exec(t.Context(), `UPDATE vendor_bills SET status = $2 WHERE id = $1`, taken, s); err != nil {
+			t.Fatal(err)
+		}
+	}
+	approve("/vendor_bills/" + taken)
+	other, _ := b.week()
+	approve("/vendor_bills/"+first, "/vendor_bills/"+last)
+	status("approved")
+	run := b.startWeek()
+	b.Eventually("the run beside it waits for its approval", func() bool { return b.WaitStatus(run) == "waiting" })
+	none := b.startWeek()
+	if got := b.Ends(none); got != "completed" || len(b.Items(b.sam, "/payment_runs?status=submitted")) != 2 {
+		t.Errorf("a run whose one bill was taken: %s; submitted: %v", b.why(none), b.Items(b.sam, "/payment_runs?status=submitted"))
+	}
+	status("scheduled")
+	for _, r := range b.Items(b.sam, "/payment_runs?status=submitted") {
+		approve("/payment_runs/" + r["id"].(string))
+	}
+	for _, bill := range []string{first, taken, last} {
+		if p := b.paid(bill); b.bank.Calls(p["id"].(string)) != 1 || b.Get(b.sam, "/vendor_bills/"+bill)["status"] != "paid" {
+			t.Errorf("the bill %s: %d orders, %v", bill, b.bank.Calls(p["id"].(string)), b.Get(b.sam, "/vendor_bills/"+bill)["status"])
+		}
+	}
+	for _, r := range []string{other, run} {
+		if b.Ends(r) != "completed" {
+			t.Errorf("the run: %s", b.why(r))
+		}
 	}
 }

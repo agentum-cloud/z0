@@ -15,7 +15,7 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
 | integration Go (`finance.go`: the plugin, the bank handler) | 142 |
 | SQL (`finance.sql`) | 132 |
 | seed JSON (`seed/finance.json`) | 130 |
-| tests (`*_test.go`) and the fake bank (`banktest`) | 1312 and 79 |
+| tests (`*_test.go`) and the fake bank (`banktest`) | 1360 and 79 |
 
 `seed/finance.json`: 15 tables, 75 rows (22 deny), 4 flows. Finance's own are 56 rows (11 deny). The rest are other modules' rows appended to
 finance's entries: 11 for ops's order-to-cash and match (5 deny: `ops-po-unmatched`, `ops-receiver-approves`, `ops-po-bill-unlinked`,
@@ -24,7 +24,7 @@ warning was logged at the start.
 
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
-| 4 bills, the weekly run, the bank | data plus integration Go (the bank handler) | ap-weekly-run; four-eyes, approved-bill-kept, amount-is-lines, over-approval-level (no writer's vote), over-weekly-limit; `Min(0)` on the amounts | `TestCase04BillApprovalAndWeeklyRun` 13.1 s, `TestCase04FirstWeek` 45.9 s (with `-race`), `TestCase04BankSendOnce` 13.3 s, `TestCase04BillRules` 7.6 s, `TestBankConnectionOwnerOnly` 7.0 s |
+| 4 bills, the weekly run, the bank | data plus integration Go (the bank handler) | ap-weekly-run; four-eyes, approved-bill-kept, amount-is-lines, over-approval-level (no writer's vote), over-weekly-limit; `Min(0)` on the amounts | `TestCase04BillApprovalAndWeeklyRun` 13.1 s, `TestCase04FirstWeek` 28.8 s and `TestCase04RunBesideAnother` 23.4 s (with `-race`), `TestCase04BankSendOnce` 13.3 s, `TestCase04BillRules` 7.6 s, `TestBankConnectionOwnerOnly` 7.0 s |
 | 5 dunning by due date | data | ar-dunning (`at` due_at + 168h); issued-invoice-frozen, staff-redates | `TestCase05DunningByDueDate` 28.3 s, `TestCase05RedatedInvoice` 28.3 s, `TestDatesBeforeTheActivation` 47.6 s (with `-race`) |
 | 6 close and lock | data plus SQL (the lock, the kept dates, the ledger) | gl-close (`at` close_from), gl-lock; tasks-open, period-locked | `TestCase06CloseAndLock` 12.8 s, `TestJournalEntryBalances` 8.7 s, `TestPeriodLockWaitsForTheLock` 9.6 s |
 | numbering with no gap | SQL | none | `TestNumberingGapFree` 7.9 s, `TestNumberingRollback` 8.5 s |
@@ -52,7 +52,8 @@ warning was logged at the start.
   locks when `$steps.open.first` is NULL.
 - **`each`.** Payroll is in `payroll/README.md`. The weekly run asks for its bills by their date at each run, `{"status": "approved",
   "due_at_lte": {"now": "168h"}}`. A mark set by a flow on that date (`at`) would leave out each bill that is due within a week of the
-  activation of that flow (`docs/flow.md`, "Dates").
+  activation of that flow (`docs/flow.md`, "Dates"). A bill that another run took meanwhile is passed over (`expect: ["unique_conflict"]`), so the
+  run goes on to the others, and one that took none asks for no approval.
 - **The start of the close (case 6).** The close starts on the period's `close_from` (an `at` trigger), not from a list in a step: a
   list step starts no run, so the close by a list would be a schedule plus an `each` over the periods due, with the dates it already ran
   kept apart; the `at` trigger is one run for each period at its date, kept by the engine.

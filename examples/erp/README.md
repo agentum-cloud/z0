@@ -71,18 +71,26 @@ Z0_OWNER=you@example.com,partner@example.com go run . serve
 ### From v0.10.0
 
 There the weekly run paid the bills that a flow on their date, `ap-due`, had marked, and that flow marked none due within a week of the first start of the
-application: such a bill is approved and stays unpaid. While v0.10.0 runs, an owner saves three versions and puts them in force
-([a rule](../../docs/policy-reference.md#changing-a-table), [a flow](../../docs/flow.md#the-seven-resources)), in this order:
+application: such a bill is approved and stays unpaid. Do this while v0.10.0 runs. **Nothing is paid before step 4**, so do that last, on whichever release you are.
 
-1. `ap-due` with the definition `{"steps": [{"stepId": "nothing", "delay": "1s"}]}`: it has no trigger, so nothing starts it.
-2. The table of `vendor_bill` without its row `due`. **Was a bill that stayed unpaid paid another way?** The weekly run would pay it again. Name it in a new row:
-   `{"key": "paid-another-way", "when": {"all": [{"field": "$actor.id", "eq": {"flow": "ap-weekly-run"}}, {"field": "id", "in": ["<bill>"]}]}, "then": {"effect": "deny"}}`.
-3. `ap-weekly-run` with `{"status": "approved", "due_at_lte": {"now": "168h"}}` as the `parameters` of its step `bills`. The next run pays every approved bill that is
-   due within a week, or was. `GET /vendor_bills?status=approved&due_at_lte=<a week from the run>` lists them before.
+1. **See what will be paid.** A member of the staff asks `GET /vendor_bills?status=approved&due_at_lte=<a week from the next run>`; an owner reads no bills, and is answered an empty
+   list. **Is one in it that was paid another way meanwhile?** It would be paid again: note its id for step 3.
+2. An owner puts in force a version of the flow `ap-due` ([how](../../docs/flow.md#the-seven-resources)) with the definition `{"steps": [{"stepId": "nothing", "delay": "1s"}]}`:
+   it has no trigger, so nothing starts it.
+3. An owner puts in force the table of `vendor_bill` ([how](../../docs/policy-reference.md#changing-a-table)) that the new release has in `z0/app/finance/seed/finance.json`. For the bills you
+   noted, add this row to it, and then make the actions `schedule` and `pay` on each, as an owner:
+   `{"key": "paid-another-way", "when": {"all": [{"field": "$actor.owner", "eq": true}, {"field": "$request.kind", "eq": "person"}, {"field": "$request.action", "in": ["get", "schedule", "pay"]}, {"field": "id", "in": ["<bill>"]}]}, "then": {"effect": "allow"}}`.
+   The bill is `paid` then, with no order to the bank, and no later version of a rule pays it again. The list of step 1 no longer has it.
+4. An owner puts in force the definition of `ap-weekly-run` of the same file. The next run pays what the list of step 1 shows, with no new release.
 
-The bills are paid from step 3 on, with no new release. The new one has no field `due`: when its `check` names no rule and no flow, stop v0.10.0, apply
-`ALTER TABLE vendor_bills DROP COLUMN due;` with the rest of the migration ([the changelog](../../CHANGELOG.md), "Database"), and start it. A payment run that
-waits for its approval goes on.
+Then the new release, which has no field `due`:
+
+1. Have the payment runs that wait approved, until their flow runs have ended: `check` names a flow that has one.
+2. Write the migration. In v0.10.0: `go run . migrate diff -dir ../erp-migrations base`. Then in the new release, with the same directory: `go run . migrate diff -dir ../erp-migrations week`. Both need
+   `Z0_DEV_DATABASE_URL`, an empty database.
+3. Stop v0.10.0, apply the file `*_week.sql` alone, and see that `go run . check` says that the program fits. Then start it.
+
+If it says that the table of `vendor_bill` is saved and not in force, that is the one without the row of step 3: the row has done its work, and either may be in force.
 
 ### Look at it: z0 UI at /app
 
