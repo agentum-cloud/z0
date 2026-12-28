@@ -133,7 +133,7 @@ func WithIdleInTransactionTimeout(d time.Duration) Option { return func(c *confi
 // of a word (a title case, a final sigma), no article dropped, and no composed form at the end, which joins a Korean letter with the one after
 // it. New runs it on a few fixed texts and refuses one that does not hold to this there. The folded text is stored: after a change of the fold the stored texts of
 // a field are the old ones, so a search finds by the old rule, until [App.RefoldSearch] writes them again (once every replica runs the new
-// release). A nil fold keeps the default. Experimental.
+// release). A nil fold keeps the default.
 func WithSearchFold(fold func(string) string) Option { return func(c *config) { c.searchFold = fold } }
 
 // maxFoldGrowth is how much longer than its text a fold's answer may be: the widest growth of the default (one letter of Unicode

@@ -69,8 +69,8 @@ type Plugin struct {
 	// Runners, Lease or Attempts): it is only this authority. A Need of a Handler names a resource of the app and a write operation or the
 	// name of an action the resource declares.
 	Handler Handler
-	// Routes are the routes the plugin serves itself, each declared with its operationId, its way of authenticating and its OpenAPI entry
-	// (Experimental): the one way to mount an http.Handler (see [Route]).
+	// Routes are the routes the plugin serves itself, each declared with its operationId, its way of authenticating and its OpenAPI entry:
+	// the one way to mount an http.Handler (see [Route]).
 	Routes []Route
 	// Settings register the plugin's settings; every key begins with Name and a dot. A bad declaration or a key given twice, by
 	// one plugin or two, is refused by [New] and by [Run] (exit 2). Without a settings module every [Setting.Get] answers its default.

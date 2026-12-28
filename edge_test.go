@@ -1666,6 +1666,42 @@ func TestRefFilterSaysWhereItsChoicesAre(t *testing.T) {
 	})
 }
 
+// TestTheOpenAPISaysWhereTheChoicesOfARefFilterAre: the parameters of the list have, as x-z0-options, what the search control says of the same filter to
+// whoever may list every target, whoever reads the document; a parameter that is no edge has none.
+func TestTheOpenAPISaysWhereTheChoicesOfARefFilterAre(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		code, _, body := hdo(t, "GET", refApp(t, mk, personCreates)+"/openapi.json", "", bearerOf("person")...) // no row lets a person list a supplier
+		var doc struct {
+			Paths map[string]map[string]json.RawMessage
+		}
+		var list struct {
+			Parameters []map[string]any
+		}
+		if err := json.Unmarshal([]byte(body), &doc); err != nil || code != 200 {
+			t.Fatalf("%d %v", code, err)
+		}
+		if err := json.Unmarshal(doc.Paths["/payables"]["get"], &list); err != nil {
+			t.Fatal(err)
+		}
+		got := map[string]any{}
+		for _, p := range list.Parameters {
+			if o, has := p["x-z0-options"]; has {
+				got[p["name"].(string)] = o
+			}
+		}
+		want := map[string]any{"supplier_id": supplierPick, "supplier_id_in": supplierPick, "depot_id": depotPick, "depot_id_in": depotPick, "region_id": regionPick, "region_id_in": regionPick}
+		for name, o := range want {
+			if !reflect.DeepEqual(got[name], o) {
+				t.Errorf("%s: x-z0-options %v, want %v", name, got[name], o)
+			}
+		}
+		if got["total"] != nil || got["limit"] != nil {
+			t.Errorf("a parameter that is no edge has choices: %v", got)
+		}
+	})
+}
+
 // TestARefFilterOffersNoChoicesOfATargetThePersonCannotList: the person's rows give no list of the suppliers, so the filters on the supplier
 // have no options and name no search (the others keep theirs); and the plain JSON list is as before.
 func TestARefFilterOffersNoChoicesOfATargetThePersonCannotList(t *testing.T) {

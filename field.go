@@ -219,7 +219,7 @@ func (b *FieldBuilder) Filter() *FieldBuilder { b.f.Filter = true; return b }
 // name_fold, with an index of the PostgreSQL extension pg_trgm (`z0 migrate diff` and `ddl` write its CREATE EXTENSION), written in the
 // transaction of every write of the field; the folded text is in no answer, event, export or document. White space at the two ends of the
 // typed text is left out, a text that folds to nothing is no filter, and a record that hides the field (a mask) never matches. It is an
-// error of the schema on a Secret, an [Enum] or any other type. Experimental.
+// error of the schema on a Secret, an [Enum] or any other type.
 func (b *FieldBuilder) Search() *FieldBuilder { b.f.Search = true; return b }
 
 // Sort lets a list be sorted by the field, and gives it an index. Only a required Int, Time, Date or Decimal can be sorted.
@@ -291,7 +291,6 @@ func (b *FieldBuilder) Generated() *FieldBuilder { b.f.Generated, b.f.Optional =
 // {"fold":[{"ref":"$record.title"}]}, the app's fold of a String field ([WithSearchFold]), which z0 writes with every write of the record,
 // and which each start writes again on every row where it differs (its field changed, or an existing column became it).
 // `z0 migrate diff` writes the column and SET EXPRESSION when expr changes; an existing column cannot become one of SQL (declare a new field).
-// Experimental.
 func (b *FieldBuilder) GeneratedAs(expr string) *FieldBuilder {
 	b.f.GeneratedAs = expr
 	return b.Generated()
@@ -302,7 +301,7 @@ func (b *FieldBuilder) GeneratedAs(expr string) *FieldBuilder {
 // database named by the constraint, <plural>_<field>_check. Unknown passes, as in SQL: a NULL field never breaks it. It reads the record
 // alone, as GeneratedAs does, and no Secret field; on a Private resource a field with a Pattern or an Enum has a check already, and an
 // Unstored resource has no table to hold it. `z0 migrate diff` adds it with ALTER TABLE, which reads the whole table and fails when a row
-// breaks it. Its refusal tells the writer whether its condition holds, so a Check should not read a field the app masks. Experimental.
+// breaks it. Its refusal tells the writer whether its condition holds, so a Check should not read a field the app masks.
 func (b *FieldBuilder) Check(cond string) *FieldBuilder { b.f.CheckExpr = cond; return b }
 
 // HookSet says the Hook of the resource gives the field its value when a record is created (a key it makes, a number it draws): the
@@ -350,7 +349,7 @@ func (b *FieldBuilder) HintOf(digest string, n int) *FieldBuilder {
 // with no Via, as the activate) draws a new value and moves the digest it replaces here, so the old value still opens for the time the
 // window setting says (a Duration, Min 0; 0 means the old value stops at once), counted from the instant of the request. It is Optional
 // and Secret (no answer, event or export holds it), a body that names it is 400 generated, and a second regenerate replaces it at
-// once. A Digest field with a PreviousOf field needs an [UntilOf] field. Experimental.
+// once. A Digest field with a PreviousOf field needs an [UntilOf] field.
 func (b *FieldBuilder) PreviousOf(digest string, window *Setting[time.Duration]) *FieldBuilder {
 	if window == nil {
 		b.err = errors.New("PreviousOf needs the Setting of the window")
@@ -362,14 +361,14 @@ func (b *FieldBuilder) PreviousOf(digest string, window *Setting[time.Duration])
 }
 
 // UntilOf makes the field the end of the window of the previous digest of the Digest field named digest: a Time that z0 sets at a regenerate
-// (the instant of the request plus the window), and a body that names it is 400 generated. Optional. Experimental.
+// (the instant of the request plus the window), and a body that names it is 400 generated. Optional.
 func (b *FieldBuilder) UntilOf(digest string) *FieldBuilder {
 	b.f.UntilOf, b.f.Optional = digest, true
 	return b
 }
 
 // DigestOf is the stored form of a value of a Digest field: the lowercase hex SHA-256 of the whole text, prefix included, 64 characters.
-// A module that checks a presented key or secret compares this with the column (a constant-time compare for a secret). Experimental.
+// A module that checks a presented key or secret compares this with the column (a constant-time compare for a secret).
 func DigestOf(value string) string { return model.DigestHex(value) }
 
 // Default is the value a create or an update gives the field when the body has none.

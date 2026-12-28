@@ -2093,6 +2093,10 @@ func TestARegenerateShowsTheNewValueOnceToAPerson(t *testing.T) {
 		}
 	}
 
+	if got := DigestOf("r_known"); got != "3685c431efac51ffdec7d643714d6f59269698762a1855fa8139728b5b848023" { // printf r_known | shasum -a 256
+		t.Errorf("DigestOf is %s, want the lowercase hex SHA-256 of the whole text", got)
+	}
+
 	key := append(append([]string{}, person...), "Idempotency-Key", "k1")
 	c, first := regen(t, u, "rots", id, 3, key)
 	v4 := fmt.Sprint(decode(t, first)["token"])

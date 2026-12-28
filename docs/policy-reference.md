@@ -597,7 +597,7 @@ A token with no scope of the resource gets the 404 of an absent id whatever the 
 
 A condition is a tree written as JSON: the `when` of every row is one. So a flow, a grant or a table can hold it as data, check it before it is published, and bind it to the values of one run.
 
-Its operators, its inputs and how it is judged are Promised, and the codes of its faults where a flow holds it; the rest of a table is Experimental ([stability.md](stability.md)).
+Its operators, its inputs and how it is judged are Promised, the table that holds it too, and the codes of its faults where a flow holds it ([stability.md](stability.md)).
 
 No Go name of z0 reads or judges one: z0 checks it when the table or the flow that holds it is saved, and binds it at every judgement.
 There is one evaluator: a bound condition is a filter of constants, which the Go check of a write and the SQL compiler of a list and a get judge alike.
@@ -1038,7 +1038,7 @@ Then the table in force judges the write with `$request.approval_request` bound 
 
 #### What waits for the approval of others is said
 
-(Experimental.) When the table refuses a write now and would allow it to one approved run, three places say so:
+When the table refuses a write now and would allow it to one approved run, three places say so:
 
 - the hypermedia document of the record lists the write in `_approvable`: `name`, `operation` (what a request names) and `fields` (what the `input` takes);
 - its 403, on every route, says `"approvable": true`;

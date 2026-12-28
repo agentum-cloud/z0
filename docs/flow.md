@@ -425,7 +425,7 @@ refused on `$old` and `$new` as on `$input`.
 
 A step that was sent and has no stored outcome (`outcome_unknown`, or `active` with a send on a run that is an `incident`) may have made its
 effect: z0 cannot tell, and a new try would pay twice. A person looks at the target and says what became of it, with the action `settle` of the
-run (Experimental; from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
+run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
 
 ```json
 {"settlement": {"node": "pay", "landed": true, "outputs": {"payout_id": "po_123", "status": "paid"}}}

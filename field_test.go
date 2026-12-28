@@ -930,6 +930,40 @@ func TestAGeneratedExprIsStoredAndAnswered(t *testing.T) {
 	}
 }
 
+// A Lodging has the price of each night, which PostgreSQL computes, and an end that is not before its start.
+type Lodging struct{ Schema }
+
+func (Lodging) Fields() []Field {
+	return []Field{Int("nights"), Decimal("price", 10, 2), Decimal("each", 10, 2).GeneratedAs(`{"round":[{"/":[{"ref":"$record.price"},{"ref":"$record.nights"}]},2]}`),
+		Time("start").Optional(), Time("end").Optional().Check(`{"field":"end","gte":{"ref":"$record.start"}}`)}
+}
+
+func init() { rowsOf[reflect.TypeOf(Lodging{})] = "[" + allowRow + "]" }
+
+// A value that cannot be computed is no value and no refusal, at a create and at a patch; a Check compares two fields of the record at every write, is
+// refused by its name, and an empty field breaks none.
+func TestAComputedValueMayBeNoneAndACheckReadsTwoFields(t *testing.T) {
+	t.Parallel()
+	a := genApp(t, Lodging{})
+	c, b := asUser(a, "ann", "POST", "/lodgings", `{"nights":2,"price":"5.00","start":"2026-01-02T00:00:00Z"}`)
+	if c != 201 || !strings.Contains(b, `"each":"2.50"`) {
+		t.Fatalf("two nights, and no end: %d %s", c, b)
+	}
+	lodging := "/lodgings/" + idOf(t, b)
+	if c, b := genPatch(a, lodging, `{"nights":0}`); c != 200 || strings.Contains(b, `"each"`) {
+		t.Errorf("a patch to no night: %d %s, want no price of one", c, b)
+	}
+	if c, b := asUser(a, "ann", "POST", "/lodgings", `{"nights":0,"price":"5.00"}`); c != 201 || strings.Contains(b, `"each"`) {
+		t.Errorf("no night: %d %s, want no price of one", c, b)
+	}
+	if c, b := genPatch(a, lodging, `{"end":"2026-01-01T00:00:00Z"}`); c != 422 || !strings.Contains(b, `"code":"database_refused"`) || !strings.Contains(b, `"detail":"lodgings_end_check"`) {
+		t.Errorf("an end before the start: %d %s, want the 422 with the name of the constraint", c, b)
+	}
+	if c, b := genPatch(a, lodging, `{"end":"2026-01-02T00:00:00Z"}`); c != 200 {
+		t.Errorf("an end at the start: %d %s", c, b)
+	}
+}
+
 // A GeneratedAs split_part over an Email field: PostgreSQL computes the domain of the stored (lower-case) address and Go, model.Call, gives the
 // same text; an Email read as itself into a String field is still refused (a kind is not a text), and so is an Email in a number function.
 func TestAGeneratedFunctionOfATextTakesAnEmail(t *testing.T) {

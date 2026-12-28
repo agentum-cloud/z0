@@ -19,7 +19,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
-// Route is one route a plugin serves itself (Experimental): the one way to mount an http.Handler, declared with its operationId, its way of
+// Route is one route a plugin serves itself: the one way to mount an http.Handler, declared with its operationId, its way of
 // authenticating and its OpenAPI entry. The start refuses (exit 2) a Route with no ID or an ill-formed one (a lower case word of letters,
 // digits and _), an ID or a (Method, Path) given twice, a path that is not clean or that z0 or a resource has, a Calls entry that names no
 // operation, a bad Body or Answer and a Handler that is nil.

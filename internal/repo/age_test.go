@@ -29,20 +29,16 @@ type clockException struct {
 	Close  int
 }
 
-// The resets of v0.7.0 are the rows of v0.5.0 that v0.7.0 changed (the CHANGELOG line its row names); they close at v0.9.0.
-var clockExceptions = map[string]clockException{
-	"Route, Plugin.Routes": {"a control and a row of the catalogue say what a route that overrides an action takes, an override that is a Form is refused, and NoControl and AsksRows are new", 9},
-	"Search, WithSearchFold, RefoldSearch, the `_contains` parameter and the folded column":                                  {"Search() finds any part of a text by _contains, where it found its first letters by _prefix, its index needs pg_trgm, and a fold must keep the parts of a text", 9},
-	"The options and the search of a Ref filter in the search control, and the OpenAPI member x-z0-options of its parameter": {"search names the _contains parameter, where it named the prefix one", 9},
-	"The action settle of a run": {"the claim that a step landed may leave outputs out, and the first table lets an owner settle", 9},
-}
+// None is left: v0.9.0 settled the last four.
+var clockExceptions = map[string]clockException{}
 
 // renamed maps the name of a row now to its name at a tag, so that the row keeps that name's clock.
 var renamed = map[string]string{
 	"Any, All":                            "Any, All, Exists",
 	"Action, Act, Action.Sets, Actions()": "Move, MoveTo, MoveAny, Moves()",
 	"Columns":                             "ConditionFields",
-	"Search, WithSearchFold, RefoldSearch, the `_contains` parameter and the folded column": "Search, WithSearchFold, RefoldSearch, the prefix parameter and the folded column",
+	"Search, WithSearchFold, RefoldSearch, the `_contains` parameter": "Search, WithSearchFold, RefoldSearch, the `_contains` parameter and the folded column",
+	"WithSeed":                      "WithSeed, the permission table, the resources decision and decision_version",
 	"The inputs of a table":         "Input, ParseInputs",
 	"Request.Action":                "Request.Move",
 	"Event.Action":                  "Event.Move",
@@ -74,6 +70,7 @@ var deleted = []string{
 var closed = []string{
 	"`z0.write`", "`z0_outbox_message_id_key`, the view outbox_messages", "`z0_outbox_instances`", "`z0_folds`", "`z0_outbox_revision`",
 	"`z0_file_chunks_file_id_fkey`, `z0_files_status_created_at_idx`, `z0_files_check`",
+	"The folded column of Search", "What core's first tables hold",
 }
 
 // closedUnsaid lists the rows Experimental in was, the page at the newest tag, that are Not promised in now and not on the list, and those of the list that are not.
@@ -231,12 +228,7 @@ func rowOf(doc, name string) string {
 // decision record, never by the edit of a number.
 func TestTheExceptionsAreTheOnesTheOwnerSet(t *testing.T) {
 	t.Parallel()
-	want := map[string]int{
-		"Route, Plugin.Routes": 9,
-		"Search, WithSearchFold, RefoldSearch, the `_contains` parameter and the folded column":                                  9,
-		"The options and the search of a Ref filter in the search control, and the OpenAPI member x-z0-options of its parameter": 9,
-		"The action settle of a run": 9,
-	}
+	want := map[string]int{}
 	got := map[string]int{}
 	for r, ex := range clockExceptions {
 		got[r] = ex.Close

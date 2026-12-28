@@ -281,6 +281,7 @@ func TestOnePermissionTablePerResource(t *testing.T) {
 	a := newDecisions(t)
 	id := a.decision("refunds-access", "refund")
 	a.want(409, "POST", "/decisions", `{"name":"second","resource":"refund"}`, "unique_conflict")
+	a.want(409, "POST", "/decisions", `{"name":"refunds-access"}`, "unique_conflict")
 	a.want(400, "PATCH", "/decisions/"+id, `{"resource":"refund_approval"}`)
 	value := a.decision("level", "")
 	a.want(400, "PATCH", "/decisions/"+value, `{"resource":"refund_approval"}`)

@@ -60,7 +60,7 @@ func (dslThing) Edges() []z0.Edge    { return []z0.Edge{z0.To("owner", dslOwner{
 func (dslThing) Indexes() []z0.Index { return []z0.Index{z0.Unique("name")} }
 func (dslThing) Plural() string      { return "stuff" }
 
-// Hook is looked up by name. Its function type is Experimental (docs/stability.md): this body is the one place that freezes it, and a
+// Hook is looked up by name. This body is the one place that freezes its function type, and a
 // change of the type changes this file, not the promise of the method's name.
 func (dslThing) Hook() z0.Hook {
 	return func(_ context.Context, _ z0.Request, rec map[string]any) error { rec["note"] = "hooked"; return nil }

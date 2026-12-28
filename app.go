@@ -448,7 +448,7 @@ func (a *App) Close() {
 // reads while a replica of the old release still served, and once every replica runs the release that made the change: until then the
 // stored texts are the old ones and a search finds by the old rule. Run it too after a write from outside z0 to a folded field. It runs in
 // batches of records, never under a lock on the table, is safe to run again and while the app serves (a record written meanwhile is folded by
-// its own write). Experimental.
+// its own write).
 func (a *App) RefoldSearch(ctx context.Context, resource string) error {
 	r, ok := a.peers[resource]
 	if !ok {

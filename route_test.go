@@ -1262,6 +1262,44 @@ func TestMountedRoutesAreTheDeclarations(t *testing.T) {
 	}
 }
 
+// The OpenAPI operation of a route has the body it takes, JSON or a form, the answer it gives and the status, 200 when none is declared; the 405 of
+// another method says which there are.
+func TestTheDocumentSaysWhatARouteTakesAndAnswers(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Mailbag{}}, asTestActor, routedPlugin(
+		Route{Method: "POST", Path: "/stamp", ID: "stamp", Body: Body{String("word").MaxLen(5)}, Answer: Body{Int("count")}, Status: 201, Handler: text("stamp")},
+		Route{Method: "POST", Path: "/drop", ID: "drop", Public: true, Form: true, Body: Body{String("slot").MaxLen(5)}, Handler: text("drop")},
+		Route{Method: "GET", Path: "/drop", ID: "read_drop", Public: true, Handler: text("drop")},
+	))
+	code, _, body := hdo(t, "GET", ts.URL+"/openapi.json", "")
+	type media map[string]struct {
+		Schema struct{ Properties map[string]struct{ Type any } }
+	}
+	var doc struct {
+		Paths map[string]map[string]json.RawMessage
+	}
+	if err := json.Unmarshal([]byte(body), &doc); err != nil || code != 200 {
+		t.Fatalf("openapi: %d %v", code, err)
+	}
+	var stamp, drop struct {
+		OperationID string
+		RequestBody struct{ Content media }
+		Responses   map[string]struct{ Content media }
+	}
+	if err := errors.Join(json.Unmarshal(doc.Paths["/stamp"]["post"], &stamp), json.Unmarshal(doc.Paths["/drop"]["post"], &drop)); err != nil {
+		t.Fatal(err)
+	}
+	if stamp.OperationID != "stamp" || stamp.RequestBody.Content["application/json"].Schema.Properties["word"].Type != "string" || stamp.Responses["201"].Content["application/json"].Schema.Properties["count"].Type != "integer" {
+		t.Errorf("the operation of a route with a body and an answer: %+v", stamp)
+	}
+	if _, ok := drop.Responses["200"]; !ok || drop.RequestBody.Content["application/x-www-form-urlencoded"].Schema.Properties["slot"].Type != "string" || len(drop.RequestBody.Content) != 1 {
+		t.Errorf("the operation of a form: %+v", drop)
+	}
+	if code, h, _ := hdo(t, "DELETE", ts.URL+"/drop", ""); code != 405 || h.Get("Allow") != "GET, POST, HEAD" {
+		t.Errorf("another method: %d, Allow %q", code, h.Get("Allow"))
+	}
+}
+
 // What a client may do with the route of an action is said once, by its Route: the control and the catalogue have its body and say that it takes no
 // Idempotency-Key, as the route and its OpenAPI operation do; an action of core's own keeps its key.
 func TestTheControlOfARouteIsWhatTheRouteSays(t *testing.T) {

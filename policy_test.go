@@ -3811,6 +3811,53 @@ func TestEveryStartSaysThatASeedFlowIsNotInForce(t *testing.T) {
 	holds(start(u, "", 2, alphaTableEntry(`{"key":"one","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}`), flowEntry("reads_lobby", "lobby")), "table=alpha", "No owner is declared yet")
 }
 
+// ---- table_members ----
+
+// A Hamper and a Trunk have the tables of TestEachMemberOfATableDoesWhatThePageSays.
+type Hamper struct{ Schema }
+
+func (Hamper) Fields() []Field {
+	return []Field{String("label").MaxLen(20), Int("weight").Filter(), String("note").MaxLen(20).Optional()}
+}
+
+type Trunk struct{ Hamper }
+
+// The table of a release that is written out as docs/policy-reference.md has it, with every member there is: hit, outputs with fields, inputs, and rows with
+// key, when, then; a row with no when is of every request, the fields of a row are what a get shows and a patch changes, and a deny row wins from the last
+// place. The table of a Trunk has none that may be left out, and refuses what no row allows with the row default.
+func TestEachMemberOfATableDoesWhatThePageSays(t *testing.T) {
+	t.Parallel()
+	_, ts := postgresApp(t, []Interface{Hamper{}, Trunk{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed([]byte(`[
+		{"name": "hampers", "resource": "hamper", "table": {
+			"hit": "PRIORITY",
+			"outputs": [{"name": "effect", "values": ["deny", "allow"]}, {"name": "fields", "type": "list"}],
+			"inputs": [{"name": "heavy", "value": {"count": {"resource": "hamper", "where": {"field": "weight", "gt": 100}}}}],
+			"rows": [
+				{"key": "everything", "then": {"effect": "allow", "fields": ["label", "weight"]}},
+				{"key": "makes", "when": {"field": "$request.action", "eq": "create"}, "then": {"effect": "allow"}},
+				{"key": "one-heavy", "when": {"all": [{"field": "$request.action", "eq": "create"}, {"field": "$input.heavy", "gte": 1}]}, "then": {"effect": "deny"}}
+			]}},
+		{"name": "trunks", "resource": "trunk", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+			"rows": [{"key": "reads", "when": {"field": "$request.action", "eq": "list"}, "then": {"effect": "allow"}}]}}]`)))
+	hamper := ts.URL + "/hampers/" + idOf(t, asPerson(t, "POST", ts.URL+"/hampers", `{"label":"a","weight":5,"note":"n"}`, 201))
+	if got := asPerson(t, "GET", hamper, "", 200); !strings.Contains(got, `"label":"a"`) || !strings.Contains(got, `"weight":5`) || strings.Contains(got, `"note"`) {
+		t.Errorf("a get shows %s, want the label and the weight alone", got)
+	}
+	if got := asPerson(t, "PATCH", hamper, `{"note":"m"}`, 403, "If-Match", `"1"`); !strings.Contains(got, `"row":"default"`) {
+		t.Errorf("a patch of a field that no row lists: %s", got)
+	}
+	asPerson(t, "PATCH", hamper, `{"weight":101}`, 200, "If-Match", `"1"`)
+	if got := asPerson(t, "POST", ts.URL+"/hampers", `{"label":"b","weight":1}`, 403); !strings.Contains(got, `"row":"one-heavy"`) || !strings.Contains(got, `"decision":"hampers"`) {
+		t.Errorf("a create that two rows allow and the last one denies: %s", got)
+	}
+	asPerson(t, "DELETE", hamper, "", 204, "If-Match", `"2"`)
+
+	asPerson(t, "GET", ts.URL+"/trunks", "", 200)
+	if got := asPerson(t, "POST", ts.URL+"/trunks", `{"label":"b","weight":1}`, 403); !strings.Contains(got, `"row":"default"`) || !strings.Contains(got, `"decision":"trunks"`) {
+		t.Errorf("what no row allows: %s", got)
+	}
+}
+
 // ---- seed_twice ----
 
 // WithSeed may be given more than once (the app and a module that keeps a resource of its own): the entries are taken in the

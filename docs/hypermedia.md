@@ -292,7 +292,7 @@ server checks every request. A client learns that a service needs a token from t
 ## 9. Versioning
 
 Members and control names MAY be added. Nothing is removed and no meaning changes within `application/vnd.z0+json`, except what
-docs/stability.md marks Experimental (today `_approvable`, `_refused`, and `search` in an edge filter's `options`); a break is a new media type. A new
+docs/stability.md marks Experimental (today `_refused`); a break is a new media type. A new
 member MUST NOT be needed to run a control.
 
 ## 10. Taken from

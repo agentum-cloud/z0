@@ -180,7 +180,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Optional()` | a write may leave the field out or null; the column allows NULL |
 | `Unique()` | no two live records have the same value; a write that would make one answers 409. A record that leaves the field out or null holds no value, so two of them do not clash |
 | `Filter()` | a list can be filtered by `?name=value` and `?name_ne=value` (an Int, Time, Date or Decimal also by `_gt`, `_gte`, `_lt`, `_lte`; a Ref or an Enum also by `?name_in=a,b,c`; an Optional field also by `?name_null=true` or `false`); adds an index |
-| `Search()` | on a String that is `Filter()`: a list can be searched by any part of the text, `?name_contains=duong`; adds a column `name_fold`, its index and the PostgreSQL extension `pg_trgm`; see Search below. Experimental |
+| `Search()` | on a String that is `Filter()`: a list can be searched by any part of the text, `?name_contains=duong`; adds a column `name_fold`, its index and the PostgreSQL extension `pg_trgm`; see Search below |
 | `Sort()` | a list can be sorted by `?sort=name` or `?sort=-name`; adds an index. Only a required Int, Time, Date or Decimal |
 | `HookSet()` | a client body never writes the field: the Hook (or the engine's own writes) does. Read-only in the OpenAPI document. See [A field that the Hook sets](#a-field-that-the-hook-sets) |
 | `Default(v)` | the value a create or an update gives the field when the body has none |
@@ -558,7 +558,7 @@ A value computed from the same row is better declared with `GeneratedAs` (below)
 
 #### A value computed from the record
 
-`GeneratedAs(expr)` (Experimental) is a `Generated` field whose value is `expr`, a value of the condition grammar ([policy-reference.md](policy-reference.md#conditions-as-data)) over the fields of the same record.
+`GeneratedAs(expr)` is a `Generated` field whose value is `expr`, a value of the condition grammar ([policy-reference.md](policy-reference.md#conditions-as-data)) over the fields of the same record.
 It is compiled at start to a PostgreSQL generated column (`GENERATED ALWAYS AS (...) STORED`):
 
 ```
@@ -594,7 +594,7 @@ z0.String("login"), z0.String("domain").GeneratedAs(`{"split_part":[{"ref":"$rec
 
 #### A CHECK on the table
 
-`Check(cond)` (Experimental) is a `CHECK` constraint of the table, `cond` a condition of the grammar over the fields of the record, read as `GeneratedAs` reads it:
+`Check(cond)` is a `CHECK` constraint of the table, `cond` a condition of the grammar over the fields of the record, read as `GeneratedAs` reads it:
 
 ```
 z0.Int("qty").Check(`{"field":"qty","gt":0}`),
@@ -688,7 +688,7 @@ Every text field (String, Text, Email, Phone, URL, Domain, Enum) follows these r
 
 ### Search
 
-`Search()` on a String that is `Filter()` lets a list be searched by any part of the field: `?name_contains=duong` lists the records whose `name` holds that text at any place ("Ánh Dương", "Công ty Dương Minh"), in the case and accents the fold ignores. Experimental.
+`Search()` on a String that is `Filter()` lets a list be searched by any part of the field: `?name_contains=duong` lists the records whose `name` holds that text at any place ("Ánh Dương", "Công ty Dương Minh"), in the case and accents the fold ignores.
 
 - **It is one run of letters**: `anh duong` does not find "Dương Ánh", and there is no ranking and no search over several fields. One letter is enough ("单" finds "订单").
 - White space at the two ends of the typed text is left out, so a list does not empty while a person types on; the spaces inside count as typed.
@@ -750,7 +750,7 @@ It works in batches and while the app serves, and is safe to run twice. It is ne
 
 #### The choices of an edge
 
-(Experimental.) The filter of an edge (`customer_id`, `customer_id_in`) in the search control says where its choices are. `options` is `{"href", "value", "search"}`:
+The filter of an edge (`customer_id`, `customer_id_in`) in the search control says where its choices are. `options` is `{"href", "value", "search"}`:
 
 | Member | What it is |
 |---|---|
