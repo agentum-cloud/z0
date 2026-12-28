@@ -140,6 +140,7 @@ type operand struct {
 	kind  string
 	list  bool
 	items []*model.Expr // of a list of literals (never nil for one, even empty): its members, which an in compares as constants
+	wrote bool          // of a list: its members are who wrote records
 }
 
 var (
@@ -209,7 +210,7 @@ func (w *walker) define(inputs []Input) {
 // items is the list of an Items value, the value of the input name: its members read as literals of the kind Typ names (else by their form),
 // which are one kind. A member that is not of its kind is refused naming the input.
 func (w *walker) items(name string, v Value) (operand, bool) {
-	o, ok := operand{kind: v.Typ, list: true, items: []*model.Expr{}}, true
+	o, ok := operand{kind: v.Typ, list: true, items: []*model.Expr{}, wrote: wrote(v.Field)}, true
 	for i, m := range v.Args {
 		w.f.pushIdx(i)
 		x, read := w.expr(m, Field{Name: "$" + InputSlot + "." + name})
@@ -312,6 +313,10 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 		fld = Field{} // the values are still checked, so one document reports every fault
 	}
 	var vals, items []*model.Expr
+	// byID: who wrote a record beside ids, in one list input and either way round. Nothing else of two kinds is compared, and what was compared before answers
+	// as it did (old_answers_stay): who wrote it beside other texts is read as it is.
+	// Law: Intersects.only_this_is_new
+	byID := false
 	w.f.push(string(n.Op))
 	for i, v := range n.Vals {
 		if isList(n.Op) && !listed {
@@ -321,12 +326,13 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 		var read bool
 		if listed {
 			o, read = w.listRef(v)
-			items = o.items
+			items, byID = o.items, wrote(n.Field) && o.kind == refKind || o.wrote && fld.Kind == refKind
 		} else {
 			o, read = w.expr(v, fld)
 		}
-		if read && !fits(fld.Kind, o.kind) {
-			w.f.add(FaultKindMismatch, "a %s is not compared with %q, a %s", o.kind, cut(fld.Name, maxTokenLen), fld.Kind)
+		if read && !byID && !fits(fld.Kind, o.kind) {
+			w.f.add(FaultKindMismatch, "a %s is not compared with %q, a %s%s", o.kind, cut(fld.Name, maxTokenLen), fld.Kind,
+				w.byList(wrote(n.Field) && o.kind == refKind || v.Kind == Ref && wrote(v.RefText()) && fld.Kind == refKind))
 			read = false
 		}
 		if isList(n.Op) && !listed {
@@ -343,8 +349,8 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 		switch {
 		case len(items) == 0: // in [] is FALSE and not_in [] TRUE, a NULL left too (Cond3 inVia): never the NULL of a list not computed
 			return model.CondTri(tri(n.Op == model.NotIn))
-		case left != nil:
-			return compare(column, left, n.Op, items)
+		case left != nil || byID:
+			return compare(column, left, n.Op, items, byID)
 		}
 		ids := make([]any, len(items)) // a column: the atom of a list of literals (Cond3 via_slot_agrees)
 		for i, m := range items {
@@ -357,13 +363,13 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	case listed && vals[0] == &failed:
 		return model.CondTri(model.TriUnknown)
 	case listed:
-		return model.CondExpr(column, left, n.Op, vals[0])
+		return model.CondByID(column, left, n.Op, byID, vals[0])
 	case isNil && n.Op == model.Eq:
-		return compare(column, left, model.IsNull, nil)
+		return compare(column, left, model.IsNull, nil, false)
 	case isNil:
-		return compare(column, left, model.NotNull, nil)
+		return compare(column, left, model.NotNull, nil, false)
 	case !set:
-		return compare(column, left, n.Op, vals)
+		return compare(column, left, n.Op, vals, false)
 	case members == nil:
 		return model.CondTri(model.TriUnknown)
 	}
@@ -374,13 +380,13 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	}
 	subs := make([]model.Cond, len(members))
 	for i, x := range members {
-		subs[i] = compare("", constant(fld.Kind, x), each, vals)
+		subs[i] = compare("", constant(fld.Kind, x), each, vals, false)
 	}
 	return model.Fold(node, subs...)
 }
 
-// compare is the condition left op vals (left nil: the column), folded when nothing of a record is needed.
-func compare(column string, left *model.Expr, op model.Cmp, vals []*model.Expr) model.Cond {
+// compare is the condition left op vals (left nil: the column), folded when nothing of a record is needed; byID as of a [model.Where].
+func compare(column string, left *model.Expr, op model.Cmp, vals []*model.Expr, byID bool) model.Cond {
 	args := make([]any, len(vals))
 	closed, t := left != nil && settled(left), model.String
 	for _, e := range append([]*model.Expr{left}, vals...) {
@@ -393,7 +399,7 @@ func compare(column string, left *model.Expr, op model.Cmp, vals []*model.Expr) 
 	}
 	one := !isList(op) && len(vals) == 1
 	if closed {
-		w := model.Where{Left: left, Type: t, Cmp: op}
+		w := model.Where{Left: left, Type: t, Cmp: op, ByID: byID}
 		if isList(op) {
 			w.Value = args
 		} else if one {
@@ -405,7 +411,7 @@ func compare(column string, left *model.Expr, op model.Cmp, vals []*model.Expr) 
 	if one && vals[0].Closed() && (vals[0].Op == model.ExprFail || vals[0].Value == nil) {
 		return model.CondTri(model.TriUnknown) // whatever the other side holds
 	}
-	return model.CondExpr(column, left, op, args...)
+	return model.CondByID(column, left, op, byID, args...)
 }
 
 // isVia says v is {"ref": "$actor.via"}, the one list an in reads that is no input.
@@ -663,7 +669,7 @@ func (w *walker) valuesList(v Value) (operand, bool) {
 		w.f.add(FaultKindMismatch, "no list holds %q, a %s", cut(v.Field, maxTokenLen), cut(f.Kind, maxTokenLen))
 	default:
 		e := &model.Expr{Op: model.ExprValues, Type: t, Field: v.Field, Resource: v.Resource, Conds: []model.Cond{w.where(v.Where, slot)}}
-		return operand{e: e, kind: f.Kind, list: true}, true
+		return operand{e: e, kind: f.Kind, list: true, wrote: wrote(v.Field)}, true
 	}
 	return operand{}, false
 }

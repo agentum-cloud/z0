@@ -108,6 +108,7 @@ type Cond struct {
 	op    Cmp
 	vals  []any
 	subs  []Cond // a node's conditions
+	byID  bool   // [Where.ByID]
 }
 
 // CondEq is the condition field = v.

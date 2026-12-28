@@ -276,6 +276,30 @@ func TestAnInOfAListOnAnUnindexedColumnIsWarnedAtSave(t *testing.T) {
 	}
 }
 
+// An index of created_by does not serve it beside a list of ids, which it is read in lower case for: such a row is warned with the index or without it, and is
+// told of no declaration that would not help. Beside a list of who wrote it is compared as it is, and its index serves.
+// Law: Intersects.bare_column_exact_iff
+func TestWhoWroteInAListOfIDsIsWarnedAtSave(t *testing.T) {
+	t.Parallel()
+	a := newDecisions(t, Folder{}, Team{}, Share{}, Signed{})
+	d := a.decision("signed-access", "signed")
+	for list, warns := range map[string]bool{"people": true, "makers": false} {
+		inputs := `[{"name":"people","value":{"values":{"resource":"share","field":"folder_id","where":{"field":"folder_id","eq":"11111111-1111-4111-8111-111111111111"}}}},
+			{"name":"makers","value":{"values":{"resource":"signed","field":"created_by","where":{"field":"created_by","eq":"ann"}}}}]`
+		v := a.want(201, "POST", "/decision_versions", versionOf(d, permTable(inputs, row("k", "allow", `{"field":"created_by","in":{"ref":"$input.`+list+`"}}`))))
+		b, _ := json.Marshal(v["warnings"])
+		if got := strings.Contains(string(b), "/rows/0/when"); got != warns || strings.Contains(string(b), "z0.Fields") || warns && !strings.Contains(string(b), "outside the migrations: CREATE INDEX CONCURRENTLY ON signeds (lower(created_by)) WHERE deleted_at IS NULL") {
+			t.Errorf("in $input.%s: warns %v, want %v: %s", list, got, warns, b)
+		}
+	}
+}
+
+// Signed has an index of who wrote it.
+type Signed struct{ z0.Schema }
+
+func (Signed) Fields() []z0.Field  { return []z0.Field{z0.String("title").MaxLen(20)} }
+func (Signed) Indexes() []z0.Index { return []z0.Index{z0.Fields("created_by")} }
+
 func TestOnePermissionTablePerResource(t *testing.T) {
 	t.Parallel()
 	a := newDecisions(t)

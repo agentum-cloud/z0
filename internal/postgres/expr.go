@@ -10,8 +10,10 @@
 package postgres
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -131,7 +133,7 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 	if bound { // the members are the values of an IN, written below as the literals of any In
 		vals, list = lits, nil
 	}
-	var left string
+	var left, member string // member: a member of the list as f reads it, "" as it is
 	ok := "TRUE"
 	switch {
 	case f.Left != nil:
@@ -153,10 +155,18 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 	case model.NotNull:
 		return "CASE WHEN " + ok + " THEN (" + left + " IS NULL) IS FALSE END", nil
 	}
+	if f.ByID {
+		if vals, left = idList(f, vals, left); list.IsList() {
+			member = idText("m.v", list.Type)
+		}
+	}
 	if list.IsList() { // ONE subquery, no values of its own: over an empty one the left is not read, a NULL included
 		q, computes, err := s.members(list, root, arg, n)
 		if err != nil {
 			return "", err
+		}
+		if member != "" {
+			q = "SELECT " + member + " FROM (" + q + ") AS m(v)"
 		}
 		if !list.Correlated() { // no member is NULL, so IN is = ANY and NOT IN is <> ALL, and PostgreSQL hashes the subquery once
 			return "CASE WHEN " + computes + " THEN " + left + map[bool]string{false: " IN (", true: " NOT IN ("}[neg] + q + ") END", nil
@@ -186,6 +196,38 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 		return left + " " + sql + " (" + strings.Join(rhs, ", ") + ")", nil
 	}
 	return left + " " + sql + " " + rhs[0], nil
+}
+
+// idText is the text by which v, who wrote a record (a String) or an id (a Ref), is compared with the other (model.Where.ByID): the first in lower
+// case, the second as PostgreSQL writes a uuid. Never the text as a uuid: one that is none would fail the statement.
+// Law: Intersects.reads_of_lower
+func idText(v string, t model.Type) string {
+	if t == model.String {
+		return "lower(" + v + ")"
+	}
+	return v + "::text"
+}
+
+// idList is the values and the left of f, a comparison by id, as SQL compares them: a column of ids stays as it is, which its index serves, beside the ids
+// that the values name, the nil UUID for one that names none (a stored edge never is it, and a value left out would make a list of names the empty
+// one: reads_orNil); any other left is a text (idText) beside texts.
+// Law: Intersects.dropped_stamp_quiets
+func idList(f model.Where, vals []any, left string) ([]any, string) {
+	column := f.Left == nil && f.Type == model.Ref && vals != nil
+	if !column {
+		left = idText(left, f.Type)
+	}
+	out := slices.Clone(vals)
+	for i, x := range vals {
+		if e, _ := x.(*model.Expr); e != nil && e.Op == model.ExprLit {
+			if s, text := e.Value.(string); text && column {
+				out[i] = &model.Expr{Op: model.ExprLit, Type: model.Ref, Value: cmp.Or(model.CanonicalID(s), model.UUIDText([16]byte{}))}
+			} else if text {
+				out[i] = &model.Expr{Op: model.ExprLit, Type: model.String, Value: strings.ToLower(s)}
+			}
+		}
+	}
+	return out, left
 }
 
 // bind asks the uncorrelated list e once for the statement (n.tx): its members, whether it can be computed, and bound, that exprCond writes

@@ -371,8 +371,14 @@ const (
 // row that names $request.handler and no $request.action (every Hook of the resources the handler writes runs with it); unknown_handler, a
 // $request.handler value of any row that no handler of the app registers (with cat.Handlers nil, a catalogue built for a test, none); and
 // unindexed_read, an allow row of a get or a list that tests `F in` a list input (lists, from [checkReads]) where F leads no index: a List binds the
-// members, PostgreSQL answers each branch of an OR of such rows by its own index, so that branch reads the table.
+// members, PostgreSQL answers each branch of an OR of such rows by its own index, so that branch reads the table. An index of who wrote a record serves no
+// list of ids: the column is read in lower case.
 func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (warns []Warning) {
+	var kinds map[string]string
+	if t.Inputs != nil {
+		inputs, _ := ParseInputs(t.Inputs) // checked
+		kinds, _ = condition.InputKinds(declOf(cat, res, inputs), inputs)
+	}
 	for j, r := range t.Rows {
 		c, err := condition.ParseNode(r.When)
 		if r.When == nil || err != nil {
@@ -380,11 +386,16 @@ func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (war
 		}
 		ptr := fmt.Sprintf("/rows/%d/when", j)
 		var person, token, handler, action bool
-		var acts, cols []string
+		var acts, cols, wrote []string
 		c.Atoms(func(a *condition.Node) {
 			if a.Op == model.In && len(a.Vals) == 1 && a.Vals[0].Kind == condition.Ref && a.Vals[0].Slot == condition.InputSlot &&
-				lists[a.Vals[0].Field] && !strings.HasPrefix(a.Field, "$") && !res.Indexed(a.Field) {
-				cols = append(cols, a.Field)
+				lists[a.Vals[0].Field] && !strings.HasPrefix(a.Field, "$") {
+				switch {
+				case (a.Field == "created_by" || a.Field == "updated_by") && kinds[a.Vals[0].Field] == "[]ref":
+					wrote = append(wrote, a.Field)
+				case !res.Indexed(a.Field):
+					cols = append(cols, a.Field)
+				}
 			}
 			var lits []string
 			for _, v := range a.Vals {
@@ -419,6 +430,12 @@ func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (war
 			for _, col := range cols {
 				warns = append(warns, Warning{condition.FaultUnindexedRead, ptr, fmt.Sprintf("the row tests %s in a list that names no record judged, and %s leads no "+
 					"index, so that branch of a list reads the table: declare one, z0.Fields(%q) in Indexes() of %s", col, col, col, t.Resource)})
+			}
+			for _, col := range wrote {
+				// Law: Intersects.bare_column_exact_iff
+				warns = append(warns, Warning{condition.FaultUnindexedRead, ptr, fmt.Sprintf("the row tests %s in a list of ids that names no record judged, and an index of %s does "+
+					"not serve that, for it is read in lower case: that branch of a list reads the table, unless you make an index by hand, outside the migrations: CREATE INDEX CONCURRENTLY ON %s (lower(%s)) WHERE %s",
+					col, col, res.Table().Name, col, model.LiveSQL)})
 			}
 		}
 		if person && !token && slices.ContainsFunc(acts, func(a string) bool { return highImpact(res, a) }) {

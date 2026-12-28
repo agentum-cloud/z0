@@ -800,6 +800,7 @@ A save of a decision version (a create) first resolves the flows a table names (
 - **A correlated one is refused** at its input, because it runs once for each record of a list. The detail names the resource and the field and how to declare the index (`z0.Fields(...)` in `Indexes()`).
 - **One that reads only the caller and the request is a warning**: it runs once a request.
 - **An allow row of a get or a list** that tests `F in` an uncorrelated list, where `F` leads no index, warns at its `when`.
+  So does [who wrote it in a list of people](#who-wrote-a-record-beside-a-list-of-people), with an index of `created_by` too, which does not serve it.
 - **Where the field leads an index already**, as `id` always does, the detail says that the comparison does not narrow, and declaring an index changes nothing: write the read as below.
 - The check asks the function the store narrows the SQL by, so the two agree. A `path` is narrowed by its walk; one with a `key` is refused unless the resource it walks declares the unique pair of its key and edge (above).
 
@@ -903,7 +904,7 @@ The save says whether the condition can ever be judged. It knows the fields, and
 | Code | What is checked |
 |---|---|
 | `unknown_path` | every field and reference is declared |
-| `kind_mismatch` | a reference has the kind of the field it is compared with (but `$actor.id`, a string, may be compared with a reference field), and the operator suits that kind |
+| `kind_mismatch` | a reference has the kind of the field it is compared with (but `$actor.id`, a string, may be compared with a reference field, and who wrote a record with a list of ids, below), and the operator suits that kind |
 | `scale_exceeded` | a decimal literal has no more fraction digits than the field's scale |
 | `bad_value` | in the tables and the flows z0 saves: a text compared with an Enum field is a value of it |
 | `secret_field` | a Secret field is neither tested nor referenced |
@@ -912,10 +913,30 @@ The save says whether the condition can ever be judged. It knows the fields, and
 
 - `in` and `not_in` on a record's field: only an id, a reference, an enum, an `Email`, `created_by`, `updated_by`, `created_kind` or `created_via`.
   The list of an `Email` is of literals, each read as its stored lower-case form at save and refused `kind_mismatch` if it is not an address, so `email in ["Ann@X.com"]` matches `ann@x.com`.
+- **Who wrote a record beside the id of a person**: `created_by` or `updated_by`, `$old.` and `$new.` of them too, is a text and an edge is an id, and `in` and `not_in` of [a list input](#lists) compare the two, either way round:
+  `{"field": "created_by", "in": {"ref": "$input.people"}}`, `people` the `values` of an edge or of `id`, or a `path`; and `{"field": "user_id", "in": {"ref": "$input.voters"}}`, `voters` the `values` of a `created_by`.
+  Anything else of the two is refused `kind_mismatch`: `eq`, a list written out, `created_kind`, `created_via`, `$actor.id`, another text field, a `path` that starts from who wrote. What it answers is [below](#who-wrote-a-record-beside-a-list-of-people).
 - `has` and `lacks`: only a set. A set takes no other comparison but `eq null` and `ne null` and the set operators of ["Sets"](#sets) (`intersects`, `subset`, `superset`, `eq`, `ne`, and `in` and `not_in` over a set value).
 - `gt`, `gte`, `lt`, `lte`: only an integer, an instant, a date or a decimal.
 
 A flow passes no inputs, so it has no aggregate: it judges the record in hand and never reads the store (its `input` is its own slot).
+
+#### Who wrote a record, beside a list of people
+
+A `created_by` names a person of the list when it is their id, in capitals or not. The id of a flow, of an AI with an account of its own, or a name such as `auth0|x` that an outside issuer gave, names nobody of it: `in` is FALSE and `not_in` TRUE.
+
+- **"No member wrote it" admits more than what people outside wrote.** `created_by not_in $input.people` is TRUE of what a flow of a member wrote, and their AI with an account of its own.
+  In an allow row put `{"field": "created_kind", "eq": "person"}` beside it. `created_kind ne service` keeps the flow out and lets that AI in.
+- **What a member's AI writes for them bears their name**, so `in` is TRUE of it. `created_kind eq person` asks for what was written with a person's own token.
+  A program that a person signed in to and that may act as one writes with that kind too, and with itself in `created_via`: ask `{"field": "created_via", "eq": null}` as well, as for [a yes of the control group](policy-example.md#a-yes-of-the-control-group).
+  `contrib/identity` gives nobody a token that is another person's. With another issuer that is the issuer's to hold.
+- **An empty `created_by`**, a write of a handler, is NULL against a list with people in it, so a deny row fires on `in` and on `not_in`.
+  In the `where` of a count one such record makes the whole count [uncomputable](#what-makes-a-where-uncomputable). In a list of who wrote records it is left out. But for that the two ways round say the same.
+- **An index of `created_by` does not serve it**, for the text is read in lower case. A count that a field with an index narrows by `eq` as well, as the votes of one request are, reads no more than before.
+  - A list narrowed by this alone reads the table, 52 ms on 200,000 rows, and the save warns `unindexed_read`.
+  - An index made by hand serves it: `CREATE INDEX CONCURRENTLY ON papers (lower(created_by)) WHERE deleted_at IS NULL`.
+    Run it on the database and keep it out of the directory of the migrations: `migrate check` would refuse it, and the next `migrate diff` would drop it. The start warns that it is not declared, and serves.
+  - The other way round the index of the edge serves a list, while the list of who wrote has 200 entries or fewer, one for each record. Beyond that, and in the `where` of a count, it does not.
 
 ### The bind, at every judgement
 
@@ -1140,41 +1161,7 @@ Where "a person confirms" is the policy, use a deny row limited to the runs of a
   {"field": "verdict", "eq": "approve"}, {"field": "created_kind", "eq": "person"}]}}}}
 ```
 
-#### One vote of a group
-
-"A pay run goes out with the yes of somebody in the control group": a rule cannot count the votes whose `created_by` is in a list of people yet, for a list read from records is one of references and `created_by` is a text, so the save refuses it (`kind_mismatch`).
-The table of the votes can say it. It lets that group alone vote on such a request, and then every vote there is one of the group. Here a `controller` is a record of yours that names a `user_id`, and `release` is an action of the pay run:
-
-```json
-[{"name": "controllers-vote", "resource": "approval", "extend": true, "table": {
-  "inputs": [
-   {"name": "of_a_pay_run", "value": {"count": {"resource": "approval_request", "where": {"all": [
-     {"field": "id", "eq": {"ref": "$record.approval_request_id"}}, {"field": "operation", "eq": "release_pay_run"}]}}}},
-   {"name": "controller", "value": {"count": {"resource": "controller", "where": {"field": "user_id", "eq": {"ref": "$actor.id"}}}}}],
-  "rows": [
-   {"key": "controllers-vote-on-pay-runs", "then": {"effect": "allow"}, "when": {"all": [
-     {"field": "$request.action", "in": ["get", "list", "create", "delete"]}, {"field": "$input.controller", "gte": 1}, {"field": "$input.of_a_pay_run", "gte": 1}]}},
-   {"key": "nobody-else-votes-on-pay-runs", "then": {"effect": "deny"}, "when": {"all": [
-     {"field": "$request.action", "eq": "create"}, {"field": "$input.controller", "eq": 0}, {"field": "$input.of_a_pay_run", "gte": 1}]}}]}},
- {"name": "controllers-read-requests", "resource": "approval_request", "extend": true, "table": {
-  "inputs": [{"name": "controller", "value": {"count": {"resource": "controller", "where": {"field": "user_id", "eq": {"ref": "$actor.id"}}}}}],
-  "rows": [{"key": "controllers-read-pay-runs", "then": {"effect": "allow"}, "when": {"all": [
-    {"field": "$request.action", "in": ["get", "list"]}, {"field": "$input.controller", "gte": 1}, {"field": "operation", "eq": "release_pay_run"}]}}]}}]
-```
-
-These are entries of [a seed](#a-seed-document); an owner of an application that runs saves the same inputs and rows in a new version of each table. The pay run itself then asks for one vote, and need not say whose:
-
-```json
-{"inputs": [{"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
-   {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}}, {"field": "verdict", "eq": "approve"},
-   {"field": "by_author", "eq": false}, {"field": "created_kind", "eq": "person"}]}}}}],
- "rows": [{"key": "needs-a-controller", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "release"},
-   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}]}
-```
-
-- **`created_kind` keeps it a person's own yes.** The vote of an AI that works for a controller has the controller in `created_by`, as everything it writes, and `agent` in `created_kind`. The first table of the votes refuses it (`approve-person-only`); a table without that row does not.
-- **Whoever may write the list lets people vote**, themselves first: its own rule has to keep that for an owner.
-- A vote counts what the group was when it was given. Whoever leaves the group later has voted.
+**A yes of one of a group** is a count of the votes whose `created_by` is in a list of people: [a yes of the control group](policy-example.md#a-yes-of-the-control-group) has the rule, and who may vote.
 
 **The first tables** of `approval_request` and `approval` (`approval-requests-access`, `approvals-access`) let the owners read, create, cancel, vote and withdraw. They refuse a vote by a caller that is not a person (`approve-person-only`) and a withdrawal of another's vote (`withdraw-own-only`).
 An app may remove or change the rows. A hand-over cancels every open request.

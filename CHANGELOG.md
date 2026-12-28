@@ -16,6 +16,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   served, wrote and kept an empty trail, and nothing said so. `audit.Of(schema.All, "note")` says which resources the trail is of, and `audit.Required()` refuses the start in place of the warning.
   - An application of `z0 init` that was made before is warned of the resources of its modules, which its trail never had. Write `audit.Plugin(audit.Of(schema.All))` in `main.go` to leave them out, as what `z0 init` makes does now.
 - `z0.Host.Schemas` are the resources the app serves, for the `Bind` of a plugin (Experimental).
+- A rule compares who wrote a record with a list of people ([docs/policy-reference.md](docs/policy-reference.md#who-wrote-a-record-beside-a-list-of-people)): `created_by` or `updated_by`, `in` or `not_in` a list input of ids, and an edge or `id` in a list of `created_by`. It was refused, `kind_mismatch`.
+  So "at least one yes of the control group" stands where the action is, a count of the votes whose `created_by` is in the group ([docs/policy-example.md](docs/policy-example.md#a-yes-of-the-control-group)). What was taken before answers as it did, and `eq` between the two is refused still, and says what to write.
 
 ### Changed
 

@@ -2927,17 +2927,19 @@ func TestTheSamplesOfThePagesPartTheEditFromTheStep(t *testing.T) {
 	}
 }
 
-// blocksUnder are the JSON blocks of docs/policy-reference.md from the heading on, up to the text until.
-func blocksUnder(t *testing.T, heading, until string) (out []string) {
+// blocksUnder are the JSON blocks of a page from the heading on, up to the text until ("" for the end of the page).
+func blocksUnder(t *testing.T, page, heading, until string) (out []string) {
 	t.Helper()
-	page, err := os.ReadFile("docs/policy-reference.md")
+	text, err := os.ReadFile(page)
 	if err != nil {
 		t.Fatal(err)
 	}
-	_, part, _ := strings.Cut(string(page), "\n"+heading+"\n")
-	part, _, found := strings.Cut(part, until)
+	_, part, found := strings.Cut(string(text), "\n"+heading+"\n")
+	if found && until != "" {
+		part, _, found = strings.Cut(part, until)
+	}
 	if !found {
-		t.Fatalf("the page has no %q with %q after it", heading, until)
+		t.Fatalf("%s has no %q with %q after it", page, heading, until)
 	}
 	for _, b := range jsonBlock.FindAllStringSubmatch(part, -1) {
 		out = append(out, b[1])
@@ -2945,7 +2947,7 @@ func blocksUnder(t *testing.T, heading, until string) (out []string) {
 	return out
 }
 
-// SupplierBill, PayRun, PayRunLine, Colleague and Controller are the resources of two samples of docs/policy-reference.md.
+// SupplierBill, PayRun, PayRunLine, Colleague and Controller are the resources of a sample of docs/policy-reference.md and of one of docs/policy-example.md.
 type (
 	SupplierBill struct {
 		Schema
@@ -3000,7 +3002,7 @@ func payRunTable(inputs, deny string) string {
 // saved, with the one warning the page speaks of, and keeps a pay run from whoever wrote a bill in it.
 func TestTheSampleOfAListByWhoAsks(t *testing.T) {
 	t.Parallel()
-	pair := blocksUnder(t, "#### A list by who asks, then the count", "These are warnings only:")
+	pair := blocksUnder(t, "docs/policy-reference.md", "#### A list by who asks, then the count", "These are warnings only:")
 	if len(pair) != 2 {
 		t.Fatalf("%d blocks, want the read before and after", len(pair))
 	}
@@ -3039,32 +3041,61 @@ func TestTheSampleOfAListByWhoAsks(t *testing.T) {
 	mustHave(t, "a pay run with none of who asks", code, b, 200)
 }
 
-// The sample of the page by which one vote of a group is asked: nobody else votes on a pay run, an owner neither; the yes of an AI that works for one of the group is
-// kept in their name and does not count, their own does; and a count of the votes by a list of people is refused, as the page says.
-func TestTheSampleOfOneVoteOfAGroup(t *testing.T) {
-	t.Parallel()
-	blocks := blocksUnder(t, "#### One vote of a group", "**The first tables**")
+// controlGroup is the control group of docs/policy-example.md as it is written there, with colleagues, two of whom are controllers when seated: the table of the pay run
+// without some of its text, and the entries by which the group votes, or votes in their place.
+func controlGroup(t *testing.T, seated bool, votes []string, without ...string) (f *apFix, people map[string]string) {
+	t.Helper()
+	blocks := blocksUnder(t, "docs/policy-example.md", "## A yes of the control group", "")
 	if len(blocks) != 2 {
-		t.Fatalf("%d blocks, want the entries of the votes and the table of the pay run", len(blocks))
+		t.Fatalf("%d blocks, want the table of the pay run and the entries of the votes", len(blocks))
 	}
-	var entries []json.RawMessage
 	var run struct{ Inputs, Rows json.RawMessage }
-	if err := errors.Join(json.Unmarshal([]byte(blocks[0]), &entries), json.Unmarshal([]byte(blocks[1]), &run)); err != nil || len(entries) != 2 {
+	var entries []json.RawMessage
+	if err := errors.Join(json.Unmarshal([]byte(blocks[0]), &run), json.Unmarshal([]byte(blocks[1]), &entries)); err != nil || len(entries) != 2 {
 		t.Fatalf("the blocks: %v", err)
 	}
-	row := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(run.Rows)), "["), "]")
-	app := func(more ...string) (f *apFix, people map[string]string) {
-		f = payRuns(t, []Interface{PayRun{}, Colleague{}, Controller{}}, append([]string{firstTable("colleague", "all", ""), firstTable("controller", "all", ""),
-			payRunTable(string(run.Inputs), row), string(entries[0]), string(entries[1])}, more...)...)
-		people = map[string]string{}
-		for _, name := range []string{"cora", "carl", "dan"} {
-			people[name] = f.make(apAlice, "/colleagues", `{"name":"`+name+`"}`)
+	for _, text := range without {
+		if !strings.Contains(string(run.Inputs), text) {
+			t.Fatalf("the inputs of the page have no %s", text)
 		}
-		for _, name := range []string{"cora", "carl"} {
+		run.Inputs = json.RawMessage(strings.Replace(string(run.Inputs), text, "", 1))
+	}
+	if votes == nil {
+		votes = []string{string(entries[0]), string(entries[1])}
+	}
+	row := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(run.Rows)), "["), "]")
+	return colleagues(t, seated, append([]string{firstTable("controller", "all", ""), payRunTable(string(run.Inputs), row)}, votes...)...)
+}
+
+// colleagues is an application of pay runs and controllers with cora, carl and dan among the colleagues; cora and carl are controllers when seated.
+func colleagues(t *testing.T, seated bool, entries ...string) (f *apFix, people map[string]string) {
+	t.Helper()
+	f = payRuns(t, []Interface{PayRun{}, Colleague{}, Controller{}}, append([]string{firstTable("colleague", "all", "")}, entries...)...)
+	people = map[string]string{}
+	for _, name := range []string{"cora", "carl", "dan"} {
+		people[name] = f.make(apAlice, "/colleagues", `{"name":"`+name+`"}`)
+	}
+	for _, name := range []string{"cora", "carl"} {
+		if seated {
 			f.make(apAlice, "/controllers", `{"user_id":"`+people[name]+`"}`)
 		}
-		return f, people
 	}
+	return f, people
+}
+
+// aFlow is the id by which a flow writes, and aBot the one of an AI with an account of its own.
+const (
+	aFlow = "6b1a0f0e-0000-4000-8000-0000000000f1"
+	aBot  = "6b1a0f0e-0000-4000-8000-0000000000b0"
+)
+
+// The control group of the page: the yes of one of it lets a pay run out, signed in capitals too, and that of nobody else does, whoever may vote. Nobody is told that a
+// yes would.
+// Law: Intersects.one_yes_of_the_group
+// Law: Kinds.counted_own_vote_is_a_persons
+// Law: Controls.votes_of_a_group_no_word
+func TestTheControlGroupOfThePolicyPage(t *testing.T) {
+	t.Parallel()
 	asked := func(f *apFix) (path, request string) {
 		path = "/pay_runs/" + f.make(apAlice, "/pay_runs", `{}`)
 		return path, f.make(apAlice, "/approval_requests", `{"operation":"release_pay_run","record_id":"`+strings.TrimPrefix(path, "/pay_runs/")+`","input":{},"expires_at":"`+inAnHour()+`"}`)
@@ -3072,45 +3103,107 @@ func TestTheSampleOfOneVoteOfAGroup(t *testing.T) {
 	release := func(f *apFix, path, request string) (int, string) {
 		return f.do(apAlice, "POST", path+"/release", "{}", "If-Match", `"1.z0"`, "Approval-Request", request)
 	}
+	voted := func(f *apFix, who string, want int) {
+		t.Helper()
+		path, request := asked(f)
+		if code, b := f.vote(who, request); code != 201 {
+			t.Fatalf("the vote of %s: %d %s", who, code, b)
+		}
+		code, b := release(f, path, request)
+		if want == 200 {
+			mustHave(t, "a release with the vote of "+who, code, b, 200)
+			return
+		}
+		mustHave(t, "a release with the vote of "+who, code, b, 403, `"row":"needs-the-control-group"`)
+		if strings.Contains(b, "approvable") {
+			t.Errorf("the refusal gives the word: %s", b)
+		}
+	}
 
-	f, people := app()
+	// as the page has it: the group votes, by the entries of it, and dan does not
+	f, people := controlGroup(t, true, nil)
 	path, request := asked(f)
-	code, b := f.vote("n-alice.person", request)
-	mustHave(t, "the vote of an owner who is not in the group", code, b, 403, "nobody-else-votes-on-pay-runs")
-	if code, b = f.vote(people["dan"]+".person", request); code/100 != 4 {
-		t.Errorf("the vote of somebody else: %d %s", code, b)
+	if code, b := f.vote(people["dan"]+".person", request); code/100 != 4 {
+		t.Errorf("the vote of somebody who is no controller: %d %s", code, b)
 	}
-	code, b = f.vote(people["cora"]+".agent.n-x", request)
-	mustHave(t, "the vote of an AI, by the first table of the votes", code, b, 403, "approve-person-only")
-	code, b = release(f, path, request)
-	mustHave(t, "a release with no vote", code, b, 403, "needs-a-controller")
-	if code, b = f.vote(people["cora"]+".person", request); code != 201 {
-		t.Fatalf("the vote of the group: %d %s", code, b)
+	code, b := f.do(apAlice, "GET", path, "", "Accept", "application/vnd.z0+json")
+	if mustHave(t, "the document of the pay run", code, b, 200); strings.Contains(b, "_approvable") {
+		t.Errorf("the document gives the word: %s", b)
 	}
 	code, b = release(f, path, request)
-	mustHave(t, "a release with the vote of the group", code, b, 200)
+	mustHave(t, "a release with no vote", code, b, 403, `"row":"needs-the-control-group"`)
+	voted(f, people["cora"]+".person", 200)
 
-	// a table of the votes that lets an AI vote
-	f, people = app(firstTable("approval", "all", ""))
-	path, request = asked(f)
-	code, b = f.vote(people["cora"]+".agent.n-x", request)
-	mustHave(t, "the vote of an AI", code, b, 201, `"created_by":"`+people["cora"]+`"`, `"created_kind":"agent"`)
-	code, b = release(f, path, request)
-	mustHave(t, "a release with the vote of an AI", code, b, 403, "needs-a-controller")
-	if code, b = f.vote(people["carl"]+".person", request); code != 201 {
-		t.Fatalf("the vote of the other one of the group: %d %s", code, b)
-	}
-	code, b = release(f, path, request)
-	mustHave(t, "a release with the vote of a person", code, b, 200)
-
+	// the group sees the votes on a pay run, and none on anything else
 	var rules struct{ Items []struct{ ID string } }
 	if _, b := f.do(apAlice, "GET", "/decisions?resource=pay_run", ""); json.Unmarshal([]byte(b), &rules) != nil || len(rules.Items) != 1 {
 		t.Fatalf("the rule of the pay run: %s", b)
 	}
-	code, b = f.do(apAlice, "POST", "/decision_versions", `{"decision_id":"`+rules.Items[0].ID+`","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"inputs":[`+
-		`{"name":"group","value":{"values":{"resource":"controller","field":"user_id","where":{"field":"user_id","ne":null}}}},`+
-		`{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"created_by","in":{"ref":"$input.group"}}]}}}}],"rows":[`+allowRow+`]}}`)
-	mustHave(t, "a count of the votes by a list of people", code, b, 422, "kind_mismatch", "created_by")
+	rule := rules.Items[0].ID
+	version := f.make(apAlice, "/decision_versions", `{"decision_id":"`+rule+`","table":`+emptyTable+`}`)
+	board := f.make(apAlice, "/approvals", `{"approval_request_id":"`+f.make(apAlice, "/approval_requests", activateRequest(rule, version, inAnHour()))+`","verdict":"approve","reason":"for the board alone"}`)
+	code, b = f.do(people["carl"]+".person", "GET", "/approvals", "")
+	if mustHave(t, "the votes that a controller lists", code, b, 200, `"created_by":"`+people["cora"]+`"`); strings.Contains(b, board) || strings.Contains(b, "for the board alone") {
+		t.Errorf("a controller lists the vote on another operation: %s", b)
+	}
+	if code, b = f.do(people["carl"]+".person", "GET", "/approvals/"+board, ""); code != 404 {
+		t.Errorf("a controller gets the vote on another operation: %d %s", code, b)
+	}
+
+	// whoever may vote
+	open := []string{firstTable("approval", "all", ""), firstTable("approval_request", "all", "")}
+	f, people = controlGroup(t, true, open)
+	for _, who := range []string{people["dan"] + ".person", "auth0/cora.person", aFlow + ".service", aBot + ".agent", people["cora"] + ".agent." + aBot, people["cora"] + ".person.n-portal"} {
+		voted(f, who, 403)
+	}
+	voted(f, people["carl"]+".person", 200)
+	voted(f, strings.ToUpper(people["cora"])+".person", 200)
+
+	f, people = controlGroup(t, false, open)
+	voted(f, people["cora"]+".person", 403)
+
+	// without the kind the yes of an AI that works for one of the group is theirs, and that of a flow is still nobody's
+	f, people = controlGroup(t, true, open, `,
+    {"field": "created_kind", "eq": "person"}, {"field": "created_via", "eq": null}`)
+	voted(f, people["cora"]+".agent."+aBot, 200)
+	voted(f, aFlow+".service", 403)
+	voted(f, aBot+".agent", 403)
+}
+
+// An allow row "no controller wrote it" admits what a flow of theirs and their AI with an account of its own wrote, and with the kind beside it a person's alone.
+// Law: Kinds.persons_outside_wrote
+func TestNoMemberWroteItAsksForThePersonToo(t *testing.T) {
+	t.Parallel()
+	const group = `{"name":"group","value":{"values":{"resource":"controller","field":"user_id"}}}`
+	for beside, admits := range map[string][]string{`,{"field":"created_kind","eq":"person"}`: {"dan"}, "": {"dan", "a flow", "a bot"}} {
+		f, people := colleagues(t, true, firstTable("controller", "all", ""), `{"name":"pay-runs","resource":"pay_run","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"inputs":[`+group+`],"rows":[`+
+			`{"key":"all-but","then":{"effect":"allow"},"when":{"field":"$request.action","ne":"release"}},`+
+			`{"key":"no-controller-wrote-it","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","eq":"release"},{"field":"created_by","not_in":{"ref":"$input.group"}}`+beside+`]}}]}}`)
+		for name, who := range map[string]string{"dan": people["dan"] + ".person", "a flow": aFlow + ".service", "a bot": aBot + ".agent", "cora": people["cora"] + ".person",
+			"cora in capitals": strings.ToUpper(people["cora"]) + ".person", "cora's AI": people["cora"] + ".agent." + aBot} {
+			code, b := f.do(apAlice, "POST", "/pay_runs/"+f.make(who, "/pay_runs", `{}`)+"/release", "{}", "If-Match", `"1.z0"`)
+			if (code == 200) != slices.Contains(admits, name) {
+				t.Errorf("a pay run that %s wrote, beside %q: %d %s", name, beside, code, b)
+			}
+		}
+	}
+}
+
+// Which step the rows refuse for who wrote the record, one of a group, is said to whoever may read the group, and to nobody else.
+// Law: Controls.untold_people_tell
+func TestAStepRefusedForWhoIsInAGroupIsToldWhereTheGroupIs(t *testing.T) {
+	t.Parallel()
+	const group = `{"name":"group","value":{"values":{"resource":"controller","field":"user_id"}}}`
+	for controllers, told := range map[string]bool{firstTable("controller", "all", ""): true, firstTable("controller", "owners", `{"field":"$actor.id","eq":"n-alice"}`): false} {
+		f, people := colleagues(t, true, controllers, payRunTable("["+group+"]", `{"key":"not-of-a-controller","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","eq":"release"},{"field":"created_by","in":{"ref":"$input.group"}}]}}`))
+		path := "/pay_runs/" + f.make(people["cora"]+".person", "/pay_runs", `{}`)
+		code, b := f.do(people["dan"]+".person", "GET", path, "", "Accept", "application/vnd.z0+json")
+		if mustHave(t, "the document", code, b, 200); strings.Contains(b, `"row":"not-of-a-controller"`) != told {
+			t.Errorf("whether the group is read by dan is %v, and the document says %s", told, b)
+		}
+		code, b = f.do(people["dan"]+".person", "POST", path+"/release", "{}", "If-Match", `"1.z0"`)
+		mustHave(t, "the release", code, b, 403, `"row":"not-of-a-controller"`)
+	}
 }
 
 // Who wrote a record beside its first and its last hand is in no answer, so a count that asks it is told to nobody.

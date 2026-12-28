@@ -1443,6 +1443,9 @@ Atlas, which writes the files, cannot write an extension, a trigger or a row-lev
 
 A file that adds an extension or a policy leaves `check` at 0 and `lint` at 0 (tried with `CREATE EXTENSION IF NOT EXISTS pg_trgm; ALTER TABLE products ENABLE ROW LEVEL SECURITY; CREATE POLICY ...`).
 
+**An index of an expression**, such as `lower(created_by)`, is no such file: `Indexes()` takes names of fields, so `migrate check` would refuse it and the next `migrate diff` would drop it.
+Run `CREATE INDEX CONCURRENTLY` on the database and keep it out of the directory; the start warns that it is not declared, and serves.
+
 **A table the file creates goes in a schema of its own**, as the example below does. In `public` it is a table z0 does not declare, and `migrate diff` and `check` want to drop it (`drop "audit" table`): the comparison looks at the schema `public` only.
 The resource `audit` of [contrib/audit](audit.md) has the table `audits`, so a hand-made `audit` is no clash with it. Declaring the table as a resource works too, but then z0 owns its columns.
 

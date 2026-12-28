@@ -509,6 +509,9 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 			ev.bad("inputs/%s: %s is required", name, article(typ))
 			return false
 		}
+		if val.Kind == condition.Items {
+			val.Field = in.Value.Field // a given list is read as the one it stands for: who wrote records, or ids
+		}
 		list[i].Value = val
 	}
 	if _, err := e.kinds(list); err != nil { // a value that is not of the kind the table computes

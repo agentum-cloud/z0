@@ -103,6 +103,30 @@ func system(name string) (Field, bool) {
 	return Field{}, false
 }
 
+// wrote says field, as an atom or a reference names it, is who wrote a record: created_by or updated_by, of the record tested, $record, $old or $new.
+// It is a text: the id of the account, in whatever case its issuer writes it, or a name that is no id. It is read in lower case beside ids alone:
+// beside another text, as `created_by in $actor.via`, it is compared as it is.
+// Law: Intersects.old_answers_stay
+func wrote(field string) bool {
+	if rest, bound := strings.CutPrefix(field, "$"); bound {
+		slot, name, _ := strings.Cut(rest, ".")
+		if slot != RecordSlot && slot != "old" && slot != "new" {
+			return false
+		}
+		field = name
+	}
+	return field == "created_by" || field == "updated_by"
+}
+
+// byList ends the refusal of a comparison of who wrote a record with the id of one, which says says it is; a flow has no list input to be sent to, nor
+// has a CHECK (an atom in inInput and in no where).
+func (w *walker) byList(says bool) string {
+	if !says || !w.isInput(InputSlot) || w.inInput && !w.inAgg {
+		return ""
+	}
+	return `: who wrote a record is compared with ids by in or not_in of a list input alone, as {"in": {"ref": "$input.people"}}`
+}
+
 func find(fs []Field, name string) (Field, bool) {
 	for _, f := range fs {
 		if f.Name == name {
@@ -620,7 +644,8 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 	case !typed:
 		return nil, false, false
 	case rf.Kind != fld.Kind && (!actorID || rf.Kind != "string") && (!fld.text || rf.Kind != emailKind):
-		w.f.add(FaultKindMismatch, "%q is a %s and %q a %s", cut(v.Field, maxTokenLen), rf.Kind, cut(fld.Name, maxTokenLen), fld.Kind)
+		w.f.add(FaultKindMismatch, "%q is a %s and %q a %s%s", cut(v.Field, maxTokenLen), rf.Kind, cut(fld.Name, maxTokenLen), fld.Kind,
+			w.byList(wrote(v.RefText()) && fld.Kind == refKind || wrote(fld.Name) && rf.Kind == refKind))
 		return nil, false, false
 	case w.check:
 		return nil, false, true

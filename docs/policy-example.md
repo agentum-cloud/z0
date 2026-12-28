@@ -1,6 +1,6 @@
-# Policy, two examples: who may read a document, and departments
+# Policy, three examples: who may read a document, departments, and a control group
 
-[policy.md](policy.md) teaches the model; this page has two examples of a rule that reads other records: grants, and [departments](#departments).
+[policy.md](policy.md) teaches the model; this page has three examples of a rule that reads other records: grants, [departments](#departments), and [the yes of a control group](#a-yes-of-the-control-group).
 
 A row reads them through the table's `inputs`, named values it reads as `$input.name`: a `count` (or `sum`, `min`, `max`,
 `mean`, `median`) of another resource, the `values` of a field, or a `path` up a self edge. There is no `exists`: "is there one" is a
@@ -134,3 +134,52 @@ The rule counts the memberships of who asks:
 - **For a tree of departments** (a seat in this department or in one above it, by a `path`), whoever is to be told lists all the departments.
 
 Who may ask and who may vote are rows of `approval_request` and `approval`, which are the owners' until you give more ([approvals](policy-reference.md#approvals)).
+
+## A yes of the control group
+
+A pay run goes out with the yes of at least one person in the control group. Who is in the group is data: a `controller` is a record that names a person by its edge `user`, and `release` is an action of the pay run.
+The rule counts the votes on this run whose `created_by` is in the list of the group:
+
+```json
+{"inputs": [
+  {"name": "control_group", "value": {"values": {"resource": "controller", "field": "user_id"}}},
+  {"name": "yes_of_the_group", "value": {"count": {"resource": "approval", "where": {"all": [
+    {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}},
+    {"field": "verdict", "eq": "approve"}, {"field": "by_author", "eq": false},
+    {"field": "created_by", "in": {"ref": "$input.control_group"}},
+    {"field": "created_kind", "eq": "person"}, {"field": "created_via", "eq": null}]}}}}],
+ "rows": [
+  {"key": "needs-the-control-group", "then": {"effect": "deny"}, "when": {"all": [
+    {"field": "$request.action", "eq": "release"},
+    {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.yes_of_the_group", "lt": 1}]}]}}]}
+```
+
+- **`created_kind eq person` and `created_via eq null` keep it a person's own yes.** What an AI does for a controller has the controller in `created_by`, and `agent` in `created_kind`.
+  A program that signed in for them and may act as a person has `person` there, and itself in `created_via`. Where the yes of a controller's AI is enough, leave the two out,
+  and take `approve-person-only` out of the table of `approval`, which refuses such a vote.
+- **Everybody else's vote counts for nothing**: a stranger's, that of a flow or of an AI with an account of its own, and one signed by a name that is no id. A group of nobody lets nothing out.
+- **`by_author eq false`** leaves out the yes of whoever asked for the approval, a controller too.
+- **Whoever may write a controller decides who is in the group**, themselves first. Keep that for an owner.
+- **The group is read when the pay run goes out.** The vote of somebody who has left it counts no longer, and that of somebody who joined after they voted counts.
+- **Whoever is refused is not told that a yes of the group would let them in**, so z0 UI has no "Ask for approval" there ([why](policy-reference.md#what-waits-for-the-approval-of-others-is-said)). The votes work.
+- To stop the vote itself, and not only its count, put a deny row in the table of `approval`: a create by whoever is no controller.
+- **The save warns twice, and both are as they should be**: `unindexed_read`, for the list of the group is read whole, once a request; and `null_unguarded`, for a vote with nobody's name on it refuses every release that cites its request.
+  A `ne null` beside `created_by` lifts the second: such a vote is then left out of the count, and stops nothing.
+
+Counted the other way round, the controllers whose `user_id` is in the list of who said yes, the rule says the same, but for a vote with nobody's name on it ([both ways](policy-reference.md#who-wrote-a-record-beside-a-list-of-people)).
+
+The first tables of the approvals let the owners alone vote. These entries of [a seed](policy-reference.md#a-seed-document) let the group read the requests and the votes of a pay run, and vote, and nothing of another operation; an owner of an application that runs saves the same inputs and rows in a new version of each table:
+
+```json
+[{"name": "controllers-vote", "resource": "approval", "extend": true, "table": {
+  "inputs": [
+   {"name": "of_a_pay_run", "value": {"count": {"resource": "approval_request", "where": {"all": [
+     {"field": "id", "eq": {"ref": "$record.approval_request_id"}}, {"field": "operation", "eq": "release_pay_run"}]}}}},
+   {"name": "controller", "value": {"count": {"resource": "controller", "where": {"field": "user_id", "eq": {"ref": "$actor.id"}}}}}],
+  "rows": [{"key": "controllers-vote", "then": {"effect": "allow"}, "when": {"all": [
+    {"field": "$request.action", "in": ["get", "list", "create", "delete"]}, {"field": "$input.controller", "gte": 1}, {"field": "$input.of_a_pay_run", "gte": 1}]}}]}},
+ {"name": "controllers-read-requests", "resource": "approval_request", "extend": true, "table": {
+  "inputs": [{"name": "controller", "value": {"count": {"resource": "controller", "where": {"field": "user_id", "eq": {"ref": "$actor.id"}}}}}],
+  "rows": [{"key": "controllers-read-pay-runs", "then": {"effect": "allow"}, "when": {"all": [
+    {"field": "$request.action", "in": ["get", "list"]}, {"field": "$input.controller", "gte": 1}, {"field": "operation", "eq": "release_pay_run"}]}}]}}]
+```

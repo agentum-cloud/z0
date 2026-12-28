@@ -48,3 +48,35 @@ func TestScopeOfAList(t *testing.T) {
 		}
 	}
 }
+
+// CondByID compares who wrote a record with ids, by in and not_in, and nothing else: another pair of kinds, or another comparison, is a mistake of the rule.
+func TestScopeOfWhoWroteBesideIDs(t *testing.T) {
+	t.Parallel()
+	folder := model.Resource{Name: "folder", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder"}, {Name: "size", Type: model.Int}}}
+	folder.Peers = map[string]model.Resource{"folder": folder}
+	list := func(field string) *model.Expr {
+		return &model.Expr{Op: model.ExprValues, Resource: "folder", Field: field}
+	}
+	name, id := &model.Expr{Op: model.ExprLit, Type: model.String, Value: "auth0|x"}, &model.Expr{Op: model.ExprLit, Type: model.Ref, Value: "3f2b8c1e-5d4a-4e9b-8a7c-1d2e3f4a5b6c"}
+	null := &model.Expr{Op: model.ExprLit, Type: model.String}
+	for what, c := range map[string]struct {
+		cond model.Cond
+		left model.Type
+		ok   bool
+	}{
+		"who wrote it in ids":                  {model.CondByID("created_by", nil, model.In, true, list("parent")), model.String, true},
+		"an edge not in who wrote":             {model.CondByID("parent", nil, model.NotIn, true, list("created_by")), model.Ref, true},
+		"nobody in ids":                        {model.CondByID("", null, model.In, true, list("id")), model.String, true},
+		"an edge in texts written out":         {model.CondByID("parent", nil, model.In, true, name, null), model.Ref, true},
+		"who wrote it in who wrote":            {cond: model.CondByID("created_by", nil, model.In, true, list("updated_by"))},
+		"an edge in ids":                       {cond: model.CondByID("parent", nil, model.In, true, id)},
+		"a number in ids":                      {cond: model.CondByID("", &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "1"}, model.In, true, list("id"))},
+		"who wrote it is an id":                {cond: model.CondByID("created_by", nil, model.Eq, true, id)},
+		"who wrote it in ids, and not so read": {cond: model.CondByID("created_by", nil, model.In, false, list("parent"))},
+	} {
+		ws, err := folder.Scope([]model.Cond{c.cond})
+		if (err == nil) != c.ok || c.ok && (!ws[0].ByID || ws[0].Type != c.left) {
+			t.Errorf("%s: %+v %v", what, ws, err)
+		}
+	}
+}

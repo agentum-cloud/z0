@@ -11,6 +11,7 @@ import (
 	"math/big"
 	"slices"
 	"strconv"
+	"strings"
 	"unicode/utf8"
 )
 
@@ -409,6 +410,15 @@ func evalExpr(tx Tx, f Where, rec Record) (Tri, error) {
 	} else if want, err = value(f.Value); err != nil {
 		return TriFalse, err
 	}
+	if f.ByID { // both sides texts, in lower case: that of an id is the id's, and that of a name that is no id is no id's
+		// Law: Intersects.stamp_in_judge
+		left, f.Type = lower(left), String
+		if list, isList := want.([]any); isList {
+			for i, x := range list {
+				list[i] = lower(x) // want is a list of this function's own
+			}
+		}
+	}
 	if f.Cmp.IsSetCmp() {
 		if !ok {
 			return TriUnknown, nil
@@ -416,6 +426,14 @@ func evalExpr(tx Tx, f Where, rec Record) (Tri, error) {
 		return SetCmp(f.Cmp, SetOf(left), SetOf(want)), nil
 	}
 	return Eval(nil, Where{Field: "left", Type: f.Type, Cmp: f.Cmp, Value: want}, Record{"left": asNumberText(left)})
+}
+
+// lower is a text in lower case; anything else as it is.
+func lower(v any) any {
+	if s, ok := v.(string); ok {
+		return strings.ToLower(s)
+	}
+	return v
 }
 
 // bindRecord is ws with every ExprOuter, at any depth, turned into the value rec holds: what a Store asked about other records gets.
@@ -469,27 +487,35 @@ func CondExpr(field string, left *Expr, op Cmp, vals ...any) Cond {
 	return Cond{field: field, left: left, op: op, vals: slices.Clone(vals)}
 }
 
+// CondByID is CondExpr; with byID, an in or a not_in that compares who wrote a record with ids ([Where.ByID]).
+func CondByID(field string, left *Expr, op Cmp, byID bool, vals ...any) Cond {
+	c := CondExpr(field, left, op, vals...)
+	c.byID = byID
+	return c
+}
+
 // exprAtom is Scope of a CondExpr.
 func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
-	w := Where{Cmp: c.op}
+	w := Where{Cmp: c.op, ByID: c.byID}
 	base, _ := c.op.Base()
 	info, isRow := Cmps[base]
 	if !isRow && c.op != IsNull && c.op != NotNull && !c.op.IsSetCmp() {
 		return w, fmt.Errorf("the scope of %s compares an expression by %q", r.Name, c.op)
 	}
 	var types []Type // of the sides that have one
+	var leftType Type
 	if c.left == nil {
 		t, err := r.fieldCmp(c.field, c.op)
 		if err != nil {
 			return w, err
 		}
-		w.Field, types = c.field, append(types, t)
+		w.Field, leftType, types = c.field, t, append(types, t)
 	} else {
 		left, err := r.expr(c.left, size)
 		if err != nil {
 			return w, err
 		}
-		w.Left = left
+		w.Left, leftType = left, left.Type
 		if left.typed() {
 			types = append(types, left.Type)
 		}
@@ -525,6 +551,13 @@ func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
 		return w, fmt.Errorf("the scope of %s compares %q with a set on one side and not on the other", r.Name, c.op)
 	}
 	w.Type = String
+	if c.byID {
+		other, pair := map[Type]Type{String: Ref, Ref: String}[leftType]
+		if !pair || !info.List || slices.ContainsFunc(vals, func(v any) bool { e := v.(*Expr); return e.typed() && e.Type != other }) {
+			return w, fmt.Errorf("the scope of %s compares who wrote a record with something that is no list of ids", r.Name)
+		}
+		w.Type, types = leftType, nil
+	}
 	for i, t := range types {
 		if Numeric(t) {
 			t = Decimal

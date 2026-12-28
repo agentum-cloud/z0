@@ -41,7 +41,7 @@ type Value struct {
 	Str    bool // a Literal that is a JSON string (else a number or a boolean)
 	Slot   string
 	Step   string // Slot "steps": the name of the step
-	Field  string // of a Ref; of an Aggregate other than count; of Values; the edge of a Path
+	Field  string // of a Ref; of an Aggregate other than count; of Values, and of the Items an evaluate gives in their place; the edge of a Path
 	Dur    time.Duration
 	List   bool   // a Ref to a list input that is the whole right side of an in or a not_in, written with no brackets
 	Typ    string // of a Literal or Items an evaluate gives as an input: the kind it is read as (of Items, the kind of its members); "" by its form
