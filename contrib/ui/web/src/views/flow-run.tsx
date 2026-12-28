@@ -343,11 +343,18 @@ function markOf(row: StepRow | undefined, waits: boolean): Mark {
   }
 }
 
-/** Whoever said what became of a step, and that they did it through an agent. */
+/** That whoever said what became of a step did it through an agent, or another program, or is an AI. */
+function settledThrough(of: Doc): string {
+  const [agent, through] = [textOf(of, 'settled_kind') === 'agent', textOf(of, 'settled_via') !== '']
+  if (!agent && !through) return ''
+  return `, ${t(!agent ? 'actor.through-program' : through ? 'actor.through-some' : 'actor.an-ai')},`
+}
+
+/** Whoever said what became of a step. */
 const Settler = ({ of }: { of: Doc }) => (
   <>
     <Id part={who(textOf(of, 'settled_by'))} start />
-    {textOf(of, 'settled_via') !== '' ? `, ${t('actor.through-some')},` : textOf(of, 'settled_kind') === 'agent' ? `, ${t('actor.an-ai')},` : ''}
+    {settledThrough(of)}
   </>
 )
 
@@ -520,7 +527,7 @@ function Started({ run }: { run: Doc }) {
   return (
     <>
       {t('run.started', { at })} <Id part={who(by)} />
-      {named(who(by)).isFlow === true ? <Chain by={who(by)} through={via} /> : via.length > 0 && `, ${t('actor.through-some')}`}
+      {named(who(by)).isFlow === true ? <Chain by={who(by)} through={via} /> : via.length > 0 && `, ${t('actor.through-program')}`}
     </>
   )
 }

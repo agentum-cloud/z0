@@ -41,8 +41,13 @@ export const who = (id: string): IdPart => ({ kind: 'who', text: id })
 /** The ids of a chain that something was done through are kept in one text, with the record separator of ASCII between them. */
 const SEPARATOR = '\u001e'
 export const throughOf = (doc: Doc): readonly string[] => textOf(doc, 'created_via').split(SEPARATOR).filter((id) => id !== '')
-/** Whoever made these records, and what they acted through. */
-export const makersOf = (docs: readonly Doc[]): readonly IdPart[] => docs.flatMap((doc) => [textOf(doc, 'created_by'), ...throughOf(doc)]).map(who)
+/** A record that a flow made, or somebody with the key of a program: the kind says so to everybody, whoever may not see which. */
+export const isOfAService = (doc: Doc): boolean => member(doc, 'created_kind') === 'service'
+/** Whoever made these records, and what they acted through. In the order in which they are said, and the flows last, so that a person nobody may see is not "another" one behind a flow. */
+export const makersOf = (docs: readonly Doc[]): readonly IdPart[] => {
+  const by = (some: readonly Doc[]) => some.map((doc) => textOf(doc, 'created_by'))
+  return [...docs.flatMap((doc) => [...(isOfAService(doc) ? [] : by([doc])), ...(isAgent(doc) ? throughOf(doc) : [...throughOf(doc)].reverse())]), ...by(docs.filter(isOfAService))].map(who)
+}
 /** Whether a document says that nobody made its record, and not that whoever did is hidden: then it has the kind of the maker, which no mask takes away. */
 export const isOfTheApp = (doc: Doc): boolean => !hasMember(doc, 'created_by') && !hasMember(doc, 'created_kind')
 /** Who made a record. `always`: one of this kind is always somebody's; of any other it is said that nobody made it, the app itself did, only when it has no kind of a maker either, which is hidden from no one. */

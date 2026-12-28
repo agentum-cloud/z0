@@ -282,12 +282,12 @@ describe('what this person may not see', () => {
     }
   })
 
-  it('names whoever began the flow that started it, and an agent only where a person acted through one', async () => {
+  it('names whoever began the flow that started it, and calls nothing an agent that may be another program', async () => {
     open(PAGE, { run: run({ started_by: FLOW, started_via: [KIM] }), steps: refused })
     await says(/by the flow Small quotes, begun by Kim · /)
     cleanup()
     open(PAGE, { run: run({ started_via: [uuid(70)] }), steps: refused })
-    await says(/by Kim, through an agent · /)
+    await says(/by Kim, through a program · /)
   })
 
   it('is not said where there is nothing', async () => {
@@ -377,6 +377,9 @@ describe('a step of which nobody knows', () => {
   it('names whoever has said it, and that an agent did it for them', async () => {
     open(PAGE, { ...unknown, steps: [step('approve', 'failed', { no: { code: 'not_landed' } }, { settled_by: KIM, settled_via: uuid(70), settled_kind: 'agent', settled_at: LONG_AGO })] })
     await says(/Kim, through an agent, looked, and said that it was not done/)
+    cleanup()
+    open(PAGE, { ...unknown, steps: [step('approve', 'failed', { no: { code: 'not_landed' } }, { settled_by: KIM, settled_via: uuid(70), settled_kind: 'person', settled_at: LONG_AGO })] })
+    await says(/Kim, through a program, looked, and said that it was not done/)
   })
 
   it('has “Try again” when the flow does not go on by itself after somebody has said that it was done', async () => {

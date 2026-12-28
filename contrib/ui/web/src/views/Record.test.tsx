@@ -213,7 +213,7 @@ describe('the trail of a record', () => {
   })
 
   it('names whoever began a flow, and calls nobody an agent of whom it does not know it', async () => {
-    const [KEY, FLOW, OUTER] = ['cccccccc-1111-4000-8000-000000000000', 'dddddddd-1111-4000-8000-000000000000', 'eeeeeeee-1111-4000-8000-000000000000']
+    const [KEY, OTHER, FLOW, OUTER] = ['cccccccc-1111-4000-8000-000000000000', 'ffffffff-1111-4000-8000-000000000000', 'dddddddd-1111-4000-8000-000000000000', 'eeeeeeee-1111-4000-8000-000000000000']
     const lists = [['user', '/users'], ['api_key', '/api_keys'], ['flow', '/flows']] as const
     const flowed = (mayRead: readonly string[], rows: readonly Record<string, unknown>[]) => (asked: Asked): Answer => {
       if (asked.path === '/catalogue.json') return { body: { resources: lists.map(([name]) => ({ name, actor: true })), operations: lists.map(([resource, path]) => ({ id: `list_${resource}`, name: 'list', resource, path })) } }
@@ -227,7 +227,13 @@ describe('the trail of a record', () => {
       [all, did(FLOW, BOB), /^Pay · The flow Follow-up, begun by Bob, \w/],
       [all, did(FLOW, KEY, BOB, OUTER), /^Pay · The flow Follow-up, begun by the flow Month end, begun by Bob, through Claude, \w/],
       [['/flows'], did(FLOW, KEY, BOB), /^Pay · The flow Follow-up, begun by Bob, through a program, \w/],
-      [[], did(FLOW, BOB), /^Pay · Somebody you may not see, through Bob, \w/],
+      [[], did(FLOW, BOB), /^Pay · Something you may not see, begun by Bob, \w/],
+      [[], did(FLOW, KEY, BOB), /^Pay · Something you may not see, begun by Bob, through a program, \w/],
+      [[], did(FLOW, KEY, BOB, OUTER), /^Pay · Something you may not see, begun by somebody you may not see, begun by Bob, through a program, \w/],
+      [['/flows'], did(FLOW, KEY, OTHER), /^Pay · The flow Follow-up, begun by somebody you may not see, (?!another|through|begun)\w/],
+      [[], did(FLOW), /^Pay · Something you may not see, (?!begun|through)\w/],
+      [[], { ...did(BOB, KEY), created_kind: 'person' }, /^Pay · Bob, through a program, \w/],
+      [all, { ...did(BOB, KEY), created_kind: 'person' }, /^Pay · Bob, through Claude, \w/],
       [all, did(BOB, KEY), /^Pay · Bob, through Claude, \w/],
       [all, did(FLOW), /^Pay · The flow Follow-up, (?!begun|through)\w/],
     ] as const) {

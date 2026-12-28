@@ -247,7 +247,7 @@ function Versions({ versions, active, waiting, holder, made }: { versions: reado
 const Written = ({ version, made: { isKnown, nameOf } }: { version: Doc; made: ReadyMade }) => (
   <>
     <Maker of={version} />
-    {textOf(version, 'created_kind') === 'person' && throughOf(version).length === 0 && isKnown && nameOf(version) === undefined && `, ${t('rule.by-program')}`}
+    {textOf(version, 'created_kind') === 'person' && throughOf(version).length === 0 && isKnown && nameOf(version) === undefined && `, ${t('actor.through-program')}`}
     {`, ${madeOn(version)}`}
   </>
 )

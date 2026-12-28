@@ -300,7 +300,8 @@ describe('a rule', () => {
       cleanup()
     }
     await by({ created_kind: 'person' }, 'Bob, through a program')
-    await by({ created_kind: 'person', created_via: 'helper' }, 'Bob, through the agent “helper”')
+    await by({ created_kind: 'person', created_via: 'helper' }, 'Bob, through “helper”')
+    await by({ created_kind: 'agent', created_via: 'helper' }, 'Bob, through the agent “helper”')
     await by({ created_kind: 'agent' }, 'Bob, an AI')
   })
 

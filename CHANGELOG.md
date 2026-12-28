@@ -16,7 +16,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Fixed
 
-- "What happened to this record" names whoever began a flow: "The flow Follow-up, begun by you", where it said "through the agent you". The page of a run says the same of a run that another flow started, and only an agent is called one.
+- "What happened to this record" names whoever began a flow: "The flow Follow-up, begun by you", where it said "through the agent you", and "Something you may not see, begun by Bob" to whoever may not see the flow. The page of a run says the same of a run that another flow started.
+  "Through an agent" is said where the record says that it was one, and "through a program" elsewhere, as of an application that somebody signed in to.
 
 ### Database
 
