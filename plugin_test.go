@@ -1205,6 +1205,36 @@ func TestAPluginIsBoundOnceBeforeAnythingIsWritten(t *testing.T) {
 	}
 }
 
+// The pool of a Host is the app's: that of WithPool, which stays open when the app closes, or the one z0 made, which closes with it. A database that has not the
+// tables of the app is refused before anything is bound to it.
+func TestAPluginIsGivenThePoolOfTheAppOnceItsTablesFit(t *testing.T) {
+	t.Parallel()
+	u := fromDDL(t, crewDDL(t))
+	given, err := pgxpool.New(t.Context(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(given.Close)
+	for name, opts := range map[string][]Option{"DATABASE_URL": nil, "WithPool": {WithPool(given)}} {
+		var b bound
+		a, err := port(t, u, "ann", []Interface{Harbour{}}, append(opts, boundTo("early", &b, nil, Lookout{}, Sailor{}), seedOf(harbourTable))...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(b.hosts) != 1 || (b.hosts[0].Pool == given) != (opts != nil) {
+			t.Fatalf("%s: bound %d times, or to a pool of another", name, len(b.hosts))
+		}
+		a.Close()
+		if err := b.hosts[0].Pool.Ping(t.Context()); (err == nil) != (opts != nil) {
+			t.Errorf("%s: the pool of the host after the app closed: %v", name, err)
+		}
+	}
+	var never bound
+	if _, err := port(t, fromDDL(t), "ann", []Interface{Harbour{}}, boundTo("early", &never, nil, Lookout{}, Sailor{}), seedOf(harbourTable)); err == nil || len(never.hosts) != 0 {
+		t.Errorf("a database with no table: %v, bound %d times", err, len(never.hosts))
+	}
+}
+
 // A command that reads the declarations alone opens nothing and binds nothing.
 func TestTheCommandsOfTheDeclarationsBindNothing(t *testing.T) {
 	t.Parallel()

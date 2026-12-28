@@ -304,7 +304,7 @@ what they do not know, by `SELECT "table" FROM decision_versions WHERE id::text 
 |---|---|
 | a flow | `UPDATE flows SET active_version_id = NULL, version = version + 1 WHERE name = 'its name'` |
 | a flow that is running | `UPDATE flow_runs SET status = 'terminated', version = version + 1 WHERE flow_version_id::text = 'its version'` |
-| a rule | `UPDATE decisions SET active_version_id = NULL, version = version + 1 WHERE resource = 'its resource'`. The resource is closed until an owner puts a rule in force; one of a module, which `check` asks for in step 6, has to be there before the start |
+| a rule | `UPDATE decisions SET active_version_id = NULL, version = version + 1 WHERE resource = 'its resource'`. The resource is closed until an owner puts a rule in force, but one of z0's own (`decision`, `flow` and the like) gets z0's own rule at the first start with a new owner; one of a module, which `check` asks for in step 6, has to be there before the start |
 | a setting | `DELETE FROM settings WHERE key = 'its key'` |
 | an account | `UPDATE users SET disabled_at = now(), version = version + 1 WHERE email = 'its address'` |
 | a client | the command of step 3 |

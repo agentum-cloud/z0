@@ -128,7 +128,7 @@ type Plugin struct {
 	OwnerResolve func(tx Tx, key string) (id string, err error)
 	// Storage keeps the bytes of the files in it instead of the default.
 	Storage Storage
-	// Bind is called once, with the app's own [Host] (Experimental), when the app has opened its database and checked its tables, and before
+	// Bind is called once, with the app's own [Host], when the app has opened its database and checked its tables, and before
 	// the owners are declared, the first tables go in force and any Start runs. A plugin that needs the pool, or the names of
 	// all scopes, takes them here, so whoever lists it hands it neither. It is called by every command that opens the database (serve, mcp
 	// and init, and [New]) but by check and rewrap, which run nothing of a plugin, and never by one that reads the declarations alone (ddl, migrate). An error refuses the start and names the
@@ -160,14 +160,14 @@ type Plugin struct {
 	Prune func(ctx context.Context) error
 }
 
-// Host is what the app gives a plugin when it opens ([Plugin].Bind; Experimental). Fields may be added.
+// Host is what the app gives a plugin when it opens ([Plugin].Bind). Fields may be added.
 type Host struct {
 	// Pool is the app's own pool: the one of [WithPool], else the one z0 made of DATABASE_URL, which [App.Close] closes.
 	Pool *pgxpool.Pool
 	// Scopes are the names of all scopes of the app, sorted: those [Scopes] gives for its schemas and its options, so the resources and the routes of
 	// every plugin are in it, whatever the order the plugins are listed in.
 	Scopes []string
-	// Schemas are the resources the app serves, as [Plugin].SQL is given them: its own, then those of the plugins.
+	// Schemas are the resources of the app and those of its plugins, as [Plugin].SQL is given them; core's own are not among them.
 	Schemas []Interface
 }
 

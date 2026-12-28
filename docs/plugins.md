@@ -13,8 +13,8 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   one of another name is refused at the start, exit 2, naming both types.
 - `Routes`: the routes the plugin serves itself, the one way to mount an `http.Handler`. See ["Routes"](#routes), below.
 - `Bind`: called once with the app's own `z0.Host`, when the app has opened its database and before the owners, the first tables and any `Start`. `Host.Pool` is the
-  app's pool, `Host.Scopes` the names of all its scopes, those of a plugin that is listed later among them, and `Host.Schemas` the resources it serves. A plugin that needs one takes it here, so
-  whoever lists it hands it neither. `ddl` and `migrate` read the declarations alone, `check` and `rewrap` run nothing of a plugin, and none of them calls `Bind`: what a declaration needs is known before. An error
+  app's pool, `Host.Scopes` the names of all its scopes, those of a plugin that is listed later among them, and `Host.Schemas` the resources of the app and of its plugins. A plugin that needs one takes it here, so
+  whoever lists it hands it none. `ddl` and `migrate` read the declarations alone, `check` and `rewrap` run nothing of a plugin, and none of them calls `Bind`: what a declaration needs is known before. An error
   refuses the start and names the plugin.
 - `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage`, `Start` and `Prune`: what each brings is said at the field, in the Go documentation of `z0.Plugin`.
   `Prune` is the plugin's hourly job: the app's loop that purges the Idempotency-Keys calls it every hour on every instance, with the context of the app. An error is one line on stderr, and the next hour tries again.
@@ -181,6 +181,7 @@ one line for each table it puts in force. Everything after that is the owners':
 - **Only the tables go in force.** In an application that runs already the seed flows of a plugin that is added are drafts, for an owner to activate, and its
   seed records are never made: the start says both, and a record is made through the API. Do not let `Needs` or `Start` count on either.
 - **A resource you once shipped with no table stays closed** when a later version brings one: the application served it, and may rely on that.
+  An application with no table at all yet, not even z0's own, as one that never had an owner may be, is at its first install still.
 
 **A resource that is renamed in the code alone is a new one**, open at once over the records it had, also where an owner had closed it. A release that
 renames one says so in its migration, with two rows for each name:
@@ -191,7 +192,8 @@ UPDATE decisions SET resource = 'new' WHERE resource = 'old';
 ```
 
 Then what was open stays open, and what was closed stays closed. The first line alone locks the plugin out: the name is known, nothing is in force for
-it, and a Need on it is unmet at every start. A table of another resource that names the old one, in a count for example, needs a new version.
+it, and a Need on it is unmet at every start. A table that names the old one, in a count for example, needs a new version, that of the renamed
+resource itself too: until then it refuses every request that reads the count.
 
 ## What a plugin does not see
 

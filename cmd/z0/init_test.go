@@ -333,7 +333,7 @@ func TestTheDatabaseReadsTheMigrations(t *testing.T) {
 func TestInitIsOfItsOwnRelease(t *testing.T) {
 	t.Parallel()
 	for version, modulesAt := range map[string]string{
-		"v0.8.0": "v0.8", "v0.8.12": "v0.8", "v1.2.3": "v1.2", "v0.9.0-rc.1": "v0.9",
+		"v0.8.0": "v0.8", "v0.8.12": "v0.8", "v1.2.3": "v1.2", "v0.9.0-rc.1": "v0.9", "v0.10.0": "v0.10", "v0.10.1": "v0.10",
 		"v0.7.1-0.20261226093000-1899e5ad0123":      "1899e5ad0123",
 		"v0.9.0-rc.1.0.20261226093000-1899e5ad0123": "1899e5ad0123",
 		"": "", "(devel)": "", "v0.7.1-0.20261226093000-1899e5ad0123+dirty": "",

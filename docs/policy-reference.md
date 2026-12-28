@@ -253,7 +253,7 @@ Without `facts` whoever sends it is whoever asks. To try a version for somebody 
   `$actor.id` and each that a row reads have to be there: a 400 `invalid_body` names the one that is missing, and shows all of them. So no answer is of Bob with the rights of whoever tries it.
 - **Whoever may not read a rule may not try it.** With a `version_id` the caller's read of that version has to show its `table` ([the fields a read shows](#the-fields-a-read-shows)): else a 403, and a 404 for a version they may not get at all.
   With core's own tables whoever gets a version gets its table.
-- The version in force takes no `facts`: it reads stored data, and answers for whoever asks.
+- Without a `version_id` there are no `facts`: the version in force is asked on stored data, for whoever asks. Name it by its `version_id` to try it for somebody else.
 - The control `evaluate` of a decision has both bodies in its `description`, a refusal says the one that fits, and a 422 of a version names what the row reads that the body has not.
 
 **Grant `evaluate` only to who may learn the outputs**: the computed inputs read data as the real request does, and an answer can tell something of records the caller cannot get.

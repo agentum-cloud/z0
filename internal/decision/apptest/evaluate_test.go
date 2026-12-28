@@ -650,6 +650,27 @@ func TestTheFactsOfAnEvaluateAreWhole(t *testing.T) {
 			t.Errorf("%s: %v, want the row %s", name, got, want)
 		}
 	}
+	// who it is is asked for where no row reads it, and a table of values that is asked with no version_id takes no facts either
+	var level, owners string
+	a.opened(func() {
+		level = a.decision("level", "")
+		a.put(level, "limits", `{"hit":"FIRST","inputs":[{"name":"score","type":"int"}],"outputs":[{"name":"n","type":"int"}],"default":{"n":1},"rows":[{"key":"high","when":{"field":"$input.score","gt":5},"then":{"n":2}}]}`)
+		owners = strings.TrimPrefix(a.draft(refunds, "owners alone", permTable("", row("owners", "allow", `{"field":"$actor.owner","eq":true}`))), "/decision_versions/")
+	})
+	for name, c := range map[string]struct {
+		decision, body, says string
+		status               int
+	}{
+		"an owner, and not who":        {refunds, `{"version_id":"` + owners + `","action":"get","record":{},"facts":{"$actor.owner":true}}`, "$actor.id", 400},
+		"an owner, and who":            {refunds, `{"version_id":"` + owners + `","action":"get","record":{},"facts":{"$actor.id":"bob","$actor.owner":true}}`, "", 200},
+		"values in force, with facts":  {level, `{"inputs":{"score":9},"facts":{` + bob + `}}`, "facts", 400},
+		"values in force, and no more": {level, `{"inputs":{"score":9}}`, "", 200},
+	} {
+		status, got := a.evaluated("ann", c.decision, c.body)
+		if detail, _ := got["detail"].(string); status != c.status || !strings.Contains(detail, c.says) {
+			t.Errorf("%s: %d %v, want %d with %q", name, status, got, c.status, c.says)
+		}
+	}
 }
 
 // Every fact that a body gives is the one its rows read, and nothing else of who asks is read: not the owners of the app either.

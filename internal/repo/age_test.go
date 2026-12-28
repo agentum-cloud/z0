@@ -268,6 +268,11 @@ func TestTheClockOfTheRowsIsKept(t *testing.T) {
 	if got := oldRows(late, lateNow, 5, map[string]clockException{"Old": {"reset", 9}}, nil, nil); len(got) != 1 || !strings.HasSuffix(got[0], "Late") {
 		t.Errorf("a row added at v0.2.0 is old at v0.5.0: %v", got)
 	}
+	// v0.10.0 comes after v0.9.0: a row of v0.8.0 is due there, and one of v0.9.0 is not
+	ten := map[int]string{8: row("Eight", "Experimental"), 9: row("Eight", "Experimental") + row("Nine", "Experimental")}
+	if got := oldRows(ten, ten[9], 10, nil, nil, nil); len(got) != 1 || got[0] != "Experimental since 8, two minors or more: Eight" {
+		t.Errorf("at v0.10.0 the rows of v0.8.0 alone are due: %v", got)
+	}
 	// a rename keeps the clock of the old name; a row gone from the newest tag is renamed or deleted, else it fails
 	tagged := map[int]string{1: old, 2: old + row("Moved", "Experimental") + row("Dropped", "Experimental")}
 	renamedNow := row("Old", "Experimental") + row("Gone", "Promised") + row("New", "Experimental")
@@ -293,7 +298,7 @@ func TestTheClockOfTheRowsIsKept(t *testing.T) {
 		t.Errorf("a closed row that is promised must fail: %v", got)
 	}
 	// the version in the making is read before its release, where the heading names it
-	for head, want := range map[string]string{"## Unreleased, for v0.7.0\n\n## v0.6.2 - 2026-12-24\n": "7", "## Unreleased\n\n## v0.6.2 - 2026-12-24\n": "6", "## v0.7.0 - 2027-01-02\n": "7"} {
+	for head, want := range map[string]string{"## Unreleased, for v0.7.0\n\n## v0.6.2 - 2026-12-24\n": "7", "## Unreleased\n\n## v0.6.2 - 2026-12-24\n": "6", "## v0.7.0 - 2027-01-02\n": "7", "## v0.10.0 - 2026-12-29\n\n## v0.9.0 - 2026-12-28\n": "10"} {
 		if m := changelogVersion.FindStringSubmatch(head); m == nil || m[2] != want {
 			t.Errorf("%q: the version %v, want the minor %s", head, m, want)
 		}

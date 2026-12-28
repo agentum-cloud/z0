@@ -197,7 +197,15 @@ func TestKindSeparation(t *testing.T) {
 	for tok, kind := range map[string]string{acc: "access", key: "key"} {
 		if p, err := m.Verify(ctx, tok); err != nil || p.Claims["token_kind"] != kind {
 			t.Errorf("%s: %+v %v", kind, p, err)
+		} else if _, has := p.Claims[claimKeyScopes]; has != (tok == acc) {
+			t.Errorf("%s: %+v, want the scopes of a key on the login alone", kind, p.Claims)
 		}
+	}
+	if _, err := pool.Exec(ctx, `UPDATE token SET client_id = 'app1' WHERE kind = 'access'`); err != nil { // as a client's token, which makes no key
+		t.Fatal(err)
+	}
+	if p, err := m.Verify(ctx, acc); err != nil || p.Claims["client_id"] != "app1" || p.Claims[claimKeyScopes] != nil {
+		t.Errorf("a client's token: %+v %v, want no scopes of a key", p, err)
 	}
 	if !Owns(acc) || !Owns(ref) || !Owns(key) || Owns("eyJ") || Owns("Z0AT_x") || Owns("") {
 		t.Error("Owns")
