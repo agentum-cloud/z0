@@ -2,7 +2,10 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // What the page asks, and what it has to say before it goes on: a title, what is the case, the button that does nothing, and the one that does something.
-import { type ReactNode, useEffect, useState } from 'react'
+import { ChevronDown } from 'lucide-react'
+import { type ReactNode, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { t } from '../i18n'
+import { cn } from '../lib/cn'
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from './ui/alert-dialog'
 
 export interface Saying {
@@ -61,6 +64,33 @@ function Yes({ next }: { next: Next }) {
   )
 }
 
+/**
+ * Whether more of a box lies below what a person sees of it, however it is scrolled and whatever comes into it. Its foot covers a part of it, so the box is told how
+ * high that is: a page down then leaves no line out, and what takes the focus comes to stand above it.
+ */
+function useMore() {
+  const box = useRef<HTMLDivElement>(null)
+  const [more, setMore] = useState(false)
+  const [foot, setFoot] = useState(0)
+  useLayoutEffect(() => {
+    const element = box.current
+    if (element === null) return undefined
+    const measure = () => {
+      setMore(element.scrollHeight - element.scrollTop - element.clientHeight > 1)
+      setFoot(element.querySelector<HTMLElement>('[data-slot="alert-dialog-footer"]')?.offsetHeight ?? 0)
+    }
+    measure()
+    const observer = new ResizeObserver(measure)
+    for (const one of [element, ...element.children]) observer.observe(one)
+    element.addEventListener('scroll', measure, { passive: true })
+    return () => {
+      observer.disconnect()
+      element.removeEventListener('scroll', measure)
+    }
+  }, [])
+  return { box, more, foot }
+}
+
 interface QuestionProps {
   saying: Saying
   /** It is put away, by either button too. */
@@ -70,9 +100,12 @@ interface QuestionProps {
 }
 
 export function Question({ saying: { title, body, away, next }, onAway, onClosed }: QuestionProps) {
+  const { box, more, foot } = useMore()
   return (
     <AlertDialog open onOpenChange={onAway}>
       <AlertDialogContent
+        ref={box}
+        style={{ scrollPaddingBottom: foot }}
         className="max-h-[calc(100dvh-2rem)] overflow-y-auto pb-0"
         onCloseAutoFocus={(event) => {
           if (onClosed === undefined) return
@@ -88,10 +121,18 @@ export function Question({ saying: { title, body, away, next }, onAway, onClosed
             <div className="flex w-full min-w-0 flex-col gap-3 wrap-anywhere">{body}</div>
           </AlertDialogDescription>
         </AlertDialogHeader>
-        {/* (in sight however long the question is, which scrolls behind it; the name of a record on a button may be longer than a phone is wide: it goes on in a second line) */}
-        <AlertDialogFooter className="sticky bottom-0 -mx-6 min-w-0 rounded-b-lg bg-background px-6 pb-6 before:pointer-events-none before:absolute before:inset-x-0 before:bottom-full before:h-4 before:bg-linear-to-t before:from-background before:to-transparent *:h-auto *:min-h-9 *:min-w-0 *:wrap-anywhere *:whitespace-normal">
+        {/* (in sight however long the question is, which scrolls behind it, and it says so until the end is in sight: whoever presses the yes knows what they have not read.
+            One pixel lower than the box, for a line of the question is seen in the part of one that a browser leaves. The name of a record on a button may be longer than a
+            phone is wide: it goes on in a second line) */}
+        <AlertDialogFooter className={cn('sticky -bottom-px -mx-6 min-w-0 items-stretch rounded-b-lg border-t border-transparent bg-background px-6 pt-2 pb-6 sm:items-center *:[button]:h-auto *:[button]:min-h-9 *:[button]:min-w-0 *:[button]:wrap-anywhere *:[button]:whitespace-normal', more && 'border-border')}>
           <AlertDialogCancel>{away}</AlertDialogCancel>
           {next !== undefined && <Yes next={next} />}
+          {more && (
+            <p aria-hidden="true" className="flex items-center gap-1 text-xs text-muted-foreground sm:order-first sm:mr-auto">
+              <ChevronDown className="size-3.5" />
+              {t('question.more')}
+            </p>
+          )}
         </AlertDialogFooter>
       </AlertDialogContent>
     </AlertDialog>

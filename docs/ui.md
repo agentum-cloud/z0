@@ -289,6 +289,7 @@ A module whose release changes the rule of its own resource saves one too, at th
 
 **A new version is judged by its difference.** Its page shows each row that is new, taken away or changed, as it is now and as it would be, and counts those that stay.
 In a table of values, where the first line that fits decides, a new line says where it stands. "Put in force…" shows the same before the yes, and so does "Go back to this…" on an older one.
+Where the window is too low for all of it, "There is more to read" stands beside the buttons until the end is in sight.
 
 ### Asking for an approval, and giving one
 

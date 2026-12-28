@@ -3,9 +3,10 @@
 
 // The rules and the approvals of examples/erp, which two owners change together: one asks, the other reads what would change and says yes on a phone, and the
 // first puts it in force. Every screen of it is looked at (looks.ts) and every control on it pressed.
+import type { Page } from '@playwright/test'
 import { SCREENS, ask, askAlike, askAndApprove, button, call, change, newVersion, open, phoneOf, quoteOf, showRefused, title, toast, vote, yes } from './erp'
 import { lookAtAll } from './looks'
-import { expect, pressEveryControl, test } from './page'
+import { expect, geometry, onPhone, pressEveryControl, test } from './page'
 
 test('a version is put in force by two owners, and the one before it again the same way', async ({ page, browser }) => {
   test.setTimeout(120_000)
@@ -130,6 +131,83 @@ test('a refusal leads to the row that made it', async ({ page, watch }) => {
   await expect(page.locator('#row-staff-writes')).toBeInViewport()
   await expect(page.locator('#row-staff-writes')).toHaveClass(/bg-accent/)
 })
+
+/** How far the last line of a question reaches under its buttons, what of the question is seen below them, and whether it says that there is more. */
+const endOf = (page: Page) =>
+  page.getByRole('alertdialog').evaluate((of) => {
+    const [text, foot, box] = [of.querySelector('[data-slot="alert-dialog-description"]'), of.querySelector('[data-slot="alert-dialog-footer"]'), of].map((one) => one?.getBoundingClientRect() ?? new DOMRect())
+    return { isRead: (text?.bottom ?? 0) <= (foot?.top ?? 0) + 0.5, isCovered: (foot?.bottom ?? 0) >= (box?.bottom ?? 0) - 1, saysMore: (of as HTMLElement).innerText.includes('There is more to read') }
+  })
+const READ = { isRead: true, isCovered: true, saysMore: false }
+const MORE = { isRead: false, isCovered: true, saysMore: true }
+
+for (const [where, size] of [['a low window of a phone', { width: 390, height: 500 }], ['a desk at 200 % zoom', { width: 640, height: 360 }]] as const) {
+  test(`the end of a long question is read in ${where}, with a finger and by the keyboard, and it says that there is more`, async ({ page, watch, browserName }) => {
+    await SCREENS.find(({ name }) => name === 'a version that others have approved')?.show(page, watch)
+    await onPhone(page, size)
+    await button(page, 'Put in force…').click()
+    const question = page.getByRole('alertdialog')
+    await expect(question.locator('[aria-disabled="true"]')).toHaveCount(0)
+    await expect(change(question)).toBeVisible()
+    await expect.poll(() => endOf(page)).toEqual(MORE)
+    expect(await geometry(page)).toEqual([])
+    // the keys, from where the focus is when it opens
+    await page.keyboard.press('End')
+    await expect.poll(() => endOf(page)).toEqual(READ)
+    await page.keyboard.press('Home')
+    await expect.poll(() => endOf(page)).toEqual(MORE)
+    // the finger, on the text
+    const box = await question.boundingBox()
+    const [x, y] = [(box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + 60]
+    if (browserName === 'chromium') await (await page.context().newCDPSession(page)).send('Input.synthesizeScrollGesture', { x, y, yDistance: -2000, gestureSourceType: 'touch', speed: 4000 })
+    else {
+      await page.mouse.move(x, y)
+      await page.mouse.wheel(0, 2000)
+    }
+    await expect.poll(() => endOf(page)).toEqual(READ)
+    await expect(question).toBeVisible()
+  })
+}
+
+for (const [where, size] of [['a low window of a phone', { width: 390, height: 500 }], ['a desk at 200 % zoom', { width: 640, height: 360 }]] as const) {
+  test(`a long question is read page by page in ${where}, and what has the focus is never under its buttons`, async ({ page }) => {
+    test.setTimeout(120_000)
+    const lines = ['one', 'two', 'three', 'four', 'five', 'six'].map((key) => JSON.stringify({ key: `auditors-read-${key}`, when: { all: [{ field: '$request.action', in: ['get', 'list'] }, { field: '$request.kind', eq: 'service' }] }, then: { effect: 'allow' } }))
+    const version = await newVersion(page, 'workspace', { was: '"rows":[', will: `"rows":[${lines.join(',')},` }, 'The auditors read the workspaces')
+    await vote(page, 'bob', await ask(page, 'owner', 'activate_decision', version.rule, { active_version_id: version.id }), 'approve')
+    await open(page, 'owner', version.path)
+    await onPhone(page, size)
+    await button(page, 'Put in force…').click()
+    const question = page.getByRole('alertdialog')
+    await expect(question.locator('[aria-disabled="true"]')).toHaveCount(0)
+    await expect(change(question)).toBeVisible()
+    /** The part of the question in sight, from where to where of its whole length. */
+    const seen = () =>
+      question.evaluate((of) => {
+        const [box, foot] = [of.getBoundingClientRect(), of.querySelector('[data-slot="alert-dialog-footer"]')?.getBoundingClientRect() ?? new DOMRect()]
+        return { from: of.scrollTop, to: of.scrollTop + foot.top - box.top }
+      })
+    for (let isEnd = false; !isEnd; ) {
+      const before = await seen()
+      await page.keyboard.press('PageDown')
+      await expect.poll(async () => (await seen()).from).toBeGreaterThan(before.from)
+      await page.waitForTimeout(300) // (a browser may glide there)
+      expect((await seen()).from, 'no line between what was in sight and what is').toBeLessThanOrEqual(before.to + 1)
+      isEnd = (await endOf(page)).isRead
+    }
+    // by Tab, from the first: each thing that takes the focus is wholly above the buttons, or one of them
+    await page.keyboard.press('Home')
+    const count = await question.getByRole('button').count()
+    for (let i = 0; i < count; i++) {
+      await page.keyboard.press('Tab')
+      const under = await question.evaluate((of) => {
+        const [now, foot] = [document.activeElement, of.querySelector('[data-slot="alert-dialog-footer"]')]
+        return now !== null && foot !== null && !foot.contains(now) && now.getBoundingClientRect().bottom > foot.getBoundingClientRect().top + 1 ? now.textContent : ''
+      })
+      expect(under).toBe('')
+    }
+  })
+}
 
 lookAtAll(SCREENS)
 
