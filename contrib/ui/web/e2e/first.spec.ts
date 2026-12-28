@@ -89,7 +89,7 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   const system = menu(page).getByRole('button', { name: 'System 1 has a newer version that is not in force' })
   await system.click()
   await menu(page).getByRole('link', { name: 'Rules 1 has a newer version that is not in force' }).click()
-  await expect(main(page).getByRole('list', { name: 'Who may do what' }).getByRole('listitem').filter({ hasText: 'A newer version is not in force' })).toHaveText([/^Invoice/])
+  await expect(main(page).getByRole('list', { name: 'Waits to be put in force' }).getByRole('listitem')).toHaveText([/^Invoice/])
   await expect(main(page)).toContainText('You choose one of the ready-made rules, or an AI writes one in your words.')
   await main(page).getByRole('link', { name: 'Invoice', exact: true }).click()
   await expect(main(page).getByRole('note')).toContainText('Version 2 is newer, and not in force')

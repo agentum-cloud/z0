@@ -99,7 +99,7 @@ interface Service {
 }
 
 /** Opens a page of the app over a service that holds these records. A record it is not given is one this person may not read. */
-function open(path: string, { rule: aRule, versions = [], quote: aQuote, requests = [], votes = [], vote = mayVote, ask = {}, answers, write = () => ({ status: 201, body: { id: uuid(99), _links: {} } }) }: Service, mayTrail = false) {
+function open(path: string, { rule: aRule, versions = [], quote: aQuote, requests = [], votes = [], vote = mayVote, ask = {}, answers, write = () => ({ status: 201, body: { id: uuid(99), _links: {} } }) }: Service, mayTrail = false, app = config) {
   window.history.replaceState(null, '', `/app${path}`)
   const records = new Map<string, Json>([...versions.map((one) => [`/decision_versions/${String(one['id'])}`, one] as const), ...requests.map((one) => [`/approval_requests/${String(one['id'])}`, one] as const)])
   if (aRule !== undefined) records.set(`/decisions/${RULE}`, aRule)
@@ -137,7 +137,7 @@ function open(path: string, { rule: aRule, versions = [], quote: aQuote, request
         return problemOf(404, 'Not Found', 'no such record', 'not_found')
     }
   })
-  render(<App config={mayTrail ? { ...config, lists: [...(config.lists ?? []), { path: '/audits', label: 'Audit trail', one: 'entry of the audit trail' }] } : config} transport={transport} />)
+  render(<App config={mayTrail ? { ...app, lists: [...(app.lists ?? []), { path: '/audits', label: 'Audit trail', one: 'entry of the audit trail' }] } : app} transport={transport} />)
   return { asked, writes: () => asked.filter(({ init }) => init.method !== 'GET').map(({ path: to, init: { body, headers } }) => ({ path: to, body: JSON.parse(typeof body === 'string' ? body : '{}') as Json, headers: new Headers(headers) })) }
 }
 
@@ -159,6 +159,24 @@ describe('the rules', () => {
     const listed = async (name: string) => within(await screen.findByRole('list', { name })).getAllByRole('listitem').map((item) => item.textContent)
     expect(await listed('Who may do what')).toEqual(['ContractNo version is in force, so everything is refused.', 'InvoiceYou may not see all of this, so what is in force cannot be said here.', 'Quote', 'Vendor billWho pays'])
     expect(await listed('Tables of values')).toEqual(['Approval limits'])
+  })
+
+  it('begin with those that wait for the owner, then those of the application, and those of the system behind them', async () => {
+    const link = (path: string, label: string) => ({ path, label, one: label.toLowerCase() })
+    const ofApp = (path: string, label: string) => ({ link: link(path, label), columns: [], groups: [], lines: [], widgets: {}, hidden: false, system: false })
+    const mine: UIConfig = { ...config, resources: { quote: ofApp('/quotes', 'Quotes'), customer: ofApp('/customers', 'Customers'), user: { ...ofApp('/users', 'Users'), system: true } }, closed: { invoice: link('/invoices', 'Invoices'), contract: link('/contracts', 'Contracts') } }
+    const [WAITS, NONE_YET] = [uuid(36), uuid(37)]
+    const rules = [rule({ id: uuid(31), resource: 'user' }), rule({ id: uuid(32), resource: 'api_key' }), rule({ id: WAITS, ...RULE_SEEN }), rule({ id: uuid(33), resource: 'customer' }), rule({ id: NONE_YET, resource: 'invoice', active_version_id: undefined, ...RULE_SEEN })]
+    const written = [version(THIRD, '2026-12-03T10:00:00Z', NEXT_TABLE, { decision_id: WAITS }), version(SECOND, '2026-12-02T10:00:00Z', NOW_TABLE, { decision_id: WAITS }), version(FIRST, '2026-12-03T10:00:00Z', NOW_TABLE, { decision_id: NONE_YET })]
+    open('/decisions', { answers: (a) => (a.path === '/decisions' ? collectionOf('/decisions', [], rules) : a.path === '/decision_versions' ? { body: { items: written } } : undefined) }, false, mine)
+    await screen.findByRole('list', { name: 'Waits to be put in force' })
+    const lists = [...document.querySelectorAll('[data-home] ul')].map((one) => [one.getAttribute('aria-label'), ...within(one as HTMLElement).getAllByRole('link').map((to) => to.textContent)])
+    expect(lists).toEqual([
+      ['Waits to be put in force', 'Quote'],
+      ['2 things are not open yet', 'Invoices', 'Contracts'], // (the one with a version that waits before the one with none)
+      ['Who may do what', 'Customer'],
+      ['The rest of the app', 'API key', 'User'],
+    ])
   })
 })
 
@@ -207,9 +225,9 @@ describe('a rule', () => {
       }
       return { rule: mine, versions: written, answers }
     }
-    const listed = async () => (await screen.findByRole('list', { name: 'Who may do what' })).textContent
+    const listed = async (name = 'Who may do what') => (await screen.findByRole('list', { name })).textContent
     open('/decisions', service())
-    expect(await listed()).toBe('QuoteA newer version is not in force')
+    expect(await listed('Waits to be put in force')).toBe('QuoteA newer version is not in force')
     const menu = within(screen.getByRole('navigation', { name: 'Main menu' }))
     expect(await menu.findByRole('link', { name: 'Rules 1 has a newer version that is not in force' })).toBeTruthy()
     fireEvent.click(menu.getByRole('button', { name: /^System/ }))

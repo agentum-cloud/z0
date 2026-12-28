@@ -125,13 +125,13 @@ const HowToChange = () => (
 )
 
 /** The rules of one kind, by what they are called. */
-function Kind({ title, rules, waiting }: { title: string; rules: readonly Doc[]; waiting: ReadonlySet<string> }) {
+function Kind({ title, rules, mark }: { title: string; rules: readonly Doc[]; mark?: string }) {
   if (rules.length === 0) return null
   const about = (rule: Doc): string => (!isTold(rule, 'active_version_id') ? t('rule.unsure') : textOf(rule, 'active_version_id') === '' ? t(ruled(rule) === undefined ? 'rule.none-values' : 'rule.none') : clip(textOf(rule, 'description')))
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold">{title}</h2>
-      <Rows label={title} rows={rules.map((rule) => ({ id: textOf(rule, 'id'), to: `/decisions/${textOf(rule, 'id')}`, title: titleOfRule(rule), ...(waiting.has(textOf(rule, 'id')) ? { mark: t('rule.waits') } : {}), ...(about(rule) === '' ? {} : { about: <bdi>{about(rule)}</bdi> }) })).toSorted((a, b) => a.title.localeCompare(b.title))} />
+      <Rows label={title} rows={rules.map((rule) => ({ id: textOf(rule, 'id'), to: `/decisions/${textOf(rule, 'id')}`, title: titleOfRule(rule), ...(mark === undefined ? {} : { mark }), ...(about(rule) === '' ? {} : { about: <bdi>{about(rule)}</bdi> }) })).toSorted((a, b) => a.title.localeCompare(b.title))} />
     </section>
   )
 }
@@ -151,8 +151,7 @@ function NotOpenYet({ rules, waiting }: { rules: readonly Doc[]; waiting: Readon
       </div>
       <Rows
         label={title}
-        rows={closed.map(({ resource, label }) => {
-          const rule = rules.find((one) => ruled(one) === resource && waiting.has(textOf(one, 'id')))
+        rows={closed.map((own) => ({ ...own, rule: rules.find((one) => ruled(one) === own.resource && waiting.has(textOf(one, 'id'))) })).toSorted((a, b) => Number(b.rule !== undefined) - Number(a.rule !== undefined)).map(({ resource, label, rule }) => {
           return { id: resource, to: rule === undefined ? choiceOfRule(resource) : `/decisions/${textOf(rule, 'id')}`, title: label, about: rule === undefined ? t('closed.each') : t('rule.waits') }
         })}
       />
@@ -160,14 +159,22 @@ function NotOpenYet({ rules, waiting }: { rules: readonly Doc[]; waiting: Readon
   )
 }
 
-/** Every rule of the app: who may do what with each resource, and then the tables of values. */
+/**
+ * Every rule of the app: what waits for whoever puts it in force first, then who may do what with each resource of the application's own, then with the others, those of
+ * z0 and its modules, and the tables of values.
+ */
 export function RulesView({ plural, title }: { plural: string; title: string }) {
   useTitle(title)
   const { lists } = use(MeContext)
-  const { closed } = use(FactsContext)
-  const isClosed = (rule: Doc) => closed.some(({ resource }) => resource === ruled(rule))
+  const facts = use(FactsContext)
+  const isClosed = (rule: Doc) => facts.closed.some(({ resource }) => resource === ruled(rule))
+  const isOwn = (rule: Doc) => allOf(facts).some(({ resource }) => resource === ruled(rule))
   const loaded = useLoad(`/${plural}${!lists.has(RULE_VERSIONS) ? '' : lists.has(TRAIL) ? '#versions,trail' : '#versions'}`, readRules)
   const { items, waiting } = loaded.state === 'ready' ? loaded.data : NO_RULES
+  const waits = (rule: Doc) => waiting.has(textOf(rule, 'id'))
+  const open = items.filter((rule) => !isClosed(rule))
+  const ofRecords = open.filter((rule) => ruled(rule) !== undefined && !waits(rule))
+  const own = ofRecords.filter(isOwn)
   return (
     <div data-home tabIndex={-1} className="flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-6 outline-none">
       <div className="flex flex-col gap-1">
@@ -177,9 +184,11 @@ export function RulesView({ plural, title }: { plural: string; title: string }) 
       {loaded.state === 'loading' && <Loading />}
       {loaded.state === 'failed' && <ProblemPanel problem={loaded.problem} />}
       {loaded.state === 'ready' && items.length === 0 && <p className="text-sm text-muted-foreground">{t('rule.no-rules')}</p>}
+      <Kind title={t('rule.of-waiting')} rules={open.filter(waits)} mark={t('rule.waits')} />
       <NotOpenYet rules={items} waiting={waiting} />
-      <Kind title={t('rule.of-records')} rules={items.filter((rule) => ruled(rule) !== undefined && !isClosed(rule))} waiting={waiting} />
-      <Kind title={t('rule.of-values')} rules={items.filter((rule) => ruled(rule) === undefined)} waiting={waiting} />
+      <Kind title={t('rule.of-records')} rules={own} />
+      <Kind title={t(own.length === 0 ? 'rule.of-records' : 'rule.of-rest')} rules={ofRecords.filter((rule) => !isOwn(rule))} />
+      <Kind title={t('rule.of-values')} rules={open.filter((rule) => ruled(rule) === undefined && !waits(rule))} />
       {loaded.state === 'ready' && loaded.data.more !== undefined && <p className="text-sm text-muted-foreground">{t('approval.more')}</p>}
     </div>
   )

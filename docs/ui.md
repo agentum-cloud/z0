@@ -207,6 +207,7 @@ The page of anybody else asks for nothing and does not say that there is a trail
 ## Rules and approvals
 
 The permission tables of the application are "Rules", in the group "System" of the menu, for whoever may read them (the owners, in core's first tables).
+First stand those with a version that waits to be put in force, then those of the application's own resources, which its menu has outside "System", then "The rest of the app".
 
 **A rule is read as sentences.** Its page says when it refuses, then when it allows, and that everything else is refused. The order of the rows in a table does not matter, because a refusal wins.
 A row is its key in words and what its conditions say: "Somebody asks to approve a quote whose discount is above 10, with fewer than 1 vote".
@@ -219,7 +220,7 @@ A row is its key in words and what its conditions say: "Somebody asks to approve
 
 ### Choosing who may use a resource
 
-A resource with no rule in force is closed: nobody may use it, not even an owner. Whoever may write its rule, the owners in core's first tables, sees it in the menu all the same, "not open yet", and Rules lists what is closed before anything else.
+A resource with no rule in force is closed: nobody may use it, not even an owner. Whoever may write its rule, the owners in core's first tables, sees it in the menu all the same, "not open yet", and Rules lists what is closed before the rules there are, one with a version that waits first.
 Anybody else is told by the page at its address that an owner has to choose, and their page names no closed resource.
 
 **A rule in force may shut its owner out.** Whoever may write the rule is told which it is, on the page of the resource, and is led to the choice of another:

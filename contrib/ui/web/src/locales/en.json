@@ -507,6 +507,7 @@
   "people.counted-unsure": "The rule of {rules} lets in the people of this list. Whether by this version only an owner may write it cannot be told from its lines: whoever may can let people in there.",
   "rule.one": "a rule",
   "rule.of-records": "Who may do what",
+  "rule.of-waiting": "Waits to be put in force",
   "rule.of-values": "Tables of values",
   "rule.no-rules": "There is no rule that you may read.",
   "rule.about": "Who may do what with each {one}",

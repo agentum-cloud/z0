@@ -49,6 +49,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - How deep the conditions of a rule may nest is said where one is written ([docs/policy-reference.md](docs/policy-reference.md#what-is-refused-when-the-document-is-read)): in the schema of a table and of a flow, and in the words for an AI in z0 UI. The refusal names the row or the input that is too deep, by its pointer, and how to write it flatter. What is refused is the same.
 - `contrib/identity`: `POST /api_keys` with a scope or an address that the caller's login has not says which, where the scopes stand, and what that login has (Experimental, [docs/identity.md](docs/identity.md#making-a-key)): 422 `hook_refused`, with `/scopes` or `/audience` in `errors`. It was 422 `database_refused`, "the minter's token is no longer valid". It is said before the rows of `api_key` are asked, as the other faults of a key are.
   The Principal of a person's own login has the claim `key_scopes`, the scopes that a key of it may have.
+- z0 UI: Rules lists first what waits to be put in force, then the rules of the application's own resources, then the rest ([docs/ui.md](docs/ui.md#rules-and-approvals)). They stood in one list by their names.
 
 ### Database
 
