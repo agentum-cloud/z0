@@ -381,7 +381,16 @@ func TestThePointerFindsTheGuide(t *testing.T) {
 	}
 }
 
-// TestInitIsOfItsOwnRelease: the application gets the z0 that made it, and its modules at the newest fix of the same minor release, or at the same commit;
+// aSecondApart says that the two migrations of one change have not the same second in their names: which of two that have is applied first is chance.
+func aSecondApart(t *testing.T, files []string) {
+	t.Helper()
+	const stamp = len("20060102150405")
+	if len(files) != 2 || filepath.Base(files[0])[:stamp] == filepath.Base(files[1])[:stamp] {
+		t.Errorf("the migrations of one change are %q, want two with a second between them", files)
+	}
+}
+
+// TestInitIsOfItsOwnRelease: the application gets the z0 that made it, its tool too, and its modules at the newest fix of the same minor release, or at the same commit;
 // a z0 that go get cannot find is refused before anything is written.
 func TestInitIsOfItsOwnRelease(t *testing.T) {
 	t.Parallel()
@@ -398,7 +407,7 @@ func TestInitIsOfItsOwnRelease(t *testing.T) {
 			}
 			continue
 		}
-		if err != nil || len(got) != 3 || !slices.Equal(got[0], []string{"get", repo + "@" + version}) || len(got[2]) != 1+len(modules) ||
+		if err != nil || len(got) != 3 || !slices.Equal(got[0], []string{"get", repo + "@" + version}) || !slices.Equal(got[1], []string{"get", "-tool", tool + "@" + version}) || len(got[2]) != 1+len(modules) ||
 			slices.ContainsFunc(got[2][1:], func(m string) bool { return !strings.HasSuffix(m, "@"+modulesAt) }) {
 			t.Errorf("%q: %q, %v; want the modules at %s", version, got, err, modulesAt)
 		}

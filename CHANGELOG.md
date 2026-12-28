@@ -21,8 +21,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - "What happened to this record" names whoever began a flow: "The flow Follow-up, begun by you", where it said "through the agent you", and "Something you may not see, begun by Bob" to whoever may not see the flow. The page of a run says the same of a run that another flow started.
   "Through an agent" is said where the record says that it was one, and "through a program" elsewhere, as of an application that somebody signed in to.
+- `z0 init` puts its tool, `go tool z0`, at the release that made the application. An older `init` took the newest one, and raised z0 in `go.mod` with it.
 - The command in the `AGENTS.md` of a new application finds the guide of its z0 also with a `vendor/` directory, and in a fresh clone whose modules are not fetched yet. It printed an empty line there. In an application you have, put it in the place of the other:
   `go list -mod=readonly -f '{{.Module.Dir}}' github.com/agentum-cloud/z0`.
+- The commands for a change of a resource, in the `README.md` of a new application and in [docs/start.md](docs/start.md#2-say-what-can-happen), wait a second between the migration and the one of the trail. Both could get the same second in their names, and then the order of the two was chance.
+  In an application you have, write `sleep 1; ` before `go run ./z0/trail` in its `README.md`.
 - "What happened to this record" names whoever began a flow: "The flow Follow-up, begun by you", where it said "through the agent you". The page of a run says the same of a run that another flow started, and only an agent is called one.
 
 ### Database

@@ -380,6 +380,7 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	if err != nil || len(files) != 2 || !done {
 		t.Fatalf("the commands of README.md wrote %q, %v", files, err)
 	}
+	aSecondApart(t, files)
 	m.goRun(t, "build", "-o", exe, ".")
 	app := func(args ...string) string {
 		t.Helper()

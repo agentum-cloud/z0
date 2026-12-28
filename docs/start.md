@@ -85,7 +85,7 @@ The database must learn of it. In a second terminal, in the directory `shop`:
 
 ```sh
 (set -a; . ./.env; go run . migrate diff cancel)
-go run ./z0/trail > z0/migrations/$(date -u +%Y%m%d%H%M%S)_cancel_trail.sql
+sleep 1; go run ./z0/trail > z0/migrations/$(date -u +%Y%m%d%H%M%S)_cancel_trail.sql
 (set -a; . ./.env; go run . migrate hash)
 ```
 

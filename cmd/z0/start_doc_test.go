@@ -150,6 +150,7 @@ func TestTheStartPageRuns(t *testing.T) {
 			if err != nil || len(files) != 2 {
 				t.Fatalf("the page wrote the migrations %q (%v) and said %q", files, err, printed)
 			}
+			aSecondApart(t, files)
 			db, err := pgx.Connect(t.Context(), dsn)
 			if err != nil {
 				t.Fatal(err)

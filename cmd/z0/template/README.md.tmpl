@@ -24,6 +24,8 @@ Nobody may use the invoices yet, you neither. Open Invoices and choose who may: 
 **Who may do what is in none of them.** It is data in the application: on the screen under System, Rules. There an owner chooses a rule, reads the one that
 [an AI has written]({{.Docs}}policy.md), and goes back to an older one.
 
+An AI agent begins with `AGENTS.md`. Claude Code reads it only where no `CLAUDE.md` lies beside it or above: put the line `@AGENTS.md` in yours.
+
 ## When a resource changes
 
 The database reads `z0/migrations` once, when it is new. A later file is yours to apply, here for a change you call `more`:
@@ -31,7 +33,7 @@ The database reads `z0/migrations` once, when it is new. A later file is yours t
 ```sh
 go generate ./...
 (set -a; . ./.env; go run . migrate diff more)
-go run ./z0/trail > z0/migrations/$(date -u +%Y%m%d%H%M%S)_more_trail.sql
+sleep 1; go run ./z0/trail > z0/migrations/$(date -u +%Y%m%d%H%M%S)_more_trail.sql
 (set -a; . ./.env; go run . migrate hash)
 cat z0/migrations/*_more*.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1
 docker compose up --build --force-recreate --detach app

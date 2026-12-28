@@ -325,7 +325,7 @@ func pins(m debug.Module) ([][]string, error) {
 	for _, module := range modules {
 		of = append(of, module+"@"+query)
 	}
-	return [][]string{{"get", repo + "@" + m.Version}, {"get", "-tool", tool}, of}, nil
+	return [][]string{{"get", repo + "@" + m.Version}, {"get", "-tool", tool + "@" + m.Version}, of}, nil
 }
 
 // docsOf is where the documents of the z0 m are read: at its tag or its commit, so that they go on describing what the application was made with, and on
