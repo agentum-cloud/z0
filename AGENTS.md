@@ -16,7 +16,7 @@ A title's first words do, up to a `/` or a `'`. `go doc` takes a method without 
 | a step with a state | `schema`: Actions |
 | what the database refuses | `schema`: Indexes; Rules in the database |
 | stock, points, money: moves, no field | `balances`: The way |
-| a parent with its lines | `relations`: A parent with its children |
+| a parent with its lines | `relations`: A parent with its children; A part of a whole |
 | "not whoever wrote it" | `policy`: What a row may say |
 | a rule about the record of an edge | `policy-reference`: The record in an aggregate |
 | a list of people; a second yes | `policy-example`: Departments; `policy`: Approvals |
@@ -25,7 +25,7 @@ A title's first words do, up to a `/` or a `'`. `go doc` takes a method without 
 | a 403; try a rule | `policy-reference`: Which condition to repair; Trying a table |
 | an app in use; an upgrade | `deploy`: Every version after it; `operating`: Upgrades |
 
-z0 serves the API, OpenAPI, hypermedia, `/mcp` and `/_explorer` from the declarations: write no handler, SQL or role check.
+z0 serves the API, the screens and `/mcp` from the declarations: write no handler, SQL or role check.
 
 ## Add a resource
 
@@ -52,23 +52,24 @@ func (Payment) Actions() []z0.Action {
 	return []z0.Action{z0.Act("refund").Sets("status", "refunded").From("received").Input("refund_reason").HighImpact()}
 }
 
-func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule to ask
+func (Payment) Writers() bool { return true }
 ```
 
    Declare no `owner`: z0 writes who made a record in `created_by`.
 
-2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served. In CI: `go tool z0 generate -check ./z0/schema`.
+2. **`go generate ./...`** lists it. Forgotten, the resource is silently not served.
 3. **`go run . migrate diff NAME`** writes the SQL. z0 never runs it: apply each file with the team's tool. It needs `Z0_DEV_DATABASE_URL`, an empty
    scratch database, never `DATABASE_URL`. In an app of `z0 init`, run the commands of its `README.md`, `./z0/trail` too. Then `go run . migrate lint`
    and `go run . migrate check`. A rename loses the data.
 4. **Write its rule, a permission table, and prove it by a test**, refusals too: `rules` in [the test](#test) has one.
 5. **Save the rule, say what it says, and stop.** Until a person puts it in force every request is a 403, `no rule is in force`.
-   On the running app, over `/mcp` ([how](docs/start.md#6-let-an-ai-agent-in); `run`, control `create`), or over the API with
-   [a key of the kind `agent`](docs/identity.md#making-a-key). Ask the person for it, never for a password:
+   The way in is [a key of the kind `agent`](docs/identity.md#making-a-key) that the person makes for you, or `/mcp` (`run`, control `create`), where they
+   consent in their own browser. Never use a token or a password of theirs, for z0 takes you for them:
    - `POST /decisions` `{"name": "who-may-use-payments", "resource": "payment"}`, when `GET /decisions?resource=payment` has none;
    - `POST /decision_versions` `{"decision_id": "<id>", "table": <the table>}`. A 422 names each fault;
    - the same for a rule of another resource that has to change;
-   - tell the person in everyday words who may do what, and that they read it under **Rules** and press **Put in force**. Do not activate it.
+   - a flow too: `POST /flows`, then `POST /flow_versions` with its `flow_id` and `definition`;
+   - tell the person in everyday words who may do what, and that they read it under **Rules** and press **Put in force**. Activate neither.
 
 ## Who may do what is rows, never Go
 
@@ -76,12 +77,15 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 - **The rules are data in the app, in no file.** To change one, save a whole new version and stop, as above. Never use SQL.
 - **What an agent puts in force waits for a person's yes** (403 `a-person-confirms`), but an app made before v0.7.0 may lack that row: do not try. Asked to
   do it, make [an approval request](docs/policy-reference.md#approvals), and activate with `Approval-Request: <id>`.
-- **Add no row to `get` for the audit trail**: it [keeps what a writer sent](docs/audit.md#a-writer-who-may-not-read-the-record).
+- **Add no row to `get` for the audit trail**: once the trail is that of this release it [keeps what a writer sent](docs/audit.md#a-writer-who-may-not-read-the-record).
+  When the start warns of `z0_audit()`, do not apply it (`./z0/trail` prints it) before the person has said what must stay out of the trail: what it keeps,
+  it keeps for good.
 - **Never name another owner to get past a refusal.** It shuts the owner out, for good.
+- **Turn no check off.** Does the start refuse a rule that lets a request with no user in? Add a sign-in, never `Z0_ALLOW_NO_SIGN_IN`.
 - **Name the operations in each row**: one that names none opens the next action too.
-- By the rule of the test ann may pay her own invoice: a rule about the record of an edge counts it in an input.
-- **"Not whoever wrote it"** is a row too, with `Writers()` on the resource. The first row refuses a refund to whoever wrote the payment, their
-  agent included. Whoever may refund needs the second. With `patch` in it, [one row more](docs/policy.md#what-a-row-may-say):
+- By the rule of the test ann may pay her own invoice: see "the record of an edge" above.
+- **"Not whoever wrote it"** is a row too, with `Writers()` on the resource: the first refuses them and their agent, the second is for
+  whoever may refund. With `patch` in it, [one row more](docs/policy.md#what-a-row-may-say):
 
 ```json
 {"rows": [{"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "refund"},
@@ -91,25 +95,23 @@ func (Payment) Writers() bool { return true } // keeps who wrote it, for a rule 
 ```
 
 - `$request.kind` tells a `person` from an `agent` or a `service`. "Only a person" is a deny row with `ne` `"person"`.
-  An AI with a person's token on the API passes for them: never use one.
 - A 403 names the deny `row` that fired: change the request or the table, not the code.
 
 ## Steps, edges, effects
 
-- A step of a record is a declared action. `refund` is `POST /payments/{id}/refund`, with its own scope (`payments:refund`), and rows read it
+- `refund` is `POST /payments/{id}/refund`, with its own scope (`payments:refund`), and rows read it
   in `$request.action`. A PATCH that makes the same step *is* that action. `Strict()` leaves no other way.
 - `HighImpact()` marks what pays, deletes or sends outside, so a client asks its person first. It refuses nothing.
-- An edge `invoice` makes the field `invoice_id`: do not declare it. A body that names a record the caller cannot get is a 400
-  `unknown_reference`.
+- An edge `invoice` makes the field `invoice_id`: do not declare it.
 - A check no row can say is a [Hook](docs/schema.md#hooks). It may run twice: no mail, no HTTP call. Those go in a
   handler of `z0.WithPlugin`, run after the commit, at least once ([outbox](docs/outbox.md)).
 
 ## What a client meets
 
 - A write to a record needs `If-Match` with the `ETag` it read: 428 without, 412 when stale. Never fill it in on the
-  server. To retry safely, send an `Idempotency-Key`.
-- A record the caller may not see is a 404. The next page is in the `Link` header.
-- With `Accept: application/vnd.z0+json`, a record lists its `_controls`, those the user may use now: build no URL.
+  server.
+- A record the caller may not see is a 404.
+- With `Accept: application/vnd.z0+json`, a record lists the `_controls` the user may use now: build no URL.
 - `GET /catalogue.json?resource=payment&view=compact` lists the operations of one resource. Never read `/openapi.json`.
 
 ## Test
@@ -186,6 +188,6 @@ func TestRefund(t *testing.T) {
 	do(404, "bob", "GET", payment, "", "")
 	do(428, "ann", "POST", payment+"/refund", "", `{}`)
 	_, etag = do(200, "ann", "POST", payment+"/refund", etag, `{}`)
-	do(403, "ann", "DELETE", payment, etag, "") // the row refunded-stays
+	do(403, "ann", "DELETE", payment, etag, "")
 }
 ```

@@ -38,7 +38,7 @@ and you, its owner, may read it.
 There is no handler, no screen and no permission check to write. z0 serves the API and the screens from the first. Who may do what is in no file:
 it is data in the app, which you have just chosen, and it is under **System**, **Rules**.
 
-`docker compose down` keeps the people and the invoices. `docker compose down -v` begins again. To give your own address in place of Ann's, make the app
+`docker compose down` keeps the people and the invoices. `docker compose down -v` deletes them, and begins again. To give your own address in place of Ann's, make the app
 with `init shop --owner you@example.com`: the mail still goes to the inbox alone.
 
 ## 2. Say what can happen
@@ -300,7 +300,7 @@ claude mcp add --transport http shop http://localhost:8080/mcp --header "Authori
 ```
 
 Ask it to create an invoice and approve it. It creates one. It approves none, not even one that Bob wrote: the row `a-person-decides` keeps that for a person,
-and the document it reads does not offer `approve`. (The token of Ann lasts an hour; [a key for an agent](identity.md#making-a-key) lasts longer.)
+and the document it reads does not offer `approve`. (The token of Ann is for this trial. Give an agent that stays [a key of its own](identity.md#making-a-key), of the kind `agent`.)
 
 **Ask it to change the rule**, in your words, such as "Bob approves up to 2,000". It saves a version, as you did
 above, and there it stops: what an AI puts in force waits for [the yes of a person](policy.md#approvals). Under **Rules** you read which lines change, and
