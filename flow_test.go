@@ -4182,6 +4182,7 @@ func TestTheWordsOfAFlowAreFixed(t *testing.T) {
 	for word, is := range map[string]string{
 		"value": fl.IncidentValue, "wait_timeout": fl.IncidentWaitTimeout, "wait_deadline_invalid": fl.IncidentWaitDeadlineInvalid,
 		"each_too_many": fl.IncidentEachTooMany, "each_too_large": fl.IncidentEachTooLarge, "nothing_to_undo": fl.IncidentNothingToUndo,
+		"not_landed": fl.IncidentNotLanded, "outcome_unknown": fl.IncidentOutcomeUnknown,
 		"running": fl.RunRunning, "paused": fl.RunPaused, "incident": fl.RunIncident, "compensating": fl.RunCompensating,
 		"completed": fl.RunCompleted, "compensated": fl.RunCompensated, "terminated": fl.RunTerminated,
 		"z0.flow.wait_timeout": flowWaitTimeout.Key, "z0.flow.wait_poll": flowWaitPoll.Key, "z0.flow.each_max": flowEachMax.Key,
