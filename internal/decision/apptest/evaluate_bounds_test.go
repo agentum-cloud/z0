@@ -77,11 +77,15 @@ func TestEvaluateAValueTableReadsWithinItsSaveCount(t *testing.T) {
 	ask := func(table, inputs string) (int, map[string]any, int32) {
 		t.Helper()
 		a.put(d, "bounds", table)
-		tr.n.Store(0)
-		tr.on.Store(true)
-		status, m := a.evaluated("ann", d, `{"inputs":`+inputs+`}`)
-		tr.on.Store(false)
-		return status, m, tr.n.Load()
+		for try := 1; ; try++ {
+			tr.n.Store(0)
+			tr.on.Store(true)
+			status, m := a.evaluated("ann", d, `{"inputs":`+inputs+`}`)
+			tr.on.Store(false)
+			if status != 503 || m["code"] != "timeout" || try == 5 { // (a busy machine takes longer than the five seconds of a read: what is counted is the statements)
+				return status, m, tr.n.Load()
+			}
+		}
 	}
 	counted := valueTable(`,{"name":"c","value":{"count":{"resource":"refund","where":{"field":"amount","gt":0}}}}`, repeat(16, `{"field":"$input.c","gt":0}`))
 	if status, m, n := ask(counted, `{"p":1,"a":1,"b":1}`); status != 200 || m["row"] != "default" || n == 0 || n > 32 {
