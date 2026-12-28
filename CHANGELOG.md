@@ -7,9 +7,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Added
 
 - **A skill for a coding agent** (Experimental, `skills/z0-business-app`): what it asks a person before it writes code, how it makes an application or finds the guide of the z0 that one uses, and what it never does: act as a person, put a rule in force, widen one to get past a refusal.
-  `z0 init` writes it into the application, for Claude Code (`.claude/skills`) and for the others (`.agents/skills`), and leaves what lies in the two directories already. `go generate ./...` brings it to the z0 in `go.mod`, and says so. Delete it, and it stays away.
-  - An application you have gets it by `npx skills add agentum-cloud/z0`, or by one copy of `skills/z0-business-app/SKILL.md` to `.claude/skills/z0-business-app/SKILL.md` or `.agents/skills/z0-business-app/SKILL.md`. From then on `go generate ./...` keeps it.
-    Write `.agents` and `.claude` into its `.dockerignore`, as a new one has them.
+  `z0 init` writes it into the application, for Claude Code (`.claude/skills`) and for the others (`.agents/skills`), beside what lies there already. `go generate ./...` brings it to the z0 in `go.mod`, and says so. Delete it, and it stays away.
+  A file of that name without the line "`go generate ./...` writes this file again" is yours: z0 leaves it as it is. Take the line out, and the file is yours too.
+  - An application you have gets it by `npx skills add agentum-cloud/z0` in its directory, or by one copy of `skills/z0-business-app/SKILL.md` to `.claude/skills/z0-business-app/SKILL.md` or `.agents/skills/z0-business-app/SKILL.md`. From then on `go generate ./...` keeps it.
+    Write `.agents` and `.claude` into its `.dockerignore`, as a new one has them. A copy in a directory above the application, where you called `z0 init NAME`, follows no version: take it away, or add it again from time to time.
 - `AGENTS.md`, the guide of an AI agent, begins with a table that leads from a task to the section of `docs/` that says it, and with the command that prints one section. A test holds each to its page.
 - The migration stops whoever writes `.Secret()` on a field that has values ([docs/schema.md](docs/schema.md#a-field-that-has-values-becomes-a-secret)). Until now `migrate diff` said "no changes", `<app> check` and the start said nothing, the old text stayed readable in the table, and each record with a value answered 500 to a patch, an action and a delete.
   Now the column of every Secret has a check that takes NULL and what has the form of a seal, the migration that adds it is refused where text stands and changes nothing, and `<app> check` and the start name a check that is missing. The page says how such a field becomes a Secret, in two releases.

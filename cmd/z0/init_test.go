@@ -113,7 +113,6 @@ func TestInitExitCodes(t *testing.T) {
 		"here, with resources":     {map[string]string{"go.mod": gomod, "z0/x": ""}, nil, "z0 already exists"},
 		"here, with secrets":       {map[string]string{"go.mod": gomod, ".env": "A=1"}, nil, ".env already exists"},
 		"here, as another module":  {map[string]string{"go.mod": gomod}, []string{"--module", "example.com/other"}, "go.mod says example.com/mine"},
-		"here, with the skill":     {map[string]string{"go.mod": gomod, skillPaths[1]: "mine"}, nil, skillPaths[1] + " already exists"},
 		"here, by a dot":           {map[string]string{"go.mod": gomod, "deploy.go/x": ""}, []string{"."}, "deploy.go already exists"},
 		"in no directory there is": {nil, []string{"none/shop"}, "none"},
 	} {
@@ -292,13 +291,14 @@ func TestInitHere(t *testing.T) {
 	put(t, filepath.Join(dir, "go.mod"), "module example.com/a/v2 // ours\n\ngo 1.27.5\n")
 	put(t, filepath.Join(dir, "notes.txt"), "mine")
 	put(t, filepath.Join(dir, ".claude", "settings.json"), "mine")
+	put(t, filepath.Join(dir, skillPaths[0]), "mine")
 	if out, code := said(initIn(t, dir, nil, "--owner", "lan@example.com")); code != 0 || strings.Contains(out, "cd ") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	for file, want := range map[string]string{
 		"main.go": `"example.com/a/v2/z0/schema"`, "deploy.go": "https://my-shop.example.com", "compose.yaml": "# my-shop on your own machine", ".env": "\nZ0_OWNER=lan@example.com\n",
 		".env.example": "\nCOMPOSE_PROJECT_NAME=my-shop\n", "README.md": "# My shop\n", "go.mod": "module example.com/a/v2 // ours\n", "notes.txt": "mine",
-		".claude/settings.json": "mine", skillPaths[0]: string(skills.BusinessApp), skillPaths[1]: string(skills.BusinessApp),
+		".claude/settings.json": "mine", skillPaths[0]: "mine", skillPaths[1]: string(skills.BusinessApp),
 	} {
 		if !strings.Contains(text(t, dir, file), want) {
 			t.Errorf("%s does not say %q:\n%s", file, want, text(t, dir, file))

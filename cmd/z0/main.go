@@ -39,7 +39,8 @@
 //	func main() { z0.Run(app.All, app.Seed...) }
 //
 // It also brings each of the two files of the skill that lies beside the go.mod of that package to its own version, and says so. It makes none that is not
-// there: delete the skill, and it stays away. Words of your own go into AGENTS.md, which z0 does not write again.
+// there: delete the skill, and it stays away. A file without the line that says so is yours, and stays as it is. Words of your own go into AGENTS.md, which
+// z0 does not write again.
 //
 // With -check it looks at schemas_gen.go alone, writes nothing and exits with 1 when the file is out of date. Run it in CI: a resource that is not
 // in the list is not served.

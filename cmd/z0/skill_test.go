@@ -14,6 +14,9 @@ import (
 	"github.com/agentum-cloud/z0/skills"
 )
 
+// anOldSkill is what z0 of another version has written.
+const anOldSkill = "Of another version.\n`go generate ./...` writes this file again where the z0 in `go.mod` brings one.\n"
+
 // held is everything under dir: the text of each file, where each link leads, and each directory. No link is followed.
 func held(t *testing.T, dir string) map[string]string {
 	t.Helper()
@@ -27,6 +30,8 @@ func held(t *testing.T, dir string) map[string]string {
 		switch {
 		case info.IsDir():
 			all[name] = "a directory"
+		case info.Mode().Perm() == 0:
+			all[name] = "may not be read"
 		case info.Mode().IsRegular():
 			all[name] = text(t, dir, name)
 		default:
@@ -54,7 +59,7 @@ func TestTheSkillFollowsTheModule(t *testing.T) {
 		t.Helper()
 		for _, dir := range dirs {
 			for _, file := range skillPaths {
-				put(t, filepath.Join(dir, file), "the skill of another version")
+				put(t, filepath.Join(dir, file), anOldSkill)
 			}
 		}
 	}
@@ -102,10 +107,14 @@ func TestTheSkillFollowsTheModule(t *testing.T) {
 }
 
 // TestGenerateLeavesWhatIsNotItsSkill: a skill of another version that is no file of the application is not written: one that a link leads to, in the application or out of it, the skill
-// of an application whose go.mod has another z0 than the program, and one in a tree that may not be written. Each is said. What needs no change needs no word.
+// of an application whose go.mod has another z0 than the program, and one in a tree that may not be written. Nor is a skill of the owner's own, which has not the
+// line of z0. Each is said. What needs no change needs no word, with the ends of lines of Windows too. Every skill that z0 brings has the line.
 func TestGenerateLeavesWhatIsNotItsSkill(t *testing.T) {
 	t.Parallel()
-	const old = "the skill of another version"
+	const old = anOldSkill
+	if !bytes.Contains(skills.BusinessApp, itsOwn) {
+		t.Errorf("the skill has not the line %q, by which the next version knows it", itsOwn)
+	}
 	link := func(to, at string) {
 		t.Helper()
 		if err := os.MkdirAll(filepath.Dir(at), 0o755); err != nil {
@@ -153,6 +162,25 @@ func TestGenerateLeavesWhatIsNotItsSkill(t *testing.T) {
 			put(t, filepath.Join(app, "AGENTS.md"), "mine")
 			link("../../../AGENTS.md", filepath.Join(app, skillPaths[0]))
 		}, "", "something else", nil},
+		"a skill of the owner's own": {func(app, _ string) {
+			put(t, filepath.Join(app, skillPaths[0]), "---\nname: z0-business-app\n---\n\nhow we work here")
+			put(t, filepath.Join(app, skillPaths[1]), old)
+		}, "", skillPaths[0] + ": left as it is: it is not the skill that z0 writes", skillPaths[1:]},
+		"what the owner has beside it": {func(app, _ string) {
+			put(t, filepath.Join(app, skillPaths[0]), old)
+			put(t, filepath.Join(app, skillPaths[0]+".next"), "mine")
+			put(t, filepath.Join(app, skillPaths[1]), old)
+			put(t, filepath.Join(app, "AGENTS.md"), "mine")
+			link("../../../AGENTS.md", filepath.Join(app, skillPaths[1]+".next"))
+		}, "", "", skillPaths},
+		"checked out by git on Windows": {func(app, _ string) {
+			put(t, filepath.Join(app, skillPaths[0]), strings.ReplaceAll(string(skills.BusinessApp), "\n", "\r\n"))
+			put(t, filepath.Join(app, skillPaths[1]), strings.ReplaceAll(old, "\n", "\r\n"))
+		}, "", "", skillPaths[1:]},
+		"a file that may not be read": {func(app, _ string) {
+			put(t, filepath.Join(app, skillPaths[0]), old)
+			mode(filepath.Join(app, skillPaths[0]), 0)
+		}, "", "permission denied", nil},
 		"a link to nothing":  {func(app, _ string) { link("none", filepath.Join(app, skillPaths[0])) }, "", "", nil},
 		"a directory":        {func(app, _ string) { put(t, filepath.Join(app, skillPaths[0], "x"), old) }, "", "something else", nil},
 		"another z0":         {func(app, _ string) { put(t, filepath.Join(app, skillPaths[0]), old) }, "require " + repo + " v1.2.30", "go.mod has another", nil},
@@ -165,8 +193,8 @@ func TestGenerateLeavesWhatIsNotItsSkill(t *testing.T) {
 		}, "", "permission denied", nil},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if strings.HasPrefix(name, "a tree") && os.Geteuid() == 0 {
-				t.Skip("root writes everywhere")
+			if strings.Contains(name, "that may not be") && os.Geteuid() == 0 {
+				t.Skip("root may")
 			}
 			top := t.TempDir()
 			app, out := filepath.Join(top, "app"), filepath.Join(top, "out")
@@ -213,6 +241,38 @@ func TestInitWritesThroughNoLinkThatLeadsAway(t *testing.T) {
 		out, code := said(initIn(t, filepath.Join(top, "shop"), []string{"GOPROXY=off"}))
 		if code != 2 || !strings.Contains(out, "cannot be used") || !maps.Equal(held(t, top), before) {
 			t.Errorf(".claude leads to %s: exit %d, left %q\n%s", to, code, held(t, top), out)
+		}
+	}
+}
+
+// TestInitLeavesTheSkillThatIsThere: who has the skill already, as `npx skills add` lays it, a file and a link to its directory, or a text of their own, gets an application
+// around it, and the other of the two paths; an init that fails leaves what was there and nothing else.
+func TestInitLeavesTheSkillThatIsThere(t *testing.T) {
+	t.Parallel()
+	for _, linked := range []bool{true, false} {
+		dir := filepath.Join(t.TempDir(), "shop")
+		put(t, filepath.Join(dir, skillPaths[0]), anOldSkill)
+		if linked {
+			if err := os.MkdirAll(filepath.Join(dir, ".claude", "skills"), 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Symlink("../../.agents/skills/z0-business-app", filepath.Join(dir, filepath.Dir(skillPaths[1]))); err != nil {
+				t.Fatal(err)
+			}
+		}
+		before := held(t, dir)
+		if out, code := said(initIn(t, dir, []string{"GOPROXY=off", "GOFLAGS=-modcacherw", "GOMODCACHE=" + t.TempDir()})); code != 1 || !maps.Equal(held(t, dir), before) {
+			t.Errorf("linked %t, with no network: exit %d, left %q\n%s", linked, code, held(t, dir), out)
+		}
+		if err := writeSkill(dir); err != nil {
+			t.Fatal(err)
+		}
+		if !linked {
+			before[".claude"], before[".claude/skills"], before[".claude/skills/z0-business-app"] = "a directory", "a directory", "a directory"
+			before[skillPaths[1]] = string(skills.BusinessApp)
+		}
+		if after := held(t, dir); !maps.Equal(after, before) {
+			t.Errorf("linked %t: it holds\n%q\nwant\n%q", linked, after, before)
 		}
 	}
 }
