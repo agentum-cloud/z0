@@ -2073,12 +2073,12 @@ func (Locket) Actions() []Action {
 	return []Action{Act("approve").Sets("status", "approved").From("open")}
 }
 
-// sealNotes seals the note of every locket, a hundred to a transaction.
+// sealNotes moves the note of every locket into its sealed field, a hundred to a transaction.
 func sealNotes(ctx context.Context, app *App, as Principal) error {
 	for left := true; left; {
 		err := Do(app.Context(ctx), As(as), func(tx Tx) error {
 			rows, err := tx.SQL().Query(tx.Context(), `SELECT id::text, note FROM lockets
-				WHERE note IS NOT NULL AND secret_note IS NULL AND deleted_at IS NULL LIMIT 100`)
+				WHERE note IS NOT NULL AND deleted_at IS NULL LIMIT 100`)
 			if err != nil {
 				return err
 			}
@@ -2087,7 +2087,7 @@ func sealNotes(ctx context.Context, app *App, as Principal) error {
 				return err
 			}
 			for _, n := range notes {
-				if _, err := tx.Patch("locket", n.ID, map[string]any{"secret_note": n.Text}); err != nil {
+				if _, err := tx.Patch("locket", n.ID, map[string]any{"secret_note": n.Text, "note": nil}); err != nil {
 					return err
 				}
 			}
@@ -2189,10 +2189,10 @@ func TestAFieldWithValuesBecomesASecret(t *testing.T) {
 		t.Errorf("the migration that failed left something:\n%s\nwas\n%s", tables(), was)
 	}
 	const missing = `the check "lockets_note_sealed" of table "lockets" is missing`
-	if out := check("the mistake"); !strings.Contains(out, "the start is refused until they are: "+missing) || strings.Contains(out, plain) {
+	if out := check("the mistake"); !strings.Contains(out, "the start is refused until they are: "+missing) || strings.Count(out, "`<app> migrate diff NAME` writes the check") != 1 || strings.Contains(out, plain) {
 		t.Errorf("check says %q", out)
 	}
-	if _, _, err := start("the mistake"); err == nil || !strings.Contains(err.Error(), missing) || strings.Contains(err.Error(), plain) {
+	if _, _, err := start("the mistake"); err == nil || !strings.Contains(err.Error(), missing) || !strings.HasSuffix(strings.TrimSpace(err.Error()), sealAdvice) || strings.Contains(err.Error(), plain) {
 		t.Errorf("the start of the mistake: %v", err)
 	}
 	// the documented way: the file that failed is taken away
@@ -2217,16 +2217,33 @@ func TestAFieldWithValuesBecomesASecret(t *testing.T) {
 		}
 	}
 	exec(t, u, diff("both", "c_both"))
-	if a, _, err = start("both"); err != nil {
+	if a, url, err = start("both"); err != nil {
 		t.Fatal(err)
 	}
 	ann := Principal{Actor: "ann", Kind: KindPerson}
 	if err := sealNotes(t.Context(), a, ann); err != nil {
 		t.Fatal(err)
 	}
-	if n := countOf(t, u, `SELECT count(*) FROM lockets WHERE (note IS NULL) <> (secret_note IS NULL)`); n != 0 {
-		t.Errorf("%d lockets have a note that is not sealed", n)
+	unsealed := func() int {
+		return countOf(t, u, `SELECT count(*) FROM lockets WHERE note IS NOT NULL AND deleted_at IS NULL`)
 	}
+	if n, sealed := unsealed(), countOf(t, u, `SELECT count(*) FROM lockets WHERE secret_note IS NOT NULL`); n != 0 || sealed != len(ids) {
+		t.Errorf("%d lockets have a note that is not sealed, and %d one that is", n, sealed)
+	}
+	// a note that is written after its record was sealed: the second run, once the last program has started, seals it too
+	const late = "LATE-NOTE-0461"
+	_, h, _ := hdo(t, "GET", url+"/lockets/"+ids[0], "")
+	if c, _, b := hdo(t, "PATCH", url+"/lockets/"+ids[0], `{"note":"`+late+`"}`, "Content-Type", "application/merge-patch+json", "If-Match", h.Get("ETag")); c != 200 || unsealed() != 1 {
+		t.Fatalf("a late note: %d %s", c, b)
+	}
+	last, _, err := start("the end")
+	if err != nil {
+		t.Fatalf("the last program, before the column is dropped: %v", err)
+	}
+	if err := sealNotes(t.Context(), a, ann); err != nil || unsealed() != 0 {
+		t.Errorf("the second run leaves %d notes (%v)", unsealed(), err)
+	}
+	last.Close()
 	a.Close()
 	exec(t, u, diff("the end", "d_end"))
 	if again := diff("the end", "e_again") + diff("the end", "f_again"); again != "" {
@@ -2240,7 +2257,11 @@ func TestAFieldWithValuesBecomesASecret(t *testing.T) {
 	}
 	for i, id := range append(ids[:3:3], bare) {
 		rec, err := opened(t, a, "locket", id)
-		if want := any(plain); err != nil || id != bare && rec["secret_note"] != want || id == bare && rec["secret_note"] != nil {
+		want := any(plain)
+		if i == 0 {
+			want = late
+		}
+		if err != nil || id != bare && rec["secret_note"] != want || id == bare && rec["secret_note"] != nil {
 			t.Errorf("locket %d holds %v (%v)", i, rec["secret_note"], err)
 		}
 		for _, req := range [][3]string{{"PATCH", "", `{"name":"new"}`}, {"POST", "/approve", `{}`}, {"DELETE", "", ""}} {
@@ -2276,6 +2297,41 @@ func TestAFieldWithValuesBecomesASecret(t *testing.T) {
 	if _, _, b := hdo(t, "POST", url+"/lockets", `{"name":"late","secret_note":"open"}`); !strings.Contains(b, `"secret_note":"open"`) {
 		t.Errorf("a value after the migration: %s", b)
 	}
+}
+
+// Where nobody needs the old values one migration does it. The version before starts on its tables and its check says that they fit, but each value it writes is
+// refused by the name of the check, until that is dropped by the statement of docs/operating.md.
+func TestTheVersionBeforeASecretWritesAgainWithoutItsCheck(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
+	const plain = "PLAIN-NOTE-0461"
+	older, newer := Locket{}, Locket{release: "the mistake"}
+	opts := append(allowTables(older), withTuning(tuneOf(t)), asAnn)
+	u := pgDB(t, []Interface{older}, opts...)
+	a, err := port(t, u, "ann", []Interface{older}, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	url := serveApp(t, a)
+	mkRec(t, url, "lockets", `{"name":"a","note":"`+plain+`"}`)
+	r, _, err := resourceOf(newer)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := r.SealedCheck("note")
+	exec(t, u, `UPDATE lockets SET note = NULL; ALTER TABLE lockets ADD CONSTRAINT `+check.Name+` CHECK `+check.Expr)
+	if code, out, _ := lookOnly(t, u, "ann", []Interface{older}, opts...); code != 0 || !strings.Contains(out, "this program fits the tables") {
+		t.Errorf("check of the version before: exit %d %q", code, out)
+	}
+	if c, _, b := hdo(t, "POST", url+"/lockets", `{"name":"b","note":"`+plain+`"}`); c != 422 || !strings.Contains(b, check.Name) || strings.Contains(b, plain) {
+		t.Errorf("a note over the check: %d %s", c, b)
+	}
+	const drop = "ALTER TABLE invoices DROP CONSTRAINT invoices_note_sealed;"
+	if page, err := os.ReadFile("docs/operating.md"); err != nil || !strings.Contains(string(page), "`"+drop+"`") {
+		t.Errorf("docs/operating.md does not give the statement (%v)", err)
+	}
+	exec(t, u, strings.ReplaceAll(drop, "invoices", "lockets"))
+	mkRec(t, url, "lockets", `{"name":"b","note":"`+plain+`"}`)
 }
 
 // ---- seal_private ----

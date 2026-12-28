@@ -325,6 +325,9 @@ func TestTheSealsOfV0100TakeTheMigration(t *testing.T) {
 			t.Errorf("the start before the migration does not name %s: %v", c[2], err)
 		}
 	}
+	if err != nil && strings.Count(err.Error(), "docs/schema.md") != 1 {
+		t.Errorf("what to do is said more than once, or not: %v", err)
+	}
 	rows := func() (out string) {
 		t.Helper()
 		if err := pool.QueryRow(t.Context(), `SELECT concat_ws(E'\n', (SELECT string_agg(xmin || x::text, ' ' ORDER BY id) FROM signing_keys x), (SELECT string_agg(xmin || x::text, ' ') FROM mfa x),

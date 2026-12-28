@@ -394,6 +394,9 @@ docker run --rm --env-file .env.server shop:1 ddl | sed -n '/^-- Z0:sql /,$p' |
 
 A trigger "that its file does not make" is of the newer one: drop it. Then ask `check` once more.
 
+- **A field that the newer version made a [`Secret()`](schema.md#a-field-that-has-values-becomes-a-secret)**, and the old one writes as plain text (here `note`): `check` does not name it, and the start warns that the check of its column "is not declared". Drop the check:
+  `ALTER TABLE invoices DROP CONSTRAINT invoices_note_sealed;`. What was sealed since stands there as its seal.
+
 ### What does not go back
 
 - A mail that was sent, and a call that a flow made. After a restore those since the backup are made **again**.

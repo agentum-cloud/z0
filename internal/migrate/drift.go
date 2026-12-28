@@ -288,7 +288,7 @@ func (s seals) name(ds []Difference) {
 	for i, d := range ds {
 		if column, ok := s[[2]string{d.Table, d.Name}]; ok && d.Kind == CheckDiffers {
 			ds[i].Kind = SealUnchecked
-			ds[i].Text = fmt.Sprintf("the check %q of table %q is missing, or was never validated: the column %q may hold values that are not sealed (apply the migration; where PostgreSQL refuses it, see \"A field that has values becomes a Secret\" in docs/schema.md)", d.Name, d.Table, column)
+			ds[i].Text = fmt.Sprintf("the check %q of table %q is missing, or was never validated: the column %q may hold values that are not sealed", d.Name, d.Table, column)
 		}
 	}
 }

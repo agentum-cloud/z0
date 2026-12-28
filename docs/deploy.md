@@ -40,8 +40,8 @@ password, and then [who may use](start.md#1-run-it) what is yours: nobody may be
 
 ## Every version after it
 
-You wrote the migration with the commands of the application's `README.md`. Here the invoice has got the date it is `due`, and the files are `*_due*.sql`.
-The version that runs goes on serving until the last step.
+You wrote the migration with the commands of the application's `README.md`. Here the invoice has a date, `due`, and the files are `*_due*.sql`.
+The old version serves until the last step.
 
 **1. Build.**
 
@@ -49,7 +49,7 @@ The version that runs goes on serving until the last step.
 docker build --tag shop:2 .
 ```
 
-**2. Look before you switch.** The new version reads the live database and says what would not work. It writes and starts nothing:
+**2. Look before you switch.** The new version reads the live database and says what would not work, and changes nothing:
 
 ```sh
 docker run --rm --env-file .env.server shop:2 check
@@ -74,14 +74,14 @@ In a pipeline, any code but 0 stops the deploy. The tables are no part of the co
 (set -a; . ./.env; go run . migrate lint -n 2)
 ```
 
-Silence means that nothing is lost. The old version works on the new tables for a while:
+Silence means nothing is lost. The old version works on the new tables for a while:
 
 - **What adds goes before the switch,** as here: a table, a field that is `Optional()`, a new value of a status.
 - **What takes away goes after it:** [a field that is dropped](#a-field-is-dropped), a table.
 - **A field that must have a value takes two releases:** `Optional()` first, and required when every record has one. So does a new name:
   add the new field, copy the data, drop the old one.
 
-**4. Back up,** and look whether the file is as large as you expect. ([Every night too](operating.md#a-backup-every-day).)
+**4. Back up,** and look whether its size is as expected. ([Every night too](operating.md#a-backup-every-day).)
 
 ```sh
 docker run --rm --env-file .env.server postgres:18 sh -c 'pg_dump --format=custom "$DATABASE_URL"' > ../before-2.dump
@@ -115,8 +115,8 @@ If it does not answer, `docker rm --force shop-2` takes it away. When it does, p
 docker stop -t 120 shop-1
 ```
 
-- **Give it these two minutes** to end its requests, mails and flows. What it leaves is done a second time.
-- **Keep one version up.** Timers, schedules and mail run inside the program: while none is up, nothing of it happens.
+- **Give it these two minutes** to end its requests, mails and flows. What it leaves is done again.
+- **Keep one version up.** Timers, schedules and mail run inside the program: while none is up, nothing runs.
 - **While both run, put no rule in force that names what only the new one knows.** It closes the resource on the old one.
 
 **An upgrade of z0** is a release like any other: raise [every module](operating.md#upgrades), read "Database" in the [changelog](../CHANGELOG.md): where the old release does not run on the new
@@ -180,11 +180,11 @@ A version with a `Need` that no rule in force meets does not start, and the one 
 
 One release: a plugin that is new, or gains a resource, brings [the first rules](plugins.md#the-first-tables-of-a-plugin) of its own resources, and `check` counts
 them. Two when z0 is upgraded [from v0.7.0 or before](operating.md#upgrades): the upgrade alone, then the plugin. A new resource of your own takes one, and is
-closed until an owner has chosen who may use it.
+closed until an owner chooses who may use it.
 
 ## The way back
 
-Before step 5 nothing has happened. After it, ask the old version whether it fits (one made with z0 v0.8.0 or before has no `check`, and says 2; that of v0.9.0 sees no tables):
+Before step 5 nothing has happened. After it, ask the old version whether it fits (one of z0 v0.8.0 or before has no `check`, and says 2; one of v0.9.0 sees no tables):
 
 ```sh
 docker run --rm --env-file .env.server shop:2 check
@@ -196,7 +196,7 @@ docker run --rm --env-file .env.server shop:2 check
     `../before-the-drop.dump` into a new, empty database, and start the old version there;
   - a column **is not declared**, or **a function or a trigger of a plugin**: the newer version brought it. Nothing is lost: [make them fit](operating.md#the-tables-of-a-newer-version).
 - **Any other line:** while the newer version still runs, an owner puts a version in force that does not name what the old one lacks.
-- **Nothing else:** switch to the old image as in step 7. What people wrote stays. Did you take a resource away? Give
+- **Nothing else:** switch to the old image as in step 7. What people wrote stays. Is a field a `Secret()` now? [Drop its check](operating.md#the-tables-of-a-newer-version). Is a resource gone? Give
   its rules [back first](operating.md#taking-away-a-resource-or-a-value-of-a-status), or it stays closed, and `check` does not say so.
 
 Some things [do not go back](operating.md#what-does-not-go-back).

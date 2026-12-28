@@ -93,6 +93,9 @@ func (c *config) compared(ctx context.Context, pool *pgxpool.Pool, rs []model.Re
 			behind = append(behind, d.Text)
 		}
 	}
+	if anyUnsealed(ds) {
+		behind = append(behind, sealAdvice)
+	}
 	return behind, denied || isDenied(err), err
 }
 

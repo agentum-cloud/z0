@@ -829,8 +829,15 @@ func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, e
 	for _, d := range others {
 		_, _ = fmt.Fprintln(stderr, "z0: warning:", d.Text)
 	}
+	if anyUnsealed(others) {
+		_, _ = fmt.Fprintln(stderr, "z0: warning:", sealAdvice)
+	}
 	if len(blocking) > 0 {
-		return fmt.Errorf("the database does not match the declarations:\n  %s\nrun `<app> ddl` and apply it, or `<app> migrate diff NAME` and apply the file (Z0_SCHEMA_CHECK=warn starts anyway, except where a unique index is missing or a table is hidden by the search_path)", strings.Join(textsOf(blocking), "\n  "))
+		advice := ""
+		if anyUnsealed(blocking) {
+			advice = "\n" + sealAdvice
+		}
+		return fmt.Errorf("the database does not match the declarations:\n  %s\nrun `<app> migrate diff NAME` and apply the file, or `<app> ddl` for a new database (Z0_SCHEMA_CHECK=warn starts anyway, except where a unique index is missing or a table is hidden by the search_path)%s", strings.Join(textsOf(blocking), "\n  "), advice)
 	}
 	return nil
 }
@@ -858,6 +865,13 @@ func schemaDrift(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, e
 		}
 	}
 	return blocking, others, err
+}
+
+// sealAdvice is said once, however many checks of sealed columns are missing.
+const sealAdvice = "`<app> migrate diff NAME` writes the check of each sealed column; where PostgreSQL refuses it, see \"A field that has values becomes a Secret\" in docs/schema.md"
+
+func anyUnsealed(ds []migrate.Difference) bool {
+	return slices.ContainsFunc(ds, func(d migrate.Difference) bool { return d.Kind == migrate.SealUnchecked })
 }
 
 func textsOf(ds []migrate.Difference) []string {

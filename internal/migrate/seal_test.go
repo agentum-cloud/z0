@@ -101,7 +101,7 @@ func TestAnOlderDatabaseGetsTheChecksOfItsSeals(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, d := range ds {
-			if d.Kind != migrate.SealUnchecked || !d.Kind.Blocking() || d.Kind.Unwaivable() || !strings.Contains(d.Text, "docs/schema.md") {
+			if d.Kind != migrate.SealUnchecked || !d.Kind.Blocking() || d.Kind.Unwaivable() || !strings.HasSuffix(d.Text, "may hold values that are not sealed") {
 				t.Errorf("%+v", d)
 			}
 			names = append(names, d.Name)

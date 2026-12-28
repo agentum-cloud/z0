@@ -393,7 +393,8 @@ ERROR: check constraint "invoices_note_sealed" of relation "invoices" is violate
 The file runs in one transaction, so nothing of it is left. (Not one that begins with `-- atlas:txmode none`, as where the same diff adds an index: write the Secret in a migration of its own.) `check` and the start name the missing check too.
 To go back, take `.Secret()` off, delete that file and run `migrate hash`.
 
-**1. A second field, in one release.** Here the `note` of an invoice, which the pages, the Hooks and the rules of this version no longer write:
+**1. A second field, in one release.** Here the `note` of an invoice, which the pages, the Hooks and the rules of this version no longer write.
+A field that is required becomes `Optional()` in the same release, for its value moves out of it:
 
 ```
 z0.String("note").MaxLen(200).Optional(),
@@ -405,12 +406,12 @@ Deploy it, with its migration first. The version before it can still write `note
 **2. Seal what is there.** Your own code writes the second field through the engine. A program beside your `main.go` that makes the application with `z0.New` and the same options can call this, for somebody who may patch every invoice:
 
 ```
-// sealNotes seals the note of every invoice, a hundred to a transaction.
+// sealNotes moves the note of every invoice into its sealed field, a hundred to a transaction.
 func sealNotes(ctx context.Context, app *z0.App, as z0.Principal) error {
 	for left := true; left; {
 		err := z0.Do(app.Context(ctx), z0.As(as), func(tx z0.Tx) error {
 			rows, err := tx.SQL().Query(tx.Context(), `SELECT id::text, note FROM invoices
-				WHERE note IS NOT NULL AND secret_note IS NULL AND deleted_at IS NULL LIMIT 100`)
+				WHERE note IS NOT NULL AND deleted_at IS NULL LIMIT 100`)
 			if err != nil {
 				return err
 			}
@@ -419,7 +420,7 @@ func sealNotes(ctx context.Context, app *z0.App, as z0.Principal) error {
 				return err
 			}
 			for _, n := range notes {
-				if _, err := tx.Patch("invoice", n.ID, map[string]any{"secret_note": n.Text}); err != nil {
+				if _, err := tx.Patch("invoice", n.ID, map[string]any{"secret_note": n.Text, "note": nil}); err != nil {
 					return err
 				}
 			}
@@ -434,17 +435,28 @@ func sealNotes(ctx context.Context, app *z0.App, as z0.Principal) error {
 }
 ```
 
-- It can be stopped and run again: it goes on with what is left.
-- Each invoice gets a new version by that person, an event for the handlers and the flows, and a line in the audit trail, which has the name of the field and not its value.
+- It can be stopped and run again: it goes on with what is left, and with each `note` that somebody has written since. This version still takes the field, from its API too.
+- What stands in `note` counts as the newest and takes the place of what is sealed. So a page or a Hook of yours that writes `secret_note` sets `note` to `null` in the same write.
+- Each invoice gets a new version by that person, an event for the handlers and the flows, and a line in the audit trail: `secret_note` by its name alone, and the old `note` once more by its value, as the trail keeps every field that is no Secret.
 - A deleted invoice is not patched, and its note goes with the column. Restore it first if you need it.
 
-**3. The old field goes, in the next release:** take `note` out as [every field that is dropped](deploy.md#a-field-is-dropped).
+**3. The old field goes, in the next release:** take `note` out as [every field that is dropped](deploy.md#a-field-is-dropped), the code first and the column last.
+Between the two, when nothing that runs takes a `note` any more, call `sealNotes` once more, from the program of step 2 as it was built. What is not sealed then is lost with the column, so look first:
+`SELECT count(*) FROM invoices WHERE note IS NOT NULL AND deleted_at IS NULL` has to be 0.
 
-**The old text is still readable** in the dead rows of the table until their space is used again (`VACUUM FULL` or pg_repack ends that), in every backup, replica and WAL archive made before, and in [the audit trail](audit.md), whose rows are never edited.
+**The old text is still readable:**
+
+- in the dead rows of the table until their space is used again (`VACUUM FULL` or pg_repack ends that), and in every backup, replica and WAL archive made before;
+- in [the audit trail](audit.md), whose rows are never edited;
+- in the `input` of each request for approval, and of each run of a flow, that was given it.
+
 A secret that somebody else may have read is better changed than sealed.
 
 **Nobody needs the old values?** Then one release is enough: put `UPDATE invoices SET note = NULL;` at the head of the migration that brings the check, and run `migrate hash`.
 The version that still runs is then refused each new `note`, 422, until the new one has taken its place.
+
+z0 says the name of the check and no value, but **PostgreSQL's own log quotes the refused row, the new note with it** (`DETAIL: Failing row contains`). Stop the old version first, or set `log_error_verbosity = terse` for its role, which leaves that line out.
+[The way back](deploy.md#the-way-back) to that version needs the check dropped.
 
 **The other way is the same way.** A Secret that shall be read again needs a second field too. If you only take `.Secret()` off, the column shows its seals, and it takes no value until the migration has dropped the check.
 
