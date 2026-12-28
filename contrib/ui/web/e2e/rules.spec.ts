@@ -195,14 +195,21 @@ for (const [where, size] of [['a low window of a phone', { width: 390, height: 5
         const [box, foot] = [of.getBoundingClientRect(), of.querySelector('[data-slot="alert-dialog-footer"]')?.getBoundingClientRect() ?? new DOMRect()]
         return { from: of.scrollTop, to: of.scrollTop + foot.top - box.top }
       })
-    for (let isEnd = false; !isEnd; ) {
+    /** Waits until the question stands still: a browser may glide to the next page, on a busy machine for longer than a moment. */
+    const rest = () =>
+      question.evaluate(async (of) => {
+        for (let [at, still] = [of.scrollTop, 0]; still < 5; still = of.scrollTop === at ? still + 1 : 0, at = of.scrollTop) await new Promise((next) => setTimeout(() => requestAnimationFrame(next), 60))
+      })
+    let pages = 0
+    for (; ; pages++) {
       const before = await seen()
+      if ((await endOf(page)).isRead) break
       await page.keyboard.press('PageDown')
       await expect.poll(async () => (await seen()).from).toBeGreaterThan(before.from)
-      await page.waitForTimeout(300) // (a browser may glide there)
+      await rest()
       expect((await seen()).from, 'no line between what was in sight and what is').toBeLessThanOrEqual(before.to + 1)
-      isEnd = (await endOf(page)).isRead
     }
+    expect(pages).toBeGreaterThan(1)
     // by Tab, from the first: each thing that takes the focus is wholly above the buttons, or one of them
     await page.keyboard.press('Home')
     const count = await question.getByRole('button').count()
