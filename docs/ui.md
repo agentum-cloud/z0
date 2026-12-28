@@ -278,7 +278,7 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 **Where none fits**, "have an AI write it" gives the words to copy, whose links are to the documents of the release that runs:
 
 - the resource, and where it is written how a rule is saved;
-- how the AI signs in, and that it asks you for that and never for your password;
+- how the AI signs in, with the scopes that a key for this work needs, and that it asks you for that and never for your password;
 - that it stops before the rule is in force.
 
 ### How a rule is changed

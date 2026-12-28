@@ -224,7 +224,7 @@ describe('the choice of a rule', () => {
     for (const [with_, at] of [[owner, 'v0.9.0'], [{ ...owner, release: undefined }, 'main']] as const) {
       open('/decisions/new?resource=invoice', { with: with_ as UIConfig })
       fireEvent.click(await radio(/^None fits/))
-      expect(main()).toContain('at http://localhost:3000/mcp, or with a key of the kind “agent” that I make for you. If you have neither yet, stop and ask me for it, and never for my password.')
+      expect(main()).toContain('at http://localhost:3000/mcp, or with a key of the kind “agent” that I make for you. Such a key needs these scopes: decisions:list decisions:read decisions:create decision_versions:list decision_versions:read decision_versions:create. If you have neither yet, stop and ask me for it, and never for my password.')
       expect(main()).toContain('Nest the conditions of each line at most two deep, an “any” in an “all”')
       for (const page of ['start.md#6-let-an-ai-agent-in', 'identity.md#making-a-key', 'ui.md#how-a-rule-is-changed']) expect(main()).toContain(`https://github.com/agentum-cloud/z0/blob/${at}/docs/${page}`)
       expect(main().match(/\/blob\//g)).toHaveLength(3)

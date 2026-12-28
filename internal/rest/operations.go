@@ -34,10 +34,15 @@ type operation struct {
 const (
 	textForbidden         = "a policy refused the request"
 	textInsufficientScope = "the token lacks a scope this request needs: ask the authorization server for the scope member and try again"
+	// textAsking follows textInsufficientScope where a token lacks one of askingScopes: whoever holds the token has to know that asking for an approval takes them all
+	textAsking = ". An approval_request asks for a write that waits for the yes of a person: a token that asks for one needs approval_requests:list, approval_requests:create and approval_requests:read"
 	// textNoTable names a resource that no table in force rules: who is told it, and of which resource, is resourceHandler.forbidden's
 	textNoTable = "no rule is in force for %s, so every request to it is refused: whoever may write its rules saves a draft of its table (a decision_version), and a person puts it in force"
 	textNoOwner = ". No owner is declared yet, so first whoever runs the application declares one: Z0_OWNER, or <app> init --owner OWNER"
 )
+
+// askingScopes are what a token needs to ask for an approval: to find the requests, to make one and to see whether it was approved.
+var askingScopes = []string{"approval_requests:list", "approval_requests:create", "approval_requests:read"}
 
 // moreRows is set by a test to add rows to every table: the proof that a new operation is one more row.
 var moreRows seam[func(model.Resource) []operation]

@@ -14,9 +14,11 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -203,6 +205,8 @@ type shop struct {
 	pool *pgxpool.Pool
 	mu   sync.Mutex
 	ids  map[string]string
+	// keyed are the scopes of the key of an AI ("lan-key"), a []string.
+	keyed atomic.Value
 }
 
 // verify knows the owner, her helpers by the ids of their accounts, an AI of each ("bob-ai"), each of them through an application that they have signed in to
@@ -222,6 +226,8 @@ func (s *shop) verify(_ context.Context, token string) (z0.Principal, error) {
 		return z0.Principal{}, z0.ErrInvalidToken
 	case through == "ai":
 		p.Kind, p.Via = z0.KindAgent, "an-ai"
+	case through == "key":
+		p.Kind, p.Via, p.CheckScopes, p.Scopes = z0.KindAgent, "a-key", true, s.keyed.Load().([]string)
 	case through == "web":
 		p.Via = "an-app"
 	}
@@ -273,6 +279,45 @@ func (s *shop) start(schemas []z0.Interface) {
 		s.t.Fatal(err)
 	}
 	s.t.Cleanup(s.app.Close)
+}
+
+// The scopes that the page names to an owner, for the key of her AI, are what it takes to write a rule as those words ask: each is needed, and no more.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestAKeyOfTheScopesThatThePageNamesWritesARule(t *testing.T) {
+	texts, err := os.ReadFile("web/src/locales/en.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	named := regexp.MustCompile(`Such a key needs these scopes: ([a-z_: ]+)\.`).FindSubmatch(texts)
+	if named == nil {
+		t.Fatal("the words for an AI name no scopes")
+	}
+	s := newShop(t, "shop")
+	all := strings.Fields(string(named[1]))
+	used := map[string]bool{}
+	asks := func(scope, method, path, body string, code int) map[string]any {
+		t.Helper()
+		used[scope] = true
+		s.keyed.Store(slices.DeleteFunc(slices.Clone(all), func(one string) bool { return one == scope }))
+		if got, doc := s.do("lan-key", method, path, body, 0); got != 403 || doc["scope"] != scope {
+			t.Errorf("%s %s without %s: %d %v", method, path, scope, got, doc)
+		}
+		s.keyed.Store(all)
+		return s.want(code, "lan-key", method, path, body, 0)
+	}
+	s.keyed.Store(all)
+	s.want(200, "lan-key", "GET", "/catalogue.json?resource=invoice", "", 0)
+	asks("decisions:list", "GET", "/decisions?resource=invoice", "", 200)
+	rule := asks("decisions:create", "POST", "/decisions", `{"name":"invoice","resource":"invoice"}`, 201)["id"].(string)
+	asks("decisions:read", "GET", "/decisions/"+rule, "", 200)
+	asks("decision_versions:list", "GET", "/decision_versions?decision_id="+rule, "", 200)
+	version := asks("decision_versions:create", "POST", "/decision_versions", `{"decision_id":"`+rule+`","reason":"Owners alone","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},
+		"rows":[{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}]}}`, 201)["id"].(string)
+	asks("decision_versions:read", "GET", "/decision_versions/"+version, "", 200)
+	if len(used) != len(all) {
+		t.Errorf("the page names %v, and the work uses %v", all, used)
+	}
 }
 
 // TestTheTablesOfTheShop prints the tables of the shop when newShop runs this program again for them; it tests nothing.

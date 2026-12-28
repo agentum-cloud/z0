@@ -53,6 +53,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - Three more rows of [docs/stability.md](docs/stability.md) are Promised, 243 in all: they change only in a minor release, under Breaking. For whoever writes a plugin: `z0.Plugin.Bind` with `z0.Host`, and when the first tables of a plugin go in force. For an operator: the table `z0_known`, and what a migration that renames a resource writes there.
   Each row says exactly what is promised. No name and no behaviour changes with it.
 - z0 UI: Rules lists first what waits to be put in force, then the rules of the application's own resources, then the rest ([docs/ui.md](docs/ui.md#rules-and-approvals)). They stood in one list by their names.
+- A token that lacks a scope to ask for an approval is told what the scope is for, and the three that asking takes: `approval_requests:list`, `approval_requests:create` and `approval_requests:read` (Experimental, [docs/policy-reference.md](docs/policy-reference.md#approvals)). The refusal named the one scope alone. The code, the `scope` member and the challenge are as before.
+  In z0 UI the words for an AI that writes a rule name the scopes that a key for it needs ([docs/ui.md](docs/ui.md#choosing-who-may-use-a-resource)).
 
 ### Fixed
 

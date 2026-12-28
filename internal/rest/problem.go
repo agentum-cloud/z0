@@ -352,6 +352,9 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 	}
 	if refused && len(ref.Scopes) > 0 {
 		code, detail, extra = model.CodeInsufficientScope, textInsufficientScope, stepUp(w, req, ref.Scopes)
+		if slices.ContainsFunc(ref.Scopes, func(s string) bool { return slices.Contains(askingScopes, s) }) {
+			detail += textAsking
+		}
 	}
 	if items := errorItems(err, status, code, detail); items != nil {
 		if extra == nil {

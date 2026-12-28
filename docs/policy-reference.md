@@ -1107,6 +1107,9 @@ When the table refuses a write now and would allow it to one approved run, three
 - its 403, on every route, says `"approvable": true`;
 - over MCP a `run` of it, which sends nothing without a control, answers that it waits for the approval of others, and which operation to ask for (not for a create, whose list says nothing of it).
 
+**A token that asks for the approval holds `approval_requests:list`, `approval_requests:create` and `approval_requests:read`**, beside the scope of the write: to find the requests, to make one and to see whether it was approved.
+The 403 `insufficient_scope` of one that lacks any of them says so.
+
 **It grants nothing.** To know it, core asks the whole table once more as for a run whose request the others have approved: a request is cited, the count of its approving votes is met where the vote of somebody else can be one of them, and whatever else reads the approval is unknown.
 So a person whom no vote lets in (the writer of the record, where four eyes are asked) is told nothing, and an unusual row can make the word missing and never false.
 

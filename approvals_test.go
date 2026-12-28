@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -1764,6 +1765,59 @@ func TestMCPApprovedCreateRuns(t *testing.T) {
 	}
 	if f.status(r) != "used" {
 		t.Errorf("the request is %v after its MCP run, want used", f.status(r))
+	}
+}
+
+// A token that may not find or make a request is told what the scope is for and which ones asking takes, and those are enough to ask, to look and to run. A scope of
+// anything else is named alone, as before.
+func TestATokenThatMayNotAskForAnApprovalIsToldWhatItNeeds(t *testing.T) {
+	t.Parallel()
+	const asks = "An approval_request asks for a write that waits for the yes of a person: a token that asks for one needs approval_requests:list, approval_requests:create and approval_requests:read"
+	var scopes atomic.Value
+	verify := func(ctx context.Context, tok string) (Principal, error) {
+		p, err := apBoth(ctx, tok)
+		if tok == apBob {
+			p.CheckScopes, p.Scopes = true, strings.Fields(scopes.Load().(string))
+		}
+		return p, err
+	}
+	scopes.Store("bales:list bales:create approval_requests:create")
+	f := feAppWith(t, verify, map[string]string{"bale": createNeedsApproval}, map[string]string{"bale": votesInput}, Bale{})
+	ts := httptest.NewServer(f.a)
+	after(t, ts.Close)
+	cs, err := mcpWithToken(ts, apBob)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cs.Close() })
+	href, requests := hrefOf(t, cs, "/bales"), hrefOf(t, cs, "/approval_requests")
+	ask := map[string]any{"href": requests, "control": "create", "input": map[string]any{"operation": "create_bale", "input": map[string]any{"weight": 5}, "expires_at": inAnHour()}}
+	got := refusedRun(t, cs, ask)
+	if detail, _ := got.Document["detail"].(string); got.Document["scope"] != "approval_requests:list" || !strings.Contains(detail, asks) {
+		t.Errorf("an agent that may not find the requests: %v", got.Document)
+	}
+	scopes.Store("bales:list approval_requests:list")
+	code, b := f.do(apBob, "POST", "/approval_requests", `{"operation":"create_bale","input":{"weight":5},"expires_at":"`+inAnHour()+`"}`)
+	mustHave(t, "a token that may not make one", code, b, 403, `"scope":"approval_requests:create"`, asks)
+	if code, b = f.do(apBob, "POST", "/bales", `{"weight":5}`); code != 403 || strings.Contains(b, "approval_requests:") {
+		t.Errorf("a write that is no request: %d %s", code, b)
+	}
+
+	scopes.Store("bales:list bales:create approval_requests:list approval_requests:create approval_requests:read")
+	made, isErr := tool(t, cs, "run", ask)
+	var created struct{ Document struct{ ID string } }
+	if err := json.Unmarshal([]byte(made), &created); err != nil || isErr || created.Document.ID == "" {
+		t.Fatalf("with the scopes that were named: %v %s", isErr, made)
+	}
+	r := created.Document.ID
+	if code, b := f.vote(apAlice, r); code != 201 {
+		t.Fatalf("Alice's vote: %d %s", code, b)
+	}
+	if text, isErr := tool(t, cs, "open", map[string]any{"href": requests + "/" + r}); isErr {
+		t.Errorf("the agent looks at its request: %s", text)
+	}
+	if text, isErr := tool(t, cs, "run", map[string]any{"href": href, "control": "create", "input": map[string]any{"weight": 5}, "approval_request": r}); isErr || !strings.Contains(text, `"status":201`) {
+		t.Errorf("the run of what was approved: %v %s", isErr, text)
 	}
 }
 

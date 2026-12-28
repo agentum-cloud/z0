@@ -20,7 +20,8 @@ async function looksRight(page: Page, names = false): Promise<void> {
   const { violations } = await new AxeBuilder({ page }).analyze()
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => node.html).join(' | ')}`)).toEqual([])
   await expect.poll(() => geometry(page)).toEqual([])
-  if (!names) expect(await main(page).innerText()).not.toMatch(INSIDE)
+  // (the words for an AI name the scopes of its key, as whoever makes the key has to write them)
+  if (!names) expect((await main(page).innerText()).replace(/Such a key needs these scopes: [a-z_: ]+\./, '')).not.toMatch(INSIDE)
 }
 
 const menu = async (page: Page) => {
