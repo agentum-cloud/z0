@@ -196,8 +196,8 @@ A hole in z0 is a hole in every app on it. So:
 
 ## What works today
 
-The API, the agent tools, actions, approvals and flows are **Stable**: changed only with a warning. The modules, and how a rule is
-written, **work, but may change** before 1.0 ("Experimental" in [stability](docs/stability.md)).
+The API, the agent tools, how a rule is written, actions, approvals and flows are **Stable**: changed only with a warning. The modules
+**work, but may change** before 1.0 ("Experimental" in [stability](docs/stability.md)).
 
 <details><summary>Every feature, with its tests in the code and its laws in the model</summary>
 
@@ -221,12 +221,12 @@ written, **work, but may change** before 1.0 ("Experimental" in [stability](docs
 | [Your code after a save, again if it fails](docs/outbox.md) | [once a write](outbox_test.go "TestAHandlerGetsOneEventPerWriteAndNoActor"), [again](outbox_test.go "TestAFailingHandlerIsCalledAgainAndItsSiblingIsNot") | [Outbox](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Outbox.lean), [OutboxRows](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/OutboxRows.lean) |
 | [Flows that wait, undo and run on schedule](docs/flow.md) | [wait](flow_wait_test.go "TestWaitSurvivesRestart"), [undo](flow_undo_test.go "TestCompensateReverseOrder"), [schedule](flow_schedule_test.go "TestMissedWindowRunsOnce") | [FlowWait](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/FlowWait.lean), [FlowMoves](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/FlowMoves.lean), [Schedule](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Schedule.lean) |
 | [Files](docs/schema.md#files), kept in PostgreSQL | [PostgreSQL](internal/postgres/files_test.go "TestFilesContract") | [Files](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Files.lean) |
+| [A list of every operation](docs/schema.md#the-catalogue) | [list](catalogue_test.go "TestTheCatalogueRouteServesTheOperationsInOrder") | none |
 
 | Works, may change | Tests | Laws |
 |---|---|---|
 | [A history of changes](docs/audit.md) | [one row a write](contrib/audit/audit_test.go "TestEveryOperationLeavesOneRow") | [Audit](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Audit.lean) |
 | [Settings within limits](docs/settings.md) | [limits](contrib/settings/highimpact_test.go "TestAWriteIsHeldToTheBoundsAndInForceAtOnce") | [Settings](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Settings.lean) |
-| [A list of every operation](docs/schema.md#the-catalogue) | [list](catalogue_test.go "TestTheCatalogueRouteServesTheOperationsInOrder") | none |
 | [Files in S3](contrib/storage-s3/README.md) | [S3](contrib/storage-s3/s3_test.go "TestAppFilesInTheBucket") | none |
 | [Sign-in by your identity provider](docs/auth.md) | [a failure](auth_test.go "TestAuthTheVerifierCannotLetARequestThroughByFailing"), [discovery](contrib/identity/oidc/verify_test.go "TestDiscovery") | [OidcScope](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/OidcScope.lean) |
 | [Or by z0](docs/identity.md): passwords, passkeys, codes, API keys, OAuth provider | [password](contrib/identity/login_test.go "TestLoginRequiresAVerifiedEmail"), [passkey](contrib/identity/passkey_z0_test.go "TestEveryPasskeyCeremonyRequiresUserVerification"), [code](contrib/identity/mfa_z0_test.go "TestMFAStepOnce"), [key](contrib/identity/keys_core_z0_test.go "TestAKeyIsNeverWiderThanItsMinterAndNeverHoldsTheOldKeysScope"), [OAuth](contrib/identity/provider_fix_test.go "TestACodeIsIssuedOnceADenialConsumesAndAnExpiredOrSignedOutRequestIsGone") | [Tokens](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Tokens.lean), [Passkey](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Passkey.lean), [Otp](https://github.com/agentum-cloud/z0-laws/blob/main/Z0laws/Otp.lean) |
