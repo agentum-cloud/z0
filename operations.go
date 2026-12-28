@@ -42,8 +42,8 @@ func ResourceName(s Interface) string {
 }
 
 // TableName is the name of the table that holds the records of s, "order_lines" for OrderLine, and "" for a schema with none to write to: a type with no
-// name, an Unstored resource, and a Private one, whose table is its module's alone. It asks nothing of the other resources, so code that writes SQL for a table (an audit trigger) needs no list that holds the
-// target of every edge. Experimental.
+// name, an Unstored resource, and a Private one, whose table is its module's alone. It asks nothing of the other resources, so code that writes SQL for a
+// table (an audit trigger) needs no list that holds the target of every edge.
 func TableName(s Interface) string {
 	r, _, _ := resourceOf(s) // its errors are those of the declaration, which New reports
 	if r.Unstored || r.Private {

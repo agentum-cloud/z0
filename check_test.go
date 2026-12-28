@@ -743,8 +743,8 @@ func TestCheckNeverSaysYesWhenItCouldNotLook(t *testing.T) {
 	blind(t, "no variable", "", "set DATABASE_URL")
 	blind(t, "a wrong seed", u, "seeded twice", seedOf(harbourTable, harbourTable))
 	blind(t, "a panic of the judge", u, "panicked", module("p", nil, nil), func(c *config) { c.marks = append(c.marks, nil) })
-	if code, _, errs := lookOnly(t, u, "ann", []Interface{nilField{}}); code != 2 {
-		t.Errorf("a declaration error: exit %d %s", code, errs)
+	if code, out, errs := lookOnly(t, u, "ann", []Interface{nilField{}}); code != 2 || out != "" {
+		t.Errorf("a declaration error: exit %d %q %s", code, out, errs)
 	}
 }
 

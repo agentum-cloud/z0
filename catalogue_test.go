@@ -1277,6 +1277,9 @@ func TestTableNameNeedsNoOtherResource(t *testing.T) {
 			t.Errorf("TableName(%T) = %q, want %q", s, got, want)
 		}
 	}
+	if got := TableName(struct{ Shelf }{}); got != "" {
+		t.Errorf("TableName of a type with no name: %q, want none", got)
+	}
 	if v, p := TableName(HiddenDrawer{}), TableName(&HiddenDrawer{}); v != "" || p != "" {
 		t.Errorf("TableName of a Private resource: %q and %q, want none", v, p)
 	}

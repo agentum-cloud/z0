@@ -406,7 +406,7 @@ A trigger "that its file does not make" is of the newer one: drop it. Then ask `
 ## What `check` does not see
 
 `<app> check` judges the tables, and the functions and triggers of the plugins, as [the start does](schema.md#the-check-at-start), the rules, the flows, the `Needs` and the variables of the environment.
-A role that can only read is enough. The tables are a note beside the rest and never change the exit code, for a release asks before its migration too. 
+A role that can only read is enough. Each fault is a line of its own on stdout, and one is exit 1. A line that begins with `z0: check: ` is no fault: it sums up, or it is the note of the tables, which never changes the exit code, for a release asks before its migration too.
 **To compare the tables** the role needs two rights more, else `check` says that nobody looked, and why:
 
 - `TEMPORARY` on the database, as every role has until somebody takes it away, in a session that may write: what is compared stands in a temporary table that no commit keeps;

@@ -1139,10 +1139,11 @@ A read that cites the request has the control once the votes allow it, and the c
 
 #### The steps that somebody else takes
 
-(Experimental.) The hypermedia document of one record lists in `_refused` the actions that move a field of it, that its state takes, and that the table refuses this caller now. Each has:
+The hypermedia document of one record lists in `_refused` the actions that move a field of it, that its state takes, and that the table refuses this caller now. Each has:
 
 - `name`, and `sets`, the field it moves;
 - the `decision` and the `row` that the 403 of the same request names, so a client can say who may: `only-an-owner-approves`. The row is `default` where every row is false.
+  It says what refuses the step, and not that nothing else would: where a deny row is true ("never your own request"), it is named also for a person whom no row allows to approve at all.
 
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/refusal-still-dark.webp">

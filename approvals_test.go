@@ -2039,7 +2039,7 @@ type waFix struct {
 func waApp(t *testing.T) waFix {
 	t.Helper()
 	schemas := []Interface{Waiver{}, Clerk{}, Rumour{}}
-	opts := append([]Option{WithAuth(authRes, waitsVerify, "https://idp.example.com")}, seedTables(append(openTables(), table{Waiver{}, allowAll()}, table{Clerk{}, allowAll()},
+	opts := append([]Option{WithAuth(authRes, waitsVerify, "https://idp.example.com"), WithAnonymous()}, seedTables(append(openTables(), table{Waiver{}, allowAll()}, table{Clerk{}, allowAll()},
 		table{Rumour{}, `[{"key":"dave","when":{"field":"$actor.id","eq":"n-dave"},"then":{"effect":"allow"}}]`})...)...)
 	one := pgStoreWith(t, func(c *pgxpool.Config) { c.MaxConns = 1 }, schemas, opts...) // a question asked on a second connection would wait for ever
 	a, err := newEnv(os.Getenv, schemas, append([]Option{one}, opts...)...)
@@ -2133,6 +2133,7 @@ func TestTheDocumentSaysWhichStepIsSomebodyElses(t *testing.T) {
 		"somebody else, who may":          {rows: []string{waEveryone, fourEyes}, who: apCarol},
 		"no row allows it":                {rows: []string{reads}, who: apCarol, want: []string{"approve status allow-waiver default", "decline status allow-waiver default"}}, // (and settle, which moves nothing, is not said)
 		"the first of two":                {rows: []string{waEveryone, waDeny("never", `{"field":"amount","gte":1}`), fourEyes}, who: apBob, want: []string{"approve status allow-waiver never"}},
+		"a deny row, and none allows it":  {rows: []string{reads, fourEyes}, who: apBob, want: []string{"approve status allow-waiver four-eyes", "decline status allow-waiver default"}}, // (the row says what refuses, and not that nothing else would)
 	} {
 		f.rules("waiver", "", waEveryone)
 		id := f.make(apBob, "/waivers", `{"amount":5,"owner":"n-alice"}`)
@@ -2165,6 +2166,53 @@ func TestTheDocumentSaysWhichStepIsSomebodyElses(t *testing.T) {
 	f.rules("waiver", "", waEveryone, `{"key":"no-way-back","when":{"all":[{"field":"$request.action","eq":"reopen"},{"field":"status","eq":"approved"}]},"then":{"effect":"deny"}}`)
 	if got, doc := f.refused(apBob, id); !slices.Equal(got, []string{"reopen status allow-waiver no-way-back"}) {
 		t.Errorf("an approved waiver, by the stored status, says %q: %s", got, doc)
+	}
+	// a visitor, who reads the record, is told of no step: who has no token is asked for one
+	f.rules("waiver", "", `{"key":"approved-stays","when":{"field":"$request.action","eq":"reopen"},"then":{"effect":"deny"}}`, `{"key":"visitors","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`)
+	r := httptest.NewRequest("GET", "http://localhost/waivers/"+id, nil)
+	r.Header.Set("Accept", "application/vnd.z0+json")
+	w := httptest.NewRecorder()
+	f.a.ServeHTTP(w, r)
+	if doc := w.Body.String(); w.Code != 200 || !strings.Contains(doc, `"status":"approved"`) || strings.Contains(doc, "_refused") || strings.Contains(doc, `"reopen"`) {
+		t.Errorf("the document for a visitor: %d %s", w.Code, doc)
+	}
+}
+
+// Suitcase has a Hook that weighs it in each write, and a table that sends none that is not weighed.
+type Suitcase struct{ Schema }
+
+func (Suitcase) Fields() []Field {
+	return []Field{Enum("status").Values("packed", "sent").Default("packed").Strict(), Bool("weighed").Default(false)}
+}
+
+func (Suitcase) Actions() []Action {
+	return []Action{Act("send").Sets("status", "sent").From("packed")}
+}
+
+func (Suitcase) Hook() Hook {
+	return func(_ context.Context, _ Request, rec map[string]any) error {
+		if rec["status"] == "sent" {
+			rec["weighed"] = true
+		}
+		return nil
+	}
+}
+
+// The Hook of the resource is not run for what the document says: it names the row on the record as it is, and the step itself may pass.
+func TestAStepIsSaidWithoutTheHook(t *testing.T) {
+	t.Parallel()
+	a, err := pgNew(t, []Interface{Suitcase{}}, append(seedTables(table{Suitcase{}, `[` + allowRow + `,{"key":"not-weighed","when":{"all":[{"field":"$request.action","eq":"send"},{"field":"$new.weighed","eq":false}]},"then":{"effect":"deny"}}]`}), asAnn)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after(t, a.Close)
+	url := serveApp(t, a)
+	id := mkRec(t, url, "suitcases", `{}`)
+	if c, _, doc := hdo(t, "GET", url+"/suitcases/"+id, "", "Accept", "application/vnd.z0+json"); c != 200 || !strings.Contains(doc, `"row":"not-weighed"`) {
+		t.Errorf("the document: %d %s", c, doc)
+	}
+	if c, _, b := hdo(t, "POST", url+"/suitcases/"+id+"/send", "", "If-Match", `"1"`); c != 200 || !strings.Contains(b, `"weighed":true`) {
+		t.Errorf("the step, whose Hook weighs it: %d %s", c, b)
 	}
 }
 

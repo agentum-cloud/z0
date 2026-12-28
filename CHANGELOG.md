@@ -4,6 +4,14 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ## Unreleased
 
+### Breaking
+
+- **Every application needs a migration before this release starts.** Raise every module of z0 in your `go.mod` together, run `go run . migrate diff NAME`, and apply the file **before** the new version starts: without it the start is refused, and names what is missing.
+  The migration touches no value and the version before runs on the new tables, so it goes on serving meanwhile. `<app> check` of the new version says the same beforehand. What the file does, and what to do when it fails, is under Database, below.
+  - Why: the column of every [`Secret()`](docs/schema.md#sealed-at-rest) has a check now that takes nothing but `NULL` and what z0 has encrypted. Each application has at least one such column, in z0's own `approval_requests`.
+  - `Z0_SCHEMA_CHECK=warn` starts without it, as with any other table that is behind.
+- SQL of your own that writes plain text into the column of a `Secret()`, a script or a trigger for example, is refused by that check (`23514`). z0 could never read such a value, and each change of its record was a 500. Write it through z0.
+
 ### Added
 
 - **A skill for a coding agent** (Experimental, `skills/z0-business-app`): what it asks a person before it writes code, how it makes an application or finds the guide of the z0 that one uses, and what it never does: act as a person, put a rule in force, widen one to get past a refusal.
@@ -11,23 +19,25 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   A file of that name without the line "`go generate ./...` writes this file again" is yours: z0 leaves it as it is. Take the line out, and the file is yours too.
   - An application you have gets it by `npx skills add agentum-cloud/z0` in its directory, or by one copy of `skills/z0-business-app/SKILL.md` to `.claude/skills/z0-business-app/SKILL.md` or `.agents/skills/z0-business-app/SKILL.md`. From then on `go generate ./...` keeps it.
     Write `.agents` and `.claude` into its `.dockerignore`, as a new one has them. A copy in a directory above the application, where you called `z0 init NAME`, follows no version: take it away, or add it again from time to time.
-- `AGENTS.md`, the guide of an AI agent, begins with a table that leads from a task to the section of `docs/` that says it, and with the command that prints one section. A test holds each to its page.
-- The migration stops whoever writes `.Secret()` on a field that has values ([docs/schema.md](docs/schema.md#a-field-that-has-values-becomes-a-secret)). Until now `migrate diff` said "no changes", `<app> check` and the start said nothing, the old text stayed readable in the table, and each record with a value answered 500 to a patch, an action and a delete.
-  Now the column of every Secret has a check that takes NULL and what has the form of a seal, the migration that adds it is refused where text stands and changes nothing, and `<app> check` and the start name a check that is missing. The page says how such a field becomes a Secret, in two releases.
+- `AGENTS.md`, the guide of an AI agent, begins with a table that leads from a task to the section of `docs/` that says it, and with the command that prints one section.
+- Whoever writes `.Secret()` on a field that has values is stopped by the migration, which then changes nothing ([docs/schema.md](docs/schema.md#a-field-that-has-values-becomes-a-secret)). Until now `migrate diff` said "no changes", `<app> check` and the start said nothing, the old text stayed readable in the table, and each record with a value answered 500 to a patch, an action and a delete.
+  The page says how such a field becomes a Secret, in two releases.
 
 ### Changed
 
+- Four more rows of [docs/stability.md](docs/stability.md) are Promised, 247 in all, where v0.10.0 had 243: they change only in a minor release, under Breaking. For a pipeline: the exit codes of `<app> check`, one line for each fault and how a note is told from it, and `migrate lint -n N`.
+  For whoever writes a client: `_refused`, the steps of a record that somebody else takes. For whoever writes a plugin: `z0.TableName`. Each row says exactly what is promised. No name and no behaviour changes with it.
 - The links in what `z0 init` writes (`README.md`, `deploy.go`, `.env.example`) go to the documents of the release that made the application, as those of the screens do, and no longer to the newest.
-- A check that the program does not declare is said in words at the start, "is not declared: a write that does not meet it is refused", where the warning named a type of Go.
+- A check in the database that the program does not declare is said in words at the start, "is not declared: a write that does not meet it is refused", where the warning named a type of Go.
 
 ### Fixed
 
-- "What happened to this record" names whoever began a flow: "The flow Follow-up, begun by you", where it said "through the agent you", and "Something you may not see, begun by Bob" to whoever may not see the flow. The page of a run says the same of a run that another flow started.
-  "Through an agent" is said where the record says that it was one, and "through a program" elsewhere, as of an application that somebody signed in to.
+- z0 UI: "What happened to this record" names whoever began a flow: "The flow Follow-up, begun by you", where it said "through the agent you", and "Something you may not see, begun by Bob" to whoever may not see the flow. The page of a run says the same of a run that another flow started.
+  "Through an agent" is said where the record says that it was one, and "through a program" elsewhere, as of an application that somebody signed in to. With a build of your own (`ui.Bundle`), take `@agentum-cloud/z0-ui` of this release and build again.
 - `z0 init` puts its tool, `go tool z0`, at the release that made the application. An older `init` took the newest one, and raised z0 in `go.mod` with it.
 - The command in the `AGENTS.md` of a new application finds the guide of its z0 also with a `vendor/` directory, and in a fresh clone whose modules are not fetched yet. It printed an empty line there. In an application you have, put it in the place of the other:
   `go list -mod=readonly -f '{{.Module.Dir}}' github.com/agentum-cloud/z0`.
-- The commands for a change of a resource, in the `README.md` of a new application and in [docs/start.md](docs/start.md#2-say-what-can-happen), wait a second between the migration and the one of the trail. Both could get the same second in their names, and then the order of the two was chance.
+- The commands for a change of a resource, in the `README.md` of a new application and in [docs/start.md](docs/start.md#2-say-what-can-happen), wait a second between the migration and the one of the audit trail. Both could get the same second in their names, and then the order of the two was chance.
   In an application you have, write `sleep 1; ` before `go run ./z0/trail` in its `README.md`.
 - `examples/erp` pays every approved bill that is due within a week. A bill due within a week of the first start of the application was approved and never paid: the weekly run took the bills that a flow on their date had marked, and a date that came due before a flow was in force makes no run.
   Now the run asks for the bills by their date, and the flow `ap-due`, the action `fall_due` and the field `due` are gone. **Who runs this ERP** puts three versions in force and drops a column ([how](examples/erp/README.md#from-v0100)). The next run then pays what was left out: a bill that was paid another way meanwhile is marked paid first.
@@ -36,11 +46,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Database
 
-- **One migration for every application**: `migrate diff` adds a check to `approval_requests`, to `signing_keys` and `mfa` of `contrib/identity`, to `mails` of `contrib/mail`, and to each table of yours with a `Secret()`. No value is touched, and what z0 has sealed passes.
-  Apply it before the new version starts, which is refused without it (`Z0_SCHEMA_CHECK=warn` starts it all the same). The version before runs on the new tables, and warns of the checks.
-- **If it fails with `violated by some row`**, the column named holds text that is not sealed: a field of yours that had values when it became a Secret, or a value written by SQL. Nothing was changed, and the version that runs goes on. Those records answer 500 today to each change of theirs.
+- **One migration for every application**: `migrate diff` adds a check to `approval_requests`, to `signing_keys` and `mfa` of `contrib/identity`, to `mails` of `contrib/mail`, and to each table of yours with a `Secret()`. It touches no value, and takes everything that z0 has encrypted.
+  Each table is locked while PostgreSQL reads it, about 2.6 seconds for a million values. [The page](docs/schema.md#a-field-that-has-values-becomes-a-secret) says how a large one is done without that.
+- **If it fails with `violated by some row`**, the column named holds plain text: a field of yours that had values when it became a Secret, or a value written by SQL. Nothing was changed, and the version that runs goes on. Those records answer 500 today to each change of theirs.
   Deploy no new version yet: take `.Secret()` off that field in the version that runs, and go [the way of the page](docs/schema.md#a-field-that-has-values-becomes-a-secret).
-- The table is locked while PostgreSQL reads it, about 2.6 seconds for a million values. The page says how a large one is done without that.
+- The version before warns at its start of checks that it does not declare. On the way back to it they may stay, but for the check of a field that is a `Secret()` in the new version alone: [drop that one](docs/operating.md#the-tables-of-a-newer-version).
 
 ## v0.10.0 - 2026-12-28
 

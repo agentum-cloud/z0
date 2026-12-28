@@ -1278,7 +1278,7 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | `serve` (the default) | serves the API until SIGINT or SIGTERM |
 | `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
 | `mcp` | serves MCP on stdin and stdout, against the same store |
-| `check` | reads the database of `DATABASE_URL` and prints a line for each table in force, each flow in force or that a run still follows, and each `Need` of a handler that this program does not fit, and a note where a migration is missing; writes nothing and starts nothing; see [deploy.md](deploy.md) (Experimental) |
+| `check` | reads the database of `DATABASE_URL` and prints a line for each fault: what this program does not fit of a table in force, of a flow in force or that a run still follows, or of a `Need` of a handler. A line that begins with `z0: check: ` is no fault: the sum, or the note that a migration is missing. It writes nothing and starts nothing; see [deploy.md](deploy.md) |
 | `migrate diff [-dir D] NAME` | writes the migration that reaches the declarations; prints its path, or `no changes` |
 | `migrate down [-dir D] [-n N] [-allow-destructive] NAME` | writes `D/down/<timestamp>_NAME.down.sql`, the SQL that goes back over the last N migrations (default 1); prints its path; z0 never applies it: see Going back |
 | `migrate lint [-dir D] [-n N]` | analyzes the migrations, with `-n` the last N alone (0: none); prints each finding as `file:line code text` |
@@ -1455,7 +1455,7 @@ The format is that of [Atlas](https://atlasgo.io), used as a library: no Atlas p
 **A failed concurrent build leaves an INVALID index: drop it before a rerun.** Checked on PostgreSQL: the transaction error, the multi-statement string and the invalid index. The settings of the four tools are from each tool's documentation.
 
 **What is promised of the DDL.** The naming RULE: a table is the plural snake name of its resource, a field is a column of that name, an edge is the column `<edge>_id`.
-Not promised are the order of the tables in the output of `migrate diff` and `ddl`, the bytes of the DDL, and the names of indexes and constraints, which are generated and may change.
+Not promised are the order of the tables in the output of `migrate diff` and `ddl`, the bytes of the DDL, and the names of indexes and constraints, which are generated and may change (that of [the check of a Secret](#sealed-at-rest) has a row of its own in [stability.md](stability.md)).
 The start check finds a unique index by its columns and its predicate (`WHERE deleted_at IS NULL`), not by its name, so renaming one is harmless. A unique index that is not partial counts as missing.
 
 `migrate check` also fails when `atlas.sum` does not match the files. `migrate lint` runs Atlas's checks for destructive, data-dependent and incompatible changes.
