@@ -216,7 +216,7 @@ func TestWhatInitWrites(t *testing.T) {
 		t.Errorf("README.md has %d lines: one screen", n)
 	}
 
-	links := 0
+	links := 0 // (the program of the tests is of a checkout: main)
 	for _, file := range inside(t, dir) {
 		b, _ := os.ReadFile(filepath.Join(dir, file)) // (a directory is empty)
 		for _, m := range regexp.MustCompile(`https://github\.com/agentum-cloud/z0/blob/main/([\w/.-]+\.md)`).FindAllSubmatch(b, -1) {
@@ -352,6 +352,37 @@ func TestInitIsOfItsOwnRelease(t *testing.T) {
 	}
 	if _, err := pins(debug.Module{Path: repo, Version: "v0.8.0", Replace: &debug.Module{Path: "../z0"}}); err == nil {
 		t.Error("a z0 that go.mod replaces is taken for its release")
+	}
+}
+
+// TestWhatInitWritesLinksToItsRelease: the documents are of the z0 that made the application, by its tag or its commit, and of main for a checkout.
+func TestWhatInitWritesLinksToItsRelease(t *testing.T) {
+	t.Parallel()
+	for at, m := range map[string]debug.Module{
+		"v0.10.0": {Path: repo, Version: "v0.10.0"}, "v0.9.0-rc.1": {Path: repo, Version: "v0.9.0-rc.1"}, "1899e5ad0123": {Path: repo, Version: "v0.7.1-0.20261226093000-1899e5ad0123"},
+		"main": {Path: repo, Version: "(devel)"},
+	} {
+		dir, links := t.TempDir(), 0
+		values := map[string]string{"Docs": docsOf(m)}
+		for _, name := range []string{"Name", "Title", "Module", "Owner", "Key", "Password", "Suffix", "Golang", "Postgres", "Mailpit"} {
+			values[name] = "x"
+		}
+		for _, f := range written {
+			if err := write(dir, f.path, f.template, f.mode, values); err != nil {
+				t.Fatal(err)
+			}
+			got := text(t, dir, f.path)
+			links += strings.Count(got, "https://github.com/agentum-cloud/z0/blob/"+at+"/docs/")
+			if strings.Count(got, "/blob/") != strings.Count(got, "/blob/"+at+"/docs/") {
+				t.Errorf("of %s: %s links to another version:\n%s", at, f.path, got)
+			}
+		}
+		if links != 6 {
+			t.Errorf("of %s: %d links, want 6", at, links)
+		}
+	}
+	if got := docsOf(debug.Module{Path: repo, Version: "v0.10.0", Replace: &debug.Module{Path: "../z0"}}); got != docsOf(debug.Module{}) {
+		t.Errorf("a z0 that go.mod replaces links to %s", got)
 	}
 }
 

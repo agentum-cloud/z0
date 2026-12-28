@@ -11,6 +11,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- The links in what `z0 init` writes (`README.md`, `deploy.go`, `.env.example`) go to the documents of the release that made the application, as those of the screens do, and no longer to the newest.
 - A check that the program does not declare is said in words at the start, "is not declared: a write that does not meet it is refused", where the warning named a type of Go.
 
 ### Database

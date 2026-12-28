@@ -136,7 +136,10 @@ func (s starter) create(ctx context.Context) (err error) {
 	}
 	key, password := randomHex(32), randomHex(16)
 	values := map[string]string{"Name": name, "Title": title(name), "Module": module, "Owner": owner, "Key": key, "Password": password, "Suffix": randomHex(2),
-		"Golang": goImage, "Postgres": postgresImage, "Mailpit": mailpitImage}
+		"Golang": goImage, "Postgres": postgresImage, "Mailpit": mailpitImage, "Docs": docsOf(debug.Module{})}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		values["Docs"] = docsOf(info.Main)
+	}
 	for _, f := range written {
 		if err := write(dir, f.path, f.template, f.mode, values); err != nil {
 			return err
@@ -323,6 +326,18 @@ func pins(m debug.Module) ([][]string, error) {
 		of = append(of, module+"@"+query)
 	}
 	return [][]string{{"get", repo + "@" + m.Version}, {"get", "-tool", tool}, of}, nil
+}
+
+// docsOf is where the documents of the z0 m are read: at its tag or its commit, so that they go on describing what the application was made with, and on
+// main for a checkout, which has no name there.
+func docsOf(m debug.Module) string {
+	at := m.Version
+	if _, err := pins(m); err != nil {
+		at = "main"
+	} else if c := commit.FindStringSubmatch(at); c != nil {
+		at = c[1]
+	}
+	return "https://" + repo + "/blob/" + at + "/docs/"
 }
 
 // title is the name as people read it: my-shop is "My shop".

@@ -40,15 +40,10 @@ var notACall = map[string]string{
 	"trial-inbox":                         "the inbox of the compose file that z0 init writes",
 	"cmd/z0/init.go https://go.dev/dl":    "the words of an error: where to get Go",
 	"https://github.com/agentum-cloud/z0": "a link in the files that z0 init writes",
-	"https://github.com/agentum-cloud/z0/blob/main/docs/audit.md":                                                 "a link in the files that z0 init writes",
-	"https://github.com/agentum-cloud/z0/blob/main/docs/deploy.md":                                                "a link in the files that z0 init writes",
-	"https://github.com/agentum-cloud/z0/blob/main/docs/operating.md#the-key-encryption-key":                      "a link in the files that z0 init writes",
-	"https://github.com/agentum-cloud/z0/blob/main/docs/policy.md":                                                "a link in the files that z0 init writes",
-	"https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#sign-up-modes-of-a-client":                    "a link in the files that z0 init writes",
-	"https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#an-application-that-moves-to-another-address": "a link in the files that z0 init writes",
-	"https://github.com/agentum-cloud/z0/blob/${e}/docs/":                                                         "a link on the page of the rules, which a person may press",
-	"https://%v/.well-known/webauthn":                                                                             "the application's own address, in a line of its log: which file the browsers read",
-	"https://github.com/date-fns/date-fns/blob/master/docs/unicodeTokens.md":                                      "the link in the text of an error of date-fns, which the calendar of the embedded page uses",
+	"https://github.com/agentum-cloud/z0/blob/%v/docs/":                      "a link in the files that z0 init writes, to the documents of its release",
+	"https://github.com/agentum-cloud/z0/blob/${e}/docs/":                    "a link on the page of the rules, which a person may press",
+	"https://%v/.well-known/webauthn":                                        "the application's own address, in a line of its log: which file the browsers read",
+	"https://github.com/date-fns/date-fns/blob/master/docs/unicodeTokens.md": "the link in the text of an error of date-fns, which the calendar of the embedded page uses",
 }
 
 // urlIn is a URL of any scheme in any case, or a scheme-relative //host: its scheme (or the character before the slashes), its authority.

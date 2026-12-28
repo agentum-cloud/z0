@@ -30,7 +30,7 @@ func deployment() (deploy, error) {
 		return d, errors.New("PUBLIC_URL is the address people open: a scheme and a host with nothing after them, no slash either, such as https://{{.Name}}.example.com")
 	}
 	if hosts := os.Getenv("Z0_ALLOWED_HOSTS"); hosts != "" && hosts != u.Hostname() {
-		return d, errors.New("Z0_ALLOWED_HOSTS says something else than PUBLIC_URL, which is the one address: take it away. For a move to another address name both in this file, deploy.go: https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#an-application-that-moves-to-another-address")
+		return d, errors.New("Z0_ALLOWED_HOSTS says something else than PUBLIC_URL, which is the one address: take it away. For a move to another address name both in this file, deploy.go: {{.Docs}}identity.md#an-application-that-moves-to-another-address")
 	}
 	if d.key, err = key("APP_KEK"); err != nil {
 		return d, err
@@ -92,7 +92,7 @@ func (d deploy) elsewhere(scheme string) error {
 const clientID = "web"
 
 // client is the record through which people join, made with a new database. They need an invitation until an owner says otherwise, on the screen under
-// People, Who may join: https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#sign-up-modes-of-a-client
+// People, Who may join: {{.Docs}}identity.md#sign-up-modes-of-a-client
 func (d deploy) client() []byte {
 	return must(json.Marshal([]any{map[string]any{"name": clientID, "resource": "oauth_client", "record": map[string]any{
 		"client_id": clientID, "source": "static", "name": name, "redirect_uris": []string{d.url + "/app"},
