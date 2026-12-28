@@ -143,7 +143,8 @@ func result(r reply, write bool) *mcp.CallToolResult {
 		r.Cut = paths
 	}
 	b := written(r)
-	if len(b) > maxResult && !write && lighter(&r) {
+	if len(b) > maxResult && !write {
+		lighter(&r)
 		b = written(r)
 	}
 	if len(b) > maxResult {
@@ -162,12 +163,12 @@ func result(r reply, write bool) *mcp.CallToolResult {
 
 // lighter leaves out of the full rows of one resource, in the catalogue, what their reader needs least, and names it in cut: the schemas of the answers and the table
 // of the problems. What an operation takes stays: for a rule and for a flow it is the whole grammar, which an agent reads nowhere else.
-func lighter(r *reply) bool {
+func lighter(r *reply) {
 	path, query, _ := strings.Cut(r.URL, "?")
 	doc, _ := r.Document.(map[string]any)
 	rows, _ := doc["operations"].([]any)
 	if asked, _ := url.ParseQuery(query); !strings.HasSuffix(path, "/catalogue.json") || asked.Get("resource") == "" || doc["problems"] == nil {
-		return false
+		return
 	}
 	delete(doc, "problems")
 	for _, row := range rows {
@@ -176,7 +177,6 @@ func lighter(r *reply) bool {
 		}
 	}
 	r.Cut = append(r.Cut, "operations[].output_schema", "problems")
-	return true
 }
 
 // shorter says what to open in place of the document of r, which is too long to return, and gives the hrefs of it when r has them: the catalogue and the OpenAPI

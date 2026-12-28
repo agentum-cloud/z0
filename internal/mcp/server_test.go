@@ -676,3 +676,18 @@ func TestAnAnswerIsWrittenWithNoEscapesOfHTML(t *testing.T) {
 		t.Errorf("%q", text)
 	}
 }
+
+// The full rows of one resource that are too long are given without the schemas of the answers and the table of the problems, either of which may be what is too long, and
+// both are named; what an operation takes stays.
+func TestTheRowsOfOneResourceAreMadeLighter(t *testing.T) {
+	t.Parallel()
+	long := slices.Repeat([]any{strings.Repeat("x", 1000)}, 50)
+	for name, c := range map[string]struct{ problems, output any }{"the problems": {long, "short"}, "the answers": {"short", long}} {
+		text := result(reply{Status: 200, URL: "/svc/catalogue.json?resource=thing", Document: map[string]any{
+			"problems": c.problems, "operations": []any{map[string]any{"id": "create_thing", "input_schema": "what it takes", "output_schema": c.output}}}}, false).Content[0].(*mcp.TextContent).Text
+		want := `{"status":200,"url":"/svc/catalogue.json?resource=thing","document":{"operations":[{"id":"create_thing","input_schema":"what it takes"}]},"cut":["operations[].output_schema","problems"]}`
+		if text != want {
+			t.Errorf("%s are too long: %.300s, want %s", name, text, want)
+		}
+	}
+}

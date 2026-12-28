@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -181,5 +182,22 @@ func TestTheTableIsBuiltOncePerHandler(t *testing.T) {
 	}
 	if built != 0 {
 		t.Errorf("the table was built %d times after the Handler was made", built)
+	}
+}
+
+// TestHowAReadIsAskedIsSaidByTheRecordsOwnDocument: the control of a read with a body says how it is asked in the document of the record, and not on each item of a list;
+// what an action will do is said in both.
+func TestHowAReadIsAskedIsSaidByTheRecordsOwnDocument(t *testing.T) {
+	t.Parallel()
+	r := model.Resource{Name: "sale", Plural: "sales", Actions: []model.Action{{Name: "settle", Comment: "It is paid."}}, Reads: []model.ReadOp{{Name: "peek", Comment: "Send q."}, {Name: "count"}}}
+	h := resourceHandler{r: r, ops: operations(r), plurals: map[string]string{"sale": "sales"}}
+	for own, peek := range map[bool]any{true: "Send q.", false: nil} {
+		doc := h.recordDoc(httptest.NewRequest("GET", "/sales", nil), model.Record{"id": "1", "version": int64(1)}, own, engine.Denied{})
+		for name, want := range map[string]any{"peek": peek, "settle": "It is paid.", "count": nil} {
+			c, _ := doc["_controls"].(map[string]any)[name].(map[string]any)
+			if got, has := c["description"]; c == nil || got != want || has != (want != nil) {
+				t.Errorf("the record's own document %v, the control %s: %v, want the description %v", own, name, c, want)
+			}
+		}
 	}
 }
