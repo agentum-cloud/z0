@@ -182,6 +182,7 @@
   "trail.restore": "Restored",
   "trail.erase": "Erased for good",
   "trail.step": "{field}: {from} → {to}",
+  "trail.hidden": "hidden",
   "trail.rest": "See all of it",
   "invited.pending": "Invited, and not in yet: {names}.",
   "invited.pending-more": "Invited, and not in yet: {names}, and more.",

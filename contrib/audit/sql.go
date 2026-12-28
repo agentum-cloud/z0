@@ -18,6 +18,8 @@ import (
 // each is {"changed":true}; a rewrap is not announced, so it names none and leaves no row. It writes the row of the audits table in the
 // transaction of the write; core's announcement (z0.write) is used only when it names this resource and this record, so a write core did not
 // announce (raw SQL, a Part parent's bump) is names only.
+// A field it names in hidden is {"changed":true}, but for the side it names in keep_old or keep_new, which the writer saw or sent: a create has its
+// value, an update [old, new] with {"changed":true} in the place of the other side. A program that names no side to keep has none kept.
 // Each row carries the version the record has after the write (record_version), and an update that moved the version leaves a row even
 // when no user field changed (a Part parent's bump: its changes are {}), so the rows of a record are its versions 1, 2, 3 with no gap; an
 // update that changed neither leaves none. The row's time is the one the write stamped on the record (updated_at, or
@@ -42,7 +44,7 @@ DECLARE
   o jsonb := CASE WHEN TG_OP <> 'INSERT' THEN to_jsonb(OLD) END;
   n jsonb := CASE WHEN TG_OP <> 'DELETE' THEN to_jsonb(NEW) END;
   known boolean := n IS NOT NULL AND w IS NOT NULL AND w->>'resource' = TG_ARGV[0] AND w->>'id' = n->>'id';
-  op text; ch jsonb; stamped timestamptz; ou timestamptz := (o->>'updated_at')::timestamptz; rid text; ids text[];
+  mark CONSTANT jsonb := '{"changed":true}'; op text; ch jsonb; stamped timestamptz; ou timestamptz := (o->>'updated_at')::timestamptz; rid text; ids text[];
 BEGIN
   IF TG_OP = 'DELETE' THEN
     rid := o->>'id';
@@ -66,10 +68,13 @@ BEGIN
     WHEN o->>'deleted_at' IS NULL AND n->>'deleted_at' IS NOT NULL THEN 'delete'
     WHEN o->>'deleted_at' IS NOT NULL AND n->>'deleted_at' IS NULL THEN 'restore' ELSE 'update' END;
   SELECT COALESCE(jsonb_object_agg(f.key, CASE
-      WHEN NOT known OR w->'hidden' ? f.key THEN '{"changed":true}'::jsonb
+      WHEN NOT (k.old_side OR k.new_side) THEN mark
       WHEN o IS NULL THEN n->f.key
-      ELSE jsonb_build_array(o->f.key, n->f.key) END), '{}') INTO ch
+      ELSE jsonb_build_array(CASE WHEN k.old_side THEN o->f.key ELSE mark END, CASE WHEN k.new_side THEN n->f.key ELSE mark END) END), '{}') INTO ch
     FROM jsonb_array_elements_text(TG_ARGV[1]::jsonb) f(key)
+    CROSS JOIN LATERAL (SELECT COALESCE(w->'hidden' ? f.key, false) AS it) hidden
+    CROSS JOIN LATERAL (SELECT known AND o IS NOT NULL AND (NOT hidden.it OR COALESCE(w->'keep_old' ? f.key, false)) AS old_side,
+      known AND (NOT hidden.it OR COALESCE(w->'keep_new' ? f.key, false)) AS new_side) k
     WHERE CASE WHEN o IS NULL THEN n->f.key <> 'null' ELSE o->f.key IS DISTINCT FROM n->f.key END;
   IF known THEN
     ch := ch || COALESCE((SELECT jsonb_object_agg(s, '{"changed":true}'::jsonb) FROM jsonb_array_elements_text(w->'secrets') s), '{}');

@@ -29,8 +29,14 @@ func coreOpen() []byte {
 // call is a request as alice, with the headers given; it answers the status, the body and the headers.
 func (g *rig) call(method, path, body string, hdr ...string) (int, string, http.Header) {
 	g.t.Helper()
+	return g.callAs("alice", method, path, body, hdr...)
+}
+
+// callAs is call as who.
+func (g *rig) callAs(who, method, path, body string, hdr ...string) (int, string, http.Header) {
+	g.t.Helper()
 	r, _ := http.NewRequest(method, g.ts.URL+path, strings.NewReader(body))
-	r.Header.Set("Authorization", "Bearer alice")
+	r.Header.Set("Authorization", "Bearer "+who)
 	r.Header.Set("Content-Type", "application/json")
 	for i := 0; i+1 < len(hdr); i += 2 {
 		r.Header.Set(hdr[i], hdr[i+1])

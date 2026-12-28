@@ -138,7 +138,7 @@ func (h *Handle) WriteWhere(resource string, op model.Op, patch map[string]any, 
 		if err != nil {
 			return 0, err //mutant:equivalent const-swap the count beside an error is never read (Tx.DeleteWhere, PatchWhere)
 		}
-		ws[i], ss[i] = model.Announced{Rec: rec, Op: op, Action: s.move, Hidden: s.hidden, Secrets: changedSecrets(r, p.old, rec)}, s
+		ws[i], ss[i] = model.Announced{Rec: rec, Op: op, Action: s.move, Noted: s.noted}, s
 	}
 	if err := h.tx.UpdateAll(r.Name, ws); err != nil {
 		return 0, gone(r.Name, err)

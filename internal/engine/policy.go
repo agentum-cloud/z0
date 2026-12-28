@@ -453,6 +453,8 @@ type reader struct {
 	// body names it, a replace writes it (it is not outside) or the Hook changed it. Such a field changed when, and only when, it is true
 	// (MaskWrite.changed); nil: by value.
 	named map[string]bool
+	// given is what the client gives of the fields (givenOf): the audit row keeps a new value the writer may not see where it is the one given.
+	given model.Record
 	// code says the reader is the raw read of a Hook, a Match or a Do, made by the code of the plugins by (none: the app's): a sealed Secret of a
 	// resource that code does not own is left out of what it reads (model.Resource.OpenedBy). Any other reader (a rule's, the engine's) reads
 	// every value as the store gives it.

@@ -68,34 +68,88 @@ func failing(tx model.Tx, r model.Resource, shown map[string]model.Cond, rec mod
 	return out, nil
 }
 
-// hiddenNames is the fields of shown whose condition fails on any of recs (the new image and, for an update or a delete, the old one; a nil
-// record is skipped), sorted: the ones mask drops from it (failing). An audit trigger leaves their values out of the row it writes
-// (Tx.Announce). A mask of no field costs nothing.
-func hiddenNames(tx model.Tx, r model.Resource, shown map[string]model.Cond, recs ...model.Record) ([]string, error) {
-	set := map[string]bool{}
-	for _, rec := range recs {
-		if rec == nil {
+// notedOf is what the announcement of the write of old (nil for a create) to rec says of the fields (model.Noted): Hidden is what everyones hides
+// and what the writer's own mask (rd.mask) hides on either image. A side of the second is kept, of a write that is the writer's own (ownWrite):
+// the old value where the mask shows it on old, the new one where it shows it on rec, or where the writer gave the value that is stored
+// (reader.given), which is compared after the last Hook with the record handed to the store, never with the record before the Hook: a JSON
+// field is merged into the hidden value there. A field everyones hides keeps no side, sent or not. Each image is judged once.
+// Law: MaskWrite.sides_apart
+func notedOf(ctx context.Context, rd *reader, r model.Resource, old, rec model.Record) (n model.Noted, err error) {
+	after, err := failing(rd.tx, r, rd.mask, rec)
+	if err != nil {
+		return n, err
+	}
+	var before map[string]bool
+	if old != nil {
+		if before, err = failing(rd.tx, r, rd.mask, old); err != nil {
+			return n, err
+		}
+	}
+	all, err := everyones(ctx, rd, r, rec, old)
+	if err != nil {
+		return n, err
+	}
+	n.Hidden = slices.Compact(slices.Sorted(slices.Values(slices.Concat(all, slices.Collect(maps.Keys(after)), slices.Collect(maps.Keys(before))))))
+	n.Secrets = changedSecrets(r, old, rec)
+	if !ownWrite(ctx) {
+		return n, nil
+	}
+	given := rd.given
+	if code, _ := ctx.Value(byCodeKey{}).(bool); code {
+		given = nil
+	}
+	for _, name := range n.Hidden {
+		f, ok := r.Field(name) // a system field is in no row of the trail
+		if !ok || slices.Contains(all, name) {
 			continue
 		}
-		fail, err := failing(tx, r, shown, rec)
-		if err != nil {
-			return nil, err
+		if old != nil && !before[name] {
+			n.KeepOld = append(n.KeepOld, name)
 		}
-		maps.Copy(set, fail)
+		if v, gave := given[name]; !after[name] || gave && model.SameValue(f, v, rec[name]) {
+			n.KeepNew = append(n.KeepNew, name)
+		}
 	}
-	return slices.Sorted(maps.Keys(set)), nil
+	return n, nil
 }
 
-// hiddenOf is the names an audit trigger keeps no value of (Tx.Announce), sorted: the fields the writer's own mask (rd.mask) hides on recs
-// (hiddenNames), the fields r.Redacts names on each of recs (a settings row stamped redacted), the fields the table in force leaves out of some allow get or list row (whatever the row's conditions and whatever the
+// ownWrite says the write of ctx is its actor's own: there is one, no handler makes it, and it is made for no outer one (a Hook's Writer, a cascade, a
+// step of core's). The values of any other are not what the actor sent, and its mask may be the handler's. A step of a flow is the flow's own write,
+// and an anonymous visitor is no actor.
+// Law: MaskWrite.others_as_today
+func ownWrite(ctx context.Context) bool {
+	return model.ActorFrom(ctx).ID != "" && model.InternalFrom(ctx) == "" && outerFrom(ctx) == nil
+}
+
+type byCodeKey struct{}
+
+// ByCode is ctx, whose actor the code of a module acts as (z0.As): what it writes is the actor's act, and its body is the code's, which reads raw. So no
+// value of it is one the actor gave (notedOf), or their own row of the trail would tell them what the code read; a side they may see stays. Only z0.As sets
+// it: a request of the person, the pages' included, and a step of a flow carry none.
+// Law: MaskWrite.own_row_tells_nothing
+func ByCode(ctx context.Context) context.Context { return context.WithValue(ctx, byCodeKey{}, true) }
+
+// givenOf is what the client gives of the fields of r in body, a body the engine was handed, in its canonical form (reader.given): the members that
+// names names, never of a Generated field, whose value the database makes after the comparison. A create's names is nil: its body holds the Defaults of
+// what the client left out too, which count, for the published description has them, but not that of a field no client may send (Field.Given): the
+// row would tell what the Hook decided. The Hook changes a deep copy of a record (runHook), so no value of it is one of these.
+func givenOf(r model.Resource, body model.Record, names Names) model.Record {
+	out := model.Record{}
+	for _, f := range r.Fields {
+		v, sent := body[f.Name]
+		if _, named := names[f.Name]; sent && !f.Generated && (named || names == nil && !f.Given()) {
+			out[f.Name] = v
+		}
+	}
+	return out
+}
+
+// everyones is the names an audit trigger keeps no value of whoever the writer is and whatever they sent: the fields r.Redacts names on each of recs (a
+// settings row stamped redacted), the fields the table in force leaves out of some allow get or list row (whatever the row's conditions and whatever the
 // writer sees: a reader of the trail may see less than the writer did), and every Secret or Digest field of the live schema (a Digest is a
 // Secret), so a trigger made before the field was a Secret still keeps no value of it. Any side alone would leak, so all count. The table's
 // side asks no rule: it is what the rule of this write already read (rd.hides), and only a write the rows did not judge reads the table (r.Hides).
-func hiddenOf(ctx context.Context, rd *reader, r model.Resource, recs ...model.Record) ([]string, error) {
-	names, err := hiddenNames(rd.tx, r, rd.mask, recs...)
-	if err != nil {
-		return nil, err
-	}
+func everyones(ctx context.Context, rd *reader, r model.Resource, recs ...model.Record) (names []string, err error) {
 	for _, f := range r.Fields {
 		if f.Secret {
 			names = append(names, f.Name)
@@ -118,7 +172,7 @@ func hiddenOf(ctx context.Context, rd *reader, r model.Resource, recs ...model.R
 			return nil, err
 		}
 	}
-	return slices.Compact(slices.Sorted(slices.Values(slices.Concat(names, table)))), nil
+	return slices.Concat(names, table), nil
 }
 
 // hiddenOn is the fields the caller's mask hides on old, the stored record of its update or patch: what its get of old leaves out, which is

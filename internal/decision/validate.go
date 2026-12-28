@@ -462,7 +462,7 @@ const WarnReadsHidden = "reads_hidden"
 // Law: MaskWrite.write_declassify
 func checkHidden(cat App, res model.Resource, t Table) (warns []Warning) {
 	p := Compile(cat, res, t)
-	if p.Closed != "" {
+	if p.Closed != "" || !p.readable() { // no get row, so none that can hide a field
 		return nil
 	}
 	hides := p.hides()

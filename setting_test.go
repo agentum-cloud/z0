@@ -698,7 +698,9 @@ func TestTheSettingsOfCoreNeedNoSettingOfTheApp(t *testing.T) {
 // The audit row of a write keeps no value of a field the WRITER's own mask hides on the record: the mask that
 // WithSettingsResource puts on a row stamped open whose key is Redacted reaches the announcement the audit trigger reads (z0.write), end to
 // end. Here the rule is open to everyone and has no `fields` row, so the table's side names nothing: only the writer's mask can name
-// "value", and an engine that drops it (hiddenOf) announces `hidden:[]` for the Redacted key.
+// "value", and an engine that drops it (notedOf) announces `hidden:[]` for the Redacted key. That mask is every reader's, so the value is not kept as
+// one the writer sent, though they sent it; the value of a key that is none is announced as nothing hidden.
+// Law: MaskWrite.others_as_today
 func TestTheWritersMaskReachesTheAuditAnnouncement(t *testing.T) {
 	t.Parallel()
 	u := scratch(t)
@@ -743,19 +745,62 @@ func TestTheWritersMaskReachesTheAuditAnnouncement(t *testing.T) {
 	}
 	defer rows.Close()
 	got := map[string][]string{}
+	kept := 0
 	for rows.Next() {
 		var k, v string
 		if err := rows.Scan(&k, &v); err != nil {
 			t.Fatal(err)
 		}
-		var w struct{ Hidden []string }
+		var w struct {
+			Hidden  []string
+			KeepOld []string `json:"keep_old"`
+			KeepNew []string `json:"keep_new"`
+		}
 		if err := json.Unmarshal([]byte(v), &w); err != nil {
 			t.Fatalf("the announcement of %s is %q: %v", k, v, err)
 		}
 		got[k] = w.Hidden
+		kept += len(w.KeepOld) + len(w.KeepNew)
+	}
+	if kept != 0 {
+		t.Errorf("%d sides are kept of values that no reader sees", kept)
 	}
 	if !slices.Equal(got["t.net.hosts"], []string{"value"}) || len(got["t.net.port"]) != 0 || !slices.Equal(got["t.net.stamp"], []string{"value"}) || len(got) != 3 {
 		t.Errorf("hidden names announced: %v; want value for the Redacted key and the row stamped redacted, none for the open one", got)
+	}
+}
+
+// The trail keeps no value of a row that the mask of the overrides hides from every reader, by the same key: base where the resource has one, and a row that
+// has none is hidden. With no Redacted setting the stamp alone names it.
+// Law: MaskWrite.others_as_today
+func TestTheTrailRedactsTheKeysTheMaskHides(t *testing.T) {
+	t.Parallel()
+	hidden := &Setting[string]{Key: "t.net.hosts", Default: "a", OneOf: []string{"a"}, Live: true, Redacted: true}
+	open := &Setting[string]{Key: "t.net.port", Default: "a", OneOf: []string{"a"}, Live: true}
+	text := func(n string) model.Field { return model.Field{Name: n, Type: model.String} }
+	r := model.Resource{Name: "ovr", Plural: "ovrs", Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil },
+		Fields: []model.Field{text("key"), text("value"), {Name: "redacted", Type: model.Bool}}}
+	based := r
+	based.Fields = append(slices.Clone(r.Fields), text("base"))
+	for name, c := range map[string]struct {
+		r     model.Resource
+		decls []AnySetting
+		rec   model.Record
+		want  bool
+	}{
+		"a Redacted key":               {r, []AnySetting{hidden, open}, model.Record{"key": "t.net.hosts"}, true},
+		"an open key":                  {r, []AnySetting{hidden, open}, model.Record{"key": "t.net.port"}, false},
+		"an open key stamped redacted": {r, []AnySetting{hidden, open}, model.Record{"key": "t.net.port", "redacted": true}, true},
+		"no key":                       {r, []AnySetting{hidden, open}, model.Record{}, true},
+		"a Redacted key by its base":   {based, []AnySetting{hidden, open}, model.Record{"key": "t.net.hosts@eu", "base": "t.net.hosts"}, true},
+		"no base":                      {based, []AnySetting{hidden, open}, model.Record{"key": "t.net.port"}, true},
+		"no Redacted setting, no key":  {r, []AnySetting{open}, model.Record{}, false},
+		"no Redacted setting, stamped": {r, []AnySetting{open}, model.Record{"redacted": true}, true},
+	} {
+		got := config{settingsRes: "ovr", settings: c.decls}.hideStale([]model.Resource{c.r})[0].Redacts(c.rec)
+		if (len(got) == 1 && got[0] == "value") != c.want || len(got) > 1 {
+			t.Errorf("%s: %v, want value %v", name, got, c.want)
+		}
 	}
 }
 

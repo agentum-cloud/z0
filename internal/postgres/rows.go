@@ -159,20 +159,21 @@ func (tx *pgTx) getBy(resource, id, lock string) (model.Record, bool, error) {
 }
 
 // Announce keeps what the next write is (model.Tx.Announce); announced sends it with that write.
-func (tx *pgTx) Announce(resource, id string, op model.Op, action string, hidden, secrets []string) {
+func (tx *pgTx) Announce(resource, id string, op model.Op, action string, n model.Noted) {
 	if !tx.write {
 		return
 	}
-	tx.pending = note(resource, id, op, action, hidden, secrets)
+	tx.pending = note(resource, id, op, action, n)
 }
 
-// note is the announcement of a write as the setting z0.write holds it (JSON), read by the audit trigger.
-func note(resource, id string, op model.Op, action string, hidden, secrets []string) string {
-	if hidden == nil {
-		hidden = []string{}
+// note is the announcement of a write as the setting z0.write holds it (JSON), read by the audit trigger. The two lists of the sides to keep are there
+// only when they name one, as the trigger of a release that knows neither has it.
+func note(resource, id string, op model.Op, action string, n model.Noted) string {
+	if n.Hidden == nil {
+		n.Hidden = []string{}
 	}
-	if secrets == nil {
-		secrets = []string{}
+	if n.Secrets == nil {
+		n.Secrets = []string{}
 	}
 	b, _ := json.Marshal(struct {
 		Resource string   `json:"resource"`
@@ -181,7 +182,9 @@ func note(resource, id string, op model.Op, action string, hidden, secrets []str
 		Action   string   `json:"action"`
 		Hidden   []string `json:"hidden"`
 		Secrets  []string `json:"secrets"`
-	}{resource, id, string(op), action, hidden, secrets}) // strings and string slices always marshal
+		KeepOld  []string `json:"keep_old,omitempty"`
+		KeepNew  []string `json:"keep_new,omitempty"`
+	}{resource, id, string(op), action, n.Hidden, n.Secrets, n.KeepOld, n.KeepNew}) // strings and string slices always marshal
 	return string(b)
 }
 
@@ -348,7 +351,7 @@ func (tx *pgTx) UpdateAll(resource string, ws []model.Announced) error {
 			return err
 		}
 		id, _ := w.Rec["id"].(string)
-		b.Queue("SELECT set_config('z0.write', $1, true)", note(resource, id, w.Op, w.Action, w.Hidden, w.Secrets))
+		b.Queue("SELECT set_config('z0.write', $1, true)", note(resource, id, w.Op, w.Action, w.Noted))
 		b.Queue(t.update, args...)
 	}
 	b.Queue("SELECT set_config('z0.write', '', true)")

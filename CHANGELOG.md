@@ -21,6 +21,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Changed
 
+- **The trail keeps what a writer sent who may not read the record** (`contrib/audit`, Experimental, [docs/audit.md](docs/audit.md#a-writer-who-may-not-read-the-record)). A flow that may create a member and read none left `{"team_id":{"changed":true},"user_id":{"changed":true}}`, and an approval that took a record out of its writer's sight left no `status`.
+  Now the new value is there where the writer may read it or where it is the one they sent, and the old one where they could read it: `{"status":["new","approved"]}`, `{"note":[{"changed":true},"b"]}`. It holds from the next write on, once `z0_audit()` is made again (Database, below); the rows that are there stay as they are.
+  - **Who reads more:** whoever may read the trail, the owners at first, reads values that were sent to a record which the rules keep from its writer, or from everybody by a deny row. **Before you apply the migration** decide what must not stand there, and declare it `Secret()` or leave the resource out of the trail: a row is never edited, and a value leaves it only by the erase of its record.
+    What a row's `fields` leaves out stays names alone, and so does a resource that no row reads, the value of a `Redacted` setting (not its key), and what a Hook, a cascade, a handler, a module's code as a person (`z0.As`) or an anonymous visitor writes, where the writer may not read it.
+  - **A program that reads `changes`** meets `{"changed":true}` inside a pair too, in the place of one side. z0 UI says "hidden" there: raise `contrib/ui` with `contrib/audit`, or it shows the JSON.
 - Signing out of z0 UI is one press (Experimental, [docs/identity.md](docs/identity.md#logout-openid-connect-rp-initiated-logout-10)). `POST /end_session` of `contrib/identity` ends the session at once when the browser says that a page of the application itself sent it (`Sec-Fetch-Site: same-origin`, or, where it does not send that, an `Origin`). An `Origin` that is there has to be `Config.Issuer`, so at another address of the application the question stays.
   Every other request asks first, as before: a link, a form of another site or of a sibling host, a request that says neither. Where a logout may redirect to is judged as before.
 - `contrib/identity`: the pages of the sign-in say what to do where there is no passkey (Experimental, [docs/identity.md](docs/identity.md#on-the-pages)): sign in with the password and add one under "Your account". The login page says it alike to everybody; the second step names the code or the device the person has, and sends nobody to a recovery code who has none left, with a locked authenticator too.
@@ -33,6 +38,11 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   The link of an invitation of before says that it is not used up and works again once people may join; it said that it was used or over.
 - `contrib/identity`: the words of `signup_mode` say what "Not given" does: nobody new joins, as with `closed`.
 - A save that refuses a rule for `unindexed_read` advises no index on a field that has one, as `id` has. It says that the comparison, an `in` for example, does not narrow the read, which other field would with an index, and how to write it ([docs/policy-reference.md](docs/policy-reference.md#a-list-by-who-asks-then-the-count)). What is refused is the same.
+
+### Database
+
+- `contrib/audit`: the function `z0_audit()` changed. Print `audit.SQL` again and apply it as a migration (`go run ./z0/trail` in what `z0 init` makes); no table changes and no row is rewritten. Until then the trail goes on as before, with the rows of v0.9.0, and each start says that the function is another than this release prints ([docs/audit.md](docs/audit.md#what-the-start-says)).
+  With `audit.Required()` the start is refused until it is applied. The release that still runs works beside the new function, and writes the rows it wrote.
 
 ## v0.9.0 - 2026-12-28
 

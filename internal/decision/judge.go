@@ -219,8 +219,8 @@ func (j *Judge) Rules(resource string) model.JudgeFunc {
 	return rule
 }
 
-// Hides is the fields some allow get row of the table in force of resource leaves out, sorted ([model.Resource.Hides]); every field when the
-// table in force is closed (a table core cannot parse shows nothing), and every field when none is in force (Rules closes the resource then).
+// Hides is the fields some allow get row of the table in force of resource leaves out, sorted ([model.Resource.Hides]); every field when no row of it
+// reads, when the table in force is closed (a table core cannot parse shows nothing), and every field when none is in force (Rules closes the resource then).
 func (j *Judge) Hides(resource string) func(ctx context.Context, rd model.Reader) ([]string, error) {
 	return func(_ context.Context, rd model.Reader) ([]string, error) {
 		_, p, err := j.inForce(rd, resource)
@@ -603,9 +603,11 @@ func (p *Plan) maskOf(get bool, as, ds []match) map[string]model.Cond {
 
 // hides are the fields some allow row of a get or a list with a list of fields leaves out, sorted: the union over the table, no actor's own
 // mask. Only a row's test of the action counts; every other part of its condition may hold for some reader, so the row counts whatever it
-// names ($actor.id, a field of the record, a fact): nothing is folded to NULL. A closed plan shows no field, so it hides every one.
+// names ($actor.id, a field of the record, a fact): nothing is folded to NULL. A closed plan shows no field, so it hides every one, and so does a
+// table that no row reads: one that lets some write and nobody read.
+// Law: MaskWrite.off_the_table_is_the_record
 func (p *Plan) hides() []string {
-	if p.Closed != "" {
+	if p.Closed != "" || !p.readable() {
 		return slices.Sorted(slices.Values(p.maskNames()))
 	}
 	out := map[string]bool{}
@@ -621,6 +623,16 @@ func (p *Plan) hides() []string {
 		}
 	}
 	return slices.Sorted(maps.Keys(out))
+}
+
+// readable says some allow row of the table may match a get or a list.
+func (p *Plan) readable() bool {
+	for i := range p.rows {
+		if r := &p.rows[i]; r.then.Effect != deny && mayRead(r.when) {
+			return true
+		}
+	}
+	return false
 }
 
 // mayRead says a row of condition when may match a get or a list: its tests of $request.action leave one of them open (nil: every request).

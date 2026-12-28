@@ -60,8 +60,8 @@ type goneTx struct{ model.Tx }
 func (goneTx) Get(string, string) (model.Record, bool, error) {
 	return model.Record{"id": "x", "version": int64(1)}, true, nil
 }
-func (goneTx) Update(string, model.Record) error                             { return model.ErrNotFound }
-func (goneTx) Announce(string, string, model.Op, string, []string, []string) {}
+func (goneTx) Update(string, model.Record) error                      { return model.ErrNotFound }
+func (goneTx) Announce(string, string, model.Op, string, model.Noted) {}
 
 // listFailsTx fails every list with err, as a database does.
 type listFailsTx struct {

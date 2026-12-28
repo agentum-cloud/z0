@@ -220,7 +220,7 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 		return nil, err
 	}
 	id, _ := rec["id"].(string)
-	tx.Announce(r.Name, id, op, s.move, s.hidden, changedSecrets(r, old, rec)) // goes with the write below, commitAbsent's too: one statement for the audit trigger
+	tx.Announce(r.Name, id, op, s.move, s.noted) // goes with the write below, commitAbsent's too: one statement for the audit trigger
 	if a, _ := ctx.Value(absentKey{}).(*absentRun); a != nil && !a.used && op == model.OpCreate {
 		return nil, commitAbsent(ctx, tx, r, rec, by, a)
 	}
@@ -235,15 +235,15 @@ func commit(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old
 	return s.written(ctx, tx, r, op, old, rec, by, rd.mask)
 }
 
-// staged is what commit knows of a write before it stores it: its action, the fields its audit row keeps no value of, and its writer.
+// staged is what commit knows of a write before it stores it: its action, what its announcement says of the fields, and its writer.
 type staged struct {
-	move   string
-	hidden []string
-	w      model.Author
+	move  string
+	noted model.Noted
+	w     model.Author
 }
 
 // stage is commit up to the store: the checks of the new record's targets and depth (not for a delete), the writer among the writers, the files
-// claimed, the action and the hidden fields.
+// claimed, the action and what the announcement says of the fields.
 func stage(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, rec model.Record, by model.Stamp, rd *reader) (staged, error) {
 	if op != model.OpDelete {
 		if err := checkTargets(ctx, tx, r, old, rec, rd.named); err != nil {
@@ -262,11 +262,11 @@ func stage(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old,
 			return staged{}, err
 		}
 	}
-	hidden, err := hiddenOf(ctx, rd, r, rec, old) // the old image too: its hidden values are no more stored than the new one's
+	noted, err := notedOf(ctx, rd, r, old, rec)
 	if err != nil {
 		return staged{}, err
 	}
-	return staged{move: derived(ctx, r, old, rec), hidden: hidden, w: w}, nil
+	return staged{move: derived(ctx, r, old, rec), noted: noted, w: w}, nil
 }
 
 // written is commit after the store of rec: the records it is a part of bumped, the answer masked as a get would (shown), its rows enqueued and
@@ -328,6 +328,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		holder.Reset() // each attempt of a retried write starts with no value
 	}
 	req := request(ctx, r, model.OpCreate)
+	given := givenOf(r, rec, nil) // before the Hook
 	stamped := model.StampCreate(rec, by)
 	rec, err := runHook(ctx, tx, r, req, stamped, nil)
 	stepUp := stepUpOf(err)                               // z0.StepUp: held like the next, and answered 401 only where the rule allows
@@ -345,7 +346,7 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		}
 	}
 	req.New = rec
-	rd := &reader{tx: tx, peers: r.Peers}
+	rd := &reader{tx: tx, peers: r.Peers, given: given}
 	sc, err := scopeWith(ctx, rd, r, req)
 	if err != nil {
 		return nil, waiting(ctx, rd, r, err, nil, rec, req)
@@ -496,6 +497,10 @@ func finishIn(ctx context.Context, rd *reader, r model.Resource, op model.Op, id
 		return nil, false, notChanged(r)
 	}
 	tx := rd.tx
+	if body != nil {
+		names, _ := ctx.Value(bodyKey{}).(Names)
+		rd.given = givenOf(r, body, names)
+	}
 	var made func(model.Record) (model.Record, error)
 	if mk != nil {
 		made = func(old model.Record) (model.Record, error) { return clientWrite(ctx, tx, r, op, old, body, rd, mk) }
@@ -652,7 +657,7 @@ func OpErase(ctx context.Context, tx model.Tx, r model.Resource, id string, by m
 		if err := releaseFiles(tx, r, id, old, by); err != nil {
 			return nil, false, err
 		}
-		tx.Announce(r.Name, id, model.OpErase, "", nil, nil) // the audit trigger scrubs the trail of the record on this DELETE (Audit.erase_scrubs)
+		tx.Announce(r.Name, id, model.OpErase, "", model.Noted{}) // the audit trigger scrubs the trail of the record on this DELETE (Audit.erase_scrubs)
 		if err := tx.Erase(r.Name, id); err != nil {
 			return nil, false, err
 		}

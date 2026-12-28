@@ -73,7 +73,7 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 			return err
 		}
 		counts[0] = seen.n.Load()
-		tx.Announce("note", id2, model.OpCreate, "", []string{"title"}, []string{"pin"})
+		tx.Announce("note", id2, model.OpCreate, "", model.Noted{Hidden: []string{"title"}, Secrets: []string{"pin"}})
 		if err := tx.Insert("note", n2); err != nil {
 			return err
 		}
@@ -89,7 +89,7 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 			return err
 		}
 		counts[3] = seen.n.Load()
-		tx.Announce("note", id3, model.OpPatch, "rename", nil, nil)
+		tx.Announce("note", id3, model.OpPatch, "rename", model.Noted{})
 		n3["title"] = "e"
 		if err := tx.Update("note", n3); err != nil {
 			return err
@@ -129,7 +129,7 @@ func TestAnnounceRidesTheNextWriteInOneBatch(t *testing.T) {
 	// a read sends nothing and writes nothing
 	before := seen.n.Load()
 	err = s.View(t.Context(), func(tx model.Tx) error {
-		tx.Announce("note", "x", model.OpCreate, "", nil, nil)
+		tx.Announce("note", "x", model.OpCreate, "", model.Noted{})
 		return tx.Insert("note", model.NewRecord(model.Record{"title": "z"}, model.Stamp{}))
 	})
 	if err != model.ErrReadOnly || seen.n.Load() != before {
@@ -161,7 +161,7 @@ func TestASerializationFailureInsideTheBatchIsRunAgain(t *testing.T) {
 	runs := 0
 	err = s.Do(t.Context(), func(tx model.Tx) error {
 		runs++
-		tx.Announce("note", n["id"].(string), model.OpCreate, "", nil, nil)
+		tx.Announce("note", n["id"].(string), model.OpCreate, "", model.Noted{})
 		_ = tx.Insert("note", n) // the error is swallowed: only the watch of the batch can see it
 		return nil
 	})
@@ -198,7 +198,7 @@ func TestASerializationFailureAfterTheFirstRowOfTheBatchIsRunAgain(t *testing.T)
 	runs := 0
 	err = s.Do(t.Context(), func(tx model.Tx) error {
 		runs++
-		tx.Announce("note", n["id"].(string), model.OpCreate, "", nil, nil)
+		tx.Announce("note", n["id"].(string), model.OpCreate, "", model.Noted{})
 		_, _, _ = tx.InsertIfAbsent("note", n, key) // the error is swallowed: only the watch of the batch's rows can see it
 		return nil
 	})
@@ -292,7 +292,7 @@ func TestUpdateAllSendsEachWriteWithItsOwnAnnouncementInOneBatch(t *testing.T) {
 	ws := make([]model.Announced, len(notes))
 	for i, n := range notes {
 		n = model.StampUpdate(n, model.Record{"title": fmt.Sprint("u", i)}, model.Stamp{})
-		ws[i] = model.Announced{Rec: n, Op: model.OpPatch, Action: fmt.Sprint("a", i), Hidden: []string{"title"}}
+		ws[i] = model.Announced{Rec: n, Op: model.OpPatch, Action: fmt.Sprint("a", i), Noted: model.Noted{Hidden: []string{"title"}, KeepOld: []string{"title"}[:i%2], KeepNew: []string{"title"}[i%2:]}}
 	}
 	var sent int32
 	var held string
@@ -315,7 +315,7 @@ func TestUpdateAllSendsEachWriteWithItsOwnAnnouncementInOneBatch(t *testing.T) {
 		if err := direct.QueryRow(t.Context(), `SELECT v FROM seen WHERE id = $1`, id).Scan(&v); err != nil {
 			t.Fatal(err)
 		}
-		if want := `{"resource":"note","id":"` + id + `","op":"patch","action":"a` + fmt.Sprint(i) + `","hidden":["title"],"secrets":[]}`; v != want {
+		if want := `{"resource":"note","id":"` + id + `","op":"patch","action":"a` + fmt.Sprint(i) + `","hidden":["title"],"secrets":[],"` + []string{"keep_new", "keep_old"}[i%2] + `":["title"]}`; v != want {
 			t.Errorf("the trigger of note %d found %s, want %s", i, v, want)
 		}
 		if w.Rec["title"] != fmt.Sprint("u", i) || model.Version(w.Rec) != 2 {

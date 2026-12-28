@@ -12,8 +12,9 @@ import "github.com/agentum-cloud/z0"
 // Audit is one write of one record: the resource, the record, the version it has after the write (record_version), the op (create,
 // update, patch, delete, restore, erase), the action when the write was one, the handler that wrote it and the request it was part of, and what changed. Who, which kind, through which agent and when are
 // the system columns created_by, created_kind, created_via and created_at, set by the trigger. The row is never changed. A Secret or
-// Digest field the write changed (core's announcement says which), a field the policy hid on the record and any field of a write the
-// trigger was not told of are {"changed":true}, never a value; a Secret or Digest field the write left as it was is not in it. Which request
+// Digest field the write changed (core's announcement says which), a field that the policy hides from some reader of the resource and any field of a write
+// the trigger was not told of are {"changed":true}, never a value; a Secret or Digest field the write left as it was is not in it. Where the rules keep the
+// record from its writer alone, the marker stands for the side they neither saw nor sent: [{"changed":true}, "approved"]. Which request
 // may read it is a row of the policy: the first table of the module lets the owners, and nobody else.
 type Audit struct{ z0.Schema }
 
@@ -27,7 +28,7 @@ func (Audit) Fields() []z0.Field {
 		z0.String("action").MaxLen(63).Optional().Filter().Comment("The action the write was, when it was one."),
 		z0.String("handler").MaxLen(63).Optional().Filter().Comment("The handler that wrote it, when one did."),
 		z0.String("request_id").MaxLen(255).Optional().Filter().NotEdge().Comment("The request the write was part of. Not an edge: the id of an HTTP request (X-Request-Id), which no table holds."),
-		z0.JSON("changes").Comment("A create: each field with its value. An update: each field changed, as [old, new]. {\"changed\":true} for a field that holds no value here."),
+		z0.JSON("changes").Comment("A create: each field with its value. An update: each field changed, as [old, new]. {\"changed\":true} in the place of a field, or of one side of it, that holds no value here."),
 	}
 }
 

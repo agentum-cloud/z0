@@ -142,6 +142,7 @@ func TestARowThatReadsAFieldTheTableCanHideWarns(t *testing.T) {
 		"a create row":                   {[]string{getTitle, row("allow", `{"all":[`+act(`"create"`)+`,{"field":"$new.vip","eq":false}]}`, "")}, ""},
 		"a get row on what it shows":     {[]string{row("allow", `{"all":[`+act(`"get","list"`)+`,{"field":"vip","eq":false}]}`, `["title","vip"]`)}, ""},
 		"no get row hides":               {[]string{row("allow", act(`"get","list"`), ""), row("allow", `{"all":[`+act(`"patch"`)+`,{"field":"$old.vip","eq":false}]}`, "")}, ""},
+		"no get row at all":              {[]string{row("allow", `{"all":[`+act(`"patch"`)+`,{"field":"$old.vip","eq":false}]}`, "")}, ""},
 		"another get row shows it again": {[]string{getTitle, row("allow", act(`"get"`), ""), row("allow", `{"all":[`+act(`"patch"`)+`,{"field":"$old.vip","eq":false}]}`, "")}, "/rows/2/when"},
 	} {
 		got, err := CheckDecisionTable(cat, "item", table(c.rows...))

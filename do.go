@@ -54,13 +54,14 @@ type Authority struct {
 // alone: a Principal the module builds with that actor and Via runs unchecked too, whatever its Scopes and CheckScopes. That widens nothing: the
 // module's code already chooses the Principal it acts as (a checked one could carry any scopes it invents), it is the request's own identity, and
 // the rows still judge every write. A Hook's Allowed(ctx, ..., PrincipalFrom(ctx)) inside such a Do stays checked (it fails closed).
+// In the audit trail what the code writes so does not count as sent by p (docs/audit.md): the row has the values that p may read, and no other.
 func As(p Principal) Authority {
 	return Authority{func(ctx context.Context) (context.Context, bool) {
 		ctx, ok := asPrincipal(model.Unmarked(ctx), withoutLogin(p))
 		if !ok {
 			return nil, false
 		}
-		return context.WithValue(engine.UnderOverride(ctx), recordedKey{}, (*Principal)(nil)), true // Law: Replay.override_do_is_inner
+		return context.WithValue(engine.ByCode(engine.UnderOverride(ctx)), recordedKey{}, (*Principal)(nil)), true // Law: Replay.override_do_is_inner
 	}}
 }
 

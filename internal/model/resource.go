@@ -48,12 +48,12 @@ type Resource struct {
 	// assembly with the rule (the judge's), nil for a resource with no table.
 	Tells TellsFunc
 	// Hides, when not nil, says the fields that some allow get row of the table in force leaves out of its `fields`, sorted, whatever the row's other
-	// conditions and whatever the writer sees: the names an audit trigger keeps no value of (Tx.Announce). It reads through rd, in the transaction of
+	// conditions and whatever the writer sees, and every field where no row reads the resource: the names an audit trigger keeps no value of (Tx.Announce). It reads through rd, in the transaction of
 	// the write, and judges nothing; filled by the assembly with the rule (the judge's), nil for a resource with no table.
 	Hides func(ctx context.Context, rd Reader) ([]string, error)
 	// Redacts, when not nil, says the fields of one record an audit trigger keeps no value of whatever the rows say and whoever the writer is:
 	// the resource of the setting overrides names `value` of a row stamped redacted (the `hide` row denies the row to a reader, it is no field
-	// mask for the writer it spares). Filled by the assembly; read by hiddenOf for the new and the old image.
+	// mask for the writer it spares), or whose key is declared so. Filled by the assembly; read by everyones for the new and the old image.
 	Redacts func(Record) []string
 	// Only maps a write operation or an action name of the resource to the one handler whose marked requests alone may make it (z0.Handler.Only,
 	// filled by the assembly): the engine refuses any other request for it before the rule is asked. nil when no handler claims one. The

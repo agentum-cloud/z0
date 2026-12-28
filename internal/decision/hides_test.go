@@ -89,7 +89,8 @@ func TestAWriteJudgedByAPlanNotInForceCarriesNoHides(t *testing.T) {
 
 // The names an audit row keeps no value of are the fields some allow get or list row with `fields` leaves out, whatever the row's other
 // conditions say: a row for one actor, one that needs a fact, one that reads the record. A row of another action, a deny row and a row with
-// no list leave no name.
+// no list leave no name. Where no allow row reads the resource, every field is one.
+// Law: MaskWrite.off_the_table_is_the_record
 func TestHidesAreWhatSomeAllowReadRowLeavesOutWhateverItsWhen(t *testing.T) {
 	t.Parallel()
 	res := model.Resource{Name: "w", Plural: "ws", Fields: []model.Field{
@@ -118,7 +119,9 @@ func TestHidesAreWhatSomeAllowReadRowLeavesOutWhateverItsWhen(t *testing.T) {
 		{"a row for one actor still hides", []string{row("r", `{"all":[`+act("get")+`,{"field":"$actor.id","eq":"u1"}]}`, allow+`,"fields":["title"]`)}, []string{"created_by", "note", "salary", "updated_by"}},
 		{"a row that needs an actor still hides", []string{row("r", `{"all":[`+act("get")+`,{"field":"$actor.id","ne":null}]}`, allow+`,"fields":["title"]`)}, []string{"created_by", "note", "salary", "updated_by"}},
 		{"a row that reads the record", []string{row("r", `{"all":[`+act("list")+`,{"field":"note","eq":"x"}]}`, allow+`,"fields":["title","note","created_by","updated_by"]`)}, []string{"salary"}},
-		{"another action's row", []string{row("r", act("update"), allow+`,"fields":["title"]`)}, nil},
+		{"another action's row, and none that reads", []string{row("r", act("update"), allow+`,"fields":["title"]`)}, []string{"created_by", "note", "salary", "title", "updated_by"}},
+		{"another action's row beside one that reads", []string{row("r", act("update"), allow+`,"fields":["title"]`), row("g", act("list"), allow)}, nil},
+		{"a deny row alone reads", []string{row("r", act("get"), `"effect":"deny"`), row("c", act("create"), allow)}, []string{"created_by", "note", "salary", "title", "updated_by"}},
 		{"not an action", []string{row("r", `{"not":`+act("update")+`}`, allow+`,"fields":["title"]`)}, []string{"created_by", "note", "salary", "updated_by"}},
 		{"a row with no list", []string{row("r", act("get"), allow)}, nil},
 		{"the union of two rows", []string{row("a", act("get"), allow+`,"fields":["title","salary","created_by","updated_by"]`), row("b", act("list"), allow+`,"fields":["title","note","created_by","updated_by"]`)}, []string{"note", "salary"}},

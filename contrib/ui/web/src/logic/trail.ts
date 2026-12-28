@@ -58,6 +58,13 @@ export function didOf(entry: Doc): string {
   return ['create', 'delete', 'restore', 'erase'].includes(op) ? t(`trail.${op}`) : t('trail.change')
 }
 
+/** One side of a change in words. The trail keeps no value that whoever wrote it neither saw nor sent: `{"changed":true}` stands there (docs/audit.md, "Hidden fields"). */
+function sideOf(field: FieldDoc, value: unknown): string {
+  if (value === null || value === undefined) return t('value.none')
+  if (typeof value === 'object') return t('trail.hidden')
+  return isEnum(field) ? words(formatValue(field, value)) : formatValue(field, value)
+}
+
 /** The fields an entry changed; of a create none are said, for the record has them. */
 export function stepsOf(entry: Doc, fields: readonly FieldDoc[], doc: Doc): readonly Step[] {
   const changes = member(entry, 'changes')
@@ -66,7 +73,7 @@ export function stepsOf(entry: Doc, fields: readonly FieldDoc[], doc: Doc): read
     const field = fieldOf(fields, name)
     const label = fieldLabel(field)
     if (!Array.isArray(change) || change.length !== 2 || !SAID.has(field.type) || !fields.includes(field) || !isTold(doc, name)) return { label }
-    const [from, to] = (change as readonly unknown[]).map((value) => (value === null || value === undefined ? t('value.none') : isEnum(field) ? words(formatValue(field, value)) : formatValue(field, value)))
-    return { label, from: from ?? '', to: to ?? '' }
+    const [from, to] = change as readonly unknown[]
+    return { label, from: sideOf(field, from), to: sideOf(field, to) }
   })
 }

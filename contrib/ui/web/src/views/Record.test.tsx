@@ -196,6 +196,14 @@ describe('the trail of a record', () => {
     expect(asked.filter(({ path }) => path === '/audits').map(({ href }) => href)).toEqual([`/audits?resource=order&record_id=${id}&sort=-created_at&limit=20`])
   })
 
+  it('says in words that a side of a change is hidden', async () => {
+    const hidden = { changed: true }
+    open(kept([entry(3, { op: 'patch', action: 'pay', changes: { status: [hidden, 'paid'], total: [10, hidden] } }), entry(2, { op: 'patch', changes: { status: [hidden, null], total: hidden } })]), ['/audits', '/users'])
+    const list = await screen.findByRole('list', { name: 'What happened' })
+    const said = within(list).getAllByRole('listitem').map((item) => [...item.querySelectorAll('p')].slice(1).map((p) => p.textContent))
+    expect(said).toEqual([['Status: hidden → Paid', 'Total: 10 → hidden'], ['Status: hidden → nothing', 'Total']])
+  })
+
   it('is not asked for, and not spoken of, on the page of anybody else', async () => {
     const asked = open(kept(), ['/users'])
     await screen.findByRole('link', { name: 'Ada' })

@@ -162,13 +162,21 @@ type Store interface {
 	ReadCommitted(ctx context.Context, fn func(tx OutboxTx) error) error
 }
 
-// Announced is one write of Tx.UpdateAll: the record, and the op, the action, the hidden fields and the changed Secrets its announcement says
-// (Tx.Announce; the resource is UpdateAll's, the id the record's).
+// Announced is one write of Tx.UpdateAll: the record, and the op, the action and what of its fields its announcement says (Tx.Announce; the
+// resource is UpdateAll's, the id the record's).
 type Announced struct {
-	Rec             Record
-	Op              Op
-	Action          string
-	Hidden, Secrets []string
+	Rec    Record
+	Op     Op
+	Action string
+	Noted
+}
+
+// Noted is what an announcement says of the fields of a write, names alone, each list sorted: Hidden, those that the writer or some reader of the
+// resource may not see on the old or the new record; Secrets, the Secret fields whose value the write changes (compared opened: their columns hold a
+// fresh seal on every write); and of Hidden, KeepOld and KeepNew, whose old and whose new value the row of the trail has all the same, each side by
+// itself: the writer saw it, or sent it. A trigger that finds neither list keeps no side.
+type Noted struct {
+	Hidden, Secrets, KeepOld, KeepNew []string
 }
 
 // Tx is what a transaction can do. A Record handed to Insert or Update is
@@ -221,11 +229,11 @@ type Tx interface {
 	// write that reads a row it must find as it read it, inside SERIALIZABLE, takes the row lock instead of a lock of its own.
 	GetForShare(resource, id string) (rec Record, ok bool, err error)
 	// Announce says what the next write of the transaction is, for an audit trigger of the user: the resource, the record id, the op, the
-	// name of the action ("" for none), the fields the mask hides on that record and the Secret fields whose value the write changes (compared
-	// opened: their columns hold a fresh seal on every write). The PostgreSQL Store sends it as the setting z0.write
+	// name of the action ("" for none) and what it says of the fields (Noted): the row the trigger writes has {"changed":true} in the place of a hidden
+	// value, for the whole field or for one side of [old, new]. The PostgreSQL Store sends it as the setting z0.write
 	// (local to the transaction) in the same round trip as the next Insert, InsertIfAbsent or Update, which sends every announcement
 	// pending and then clears it. It does nothing in a read-only transaction.
-	Announce(resource, id string, op Op, action string, hidden, secrets []string)
+	Announce(resource, id string, op Op, action string, n Noted)
 
 	// LoadKey returns the answer kept for an Idempotency-Key, if it was kept at
 	// or after since.

@@ -153,27 +153,31 @@ func (c config) hideStale(rs []model.Resource) []model.Resource {
 	}
 	out := slices.Clone(rs)
 	i := slices.IndexFunc(out, func(x model.Resource) bool { return x.Name == r.Name })
-	if _, has := r.Field("value"); has { // a row stamped redacted keeps no value in the trail: the mask below is the reader's, the writer the rows spare sees it
-		out[i].Redacts = func(rec model.Record) []string {
-			if v, _ := rec["redacted"].(bool); v {
-				return []string{"value"}
-			}
-			return nil
-		}
-	}
 	var keys []any
 	for _, s := range c.settings {
 		if d := s.decl(); d.redacted {
 			keys = append(keys, d.key)
 		}
 	}
-	if len(keys) == 0 {
-		return out
-	}
 	// ponytail: a resource without base is matched on key alone, so its qualified rows ("k@q") are not hidden here; contrib/settings has base
 	by := "key"
 	if _, has := r.Field("base"); has {
 		by = "base"
+	}
+	if _, has := r.Field("value"); has {
+		// The trail keeps no value of a row stamped redacted, which the writer the rows spare sees, nor of one the mask below hides from every reader: that
+		// mask is told to the write as its writer's own, who may have sent the value.
+		// Law: MaskWrite.others_as_today
+		out[i].Redacts = func(rec model.Record) []string {
+			stamped, _ := rec["redacted"].(bool)
+			if key, named := rec[by].(string); stamped || len(keys) > 0 && (!named || slices.Contains(keys, any(key))) {
+				return []string{"value"}
+			}
+			return nil
+		}
+	}
+	if len(keys) == 0 {
+		return out
 	}
 	var open []model.Cond // the key is none of the Redacted ones (a NULL key is not open: hidden)
 	for chunk := range slices.Chunk(keys, model.MaxLimit) {

@@ -179,7 +179,14 @@ func newRig(t *testing.T, seed []byte, off ...string) *rig {
 // newRigWith is newRig with more options for the app (a handler, say).
 func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig {
 	t.Helper()
+	return newRigOf(t, own, "", seed, off, more...)
+}
+
+// newRigOf is newRigWith of the resources of, whose tables are those of testdata/schema.sql and what tables adds.
+func newRigOf(t *testing.T, of []z0.Interface, tables string, seed []byte, off []string, more ...z0.Option) *rig {
+	t.Helper()
 	ctx := context.Background()
+	schemas := append(slices.Clone(of), audit.Audit{})
 	ddl, err := os.ReadFile("testdata/schema.sql")
 	if err != nil {
 		t.Fatal(err)
@@ -190,7 +197,7 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 	}
 	// A copy of a template built once per DDL list, under a name of its own: the copy's statistics start at zero (they are kept per
 	// database), so the index builds of the DDL count no scan of audits here, and parallel rigs never pick one name.
-	pool, err := pgxpool.New(ctx, pgtest.FromDDL(t, string(ddl)+trail))
+	pool, err := pgxpool.New(ctx, pgtest.FromDDL(t, string(ddl)+tables+trail))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -202,8 +209,8 @@ func newRigWith(t *testing.T, seed []byte, off []string, more ...z0.Option) *rig
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(own, append(append([]z0.Option{audit.Plugin()}, z0.WithPool(pool), z0.WithSeed(seed), z0.WithKeyEncryptionKey(kekA),
-		z0.WithAuth(aud, verify(all), "https://idp.test")), more...)...)
+	app, err := z0.New(of, append(append([]z0.Option{audit.Plugin()}, z0.WithPool(pool), z0.WithSeed(seed), z0.WithKeyEncryptionKey(kekA),
+		z0.WithAuth(aud, verify(append(all, "routes:copy_note")), "https://idp.test")), more...)...) // the scope of the route of sight_test.go
 	if err != nil {
 		t.Fatal(err)
 	}

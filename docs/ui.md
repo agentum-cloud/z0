@@ -201,6 +201,7 @@ An action begins with a press and with nothing else: no address, no `#` and no s
 ### What happened to a record
 
 With [`contrib/audit`](audit.md) the page of a record says who did what to it, and when, the newest first: "Approve · Lan, 27 Dec 2026, 14:02", and of an edit which fields changed, from what to what. It is there for whoever may list `/audits`, the owners at first.
+Where [the trail keeps no value](audit.md#hidden-fields) of one side, as of what was there before somebody who may not read the record changed it, the line says "hidden": "Status: hidden → Approved".
 The page of anybody else asks for nothing and does not say that there is a trail. A value stands there only when the page shows the person that field too, and a long text, a file or another record is said by the name of its field.
 
 ## Rules and approvals

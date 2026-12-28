@@ -74,7 +74,7 @@ The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md)).
 
 ## Hidden fields
 
-A row never holds a value it should not. In `changes` a field is `{"changed":true}` (that it changed, not what to) when it is
+A row says who changed a field and to what, but for a value that it should not hold: there `{"changed":true}` stands, which says that the field changed, and not what to. It stands in the place of the whole field when the field is
 
 - a `Secret` or a `Digest` field whose value the write changed: core compares the old value with the new one, opened, and names those fields
   in its announcement. The trigger cannot tell it itself (a Secret's column holds a fresh seal on every write), so a write core does not
@@ -83,8 +83,58 @@ A row never holds a value it should not. In `changes` a field is `{"changed":tru
 - hidden by the policy: a field that some allow row of a get leaves out of its `fields`, in the table in force at the write, whatever that row's condition and whatever the writer sees.
   A reader of `/audits` may see less of the record than its writer did, and the row cannot mask inside `changes`. So the names are the table's: the union over its rows, the old record's and the new one's alike.
   Values stored before a later table stay as they were;
+- of a resource that no row lets anybody get or list: every field of it. A row that lets a handler alone read it counts too, and then the values are kept;
+- the `value` of a setting whose key is declared `Redacted`. Its `key` is there, a name and no value;
 - any field of a write core did not announce, for its masks are unknown: raw SQL on a resource's table, a Part parent's bump, a write another trigger makes in the statement of an announced write.
   A write of that kind that changes no user field leaves no row. An announcement is for the one statement of its write: z0 clears it in the same batch, so a raw statement after an engine write in one `z0.Do` is not taken for it.
+
+### A writer who may not read the record
+
+The rules may let somebody write a record and not read it: a flow that adds people to a group, a person who approves an invoice that they see while it is new. Their row still says what they did. Each side of a change is looked at by itself:
+
+| Side | It is in the row where |
+|---|---|
+| the new value | the writer may read the field on the record as it is now, or the value that is stored is the one they sent |
+| the old value | the writer may read the field on the record as it was |
+
+`{"changed":true}` stands for the other side, and once for the field when neither is there:
+
+| The write | `changes` |
+|---|---|
+| a flow makes a member and may read none; a Hook fills `memo` in | `{"team_id":"7c9e…","user_id":"1b4e…","memo":{"changed":true}}` |
+| a person approves what they see while it is new, and a Hook changes `memo` | `{"status":["new","approved"],"memo":["a",{"changed":true}]}` |
+| somebody who may not read the record patches its `note` | `{"note":[{"changed":true},"b"]}` |
+| an approval by somebody who sees the approved ones alone | `{"status":[{"changed":true},"approved"]}` |
+
+**What counts as sent** is each member of the body, and the value that a declared action sets its field to. Of a create it is the Default of a field left out too, where a client may send that field; of a `PUT` it is not.
+
+- It is compared with what is stored, after the Hook. A value that the Hook put in the place of the one sent is not in the row.
+- A patch of a `JSON` field is merged into the value that is there, so it is in the row only where that value has no other member.
+- What a Hook writes through its `Writer`, a cascade and a write of a handler are not what the actor sent: of a record that is kept from the writer they leave names alone. A step of a flow is the flow's own write.
+- **So with what a module's code writes as a person** (`z0.As`): the code may have read what they may not, so none of it counts as sent. The sides that the person may read are in the row.
+  A page of a plugin (`Plugin.Pages`) is another matter: what it sends through its `api` is the person's own request. Put no value there that you read around the rules.
+- **An anonymous visitor is no actor**: a public form that nobody signs in to leaves names alone, unless visitors may read the record.
+- A `Generated` field is never one that was sent. Declare a field so when a `BEFORE` trigger of yours rewrites it: the row has the value that is stored, and z0 cannot see that it is another than the one sent.
+
+### Who learns what from it
+
+**Whoever reads the trail** reads what was sent to a record, also to one that your rules keep from them. It is never a field that a row's `fields` leaves out, nor one of a resource that no row reads.
+A record that a deny row keeps from everybody is another thing: some row reads its resource, so a value that is sent to it is in the trail.
+
+**A writer whom you let read the rows of their own writes**, and not the record, learns from them:
+
+- which fields their write changed, so also that a value they sent was there already;
+- whether the value they sent is the one that is stored. A Hook that decides by something hidden whether to replace it so answers one question at each write, and so does the Default of a field that a create left out. A few patches of a `JSON` field find the names of its hidden members.
+
+They never read the old value of what they patch, nor what a Hook made of it. A row belongs to the person: another program that acts for them, and sees less, reads the rows of all they wrote.
+
+### To keep a value out of the trail
+
+Decide it before you apply the `z0_audit()` that keeps what was sent: a row is never edited, so a value that is in one leaves it only by [an erase of its record](#who-may-read-it).
+
+- **A field**: declare it [`Secret()`](schema.md#secret), or leave it out of the `fields` of a row that reads the resource.
+- **A resource, out of the trail**: name it among those left out, in `audit.SQL` and in `audit.Of`, and drop the trigger it has.
+- **A resource, from some readers**: a deny row in the table of `audit`, on its field `resource`.
 
 ## Who may read it
 

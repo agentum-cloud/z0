@@ -182,6 +182,7 @@ Not a Redacted one, and not `z0.data.keep_for` and `z0.data.erase_after`, which 
 A deny row wins over every allow row, so the exemption is in its condition, as `examples/settings-approval` does.
 
 - It hides the record of a Redacted key from every other request, and refuses their writes of it: a 404 on GET, and absent from a list, a filter, an expansion, `/batch`, MCP and the history. That is stricter than a row with the value hidden.
+  Whoever may read [the audit trail](audit.md#hidden-fields) finds the key there, and that its value changed, but not the value.
 - **It reads `redacted`**, whether the key is Redacted or not declared now. Core stamps it on every row at each start from the declarations of the release that starts (as the system, with the change event of each row it rewrites), and the module's Hook at each write.
   So a row an older release wrote open is hidden from the first request of a release that marks its key Redacted or no longer declares it.
 - **During a rolling deploy** an older release may still write a row stamped open after that start.

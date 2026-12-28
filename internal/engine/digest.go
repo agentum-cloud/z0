@@ -317,6 +317,8 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 	if declared {
 		patch[m.Field] = m.To
 	}
+	// given is the Input and the To (reader.given): finish is told of no body, whose Strict field it would refuse
+	var given model.Record
 	rec, found, err := finish(ctx, tx, r, model.OpPatch, id, ifMatch, nil, func(old model.Record, _ map[string]bool) (model.Record, error) { // a core action: no field is outside it
 		if err := checkGenerated(r, nil, body); err != nil { // the body is the client's: it may not name the digest, the hint or a field z0 or a module sets, with any value (no Input is one), so the answer reads no stored value before the rule
 			return nil, err
@@ -327,6 +329,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 			}
 			patch[k] = v
 		}
+		given = givenOf(r, patch, NamesOf(patch))
 		return mergeChecked(r, old, patch, by, nil) // validated as a patch is: an input with an invalid value is refused
 	}, func(old, rec model.Record, rd *reader) (model.Record, bool, error) {
 		// the state checks come after the rule and the scope (target), so a caller who may not get the record learns nothing of its state: its 404 is the same
@@ -339,6 +342,7 @@ func OpActivate(ctx context.Context, tx model.Tx, r model.Resource, id string, b
 		if err := give(tx, r, d, rec, h); err != nil { // after the Hook and the rule: nothing before this holds the value
 			return nil, false, err
 		}
+		rd.given = given
 		return done(commit(ctx, tx, r, model.OpPatch, old, rec, by, rd))
 	})
 	if err != nil || !found {

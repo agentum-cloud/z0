@@ -6,6 +6,7 @@ package engine_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -480,4 +481,51 @@ func TestAHookStepUpOnAPersonsCreateIsTheAnswerWhereTheTableAllows(t *testing.T)
 			t.Errorf("stored %v, want one pending key", rows)
 		}
 	})
+}
+
+// saidTx keeps what the last announcement of a write said of its fields.
+type saidTx struct {
+	model.Tx
+	said *model.Noted
+}
+
+func (s saidTx) Announce(resource, id string, op model.Op, action string, n model.Noted) {
+	*s.said = n
+	s.Tx.Announce(resource, id, op, action, n)
+}
+
+// A person who may activate a key and not read it leaves, in the trail, the state the action sets and the Input they sent; what the Hook made of another field
+// and the digest are names alone.
+// Law: MaskWrite.keeps_what_was_asked
+func TestABlindActivateGivesItsStateAndItsInput(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 8, 9, 0, 0, 0, time.UTC)
+	f := newCreateFixture(t, true, false, func(_ context.Context, req model.Request, rec map[string]any) error {
+		if req.Action == model.ActionActivate {
+			rec["name"] = "hooked"
+		}
+		return nil
+	})
+	id := f.pending(at)
+	allow := f.r.Judge
+	f.r.Judge = func(ctx context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
+		d, err := allow(ctx, rd, req)
+		d.Mask = map[string]model.Cond{"name": model.CondAny(), "status": model.CondAny(), "label": model.CondAny()} // shown on no record
+		return d, err
+	}
+	ann := model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: model.KindPerson})
+	var said model.Noted
+	if err := f.store.Do(ann, func(tx model.Tx) error {
+		_, ok, err := engine.OpActivate(model.WithHolder(ann, new(model.Holder)), saidTx{tx, &said}, f.r, id, model.Record{"label": "mine"}, model.Stamp{At: at, By: "ann", Kind: model.KindPerson}, 0)
+		if err == nil && !ok {
+			err = errors.New("the key is not found")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	want := model.Noted{Hidden: []string{"label", "name", "status", "token"}, Secrets: []string{"token"}, KeepNew: []string{"label", "status"}}
+	if !reflect.DeepEqual(said, want) {
+		t.Errorf("the announcement says %+v, want %+v", said, want)
+	}
 }
