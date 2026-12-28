@@ -720,10 +720,13 @@ func (r Resource) scope(conds []Cond, depth int, size *scopeSize) ([]Where, erro
 	return fs, nil
 }
 
+// ErrTooNested is in the error of a scope that nests deeper than [MaxScopeDepth], for whoever knows how its author writes one.
+var ErrTooNested = errors.New("nests Any, All, Not and Unless deeper than")
+
 // node is Scope of an Any, an All, a Not or an Unless.
 func (r Resource) node(c Cond, depth int, size *scopeSize) (Where, error) {
 	if depth++; depth > MaxScopeDepth {
-		return Where{}, fmt.Errorf("the scope of %s nests Any, All, Not and Unless deeper than %d", r.Name, MaxScopeDepth)
+		return Where{}, fmt.Errorf("the scope of %s %w %d", r.Name, ErrTooNested, MaxScopeDepth)
 	}
 	w := Where{Cmp: c.op}
 	if c.op == Unless {

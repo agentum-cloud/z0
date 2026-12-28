@@ -1,6 +1,6 @@
 {
   "z0_condition": {
-    "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, {\"not\": condition} (three-valued: not NULL is NULL), or an atom {\"field\": name, <one operator>: value}. The operators are eq, ne (a value or null; of two sets, equality as sets), lt, lte, gt, gte, has, lacks (a value), intersects, subset, superset (a set) and in, not_in (a list of 1 to 200 values, {\"ref\": \"$input.x\"}, or a set value). docs/policy.md has the whole grammar.",
+    "description": "A condition: {\"all\": [...]}, {\"any\": [...]}, {\"not\": condition} (three-valued: not NULL is NULL), or an atom {\"field\": name, <one operator>: value}. The operators are eq, ne (a value or null; of two sets, equality as sets), lt, lte, gt, gte, has, lacks (a value), intersects, subset, superset (a set) and in, not_in (a list of 1 to 200 values, {\"ref\": \"$input.x\"}, or a set value). all, any and not nest at most 4 deep in a flow; in a permission table at most 2 in the when of a row (1 where the row lists fields) and at most 3 in the where of an input. docs/policy.md has the whole grammar.",
     "oneOf": [
       {
         "type": "object",

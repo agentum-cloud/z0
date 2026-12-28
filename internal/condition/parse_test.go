@@ -5,6 +5,7 @@ package condition
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -351,5 +352,15 @@ func TestDuration(t *testing.T) {
 		if _, code, _ := ParseDuration(s); code != FaultCalendarUnit {
 			t.Errorf("%q: code %q", s, code)
 		}
+	}
+}
+
+// A condition that nests too deep is told how to be written flatter.
+func TestAConditionTooDeepSaysHowToWriteItFlatter(t *testing.T) {
+	t.Parallel()
+	_, err := ParseNode([]byte(strings.Repeat(`{"not":`, 5) + `{"field":"a","eq":1}` + strings.Repeat(`}`, 5)))
+	var ce *Error
+	if !errors.As(err, &ce) || ce.Faults[0].Code != FaultTooDeep || !strings.Contains(ce.Faults[0].Detail, "4") || !strings.Contains(ce.Faults[0].Detail, "opposites") {
+		t.Errorf("%v", err)
 	}
 }

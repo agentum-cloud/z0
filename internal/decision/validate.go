@@ -5,6 +5,7 @@ package decision
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -819,22 +820,76 @@ func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr str
 	}
 }
 
-// boundsFault says why core refuses the scope of an action of res at its worst ([Plan.Worst]), naming the action, or "": what saves is
-// never refused at run time for its size. Every action of the closed domain is counted: the operations, the declared actions and the scope actions.
-func boundsFault(cat App, res model.Resource, t Table) string {
+// How deep a condition of a permission table may nest. The rows are joined under two levels of their own, the deny rows apart from the allow rows, and under one more
+// where they list fields ([permitted]); the where of an input is a tree of its own, a level below what reads it (model.Resource.where).
+const (
+	rowDepth   = model.MaxScopeDepth - 2
+	whereDepth = model.MaxScopeDepth - 1
+)
+
+// levels is how deep n nests: 0 for a comparison.
+func levels(n *condition.Node) (deep int) {
+	for i := range n.Subs {
+		deep = max(deep, levels(&n.Subs[i]))
+	}
+	if len(n.Subs) > 0 {
+		deep++
+	}
+	return deep
+}
+
+// tooDeep names the input or the row of t that nests deeper than its place takes, the first there is, with how it is written flatter. (The scope of an action is
+// refused as one tree, which says of none that it was this one.)
+func tooDeep(t Table) (ptr, msg string) {
+	if t.Inputs != nil {
+		inputs, _ := condition.ParseInputs(t.Inputs) // checked
+		for i, in := range inputs {
+			deep := 0
+			in.Value.Each(func(v *condition.Value) {
+				if v.Where != nil {
+					deep = max(deep, levels(v.Where))
+				}
+			})
+			if deep > whereDepth {
+				return fmt.Sprintf("/inputs/%d/value", i), fmt.Sprintf("the where of the input %q nests %d deep, and it may nest at most %d: %s", in.Name, deep, whereDepth, condition.Flatter)
+			}
+		}
+	}
+	for i, r := range t.Rows {
+		if r.When == nil {
+			continue
+		}
+		n, _ := condition.ParseNode(r.When) // checked
+		most, how, name := rowDepth, `, as {"all": [<a>, {"any": [<b>, <c>]}]}`, fmt.Sprintf("the row %q", r.Key)
+		if r.Then.HasFields {
+			most, how, name = rowDepth-1, "", name+", which lists fields,"
+		}
+		if deep := levels(&n); deep > most {
+			return fmt.Sprintf("/rows/%d/when", i), fmt.Sprintf("the when of %s nests %d deep, and it may nest at most %d%s: %s; what needs more is two rows", name, deep, most, how, condition.Flatter)
+		}
+	}
+	return "/rows", "the rows that list fields are joined deeper than a rule may nest: give fewer rows a list of fields"
+}
+
+// boundsFault says why core refuses the scope of an action of res at its worst ([Plan.Worst]), and where: the row or the input that nests too deep, else the rows,
+// with the action; or "": what saves is never refused at run time for its size. Every action of the closed domain is counted: the operations, the declared actions and the scope actions.
+func boundsFault(cat App, res model.Resource, t Table) (ptr, msg string) {
 	p := Compile(cat, res, t)
 	if p.Closed != "" {
-		return p.Closed
+		return "/rows", p.Closed
 	}
 	for _, a := range actions(res) {
 		if a == "read" { // the name of a case, never of a request
 			continue
 		}
 		if _, _, err := p.Worst(a); err != nil {
-			return fmt.Sprintf("the action %s: %v", a, err)
+			if errors.Is(err, model.ErrTooNested) {
+				return tooDeep(t)
+			}
+			return "/rows", fmt.Sprintf("the action %s: %v", a, err)
 		}
 	}
-	return ""
+	return "", ""
 }
 
 // FieldsOf lists the fields of r as a condition reads them: its vocabulary (the system columns, then the declared fields and the edges;

@@ -2058,3 +2058,18 @@ func TestWhatIsTooLongForMCPNamesWhatFits(t *testing.T) {
 		}
 	}
 }
+
+// TestTheWordsOfARuleSayHowDeepItNests: whoever writes a rule or a flow from the catalogue reads how deep a condition may nest before the save refuses it.
+func TestTheWordsOfARuleSayHowDeepItNests(t *testing.T) {
+	t.Parallel()
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}}))
+	after(t, ts.Close)
+	for _, resource := range []string{"decision_version", "flow_version"} {
+		_, _, page := hdo(t, "GET", ts.URL+"/catalogue.json?resource="+resource, "")
+		for _, want := range []string{fmt.Sprintf("nest at most %d deep in a flow", model.MaxScopeDepth), "at most 2 in the when of a row", "at most 3 in the where of an input"} {
+			if !strings.Contains(page, want) {
+				t.Errorf("the page of %s does not say %q", resource, want)
+			}
+		}
+	}
+}

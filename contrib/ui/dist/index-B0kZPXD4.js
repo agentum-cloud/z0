@@ -10,6 +10,7 @@ Error generating stack: `+e.message+`
 You come in as an AI and never as me: at {address}/mcp, or with a key of the kind “agent” that I make for you. If you have neither yet, stop and ask me for it, and never for my password. How that is done: {way} and {key}
 How a rule is written and saved: {how}
 Read first what there is, at /catalogue.json?resource={resource}.
+Nest the conditions of each line at most two deep, an “any” in an “all”; what needs more is two lines.
 Save it as a new version of the rule and stop there. Do not put it in force: I read it in the app and do that myself.
 Then tell me in everyday words who may do what, and what nobody may.
 

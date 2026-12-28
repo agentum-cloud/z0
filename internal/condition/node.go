@@ -279,13 +279,16 @@ func ident(s string) bool {
 	return true
 }
 
+// Flatter is how a condition that nests too deep is written with fewer levels, for the refusal of one.
+const Flatter = "an all in an all is one all, and a not over an all is an any of the opposites (ne for eq)"
+
 // group builds an all, an any or a not; h is its member and depth the groups above it.
 func (b *builder) group(h Member, depth int) Node {
 	b.f.push(h.Name)
 	defer b.f.pop()
 	depth++
 	if depth > model.MaxScopeDepth {
-		b.f.add(FaultTooDeep, "groups nest deeper than %d levels", model.MaxScopeDepth)
+		b.f.add(FaultTooDeep, "all, any and not nest deeper than %d levels: %s", model.MaxScopeDepth, Flatter)
 		return Node{}
 	}
 	n := Node{Atom: Atom{Op: model.Cmp(h.Name)}}

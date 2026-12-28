@@ -1,6 +1,6 @@
 {
   "z0_decision_table": {
-    "description": "A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. docs/policy.md has the whole grammar.",
+    "description": "A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. In a permission table the when of a row nests all, any and not at most 2 deep, as {\"all\": [<a>, {\"any\": [<b>, <c>]}]}, and 1 where the row lists fields: what needs more is two rows. The where of an input nests at most 3 deep. docs/policy.md has the whole grammar.",
     "type": "object",
     "required": ["hit", "outputs", "rows"],
     "additionalProperties": false,

@@ -888,7 +888,9 @@ So any `$request.token` atom, whatever it tests, silences `person_not_direct`: i
 - two operators in one node, and an unknown member (`unknown_key`): `neq`, `nin`, `nor` (a `not` takes one condition), and `exists` (the node is gone);
 - an empty group or list, and an `in` or `not_in` of over 200 values;
 - a list, an object or `null` as a value (but the `null` of an `eq` or a `ne`);
-- a nesting deeper than 4, and more than 327 nodes.
+- more than 327 nodes, and a nesting deeper than its place takes: 4 in a flow, 3 in the `where` of an input.
+  The `when` of a row takes 2, as `{"all": [a, {"any": [b, c]}]}`, and 1 where the row lists `fields`, for the rows are joined under levels of their own.
+  To write one flatter: an `all` in an `all` is one `all`, a `not` over an `all` is an `any` of the opposites, and what needs more is two rows. The refusal says so, and names the row or the input.
 
 There is no function but the four operations, the aggregates and the built-in functions above (an app adds none), and no expression language.
 Any other computed value is the output of a step of a flow, a `Generated()` field or a Hook, and the condition compares it.

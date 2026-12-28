@@ -176,8 +176,8 @@ func checkTableDoc(cat App, resource string, data []byte, read func([]byte) (con
 		}
 		return t, f.err()
 	}
-	if msg := boundsFault(cat, res, t.Table); msg != "" {
-		f.add("/rows", FaultTooMany, "%s", msg)
+	if ptr, msg := boundsFault(cat, res, t.Table); msg != "" {
+		f.add(ptr, FaultTooMany, "%s", msg)
 	}
 	return t, f.err()
 }

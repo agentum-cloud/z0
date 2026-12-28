@@ -351,7 +351,89 @@ func TestBoundsATableAtTheBoundsOfAnActionSaves(t *testing.T) {
 	}
 	// nesting past core's depth for an action is refused too
 	own := `{"field":"amount","gt":0}`
-	if err := CheckOnly(item, "item", TableJSON("", RowJSON("r1", "allow", listAll+`,{"any":[{"all":[{"any":[`+own+`]}]}]}`), RowJSON("r2", "allow", listAll+","+own))); err == nil || !strings.Contains(err.Error(), "the action list:") {
+	if err := CheckOnly(item, "item", TableJSON("", RowJSON("r1", "allow", listAll+`,{"any":[{"all":[{"any":[`+own+`]}]}]}`), RowJSON("r2", "allow", listAll+","+own))); err == nil || !strings.Contains(err.Error(), `the row "r1" nests 4 deep`) {
 		t.Fatalf("five levels: %v", err)
+	}
+}
+
+// A row that nests too deep is refused with how to write it flatter, and written so it is saved. (The rows of a table are joined under two levels of their own, so
+// the four of a tree leave two to each: this row of three is one an AI wrote.)
+func TestARowTooDeepSaysHowToWriteItFlatter(t *testing.T) {
+	t.Parallel()
+	a := newJudged(t)
+	var d string
+	a.opened(func() { d = a.decision("refunds-access", "refund") })
+	save := func(rows ...string) (int, string) {
+		t.Helper()
+		a.open.Store(true)
+		defer a.open.Store(false)
+		others := row("stays", "deny", `{"all":[`+actionIn(`"patch","delete"`)+`,{"field":"$old.status","eq":"approved"}]}`) + "," +
+			row("over-100", "deny", `{"all":[`+actionIn(`"approve"`)+`,{"field":"amount","gt":100}]}`) + "," + row("owners", "allow", `{"field":"$actor.owner","eq":true}`)
+		status, text, _ := send(t, "ann", "POST", a.url+"/decision_versions", `{"decision_id":"`+d+`","table":`+permTable("", strings.Join(rows, ",")+","+others)+`}`)
+		return status, text
+	}
+	const robot, approve = `{"field":"$actor.id","eq":"flow"}`, `{"field":"$request.action","eq":"approve"}`
+	status, text := save(row("a-person-decides", "deny", `{"all":[`+actionIn(`"approve","patch"`)+`,{"field":"$request.kind","ne":"person"},{"not":{"all":[`+approve+`,`+robot+`]}}]}`))
+	if status != 422 {
+		t.Fatalf("%d %s", status, text)
+	}
+	for _, want := range []string{`at "/rows/0/when"`, `"a-person-decides" nests 3 deep`, "at most 2", "two rows", `{"all": [`} {
+		if !strings.Contains(strings.ReplaceAll(text, `\"`, `"`), want) {
+			t.Errorf("the refusal lacks %q: %s", want, text)
+		}
+	}
+	// the opposites in an any; and two rows
+	for name, rows := range map[string][]string{
+		"an any": {row("a-person-decides", "deny", `{"all":[`+actionIn(`"approve","patch"`)+`,{"field":"$request.kind","ne":"person"},{"any":[{"field":"$request.action","ne":"approve"},{"field":"$actor.id","ne":"flow"}]}]}`)},
+		"two rows": {row("a-person-patches", "deny", `{"all":[`+actionIn(`"patch"`)+`,{"field":"$request.kind","ne":"person"}]}`),
+			row("a-person-or-the-flow-approves", "deny", `{"all":[`+approve+`,{"field":"$request.kind","ne":"person"},{"field":"$actor.id","ne":"flow"}]}`)},
+	} {
+		if status, text := save(rows...); status != 201 {
+			t.Errorf("%s: %d %s", name, status, text)
+		}
+	}
+}
+
+// The refusal names the row or the input that is too deep, wherever it stands, with the bound that holds there: an input has one level more than a row.
+func TestWhatIsTooDeepIsNamed(t *testing.T) {
+	t.Parallel()
+	cat := itemCatalogue(t)
+	nest := func(n int, atom string) string {
+		return strings.Repeat(`{"all":[{"field":"id","ne":null},{"any":[`, n/2) + strings.Repeat(`{"any":[`, n%2) + atom + strings.Repeat(`]}`, n%2) + strings.Repeat(`]}]}`, n/2)
+	}
+	const label = `{"field":"label","eq":"a"},{"field":"label","eq":"b"}`
+	flat := RowJSON("flat", "allow", `{"field":"label","eq":"x"}`)
+	deny := func(key, when string) string {
+		return `{"key":"` + key + `","when":` + when + `,"then":{"effect":"deny"}}`
+	}
+	lists := func(key, field, when string) string {
+		return `{"key":"` + key + `","when":` + when + `,"then":{"effect":"allow","fields":["` + field + `"]}}`
+	}
+	other := deny("other", `{"field":"label","eq":"y"}`)
+	input := func(n int) string {
+		return `"inputs":[{"name":"few","value":{"count":{"resource":"item"}}},{"name":"many","value":{"count":{"resource":"item","where":` + nest(n, label) + `}}}],`
+	}
+	reads := RowJSON("reads", "deny", `{"field":"$input.many","gt":3}`)
+	for name, c := range map[string]struct {
+		doc  string
+		says []string // none: it is saved
+	}{
+		"a row of 2": {TableJSON("", flat, other, deny("deep", nest(2, label))), nil},
+		"a row of 3": {TableJSON("", flat, other, deny("deep", nest(3, label))), []string{`"/rows/2/when"`, `the row "deep" nests 3 deep`, "at most 2"}},
+		"the first of the rows that list fields": {`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"rows":[` + strings.Join([]string{flat, other,
+			lists("one", "label", nest(2, label)), lists("two", "stage", nest(2, label))}, ",") + `]}`, []string{`"/rows/2/when"`, `the row "one", which lists fields, nests 2 deep`, "at most 1"}},
+		"the where of an input of 3": {TableJSON(input(3), flat, reads), nil},
+		"the where of an input of 4": {TableJSON(input(4), flat, reads), []string{`"/inputs/1/value"`, `the input "many" nests 4 deep`, "at most 3"}},
+	} {
+		err := CheckOnly(cat, "item", c.doc)
+		if (err == nil) != (c.says == nil) {
+			t.Errorf("%s: %v", name, err)
+			continue
+		}
+		for _, want := range c.says {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("%s: %v, want %q in it", name, err, want)
+			}
+		}
 	}
 }
