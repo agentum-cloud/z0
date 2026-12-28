@@ -6,7 +6,7 @@
 import { Check, CircleDashed, CircleHelp, CircleStop, Clock, Play, Undo2, X } from 'lucide-react'
 import { type ReactNode, use, useEffect, useMemo, useState, useSyncExternalStore } from 'react'
 import { ActionMenu, FOOT, useRunning } from '../components/actions'
-import { Actors, Id } from '../components/actor'
+import { Actors, Chain, Id, useNamed } from '../components/actor'
 import { Link } from '../components/link'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { ToRule } from '../components/refused'
@@ -504,16 +504,23 @@ function Timeline({ about, waits, more, title }: { about: About; waits: readonly
   )
 }
 
+/** What whoever started a run acted through. */
+function viaOf(run: Doc): readonly string[] {
+  const via = member(run, 'started_via')
+  return Array.isArray(via) ? via.filter((id) => typeof id === 'string') : []
+}
+
 /** Whoever or whatever started a run. */
 function Started({ run }: { run: Doc }) {
   const by = textOf(run, 'started_by')
-  const via = member(run, 'started_via')
+  const via = viaOf(run)
+  const named = useNamed()
   const at = timeText(textOf(run, 'created_at'))
   if (by === '') return t(textOf(run, 'due_at') !== '' ? 'run.started-due' : isTold(run, 'started_by') ? 'run.started-itself' : 'run.started-bare', { at })
   return (
     <>
       {t('run.started', { at })} <Id part={who(by)} />
-      {Array.isArray(via) && via.length > 0 && `, ${t('actor.through-some')}`}
+      {named(who(by)).isFlow === true ? <Chain by={who(by)} through={via} /> : via.length > 0 && `, ${t('actor.through-some')}`}
     </>
   )
 }
@@ -550,7 +557,7 @@ function useRun({ run: first, version, steps, waits, paths, more }: RunRead, run
   const terms = useFlowTerms(useMemo(() => (definition === undefined ? NONE : [definition]), [definition]))
   const parts = useMemo((): RunParts => ({ run, definition, steps: stepsOf(definition), tries: triesOf((seen(steps) ?? NONE).map(stepRowOf)), seen: steps.state === 'is', more, waitsAt: textOf((seen(waits) ?? NONE).find((wait) => textOf(wait, 'status') === 'waiting') ?? NOTHING, 'node') }), [run, definition, steps, waits, more])
   const names = useRecordNames(useMemo(() => refsIn(run, parts, terms, resource, seen(waits) ?? NONE), [run, parts, terms, resource, waits]), paths)
-  const people = useMemo(() => [textOf(first, 'started_by'), ...(seen(steps) ?? NONE).map((doc) => textOf(doc, 'settled_by'))].filter((id) => id !== '').map(who), [first, steps])
+  const people = useMemo(() => [textOf(first, 'started_by'), ...(seen(steps) ?? NONE).map((doc) => textOf(doc, 'settled_by')), ...viaOf(first)].filter((id) => id !== '').map(who), [first, steps])
   return { parts, terms, names, resource, people }
 }
 const NOTHING = {}

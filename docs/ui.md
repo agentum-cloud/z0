@@ -205,6 +205,7 @@ Where [the trail keeps no value](audit.md#hidden-fields) of one side, as of what
 
 What an agent did for somebody names the agent, "Lan, through the agent Claude", where the rules let the reader read its name, and else says "through an agent".
 With the rule that `contrib/identity` brings, a key is shown to the person it was made for and to nobody else, not even an owner.
+What a flow did names the flow and whoever began it: "The flow Follow-up, begun by you". What that person began it through is "through Claude", or "through a program" where the reader may not read its name.
 
 The page of anybody else asks for nothing and does not say that there is a trail. A value stands there only when the page shows the person that field too, and a long text, a file or another record is said by the name of its field.
 

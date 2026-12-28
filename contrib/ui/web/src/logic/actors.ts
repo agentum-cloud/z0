@@ -31,6 +31,8 @@ export interface Called {
   readonly start: string
   /** It is the name of somebody or something, and not a word such as "you". */
   readonly isName?: boolean
+  /** It is a flow, which acts for whoever began it. */
+  readonly isFlow?: boolean
 }
 export type Names = (part: IdPart) => Called
 
@@ -100,7 +102,7 @@ export function useNames(parts: readonly IdPart[]): Names {
       const from = kind === 'who' ? (others.has(id) ? actors : []) : list !== undefined ? [list] : []
       const found = from.map((path) => ({ path, label: labelOf(labels, path, id) }))
       const known = found.find(({ label }) => label.state === 'known')
-      if (known?.label.state === 'known') return { state: 'known', isName: true, ...(kind === 'who' && pathOf({ href: known.path, id }).startsWith('/flows/') ? both('actor.flow', { name: known.label.text }) : same(known.label.text)) }
+      if (known?.label.state === 'known') return { state: 'known', isName: true, ...(kind === 'who' && pathOf({ href: known.path, id }).startsWith('/flows/') ? { isFlow: true, ...both('actor.flow', { name: known.label.text }) } : same(known.label.text)) }
       if ((kind === 'who' && others.has(id) && waits) || found.some(({ label }) => label.state === 'pending')) return { state: 'pending', ...same(t('actor.pending')) }
       return { state: 'unseen', ...(kind === 'who' ? both('actor.unseen') : same(t('actor.record', { id: id.slice(0, SHORT) }))) }
     }
@@ -118,7 +120,7 @@ export function useNames(parts: readonly IdPart[]): Names {
       if (one.state !== 'known' || (named.get(look(one.text))?.size ?? 0) < 2) return one
       // (two ids that are no UUID, as two addresses of one host, are numbered: the first characters of both are the same)
       const id = UUID.test(part.text) ? part.text.slice(0, SHORT) : String([...(named.get(look(one.text)) ?? [])].indexOf(part.text) + 1)
-      return { state: 'known', isName: true, text: t('actor.twice', { name: one.text, id }), start: t('actor.twice', { name: one.start, id }) }
+      return { ...one, isName: true, text: t('actor.twice', { name: one.text, id }), start: t('actor.twice', { name: one.start, id }) }
     }
   }, [me, others, actors, labels, catalogue, parts])
 }

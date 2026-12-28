@@ -212,6 +212,33 @@ describe('the trail of a record', () => {
     }
   })
 
+  it('names whoever began a flow, and calls nobody an agent of whom it does not know it', async () => {
+    const [KEY, FLOW, OUTER] = ['cccccccc-1111-4000-8000-000000000000', 'dddddddd-1111-4000-8000-000000000000', 'eeeeeeee-1111-4000-8000-000000000000']
+    const lists = [['user', '/users'], ['api_key', '/api_keys'], ['flow', '/flows']] as const
+    const flowed = (mayRead: readonly string[], rows: readonly Record<string, unknown>[]) => (asked: Asked): Answer => {
+      if (asked.path === '/catalogue.json') return { body: { resources: lists.map(([name]) => ({ name, actor: true })), operations: lists.map(([resource, path]) => ({ id: `list_${resource}`, name: 'list', resource, path })) } }
+      const names = { '/api_keys': [{ id: KEY, name: 'Claude' }], '/flows': [{ id: FLOW, name: 'Follow-up' }, { id: OUTER, name: 'Month end' }] }[asked.path]
+      return names === undefined ? kept(rows)(asked) : collectionOf(asked.path, [{ name: 'name', type: 'string' }], mayRead.includes(asked.path) ? names : [])
+    }
+    const did = (by: string, ...via: readonly string[]) => entry(3, { op: 'patch', action: 'pay', created_by: by, created_kind: 'service', created_via: via.join('\u001e') })
+    const all = ['/audits', '/users', '/api_keys', '/flows']
+    for (const [mayRead, one, said] of [
+      [all, did(FLOW, ME), /^Pay · The flow Follow-up, begun by you, \w/],
+      [all, did(FLOW, BOB), /^Pay · The flow Follow-up, begun by Bob, \w/],
+      [all, did(FLOW, KEY, BOB, OUTER), /^Pay · The flow Follow-up, begun by the flow Month end, begun by Bob, through Claude, \w/],
+      [['/flows'], did(FLOW, KEY, BOB), /^Pay · The flow Follow-up, begun by Bob, through a program, \w/],
+      [[], did(FLOW, BOB), /^Pay · Somebody you may not see, through Bob, \w/],
+      [all, did(BOB, KEY), /^Pay · Bob, through Claude, \w/],
+      [all, did(FLOW), /^Pay · The flow Follow-up, (?!begun|through)\w/],
+    ] as const) {
+      open(flowed(mayRead, [one]), all)
+      const list = await screen.findByRole('list', { name: 'What happened' })
+      await waitFor(() => { expect(within(list).getByRole('listitem').textContent).toMatch(said) })
+      expect(list.textContent).not.toContain('agent')
+      cleanup()
+    }
+  })
+
   it('says in words that a side of a change is hidden', async () => {
     const hidden = { changed: true }
     open(kept([entry(3, { op: 'patch', action: 'pay', changes: { status: [hidden, 'paid'], total: [10, hidden] } }), entry(2, { op: 'patch', changes: { status: [hidden, null], total: hidden } })]), ['/audits', '/users'])

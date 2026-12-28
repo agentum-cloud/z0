@@ -14,6 +14,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The links in what `z0 init` writes (`README.md`, `deploy.go`, `.env.example`) go to the documents of the release that made the application, as those of the screens do, and no longer to the newest.
 - A check that the program does not declare is said in words at the start, "is not declared: a write that does not meet it is refused", where the warning named a type of Go.
 
+### Fixed
+
+- "What happened to this record" names whoever began a flow: "The flow Follow-up, begun by you", where it said "through the agent you". The page of a run says the same of a run that another flow started, and only an agent is called one.
+
 ### Database
 
 - **One migration for every application**: `migrate diff` adds a check to `approval_requests`, to `signing_keys` and `mfa` of `contrib/identity`, to `mails` of `contrib/mail`, and to each table of yours with a `Secret()`. No value is touched, and what z0 has sealed passes.

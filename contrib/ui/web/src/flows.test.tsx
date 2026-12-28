@@ -282,6 +282,14 @@ describe('what this person may not see', () => {
     }
   })
 
+  it('names whoever began the flow that started it, and an agent only where a person acted through one', async () => {
+    open(PAGE, { run: run({ started_by: FLOW, started_via: [KIM] }), steps: refused })
+    await says(/by the flow Small quotes, begun by Kim · /)
+    cleanup()
+    open(PAGE, { run: run({ started_via: [uuid(70)] }), steps: refused })
+    await says(/by Kim, through an agent · /)
+  })
+
   it('is not said where there is nothing', async () => {
     open(PAGE, { run: run({ flow_id: null, record_id: null, input: null, due_at: LONG_AGO, started_by: null, _controls: { patch: { method: 'PATCH', href: PAGE, type: 'application/merge-patch+json' } } }), steps: refused })
     await says('It names no flow')
