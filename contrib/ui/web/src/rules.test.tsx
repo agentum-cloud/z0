@@ -207,6 +207,21 @@ describe('a rule', () => {
     await waitFor(() => { expect(main()).toContain('Over 20null_unguarded: look') })
   })
 
+  it('begins a sentence with a capital, and a name, an address or an id with the letters it has', async () => {
+    const people = [{ id: BOB, name: 'bob@example.test' }]
+    const of = tableOf(allow('bob', { all: [asks('approve'), { field: '$actor.id', eq: BOB }] }), allow('both', { all: [asks('approve'), { field: '$actor.id', in: [BOB, STRANGER] }] }), allow('everybody', asks('get')))
+    open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, of)], answers: (a) => (a.path === '/users' ? collectionOf('/users', [{ name: 'name', type: 'string', title: true }], people) : undefined) })
+    const allowed = await part('Allowed when')
+    await waitFor(() => { expect(allowed.textContent).toContain('bob@example.test asks to approve a quote') })
+    const lines = [...allowed.querySelectorAll('dd > p:first-child')]
+    // (the capital is drawn by the style, so that the text stays what it is)
+    expect(lines.map((line) => [line.textContent, line.classList.contains('first-letter:uppercase')])).toEqual([
+      ['bob@example.test asks to approve a quote', false],
+      ['bob@example.test or somebody you may not see asks to approve a quote', false],
+      ['somebody asks to open a quote', true],
+    ])
+  })
+
   it('shows a part it has no words for as it is written, beside the words of the rest', async () => {
     const odd = tableOf(deny('odd', { all: [asks('approve'), { field: 'discount_pct', sounds_like: 'ten' }] }), reads)
     open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, odd)] })
@@ -680,7 +695,7 @@ describe('nobody approves what they were not shown', () => {
 
   it('two people they may not see are not one', async () => {
     const page = await shows(of({ field: '$actor.id', eq: STRANGER }), of({ field: '$actor.id', eq: STRANGER_TOO }))
-    expect([page.now, page.after].map((side) => side.replace('Refused when', ''))).toEqual(['somebody you may not see asks to approve a quote', 'another person you may not see asks to approve a quote'])
+    expect([page.now, page.after].map((side) => side.replace('Refused when', ''))).toEqual(['Somebody you may not see asks to approve a quote', 'Another person you may not see asks to approve a quote'])
   })
 
   it('has a yes where somebody they may not see is on both sides and what changes is not them', async () => {

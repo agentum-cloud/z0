@@ -51,6 +51,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   The Principal of a person's own login has the claim `key_scopes`, the scopes that a key of it may have.
 - z0 UI: Rules lists first what waits to be put in force, then the rules of the application's own resources, then the rest ([docs/ui.md](docs/ui.md#rules-and-approvals)). They stood in one list by their names.
 
+### Fixed
+
+- z0 UI: a name, an address or an id that begins a sentence of a rule keeps its letters: "bob@example.com asks to approve", where it was "Bob@example.com".
+
 ### Database
 
 - `contrib/audit`: the function `z0_audit()` changed. Print `audit.SQL` again and apply it as a migration (`go run ./z0/trail` in what `z0 init` makes); no table changes and no row is rewritten. Until then the trail goes on as before, with the rows of v0.9.0, and each start says that the function is another than this release prints ([docs/audit.md](docs/audit.md#what-the-start-says)).

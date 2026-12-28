@@ -51,6 +51,24 @@ function pieceOf(part: Part): ReactNode {
 /** A sentence, with what is compared in bold and whoever it names by name. */
 export const Sentence = ({ of }: { of: Phrase }) => createElement(Fragment, null, ...of.map(pieceOf))
 
+/** A sentence that stands alone. A word of ours begins it with a capital, and the name, the address or the id of somebody with the letters it has. */
+function Line({ of }: { of: Phrase }) {
+  const [first, ...rest] = of
+  if (typeof first === 'object' && (first.kind === 'who' || first.kind === 'record')) {
+    return (
+      <p>
+        <Id part={first} start />
+        <Sentence of={rest} />
+      </p>
+    )
+  }
+  return (
+    <p className={typeof first === 'string' || first?.kind === 'input' ? 'first-letter:uppercase' : undefined}>
+      <Sentence of={of} />
+    </p>
+  )
+}
+
 const NONE: readonly never[] = []
 
 /**
@@ -99,12 +117,6 @@ export const Notes = ({ of }: { of: readonly Note[] }) =>
       <Sentence of={note.words} />
     </p>
   ))
-
-const Words = ({ row }: { row: RowWords }) => (
-  <p className="first-letter:uppercase">
-    <Sentence of={row.words} />
-  </p>
-)
 
 const ICONS = { deny: Ban, allow: Check, gives: ListChecks, step: Footprints }
 
@@ -155,7 +167,7 @@ function Rows({ rows, effect, notes }: { rows: readonly RowWords[]; effect: RowW
                 <bdi>{row.name}</bdi>
               </dt>
               <dd className="flex min-w-0 flex-col gap-1 wrap-anywhere">
-                <Words row={row} />
+                <Line of={row.words} />
                 <Notes of={notes.get(row.key) ?? NONE} />
               </dd>
             </div>
@@ -263,7 +275,7 @@ function Side({ of, row, when, notes, place }: { of: Difference['of']; row: RowW
           </span>
         )}
       </p>
-      {row === undefined ? <p>{t(`${of}.${when === 'now' ? 'not-yet' : 'no-more'}`)}</p> : <Words row={row} />}
+      {row === undefined ? <p>{t(`${of}.${when === 'now' ? 'not-yet' : 'no-more'}`)}</p> : <Line of={row.words} />}
       {place !== undefined && <p>{place}</p>}
       <Notes of={notes} />
     </div>
@@ -308,7 +320,7 @@ export function DifferenceOf({ of: { resource, of, change, names, shown } }: { o
               {(one.what === 'other' ? NONE : SIDES).map((when) => (
                 <div key={when} data-side={when === 'before' ? 'now' : 'after'} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'before' ? 'border-warning' : 'border-success')}>
                   <p className="text-xs text-muted-foreground">{t(when === 'before' ? 'rule.now' : 'rule.after')}</p>
-                  <p className="first-letter:uppercase">{one[when].length === 0 ? t('rule.nothing') : <Sentence of={one[when]} />}</p>
+                  <Line of={one[when].length === 0 ? [t('rule.nothing')] : one[when]} />
                 </div>
               ))}
               <div className="min-w-0 sm:col-span-2">

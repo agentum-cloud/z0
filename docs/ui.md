@@ -210,7 +210,7 @@ The permission tables of the application are "Rules", in the group "System" of t
 First stand those with a version that waits to be put in force, then those of the application's own resources, which its menu has outside "System", then "The rest of the app".
 
 **A rule is read as sentences.** Its page says when it refuses, then when it allows, and that everything else is refused. The order of the rows in a table does not matter, because a refusal wins.
-A row is its key in words and what its conditions say: "Somebody asks to approve a quote whose discount is above 10, with fewer than 1 vote".
+A row is its key in words and what its conditions say: "Somebody asks to approve a quote whose discount is above 10, with fewer than 1 vote". A name, an address or an id that begins a sentence keeps its letters: "bob@example.com asks to approve a quote".
 
 - **A count** of the records of who asks says what they are: "a person who is one of the staff members", with the field that names them in a line below. One of the records of the record says what it has: "with no quote line of its own".
   What else an input is stands once on the page, under the first line that calls it by its name: "votes: approvals by people who neither asked for it nor wrote the quote". Under the lines it says what becomes of one that cannot be answered.
