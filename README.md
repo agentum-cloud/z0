@@ -129,6 +129,31 @@ Under both stand the screens: lists, forms and approvals, on a desk and a phone.
 | **[A door for AI](docs/mcp.md)** | An MCP server with two tools, `open` and `run`. Each record says what this caller may do with it now |
 | **[A web API](docs/schema.md)** | OpenAPI 3.1, for any website, phone app or program |
 
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/rules-still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/rules-still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/rules-dark.webp">
+  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/rules-light.webp" width="413" alt="Change a rule while the app runs. Lan tells her AI: let Bob approve invoices up to 100. She reads what changes and puts it in force, and Bob has the button Approve.">
+</picture>
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/trail-still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/trail-still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/trail-dark.webp">
+  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/trail-light.webp" width="413" alt="See who did what, person or AI. The page of an invoice says that Bob approved it, and that it was made by Bob through an agent.">
+</picture>
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/sign-in-still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/sign-in-still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/sign-in-dark.webp">
+  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/sign-in-light.webp" width="413" alt="People, AI and programs sign in to the same app. Bob comes by the link of an invitation, Claude Code with Bob&#39;s yes, and a program with a key.">
+</picture>
+<picture>
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/workflow-still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/workflow-still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/workflow-dark.webp">
+  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/workflow-light.webp" width="413" alt="A workflow waits for days and survives a restart. It waits for an invoice until 31 December; the app is started again, and it waits still.">
+</picture>
+
 ## How much code is that?
 
 Our [example ERP](examples/erp/README.md) runs twenty business cases, from quotes to payroll, on **1,264 lines of Go, 138 of SQL and
