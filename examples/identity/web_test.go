@@ -44,6 +44,9 @@ func webSeed() []byte {
 	} {
 		out = append(out, `{"name":"test-`+resource+`","resource":"`+resource+`","extend":true,"table":{"rows":`+rows+`}}`)
 	}
+	// an application that asks for more than who the person is, for the page of the consent
+	out = append(out, `{"name":"assistant","resource":"oauth_client","record":{"client_id":"assistant","source":"static","name":"Notes assistant","redirect_uris":["http://localhost:3000/callback"],
+		"allowed_scopes":"openid notes:list notes:read notes:create notes:patch sessions:list","kind_ceiling":"agent"}}`)
 	return []byte("[" + strings.Join(out, ",") + "]")
 }
 

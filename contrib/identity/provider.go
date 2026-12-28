@@ -193,9 +193,6 @@ func otpauthLink(s string) template.URL {
 	return template.URL(s) // #nosec G203 -- an otpauth address the module made, and only that scheme
 }
 
-// scopeWords says a scope in words where the module knows it; any other scope is shown by its name.
-var scopeWords = map[string]string{"openid": "know who you are", "email": "see your email address", "offline_access": "stay connected when you are away"}
-
 func (m *Identity) render(w http.ResponseWriter, status int, name string, data any) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -260,6 +257,7 @@ type Page struct {
 	Locked           bool     // mfa: ask for a recovery code
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
 	Scopes, Audience []string // consent: the scopes in words and the addresses the token is for
+	Reaches          bool     // consent: a scope of the application is among them, which lets the client at what the person can reach, what others made too
 	Lifetime         string   // consent: how long the consent and the tokens of it last, in words
 	Kind             string   // consent: the kind the page shows the consent at, posted back as the field kind (a form without it, or with another, shows the page again)
 	Mark             string   // consent: what the client was when the page was shown, posted back as the field mark: a form without it, or with another once its addresses or scopes have changed, shows the page again
@@ -371,16 +369,4 @@ func kindWords(ceiling string) string {
 		return "act as an assistant on your behalf"
 	}
 	return "act on your behalf"
-}
-
-func words(scopes []string) []string {
-	out := make([]string, len(scopes))
-	for i, s := range scopes {
-		if w, ok := scopeWords[s]; ok {
-			out[i] = w + " (" + s + ")"
-		} else {
-			out[i] = strings.TrimSpace(s)
-		}
-	}
-	return out
 }

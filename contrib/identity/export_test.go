@@ -182,6 +182,17 @@ func (m *Identity) SpyConsent(f func(z0.Principal)) {
 	m.alsoIn()
 }
 
+// SpyLists tells f of the resource of each question whether somebody may list it, then asks the rows as the module does.
+func (m *Identity) SpyLists(f func(resource string)) {
+	next := m.allowed
+	m.allowed = func(ctx context.Context, req z0.Request, who z0.Principal) error {
+		if req.Op == z0.OpList {
+			f(req.Resource)
+		}
+		return next(ctx, req, who)
+	}
+}
+
 // alsoIn makes the question put through a transaction (askIn, the account page's: it asks inside its read-only transaction) meet the double that
 // replaced m.allowed for the resources of the page (oauth_grant, oauth_client); any other question (an issue's, the session's) goes where it went.
 func (m *Identity) alsoIn() {

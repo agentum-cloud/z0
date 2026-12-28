@@ -58,6 +58,7 @@ type app struct {
 	Name        string // what the client calls itself: shown only when the rows let the person get the client (oauth_client_id)
 	Source      string // static (the operator's), api, dynamic or cimd: who made the client; as the name is
 	Scopes      []string
+	May         string // what they let, in words
 	ConsentKind string
 	GrantedAt   time.Time
 	LastUsedAt  *time.Time // the last time a token was issued or refreshed
@@ -223,9 +224,6 @@ var accountNotices = map[string]string{
 // Lone says the person's one second factor is one passkey: without it only a recovery code lets them in, or an administrator.
 func (p accountPage) Lone() bool { return len(p.Passkeys) == 1 && !p.Authenticator }
 
-// May is what the application may do, in words.
-func (a app) May() string { return strings.Join(words(a.Scopes), ", ") }
-
 // Assistant says the application acts as an agent and not as the person themselves.
 func (a app) Assistant() bool { return a.ConsentKind == string(z0.KindAgent) }
 
@@ -332,6 +330,10 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 	}); err != nil {
 		m.busyPage(w, err)
 		return
+	}
+	may := map[string]bool{}
+	for i, a := range pg.Apps {
+		pg.Apps[i].May = strings.Join(m.inWords(ctx, who, may, a.Scopes), ", ")
 	}
 	pg.CSRF = csrf(w, r)
 	w.Header().Set("Content-Security-Policy", accountCSP)

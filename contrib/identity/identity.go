@@ -57,6 +57,7 @@ type Identity struct {
 	invites   sync.Map                                       // the client_ids MailText was given: through one of them whoever is invited joins ([Identity.nobodyJoins])
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	paged     atomic.Bool                                    // the application's pages have the module's session (Session): the login takes a return address
+	uses      map[string]scopeUse                            // what each scope of the application lets, for its pages: made by bind, and only read after
 	tmpl      *template.Template                             // the module's pages, with its words (templates)
 	proofMu   sync.Mutex
 	proofVs   []z0.Verifier                                                 // every verifier of another provider [Identity.Linked] was given (under proofMu): the action link verifies the identity proof with each in turn; none until the first
@@ -113,6 +114,13 @@ func (m *Identity) bind(h z0.Host) error {
 	}
 	if !m.opt.scopesGiven {
 		m.opt.scopes = slices.DeleteFunc(slices.Clone(h.Scopes), func(s string) bool { return slices.Contains(userinfoScopes, s) })
+	}
+	if m.provider() { // only its pages say what a scope lets
+		uses, err := scopeUses(h.Schemas)
+		if err != nil {
+			return err
+		}
+		m.uses = uses
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	m.stop, m.done = stop, make(chan struct{})

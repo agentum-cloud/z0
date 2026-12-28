@@ -1689,6 +1689,15 @@ No script runs but one, allowed by its hash (see "Passkeys"): the passkey ceremo
 
 The consent page shows, in this order: the client's host and the host of the redirect address, then its name, the scopes in words, the resource, and what the token will be.
 
+**A scope in words** is what it lets, by the name your application gives the resource, with the exact scopes behind it: "read your invoices (invoices:list invoices:read)", "use “Approve” on your invoices (invoices:approve)".
+
+- The name is the title of the list in z0 UI: the `Comment() string` of the resource where that can be one, else its plural. A sentence is none, nor what is over 60 characters or begins with "a", "an", "the" or "your".
+- A scope that nothing explains stays as it is: one that a resource adds with `Scopes()`, and `routes:<ID>` of a route.
+- So does one of a resource that the person may not list, asked of the rules when the page is shown: the page names nothing that your application would not show them.
+- "Connected apps" on the page of the account says the same words.
+- **"Your" is what your rules let the person reach**: "delete your invoices" is every invoice for an owner who may delete them all. So under the list the page says: "It reaches what you can reach in Shop, also what others made." It is left out where the application asks for none of these scopes
+  (`Page.Reaches` in a page of your own).
+
 - **Of a client that the deploy or an owner added** it says that the client asks to sign the person in, where the scopes are no more than `openid` and `email`, and else to use their account in your application; and that whoever runs it added the client.
 - **Of any other** it says that the client asks to act on the person's behalf, as an assistant when its ceiling is `agent`.
 

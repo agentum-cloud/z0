@@ -363,10 +363,10 @@ export const RECORDS: readonly Screen[] = [
   { name: 'a stopped run', part: 'main', show: showStoppedRun },
 ]
 
-/** The address of an application that asks to act for the person: the client of the seed of examples/identity. */
-function application(): string {
+/** The address of an application that asks to act for the person: the client of the seed of examples/identity, or the one that these tests add, which asks for more. */
+function application(client = 'notes', scope = 'openid'): string {
   const challenge = createHash('sha256').update(randomUUID()).digest('base64url')
-  const asked = { response_type: 'code', client_id: 'notes', redirect_uri: 'http://localhost:3000/callback', scope: 'openid', state: 's', code_challenge: challenge, code_challenge_method: 'S256' }
+  const asked = { response_type: 'code', client_id: client, redirect_uri: 'http://localhost:3000/callback', scope, state: 's', code_challenge: challenge, code_challenge_method: 'S256' }
   return `/authorize?${new URLSearchParams(asked).toString()}`
 }
 
@@ -494,9 +494,10 @@ export const PAGES: readonly SignInPage[] = [
   {
     name: 'consent',
     show: async (page) => {
-      await page.goto(application())
+      await page.goto(application('assistant', 'openid notes:list notes:read notes:create notes:patch sessions:list'))
       await password(page, await person(page))
       await heading(page, 'Allow access?')
+      await expect(page.getByRole('listitem').filter({ hasText: 'read your notes (notes:list notes:read)' })).toBeVisible()
     },
   },
   {

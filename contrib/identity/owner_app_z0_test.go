@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -158,6 +159,9 @@ func TestAPersonSignsInThroughAnApplicationThatAnOwnerMade(t *testing.T) {
 				t.Errorf("%s: the page of the consent lacks %q: %s", mode, says, page.body)
 			}
 		}
+		if strings.Contains(page.body, "It reaches what") {
+			t.Errorf("%s: who only learns who the person is reaches nothing: %s", mode, page.body)
+		}
 		if strings.Contains(page.body, `id="self_registered"`) {
 			t.Errorf("%s: the page says that it made itself known: %s", mode, page.body)
 		}
@@ -175,6 +179,79 @@ func TestAPersonSignsInThroughAnApplicationThatAnOwnerMade(t *testing.T) {
 		if a = b.asks(t, phone, phoneCB, "openid"); codeAt(a, phoneCB) == "" {
 			t.Errorf("%s: a second time: %d %q", mode, a.code, a.to)
 		}
+	}
+}
+
+// The resources of the shop of the consent: what a person may list, called by a title with markup in it and by a sentence that is no title, and what she may not.
+type (
+	Bill   struct{ z0.Schema }
+	Tally  struct{ z0.Schema }
+	Layoff struct{ z0.Schema }
+)
+
+func (Bill) Fields() []z0.Field   { return []z0.Field{z0.String("name").MaxLen(20)} }
+func (Bill) Actions() []z0.Action { return []z0.Action{z0.Act("mark_paid").Input("name")} }
+func (Bill) Comment() string      { return "Bills <i>of</i> the shop" }
+func (Tally) Fields() []z0.Field  { return []z0.Field{z0.String("name").MaxLen(20)} }
+func (Tally) Comment() string     { return "One is made at night, for the day that was." }
+func (Layoff) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
+func (Layoff) Comment() string    { return "Layoffs of the spring" }
+
+// The page of the consent says what the application may do in words, by what the application calls its resources, each thing once with its exact scopes. Of a
+// resource that the person may not list it says the scope alone, and a name is never markup. The page of the account says the same of what was allowed.
+func TestThePageOfTheConsentSaysTheScopesInWords(t *testing.T) {
+	t.Parallel()
+	ddl := []string{notesDDL}
+	var entries []string
+	for res, table := range map[string]string{"bill": "bills", "tally": "tallies", "layoff": "layoffs"} {
+		ddl = append(ddl, strings.Replace(notesDDL, "TABLE notes", "TABLE "+table, 1))
+		if res != "layoff" {
+			entries = append(entries, tableOf(res, "", allowWhoMade))
+		}
+	}
+	_, plug := z0.WithPlugin(z0.Plugin{Name: "books", Schemas: []z0.Interface{Bill{}, Tally{}, Layoff{}}, Seed: []byte("[" + strings.Join(entries, ",") + "]")})
+	r, _ := openApp(t, identity.NewDB(t, nil, ddl...), true, []string{tableOf("note", "", allowWhoMade), webClient}, plug)
+	r.user(t, "ann@example.com")
+	const asked = "openid bills:list bills:read tallies:list bills:create bills:update bills:patch bills:delete bills:restore bills:erase bills:mark_paid notes:write layoffs:list"
+	made := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Phone","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"`+asked+`"}`, 201, "")
+	b := (&pagesRig{tokRig: r}).tab()
+	page, a := b.consents(t, b.signs(t, b.asks(t, s(made, "client_id"), phoneCB, asked), "ann@example.com"))
+	if codeAt(a, phoneCB) == "" {
+		t.Fatalf("the yes gives no code: %d %s", a.code, a.body)
+	}
+	const bills = "your bills &lt;i&gt;of&lt;/i&gt; the shop"
+	want := []string{"create " + bills + " (bills:create)", "delete " + bills + " (bills:delete)", "erase " + bills + " for good (bills:erase)", "read " + bills + " (bills:list bills:read)",
+		"use “Mark paid” on " + bills + " (bills:mark_paid)", "change " + bills + " (bills:patch bills:update)", "bring back " + bills + " that were deleted (bills:restore)",
+		"layoffs:list", "notes:write", "know who you are (openid)", "read your tallies (tallies:list)"}
+	var got []string
+	for _, li := range regexp.MustCompile(`<li>(.*?)</li>`).FindAllStringSubmatch(page.body, -1) {
+		got = append(got, li[1])
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the page says\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	if strings.Contains(page.body, "spring") {
+		t.Error("the page names what the person may not know of")
+	}
+	// one whose own list names a scope twice, and that asks for nothing by name, is told once; and the page of the account asks the rules once of a resource, however
+	// many applications there are
+	const reaches = "It reaches what you can reach in localhost, also what others made."
+	tablet := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Tablet","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"openid bills:read bills:list bills:read"}`, 201, "")
+	second, a := b.consents(t, b.asks(t, s(tablet, "client_id"), phoneCB, ""))
+	if codeAt(a, phoneCB) == "" || !strings.Contains(second.body, "<li>read "+bills+" (bills:list bills:read)</li>") {
+		t.Errorf("a scope that stands twice: %d %s", a.code, second.body)
+	}
+	if !strings.Contains(page.body, reaches) || !strings.Contains(second.body, reaches) {
+		t.Errorf("the page does not say %q", reaches)
+	}
+	asks := map[string]int{}
+	r.m.SpyLists(func(resource string) { asks[resource]++ })
+	account := b.open(t, "/account").body
+	if asks["bill"] != 1 || asks["layoff"] != 1 {
+		t.Errorf("the page of the account asked %v, want each resource once", asks)
+	}
+	if !strings.Contains(account, "It may "+strings.Join(want, ", ")+", as your assistant, at ") || strings.Contains(account, "spring") {
+		t.Errorf("the page of the account: %s", account)
 	}
 }
 

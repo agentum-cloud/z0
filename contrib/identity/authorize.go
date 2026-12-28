@@ -224,7 +224,7 @@ func (m *Identity) requestClient(w http.ResponseWriter, r *http.Request, q url.V
 // for none).
 func (m *Identity) grantable(c client, asked []string) []string {
 	if len(asked) == 0 {
-		return m.keptScopes(c, c.scopes)
+		asked = c.scopes
 	}
 	return slices.Compact(slices.Sorted(slices.Values(m.keptScopes(c, asked))))
 }
@@ -962,7 +962,7 @@ func (m *Identity) showConsent(w http.ResponseWriter, r *http.Request, id string
 	default:
 		acts = "use your account in " + m.appName()
 	}
-	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: acts, Scopes: words(scopes), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)), Mark: mark,
+	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: acts, Scopes: m.inWords(r.Context(), m.who(bs), map[string]bool{}, scopes), Reaches: slices.ContainsFunc(scopes, func(s string) bool { return scopeWords[s] == "" }), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)), Mark: mark,
 		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: !added, LocalOnly: c.source != sourceStatic && localOnly(c.redirects)})
 }
 
