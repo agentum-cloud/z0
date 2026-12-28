@@ -168,7 +168,7 @@ Now ask your coding agent there:
 > Read AGENTS.md. Add payments to invoices. Everyone signed in may read invoices and record a payment, but whoever wrote an invoice may
 > not record its payment. Prove both with a test.
 
-It saves the rule for payments and stops. Read it under Rules, and put it in force.
+It saves the rules and stops. Read them under Rules, and put them in force.
 
 [One small app](docs/start.md) goes on from here.
 
