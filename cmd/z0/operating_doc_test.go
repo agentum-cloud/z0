@@ -46,6 +46,7 @@ var sqlRunElsewhere = map[[2]string]string{
 	{"outbox.md", "ADD COLUMN handler text"}:            "for the tables of v0.3.0: internal/postgres runs it on them",
 	{"schema.md", "CREATE TABLE identity.password"}:     "the example of a module's own schema: internal/migrate runs it",
 	{"schema.md", "CREATE SCHEMA ledger"}:               "the example of a trigger: internal/migrate runs it, and a test of package z0",
+	{"operating.md", "ALTER COLUMN due DROP NOT NULL"}:  "for the tables of a newer version: TestTheTablesOfANewerVersionAreMadeToFit of package z0 runs it on them",
 	{"operating.md", "CREATE DATABASE shop OWNER shop"}: "it runs in no transaction: TestARunningApplicationIsTakenOver runs it",
 }
 

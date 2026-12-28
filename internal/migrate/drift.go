@@ -71,6 +71,7 @@ type Difference struct {
 	Table, Name string
 	Kind        Kind
 	Text        string
+	Err         error // why an object of a plugin's file could not be compared; nil for what was
 }
 
 // Drift compares the tables of rs, the table of the Idempotency-Keys and the extra tables, in

@@ -594,6 +594,108 @@ func TestCheckReadsADatabaseOfAnOlderRelease(t *testing.T) {
 	}
 }
 
+// The tables that are not migrated yet are a note beside the rules, in the words of the start that is refused for them, and no part of the exit code: a release
+// asks before its migration too. What the start only warns of is not said.
+func TestCheckNotesAMissingMigration(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
+	u := fromDDL(t, crewDDL(t))
+	runs(t, u, crew(crewNeeds, sailorTable, lookoutTable)).Close()
+	_, sql := WithPlugin(Plugin{Name: "rules", SQL: func([]Interface) (string, error) { return harbourRule, nil }})
+	fits, misses := []Option{crew(crewNeeds, sailorTable, lookoutTable)}, []Option{module("crew", []Interface{Sailor{}}, nil)} // the second lacks lookout, which has a table in force
+	check := func(opts ...Option) (int, string) {
+		t.Helper()
+		code, out, _ := lookOnly(t, u, "ann", []Interface{Harbour{}}, append([]Option{seedOf(harbourTable)}, opts...)...)
+		return code, out
+	}
+	const plain, note = "z0: check: this program fits the tables, and every rule and flow in force\n", "the tables are not those of this program, and the start is refused until they are: "
+	if code, out := check(fits...); code != 0 || out != plain {
+		t.Errorf("a database that is migrated: exit %d %q", code, out)
+	}
+	exec(t, u, `ALTER TABLE harbours ADD COLUMN extra text`) // which the start warns of
+	if code, out := check(fits...); code != 0 || out != plain {
+		t.Errorf("a column that is not declared: exit %d %q", code, out)
+	}
+	exec(t, u, `ALTER TABLE harbours DROP COLUMN n`, `DROP TABLE flow_tasks`)
+	three := []string{`column "n" of table "harbours" is missing`, `table "flow_tasks" is missing`, `the function harbour_rule of the plugin rules is missing`}
+	code, out := check(append(fits, sql)...)
+	if code != 0 || strings.Count(out, "\n") != 1 || !strings.HasPrefix(out, "z0: check: every rule and flow in force fits, but "+note) || strings.Contains(out, "extra") {
+		t.Errorf("before the migration: exit %d %q", code, out)
+	}
+	_, err := port(t, u, "ann", []Interface{Harbour{}}, append(fits, seedOf(harbourTable), sql)...)
+	for _, what := range three {
+		if !strings.Contains(out, what) || err == nil || !strings.Contains(err.Error(), what) {
+			t.Errorf("%q is not in the note %q, or not in the refusal of the start: %v", what, out, err)
+		}
+	}
+	// a rule that does not fit any more beside it: both are said, and the rule alone is the exit code
+	code, out = check(append(misses, sql)...)
+	if lines := strings.SplitAfter(out, "\n"); code != 1 || len(lines) != 3 || !strings.Contains(lines[0], `the table "lookouts" of "lookout"`) || !strings.HasPrefix(lines[1], "z0: check: beside that, "+note) {
+		t.Errorf("a rule and a migration: exit %d %q", code, out)
+	}
+	exec(t, u, `DROP TABLE flow_scans, flow_waits CASCADE`)
+	if code, out = check(append(fits, sql)...); code != 0 || strings.Count(out, " is missing") != 5 { // each is named, for what is to be done hangs on it
+		t.Errorf("five things: exit %d %q", code, out)
+	}
+	// (Z0_SCHEMA_CHECK=warn starts on all but the function)
+	var o, e syncBuffer
+	if code := run(t.Context(), []string{"check"}, envOf("DATABASE_URL", u, "Z0_OWNER", "ann", "Z0_SCHEMA_CHECK", "warn"), nil, &o, &e, []Interface{Harbour{}}, append(fits, seedOf(harbourTable), sql)...); code != 0 || strings.Count(o.String(), " is missing") != 1 || !strings.Contains(o.String(), "harbour_rule") {
+		t.Errorf("with Z0_SCHEMA_CHECK=warn: exit %d %q %q", code, o.String(), e.String())
+	}
+}
+
+// A version finds the tables of a newer one: the note names what tells one that lost something from one that lost nothing, and what docs/operating.md gives for the
+// second makes the older version start.
+func TestTheTablesOfANewerVersionAreMadeToFit(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
+	u := fromDDL(t, crewDDL(t))
+	_, sql := WithPlugin(Plugin{Name: "rules", SQL: func([]Interface) (string, error) { return harbourRule, nil }})
+	exec(t, u, harbourRule)
+	opts := []Option{seedOf(harbourTable), sql}
+	a, err := port(t, u, "ann", []Interface{Harbour{}}, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	exec(t, u, `ALTER TABLE harbours ADD COLUMN depth int NOT NULL`, strings.Replace(harbourRule, "RETURN NEW", "RETURN NULL", 1))
+	code, out, _ := lookOnly(t, u, "ann", []Interface{Harbour{}}, opts...)
+	added, other := `column "depth" of table "harbours" is not declared and is NOT NULL without a default`, `the function harbour_rule is not the one the plugin rules declares`
+	if code != 0 || !strings.Contains(out, added) || !strings.Contains(out, other) || strings.Contains(out, "is missing") {
+		t.Errorf("the tables of a newer version: exit %d %q", code, out)
+	}
+	const page, section = "docs/operating.md", "\n### The tables of a newer version\n"
+	exec(t, u, docBlock(t, page, section, "sql", "invoices", "harbours", "due", "depth"))
+	// what the shell of the page cuts out of `ddl`: from the first mark on
+	if cut := docBlock(t, page, section, "sh"); !strings.Contains(cut, "shop:1 ddl | sed -n '/^-- Z0:sql /,$p' |") {
+		t.Errorf("the page prints the SQL of the plugins by\n%s", cut)
+	}
+	var o, e syncBuffer
+	if code := run(t.Context(), []string{"ddl"}, envOf(), nil, &o, &e, []Interface{Harbour{}}, opts...); code != 0 {
+		t.Fatalf("ddl: %d %s", code, e.String())
+	}
+	_, rest, found := strings.Cut(o.String(), "\n-- Z0:sql ")
+	if !found || strings.Contains(rest, "CREATE TABLE") {
+		t.Fatalf("ddl has no part of the plugins behind the tables")
+	}
+	exec(t, u, "-- Z0:sql "+rest)
+	if code, out, _ := lookOnly(t, u, "ann", []Interface{Harbour{}}, opts...); code != 0 || strings.Contains(out, "but") {
+		t.Errorf("after the two: exit %d %q", code, out)
+	}
+	if _, err := port(t, u, "ann", []Interface{Harbour{}}, opts...); err != nil {
+		t.Errorf("the start: %v", err)
+	}
+}
+
+// vaultRule is the SQL of a plugin that has a schema of its own.
+const vaultRule = `CREATE SCHEMA IF NOT EXISTS vault;
+CREATE OR REPLACE FUNCTION vault.harbour_rule() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;
+CREATE OR REPLACE TRIGGER harbours_rule BEFORE INSERT ON harbours FOR EACH ROW EXECUTE FUNCTION vault.harbour_rule();
+`
+
+// harbourRule is the SQL of a plugin of the tests of check.
+const harbourRule = "CREATE OR REPLACE FUNCTION harbour_rule() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$;\n"
+
 func TestCheckOfANewDatabase(t *testing.T) {
 	t.Parallel()
 	u := scratch(t)
@@ -691,6 +793,40 @@ func TestCheckAsARoleThatMayOnlyRead(t *testing.T) {
 	if code, out, _ := lookAs(module("crew", []Interface{Sailor{}}, nil)); code != 1 || !strings.Contains(out, `no resource "lookout"`) {
 		t.Errorf("a role that may read, and a finding: exit %d %q", code, out)
 	}
+	// whether the tables are migrated needs a temporary table: a role that may make none is told that nobody looked, and the exit code stays that of the rules
+	exec(t, u, `DO $$ BEGIN EXECUTE format('REVOKE TEMPORARY ON DATABASE %I FROM PUBLIC', current_database()); END $$`, harbourRule)
+	_, sql := WithPlugin(Plugin{Name: "rules", SQL: func([]Interface) (string, error) { return harbourRule, nil }})
+	const unseen = "nobody looked whether the tables fit: for that the role needs TEMPORARY on the database"
+	if code, out, errs := lookAs(crew(crewNeeds, sailorTable, lookoutTable), sql); code != 0 || !strings.HasPrefix(out, "z0: check: every rule and flow in force fits, but "+unseen) || strings.Count(out, "\n") != 1 || errs != "" {
+		t.Errorf("a role with no TEMPORARY: exit %d %q %q", code, out, errs)
+	}
+	if code, out, _ := lookAs(module("crew", []Interface{Sailor{}}, nil), sql); code != 1 || !strings.Contains(out, `no resource "lookout"`) || !strings.Contains(out, unseen) {
+		t.Errorf("a role with no TEMPORARY, and a finding: exit %d %q", code, out)
+	}
+	exec(t, u, `DO $$ BEGIN EXECUTE format('GRANT TEMPORARY ON DATABASE %I TO PUBLIC', current_database()); END $$`, `ALTER ROLE `+reader+` SET default_transaction_read_only = on`)
+	if code, out, _ := lookAs(crew(crewNeeds, sailorTable, lookoutTable), sql); code != 0 || !strings.Contains(out, "nobody looked whether the tables fit: ") || !strings.Contains(out, "read-only transaction") || strings.Contains(out, "needs") {
+		t.Errorf("a role whose sessions only read: exit %d %q", code, out)
+	}
+	exec(t, u, `ALTER ROLE `+reader+` RESET default_transaction_read_only`)
+	if code, out, _ := lookAs(crew(crewNeeds, sailorTable, lookoutTable), sql); code != 0 || strings.Contains(out, "but") {
+		t.Errorf("a role that may only read, on tables that are migrated: exit %d %q", code, out)
+	}
+	// a plugin with a schema of its own, which the role may not use: tables that are migrated are never said to be others
+	exec(t, u, vaultRule)
+	_, vault := WithPlugin(Plugin{Name: "vault", SQL: func([]Interface) (string, error) { return vaultRule, nil }})
+	const needs = "for that the role needs TEMPORARY on the database, and USAGE on the schemas of the plugins (vault)"
+	if code, out, _ := lookAs(crew(crewNeeds, sailorTable, lookoutTable), vault); code != 0 || !strings.Contains(out, "but nobody looked whether the tables fit: "+needs) || strings.Contains(out, "those of this program") {
+		t.Errorf("a role that may not use the schema of a plugin: exit %d %q", code, out)
+	}
+	exec(t, u, `ALTER TABLE harbours RENAME COLUMN n TO m`)
+	if code, out, _ := lookAs(crew(crewNeeds, sailorTable, lookoutTable), vault); code != 0 || !strings.Contains(out, `column "n" of table "harbours" is missing; and nobody looked at all of them: `+needs) {
+		t.Errorf("the same, and a column that is missing: exit %d %q", code, out)
+	}
+	exec(t, u, `ALTER TABLE harbours RENAME COLUMN m TO n`, `GRANT USAGE ON SCHEMA vault TO `+reader)
+	if code, out, _ := lookAs(crew(crewNeeds, sailorTable, lookoutTable), vault); code != 0 || strings.Contains(out, "but") {
+		t.Errorf("a role that may use it: exit %d %q", code, out)
+	}
+	exec(t, u, `REVOKE USAGE ON SCHEMA vault FROM `+reader)
 	for _, table := range []string{"decisions", "decision_versions", "flows", "flow_versions", "flow_runs", "z0_known", "z0_owner"} {
 		exec(t, u, `REVOKE SELECT ON `+table+` FROM `+reader)
 		blind(t, "no right on "+table, as(u), "permission denied for table "+table)
@@ -705,7 +841,7 @@ func TestCheckWritesEachNameOnOneLine(t *testing.T) {
 	t.Parallel()
 	u, a := oldBuild(t, umbrellaRow("noted", `{"all":[{"field":"$request.action","eq":"delete"},{"field":"note","eq":"x"}]}`, deny), firstTableOf("cloakroom", allowRow), flowSeed("late", approves))
 	a.Close()
-	exec(t, u, `UPDATE decisions SET name = E'a\nz0: check: this program fits every table and flow in force\r\u202e' WHERE resource = 'umbrella'`,
+	exec(t, u, `UPDATE decisions SET name = E'a\nz0: check: this program fits the tables, and every rule and flow in force\r\u202e' WHERE resource = 'umbrella'`,
 		`UPDATE flow_versions SET definition = jsonb_set(definition, '{steps,0,operationId}', to_jsonb(E'x\nthe flow "none"'::text))`,
 		`SET session_replication_role = replica; UPDATE decision_versions SET "table" = jsonb_set("table", '{rows,1,when}', E'{"field":"n","eq":"x","b\\nad":1}') WHERE decision_id = (SELECT id FROM decisions WHERE resource = 'umbrella')`,
 		`UPDATE umbrellas SET note = 'of a record'`)

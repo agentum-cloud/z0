@@ -191,7 +191,7 @@ func TestTheDeployPageRuns(t *testing.T) {
 		kind, block := b[0], b[1]
 		switch files := migration.FindStringSubmatch(block); {
 		case kind == "text":
-			if got, _, _ := strings.Cut(printed, "\nz0: check: 1 found"); uuid.ReplaceAllString(got, "") != uuid.ReplaceAllString(block, "") { // (the rest is on stderr)
+			if got, _, _ := strings.Cut(printed, "\nz0: check: 1 found"); uuid.ReplaceAllString(strings.TrimSuffix(got, "\nexit=0"), "") != uuid.ReplaceAllString(block, "") { // (the rest is on stderr)
 				t.Errorf("the page shows\n%s\nand the command before it printed\n%s", block, printed)
 			}
 			continue
@@ -237,13 +237,17 @@ func TestTheDeployPageRuns(t *testing.T) {
 		want := "exit=0"
 		if image := regexp.MustCompile(`(shop:\d) check$`).FindStringSubmatch(block); image != nil {
 			checks[image[1]]++
-			if strings.Contains(block, "build") {
+			if strings.Contains(block, "build") { // a rule that names what is gone
 				want = "exit=1"
 			}
 		}
 		if !strings.HasSuffix(printed, want) {
 			logs, _ := filepath.Glob(filepath.Join(stub, "*.log"))
 			t.Fatalf("%s\nprinted\n%s\nwant %s\n%s", block, printed, want, text(t, "", logs[len(logs)-1]))
+		}
+		// the second version is asked before its migration, after it, and on the way back, when a field of it is gone
+		if strings.HasSuffix(block, "shop:2 check") && strings.Contains(printed, "the tables are not those of this program") != (checks["shop:2"] != 2) {
+			t.Errorf("the check number %d of the second version says of the tables: %s", checks["shop:2"], printed)
 		}
 		switch {
 		case strings.Contains(block, "--name shop-1"):

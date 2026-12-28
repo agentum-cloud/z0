@@ -822,29 +822,50 @@ func leave(s *postgres.Store, stderr io.Writer) {
 // checkSchema reads the database and compares it to the declarations and to the plugins' SQL files (sqls). What would make a request fail is an
 // error, unless warn says to go on; the rest is a line on stderr.
 func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra []model.Table, sqls []migrate.Raw, warn bool, stderr io.Writer) error {
-	db := stdlib.OpenDBFromPool(pool) // closing db releases its connections; the pool stays open
-	defer func() { _ = db.Close() }()
-	ds, err := migrate.Drift(ctx, db, rs, extra...)
+	blocking, others, err := schemaDrift(ctx, pool, rs, extra, sqls, warn)
 	if err != nil {
-		return fmt.Errorf("the database cannot be checked: %w", err)
+		return err
 	}
-	sd, err := migrate.SQLDrift(ctx, db, sqls)
-	if err != nil {
-		return fmt.Errorf("the database cannot be checked: %w", err)
-	}
-	ds = append(ds, sd...)
-	var blocking []string
-	for _, d := range ds {
-		if d.Kind.Blocking() && (!warn || d.Kind.Unwaivable()) {
-			blocking = append(blocking, "  "+d.Text)
-			continue
-		}
+	for _, d := range others {
 		_, _ = fmt.Fprintln(stderr, "z0: warning:", d.Text)
 	}
 	if len(blocking) > 0 {
-		return fmt.Errorf("the database does not match the declarations:\n%s\nrun `<app> ddl` and apply it, or `<app> migrate diff NAME` and apply the file (Z0_SCHEMA_CHECK=warn starts anyway, except where a unique index is missing or a table is hidden by the search_path)", strings.Join(blocking, "\n"))
+		return fmt.Errorf("the database does not match the declarations:\n  %s\nrun `<app> ddl` and apply it, or `<app> migrate diff NAME` and apply the file (Z0_SCHEMA_CHECK=warn starts anyway, except where a unique index is missing or a table is hidden by the search_path)", strings.Join(textsOf(blocking), "\n  "))
 	}
 	return nil
+}
+
+// schemaDrift says how the database of pool differs from the declarations and the plugins' SQL files: what the start refuses, and what it only warns of. With warn
+// (Z0_SCHEMA_CHECK) it refuses only what cannot be waived. What it compares with is made in the temporary schema of a transaction that is rolled back. Beside an
+// error it gives what it had found.
+func schemaDrift(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra []model.Table, sqls []migrate.Raw, warn bool) (blocking, others []migrate.Difference, err error) {
+	db := stdlib.OpenDBFromPool(pool) // closing db releases its connections; the pool stays open
+	defer func() { _ = db.Close() }()
+	ds, err := migrate.Drift(ctx, db, rs, extra...)
+	if err == nil {
+		var sd []migrate.Difference
+		sd, err = migrate.SQLDrift(ctx, db, sqls)
+		ds = append(ds, sd...)
+	}
+	if err != nil {
+		err = fmt.Errorf("the database cannot be checked: %w", err)
+	}
+	for _, d := range ds {
+		if d.Kind.Blocking() && (!warn || d.Kind.Unwaivable()) {
+			blocking = append(blocking, d)
+		} else {
+			others = append(others, d)
+		}
+	}
+	return blocking, others, err
+}
+
+func textsOf(ds []migrate.Difference) []string {
+	texts := make([]string, len(ds))
+	for i, d := range ds {
+		texts[i] = d.Text
+	}
+	return texts
 }
 
 // warnUnboundedTimeouts prints one line on stderr for each of statement_timeout, idle_in_transaction_session_timeout and lock_timeout that

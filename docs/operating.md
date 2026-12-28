@@ -23,7 +23,7 @@ sections 3 and 5; what is promised not to change is in [stability.md](stability.
 | `[serve]` | serves the API, `/openapi.json`, `/_explorer` and `/mcp` (the default) |
 | `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
 | `mcp` | serves MCP on stdin and stdout |
-| `check` | says which tables and flows in force of the database this program does not fit, before you start it there; it only reads ([Deploy](deploy.md#every-version-after-it)) |
+| `check` | says which tables and flows in force of the database this program does not fit, and whether a migration is missing, before you start it there; it only reads ([Deploy](deploy.md#every-version-after-it)) |
 | `migrate diff NAME` | writes the migration that reaches the declarations |
 | `migrate down NAME` | writes the SQL that goes back over the last migrations (`-n N`; `-allow-destructive` for one that loses data), never applied by z0 |
 | `migrate lint` | analyzes the migrations (`-n N`: the last N alone) |
@@ -375,12 +375,43 @@ To go back to a version that has the resource, take that back **before** you sta
 UPDATE decisions SET deleted_at = NULL WHERE id = (SELECT id FROM decisions WHERE resource = 'receipt' ORDER BY deleted_at DESC LIMIT 1);
 ```
 
+### The tables of a newer version
+
+You go [back](deploy.md#the-way-back) to a version, and its `check` says that the tables are not those of the program. Where it names nothing that is missing, nothing is lost, and the tables are made to fit:
+
+- **A column "is not declared and is NOT NULL without a default"**: the newer version added it, and the old one cannot make a record without it. Let it be empty (here `due`, of the invoices):
+
+```sql
+ALTER TABLE invoices ALTER COLUMN due DROP NOT NULL;
+```
+
+- **"The function", or "the trigger", of a plugin** is missing or not the one it declares: the newer release of z0 brought its own. Read "Database" in the [changelog](../CHANGELOG.md), and apply those that the old version prints behind its tables:
+
+```sh
+docker run --rm --env-file .env.server shop:1 ddl | sed -n '/^-- Z0:sql /,$p' |
+  docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1'
+```
+
+A trigger "that its file does not make" is of the newer one: drop it. Then ask `check` once more.
+
+### What does not go back
+
+- A mail that was sent, and a call that a flow made. After a restore those since the backup are made **again**.
+- The rules after a change of `Z0_OWNER`, and the first rules of a plugin that was added.
+- What was sealed with [a new key](#the-key-encryption-key).
+
 ## What `check` does not see
 
-`<app> check` judges the rules, the flows, the `Needs` and the variables of the environment. It is no answer to these:
+`<app> check` judges the tables, and the functions and triggers of the plugins, as [the start does](schema.md#the-check-at-start), the rules, the flows, the `Needs` and the variables of the environment.
+A role that can only read is enough. The tables are a note beside the rest and never change the exit code, for a release asks before its migration too. 
+**To compare the tables** the role needs two rights more, else `check` says that nobody looked, and why:
 
-- The start refuses tables of the database, and functions and triggers of a plugin, that [do not match the program](schema.md#the-check-at-start).
-- It refuses a rule that lets a visitor in where nobody signs in, unless the address is this machine's own.
+- `TEMPORARY` on the database, as every role has until somebody takes it away, in a session that may write: what is compared stands in a temporary table that no commit keeps;
+- `USAGE` on the schemas of the plugins, which a role made for `check` alone lacks: `GRANT USAGE ON SCHEMA identity TO the_reader`.
+
+It is no answer to these:
+
+- The start refuses a rule that lets a visitor in where nobody signs in, unless the address is this machine's own.
 - It refuses a new owner in `Z0_OWNER` whose account cannot be one, a record of the seed that a first install cannot make, and what a plugin asks in its `Bind` and `Start`.
 - What the records hold: a value of a status that is gone, above.
 - A resource that is closed because no table of it is in force: that may be meant.

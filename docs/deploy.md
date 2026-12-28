@@ -35,7 +35,7 @@ docker run --detach --name shop-1 --restart unless-stopped --env-file .env.serve
 curl -fsS --retry 60 --retry-delay 1 --retry-all-errors http://127.0.0.1:8081/healthz
 ```
 
-If the last line gives up, `docker logs shop-1` says why. Then point the proxy at `127.0.0.1:8081`. The owner opens `/forgot`, chooses a
+If it gives up, `docker logs shop-1` says why. Then point the proxy at `127.0.0.1:8081`. The owner opens `/forgot`, chooses a
 password, and then [who may use](start.md#1-run-it) what is yours: nobody may before. A rule of your trial is not here: choose or save it again.
 
 ## Every version after it
@@ -49,20 +49,24 @@ The version that runs goes on serving until the last step.
 docker build --tag shop:2 .
 ```
 
-**2. Look before you switch.** The new version reads the live database and says what of it would not work any more. It writes and starts nothing:
+**2. Look before you switch.** The new version reads the live database and says what would not work. It writes and starts nothing:
 
 ```sh
 docker run --rm --env-file .env.server shop:2 check
 ```
 
+```text
+z0: check: every rule and flow in force fits, but the tables are not those of this program, and the start is refused until they are: column "due" of table "invoices" is missing
+```
+
 | Exit code | What it means |
 |---|---|
-| 0 | every rule and flow in force fits, or the database is new. It sees no missing migration |
-| 1 | it does not. A line for each thing says the rule or the flow, its version and the name that is gone. Repair it [first](#when-it-takes-two-releases) |
-| 2 | it could not look: no connection or right to read, no table of the rules, a wrong variable |
+| 0 | every rule and flow in force fits, or the database is new |
+| 1 | one does not: its line says what is gone. Repair it [first](#when-it-takes-two-releases) |
+| 2 | it could not look: no connection, no right to read |
 
-In a pipeline, any code but 0 stops the deploy. `DATABASE_URL` may be that of a role that can only read. The start refuses
-[a little more](operating.md#what-check-does-not-see) than `check` sees: then the new version does not answer, and you do not switch.
+In a pipeline, any code but 0 stops the deploy. The tables are no part of the code: step 5 migrates them. The role of `DATABASE_URL` need only read. The start refuses
+[a little more](operating.md#what-check-does-not-see).
 
 **3. Read what the migration does to the data.** On your own machine; `-n 2` judges the last two files, the new ones:
 
@@ -92,7 +96,7 @@ cat z0/migrations/*_due*.sql | docker run --rm --interactive --env-file .env.ser
 If `cat` finds no file, the exit is still 0: in a pipeline, `set -o pipefail`. A file that begins with `-- atlas:txmode none`
 goes alone and without the `-1` ([why](schema.md#5-migrations-and-the-check-at-start)).
 
-**6. Look again,** for an owner may have changed a rule meanwhile:
+**6. Look again,** for an owner may have changed a rule meanwhile. The tables fit now:
 
 ```sh
 docker run --rm --env-file .env.server shop:2 check
@@ -180,18 +184,19 @@ closed until an owner has chosen who may use it.
 
 ## The way back
 
-Before step 5 nothing has happened. After it, ask the old version whether it fits what is there now (one made with z0 v0.8.0 or before has no `check`, and says 2):
+Before step 5 nothing has happened. After it, ask the old version whether it fits (one made with z0 v0.8.0 or before has no `check`, and says 2; that of v0.9.0 sees no tables):
 
 ```sh
 docker run --rm --env-file .env.server shop:2 check
 ```
 
-- **`the app has no resource`, in the line of the table of that resource,** which only the newer version has: this closes nothing of the old one. Leave it.
+- **`the app has no resource`, in the line of the table of that resource,** which only the newer version has: leave it.
+- **The tables are not those of this program,** by what it names:
+  - a table or a column **is missing**: a migration took it away. Only the backup has it, and what was written since is lost. Stop, [restore](operating.md#a-backup-every-day)
+    `../before-the-drop.dump` into a new, empty database, and start the old version there;
+  - a column **is not declared**, or **a function or a trigger of a plugin**: the newer version brought it. Nothing is lost: [make them fit](operating.md#the-tables-of-a-newer-version).
 - **Any other line:** while the newer version still runs, an owner puts a version in force that does not name what the old one lacks.
-- **Nothing else, and the migrations only added:** switch to the old image as in step 7. What people wrote stays. Did you take a resource away? Give
+- **Nothing else:** switch to the old image as in step 7. What people wrote stays. Did you take a resource away? Give
   its rules [back first](operating.md#taking-away-a-resource-or-a-value-of-a-status), or it stays closed, and `check` does not say so.
-- **A migration took something away:** only the backup has it, and everything written since is lost. Stop the application, [restore](operating.md#a-backup-every-day)
-  `../before-the-drop.dump` into a new, empty database, and start the old version on it.
 
-What does not go back: a mail that was sent and a call that a flow made, and after a restore those since the backup are made **again**; the rules after a change of
-`Z0_OWNER`; the first rules of a plugin that was added; and what was sealed with [a new key](operating.md#the-key-encryption-key).
+Some things [do not go back](operating.md#what-does-not-go-back).

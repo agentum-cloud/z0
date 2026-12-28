@@ -1191,7 +1191,7 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | `serve` (the default) | serves the API until SIGINT or SIGTERM |
 | `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
 | `mcp` | serves MCP on stdin and stdout, against the same store |
-| `check` | reads the database of `DATABASE_URL` and prints a line for each table in force, each flow in force or that a run still follows, and each `Need` of a handler that this program does not fit; writes nothing and starts nothing; see [deploy.md](deploy.md) (Experimental) |
+| `check` | reads the database of `DATABASE_URL` and prints a line for each table in force, each flow in force or that a run still follows, and each `Need` of a handler that this program does not fit, and a note where a migration is missing; writes nothing and starts nothing; see [deploy.md](deploy.md) (Experimental) |
 | `migrate diff [-dir D] NAME` | writes the migration that reaches the declarations; prints its path, or `no changes` |
 | `migrate down [-dir D] [-n N] [-allow-destructive] NAME` | writes `D/down/<timestamp>_NAME.down.sql`, the SQL that goes back over the last N migrations (default 1); prints its path; z0 never applies it: see Going back |
 | `migrate lint [-dir D] [-n N]` | analyzes the migrations, with `-n` the last N alone (0: none); prints each finding as `file:line code text` |
@@ -1208,7 +1208,7 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | 1 | it found something: `check` or `migrate lint` a finding, `migrate check` a difference, `migrate down` a statement that loses data and was not allowed |
 | 2 | it was refused before any contact, because of what it was given: an unknown command or flag, a variable with a bad value, two variables in conflict, no store named, or a wrong option, setting, scope name, seed or plugin of the program |
 | 2 | it asked the database, and what the program brings is wrong: a first table that does not check, or a handler's Need that no row in force meets |
-| 2 | `check` could not look, whatever the reason: no answer, no right to read, a table or a column that is missing, a declaration error |
+| 2 | `check` could not look, whatever the reason: no answer, no right to read, a table or a column of the rules themselves that is missing, a declaration error |
 
 Flags come before `NAME`. `-dir` defaults to `z0/migrations`.
 

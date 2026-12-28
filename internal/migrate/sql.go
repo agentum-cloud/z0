@@ -190,6 +190,10 @@ func SQLDrift(ctx context.Context, db *sql.DB, raws []Raw) ([]Difference, error)
 		}
 		for _, o := range objs {
 			d, err := objectDrift(ctx, db, r.Name, o)
+			if u, ok := errors.AsType[*uncompared](err); ok {
+				out = append(out, Difference{Table: o.Table, Name: o.Name, Kind: SQLDiffers, Text: u.text, Err: u.err})
+				continue
+			}
 			if err != nil {
 				return nil, err
 			}
@@ -254,6 +258,14 @@ var (
 	trigName = regexp.MustCompile(`^CREATE (CONSTRAINT )?TRIGGER \S+ (.*?) ON \S+ `)
 )
 
+// uncompared is an object of a plugin's file that PostgreSQL would not make a scratch copy of, for err.
+type uncompared struct {
+	text string
+	err  error
+}
+
+func (u *uncompared) Error() string { return u.text }
+
 // objectDrift is what differs of o in the database, "" for nothing. The scratch copy it compares with lives in a transaction that is rolled back.
 func objectDrift(ctx context.Context, db *sql.DB, plugin string, o SQLObject) (string, error) {
 	tx, err := db.BeginTx(ctx, nil)
@@ -295,7 +307,7 @@ func functionDrift(ctx context.Context, tx *sql.Tx, plugin string, o SQLObject) 
 		return fmt.Sprintf("the function %s is not the one the plugin %s declares: its body differs", o.Name, plugin), nil
 	}
 	if _, err := tx.ExecContext(ctx, o.Probe); err != nil {
-		return fmt.Sprintf("the function %s of the plugin %s cannot be compared with its file: %v", o.Name, plugin, err), nil
+		return "", &uncompared{fmt.Sprintf("the function %s of the plugin %s cannot be compared with its file: %v", o.Name, plugin, err), err}
 	}
 	var want string
 	if err := tx.QueryRowContext(ctx, `SELECT pg_get_functiondef(p.oid) FROM pg_proc p WHERE p.proname = $1 AND p.pronamespace = pg_my_temp_schema()`, probeFunc).Scan(&want); err != nil {
@@ -324,10 +336,10 @@ func triggerDrift(ctx context.Context, tx *sql.Tx, plugin string, o SQLObject) (
 		return fmt.Sprintf("the trigger %s on %s calls %s, not %s as the plugin %s declares", o.Name, o.Table, calls, o.Calls, plugin), nil
 	}
 	if _, err := tx.ExecContext(ctx, "CREATE TEMP TABLE "+probeTable+" (LIKE "+o.Table+") ON COMMIT DROP"); err != nil {
-		return fmt.Sprintf("the trigger %s on %s of the plugin %s cannot be compared with its file: %v", o.Name, o.Table, plugin, err), nil
+		return "", &uncompared{fmt.Sprintf("the trigger %s on %s of the plugin %s cannot be compared with its file: %v", o.Name, o.Table, plugin, err), err}
 	}
 	if _, err := tx.ExecContext(ctx, o.Probe); err != nil {
-		return fmt.Sprintf("the trigger %s on %s of the plugin %s cannot be compared with its file: %v", o.Name, o.Table, plugin, err), nil
+		return "", &uncompared{fmt.Sprintf("the trigger %s on %s of the plugin %s cannot be compared with its file: %v", o.Name, o.Table, plugin, err), err}
 	}
 	var want string
 	if err := tx.QueryRowContext(ctx, `SELECT pg_get_triggerdef(t.oid) FROM pg_trigger t WHERE NOT t.tgisinternal AND t.tgrelid = to_regclass('pg_temp.' || $1)`, probeTable).Scan(&want); err != nil {

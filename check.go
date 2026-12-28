@@ -8,19 +8,23 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strconv"
 	"strings"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
+	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // checkCommand runs `check`: it reads the database of DATABASE_URL and says what the start of this program would break in it, one line on stdout for each
-// thing. It is 1 with one, 0 with none or for a new database, and 2 whenever it could not look, whatever the reason: a 0 is never a guess.
+// thing. It is 1 with one, 0 with none or for a new database, and 2 whenever it could not look, whatever the reason: a 0 is never a guess. What a migration has yet
+// to change is a note beside it and no part of the exit code: a release asks before its migration too.
 func checkCommand(ctx context.Context, schemas []Interface, getenv func(string) string, stdout, stderr io.Writer, c config) int {
-	found, isNew, err := c.look(ctx, schemas, getenv)
+	found, note, isNew, err := c.look(ctx, schemas, getenv)
 	switch {
 	case err != nil:
 		_, _ = fmt.Fprintln(stderr, "z0: check: it could not look, so it says nothing of the database:", oneLine(err.Error()))
@@ -28,24 +32,103 @@ func checkCommand(ctx context.Context, schemas []Interface, getenv func(string) 
 	case isNew:
 		_, _ = fmt.Fprintln(stdout, "z0: check: a new database: no table of z0 is in it")
 		return 0
+	case len(found) == 0 && note == "":
+		_, _ = fmt.Fprintln(stdout, "z0: check: this program fits the tables, and every rule and flow in force")
+		return 0
 	case len(found) == 0:
-		_, _ = fmt.Fprintln(stdout, "z0: check: this program fits every table and flow in force")
+		_, _ = fmt.Fprintln(stdout, "z0: check: every rule and flow in force fits,", oneLine(note))
 		return 0
 	}
 	for _, f := range found {
 		_, _ = fmt.Fprintln(stdout, oneLine(f))
 	}
+	if note != "" {
+		_, _ = fmt.Fprintln(stdout, "z0: check: beside that,", oneLine(strings.TrimPrefix(note, "but ")))
+	}
 	_, _ = fmt.Fprintf(stderr, "z0: check: %d found: do not start this program on the database before each is repaired (docs/deploy.md)\n", len(found))
 	return 1
 }
 
+// tables is what check notes of the tables, and of the functions and triggers of the plugins: "" where the start takes them; all that it refuses them for, by which
+// a reader tells a migration that is missing from a database that is ahead; and what nobody could look at, and why, with the rights that the role lacks where it is
+// that.
+func (c *config) tables(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, warn bool) string {
+	behind, denied, err := c.compared(ctx, pool, rs, warn)
+	var says []string
+	if len(behind) > 0 {
+		says = append(says, "the tables are not those of this program, and the start is refused until they are: "+strings.Join(behind, "; "))
+	}
+	what := "nobody looked whether the tables fit: "
+	if len(behind) > 0 {
+		what = "nobody looked at all of them: "
+	}
+	switch {
+	case denied:
+		says = append(says, what+"for that the role needs "+c.rights())
+	case err != nil:
+		says = append(says, what+withoutAddress(err).Error())
+	}
+	if says == nil {
+		return ""
+	}
+	return "but " + strings.Join(says, "; and ")
+}
+
+// compared is what the start refuses the database for, whether something was left out for a right that the role lacks, and why all or a part was left out otherwise.
+func (c *config) compared(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, warn bool) (behind []string, denied bool, err error) {
+	isDenied := func(err error) bool {
+		e, ok := errors.AsType[*pgconn.PgError](err)
+		return ok && e.Code == "42501" // insufficient_privilege
+	}
+	ds, _, err := schemaDrift(ctx, pool, rs, c.extra(rs), c.sql, warn)
+	for _, d := range ds {
+		switch {
+		case d.Err == nil:
+			behind = append(behind, d.Text)
+		case isDenied(d.Err):
+			denied = true
+		case refusedOfSession(d.Err):
+			err = d.Err
+		default: // what it stands on is not there
+			behind = append(behind, d.Text)
+		}
+	}
+	return behind, denied || isDenied(err), err
+}
+
+// refusedOfSession says that err is of the session that asked and not of what it asked: one that only reads (25006), or that was cancelled (class 57).
+func refusedOfSession(err error) bool {
+	e, ok := errors.AsType[*pgconn.PgError](err)
+	return !ok || e.Code == "25006" || strings.HasPrefix(e.Code, "57")
+}
+
+// rights is what a role needs to compare the tables, beside the right to read them.
+func (c *config) rights() string {
+	var schemas []string
+	for _, r := range c.sql {
+		objs, _ := migrate.ParseSQL(r.Text) // (bindSQL has read it)
+		for _, o := range objs {
+			for _, name := range []string{o.Name, o.Table, o.Calls} {
+				if schema, _, ok := strings.Cut(name, "."); ok && schema != "public" && !slices.Contains(schemas, schema) {
+					schemas = append(schemas, schema)
+				}
+			}
+		}
+	}
+	if schemas == nil {
+		return "TEMPORARY on the database"
+	}
+	slices.Sort(schemas)
+	return "TEMPORARY on the database, and USAGE on the schemas of the plugins (" + strings.Join(schemas, ", ") + ")"
+}
+
 // look is what this program does not fit of the database, a line for each: the tables and the flows that will be in force after its first start, the versions
-// that runs still follow, and the handlers' Needs. It reads in one transaction and writes nothing: no store is opened, so no plugin is bound or
-// started, no owner resolved and nothing delivered.
-func (c *config) look(ctx context.Context, schemas []Interface, getenv func(string) string) (found []string, isNew bool, err error) {
+// that runs still follow, and the handlers' Needs; and a note of the tables themselves ([config.tables]). It reads the rules in one transaction and writes nothing:
+// no store is opened, so no plugin is bound or started, no owner resolved and nothing delivered.
+func (c *config) look(ctx context.Context, schemas []Interface, getenv func(string) string) (found []string, note string, isNew bool, err error) {
 	defer func() { // the judge on a table that nobody foresaw: the type only, never a value of the application
 		if p := recover(); p != nil {
-			found, isNew, err = nil, false, fmt.Errorf("a table panicked the judge (%T)", p)
+			found, note, isNew, err = nil, "", false, fmt.Errorf("a table panicked the judge (%T)", p)
 		}
 	}()
 	rs, err := c.resources(schemas)
@@ -59,22 +142,22 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 		err = c.environment(rs, getenv)
 	}
 	if err != nil {
-		return nil, false, err
+		return nil, "", false, err
 	}
 	rs = c.judged(c.folded(rs))
 	ers, err := model.EnableOutbox(rs, c.outboxHandlers())
 	if err != nil {
-		return nil, false, err
+		return nil, "", false, err
 	}
 	owners, err := ownerSet(getenv, *c)
 	if err != nil {
-		return nil, false, err
+		return nil, "", false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	pool, closePool, err := openPool(ctx, getenv, *c)
 	if err != nil {
-		return nil, false, withoutAddress(err)
+		return nil, "", false, withoutAddress(err)
 	}
 	defer closePool()
 	var tables []string
@@ -83,12 +166,16 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 	}
 	st, err := postgres.ReadRules(ctx, pool, tables)
 	if err != nil || st.New {
-		return nil, st.New && err == nil, withoutAddress(err)
+		return nil, "", st.New && err == nil, withoutAddress(err)
+	}
+	warn, err := schemaEnv(getenv)
+	if err != nil {
+		return nil, "", false, err
 	}
 	ctx = model.WithRequestID(model.WithAt(ctx), model.NewID())
 	tx, shut, found, err := c.judge.Foresee(ctx, &st, owners)
 	if err != nil {
-		return nil, false, err
+		return nil, "", false, err
 	}
 	ops := fl.NewOps(rs)
 	for _, v := range st.FlowVersions {
@@ -118,7 +205,10 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 		}
 		found = append(found, line)
 	}
-	return found, false, err
+	if err != nil {
+		return nil, "", false, err
+	}
+	return found, c.tables(ctx, pool, rs, warn), false, nil // last, so that no trouble with the tables is in the way of the rules
 }
 
 // environment is what serve refuses of its variables before it opens the database or a port, by the functions serve asks.
