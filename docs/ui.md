@@ -599,7 +599,7 @@ The login is a public `Route` of the application.
 |---|---|---|
 | `ui.WithSession(sess)` | who a browser is (required) | `New` returns an error |
 | `ui.WithName(name)` | what the application is called: the top of the menu, the title of the tab | the last word of the path of the program's Go module (`github.com/acme/purchase-orders` is "Purchase orders"), `z0` for a program with no module |
-| `ui.WithLogout(path)` | the page that ends the session | no "Sign out" in the menu |
+| `ui.WithLogout(path)` | the path that ends the session, by a `POST` ([below](#signing-in-again-and-signing-out)) | no "Sign out" in the menu |
 | `ui.WithAccount(path)` | the page where a person looks after their own account | no "Your account" in the menu |
 | `ui.WithPrefix(path)` | where the pages are | `/app` |
 | `ui.WithBreakpoint(px)` | the width under which the menu is a sheet that a button opens | 768 |
@@ -733,10 +733,10 @@ Core has no resource label, only the Comment, so a long Comment (up to 500 chara
 
 The person comes back to the same page and asks again; the page never sends it again by itself. A login of your own reads `return` as the one of `contrib/identity` does, and may ignore `acr_values`.
 
-**Signing out is a link.** `ui.WithLogout(href)` gives the path of the application that a GET opens to end the session. There is no default, and with none the shell shows no sign-out entry. `ui.WithAccount(href)`, the line "Your account" beside it, is held to the same.
+**Signing out is one press.** `ui.WithLogout(href)` gives the path of the application that a `POST` ends the session at. There is no default, and with none the menu has no "Sign out". `ui.WithAccount(href)`, the link "Your account" beside it, is held to the same.
 
 - It is checked when the application is built: an absolute path of RFC 3986 pchar segments, with no scheme, `//`, query, fragment, escape, backslash, dot segment or trailing `/`, and not `/`. `New` returns an error otherwise.
-- The shell checks the same again before it draws the link, so a `javascript:` or `//host` value never reaches an `href`.
+- The shell checks the same again before it draws the two, so a `javascript:` or `//host` value never reaches an `href` or an `action`.
 
 With the identity module the call is
 
@@ -744,8 +744,16 @@ With the identity module the call is
 u, err := ui.New(schema.All, ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"))
 ```
 
-The shell does not POST. Identity's `GET /end_session` asks the person a question page and posts `/logout` itself with its own CSRF token ([identity.md](identity.md)), so a plain anchor is enough and the shell holds no token.
-Whether a bare cross-site GET of that path can end a session without the question page is identity's to answer, not the shell's.
+The menu sends a plain form with no field, and holds no token. Identity ends the session at once when the browser says that the form is of the application's own page, and asks first when it does not ([identity.md](identity.md#logout-openid-connect-rp-initiated-logout-10)).
+
+**A build of your own** ([`ui.Bundle`](#a-page-of-your-own)) has the menu in it. One made with `@agentum-cloud/z0-ui` 0.9.0 or older signs out by a link, a `GET`: take the npm package of the release your Go program is built with, build again, and deploy the two together.
+With the old build `/end_session` asks first, and a path that takes a `POST` alone answers 405.
+
+**A path of your own** takes the `POST` of a form, ends the session and answers `303` to a page, `/login` for one. Three things to know:
+
+- A route that takes a `GET` alone signs nobody out: the press is answered 405.
+- z0 refuses a `POST` of another origin to a `z0.Route` (one with neither `CrossSite` nor `CrossOrigin`), so nobody else's page signs a person out. A handler outside z0 has to do that itself, by `http.CrossOriginProtection`.
+- The policy of the page has `form-action 'self'`, which a browser may hold the redirects of a form to. To sign out at another site too, answer with a page of yours that leads there.
 
 ### The built bundle
 

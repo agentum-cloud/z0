@@ -150,16 +150,33 @@ func (m *Identity) endSessionGet(w http.ResponseWriter, r *http.Request) {
 	m.signOut(w, r, l)
 }
 
-// endSessionPost is POST /end_session: the same request as a form. A relying party posts it from its own site, and the browser then holds the
-// SameSite=Lax session cookie back, so it is sent on as the GET, which carries the cookie. It changes nothing itself.
+// endSessionPost is POST /end_session: the same request as a form. Of a page of the application itself (ownPage: the menu of z0 UI) the press is the
+// answer, and the session ends at once. A relying party posts it from its own site, and the browser then holds the SameSite=Lax session cookie back, so any
+// other is sent on as the GET, which carries the cookie and asks: such a one changes nothing itself, and its cookie is not read (a sibling host's has it).
 func (m *Identity) endSessionPost(w http.ResponseWriter, r *http.Request) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 	if err := r.ParseForm(); err != nil || len(r.PostForm.Encode()) > maxAuthorizeQuery {
 		m.errorPage(w, http.StatusBadRequest, "the application's logout request is not valid")
 		return
 	}
+	if m.ownPage(r) {
+		if l, ok := m.readLogout(w, r, r.PostForm); ok {
+			m.signOut(w, r, l)
+		}
+		return
+	}
 	w.Header().Set("Location", endSessionPath+"?"+r.PostForm.Encode())
 	w.WriteHeader(http.StatusSeeOther)
+}
+
+// ownPage says that a page of this very application surely sent the POST r, for the browser says so: Sec-Fetch-Site is same-origin, or, of a browser that
+// does not send it, Origin is the address of the application (its Issuer: behind a proxy r.Host may be another). Every line of the two that is there has to
+// say it. http.CrossOriginProtection asks another question, whether the request may be let through, and lets one with neither pass.
+func (m *Identity) ownPage(r *http.Request) bool {
+	site, origin := r.Header.Values("Sec-Fetch-Site"), r.Header.Values("Origin")
+	return len(site)+len(origin) > 0 &&
+		(len(site) == 0 || slices.Equal(site, []string{"same-origin"})) &&
+		(len(origin) == 0 || slices.Equal(origin, []string{webOrigin(m.cfg.Issuer)}))
 }
 
 // logout is POST /logout: the sign-out button of the consent page, and the answer to the question of /end_session (its form carries the

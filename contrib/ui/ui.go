@@ -72,9 +72,11 @@ func WithSession(s z0.Session) Option { return func(u *UI) { u.session = s } }
 // WithPrefix sets the path the pages are served under, "/app" by default: a clean path that starts with "/" and does not end with one.
 func WithPrefix(prefix string) Option { return func(u *UI) { u.prefix = prefix } }
 
-// WithLogout gives the shell a link to sign out: href is a path of this application (a clean path of the characters of the prefix, so no
-// scheme and no host) that a plain GET opens, such as the end-session page of an identity module, which asks the person before it ends the
-// session. There is none by default and the shell then shows no link; the shell never sends a request of its own to sign out.
+// WithLogout gives the menu of the person "Sign out": href is a path of this application (a clean path of the characters of the prefix, so no
+// scheme and no host) that takes a POST, such as /end_session of contrib/identity. The press sends a plain form there with no field, and the path
+// ends the session: the person has said what they want, so it need not ask again. It answers with a page, or leads to one of this application: the
+// policy of the page (form-action) may stop a form that is led on to another origin. It has no token to check, so whoever serves it refuses a POST of another
+// origin, as z0 does for every [z0.Route] with neither CrossSite nor CrossOrigin. There is none by default, and the menu then has no "Sign out".
 func WithLogout(href string) Option { return func(u *UI) { u.logout = href } }
 
 // WithAccount gives the menu of the person the link "Your account": href is a path of this application, as [WithLogout] takes one, that a plain GET

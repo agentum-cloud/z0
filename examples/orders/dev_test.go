@@ -184,8 +184,8 @@ func TestTheScreensComeWithTheTrialLogin(t *testing.T) {
 		}
 	}
 	a := newTrial(t, "1")
-	get := func(remote, path, session string, hdr ...string) *httptest.ResponseRecorder {
-		r := httptest.NewRequest("GET", "http://localhost"+path, nil)
+	ask := func(method, remote, path, session string, hdr ...string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "http://localhost"+path, nil)
 		r.RemoteAddr = remote
 		r.Header.Set("Sec-Fetch-Mode", "navigate")
 		r.Header.Set("Sec-Fetch-Dest", "document")
@@ -198,6 +198,9 @@ func TestTheScreensComeWithTheTrialLogin(t *testing.T) {
 		w := httptest.NewRecorder()
 		a.app.ServeHTTP(w, r)
 		return w
+	}
+	get := func(remote, path, session string, hdr ...string) *httptest.ResponseRecorder {
+		return ask("GET", remote, path, session, hdr...)
 	}
 	for _, path := range []string{"/login", "/login?as=eve"} {
 		w := get(here, path, "")
@@ -217,7 +220,10 @@ func TestTheScreensComeWithTheTrialLogin(t *testing.T) {
 			t.Errorf("bob signs in for %q: %d to %q %v, want %q", back, w.Code, w.Header().Get("Location"), set, want)
 		}
 	}
-	if w := get(here, "/logout", "bob"); w.Header().Get("Location") != "/login" || len(w.Result().Cookies()) != 1 || w.Result().Cookies()[0].MaxAge >= 0 {
+	if w := ask("POST", here, "/logout", "bob", "Sec-Fetch-Site", "cross-site"); w.Code != 403 || len(w.Result().Cookies()) != 0 {
+		t.Errorf("another site signs bob out: %d %v", w.Code, w.Header())
+	}
+	if w := ask("POST", here, "/logout", "bob", "Sec-Fetch-Site", "same-origin"); w.Header().Get("Location") != "/login" || len(w.Result().Cookies()) != 1 || w.Result().Cookies()[0].MaxAge >= 0 {
 		t.Errorf("bob signs out: %d %v", w.Code, w.Header())
 	}
 	for _, p := range people {

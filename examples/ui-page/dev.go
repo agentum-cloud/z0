@@ -71,11 +71,11 @@ func logout(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, "/login", http.StatusSeeOther)
 }
 
-// loginRoutes are the two pages of the trial.
+// loginRoutes are the way in and out of the trial.
 func loginRoutes() z0.Option {
 	_, o := z0.WithPlugin(z0.Plugin{Name: "trial_login", Routes: []z0.Route{
 		{Method: http.MethodGet, Path: "/login", ID: "get_login", Summary: "Choose who you are", Public: true, Handler: http.HandlerFunc(login)},
-		{Method: http.MethodGet, Path: "/logout", ID: "get_logout", Summary: "End the session", Public: true, Handler: http.HandlerFunc(logout)},
+		{Method: http.MethodPost, Path: "/logout", ID: "post_logout", Summary: "End the session", Public: true, Handler: http.HandlerFunc(logout)},
 	}})
 	return o
 }

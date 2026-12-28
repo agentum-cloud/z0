@@ -100,7 +100,7 @@ export interface UIConfig {
   api: string
   /** The login of the application: `<login>?return=<a page>` signs in and comes back to that page. */
   login?: string
-  /** A path of the application that a plain GET opens to sign out; absent when the application gave none. */
+  /** A path of the application that a form is posted to, to sign out; absent when the application gave none. */
   logout?: string
   /** A path of the application with the person's own account; absent when the application gave none. */
   account?: string

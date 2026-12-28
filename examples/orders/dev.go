@@ -149,7 +149,7 @@ func openShop(ctx context.Context) error {
 	return nil
 }
 
-// loginRoutes are the two pages of the trial: /login offers these people and signs in the one who is chosen, /logout ends the session. start, when there is one,
+// loginRoutes are the way in and out of the trial: /login offers these people and signs in the one who is chosen, a POST to /logout ends the session. start, when there is one,
 // is run before anybody comes in.
 func loginRoutes(people []person, start func(context.Context) error) z0.Option {
 	set := func(w http.ResponseWriter, value string, age int) {
@@ -171,7 +171,7 @@ func loginRoutes(people []person, start func(context.Context) error) z0.Option {
 	}
 	_, o := z0.WithPlugin(z0.Plugin{Name: "trial_login", Start: start, Routes: []z0.Route{
 		{Method: http.MethodGet, Path: "/login", ID: "get_login", Summary: "Choose who you are", Public: true, Handler: http.HandlerFunc(login)},
-		{Method: http.MethodGet, Path: "/logout", ID: "get_logout", Summary: "End the session", Public: true, Handler: http.HandlerFunc(logout)},
+		{Method: http.MethodPost, Path: "/logout", ID: "post_logout", Summary: "End the session", Public: true, Handler: http.HandlerFunc(logout)},
 	}})
 	return o
 }

@@ -437,12 +437,22 @@ describe('the person at the foot', () => {
     jar.mockRestore()
   })
 
-  it('leads to the account and signs out by plain links of the application, and has none when the application gave none or one that is no path of it', () => {
+  it('leads to the account by a link and signs out by a form, plain ones of the application, and has none when the application gave none or one that is no path of it', () => {
     shell()
-    expect(within(menu()).getAllByRole('menuitem').map((item) => [item.textContent, item.getAttribute('href')])).toEqual([
-      ['Your account', '/account'],
-      ['Sign out', '/end_session'],
-    ])
+    const [account, out] = within(menu()).getAllByRole('menuitem')
+    expect([account?.textContent, account?.getAttribute('href')]).toEqual(['Your account', '/account'])
+    expect(out?.textContent).toBe('Sign out')
+    if (!(out instanceof HTMLButtonElement) || out.form === null) throw new Error('"Sign out" is no button of a form')
+    expect([out.type, out.form.method, out.form.getAttribute('action')]).toEqual(['submit', 'post', '/end_session'])
+    expect(out.form.elements).toHaveLength(1) // (it sends nothing but the press)
+    // the form is still in the page when the browser sends it: one that went away with its menu sends nothing
+    const sent = vi.fn((event: Event) => {
+      event.preventDefault()
+      return (event.target as HTMLFormElement).isConnected
+    })
+    out.form.addEventListener('submit', sent)
+    fireEvent.click(out)
+    expect(sent).toHaveReturnedWith(true)
     for (const href of [undefined, 'javascript:alert(1)', '//evil.example/x']) {
       cleanup()
       const config: UIConfig = { ...golden }

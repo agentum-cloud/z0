@@ -272,6 +272,86 @@ func TestAPostedLogoutGoesOnAsTheGet_Spec_OIDC_RPI_2_1(t *testing.T) {
 	}
 }
 
+// ownHost is the address of the application, its Issuer. The requests of the tests below reach it by another Host (example.com), as behind a proxy that
+// changes it: what the browser sends as Origin is compared with the first and never with the second.
+const ownHost = "https://id.example.com"
+
+// Row OIDC-RPI-2-4: a POST that is not surely of a page of the application itself ends nothing and reads no cookie. It goes on as the GET, which asks.
+func TestAPostedLogoutThatMayBeAnothersAsksFirst_Spec_OIDC_RPI_2_4(t *testing.T) {
+	t.Parallel()
+	_, pool, _, a, _ := logoutRig(t, nil)
+	for name, hdr := range map[string][]string{
+		"neither header":                      nil,
+		"another site":                        {"Sec-Fetch-Site", "cross-site", "Origin", "https://app.example.com"},
+		"another site with no Origin":         {"Sec-Fetch-Site", "cross-site"},
+		"a sibling host":                      {"Sec-Fetch-Site", "same-site", "Origin", "https://shop.example.com"},
+		"a sibling host with no Origin":       {"Sec-Fetch-Site", "same-site"},
+		"no page at all":                      {"Sec-Fetch-Site", "none"},
+		"a word no browser sends":             {"Sec-Fetch-Site", "Same-Origin"},
+		"an old browser, a sibling host":      {"Origin", "https://shop.example.com"},
+		"an old browser, the Host of the hop": {"Origin", "https://example.com"},
+		"an old browser, no TLS":              {"Origin", "http://id.example.com"},
+		"an old browser, another port":        {"Origin", ownHost + ":8443"},
+		"a page of no origin":                 {"Origin", "null"},
+		"same-origin of a page of no origin":  {"Sec-Fetch-Site", "same-origin", "Origin", "null"},
+		"same-origin with another's Origin":   {"Sec-Fetch-Site", "same-origin", "Origin", "https://evil.example"},
+		"another site with our Origin":        {"Sec-Fetch-Site", "cross-site", "Origin", ownHost},
+	} {
+		w := a.do("POST", endSessionPath, url.Values{"state": {"s"}}, hdr...)
+		if w.Code != 303 || w.Header().Get("Location") != endSessionPath+"?state=s" || len(w.Result().Cookies()) != 0 || sessions(t, pool) != 1 {
+			t.Fatalf("%s: %d %v, %d sessions", name, w.Code, w.Header(), sessions(t, pool))
+		}
+		if w = a.do("GET", w.Header().Get("Location"), nil); !asks(w) || sessions(t, pool) != 1 {
+			t.Fatalf("%s, as the GET: %d %s", name, w.Code, w.Body)
+		}
+	}
+	// a GET is never enough, whoever sends it: a link and an address typed look the same
+	if w := a.do("GET", endSessionPath, nil, "Sec-Fetch-Site", "same-origin", "Origin", ownHost); !asks(w) || sessions(t, pool) != 1 {
+		t.Errorf("a GET of the same origin: %d %s", w.Code, w.Body)
+	}
+}
+
+// The button of the application's own page ends the session with no question. Where the browser goes then is judged as ever (dest), whatever the hint names.
+func TestAPostOfTheApplicationItselfSignsOutAtOnce(t *testing.T) {
+	t.Parallel()
+	m, pool, c, a, idt := logoutRig(t, nil)
+	bob := hintFor(t, m, signed(t, m, "bob@example.com", goodPassword, true), c.id, jwtTyp)
+	same := []string{"Sec-Fetch-Site", "same-origin", "Origin", ownHost}
+	form := func(hint string) url.Values {
+		return url.Values{"id_token_hint": {hint}, "post_logout_redirect_uri": {out}, "state": {"s"}}
+	}
+	// a request that is not valid is an error of the page, as at the GET, and ends nothing
+	if w := a.do("POST", endSessionPath, form("nonsense"), same...); w.Code != 400 || w.Header().Get("Location") != "" || sessions(t, pool) != 1 {
+		t.Fatalf("a hint that is none: %d %v", w.Code, w.Header())
+	}
+	exec(t, pool, `UPDATE oauth_clients SET source = 'dynamic', trusted = false WHERE client_id = $1`, c.id) // followed only for the user its hint names
+	for _, tc := range []struct {
+		name string
+		hdr  []string
+		form url.Values
+		to   string // "" for the module's own page
+	}{
+		{"both headers", same, url.Values{}, ""},
+		{"an old browser", []string{"Origin", ownHost}, url.Values{}, ""},
+		{"no Origin", same[:2], url.Values{}, ""},
+		{"an address with no hint", same, url.Values{"post_logout_redirect_uri": {out}, "client_id": {c.id}}, ""},
+		{"a hint of another user", same, form(bob), ""},
+		{"a hint of another session of the user", same, form(idt), out + "?state=s"},
+	} {
+		b := a
+		if tc.name != "both headers" {
+			b = signedInFor(t, m, c, "ann@example.com")
+		}
+		w := b.do("POST", endSessionPath, tc.form, tc.hdr...)
+		if sessions(t, pool) != 0 || b.cookies[cookieSession] != "" || w.Header().Get("Location") != tc.to || tc.to == "" && !signedOut(w) {
+			t.Fatalf("%s: %d %v, %d sessions\n%s", tc.name, w.Code, w.Header(), sessions(t, pool), w.Body)
+		}
+	}
+	if w := a.do("POST", endSessionPath, url.Values{}, same...); !signedOut(w) {
+		t.Errorf("signing out twice: %d %s", w.Code, w.Body)
+	}
+}
+
 // Rows OIDC-RPI-2.1-1 and OIDC-BCL-2.7: discovery names the endpoint; a logout keeps the refresh token a client holds with offline_access, and a
 // client without that scope has none to revoke.
 func TestALogoutKeepsOfflineTokens_Spec_OIDC_BCL_2_7(t *testing.T) {

@@ -4,7 +4,7 @@
 // Signing in to z0 UI with contrib/identity, as a person does it: examples/identity over TLS. The page is watched (page.ts), so a violation of the policy
 // and an error of the console fail each test here.
 import { AxeBuilder } from '@axe-core/playwright'
-import type { Page } from '@playwright/test'
+import type { Locator, Page } from '@playwright/test'
 import { expect, geometry, test } from './page'
 import { ANOTHER, PAGES, PASSWORD, authenticator, change, code, fill, forgot, heading, mailed, makePasskey, notes, older, password, person, reset, secondFactor, signIn, signOut } from './people'
 
@@ -167,25 +167,48 @@ test('a passkey signs in alone and as the second step, and after a new password 
   await heading(page, 'Notes')
 })
 
-test('signing out from the menu ends the session, and the way back is the sign-in', async ({ page }) => {
-  const who = await person(page)
-  await signIn(page, who)
+/** Presses "Sign out" in the menu of the person, as `press` does it, and the person is out: no question, and the cookie of before is no way in. */
+async function outOf(page: Page, who: { readonly email: string }, press: (way: Locator) => Promise<void>): Promise<void> {
   const cookies = await page.context().cookies()
-  await page.getByRole('button', { name: who.email }).click()
-  await page.getByRole('menuitem', { name: 'Sign out' }).click()
-  await heading(page, 'Sign out?')
-  await page.getByRole('button', { name: 'Stay signed in' }).click()
-  await heading(page, 'Still signed in')
-  await page.getByRole('link', { name: 'Go back to Notes' }).click()
-  await heading(page, 'Notes')
-  await signOut(page)
-  await page.context().addCookies(cookies) // the cookie of before is no way in again
+  await press(page.getByRole('button', { name: who.email }))
+  await press(page.getByRole('menuitem', { name: 'Sign out' }))
+  await heading(page, 'Signed out')
+  await page.context().addCookies(cookies)
   await page.goto('/app/notes')
   await heading(page, 'Sign in')
+}
+
+test('signing out from the menu is one press, and the way back is the sign-in', async ({ page }) => {
+  const who = await person(page)
+  await signIn(page, who)
+  await outOf(page, who, (way) => way.click())
   await signIn(page, who)
   await signOut(page)
   await page.getByRole('link', { name: 'Sign in' }).click()
   await password(page, who)
+  await heading(page, 'Notes')
+})
+
+test('signing out from the menu is one press on a phone too, and one key', async ({ page }) => {
+  const who = await person(page)
+  await signIn(page, who)
+  await outOf(page, who, async (way) => {
+    await way.focus()
+    await page.keyboard.press('Enter')
+  })
+  await signIn(page, who)
+  await page.setViewportSize({ width: 390, height: 844 })
+  await page.getByRole('button', { name: 'Open or close the menu' }).click()
+  await outOf(page, who, (way) => way.click())
+})
+
+test('a link that signs out asks first, and the person may stay', async ({ page }) => {
+  await signIn(page, await person(page))
+  await page.goto('/end_session')
+  await heading(page, 'Sign out?')
+  await page.getByRole('button', { name: 'Stay signed in' }).click()
+  await heading(page, 'Still signed in')
+  await page.getByRole('link', { name: 'Go back to Notes' }).click()
   await heading(page, 'Notes')
 })
 

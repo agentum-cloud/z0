@@ -63,7 +63,7 @@ export function Person({ user, account, logout }: { user: UserConfig; account: s
             {account !== undefined && (
               <>
                 <DropdownMenuItem asChild>
-                  {/* a plain anchor, as the one below: the page is the application's, and not one of the router's */}
+                  {/* a plain anchor: the page is the application's, and not one of the router's */}
                   <a href={account}>
                     <CircleUser aria-hidden="true" />
                     {t('shell.account')}
@@ -93,13 +93,21 @@ export function Person({ user, account, logout }: { user: UserConfig; account: s
             {logout !== undefined && (
               <>
                 <DropdownMenuSeparator />
-                <DropdownMenuItem asChild>
-                  {/* a plain anchor: the browser opens the page of the application that ends the session, the router does not */}
-                  <a href={logout} onClick={dropDraftForGood}>
-                    <LogOut aria-hidden="true" />
-                    {t('shell.logout')}
-                  </a>
-                </DropdownMenuItem>
+                {/* a plain form: the browser posts it to the path of the application that ends the session, and no script does */}
+                <form method="post" action={logout} role="none">
+                  <DropdownMenuItem
+                    asChild
+                    className="w-full"
+                    onSelect={(event) => {
+                      event.preventDefault() // the menu stays until the next page is there: a form that is gone from the page is not sent
+                    }}
+                  >
+                    <button type="submit" onClick={dropDraftForGood}>
+                      <LogOut aria-hidden="true" />
+                      {t('shell.logout')}
+                    </button>
+                  </DropdownMenuItem>
+                </form>
               </>
             )}
           </DropdownMenuContent>

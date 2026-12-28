@@ -23,7 +23,7 @@ type config struct {
 	Prefix     string                    `json:"prefix"`
 	API        string                    `json:"api"`
 	Login      string                    `json:"login,omitempty"`   // the login of the session: Login?return=<a page> comes back to that page; absent when it is no clean path
-	Logout     string                    `json:"logout,omitempty"`  // a path of the app that a GET opens to sign out; absent when the app gave none
+	Logout     string                    `json:"logout,omitempty"`  // a path of the app that a form is posted to, to sign out; absent when the app gave none
 	Account    string                    `json:"account,omitempty"` // a path of the app with the person's own account; absent when the app gave none
 	Assets     []string                  `json:"assets"`
 	Empty      bool                      `json:"empty"`            // the application gave no resource of its own

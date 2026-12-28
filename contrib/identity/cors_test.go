@@ -204,7 +204,7 @@ func TestNoCORSOnRegistrationThePagesAndTheLoginRoutes_Spec_RFC9700_2_6(t *testi
 				t.Errorf("%s %s: %v", what, p, n)
 			}
 		}
-		if p == "/end_session" || p == "/authorize" { // CrossSite: a relying party or a client posts it from its own site: a 303 to its own GET, no cookie read, no CORS header
+		if p == "/end_session" || p == "/authorize" { // CrossSite: a relying party or a client posts it from its own site: a 303 to its own GET, no cookie of it read, no CORS header
 			if w := browser(h, "POST", p, spa, url.Values{"a": {"b"}}); w.Code != 303 || len(corsHeaders(w)) != 0 {
 				t.Errorf("POST %s of another origin: %d %s", p, w.Code, w.Body)
 			}

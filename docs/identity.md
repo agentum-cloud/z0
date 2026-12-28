@@ -2330,9 +2330,9 @@ No route a script may read reads a cookie, and none ever answers `Access-Control
 | `GET`, `POST /userinfo` | the exact origins of the redirect addresses of the client the access token was issued to; any other origin gets no CORS header |
 | `/authorize` (RFC 9700 2.6), the pages, `/register`, the `{Prefix}` routes | nobody: no CORS header, and a cross-origin write is refused, except the `POST` of `/authorize` and of `/end_session` (below) |
 
-- **The `POST` of `/authorize` and of `/end_session`** is where a client or a relying party posts its form from its own site, and each answers 303 to its own `GET`.
+- **The `POST` of `/authorize` and of `/end_session`** is where a client or a relying party posts its form from its own site, and each answers it with a 303 to its own `GET`.
   Each is a `Route` with `CrossSite`: it lifts the origin check for that one `POST` and nothing else, so core answers no preflight for it and sets no CORS header. A `CrossOrigin` route would, which RFC 9700 2.6 forbids here.
-  Both `POST` handlers read no cookie, and a later one on these paths must never read it. A `GET` of either path, which does read the cookie, gets no CORS header.
+  Neither `POST` handler reads a cookie of such a form, and a later one on these paths must never. That of `/end_session` reads it for a page of the application itself alone ("Logout"). A `GET` of either path, which does read the cookie, gets no CORS header.
 - **The preflight** (`OPTIONS`) carries neither a form nor a token, so it names no client.
   Core answers it for every origin: 204, `*`, the method asked, the request headers z0 reads as [stability.md](stability.md) lists them. The discovery documents and the JWKS are `CrossOrigin` routes, answered the same way.
   A preflight only lets the browser send the request, which is then judged by its client. A refusal at the preflight would need a search of every client, and anyone may register an origin.
@@ -2362,13 +2362,18 @@ The renewal in a hidden iframe (`prompt=none`) needs the provider's session cook
     A person ends what a client holds in connected applications or by `POST /revoke`.
   - The applications that got an ID token of the session are told by Back-Channel Logout (below). Front-channel logout is not supported.
 - **`id_token_hint`** must be an ID token this module issued (the checks of the hint at `/authorize`; expired is accepted, a key past its retired window is not). `client_id`, when sent with it, must be its audience. `logout_hint` and `ui_locales` are accepted and ignored.
-- **The question.** A live session is ended without a question only when the hint names this very session: its user and its `sid`.
-  In every other case with a live session (no hint, another user, an earlier login) a page asks, and `POST /logout` answers it, with a CSRF token. The page is the module's own (`WithPageHandler` does not replace it).
+- **The question.** A live session is ended without a question in two cases: the hint names this very session, its user and its `sid`; or a page of the application itself posts the form, as the menu of [z0 UI](ui.md#signing-in-again-and-signing-out) does.
+  In every other case with a live session (a link with no hint, another user, an earlier login) a page asks, and `POST /logout` answers it, with a CSRF token. The page is the module's own (`WithPageHandler` does not replace it).
 - **`post_logout_redirect_uri`** is followed only with a valid hint, and only when it is, byte for byte, one of the `post_logout_redirect_uris` the client of the hint registered. `state` is added to it. Without a hint it is ignored.
   - **For a client that is neither static nor `trusted`** it is followed only when the user signed in at this browser is the one the hint names. A visitor with no session, or another user who is sent the link, gets the module's own page, at the question's answer too.
     Anyone may register a client and hold an ID token of it, and the issuer is not an open redirector for them.
 - **Errors** (a hint that is not ours, a wrong `client_id`, an address not registered, a parameter sent twice, more than 4 KiB) are a page: nothing is ended and nobody is redirected. Signing out twice is not an error.
-- **A `POST`** from an application's own site comes without the `SameSite=Lax` cookie, so it is answered by `303` to the same request as a `GET` and changes nothing itself.
+- **A `POST` of a page of the application itself** ends the session at once. The browser has to say so:
+  - `Sec-Fetch-Site` is `same-origin`, or, where it does not send that, there is an `Origin`.
+  - An `Origin` that is there has to be the address in `Config.Issuer`, whatever `Host` a proxy sends on. So at another address of the application, the old one after a move for one, the question stays.
+  - When the two say different things, or neither is there, it is treated as any other. A proxy that adds `Referrer-Policy: no-referrer` to your pages makes the browser say `Origin: null`, and the question is asked again.
+  - Where it redirects to is judged as above, with a hint or none.
+- **Any other `POST`,** such as one from a relying party's own site, comes without the `SameSite=Lax` cookie, or from a sibling host with it. It is answered by `303` to the same request as a `GET` and changes nothing itself.
   The `id_token_hint` and `state` are then in the URL, as in any `GET`: in the browser history and in the request logs of the server and its proxies. The hint names the user by `sub`; it holds no address or profile.
 - **Registering the addresses:** `post_logout_redirect_uris`, at most 10, judged as `redirect_uris` are: https, a private-use scheme of a native application such as `com.example.app:/out`, or http for a loopback host and only for a confidential client.
   A `web` client has https only, and none has a `state` in its query.

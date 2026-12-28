@@ -2,6 +2,19 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased
+
+### Breaking
+
+- z0 UI signs out by a `POST` (Experimental, [docs/ui.md](docs/ui.md#signing-in-again-and-signing-out)): "Sign out" in the menu sends a form to the path of `ui.WithLogout`, where it was a link. With `/end_session` of `contrib/identity` and the pages z0 UI brings there is nothing to do.
+  A path of your own that takes a `GET` alone answers 405 now, and nobody is signed out by the menu: let it take a `POST`. It has to end at a page of the application, since the policy of the page may stop a form that is led on to another origin.
+  An application with a build of its own (`ui.Bundle`) has the menu in that build: take `@agentum-cloud/z0-ui` of this release, build again, and deploy the build and the path that takes the `POST` together. The old build still sends a link: `/end_session` then asks first, as before, and a path that takes a `POST` alone answers it 405 and signs nobody out.
+
+### Changed
+
+- Signing out of z0 UI is one press (Experimental, [docs/identity.md](docs/identity.md#logout-openid-connect-rp-initiated-logout-10)). `POST /end_session` of `contrib/identity` ends the session at once when the browser says that a page of the application itself sent it (`Sec-Fetch-Site: same-origin`, or, where it does not send that, an `Origin`). An `Origin` that is there has to be `Config.Issuer`, so at another address of the application the question stays.
+  Every other request asks first, as before: a link, a form of another site or of a sibling host, a request that says neither. Where a logout may redirect to is judged as before.
+
 ## v0.9.0 - 2026-12-28
 
 ### Breaking

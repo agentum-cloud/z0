@@ -14,7 +14,7 @@ Tagged with each minor release of z0, and by itself for a fix. A name may change
 | `Scope` | the string `ui:theme`. |
 | `New(schemas, opts...)` | the `*UI` of an application: it checks the session, the prefix and the schemas and reads the embedded bundle (no I/O). |
 | `WithSession(s)`, `WithPrefix(p)` | the session of a browser (required) and the prefix of the pages (default `/app`). |
-| `WithLogout(href)` | the path of the application that a GET opens to sign out (identity's `/end_session`); the shell draws it as a plain link. None by default; `New` refuses a value that is not an absolute clean path of the application. |
+| `WithLogout(href)` | the path of the application that takes a POST to sign out (identity's `/end_session`); the menu sends a plain form there. None by default; `New` refuses a value that is not an absolute clean path of the application. |
 | `WithAccount(href)` | the path of the application where a person looks after their own account (identity's `/account`): the line "Your account" of the menu. None by default; checked as `WithLogout` is. |
 | `WithName(name)`, `WithBreakpoint(px)` | what the application is called (default: the last word of the path of the program's Go module) and the width under which the menu is a sheet (default 768). |
 | `Page(path, title, Need(resource, op))` | a page of the application's own, for whoever the rules allow op on resource (`z0.OpList` or `z0.OpCreate`); no `Need` is an error. |
