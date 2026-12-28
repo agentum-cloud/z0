@@ -188,6 +188,38 @@ func TestAStaleAgentsMDIsFound(t *testing.T) {
 	}
 }
 
+// TestTheSkillSaysNothingStale: the skill that is given to a coding agent has the form every agent reads (its name is its directory, the description fits),
+// is short, and says nothing that the code does not (staleIn). It is read outside the tree, so it links to nothing beside it.
+func TestTheSkillSaysNothingStale(t *testing.T) {
+	t.Parallel()
+	files, err := filepath.Glob("../../skills/*/*")
+	if err != nil || len(files) != 1 || filepath.Base(files[0]) != "SKILL.md" {
+		t.Fatalf("the skills hold %q (%v), want one SKILL.md", files, err)
+	}
+	doc := read(t, strings.TrimPrefix(filepath.ToSlash(files[0]), "../../"))
+	head := regexp.MustCompile(`^---\nname: ([a-z0-9-]{1,64})\ndescription: (.+)\n---\n`).FindStringSubmatch(doc)
+	if head == nil {
+		t.Fatalf("the skill does not begin with its name and its description:\n%.300s", doc)
+	}
+	if dir := filepath.Base(filepath.Dir(files[0])); head[1] != dir {
+		t.Errorf("the skill %s is in the directory %s", head[1], dir)
+	}
+	if n := utf8.RuneCountInString(head[2]); n > 1024 || strings.Contains(head[2], ": ") || strings.Contains(head[2], " #") {
+		t.Errorf("the description has %d characters, at most 1,024, or a sign that YAML reads as its own: %s", n, head[2])
+	}
+	if n := utf8.RuneCountInString(doc); n >= 5000 {
+		t.Errorf("the skill has %d characters, want fewer than 5,000", n)
+	}
+	for _, m := range regexp.MustCompile(`\]\(([^)]*)\)`).FindAllStringSubmatch(doc, -1) {
+		if !strings.HasPrefix(m[1], "https://") {
+			t.Errorf("the skill links to %s, which is not where it is read", m[1])
+		}
+	}
+	for _, f := range append(staleIn(t, doc), overclaims("", doc)...) {
+		t.Errorf("the skill: %s", f)
+	}
+}
+
 // TestTheLinksOfThePagesAreThere: each Markdown link, `[text](target)`, of each page of the tree to a file or a heading of the tree finds it.
 func TestTheLinksOfThePagesAreThere(t *testing.T) {
 	t.Parallel()

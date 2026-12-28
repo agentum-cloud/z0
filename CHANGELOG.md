@@ -6,6 +6,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- **A skill for a coding agent** (Experimental, `skills/z0-business-app`): what it asks a person before it writes code, how it makes an application or finds the guide of the z0 that one uses, and what it never does: act as a person, put a rule in force, widen one to get past a refusal.
+  It is no part of what `z0 init` writes.
 - The migration stops whoever writes `.Secret()` on a field that has values ([docs/schema.md](docs/schema.md#a-field-that-has-values-becomes-a-secret)). Until now `migrate diff` said "no changes", `<app> check` and the start said nothing, the old text stayed readable in the table, and each record with a value answered 500 to a patch, an action and a delete.
   Now the column of every Secret has a check that takes NULL and what has the form of a seal, the migration that adds it is refused where text stands and changes nothing, and `<app> check` and the start name a check that is missing. The page says how such a field becomes a Secret, in two releases.
 
