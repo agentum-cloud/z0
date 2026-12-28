@@ -5,6 +5,7 @@ package identity
 
 import (
 	"encoding/json"
+	"html/template"
 	"net/http/httptest"
 	"net/url"
 	"slices"
@@ -51,9 +52,14 @@ func TestAPasskeyOnlyUserSignsInAtTheProvidersPages(t *testing.T) {
 		b, _ := json.Marshal(key.AuthenticationJSON(o.Challenge, m.opt.origins[0], m.opt.rpID))
 		return string(b)
 	}
-	page := func(w *httptest.ResponseRecorder, action string) {
+	page := func(w *httptest.ResponseRecorder, action, next string) {
 		t.Helper()
 		body := w.Body.String()
+		// what a failure says, and the way that the script alone shows, after the first has found nothing
+		if !strings.Contains(body, `<p id="passkey_error" class="error" role="alert" hidden>No passkey was used. `+next+`</p>`) ||
+			!strings.Contains(body, `<button id="passkey_other" class="second" type="button" hidden>Use a phone or a security key</button>`) {
+			t.Fatalf("the page of %s does not say what to do next: %s", action, body)
+		}
 		if !strings.Contains(body, `id="passkey_form" method="post" action="`+action+`" data-options="`+m.cfg.Prefix+`/login/passkey/options"`) ||
 			!strings.Contains(body, "<script>"+passkeyScript+"</script>") || w.Header().Get("Content-Security-Policy") != pageCSP ||
 			!strings.Contains(pageCSP, "script-src 'sha256-") || strings.Contains(pageCSP, "unsafe-inline") {
@@ -88,7 +94,7 @@ func TestAPasskeyOnlyUserSignsInAtTheProvidersPages(t *testing.T) {
 	if w.Code != 200 || f == nil || a.cookies[cookieSession] != "" {
 		t.Fatalf("the password of a passkey-only user: %d %s", w.Code, w.Body)
 	}
-	page(w, "/mfa/passkey")
+	page(w, "/mfa/passkey", "There may be none for this application on this device. Use the device or the security key that has it. If you have it no more, open “You have none of these any more?” below.")
 	step := func(csrf, credential string) url.Values {
 		return url.Values{"request": {id}, "csrf": {csrf}, "challenge": {f[2]}, "credential": {credential}}
 	}
@@ -107,7 +113,7 @@ func TestAPasskeyOnlyUserSignsInAtTheProvidersPages(t *testing.T) {
 	v, chal = pkce()
 	id = reqID(b.do("GET", authz(c, chal, "scope", "openid email"), nil))
 	w = b.do("GET", "/login?request="+url.QueryEscape(id), nil)
-	page(w, "/login/passkey")
+	page(w, "/login/passkey", "Try again, or sign in with your password. There may be none for this application on this device: you add one under “Your account”.")
 	first := func(credential string) url.Values {
 		return url.Values{"request": {id}, "csrf": {b.cookies[cookieCSRF]}, "credential": {credential}}
 	}
@@ -150,6 +156,39 @@ func TestAPasskeyOnlyUserSignsInAtTheProvidersPages(t *testing.T) {
 	}
 	if amr := signIn(d, d.do("POST", "/mfa/passkey", step(d.cookies[cookieCSRF], answer(f[2]))), id, v); !slices.Equal(amr, []any{"pwd", "hwk", "mfa"}) {
 		t.Errorf("the ID token after a reset: amr %v", amr)
+	}
+}
+
+// The page of the second step sends a person to what they have, whether no passkey was used or the authenticator is locked: never to a code there is none of.
+func TestThePagesOfASecondStepNameWhatThePersonHas(t *testing.T) {
+	t.Parallel()
+	const lost = "“You have none of these any more?” below."
+	for name, tc := range map[string]struct {
+		has            Page
+		passkey, error string // the ends of what a press with no passkey says ("" for no such words), and of what a locked authenticator says
+	}{
+		"an app and codes":                      {Page{Authenticator: true, CodesLeft: 3, Options: "/o"}, "Use a code of your authenticator app, or a recovery code, in its place.", ""},
+		"an app":                                {Page{Authenticator: true, Options: "/o"}, "Use a code of your authenticator app in its place.", ""},
+		"codes":                                 {Page{CodesLeft: 3, Options: "/o"}, "Use a recovery code in its place.", ""},
+		"a passkey alone":                       {Page{Options: "/o"}, "Use the device or the security key that has it. If you have it no more, open " + lost, ""},
+		"an app that is locked, and codes":      {Page{Authenticator: true, Locked: true, CodesLeft: 3, Options: "/o"}, "Use a recovery code in its place.", "Use a recovery code."},
+		"an app that is locked":                 {Page{Authenticator: true, Locked: true, Options: "/o"}, "Use the device or the security key that has it. If you have it no more, open " + lost, "Use your passkey."},
+		"an app that is locked, and no passkey": {Page{Authenticator: true, Locked: true}, "", "Open " + lost},
+	} {
+		var b strings.Builder
+		if err := template.Must(pages.Clone()).ExecuteTemplate(&b, "mfa", tc.has); err != nil { // (a template that has run is cloned no more)
+			t.Fatal(err)
+		}
+		body := b.String()
+		if want := "No passkey was used. There may be none for this application on this device. " + tc.passkey + "</p>"; strings.Contains(body, "No passkey was used.") != (tc.passkey != "") || tc.passkey != "" && !strings.Contains(body, want) {
+			t.Errorf("%s: no passkey was used: want %q in %s", name, want, body)
+		}
+		if want := "Too many codes of your authenticator were wrong. " + tc.error + "</p>"; tc.has.Locked && !strings.Contains(body, want) {
+			t.Errorf("%s: locked: want %q in %s", name, want, body)
+		}
+		if tc.has.Locked && strings.Contains(body, "The six digits the app shows now") {
+			t.Errorf("%s: a locked authenticator is asked for its code", name)
+		}
 	}
 }
 

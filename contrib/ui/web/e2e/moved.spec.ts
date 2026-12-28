@@ -5,7 +5,7 @@
 // test of the server sees. TestThePasskeysAfterAMoveInABrowser of examples/identity serves it at both names, and at a third that it does not name.
 import type { Page } from '@playwright/test'
 import { expect, test } from './page'
-import { authenticator, heading, password, person } from './people'
+import { NO_PASSKEY, authenticator, heading, password, person } from './people'
 
 const OLD = 'https://lan-shop.test'
 const NEW = 'https://lanshop.test'
@@ -38,7 +38,8 @@ for (const [made, used] of [[OLD, NEW], [NEW, OLD]] as const) {
     page.on('request', (request) => sent.push(`${request.method()} ${new URL(request.url()).pathname}`))
     await page.goto('https://other.test/login?return=%2Faccount')
     await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
-    await expect(page.getByRole('alert')).toContainText('The passkey could not be used.')
+    await expect(page.getByRole('alert')).toHaveText(NO_PASSKEY)
+    await expect(page.getByRole('button', { name: 'Use a phone or a security key' })).toHaveCount(0) // (no key elsewhere would do either)
     expect(sent).toContain('POST /auth/login/passkey/options')
     expect(sent).not.toContain('POST /login/passkey')
   })

@@ -14,6 +14,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - Signing out of z0 UI is one press (Experimental, [docs/identity.md](docs/identity.md#logout-openid-connect-rp-initiated-logout-10)). `POST /end_session` of `contrib/identity` ends the session at once when the browser says that a page of the application itself sent it (`Sec-Fetch-Site: same-origin`, or, where it does not send that, an `Origin`). An `Origin` that is there has to be `Config.Issuer`, so at another address of the application the question stays.
   Every other request asks first, as before: a link, a form of another site or of a sibling host, a request that says neither. Where a logout may redirect to is judged as before.
+- `contrib/identity`: the pages of the sign-in say what to do where there is no passkey (Experimental, [docs/identity.md](docs/identity.md#on-the-pages)): sign in with the password and add one under "Your account". The login page says it alike to everybody; the second step names the code or the device the person has, and sends nobody to a recovery code who has none left, with a locked authenticator too.
+  Where the browser can look on the device alone, as Chrome does since version 149, the first press opens no dialog when there is none, and a second button then looks on a phone or a security key. Pages an app writes itself (`WithPageHandler`) are not touched.
 
 ## v0.9.0 - 2026-12-28
 

@@ -82,7 +82,7 @@ export async function reset(page: Page, mail: string, word: string): Promise<voi
 }
 
 /** Gives the person a passkey that no browser holds, for a page that lists it: only Chromium has an authenticator of its own to make one with. */
-async function keep(page: Page, who: Person, name: string): Promise<void> {
+export async function keep(page: Page, who: Person, name: string): Promise<void> {
   expect((await page.request.post(`/test/passkey?${new URLSearchParams({ id: who.id, name }).toString()}`)).status()).toBe(200)
 }
 
@@ -233,11 +233,44 @@ export async function sendTwice(page: Page): Promise<string> {
   return secret
 }
 
-/** A browser that cannot make or use a passkey. */
+/** A browser that cannot make or use a passkey: it has neither name of WebAuthn, as the WebKit of Playwright on Linux. */
 export const noCeremony = (page: Page) =>
   page.addInitScript(() => {
-    Object.defineProperty(window, 'PublicKeyCredential', { value: undefined })
+    Object.defineProperty(window, 'PublicKeyCredential', { value: undefined, configurable: true })
+    Object.defineProperty(navigator, 'credentials', { value: undefined, configurable: true })
   })
+
+/** What a page asked the browser for when a passkey was to sign in: the place it is looked for, and the challenge. */
+interface Asked {
+  readonly at: string
+  readonly challenge: string
+}
+
+/**
+ * Notes what the pages ask of the browser's passkeys from now on. `none` answers in its place, as a device with no passkey does: the two names of WebAuthn
+ * are the test's own then, so the script of the page runs alike in a browser that has none.
+ */
+export async function ceremonies(page: Page, none = false): Promise<() => Promise<readonly Asked[]>> {
+  await page.addInitScript((isNone) => {
+    if (isNone) {
+      Object.defineProperty(window, 'PublicKeyCredential', { value: { getClientCapabilities: () => Promise.resolve({ immediateGet: true }) }, configurable: true })
+      Object.defineProperty(navigator, 'credentials', { value: { get: () => Promise.reject(new DOMException('', 'NotAllowedError')) }, configurable: true })
+    }
+    const get = navigator.credentials.get.bind(navigator.credentials)
+    Object.defineProperty(navigator.credentials, 'get', {
+      value: (options: CredentialRequestOptions & { readonly uiMode?: string }) => {
+        const challenge = options.publicKey?.challenge
+        const asked: Asked = { at: options.uiMode ?? 'anywhere', challenge: challenge instanceof Uint8Array ? Array.from(challenge).join() : '' }
+        sessionStorage.setItem('asked', JSON.stringify([...(JSON.parse(sessionStorage.getItem('asked') ?? '[]') as Asked[]), asked])) // (it is there on the next page too)
+        return get(options)
+      },
+    })
+  }, none)
+  return () => page.evaluate(() => JSON.parse(sessionStorage.getItem('asked') ?? '[]') as Asked[])
+}
+
+/** What the login says after a press that brought no passkey. */
+export const NO_PASSKEY = 'No passkey was used. Try again, or sign in with your password. There may be none for this application on this device: you add one under “Your account”.'
 
 export async function signOut(page: Page): Promise<void> {
   await page.goto('/end_session')
@@ -389,6 +422,28 @@ export const PAGES: readonly SignInPage[] = [
       await page.getByLabel('Code').fill('000000')
       await page.getByRole('button', { name: 'Continue' }).click()
       await expect(page.getByRole('alert')).toBeVisible()
+    },
+  },
+  {
+    name: 'login-no-passkey',
+    show: async (page) => {
+      await ceremonies(page, true)
+      await page.goto('/app/notes')
+      await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+      await expect(page.getByRole('button', { name: 'Use a phone or a security key' })).toBeVisible()
+    },
+  },
+  {
+    name: 'second-factor-no-passkey',
+    show: async (page) => {
+      const who = await person(page)
+      await keep(page, who, 'My phone')
+      await ceremonies(page, true)
+      await page.goto('/app/notes')
+      await password(page, who)
+      await heading(page, 'Second factor')
+      await page.getByRole('button', { name: 'Use a passkey' }).click()
+      await expect(page.getByRole('button', { name: 'Use a phone or a security key' })).toBeVisible()
     },
   },
   {

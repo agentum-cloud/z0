@@ -142,7 +142,11 @@ func (m *Identity) appName() string {
 // form passkey_form, and on its submit posts the form's challenge (the second step's) or nothing to the options of data-options, asks the
 // authenticator (navigator.credentials.get: no account named, user verification required, as the options say), writes the
 // AuthenticationResponseJSON into the field credential and submits the form, whose request and CSRF token are the page's. A failure shows
-// passkey_error. It asks for nothing until the button is pressed: a passkey offered in the field of the address (mediation "conditional") needs its options at
+// passkey_error, whose words are the page's and the same whatever failed: the login's for everybody, the second step's by what that page says already that
+// the person has. Where the browser can look on this device alone (getClientCapabilities, immediateGet; one that cannot say it cannot), the form asks
+// for that (uiMode "immediate"): with no passkey here it fails at once and opens nothing, and only then is there the button passkey_other, which opens the
+// browser's dialog, for a phone or a security key. The two use one challenge, for as long as it has two minutes left, the time to take out a phone, so the second press takes no row and none of
+// what the throttle lets an address ask; and a press while another is answered does nothing. It asks for nothing until the button is pressed: a passkey offered in the field of the address (mediation "conditional") needs its options at
 // every load of the login, each a row and one of the few an address may ask for in the time of the throttle, so an office behind one address would run out
 // of them by opening the page. It names no user and reads nothing of the page but its forms. No comment: html/template drops them, and the hash is of these
 // bytes.
@@ -150,9 +154,15 @@ const passkeyScript = bytesScript + `(function(){var w=document.getElementById("
 s.hidden=false;s.addEventListener("click",function(){var hidden=w.type==="password";w.type=hidden?"text":"password";s.textContent=hidden?"Hide":"Show";s.setAttribute("aria-label",hidden?"Hide password":"Show password")});
 w.form.addEventListener("submit",function(){w.type="password"})})();
 (function(){var f=document.getElementById("passkey_form");if(!f||!window.PublicKeyCredential||!navigator.credentials){return}
-f.hidden=false;
-f.addEventListener("submit",function(e){e.preventDefault();var p=f.elements.namedItem("challenge");document.getElementById("passkey_error").hidden=true;
-fetch(f.dataset.options,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p?{challenge:p.value}:{})}).then(function(r){if(!r.ok){throw r.status}return r.json()}).then(function(o){return navigator.credentials.get({publicKey:{challenge:bin(o.challenge),rpId:o.rpId,timeout:o.timeout,userVerification:o.userVerification,allowCredentials:[]}})}).then(function(c){var a=c.response;f.elements.namedItem("credential").value=JSON.stringify({id:c.id,rawId:b64(c.rawId),type:c.type,response:{clientDataJSON:b64(a.clientDataJSON),authenticatorData:b64(a.authenticatorData),signature:b64(a.signature),userHandle:a.userHandle?b64(a.userHandle):""}});f.submit()}).catch(function(){document.getElementById("passkey_error").hidden=false})})})();` // #nosec G101 -- a browser script, no credential
+const no=document.getElementById("passkey_error"),other=document.getElementById("passkey_other");var busy=false,kept=null;
+const options=function(){if(kept&&kept.until-Date.now()>120000){return kept}
+var p=f.elements.namedItem("challenge"),t=Date.now();return fetch(f.dataset.options,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(p?{challenge:p.value}:{})}).then(function(r){if(!r.ok){throw r.status}return r.json()}).then(function(o){o.until=t+o.timeout;kept=o;return o})};
+const here=function(){return Promise.resolve().then(function(){return PublicKeyCredential.getClientCapabilities()}).then(function(c){return c.immediateGet===true}).catch(function(){return false})};
+const ask=function(where){if(busy){return}busy=true;no.hidden=true;
+Promise.all([where(),options()]).then(function(a){var o=a[1],q={publicKey:{challenge:bin(o.challenge),rpId:o.rpId,timeout:o.until-Date.now(),userVerification:o.userVerification,allowCredentials:[]}};if(!a[0]){return navigator.credentials.get(q)}
+q.uiMode="immediate";return navigator.credentials.get(q).catch(function(e){other.hidden=e.name!=="NotAllowedError";throw e})}).then(function(c){var a=c.response;f.elements.namedItem("credential").value=JSON.stringify({id:c.id,rawId:b64(c.rawId),type:c.type,response:{clientDataJSON:b64(a.clientDataJSON),authenticatorData:b64(a.authenticatorData),signature:b64(a.signature),userHandle:a.userHandle?b64(a.userHandle):""}});kept=null;f.submit()}).catch(function(){no.hidden=false}).then(function(){busy=false})};
+f.hidden=false;f.addEventListener("submit",function(e){e.preventDefault();ask(here)});
+other.addEventListener("click",function(){ask(function(){return false})})})();` // #nosec G101 -- a browser script, no credential
 
 // hashSource is the CSP source of an inline script or style of these bytes.
 func hashSource(s string) string {

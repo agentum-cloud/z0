@@ -83,11 +83,11 @@ p { margin: 0 0 1rem; }
 .note { padding: 0.875rem 1rem; border: 1px solid var(--border); border-radius: var(--radius); background: var(--muted); margin-bottom: 1.25rem; }
 .note > :last-child { margin-bottom: 0; }
 form { margin: 0; }
-form + form { margin-top: 0.75rem; }
+form + form, #passkey_error { margin-top: 0.75rem; }
 summary { cursor: pointer; padding: 0.25rem 0; font-size: 0.875rem; text-decoration: underline; text-underline-offset: 0.2em; }
 details { margin: 0 0 1rem; }
 details p { margin: 0.375rem 0 0; color: var(--muted-foreground); font-size: 0.875rem; }
-form + details, .error + details { margin-top: 1rem; }
+form + details, #passkey_other + details { margin-top: 1rem; }
 .under { margin: 0.5rem 0 1rem; }
 .under:empty { margin: 0 0 1rem; }
 .end { display: flex; justify-content: center; }

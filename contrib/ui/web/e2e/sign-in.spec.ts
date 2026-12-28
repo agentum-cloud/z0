@@ -6,7 +6,7 @@
 import { AxeBuilder } from '@axe-core/playwright'
 import type { Locator, Page } from '@playwright/test'
 import { expect, geometry, test } from './page'
-import { ANOTHER, PAGES, PASSWORD, authenticator, change, code, fill, forgot, heading, mailed, makePasskey, notes, older, password, person, reset, secondFactor, signIn, signOut } from './people'
+import { ANOTHER, NO_PASSKEY, PAGES, PASSWORD, authenticator, ceremonies, change, code, fill, forgot, heading, keep, mailed, makePasskey, noCeremony, notes, older, password, person, reset, secondFactor, signIn, signOut } from './people'
 
 /** What a script of the page asks of the API of the page, with the session of the browser. */
 function ask(page: Page, method: string, path: string, body?: unknown): Promise<number> {
@@ -111,6 +111,7 @@ test('a passkey signs in alone and as the second step, and after a new password 
   test.skip(browserName !== 'chromium', 'only Chromium has a virtual authenticator')
   watch.forgive(/401/)
   await authenticator(page)
+  const asked = await ceremonies(page)
   const who = await person(page)
   await signIn(page, who)
   await makePasskey(page)
@@ -120,6 +121,7 @@ test('a passkey signs in alone and as the second step, and after a new password 
   await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
   await expect(page).toHaveURL('/app/notes?with=a-key')
   await heading(page, 'Notes')
+  expect((await asked()).map(({ at }) => at)).toEqual(['immediate']) // in at the first press
 
   await signOut(page)
   await page.goto('/app/notes')
@@ -164,6 +166,120 @@ test('a passkey signs in alone and as the second step, and after a new password 
   await password(page, who)
   await heading(page, 'Second factor')
   await page.getByRole('button', { name: 'Use a passkey' }).click()
+  await heading(page, 'Notes')
+})
+
+test('with no passkey on the device the first press says what to do, and a second button looks elsewhere with the same challenge', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium has a virtual authenticator')
+  await authenticator(page)
+  const asked = await ceremonies(page)
+  const fetched: string[] = []
+  page.on('request', (request) => {
+    if (request.url().endsWith('/login/passkey/options')) fetched.push(request.method()) // (each is one attempt of the throttle)
+  })
+  const first = page.getByRole('button', { name: 'Sign in with a passkey' })
+  const other = page.getByRole('button', { name: 'Use a phone or a security key' })
+  await page.goto('/app/notes')
+  await expect(first).toBeVisible()
+  await expect(other).toHaveCount(0)
+  expect([fetched, await asked()]).toEqual([[], []]) // (opening the page asks for nothing)
+
+  await first.click()
+  await expect(page.getByRole('alert')).toHaveText(NO_PASSKEY)
+  await expect(other).toBeVisible()
+  await other.click()
+  await expect.poll(async () => (await asked()).map(({ at }) => at)).toEqual(['immediate', 'anywhere'])
+  await expect(page.getByRole('alert')).toBeVisible()
+  const [here, elsewhere] = await asked()
+  expect(elsewhere?.challenge).toBe(here?.challenge)
+  expect(here?.challenge).not.toBe('')
+  expect(fetched).toEqual(['POST'])
+})
+
+test('a browser that has no passkeys is offered none at either step, and is told of none that failed', async ({ page }) => {
+  await noCeremony(page)
+  const who = await person(page)
+  await keep(page, who, 'My phone')
+  await page.goto('/app/notes')
+  for (const step of ['Sign in', 'Second factor']) {
+    await heading(page, step)
+    await expect(page.locator('#passkey_form')).toHaveCount(1) // (the page has it for the browsers that can)
+    await expect(page.getByRole('button', { name: /passkey|security key/ })).toHaveCount(0)
+    await expect(page.getByText('No passkey was used.')).toBeHidden()
+    await expect(page.getByRole('alert')).toHaveCount(0)
+    if (step === 'Sign in') await password(page, who)
+  }
+})
+
+test('a challenge that is over, or has no time left for a phone, is not used again', async ({ page }) => {
+  const asked = await ceremonies(page, true)
+  await page.clock.install()
+  await page.goto('/app/notes')
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+  const other = page.getByRole('button', { name: 'Use a phone or a security key' })
+  await other.click()
+  await expect.poll(async () => (await asked()).length).toBe(2)
+  await expect(page.getByRole('alert')).toBeVisible()
+  await page.clock.fastForward('03:30') // of its five minutes
+  await other.click()
+  await expect.poll(async () => (await asked()).length).toBe(3)
+  const challenges = (await asked()).map(({ challenge }) => challenge)
+  expect(challenges[1]).toBe(challenges[0])
+  expect(challenges[2]).not.toBe(challenges[0])
+})
+
+for (const [broken, is] of [['throws', 0], ['answers nothing', 1], ['is missing', 2]] as const) {
+  test(`where the question what the browser can do ${broken}, each press opens its dialog and says what to do`, async ({ page }) => {
+    const asked = await ceremonies(page, true)
+    await page.addInitScript((kind) => {
+      const throws = () => { throw new TypeError('broken') }
+      Object.assign(PublicKeyCredential, { getClientCapabilities: [throws, () => Promise.resolve(undefined), undefined][kind] })
+    }, is)
+    await page.goto('/app/notes')
+    for (const presses of [1, 2]) {
+      await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+      await expect.poll(async () => (await asked()).map(({ at }) => at)).toEqual(Array(presses).fill('anywhere'))
+      await expect(page.getByRole('alert')).toHaveText(NO_PASSKEY)
+    }
+    await expect(page.getByRole('button', { name: 'Use a phone or a security key' })).toHaveCount(0)
+  })
+}
+
+test('two presses at once ask once', async ({ page }) => {
+  const asked = await ceremonies(page, true)
+  await page.goto('/app/notes')
+  let fetched = 0
+  let answer: () => void = () => undefined
+  const both = new Promise<void>((resolve) => { answer = resolve })
+  await page.route('**/login/passkey/options', async (route) => {
+    fetched++
+    await both
+    await route.continue()
+  })
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).dblclick()
+  answer()
+  await expect(page.getByRole('alert')).toBeVisible()
+  expect([fetched, (await asked()).length]).toEqual([1, 1])
+})
+
+test('a browser that cannot look on the device alone opens its dialog at the first press, and has no second button', async ({ page, browserName }) => {
+  test.skip(browserName !== 'chromium', 'only Chromium has a virtual authenticator')
+  await page.addInitScript(() => {
+    Object.assign(PublicKeyCredential, { getClientCapabilities: undefined })
+  })
+  await authenticator(page)
+  const asked = await ceremonies(page)
+  const who = await person(page)
+  await page.goto('/app/notes')
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
+  await expect(page.getByRole('alert')).toHaveText(NO_PASSKEY)
+  await expect(page.getByRole('button', { name: 'Use a phone or a security key' })).toHaveCount(0)
+  expect((await asked()).map(({ at }) => at)).toEqual(['anywhere'])
+  await password(page, who)
+  await makePasskey(page)
+  await signOut(page)
+  await page.goto('/app/notes')
+  await page.getByRole('button', { name: 'Sign in with a passkey' }).click()
   await heading(page, 'Notes')
 })
 

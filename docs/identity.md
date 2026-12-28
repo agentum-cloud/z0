@@ -882,6 +882,20 @@ It posts to `POST /login/passkey` for a sign-in by the passkey alone, where no a
 Both are the API's judge, throttle and session question. A success makes the browser session and goes on to the consent; a refusal shows the page again (401).
 So a person whose only factor is a passkey signs in to every client of the provider.
 
+**When no passkey was used** the page says what to do next, in the same words for every failure.
+
+- **The login page** says it alike to everybody: try again, or sign in with the password and add a passkey under "Your account". The server does not say who has a passkey, and the page does not know.
+- **The second step**, which only a person with the right password sees, names what that person has: a code of the authenticator app, a recovery code, or the device that holds the passkey.
+
+**Where a passkey is looked for:**
+
+- **A browser that can look on the device alone** (`PublicKeyCredential.getClientCapabilities()` has `immediateGet`, as Chrome does since version 149) is asked for that first, with `uiMode: "immediate"` beside `publicKey`.
+  It signs in with a passkey of the device, or fails at once and opens no dialog. In a private window it always fails.
+- **Then, and only then, a second button** ("Use a phone or a security key") opens the dialog of the browser. It uses the challenge of the first press while that has two minutes left, so the two are one row and one of the few an address may ask for.
+- **Any other browser,** and one whose answer to that question is an error, opens its dialog at the first press, and has no second button.
+
+`uiMode` is an explainer of the W3C's WebAuthn group and in no draft yet, so its name may change. A browser that does not read it opens its dialog at the first press.
+
 The browser does not offer passkeys in the field of the address by itself. That asks for options at every load of the page, and each is a row and one of the few an address may ask for: an office behind one address would use them up by opening the sign-in.
 
 **The account makes, renames and removes them.** The check under "Who writes a credential" and your rows are the same as at the API.
