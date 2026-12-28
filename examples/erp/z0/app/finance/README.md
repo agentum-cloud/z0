@@ -2,7 +2,7 @@
 
 The money of the ERP: receivables (`ar.go`), payables and the bank (`ap.go`), the general ledger (`gl.go`), and the module's plugin
 (`finance.go`): its one SQL file `finance.sql`, which every writer obeys, and the handler `finance` that sends a released payment or payroll
-run to the bank. Who may do what, and the five flows, are `seed/finance.json`. `banktest` is the fake bank of the tests.
+run to the bank. Who may do what, and the four flows, are `seed/finance.json`. `banktest` is the fake bank of the tests.
 
 ## Measures (2026-12-20)
 
@@ -10,22 +10,22 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
 
 | | lines |
 |---|---|
-| schema Go (`ar.go`, `ap.go`, `gl.go` less their Hooks and helpers) | 337 |
+| schema Go (`ar.go`, `ap.go`, `gl.go` less their Hooks and helpers) | 335 |
 | logic Go (the four Hooks, the journal helper of `ar.go` and `postedBy` of `gl.go`; function lines) | 110 |
 | integration Go (`finance.go`: the plugin, the bank handler) | 142 |
 | SQL (`finance.sql`) | 132 |
-| seed JSON (`seed/finance.json`) | 132 |
-| tests (`*_test.go`) and the fake bank (`banktest`) | 1083 and 79 |
+| seed JSON (`seed/finance.json`) | 130 |
+| tests (`*_test.go`) and the fake bank (`banktest`) | 1312 and 79 |
 
-`seed/finance.json`: 15 tables, 78 rows (23 deny), 5 flows. Finance's own are 59 rows (12 deny). The rest are other modules' rows appended to
+`seed/finance.json`: 15 tables, 75 rows (22 deny), 4 flows. Finance's own are 56 rows (11 deny). The rest are other modules' rows appended to
 finance's entries: 11 for ops's order-to-cash and match (5 deny: `ops-po-unmatched`, `ops-receiver-approves`, `ops-po-bill-unlinked`,
 `run-invoice-kept`, `run-invoice-lines-kept`; ops README), and 8 of agents on `payment_run` (6 deny, `agents-*`; agents README). No
 warning was logged at the start.
 
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
-| 4 bills, the weekly run, the bank | data plus integration Go (the bank handler) | ap-due, ap-weekly-run; four-eyes, approved-bill-kept, amount-is-lines, over-approval-level (no writer's vote), over-weekly-limit; `Min(0)` on the amounts | `TestCase04BillApprovalAndWeeklyRun` 13.1 s, `TestCase04BankSendOnce` 13.3 s, `TestCase04BillRules` 7.6 s, `TestBankConnectionOwnerOnly` 7.0 s |
-| 5 dunning by due date | data | ar-dunning (`at` due_at + 168h); issued-invoice-frozen, staff-redates | `TestCase05DunningByDueDate` 28.3 s, `TestCase05RedatedInvoice` 28.3 s |
+| 4 bills, the weekly run, the bank | data plus integration Go (the bank handler) | ap-weekly-run; four-eyes, approved-bill-kept, amount-is-lines, over-approval-level (no writer's vote), over-weekly-limit; `Min(0)` on the amounts | `TestCase04BillApprovalAndWeeklyRun` 13.1 s, `TestCase04FirstWeek` 45.9 s (with `-race`), `TestCase04BankSendOnce` 13.3 s, `TestCase04BillRules` 7.6 s, `TestBankConnectionOwnerOnly` 7.0 s |
+| 5 dunning by due date | data | ar-dunning (`at` due_at + 168h); issued-invoice-frozen, staff-redates | `TestCase05DunningByDueDate` 28.3 s, `TestCase05RedatedInvoice` 28.3 s, `TestDatesBeforeTheActivation` 47.6 s (with `-race`) |
 | 6 close and lock | data plus SQL (the lock, the kept dates, the ledger) | gl-close (`at` close_from), gl-lock; tasks-open, period-locked | `TestCase06CloseAndLock` 12.8 s, `TestJournalEntryBalances` 8.7 s, `TestPeriodLockWaitsForTheLock` 9.6 s |
 | numbering with no gap | SQL | none | `TestNumberingGapFree` 7.9 s, `TestNumberingRollback` 8.5 s |
 | an invoice posts its journal entry | data plus logic Go (Hook Writer) | issued-invoice-kept | `TestInvoicePostsJournalOrNothing` 7.2 s |
@@ -50,8 +50,9 @@ warning was logged at the start.
 - **Count and sum.** Every total is a permission-table aggregate: the sum of a run's payments, the sum of a payroll run's nets and of the
   run before, and the count of open close tasks. No list count or sum is needed. gl-lock asks "is a task open" by a list step: it
   locks when `$steps.open.first` is NULL.
-- **`each`.** Payroll is in `payroll/README.md`. A list filters by equality only, so "due by next week" is the flag `due`, set by the date
-  flow ap-due a week before `due_at`. It costs one flow, one action and one field.
+- **`each`.** Payroll is in `payroll/README.md`. The weekly run asks for its bills by their date at each run, `{"status": "approved",
+  "due_at_lte": {"now": "168h"}}`. A mark set by a flow on that date (`at`) would leave out each bill that is due within a week of the
+  activation of that flow (`docs/flow.md`, "Dates").
 - **The start of the close (case 6).** The close starts on the period's `close_from` (an `at` trigger), not from a list in a step: a
   list step starts no run, so the close by a list would be a schedule plus an `each` over the periods due, with the dates it already ran
   kept apart; the `at` trigger is one run for each period at its date, kept by the engine.
@@ -104,5 +105,5 @@ warning was logged at the start.
    no atom), and an SQL rule keyed on the one instant of the request would let an item of the same `/batch` through. The
    `journal_line` Hook refuses a create, replace, patch, delete or restore of a line of a posted entry unless the request's Outer is
    the write that posted it (that invoice's `issue`, that credit note's create), whatever the rows say.
-6. **A start by hand needs the starter to read the record.** The owner's `get` rows on `fiscal_period` and `vendor_bill` are test-only
+6. **A start by hand needs the starter to read the record.** The owner's `get` rows on `fiscal_period` and `invoice` are test-only
    (`AddRows`).

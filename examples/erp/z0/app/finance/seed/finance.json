@@ -52,7 +52,6 @@
  {"key":"approved-by-the-step-alone","when":{"all":[{"field":"$request.action","in":["create","update","patch"]},{"field":"$new.status","eq":"approved"},{"any":[{"field":"$old.status","eq":null},{"field":"$old.status","ne":"approved"}]}]},"then":{"effect":"deny"}},
  {"key":"amount-is-lines","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"amount","ne":{"ref":"$input.lines"}}]},"then":{"effect":"deny"}},
  {"key":"over-approval-level","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"amount","gt":50000},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}},
- {"key":"due","when":{"all":[{"field":"$actor.id","eq":{"flow":"ap-due"}},{"field":"$request.action","in":["get","list","fall_due"]}]},"then":{"effect":"allow"}},
  {"key":"weekly-run","when":{"all":[{"field":"$actor.id","eq":{"flow":"ap-weekly-run"}},{"field":"$request.action","in":["get","list","schedule"]}]},"then":{"effect":"allow"}},
  {"key":"bank","when":{"all":[{"field":"$request.handler","eq":"finance"},{"field":"$request.action","in":["get","pay"]}]},"then":{"effect":"allow"}},
  {"key":"ops-po-unmatched","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.po_billed","gte":1},{"field":"amount","ne":{"ref":"$input.po_amount"}}]},"then":{"effect":"deny"}},
@@ -110,11 +109,9 @@
  {"key":"close","when":{"all":[{"field":"$actor.id","eq":{"flow":"gl-close"}},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}]}},
 {"name":"ar-dunning","title":"Remind of an unpaid invoice","definition":{"trigger":{"at":{"resource":"invoice","field":"due_at","offset":"168h"},"criteria":{"field":"$input.status","eq":"issued"}},"steps":[
  {"stepId":"remind","operationId":"remind_invoice","parameters":{"id":"$input.id"},"requestBody":{"dunning_level":{"+":[{"ref":"$input.dunning_level"},1]}}}]}},
-{"name":"ap-due","title":"Bills fall due","definition":{"trigger":{"at":{"resource":"vendor_bill","field":"due_at","offset":"-168h"}},"steps":[
- {"stepId":"due","operationId":"fall_due_vendor_bill","parameters":{"id":"$input.id"}}]}},
 {"name":"ap-weekly-run","title":"Pay the bills of the week","definition":{"trigger":{"schedule":{"cron":"0 9 * * 4","tz":"Europe/Paris"}},"steps":[
  {"stepId":"run","operationId":"create_payment_run","requestBody":{"status":"draft"},"outputs":{"id":"$response.body#/id"}},
- {"stepId":"bills","each":{"operationId":"list_vendor_bills","parameters":{"status":"approved","due":"yes"}},"steps":[
+ {"stepId":"bills","each":{"operationId":"list_vendor_bills","parameters":{"status":"approved","due_at_lte":{"now":"168h"}}},"steps":[
   {"stepId":"pay","operationId":"create_payment","requestBody":{"payment_run_id":"$steps.run.id","vendor_bill_id":"$item.id","amount":"$item.amount"}},
   {"stepId":"take","operationId":"schedule_vendor_bill","parameters":{"id":"$item.id"}}]},
  {"stepId":"submit","when":{"field":"$steps.bills.count","gt":0},"operationId":"submit_payment_run","parameters":{"id":"$steps.run.id"}},

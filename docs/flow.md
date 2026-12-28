@@ -141,7 +141,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
               "steps": [{"stepId": "pay", "operationId": "create_payout", "requestBody": {"refund_request_id": "$item.id", "amount": "$item.amount"}}]}]}
   ```
 
-  `operationId` is a list operation of the app. Its `parameters` are filters on fields declared `Filter()` (literals, or references to the steps before):
+  `operationId` is a list operation of the app. Its `parameters` are filters on fields declared `Filter()` (literals, references to the steps before, or terms, as a moment counted from the run: `{"now": "168h"}`):
 
   - an equality by the field's name;
   - a range by the list's own range parameters, `<field>_gt`, `_gte`, `_lt` and `_lte`, on an Int, a Time, a Date or a Decimal: `{"due_at_lt": "$input.until", "amount_gte": 100}`.
@@ -338,6 +338,16 @@ refused on `$old` and `$new` as on `$input`.
 ```json
 {"trigger": {"at": {"resource": "invoice", "field": "due_at", "offset": "-72h"}, "criteria": {"field": "$input.status", "eq": "open"}}, "steps": [{"stepId": "wait", "delay": "1h"}]}
 ```
+
+**A date that came due before the version was put in force makes no run:**
+
+- **Which.** With the trigger above, in force since 28 December 09:00 (`activated_at` of the flow), every invoice due up to 31 December 09:00, 72 hours later, whenever it is written.
+- **What to do.** List them, `GET /invoices?status=open&due_at_lte=2026-12-31T09:00:00Z` (`activated_at` less the `offset`), and start the flow on each by hand, `POST /flow_runs` with `{"flow_id", "record_id"}`.
+  A second flow, on `invoice.create`, takes those written later.
+- **Each new version draws the line again,** at its own activation. A flow that must leave none out asks for the dates itself: a schedule with an `each` over `{"status": "open", "due_at_lte": {"now": "72h"}}`, whose steps move the record to another status.
+  The weekly payments of `examples/erp` do so.
+
+How it works:
 
 - **`at`** starts a run for each record of `resource` whose `field` plus `offset` (a Go duration, negative for before the date) comes due. The
   field is of kind time or date (a date is midnight UTC), no Secret, and declared `Filter()`: the scan asks the list for the records due in a range,

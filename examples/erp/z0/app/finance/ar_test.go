@@ -221,3 +221,45 @@ func TestCase05RedatedInvoice(t *testing.T) {
 		t.Errorf("the re-dated invoice was reminded at its old date")
 	}
 }
+
+// TestDatesBeforeTheActivation is what docs/flow.md, "Dates", tells its reader to do: a date that came due before the version was in force makes no run,
+// the filter on the field at activated_at less the offset lists what was left out, a start by hand makes the run, and a new version draws the line again.
+func TestDatesBeforeTheActivation(t *testing.T) {
+	t.Parallel()
+	b := newBooks(t)
+	fid := b.FlowID("ar-dunning")
+	left := func() (ids []string) { // GET /invoices?status=issued&due_at_lte=<activated_at less 168h>
+		at, err := time.Parse(time.RFC3339, fmt.Sprint(b.Get(b.Owner(), "/flows/"+fid)["activated_at"]))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, inv := range b.Items(b.sam, "/invoices?status=issued&due_at_lte="+at.Add(-168*time.Hour).UTC().Format(time.RFC3339Nano)) {
+			ids = append(ids, inv["id"].(string))
+		}
+		return ids
+	}
+	old, soon := b.invoice(`,"due_at":"`+dunningAt(-72*time.Hour)+`"`, "1", "100.00"), b.invoice(`,"due_at":"`+dunningAt(20*time.Second)+`"`, "1", "100.00")
+	for _, id := range []string{old, soon} {
+		if c, out := b.issue(id, year+"-06-15"); c != 200 {
+			t.Fatalf("the issue: %d %v", c, out)
+		}
+	}
+	if got := left(); !slices.Equal(got, []string{old}) {
+		t.Errorf("the filter lists %v, want %s alone", got, old)
+	}
+	if !waitFor(7*time.Minute, func() bool { return b.level(soon) == "1" }) {
+		t.Fatalf("no reminder of %s in 7 minutes; the runs:%s", soon, b.runs("ar-dunning"))
+	}
+	b.Ends(b.RunOn(fid, soon))
+	if b.level(old) != "0" || len(b.Runs(fid)) != 1 {
+		t.Errorf("the invoice whose date was before the activation: level %s, the runs:%s", b.level(old), b.runs("ar-dunning"))
+	}
+	b.ownerStarts("invoice")
+	if run := b.Start(fid, old); b.Ends(run) != "completed" || b.level(old) != "1" {
+		t.Errorf("the start by hand: %s", b.why(run))
+	}
+	b.newVersion(fid)
+	if got := left(); len(got) != 2 || len(b.Runs(fid)) != 2 {
+		t.Errorf("a new version leaves out %v and the flow has %d runs, want both invoices and 2", got, len(b.Runs(fid)))
+	}
+}

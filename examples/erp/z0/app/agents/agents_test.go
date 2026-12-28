@@ -463,7 +463,6 @@ func newLedger(t *testing.T, envelope, budget string) *ledger {
 	l.profile = w.Make(w.Owner(), "/agent_profiles", fmt.Sprintf(`{"user_id":%q,"sponsor_id":%q,"pay_envelope":%s,"pay_budget":%s}`, w.UserID("payer"), w.UserID("sam"), amount(envelope), amount(budget)))
 	admin(w, "bank_connection", "create", "get", "list") // the bank's address is the owner's alone (finance's README)
 	w.Make(w.Owner(), "/bank_connections", `{"name":"test bank","url":"`+l.bank.URL+`"}`)
-	admin(w, "vendor_bill", "get") // the owner starts ap-due by hand
 	// Core's approval tables take no seed (finance's README): the owner's rows let the test's actors ask and vote. The vote rows admit
 	// the payer and sam's assistant too, so what refuses their votes is core's approve-person-only, not a missing row.
 	ids := `"` + strings.Join([]string{w.UserID("sam"), w.UserID("kim"), w.UserID("payer")}, `","`) + `"`
@@ -473,7 +472,7 @@ func newLedger(t *testing.T, envelope, budget string) *ledger {
 }
 
 // run is a payment run of one bill of amount, waiting for its release: sam writes the vendor and the bill, kim approves both, the owner
-// starts ap-due and the weekly run by hand (finance's tests do the same).
+// starts the weekly run by hand (finance's tests do the same).
 func (l *ledger) run(code, amount string) string {
 	l.T.Helper()
 	v := l.Make(l.sam, "/vendors", `{"code":"`+code+`","name":"Vendor `+code+`"}`)
@@ -483,9 +482,6 @@ func (l *ledger) run(code, amount string) string {
 		if c := l.Move(l.kim, p, "approve", ""); c != 200 {
 			l.T.Fatalf("kim approves %s: %d", p, c)
 		}
-	}
-	if r := l.Start(l.FlowID("ap-due"), bill); l.Ends(r) != "completed" {
-		l.T.Fatalf("the bill %s does not fall due: %v", code, l.Steps(r))
 	}
 	week := l.Make(l.Owner(), "/flow_runs", `{"flow_id":"`+l.FlowID("ap-weekly-run")+`"}`)
 	l.Eventually("the payment run waits for its release", func() bool { return l.WaitStatus(week) == "waiting" })

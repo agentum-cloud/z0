@@ -10,8 +10,8 @@ import (
 
 // VendorBill is a vendor's bill. A staff member approves it in person, when its vendor is approved, they wrote none of it (its writers set,
 // lines included) and its amount is the sum of its lines; over 50,000.00 the approve needs a second person's vote on a cited request, by
-// someone who wrote none of it (the approval level). An approved bill is never updated or patched, and no amount is negative. The flow ap-due marks it due a week before its date, and the weekly run (ap-weekly-run) pays the approved bills that are
-// due: a list filters by equality only, so "due by next week" is the mark due, set by a date flow.
+// someone who wrote none of it (the approval level). An approved bill is never updated or patched, and no amount is negative. The weekly run (ap-weekly-run)
+// pays the approved bills whose date is less than a week away, or past.
 type VendorBill struct{ z0.Schema }
 
 // Fields of a bill.
@@ -21,7 +21,6 @@ func (VendorBill) Fields() []z0.Field {
 		z0.Decimal("amount", 14, 2).Min(0),
 		z0.Time("due_at").Label("Due").Filter().Comment("When the vendor must be paid."),
 		z0.Enum("status").Values("new", "approved", "scheduled", "paid").Default("new").Strict().Filter(),
-		z0.Enum("due").Label("Due this week").Values("no", "yes").Default("no").Strict().Filter().Comment("yes once the bill falls due within the week (the flow ap-due)."),
 	}
 }
 
@@ -37,7 +36,6 @@ func (VendorBill) Actions() []z0.Action {
 		z0.Act("approve").Sets("status", "approved").From("new"),
 		z0.Act("schedule").Sets("status", "scheduled").From("approved"),
 		z0.Act("pay").Sets("status", "paid").From("scheduled"),
-		z0.Act("fall_due").Sets("due", "yes").From("no"),
 	}
 }
 

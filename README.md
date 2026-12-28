@@ -156,7 +156,7 @@ Under both stand the screens: lists, forms and approvals, on a desk and a phone.
 
 ## How much code is that?
 
-Our [example ERP](examples/erp/README.md) runs twenty business cases, from quotes to payroll, on **1,278 lines of Go, 138 of SQL and
+Our [example ERP](examples/erp/README.md) runs twenty business cases, from quotes to payroll, on **1,276 lines of Go, 138 of SQL and
 122 KB of rules and workflows written as JSON**. It stands on more than 50,000 lines of z0 that you neither write nor maintain.
 
 Its tests are not counted, its screens are [z0's](docs/ui.md), and its bank and other outside services are stand-ins. We have not built it

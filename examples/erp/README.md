@@ -68,6 +68,22 @@ export APP_KEK=$(openssl rand -hex 32)                       # keep it: the app 
 Z0_OWNER=you@example.com,partner@example.com go run . serve
 ```
 
+### From v0.10.0
+
+There the weekly run paid the bills that a flow on their date, `ap-due`, had marked, and that flow marked none due within a week of the first start of the
+application: such a bill is approved and stays unpaid. While v0.10.0 runs, an owner saves three versions and puts them in force
+([a rule](../../docs/policy-reference.md#changing-a-table), [a flow](../../docs/flow.md#the-seven-resources)), in this order:
+
+1. `ap-due` with the definition `{"steps": [{"stepId": "nothing", "delay": "1s"}]}`: it has no trigger, so nothing starts it.
+2. The table of `vendor_bill` without its row `due`. **Was a bill that stayed unpaid paid another way?** The weekly run would pay it again. Name it in a new row:
+   `{"key": "paid-another-way", "when": {"all": [{"field": "$actor.id", "eq": {"flow": "ap-weekly-run"}}, {"field": "id", "in": ["<bill>"]}]}, "then": {"effect": "deny"}}`.
+3. `ap-weekly-run` with `{"status": "approved", "due_at_lte": {"now": "168h"}}` as the `parameters` of its step `bills`. The next run pays every approved bill that is
+   due within a week, or was. `GET /vendor_bills?status=approved&due_at_lte=<a week from the run>` lists them before.
+
+The bills are paid from step 3 on, with no new release. The new one has no field `due`: when its `check` names no rule and no flow, stop v0.10.0, apply
+`ALTER TABLE vendor_bills DROP COLUMN due;` with the rest of the migration ([the changelog](../../CHANGELOG.md), "Database"), and start it. A payment run that
+waits for its approval goes on.
+
 ### Look at it: z0 UI at /app
 
 Open http://localhost:8080/app in Chrome or Firefox (Safari keeps no `Secure` cookie from `http://localhost`). The first start made the accounts of the two

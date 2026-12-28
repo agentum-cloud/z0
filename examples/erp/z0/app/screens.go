@@ -113,9 +113,9 @@ var records = []ui.Option{
 	ui.Resource("payment_intent", ui.Tones("status", map[string]string{"pending": "warning", "sent": "info", "captured": "success", "expired": "danger"}), ui.Columns("sales_order_id", "amount", "status", "expires_at", "ref"), ui.Groups(
 		ui.Group("Payment", "sales_order_id", "amount", "status"),
 		ui.Group("At the gateway", "ref", "expires_at"))),
-	ui.Resource("vendor_bill", ui.Icon("file-input"), ui.Tones("status", map[string]string{"approved": "info", "scheduled": "info", "paid": "success"}), ui.Tones("due", map[string]string{"yes": "warning"}), ui.Columns("reference", "vendor_id", "amount", "due_at", "status"), ui.Groups(
+	ui.Resource("vendor_bill", ui.Icon("file-input"), ui.Tones("status", map[string]string{"approved": "info", "scheduled": "info", "paid": "success"}), ui.Columns("reference", "vendor_id", "amount", "due_at", "status"), ui.Groups(
 		ui.Group("Bill", "reference", "vendor_id", "amount"),
-		ui.Group("Payment", "due_at", "due", "status"))),
+		ui.Group("Payment", "due_at", "status"))),
 	ui.Resource("product", ui.Icon("package"), ui.Columns("name", "sku", "price", "vendor_id", "active")),
 	ui.Resource("invoice", ui.Icon("receipt-text"), ui.Tones("status", map[string]string{"issued": "info", "paid": "success", "cancelled": "danger"}), ui.Columns("number", "customer_id", "total", "status", "due_at"), ui.Groups(
 		ui.Group("Invoice", "customer_id", "number", "issued_on", "total"),
