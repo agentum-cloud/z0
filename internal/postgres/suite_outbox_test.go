@@ -501,7 +501,10 @@ func claimRace(t *testing.T, s model.Store) {
 				mu.Lock()
 				seen[m.ID]++
 				mu.Unlock()
-				if err := s.Do(t.Context(), func(tx model.Tx) error { _, err := tx.Done(m.ID, hd, runner); return err }); err != nil {
+				for err = model.ErrContention; errors.Is(err, model.ErrContention); { // sent again, as the claim is: on a busy machine the budget of one Do may end first
+					err = s.Do(t.Context(), func(tx model.Tx) error { _, err := tx.Done(m.ID, hd, runner); return err })
+				}
+				if err != nil {
 					t.Error(err)
 					return
 				}

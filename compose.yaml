@@ -13,6 +13,9 @@ services:
     # keeps its locks until the oldest one ends, so the parallel test databases fill the default (SQLSTATE 53200).
     command: ["postgres", "-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=300",
               "-c", "max_pred_locks_per_transaction=1024"]
+    # The server keeps the statistics of every table of every database in /dev/shm, and does not give the room back: the test databases fill the 64 MB that a
+    # container has (SQLSTATE 53100, "could not resize shared memory segment", at a query or at the connect). This is a limit, and takes nothing by itself.
+    shm_size: 1g
   pgbouncer:
     image: ghcr.io/cloudnative-pg/pgbouncer:1.26.2@sha256:8f0205cc5aa3d5ee98a28183f41459a4d47cf83c7fa1a9b93ee19734d5c3e18d
     command: ["/etc/pgbouncer/pgbouncer.ini"]

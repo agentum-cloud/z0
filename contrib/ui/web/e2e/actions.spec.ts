@@ -451,6 +451,7 @@ test.describe('with a finger', () => {
     await menu.tap()
     const from = await middle(entry)
     await entry.tap()
+    await question(page).evaluate((dialog) => Promise.all(dialog.getAnimations().map((one) => one.finished))) // it grows into its place: until then the yes stands elsewhere
     const to = await middle(yes)
     await button(page, 'Go back').tap()
     await expect(question(page)).toHaveCount(0)
