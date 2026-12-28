@@ -6,12 +6,17 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -244,5 +249,99 @@ func TestAnApplicationOfV070UpgradesAndNothingOpens(t *testing.T) {
 			activate("flows", "flow_versions", "flow_id", "name=identity_invitation")
 			invite("after@example.com")
 		})
+	}
+}
+
+// What v0.10.0 sealed (a signing key, the key of a second factor, the code of a mail, the digests of an approval) takes the migration of this release as it is:
+// without it the start is refused and names each check, after it no value is touched, the app starts, and every value opens. (`migrate diff` then writes nothing:
+// TestTheExampleMigrationsHaveNoDrift.)
+func TestTheSealsOfV0100TakeTheMigration(t *testing.T) {
+	t.Parallel()
+	pool, kek := upgraded(t), bytes.Repeat([]byte{7}, 32)
+	start := func() (*z0.App, error) {
+		const base = "http://localhost:8080"
+		id, err := users(base)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(id.Close)
+		_, mails := mail.New(func(context.Context, mail.Message) error { return nil })
+		pages, err := screens(id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app, err := z0.New(types, id.Plugin(), mails, pages, z0.WithSeed(seed), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(kek))
+		if err == nil {
+			t.Cleanup(app.Close)
+		}
+		return app, err
+	}
+	app, err := start() // which makes a signing key
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Close()
+	run := func(sql string, args ...any) {
+		t.Helper()
+		if _, err := pool.Exec(t.Context(), sql, args...); err != nil {
+			t.Fatalf("%.80s: %v", sql, err)
+		}
+	}
+	const rec = "6f1c2b0e-8d2a-4c41-9b7e-1f0a2d3c4b5a"
+	seal := func(resource, field, plain string) string { // as v0.10.0 did it
+		block, _ := aes.NewCipher(kek)
+		g, err := cipher.NewGCM(block)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out := make([]byte, 1+g.NonceSize())
+		_, _ = rand.Read(out[1:])
+		out[0] = 1
+		return base64.StdEncoding.EncodeToString(g.Seal(out, out[1:], []byte(plain), []byte(resource+"\x00"+field+"\x00"+rec)))
+	}
+	run(`INSERT INTO mfa (id, user_id, secret, confirmed_at) SELECT $1, id, $2, now() FROM users WHERE email = 'ann@example.com'`, rec, seal("mfa", "secret", `"b3duZXIga2V5"`))
+	run(`INSERT INTO mails (id, version, created_at, updated_at, purpose, "to", status, code) VALUES ($1, 1, now(), now(), 'verify', 'ann@example.com', 'queued', $2)`, rec, seal("mail", "code", `""`))
+	run(`INSERT INTO approval_requests (id, version, created_at, updated_at, operation, resource, input, secrets, authors, expires_at, status)
+		VALUES ($1, 1, now(), now(), 'create', 'note', '{}', $2, '[]', now() + interval '1 day', 'open')`, rec, seal("approval_request", "secrets", `{"pin":"digest"}`))
+
+	files, _ := filepath.Glob("z0/migrations/*_sealed_columns.sql")
+	if len(files) != 1 {
+		t.Fatalf("the migration of this release: %q", files)
+	}
+	b, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	checks := regexp.MustCompile(`ALTER TABLE ("[a-z_]+") ADD CONSTRAINT "([a-z_]+)"`).FindAllStringSubmatch(string(b), -1)
+	if len(checks) != 4 {
+		t.Fatalf("the checks of the migration: %q", checks)
+	}
+	for _, c := range checks { // the tables of v0.10.0
+		run(`ALTER TABLE ` + c[1] + ` DROP CONSTRAINT "` + c[2] + `"`)
+	}
+	_, err = start()
+	for _, c := range checks {
+		if err == nil || !strings.Contains(err.Error(), `the check "`+c[2]+`"`) {
+			t.Errorf("the start before the migration does not name %s: %v", c[2], err)
+		}
+	}
+	rows := func() (out string) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT concat_ws(E'\n', (SELECT string_agg(xmin || x::text, ' ' ORDER BY id) FROM signing_keys x), (SELECT string_agg(xmin || x::text, ' ') FROM mfa x),
+			(SELECT string_agg(xmin || x::text, ' ' ORDER BY id) FROM mails x), (SELECT string_agg(xmin || x::text, ' ') FROM approval_requests x))`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	was := rows()
+	run(string(b))
+	if now := rows(); now != was || strings.Count(now, "\n") != 3 {
+		t.Errorf("the migration touched a value:\n%s\nwas\n%s", now, was)
+	}
+	if app, err = start(); err != nil {
+		t.Fatalf("the start after the migration: %v", err)
+	}
+	if n, err := app.Rewrap(t.Context()); n != 0 || err != nil { // it opens every value, and none needs another key
+		t.Errorf("a value does not open: %d, %v", n, err)
 	}
 }

@@ -254,7 +254,7 @@ func TestMFAUncountedRefusals(t *testing.T) {
 		t.Fatalf("an unconfirmed factor: %d counted", n)
 	}
 	r.confirmed(t, tok)
-	r.sql(t, `UPDATE mfa SET secret = $1`, base64.StdEncoding.EncodeToString(make([]byte, 60)))
+	r.sql(t, `UPDATE mfa SET secret = $1`, base64.StdEncoding.EncodeToString(append([]byte{1}, make([]byte, 59)...))) // the form of a seal, of no key
 	r.remove(t, tok, "000000", 403, "invalid_code")
 	if n := r.failures(t); n != 0 {
 		t.Fatalf("a factor that does not open: %d counted", n)

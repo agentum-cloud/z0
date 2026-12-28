@@ -55,6 +55,9 @@ func coreAEAD() cipher.AEAD {
 	return g
 }
 
+// AnySeal has the form of a seal and opens under no key: the least that a sealed column takes.
+const AnySeal = "AQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"
+
 // SealAsCore is the stored form core gives the Secret value v at the address resource, field and id under AppKEK (docs/schema.md, "Secret"): the
 // base64 of the version byte 1, a fresh 12-byte nonce and the AES-256-GCM box of the JSON of v, with resource NUL field NUL id as the additional
 // data. The rig that puts a signing key in by SQL, with no app, writes it so: the app's start then opens it as core opens its own.

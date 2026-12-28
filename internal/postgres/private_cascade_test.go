@@ -11,8 +11,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
-// The cascade of a parent into its Private children opens nothing of them: a child the module's own SQL wrote, holding a value in a sealed
-// column that core never sealed and cannot open, goes with its parent's delete, and no live child names the deleted parent. New refuses a
+// The cascade of a parent into its Private children opens nothing of them: a child the module's own SQL wrote, holding what has the
+// form of a seal, that core never sealed and cannot open, goes with its parent's delete, and no live child names the deleted parent. New refuses a
 // sealed field on a Private resource (model privateProblems); this holds the engine's read of a live child to opening nothing all the same.
 // Law: SetWrite.const_set_once
 func TestAPrivateCascadeOpensNothingOfItsChildren(t *testing.T) {
@@ -40,7 +40,7 @@ func TestAPrivateCascadeOpensNothingOfItsChildren(t *testing.T) {
 		t.Fatal(err)
 	}
 	if _, err := pool.Exec(t.Context(), `INSERT INTO team_codes (id, version, created_at, updated_at, team_id, code)
-		SELECT gen_random_uuid(), 1, now(), now(), $1, 'the module''s own value' FROM generate_series(1, 2)`, team); err != nil {
+		SELECT gen_random_uuid(), 1, now(), now(), $1, 'AQ' || repeat('A', 38) FROM generate_series(1, 2)`, team); err != nil {
 		t.Fatal(err)
 	}
 	if err := store.Do(t.Context(), func(tx model.Tx) error {

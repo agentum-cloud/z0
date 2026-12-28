@@ -313,7 +313,8 @@ CREATE TABLE "approval_requests" (
   "authors" jsonb NOT NULL,
   "expires_at" timestamptz NOT NULL,
   "status" text NOT NULL,
-  PRIMARY KEY ("id")
+  PRIMARY KEY ("id"),
+  CONSTRAINT "approval_requests_secrets_sealed" CHECK (("secrets" COLLATE "C") ~ '^A[Q-Za-f][A-Za-z0-9+/]{2}([A-Za-z0-9+/]{4}){8,}([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$'::text)
 );
 
 CREATE INDEX "approval_requests_record_id_all_idx" ON "approval_requests" ("record_id");
@@ -481,7 +482,8 @@ CREATE TABLE "mails" (
   "expires_in" bigint NULL,
   "code" text NULL,
   "status" text NOT NULL,
-  PRIMARY KEY ("id")
+  PRIMARY KEY ("id"),
+  CONSTRAINT "mails_code_sealed" CHECK (("code" COLLATE "C") ~ '^A[Q-Za-f][A-Za-z0-9+/]{2}([A-Za-z0-9+/]{4}){8,}([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$'::text)
 );
 
 CREATE INDEX "mails_created_at_id_idx" ON "mails" ("created_at", "id") WHERE (deleted_at IS NULL);

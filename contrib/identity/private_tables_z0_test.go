@@ -268,8 +268,8 @@ func TestTheKeysOfTheModulesTablesHold(t *testing.T) {
 		}
 		return ""
 	}
-	r.sql(t, `INSERT INTO mfa (user_id, secret) VALUES ($1, 'x')`, id)
-	if got := code(`INSERT INTO mfa (user_id, secret) VALUES ($1, 'y')`, id); got != "23505" {
+	r.sql(t, `INSERT INTO mfa (user_id, secret) VALUES ($1, '`+identity.AnySeal+`')`, id)
+	if got := code(`INSERT INTO mfa (user_id, secret) VALUES ($1, '`+identity.AnySeal+`')`, id); got != "23505" {
 		t.Errorf("a second factor of one user: %s, want 23505", got)
 	}
 	tok := `INSERT INTO token (digest, kind, family, actor_id, scopes, audience, auth_time, amr, expires_at) VALUES ($1, $2, 'f', $3::uuid, $4, '', now(), '', now())`

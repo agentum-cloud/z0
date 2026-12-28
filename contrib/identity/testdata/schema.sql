@@ -169,7 +169,8 @@ CREATE TABLE "signing_keys" (
   "not_before" timestamptz NOT NULL,
   "published_until" timestamptz NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "signing_keys_alg_status_key" EXCLUDE ("alg" WITH =, "status" WITH =) WHERE ((status = ANY (ARRAY['active'::text, 'next'::text])) AND (deleted_at IS NULL)) DEFERRABLE INITIALLY DEFERRED
+  CONSTRAINT "signing_keys_alg_status_key" EXCLUDE ("alg" WITH =, "status" WITH =) WHERE ((status = ANY (ARRAY['active'::text, 'next'::text])) AND (deleted_at IS NULL)) DEFERRABLE INITIALLY DEFERRED,
+  CONSTRAINT "signing_keys_private_enc_sealed" CHECK (("private_enc" COLLATE "C") ~ '^A[Q-Za-f][A-Za-z0-9+/]{2}([A-Za-z0-9+/]{4}){8,}([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$'::text)
 );
 
 CREATE UNIQUE INDEX "signing_keys_kid_key" ON "signing_keys" ("kid") WHERE (deleted_at IS NULL);
@@ -465,7 +466,8 @@ CREATE TABLE "mfa" (
   "confirmed_at" timestamptz NULL,
   "user_id" uuid NOT NULL,
   PRIMARY KEY ("id"),
-  CONSTRAINT "mfa_challenge_check" CHECK (challenge ~ '^(?:[0-9a-f]{64})$'::text)
+  CONSTRAINT "mfa_challenge_check" CHECK (challenge ~ '^(?:[0-9a-f]{64})$'::text),
+  CONSTRAINT "mfa_secret_sealed" CHECK (("secret" COLLATE "C") ~ '^A[Q-Za-f][A-Za-z0-9+/]{2}([A-Za-z0-9+/]{4}){8,}([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$'::text)
 );
 
 CREATE UNIQUE INDEX "mfa_user_id_key" ON "mfa" ("user_id");
@@ -742,7 +744,8 @@ CREATE TABLE "mails" (
   "expires_in" bigint NULL,
   "code" text NULL,
   "status" text NOT NULL,
-  PRIMARY KEY ("id")
+  PRIMARY KEY ("id"),
+  CONSTRAINT "mails_code_sealed" CHECK (("code" COLLATE "C") ~ '^A[Q-Za-f][A-Za-z0-9+/]{2}([A-Za-z0-9+/]{4}){8,}([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$'::text)
 );
 
 CREATE INDEX "mails_created_at_id_idx" ON "mails" ("created_at", "id") WHERE (deleted_at IS NULL);
@@ -1066,7 +1069,8 @@ CREATE TABLE "approval_requests" (
   "authors" jsonb NOT NULL,
   "expires_at" timestamptz NOT NULL,
   "status" text NOT NULL,
-  PRIMARY KEY ("id")
+  PRIMARY KEY ("id"),
+  CONSTRAINT "approval_requests_secrets_sealed" CHECK (("secrets" COLLATE "C") ~ '^A[Q-Za-f][A-Za-z0-9+/]{2}([A-Za-z0-9+/]{4}){8,}([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$'::text)
 );
 
 CREATE INDEX "approval_requests_record_id_all_idx" ON "approval_requests" ("record_id");

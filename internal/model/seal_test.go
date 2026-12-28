@@ -8,6 +8,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -139,6 +140,63 @@ func TestSealKeys(t *testing.T) {
 		}
 		if _, err := NewKeys(kekA, bad); err == nil {
 			t.Errorf("a previous key of %d bytes is taken", len(bad))
+		}
+	}
+}
+
+// Every seal that Seal makes has the shape that the CHECK of a sealed column asks for, whatever the value and however long; what a person, a program or
+// another version wrote has not. (PostgreSQL reads the pattern as Go does, under every collation: TestTheShapeOfASealIsTheSameInEveryDatabase.)
+// Law: Sealed.dump_opens_nothing
+func TestEverySealHasTheShapeThatItsColumnAsksFor(t *testing.T) {
+	t.Parallel()
+	shape := regexp.MustCompile(sealShape)
+	k := keysOf(t, kekA)
+	for n := range 200 { // every length of the last group, many times over, for the nonce and the box are drawn anew each time
+		if s, err := k.Seal("vault", "pin", sealID, bytes.Repeat([]byte("x"), n)); err != nil || !shape.MatchString(s) || n == 0 && len(s) != 40 {
+			t.Fatalf("the seal of %d bytes is refused by its own column: %q %v", n, s, err)
+		}
+	}
+	for _, v := range []any{"", "pin", strings.Repeat("đ", 200_000), json.Number("0"), json.Number("-12.50"), true, map[string]any{}, []any{nil}, "2026-12-28"} {
+		if s, err := k.SealValue("vault", "pin", sealID, v); err != nil || !shape.MatchString(s) {
+			t.Errorf("the seal of a %T is refused by its own column: %v", v, err)
+		}
+	}
+	raw := append([]byte{sealV1}, make([]byte, 40)...)
+	seal := base64.StdEncoding.EncodeToString(raw)
+	if !shape.MatchString(seal) {
+		t.Fatalf("%q has not the shape", seal)
+	}
+	for v := range 256 { // the version is all of the first byte
+		if raw[0] = byte(v); shape.MatchString(base64.StdEncoding.EncodeToString(raw)) != (v == sealV1) {
+			t.Errorf("version %d: want %v", v, v == sealV1)
+		}
+	}
+	for _, s := range []string{"", "x", "sealed", "12.50", "true", "null", `{"k":1}`, "The customer pays late, ask for the money first of all", "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQGEZDGNBV",
+		seal[:36], seal[:len(seal)-1], seal + "=", seal + "\n", " " + seal, seal[:8] + "\n" + seal[8:], strings.Replace(seal, "AAAA", "AA-_", 1), strings.Replace(seal, "AAAA", "AAé", 1), DigestHex("x")} {
+		if shape.MatchString(s) {
+			t.Errorf("%q passes for a seal", s)
+		}
+	}
+}
+
+// Each column that holds seals has the one check of them, a Private resource's too, whose rule on the value itself is not asked of the seal; a digest, a
+// previous one, one that a Hook sets and a plain field have none.
+func TestTheSealedColumnsHaveTheirCheck(t *testing.T) {
+	t.Parallel()
+	fields := []Field{{Name: "n", Type: String}, {Name: "pin", Type: String, Secret: true, Pattern: `[0-9]{4}`}, {Name: "amount", Type: Int, Secret: true, Optional: true}, {Name: strings.Repeat("a", 40), Type: JSON, Secret: true, Optional: true},
+		{Name: "d", Type: String, Secret: true, Digest: true, DigestPrefix: "k_", Unique: true, Optional: true, MaxLength: DigestLen}, {Name: "old", Type: String, Secret: true, Optional: true, PreviousOf: "d"},
+		{Name: "h", Type: String, Secret: true, HookSet: true, Optional: true, HookDigest: true, MaxLength: DigestLen}}
+	for _, private := range []bool{false, true} {
+		r := Resource{Name: "vault", Plural: "vaults_of_everybody_here", Private: private, Fields: fields}
+		var names []string
+		for _, c := range r.Table().Checks {
+			if !strings.Contains(c.Expr, sealShape) || len(c.Name) > 63 {
+				t.Errorf("private %v: the check %s is %s", private, c.Name, c.Expr)
+			}
+			names = append(names, c.Name)
+		}
+		if got := strings.Join(names, " "); !strings.HasPrefix(got, "vaults_of_everybody_here_pin_sealed vaults_of_everybody_here_amount_sealed vaults_of_everybody_here_aaa") || len(names) != 3 {
+			t.Errorf("private %v: the checks %q", private, got)
 		}
 	}
 }

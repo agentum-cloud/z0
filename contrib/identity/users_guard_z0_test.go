@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
 // guardRig is an app whose rows allow every write of a user (and the start runs: no table check refuses them), with ann signed up, her factor
@@ -93,7 +94,7 @@ func TestTheFactorActionsLeaveTheCopyToTheRows(t *testing.T) {
 	if null, fold := copyOf(); !null || !fold {
 		t.Errorf("confirm_authenticator with no authenticator: null %v, the fold %v", null, fold)
 	}
-	if _, err := r.pool.Exec(ctx, `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1, 'sealed', now())`, id); err != nil {
+	if _, err := r.pool.Exec(ctx, `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1, '`+identity.AnySeal+`', now())`, id); err != nil {
 		t.Fatal(err)
 	}
 	if err := r.m.ActUser(ctx, id, "remove_authenticator", nil); err != nil {

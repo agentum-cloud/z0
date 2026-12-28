@@ -313,7 +313,8 @@ CREATE TABLE "approval_requests" (
   "authors" jsonb NOT NULL,
   "expires_at" timestamptz NOT NULL,
   "status" text NOT NULL,
-  PRIMARY KEY ("id")
+  PRIMARY KEY ("id"),
+  CONSTRAINT "approval_requests_secrets_sealed" CHECK (("secrets" COLLATE "C") ~ '^A[Q-Za-f][A-Za-z0-9+/]{2}([A-Za-z0-9+/]{4}){8,}([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$'::text)
 );
 
 CREATE INDEX "approval_requests_record_id_all_idx" ON "approval_requests" ("record_id");

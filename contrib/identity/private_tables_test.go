@@ -214,7 +214,7 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 	cases := map[string]func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig{
 		"recovery under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			_, codes := newRecovery()
-			exec(t, pool, `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1, 'sealed', now())`, uid) // with no factor on the database keeps no code
+			exec(t, pool, `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1, '`+AnySeal+`', now())`, uid) // with no factor on the database keeps no code
 			return rig{write: ser(m, func(ctx context.Context, tx pgx.Tx) error { _, e := replaceRecovery(ctx, tx, uid, codes); return e }), del: userDel(m, uid), orphans: liveOf(t, pool, "recovery", "user_id", uid), noRow: true}
 		},
 		"password under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {

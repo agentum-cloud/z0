@@ -39,6 +39,8 @@ const (
 	TableHidden         Kind = "table is not the one the search_path finds"
 	SQLDiffers          Kind = "a function or trigger of a plugin is missing or differs"
 	CheckDiffers        Kind = "check constraint is missing or differs"
+	CheckExtra          Kind = "check constraint is not declared"
+	SealUnchecked       Kind = "check constraint of a Secret is missing or not validated"
 	DefaultDiffers      Kind = "column default is missing or differs"
 	PrivateRuleDiffers  Kind = "check constraint or default of a private table is missing or differs"
 	GeneratedDiffers    Kind = "generated expression is missing or differs"
@@ -51,10 +53,11 @@ const (
 // (every create would fail), or sit in a database that is not UTF8 (a Chinese
 // value fails at write time), or lack a CHECK or a default of a private table
 // (no engine write validates its rows: the CHECK is the only rule, and a default
-// fills what its writers leave out). The rest only warns.
+// fills what its writers leave out), or lack the CHECK of a sealed column (a plain text in it opens nowhere: no write of its record goes
+// through, and it stands readable in the table). The rest only warns.
 func (k Kind) Blocking() bool {
 	switch k {
-	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnHoldsNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden, SQLDiffers, PrivateRuleDiffers:
+	case TableMissing, ColumnMissing, ColumnType, ColumnNotNull, ColumnHoldsNulls, ColumnExtraRequired, UniqueMissing, Encoding, TableHidden, SQLDiffers, PrivateRuleDiffers, SealUnchecked:
 		return true
 	}
 	return false
@@ -105,6 +108,10 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 		return nil, err
 	}
 	if err := dropNotDeferred(ctx, db, have, want); err != nil {
+		return nil, err
+	}
+	sealed := sealedChecks(rs)
+	if err := dropNotValidated(ctx, db, have, sealed); err != nil {
 		return nil, err
 	}
 	matchUniques(have, want)
@@ -168,6 +175,7 @@ func Drift(ctx context.Context, db *sql.DB, rs []model.Resource, extra ...model.
 			out = append(out, Difference{Kind: DifferenceOther, Text: fmt.Sprintf("the schema differs: %T", c)})
 		}
 	}
+	sealed.name(out)
 	for i, d := range out { // a private table's CHECK and default are its only rule: no write of the engine validates its rows
 		if (d.Kind == CheckDiffers || d.Kind == DefaultDiffers) && private[d.Table] {
 			out[i].Kind = PrivateRuleDiffers
@@ -258,6 +266,50 @@ func dropInvalid(ctx context.Context, db *sql.DB, have *schema.Schema) error {
 	}
 	for _, t := range have.Tables {
 		t.Indexes = slices.DeleteFunc(t.Indexes, func(i *schema.Index) bool { return invalid[i.Name] })
+	}
+	return rows.Err()
+}
+
+// seals is the column of each CHECK of a sealed column (model.Resource.SealedCheck), by its table and its name.
+type seals map[[2]string]string
+
+func sealedChecks(rs []model.Resource) seals {
+	out := seals{}
+	for _, r := range rs {
+		for _, f := range r.SealedFields() {
+			out[[2]string{r.Plural, r.SealedCheck(f.Name).Name}] = f.Name
+		}
+	}
+	return out
+}
+
+// name makes of each missing check of ds that is one of s what it means: a column that may hold plain text.
+func (s seals) name(ds []Difference) {
+	for i, d := range ds {
+		if column, ok := s[[2]string{d.Table, d.Name}]; ok && d.Kind == CheckDiffers {
+			ds[i].Kind = SealUnchecked
+			ds[i].Text = fmt.Sprintf("the check %q of table %q is missing, or was never validated: the column %q may hold values that are not sealed (apply the migration; where PostgreSQL refuses it, see \"A field that has values becomes a Secret\" in docs/schema.md)", d.Name, d.Table, column)
+		}
+	}
+}
+
+// dropNotValidated takes from have the checks of sealed that PostgreSQL holds the new rows to alone (NOT VALID): nobody looked at the rows that were there, so
+// the declared one shows as missing.
+func dropNotValidated(ctx context.Context, db *sql.DB, have *schema.Schema, sealed seals) error {
+	rows, err := db.QueryContext(ctx, `SELECT c.relname, k.conname FROM pg_constraint k JOIN pg_class c ON c.oid = k.conrelid
+		WHERE k.contype = 'c' AND k.connamespace = 'public'::regnamespace AND NOT k.convalidated`)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var at [2]string
+		if err := rows.Scan(&at[0], &at[1]); err != nil {
+			return err
+		}
+		if t, ok := have.Table(at[0]); ok && sealed[at] != "" {
+			t.Attrs = slices.DeleteFunc(t.Attrs, func(a schema.Attr) bool { c, is := a.(*schema.Check); return is && c.Name == at[1] })
+		}
 	}
 	return rows.Err()
 }
@@ -434,6 +486,8 @@ func driftOf(table string, c schema.Change, domains map[string]bool) []Differenc
 		return out
 	case *schema.AddCheck:
 		return []Difference{d(c.C.Name, CheckDiffers, "check %q of table %q is missing", c.C.Name, table)}
+	case *schema.DropCheck:
+		return []Difference{d(c.C.Name, CheckExtra, "check %q of table %q is not declared: a write that does not meet it is refused", c.C.Name, table)}
 	case *schema.ModifyCheck:
 		return []Difference{d(c.To.Name, CheckDiffers, "check %q of table %q differs from the declared one", c.To.Name, table)}
 	case *schema.AddIndex:

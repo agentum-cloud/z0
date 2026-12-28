@@ -133,7 +133,7 @@ func TestAKeyRowIsNeverEditedIntoAnother(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	provider(t, pool, "https://id.example.com")
-	for _, sql := range []string{`UPDATE signing_keys SET kid = 'x'`, `UPDATE signing_keys SET private_enc = 'x', kid = 'y'`, `UPDATE signing_keys SET private_enc = 'x', public_jwk = '{}'`, `UPDATE signing_keys SET status = 'next'`, `UPDATE signing_keys SET status = 'retired'`} {
+	for _, sql := range []string{`UPDATE signing_keys SET kid = 'x'`, `UPDATE signing_keys SET private_enc = '` + AnySeal + `', kid = 'y'`, `UPDATE signing_keys SET private_enc = '` + AnySeal + `', public_jwk = '{}'`, `UPDATE signing_keys SET status = 'next'`, `UPDATE signing_keys SET status = 'retired'`} {
 		if _, err := pool.Exec(context.Background(), sql); err == nil {
 			t.Errorf("%s was accepted", sql)
 		}

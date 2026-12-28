@@ -96,7 +96,7 @@ func (r *tokRig) passkeys(t *testing.T, user string) (ids []string, names string
 // authenticator turns an authenticator on for the user, whose codes nobody can make.
 func (r *tokRig) authenticator(t *testing.T, user string) {
 	t.Helper()
-	r.sql(t, `INSERT INTO mfa (id, user_id, secret, created_at, confirmed_at) VALUES (gen_random_uuid(), $1, 'x', now(), now())`, user)
+	r.sql(t, `INSERT INTO mfa (id, user_id, secret, created_at, confirmed_at) VALUES (gen_random_uuid(), $1, '`+identity.AnySeal+`', now(), now())`, user)
 }
 
 // notified waits for the mail of this purpose, over the others.

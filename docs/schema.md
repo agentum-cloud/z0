@@ -186,7 +186,7 @@ A field is made by its type's function; methods chain and say what it allows. It
 | `Default(v)` | the value a create or an update gives the field when the body has none |
 | `MinLen(n)`, `MaxLen(n)` | bound a text field, in code points (a String has 4,000 as its default maximum, a Text 1,048,576) |
 | `Pattern(re)` | the whole value of a text field must match the RE2 expression (it is anchored); a value that does not is 400 `wrong_type` with the pattern in the detail; a bad expression, or a field that is not text, is refused at start |
-| `Min(n)`, `Max(n)` | bound an Int or a Decimal by a whole number: a value past the bound is a 400 `invalid_record` with the code `too_small` or `too_large` at the field, and the bound is the `minimum` and `maximum` of the field in OpenAPI and `_fields`. A Decimal is compared exactly (never as a float), and its bound is also a CHECK of the table, `<plural>_<field>_check` (with the field's `Check`, when it has one), so the module's own SQL cannot write past it (a `Secret` Decimal's column is sealed and holds no CHECK); `z0 migrate diff` adds it |
+| `Min(n)`, `Max(n)` | bound an Int or a Decimal by a whole number: a value past the bound is a 400 `invalid_record` with the code `too_small` or `too_large` at the field, and the bound is the `minimum` and `maximum` of the field in OpenAPI and `_fields`. A Decimal is compared exactly (never as a float), and its bound is also a CHECK of the table, `<plural>_<field>_check` (with the field's `Check`, when it has one), so the module's own SQL cannot write past it (the column of a `Secret` Decimal holds seals, and [their check](#sealed-at-rest) alone); `z0 migrate diff` adds it |
 | `Comment(text)` | says in 1 to 500 characters what the field is: the `description` of the field in the OpenAPI document and in the forms (`_fields`) of the hypermedia API, so the explorer and the MCP tools show it; it is not in the DDL, so a new text needs no migration |
 | `Label(text)` | names the field in words for people (a form, a column head): the `label` of the field in the forms (`_fields`) of the hypermedia API and in the catalogue's forms, and the `title` of its schema in the OpenAPI document; the name stays the key. It is 1 to 500 characters on one line, with no control character and no bidirectional override (the rule of a text value), else an error of the schema naming the field; it is not in the DDL. `_fields` lists every field of the resource, masked ones included: the label, the name and the Comment of a field are schema text, no secret, and a mask hides values only. |
 | `Title()` | the field that names a record of the resource to a person (a list row, a link, a choice): `title` is true on its entry in `_fields` (not JSON Schema's `title`, which is the `Label`) and `x-z0-title` on its OpenAPI schema. A resource has at most one, and a Secret, JSON or File field cannot be it: each is an error of the schema, with the field named. The field may be masked or Optional, so a record can lack its title member (a UI falls back to the id). |
@@ -376,7 +376,81 @@ No row changes it: a raw read asks no row.
   Each would answer with its value, or say whether a guess is right, and the sealed column could serve none of them. The schema is refused, exit 1, naming the field.
 - **A module's own SQL never compares a Secret column either** (`WHERE col = $1`): a sealed column holds a fresh nonce on every write. A value SQL looks up is a [Digest](#digest), z0's or one the Hook sets.
 - A module that copies the columns of a record (an audit trigger) asks each field `f.Info()`: `FieldInfo{Name, Kind, Secret}`, and leaves a Secret one out.
+- **A field that has values takes two releases to become one**, and the migration refuses the short way: [below](#a-field-that-has-values-becomes-a-secret).
 - **z0 scrubs no log**: a Hook that logs `rec` logs the value, and an error message of yours that holds it is shown. A Hook that copies a Secret into a public member is the app's to avoid.
+
+#### A field that has values becomes a Secret
+
+`.Secret()` on a field declares it and changes no value. So a field whose column holds text as it was sent takes two releases, and nothing of z0 seals that text for you, `rewrap` neither:
+whoever can write to the database could then plant a value of their own, such as a key of a second factor, and have the application seal it.
+
+**The migration stops the short way.** `migrate diff` writes a check for the column of every Secret, `<plural>_<field>_sealed`, which takes NULL and what has the form of a seal. Where text stands, PostgreSQL refuses it, and the version that runs goes on:
+
+```text
+ERROR: check constraint "invoices_note_sealed" of relation "invoices" is violated by some row
+```
+
+The file runs in one transaction, so nothing of it is left. (Not one that begins with `-- atlas:txmode none`, as where the same diff adds an index: write the Secret in a migration of its own.) `check` and the start name the missing check too.
+To go back, take `.Secret()` off, delete that file and run `migrate hash`.
+
+**1. A second field, in one release.** Here the `note` of an invoice, which the pages, the Hooks and the rules of this version no longer write:
+
+```
+z0.String("note").MaxLen(200).Optional(),
+z0.String("secret_note").MaxLen(200).Optional().Secret(),
+```
+
+Deploy it, with its migration first. The version before it can still write `note`: stop it before the next step.
+
+**2. Seal what is there.** Your own code writes the second field through the engine. A program beside your `main.go` that makes the application with `z0.New` and the same options can call this, for somebody who may patch every invoice:
+
+```
+// sealNotes seals the note of every invoice, a hundred to a transaction.
+func sealNotes(ctx context.Context, app *z0.App, as z0.Principal) error {
+	for left := true; left; {
+		err := z0.Do(app.Context(ctx), z0.As(as), func(tx z0.Tx) error {
+			rows, err := tx.SQL().Query(tx.Context(), `SELECT id::text, note FROM invoices
+				WHERE note IS NOT NULL AND secret_note IS NULL AND deleted_at IS NULL LIMIT 100`)
+			if err != nil {
+				return err
+			}
+			notes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ ID, Text string }])
+			if err != nil {
+				return err
+			}
+			for _, n := range notes {
+				if _, err := tx.Patch("invoice", n.ID, map[string]any{"secret_note": n.Text}); err != nil {
+					return err
+				}
+			}
+			left = len(notes) > 0
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+```
+
+- It can be stopped and run again: it goes on with what is left.
+- Each invoice gets a new version by that person, an event for the handlers and the flows, and a line in the audit trail, which has the name of the field and not its value.
+- A deleted invoice is not patched, and its note goes with the column. Restore it first if you need it.
+
+**3. The old field goes, in the next release:** take `note` out as [every field that is dropped](deploy.md#a-field-is-dropped).
+
+**The old text is still readable** in the dead rows of the table until their space is used again (`VACUUM FULL` or pg_repack ends that), in every backup, replica and WAL archive made before, and in [the audit trail](audit.md), whose rows are never edited.
+A secret that somebody else may have read is better changed than sealed.
+
+**Nobody needs the old values?** Then one release is enough: put `UPDATE invoices SET note = NULL;` at the head of the migration that brings the check, and run `migrate hash`.
+The version that still runs is then refused each new `note`, 422, until the new one has taken its place.
+
+**The other way is the same way.** A Secret that shall be read again needs a second field too. If you only take `.Secret()` off, the column shows its seals, and it takes no value until the migration has dropped the check.
+
+- **The check knows a seal by its form and not by a key.** A text that is itself base64 of 40 characters or more and begins as a seal does, as a few kinds of token do, passes it and then opens nowhere: write no such field by SQL.
+- **The table is locked while PostgreSQL reads it**, for reads too: about 2.6 seconds for a million values of 68 characters (measured on one laptop; 13 seconds for 10 million rows of which half had a value).
+  For a large table end the statement with `NOT VALID`, which reads nothing, and put `ALTER TABLE invoices VALIDATE CONSTRAINT invoices_note_sealed;` in a file of its own, applied after it. That one lets everybody read and write. Then `migrate hash`. Until it has run, the start is refused.
 
 #### Sealed at rest
 
@@ -386,6 +460,7 @@ The column of a Secret holds no value as sent. z0 seals each value with AES-256-
 - **A seal is bound to its address**: the resource, the field and the id of the record (the additional data is their names joined by a NUL byte, which no name holds).
   A value copied by SQL to another record, to another Secret field or to the record of the same id of another resource does not open there: the write that reads it fails (500), and the error names the resource, the field and the id, never the value.
 - **The column** is `text` whatever the field's type: a version byte, the nonce and the box, in base64. A NULL stays NULL. A write seals afresh, so an update never puts back the bytes it read.
+  The CHECK `<plural>_<field>_sealed` takes nothing else, so your own SQL cannot leave text there: it is a refusal that names the check.
 - **Only the reads of a write open a value**, and they hand it to the code that owns the resource alone (above). A get, a list and every other read selects no Secret column, so a value that does not open fails no read.
 - **Renaming.** The address is in the seal: a rename of the resource, of the field, or a change of a record's id makes its values open nowhere. Rename back, or read the values under the old name and write them under the new one before the rename.
 
@@ -404,7 +479,7 @@ Without it `serve`, `mcp`, `rewrap` and `New` refuse to start, exit 2, naming th
 
 1. Give every instance the new key in `previous`, beside the current old one. An instance that lacks it fails on a value another already sealed under it.
 2. Deploy the new key as `current` with the old one in `previous` on every instance. A value sealed under a previous key opens, and every write seals under the current one.
-3. **Once every instance holds the new key**, run `<app> rewrap` (or `App.Rewrap`). It seals every Secret value of every resource again under the current key, deleted records included, a batch of 100 rows to a SERIALIZABLE transaction.
+3. **Once every instance holds the new key**, run `<app> rewrap` (or `App.Rewrap`). It seals every Secret value of every resource again under the current key, deleted records included, a batch of 100 rows to a SERIALIZABLE transaction. A text that is no seal it names and leaves as it is.
 4. **Drop a previous key only after a rewrap that fails on nothing.** It prints how many values it sealed and fails, naming each address, when a value opens under no key given (another key, or a value moved by SQL).
 
 Each value opens and is sealed again at its own address. The update sets that column only where it still holds what was read, so a write made meanwhile wins. A rewrap moves no version, writes no event and leaves no audit row.
@@ -1383,9 +1458,10 @@ When `serve` or `mcp` starts on `DATABASE_URL`, it reads the tables of the decla
 - a column of another type, or one that is NOT NULL although the field is optional;
 - a column z0 does not declare that is NOT NULL without a default: every create would fail;
 - a column of a required field that already holds a null;
+- the check of the column of a Secret that is missing, or was never validated: the column may hold [text that is not sealed](#a-field-that-has-values-becomes-a-secret);
 - a table of `public` that the connection's `search_path` does not reach by its bare name. z0 writes no schema, and a table of the same name in an earlier schema would answer every request, so `public` goes first.
 
-**These only print a warning:** an undeclared column that allows null or has a default, an undeclared index, a missing plain index, and a nullable column of a required field with no null in it.
+**These only print a warning:** an undeclared column that allows null or has a default, an undeclared index or check, a missing plain index, and a nullable column of a required field with no null in it.
 
 `Z0_SCHEMA_CHECK=warn` turns the first group into warnings too, except two:
 

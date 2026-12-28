@@ -2,6 +2,25 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased
+
+### Added
+
+- The migration stops whoever writes `.Secret()` on a field that has values ([docs/schema.md](docs/schema.md#a-field-that-has-values-becomes-a-secret)). Until now `migrate diff` said "no changes", `<app> check` and the start said nothing, the old text stayed readable in the table, and each record with a value answered 500 to a patch, an action and a delete.
+  Now the column of every Secret has a check that takes NULL and what has the form of a seal, the migration that adds it is refused where text stands and changes nothing, and `<app> check` and the start name a check that is missing. The page says how such a field becomes a Secret, in two releases.
+
+### Changed
+
+- A check that the program does not declare is said in words at the start, "is not declared: a write that does not meet it is refused", where the warning named a type of Go.
+
+### Database
+
+- **One migration for every application**: `migrate diff` adds a check to `approval_requests`, to `signing_keys` and `mfa` of `contrib/identity`, to `mails` of `contrib/mail`, and to each table of yours with a `Secret()`. No value is touched, and what z0 has sealed passes.
+  Apply it before the new version starts, which is refused without it (`Z0_SCHEMA_CHECK=warn` starts it all the same). The version before runs on the new tables, and warns of the checks.
+- **If it fails with `violated by some row`**, the column named holds text that is not sealed: a field of yours that had values when it became a Secret, or a value written by SQL. Nothing was changed, and the version that runs goes on. Those records answer 500 today to each change of theirs.
+  Deploy no new version yet: take `.Secret()` off that field in the version that runs, and go [the way of the page](docs/schema.md#a-field-that-has-values-becomes-a-secret).
+- The table is locked while PostgreSQL reads it, about 2.6 seconds for a million values. The page says how a large one is done without that.
+
 ## v0.10.0 - 2026-12-28
 
 ### Breaking

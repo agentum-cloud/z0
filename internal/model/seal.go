@@ -30,6 +30,18 @@ const KEKLen = 32
 // sealV1 is the first byte of a seal: the version of its format.
 const sealV1 = 1
 
+// sealShape is the pattern of every stored seal (Seal): the base64 of sealV1 (A, then one of the 16 letters from Q to f, which begin with its last two
+// bits), the nonce and the box, at least the 40 characters that an empty value has. The CHECK of a sealed column holds it (SealedCheck), so no plain text
+// passes for a seal by accident: only a text that is itself such a base64 does. The database reads the ranges in the collation "C", whose order is that of
+// ASCII, so they are the same letters in every database.
+const sealShape = `^A[Q-Za-f][A-Za-z0-9+/]{2}([A-Za-z0-9+/]{4}){8,}([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$`
+
+// SealedCheck is the CHECK of the column of the sealed field of r: NULL, or the shape of a seal. A migration that adds it over plain text fails, and PostgreSQL's
+// refusal names the constraint and no value. A CHECK is compared by its name alone, so another shape needs another name.
+func (r Resource) SealedCheck(field string) Check {
+	return Check{indexName(r.Plural + "_" + field + "_sealed"), `(("` + field + `" COLLATE "C") ~ '` + sealShape + `'::text)`}
+}
+
 // ErrNoKEK is the refusal of a write that would seal a value when the app holds no key encryption key: the write stores nothing (fail closed).
 // Law: Sealed.no_kek_fails_closed
 var ErrNoKEK = errors.New("z0: a Secret value cannot be sealed: the app has no key encryption key (WithKeyEncryptionKey)")

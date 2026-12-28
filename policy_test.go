@@ -4716,8 +4716,11 @@ func knownDDL(t *testing.T) string {
 	t.Helper()
 	ddl := crewDDL(t)
 	from := strings.Index(ddl, `CREATE TABLE "z0_known"`)
-	return ddl[from : from+strings.Index(ddl[from:], ";")+1]
+	return ddl[from:from+strings.Index(ddl[from:], ";")+1] + "\nALTER TABLE approval_requests ADD " + sealedApprovals.FindString(ddl) + ";"
 }
+
+// sealedApprovals is the check of the seals of core's approval_requests in the DDL.
+var sealedApprovals = regexp.MustCompile(`CONSTRAINT "approval_requests_secrets_sealed" CHECK .*`)
 
 // oldDB is a database that v0.7.0 made and left as name says, with the migration of this release applied.
 func oldDB(t *testing.T, name string) string {

@@ -22,7 +22,8 @@ CREATE TABLE "claims" (
   "label" text NULL,
   "pin" text NULL,
   "status" text NOT NULL,
-  PRIMARY KEY ("id")
+  PRIMARY KEY ("id"),
+  CONSTRAINT "claims_pin_sealed" CHECK (("pin" COLLATE "C") ~ '^A[Q-Za-f][A-Za-z0-9+/]{2}([A-Za-z0-9+/]{4}){8,}([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$'::text)
 );
 
 CREATE INDEX "claims_created_at_id_idx" ON "claims" ("created_at", "id") WHERE (deleted_at IS NULL);

@@ -111,7 +111,8 @@ func newField(name string, t model.Type) *FieldBuilder {
 // out keeps the stored value, and a null removes it. It cannot be Filter, Sort, Unique, in any index, Immutable, a Ref, or have a
 // Default or Values, and a Rule cannot scope on it. It is sealed at rest: AES-256-GCM under the key of [WithKeyEncryptionKey], bound
 // to the resource, the field and the record id, so the app needs that key. Use it for a value the app reads back (a TOTP key, a token
-// for a provider); a value only compared is a [FieldBuilder.Digest], or a password hash a module keeps.
+// for a provider); a value only compared is a [FieldBuilder.Digest], or a password hash a module keeps. A field that has values becomes
+// one in two releases, and the migration refuses the declaration alone: docs/schema.md, "A field that has values becomes a Secret".
 // Law: Sealed.dump_opens_nothing
 func (b *FieldBuilder) Secret() *FieldBuilder { b.f.Secret = true; return b }
 

@@ -192,6 +192,9 @@ func (r Resource) Table() Table {
 			}
 			t.Generated[f.Name] = f.GeneratedSQL
 		}
+		if f.Sealed() {
+			t.Checks = append(t.Checks, r.SealedCheck(f.Name))
+		}
 		if f.CheckSQL != "" {
 			t.Checks = append(t.Checks, Check{r.CheckName(f.Name), f.CheckSQL})
 		}
@@ -255,6 +258,7 @@ func (r Resource) privateRules() (map[string]string, []Check) {
 		}
 		name := r.CheckName(f.Name)
 		switch {
+		case f.Sealed(): // the column holds a seal, which no rule of the value is asked of (SealedCheck)
 		case f.Pattern != "":
 			checks = append(checks, Check{name, "(" + f.Name + " ~ " + lit(AnchoredPattern(f.Pattern)) + ")"})
 		case f.Enum != nil:

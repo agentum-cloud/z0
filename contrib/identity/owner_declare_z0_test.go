@@ -603,7 +603,7 @@ func TestEveryCredentialOfAnUnverifiedOwnerRefusesTheStart(t *testing.T) {
 			VALUES (gen_random_uuid(), 1, now(), now(), 'k', $1, '', '', 'active', '')`, "pre-hijacked", byMail},
 		{"a link", `INSERT INTO login_identities (id, version, created_at, updated_at, issuer, subject, user_id)
 			VALUES (gen_random_uuid(), 1, now(), now(), 'https://idp.example', 'sub-1', $1::uuid)`, "pre-hijacked", byMail},
-		{"a confirmed factor", `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1::uuid, 'sealed', now())`, "pre-hijacked", byMail},
+		{"a confirmed factor", `INSERT INTO mfa (user_id, secret, confirmed_at) VALUES ($1::uuid, '` + identity.AnySeal + `', now())`, "pre-hijacked", byMail},
 		{"disabled", disabled, "disabled", byMail},
 		{"disabled, by its id in upper case", disabled, "disabled", strings.ToUpper},
 	}
