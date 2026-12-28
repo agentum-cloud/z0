@@ -1799,20 +1799,27 @@ export interface components {
             /** Format: int64 */
             readonly version?: number;
         };
-        /** @description The version in force on stored data: record_id and action for a permission table, inputs for a value table. */
+        /** @description The version in force on stored data, for whoever asks: record_id and action for a permission table, inputs for a value table. */
         decision_evaluate_in_force: {
-            /** @description an operation or an action of the resource; not list, create or restore */
+            /** @description an operation or an action of the resource; not list, create, restore or erase */
             action?: string;
             /** @description the inputs of a value table that have a type, all of them */
             inputs?: Record<string, never>;
             record_id?: string;
         };
-        /** @description A version on what the body gives, every input; no data is read. A value table takes version_id and inputs only. */
+        /** @description A version on what the body gives, every input; no data is read. A value table takes version_id, inputs and facts only. */
         decision_evaluate_version: {
+            /** @description an operation or an action of the resource */
             action?: string;
+            /** @description who asks, in place of the caller, by the names the table has: $actor.id (null: nobody), $actor.owner, $actor.via (a list), $request.kind (person, agent, service, unknown), $request.token, $request.scopes, $request.amr, $request.auth_age, $request.anonymous, $request.handler, $request.approval_request, $request.writers. Each that the rows read is given, and $actor.id always */
+            facts?: Record<string, never>;
+            /** @description a value for each input of the table, a computed one too: nothing is computed */
             inputs?: Record<string, never>;
+            /** @description the fields that a row reads as $new */
             new?: Record<string, never>;
+            /** @description the fields as they were before, which a row reads as $old */
             old?: Record<string, never>;
+            /** @description the fields of the record as the action leaves it */
             record?: Record<string, never>;
             version_id: string;
         };
@@ -3628,7 +3635,7 @@ export interface components {
             /** Format: int64 */
             readonly version?: number;
         };
-        /** @description A condition: {"all": [...]}, {"any": [...]}, {"not": condition} (three-valued: not NULL is NULL), or an atom {"field": name, <one operator>: value}. The operators are eq, ne (a value or null; of two sets, equality as sets), lt, lte, gt, gte, has, lacks (a value), intersects, subset, superset (a set) and in, not_in (a list of 1 to 200 values, {"ref": "$input.x"}, or a set value). docs/policy.md has the whole grammar. */
+        /** @description A condition: {"all": [...]}, {"any": [...]}, {"not": condition} (three-valued: not NULL is NULL), or an atom {"field": name, <one operator>: value}. The operators are eq, ne (a value or null; of two sets, equality as sets), lt, lte, gt, gte, has, lacks (a value), intersects, subset, superset (a set) and in, not_in (a list of 1 to 200 values, {"ref": "$input.x"}, or a set value). all, any and not nest at most 4 deep in a flow; in a permission table at most 2 in the when of a row (1 where the row lists fields) and at most 3 in the where of an input. docs/policy.md has the whole grammar. */
         z0_condition: {
             not: components["schemas"]["z0_condition"];
         } | {
@@ -3656,7 +3663,7 @@ export interface components {
             subset?: components["schemas"]["z0_value"];
             superset?: components["schemas"]["z0_value"];
         } & (unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown));
-        /** @description A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. docs/policy.md has the whole grammar. */
+        /** @description A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. In a permission table the when of a row nests all, any and not at most 2 deep, as {"all": [<a>, {"any": [<b>, <c>]}]}, and 1 where the row lists fields: what needs more is two rows. The where of an input nests at most 3 deep. docs/policy.md has the whole grammar. */
         z0_decision_table: {
             /** @description what a request that no row matches gets: {"effect": "deny"} for a permission table */
             default?: Record<string, never>;
