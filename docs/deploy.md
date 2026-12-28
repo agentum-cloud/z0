@@ -57,9 +57,9 @@ docker run --rm --env-file .env.server shop:2 check
 
 | Exit code | What it means |
 |---|---|
-| 0 | the new version fits every rule and flow in force; or the database is new, and `check` says so |
+| 0 | every rule and flow in force fits, or the database is new. It sees no missing migration |
 | 1 | it does not. A line for each thing says the rule or the flow, its version and the name that is gone. Repair it [first](#when-it-takes-two-releases) |
-| 2 | it could not look: no connection, no right to read, a table or a column that is missing, a wrong variable. This is never a yes |
+| 2 | it could not look: no connection or right to read, no table of the rules, a wrong variable |
 
 In a pipeline, any code but 0 stops the deploy. `DATABASE_URL` may be that of a role that can only read. The start refuses
 [a little more](operating.md#what-check-does-not-see) than `check` sees: then the new version does not answer, and you do not switch.
@@ -115,7 +115,7 @@ docker stop -t 120 shop-1
 - **Keep one version up.** Timers, schedules and mail run inside the program: while none is up, nothing of it happens.
 - **While both run, put no rule in force that names what only the new one knows.** It closes the resource on the old one.
 
-**An upgrade of z0** is a release like any other. Read "Database" in its [changelog](../CHANGELOG.md): where the old release does not run on the new
+**An upgrade of z0** is a release like any other: raise [every module](operating.md#upgrades), read "Database" in the [changelog](../CHANGELOG.md): where the old release does not run on the new
 tables, stop it before step 4. From v0.7.0 or before, read [Upgrades](operating.md#upgrades) too.
 
 ## When it takes two releases

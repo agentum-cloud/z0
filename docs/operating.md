@@ -387,6 +387,8 @@ UPDATE decisions SET deleted_at = NULL WHERE id = (SELECT id FROM decisions WHER
 
 ## Upgrades
 
+Raise every module of z0 that your `go.mod` names, in one `go get`: `github.com/agentum-cloud/z0` and each `contrib/` one. The first alone leaves the others where they were, and nothing says so.
+
 z0 keeps the names of the resources an application has served, in the table `z0_known`. That is how a start tells a plugin that is new, whose
 first tables go in force, from a resource somebody closed, which stays closed ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). Releases up to v0.7.0 did not have the table. The
 first start after an upgrade from one of them therefore opens nothing: it keeps the names, says so in one line, and the next start knows.

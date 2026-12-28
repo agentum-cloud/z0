@@ -6,6 +6,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Breaking
 
+- An application with `contrib/identity` needs a migration before this release starts (Database, below): `migrate diff`, apply it, then start. Without it the start is refused and names what is missing; `<app> check` looks at the rules and the flows, and does not say it. Raise every module of z0 in your `go.mod` together: `go get` of `github.com/agentum-cloud/z0` alone leaves `contrib/` where it was.
 - A plugin opens its own resources alone, at the first install too (Experimental, [docs/plugins.md](docs/plugins.md#the-first-tables-of-a-plugin)). A table in `Plugin.Seed` for a resource that is not in the plugin's `Schemas` (the application's, one of z0 itself, or another plugin's that gives none) is a draft now, which an owner
   puts in force. A first install put it in force at once, and for a resource of z0, the permission tables among them, it took the place of z0's own rules there and at each change of the owners.
   - **Who is touched:** whoever lists a plugin that gives such a table, on a new database. None of `contrib/` does. An application that runs keeps what is in force, until its next new set of owners: that puts the application's or z0's own tables back for the resources of z0, where a plugin's stood, and leaves the others.
@@ -104,6 +105,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Fixed
 
 - Our samples of "nobody approves what they wrote" have two rows more beside `not-your-own`: the step stands alone (`approved-by-the-step-alone`), and what is approved stays (`approved-stays`), as the rules that the screen makes have them.
+  Without them, whoever may approve and also edit could send another amount with the approval, or change it after, and so approve an amount of their own. The rows of z0 itself were right; the samples were ours, and an application that never took one has nothing to do.
   They are in [docs/policy.md](docs/policy.md#what-a-row-may-say), [docs/policy-reference.md](docs/policy-reference.md#separation-of-duties-the-writers-of-a-record), [docs/start.md](docs/start.md) and the examples.
   **If you copied such a rule from us before,** save a version of it with both rows, for each step that somebody else than the writer takes, and put it in force.
 - `contrib/audit`: `audit.SQL`, and with it `go run ./z0/trail` of what `z0 init` makes, takes a resource with an edge to one of a module, `identity.User` for example. It said that the target is not a declared resource.
