@@ -159,8 +159,16 @@ for (const [where, size] of [['a low window of a phone', { width: 390, height: 5
     // the finger, on the text
     const box = await question.boundingBox()
     const [x, y] = [(box?.x ?? 0) + (box?.width ?? 0) / 2, (box?.y ?? 0) + 60]
-    if (browserName === 'chromium') await (await page.context().newCDPSession(page)).send('Input.synthesizeScrollGesture', { x, y, yDistance: -2000, gestureSourceType: 'touch', speed: 4000 })
-    else {
+    if (browserName === 'chromium') {
+      // (touch by touch, from the foot of the text up: the gesture that Chromium makes up by itself moves nothing in the headless one of Linux)
+      const [session, foot] = [await page.context().newCDPSession(page), await question.locator('[data-slot="alert-dialog-footer"]').boundingBox()]
+      const from = (foot?.y ?? 0) - 12
+      for (let swipe = 0; swipe < 6; swipe++) {
+        await session.send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [{ x, y: from }] })
+        for (let at = from - 20; at > y - 40; at -= 20) await session.send('Input.dispatchTouchEvent', { type: 'touchMove', touchPoints: [{ x, y: at }] })
+        await session.send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
+      }
+    } else {
       await page.mouse.move(x, y)
       await page.mouse.wheel(0, 2000)
     }
