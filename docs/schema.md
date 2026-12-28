@@ -601,7 +601,7 @@ z0.Int("qty").Check(`{"field":"qty","gt":0}`),
 z0.Time("end").Check(`{"field":"end","gte":{"ref":"$record.start"}}`),
 ```
 
-- **PostgreSQL alone judges it.** A write that makes it FALSE answers the 422 of a database rule named by the constraint, `<plural>_<field>_check`. Unknown passes, as in SQL, so a NULL field never breaks it.
+- **PostgreSQL alone judges it.** A write that makes it FALSE answers the 422 of a database rule named by the constraint, `<plural>_<field>_check`. Unknown passes, as in SQL: a comparison with an empty field breaks nothing, and `ne null` asks for a value.
 - `migrate diff` adds it with `ALTER TABLE ... ADD CONSTRAINT`, which reads the whole table under a lock and fails when a row breaks it.
 - On a `Private` resource a field with a `Pattern` or an `Enum` has its check already: a `Check` there is refused, as on an `Unstored` resource, which has no table.
 - **A `Check` should not read a field the app masks.** Its refusal tells the writer whether its condition holds: a writer who cannot see `salary` learns from a 422 whether `salary < cap`.
@@ -763,7 +763,7 @@ So a client searches the target by what a person types and pages it otherwise.
 - A person who cannot list the target gets no `options` on that filter: the same decision as a list of it, once for each target.
 - One whose list shows the title on no record gets no `search`. A title shown on some records, or a list that is a tenant filter, keeps it: `search` is only an offer, and the server finds by the title only the records the person may read.
 - The catalogue (`Operations`) has no person. The `Query` of an operation that answers a page is the fields of its search control, the options of every target present. `List`, `MinItems` and `MaxItems` of a field say that a value is a comma list.
-- The OpenAPI document gives the same as `x-z0-options` on the parameter.
+- The OpenAPI document gives the same as `x-z0-options` on the parameter; its `href`, like the paths of that document, is from the root of the service, without the prefix of `WithBasePath`.
 
 ### Edges
 

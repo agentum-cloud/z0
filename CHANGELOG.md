@@ -30,7 +30,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `contrib/identity`: a client that is made with no `signup_mode` is `invitation_only`, where it was refused (422, and a seed that stopped the first install). A client that registered itself has none, as before. Say `closed` where nobody is to join through it.
 - `contrib/identity`: a new password that is the name in the address, or the host of the site, with digits put to it is refused, as the bare name was: `bob12345` for `bob@example.com`. No password that is set is judged again.
 - `contrib/identity`: a page of the consent of your own (`WithPageHandler`) posts `Page.Mark` as the field `mark`, beside `kind`. Without it the page is shown again, and nobody consents. The yes is so to the addresses and scopes that the page was shown for.
-- `contrib/identity`: `/signup` at the root of the host is a page of the module where it has an `Issuer`. An application with a route of its own there does not start: move it.
+- `contrib/identity`: `/signup` at the root of the host is a page of the module where it has an `Issuer`. An application with a route of its own there does not start: move it. So with `GET /.well-known/webauthn`, which the module answers always, by a 404 where no other origin is named.
 
 ### Added
 
@@ -97,7 +97,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   For a client: what waits for the approval of others (`_approvable`), the choices of an edge (`options`, `x-z0-options`), and the search `?name_contains=`. For an application and a module: `z0.Route`, and a route that serves an action; `GeneratedAs` and `Check`; `PreviousOf`, `UntilOf` and `DigestOf`; `Search`, `WithSearchFold` and `RefoldSearch`. For an operator: `settle` of a stopped run. Each row says exactly what is promised. No name and no behaviour changes with it.
 - What nobody can lean on in those rows has a row of its own, Not promised: the rows of core's first tables, and the column that a search keeps. And one thing is said to be open: whether a person who signs in may call a route of a plugin that serves no action.
 - [docs/stability.md](docs/stability.md) said that a route which serves an action refuses a request that cites an `approval_request`. It takes one, since v0.5.0, as [docs/plugins.md](docs/plugins.md#four-eyes-on-an-override) says.
-- `contrib/identity`: `identity.Page` has new fields, for whoever writes the pages of the sign-in themselves (`WithPageHandler`). A page that does not read them is as it was.
+- `contrib/identity`: `identity.Page` has new fields, for whoever writes the pages of the sign-in themselves (`WithPageHandler`). `Username` is filled in beside `Notice` too, not after a wrong login alone; `Options` is empty on `mfa` for a person with no passkey; and `SelfRegistered` is true also of a client that somebody who is no owner made through the API.
   - The second step, `mfa`: what the person has to answer with (`Authenticator`, `Passkey`, and `CodesLeft`, how many recovery codes), and whether they are an owner, whom only another owner can help (`Owner`).
   - `mfa` and `mfa_enrol`, after a wrong code: the code that was typed, to be mended (`Code`).
   - `login`, beside `Notice`: a line that opens what else there is to say, and those words (`NoticeLine`, `NoticeMore`).
@@ -111,7 +111,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `contrib/audit`: `audit.SQL`, and with it `go run ./z0/trail` of what `z0 init` makes, takes a resource with an edge to one of a module, `identity.User` for example. It said that the target is not a declared resource.
 - A rule that asks for a department says again that an approval is needed: a count of one's own memberships with one more test, `team` is `accounting`, took `_approvable` and `"approvable": true` away from whoever may read their own memberships alone, and with them "Ask for approval" in z0 UI.
   A row that lets people read their own records is enough now, also for a sum and a list of values ([docs/policy-example.md](docs/policy-example.md#departments), a rule by department as it is written).
-- `_approvable`, `"approvable": true`, `_refused` and `near` could tell a person something of other records that they may not read, when a row counts, sums or lists those. No write was let through by it. It took one of these:
+- `_approvable`, `"approvable": true` and `near` could tell a person something of other records that they may not read, when a row counts, sums or lists those. No write was let through by it. It took one of these:
   - a list that shows them more records than their get does: what a field hidden that way holds;
   - a count that tests the `writers` of records, which no answer has: who wrote one;
   - a count on a field that may be empty: whether somebody else has a record with none;

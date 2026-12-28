@@ -40,7 +40,11 @@ A `z0.Route` declares, once, the route's operationId, its way of authenticating 
 
 ### A route that takes the place of an action
 
-A route whose ID, method and path are those of an action of the plugin's `Handler.Only` is that action's *override*. Core authenticates, refuses a token without the action's scope (403 `insufficient_scope`) and an `Idempotency-Key` (400), and calls the handler.
+A route whose ID, method and path are those of an action of the plugin's `Handler.Only` is that action's *override*. Core authenticates and calls the handler, and refuses first:
+
+- a token whose scopes are checked and that has not the action's (403 `insufficient_scope`). One that holds no name of the application is [judged by the rows alone](policy-reference.md#when-a-tokens-scopes-are-checked);
+- an `Idempotency-Key` (400).
+
 The handler writes with `z0.Do`, so the rows judge it.
 
 **REST and MCP reach it alike.** The document of the record offers the action's control to a token that holds the action's scope (and to one z0 does not check), never to a visitor.

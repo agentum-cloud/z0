@@ -298,7 +298,7 @@ func (b *FieldBuilder) GeneratedAs(expr string) *FieldBuilder {
 
 // Check is a CHECK constraint of the table, cond a condition of the grammar over the fields of the record ({"field":"qty","gt":0},
 // {"field":"end","gte":{"ref":"$record.start"}}): PostgreSQL refuses a write that makes it FALSE, answered as the 422 of a rule of the
-// database named by the constraint, <plural>_<field>_check. Unknown passes, as in SQL: a NULL field never breaks it. It reads the record
+// database named by the constraint, <plural>_<field>_check. Unknown passes, as in SQL: a comparison with a NULL field never breaks it, and ne null does. It reads the record
 // alone, as GeneratedAs does, and no Secret field; on a Private resource a field with a Pattern or an Enum has a check already, and an
 // Unstored resource has no table to hold it. `z0 migrate diff` adds it with ALTER TABLE, which reads the whole table and fails when a row
 // breaks it. Its refusal tells the writer whether its condition holds, so a Check should not read a field the app masks.
