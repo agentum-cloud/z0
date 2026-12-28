@@ -156,10 +156,33 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await field(page, 'Allowed scopes').fill('openid')
   await send(page, 'Create')
   await expect(page.getByRole('heading', { level: 1, name: 'Phone' })).toBeVisible()
-  await menu(page).getByRole('link', { name: 'Who may join' }).click()
-  await main(page).getByRole('link', { name: 'Shop', exact: true }).click()
-  await main(page).getByRole('link', { name: 'Edit' }).click()
-  await page.getByRole('radio', { name: 'Open' }).check()
+  // while nobody can join nobody is invited, and the page says where that is chosen
+  const joins = async (mode: 'Closed' | 'Open') => {
+    await menu(page).getByRole('link', { name: 'Who may join' }).click()
+    await main(page).getByRole('link', { name: 'Shop', exact: true }).click()
+    await main(page).getByRole('link', { name: 'Edit' }).click()
+    await expect(main(page)).toContainText('Not given: nobody new either.')
+    await page.getByRole('radio', { name: mode }).check()
+  }
+  await joins('Closed')
+  await send(page, 'Save')
+  await expect(page).toHaveURL(/\/oauth_clients\/[0-9a-f-]{36}$/)
+  await expect(main(page).getByText('Closed', { exact: true })).toBeVisible()
+  watch.forgive(/422/)
+  await page.goto('/app/invitations/new')
+  await field(page, 'Email').fill(`hana.${owner}`)
+  await send(page, 'Send the invitation')
+  await expect(main(page)).toContainText('Nobody can join at the moment, not even by invitation: “Who may join” is closed. An owner chooses “Invitation only” there first. Nothing was sent.')
+  await expect(page.getByText('is on its way')).toHaveCount(0)
+  await field(page, 'Email').fill('')
+  // the choice of a rule speaks of no list that is of the sign-in
+  await page.goto('/app/decisions/new?resource=invoice')
+  await main(page).getByRole('radio', { name: /^Owners only/ }).click()
+  await main(page).getByRole('radio', { name: /^The owners, and the people in a list/ }).click()
+  await expect(main(page)).toContainText('There is no list to choose here.')
+  await expect(main(page)).not.toContainText('cannot be chosen')
+
+  await joins('Open')
   await send(page, 'Save')
   await expect(main(page).getByText('Open', { exact: true })).toBeVisible()
 

@@ -17,9 +17,10 @@ const protocol = 1
 // null (the bundle reads an array or an object there).
 type config struct {
 	Version    int                       `json:"version"`
-	Name       string                    `json:"name"`       // what the application is called
-	User       userConfig                `json:"user"`       // the person of the session
-	Breakpoint int                       `json:"breakpoint"` // narrower than this many CSS pixels the menu is a sheet
+	Name       string                    `json:"name"`              // what the application is called
+	Release    string                    `json:"release,omitempty"` // the release of z0 that runs, as its repository names it ("v0.9.0"), for the links to its documents; absent for one that has no name there
+	User       userConfig                `json:"user"`              // the person of the session
+	Breakpoint int                       `json:"breakpoint"`        // narrower than this many CSS pixels the menu is a sheet
 	Prefix     string                    `json:"prefix"`
 	API        string                    `json:"api"`
 	Login      string                    `json:"login,omitempty"`   // the login of the session: Login?return=<a page> comes back to that page; absent when it is no clean path
@@ -89,6 +90,8 @@ type linkConfig struct {
 	Icon        string `json:"icon,omitempty"`
 	Submenu     string `json:"submenu,omitempty"` // the label of the submenu it stands in
 	SubmenuIcon string `json:"submenuIcon,omitempty"`
+	// Of a resource alone: it is of the module that signs people in (its clients, its invitations), so an edge of it to a person makes it no list of people.
+	SignIn bool `json:"signIn,omitempty"`
 }
 
 // menuConfig is a group of the menu: with an icon an entry that opens, and with none a section under a heading, or, with no label either, links that stand by

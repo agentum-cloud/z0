@@ -27,6 +27,15 @@ describe('the difference of two versions', () => {
     expect(change(table([row('a', 1)]), table([row('a', 1)]))).toMatchObject({ rows: [], rest: [], same: 1 })
   })
 
+  it('says nothing of inputs that one of the two leaves out and that the other has none of', () => {
+    const { inputs, ...without } = table([row('a', 1)])
+    expect(inputs).toEqual([])
+    expect(change(undefined, without)).toMatchObject({ rows: [{ key: 'a' }], rest: [], turned: [] })
+    expect(change(without, table([row('a', 1)]))).toMatchObject({ rows: [], rest: [], same: 1 })
+    expect(change(table([row('a', 1)]), without)).toMatchObject({ rows: [], rest: [], same: 1 })
+    expect(change(without, table([row('a', 1)], { inputs: [{ name: 'n', value: 1 }] })).rest).toMatchObject([{ what: 'unread' }]) // (one that is new is said)
+  })
+
   it('has a row that reads as before when an input it reads is another one, through the inputs that one reads too', () => {
     const inputs = (limit: number) => [{ name: 'limit', value: limit }, { name: 'left', value: { '-': [{ ref: '$input.limit' }, 1] } }, { name: 'other', value: 1 }]
     const rows = [{ key: 'reads', when: { field: '$input.left', lt: 1 }, then: { effect: 'deny' } }, row('reads-none', 1)]

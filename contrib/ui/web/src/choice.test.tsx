@@ -205,6 +205,32 @@ describe('the choice of a rule', () => {
     expect(main()).not.toContain('that they made')
   })
 
+  it('speaks of no list that is of the sign-in, though its records name a person', async () => {
+    const naming = (name: string) => ({ id: `create_${name}`, name: 'create', op: 'create', resource: name, path: `/${name}s`, effect: 'write', input: ['user_id'], fields: [{ name: 'user_id', type: 'ref', options: { href: '/users', value: 'id' } }] })
+    const others = ['member', 'client'].flatMap((name) => [naming(name), { ...naming(name), id: `list_${name}`, name: 'list', op: 'list', effect: 'read', fields: [] }])
+    const catalogue = (resource: string | null) => ({
+      resources: [...CATALOGUE.resources, { name: 'user', actor: true, fields: [] }, { name: 'member', fields: [] }, { name: 'client', fields: [] }].filter(({ name }) => [null, name].includes(resource)),
+      operations: [...CATALOGUE.operations, ...others, { id: 'list_user', name: 'list', op: 'list', resource: 'user', path: '/users', effect: 'read' }].filter((one) => [null, one.resource].includes(resource)),
+    })
+    const closed = { invoice: INVOICES, member: { path: '/members', label: 'Members', one: 'member' }, client: { path: '/clients', label: 'Who may join', one: 'app', signIn: true } }
+    open('/decisions/new?resource=invoice', { with: { ...owner, closed }, catalogue })
+    fireEvent.click(await radio(/^Owners only/))
+    fireEvent.click(await radio(/^The owners, and the people in a list/))
+    await waitFor(() => { expect(main()).toContain('“Members” cannot be chosen: it is not open yet.') })
+    expect(main()).not.toContain('Who may join')
+  })
+
+  it('gives an AI its way in, and the documents of the release that runs', async () => {
+    for (const [with_, at] of [[owner, 'v0.9.0'], [{ ...owner, release: undefined }, 'main']] as const) {
+      open('/decisions/new?resource=invoice', { with: with_ as UIConfig })
+      fireEvent.click(await radio(/^None fits/))
+      expect(main()).toContain('at http://localhost:3000/mcp, or with a key of the kind “agent” that I make for you. If you have neither yet, stop and ask me for it, and never for my password.')
+      for (const page of ['start.md#6-let-an-ai-agent-in', 'identity.md#making-a-key', 'ui.md#how-a-rule-is-changed']) expect(main()).toContain(`https://github.com/agentum-cloud/z0/blob/${at}/docs/${page}`)
+      expect(main().match(/\/blob\//g)).toHaveLength(3)
+      cleanup()
+    }
+  })
+
   it('goes on where it stopped: a version that could not be saved makes no second rule', async () => {
     const writes = open('/decisions/new?resource=invoice', { refuse: (_, times) => (times === 2 ? problemOf(422, 'Unprocessable', 'the table is refused', 'hook_refused') : undefined) })
     fireEvent.click(await radio(/^Owners only/))

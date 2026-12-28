@@ -20,6 +20,11 @@ function changed(edit: (config: Record<string, unknown>) => void): string {
 }
 
 describe('parseConfig', () => {
+  it('takes a release for a tag or a commit, for it is put into addresses', () => {
+    for (const release of ['v0.9.0', 'v0.10.0-rc.1', '0123456789ab']) expect(parseConfig(changed((c) => { c['release'] = release })).release).toBe(release)
+    for (const release of ['', '../evil', 'main/x', 'a b', '"onclick']) expect(() => parseConfig(changed((c) => { c['release'] = release }))).toThrow(ConfigError)
+  })
+
   it('reads the golden document whole', () => {
     expect(parseConfig(source)).toEqual(typed)
     expect(typed.version).toBe(PROTOCOL)

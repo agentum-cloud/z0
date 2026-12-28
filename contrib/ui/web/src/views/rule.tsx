@@ -114,14 +114,11 @@ async function readRules(hm: Hypermedia, address: string, signal: AbortSignal) {
   return read.ok ? { ...read, data: { ...read.data, waiting: waiting ?? new Set<string>() } } : read
 }
 
-/** Where it is written how a rule is changed, which no page of the app does. */
-const HOW = 'https://github.com/agentum-cloud/z0/blob/main/docs/ui.md#how-a-rule-is-changed'
-
-/** How a rule comes to say something else: nobody finds a button for it, and whoever looks for one is told here. */
+/** How a rule comes to say something else: nobody finds a button for it, and whoever looks for one is told here, and where it is written. */
 const HowToChange = () => (
   <p className="text-sm text-muted-foreground">
     {t('rule.how')}{' '}
-    <a href={HOW} target="_blank" rel="noreferrer" className="inline-block py-0.5 underline underline-offset-4 hover:text-primary">
+    <a href={`${use(FactsContext).docs}ui.md#how-a-rule-is-changed`} target="_blank" rel="noreferrer" className="inline-block py-0.5 underline underline-offset-4 hover:text-primary">
       {t('rule.how-more')}
     </a>
   </p>

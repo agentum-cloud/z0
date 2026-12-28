@@ -11,10 +11,14 @@ export interface Own {
   readonly path: string
   /** What the menu calls the list. */
   readonly label: string
+  /** It is of the module that signs people in: a record of it that names a person makes nobody a member of anything. */
+  readonly signIn?: boolean | undefined
 }
 
 export interface Facts {
   readonly name: string
+  /** The documents of the release of z0 that runs; those of the newest where it has no name. */
+  readonly docs: string
   /** The sign-in does not say what whoever comes is, a person, an AI or a program: a rule that asks for a person lets nobody in. */
   readonly unknown: boolean
   /** Those this person may list. */
@@ -24,7 +28,10 @@ export interface Facts {
   readonly shut: readonly Own[]
 }
 
-export const FactsContext = createContext<Facts>({ name: '', unknown: false, own: [], closed: [], shut: [] })
+/** Where the documents of a release are: each page as it was when that was made. */
+export const docsOf = (release = 'main'): string => `https://github.com/agentum-cloud/z0/blob/${release}/docs/`
+
+export const FactsContext = createContext<Facts>({ name: '', docs: docsOf(), unknown: false, own: [], closed: [], shut: [] })
 
 /** Every resource of the app's own that this person is told of. */
 export const allOf = ({ own, closed, shut }: Facts): readonly Own[] => [...own, ...closed, ...shut]

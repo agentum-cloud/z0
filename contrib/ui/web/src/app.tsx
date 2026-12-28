@@ -10,7 +10,7 @@ import { passSecondPressOver } from './lib/second-press'
 import { MeContext } from './logic/actors'
 import { HypermediaContext, markedAs } from './logic/client'
 import { PersonContext, dropDraftOfOthers } from './logic/drafts'
-import { type Facts, FactsContext, closedAt } from './logic/facts'
+import { type Facts, FactsContext, closedAt, docsOf } from './logic/facts'
 import { words } from './logic/fields'
 import { applyMode, readMode, watchDevice } from './logic/mode'
 import { onesOf, saidOf, titlesOf } from './logic/names'
@@ -34,7 +34,7 @@ interface AppProps {
 
 const NO_PAGES: Readonly<Record<string, ComponentType>> = {}
 
-const linksOf = (links: UIConfig['closed'] = {}) => Object.entries(links).map(([resource, { path, label }]) => ({ resource, path, label }))
+const linksOf = (links: UIConfig['closed'] = {}) => Object.entries(links).map(([resource, { path, label, signIn }]) => ({ resource, path, label, signIn }))
 
 /**
  * The root of the app: the router reads the address, the shell draws the frame and the menu, the page of the route fills it. The client of the API
@@ -44,11 +44,12 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   const menus = useMemo(() => cleanMenu(config.prefix, config.menus), [config.prefix, config.menus])
   const facts = useMemo((): Facts => ({
     name: config.name,
+    docs: docsOf(config.release),
     unknown: config.user.kind === 'unknown',
-    own: Object.entries(config.resources).flatMap(([resource, { system, link }]) => (system ? [] : [{ resource, path: link.path, label: link.label }])),
+    own: Object.entries(config.resources).flatMap(([resource, { system, link }]) => (system ? [] : [{ resource, path: link.path, label: link.label, signIn: link.signIn }])),
     closed: linksOf(config.closed),
     shut: linksOf(config.shut),
-  }), [config.name, config.user.kind, config.resources, config.closed, config.shut])
+  }), [config.name, config.release, config.user.kind, config.resources, config.closed, config.shut])
   /** Every list this person may open: those of the menu, whose other places are pages of the application, and those that are left out of it. */
   const lists = useMemo(() => {
     const links = [...menus.flatMap((menu) => menu.links).filter((link) => link.one !== '' && closedAt(facts, link.path) === undefined), ...(config.lists ?? [])]

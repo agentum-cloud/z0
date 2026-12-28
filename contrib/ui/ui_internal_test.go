@@ -7,10 +7,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"path"
 	"reflect"
+	"runtime/debug"
+	"slices"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -307,6 +310,60 @@ func TestThePageIsCutAtTheEmptyConfigAndMustHoldTheMarks(t *testing.T) {
 	} {
 		if _, err := newPageTemplate(html); err == nil {
 			t.Errorf("%s: the page was accepted", name)
+		}
+	}
+}
+
+// The documents a page leads to are of the z0 that the program was built with: a tag, a commit, or none for a checkout.
+func TestTheReleaseOfAProgram(t *testing.T) {
+	t.Parallel()
+	const z0s = "github.com/agentum-cloud/z0"
+	for want, m := range map[string]*debug.Module{
+		"v0.9.0":       {Path: z0s, Version: "v0.9.0"},
+		"v0.10.0-rc.1": {Path: z0s, Version: "v0.10.0-rc.1"},
+		"d12755b36a3e": {Path: z0s, Version: "v0.9.1-0.20261228031102-d12755b36a3e"},
+	} {
+		if got := releaseOf(&debug.BuildInfo{Deps: []*debug.Module{{Path: z0s + "/contrib/ui", Version: "v0.1.0"}, m}}); got != want {
+			t.Errorf("%s: %q, want %q", m.Version, got, want)
+		}
+	}
+	for _, m := range []*debug.Module{{Path: z0s, Version: "v0.9.0", Replace: &debug.Module{Path: "../.."}}, {Path: z0s, Version: "(devel)"}, {Path: z0s, Version: "v0.9.0+dirty"}, {Path: z0s + "/contrib/audit", Version: "v0.9.0"}} {
+		if got := releaseOf(&debug.BuildInfo{Deps: []*debug.Module{m}}); got != "" {
+			t.Errorf("%+v: %q, want none", m, got)
+		}
+	}
+}
+
+// Person acts, and Clerk is a type of an application that embeds it.
+type Person struct{ z0.Schema }
+
+func (Person) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(10)} }
+func (Person) Actor() bool        { return true }
+
+type Clerk struct{ Person }
+
+// What the module of the sign-in declares is known by the package of whoever acts, also where the application embeds the type. What the program itself declares is
+// its own, and without somebody who acts there is no such module.
+func TestTheResourcesOfTheSignInAreKnownByTheirPackage(t *testing.T) {
+	t.Parallel()
+	const here = "github.com/agentum-cloud/z0/contrib/ui"
+	for name, c := range map[string]struct {
+		program string
+		schemas []z0.Interface
+		want    []string
+	}{
+		"another program":             {"example.com/shop", []z0.Interface{Person{}, ownRow{}}, []string{"own_row", "person"}},
+		"by a pointer":                {"example.com/shop", []z0.Interface{&Person{}, &ownRow{}}, []string{"own_row", "person"}},
+		"a type that embeds":          {"example.com/shop", []z0.Interface{Clerk{}, ownRow{}}, []string{"clerk", "own_row"}},
+		"a name that only begins so":  {here[:len(here)-1], []z0.Interface{Person{}}, []string{"person"}},
+		"nobody who acts":             {"example.com/shop", []z0.Interface{ownRow{}}, nil},
+		"the program itself":          {here, []z0.Interface{Person{}, ownRow{}}, nil},
+		"a package of the program":    {"github.com/agentum-cloud/z0", []z0.Interface{Person{}, ownRow{}}, nil},
+		"a program nobody knows":      {"", []z0.Interface{Person{}, ownRow{}}, nil},
+		"a program of files, no more": {"command-line-arguments", []z0.Interface{Person{}, ownRow{}}, nil},
+	} {
+		if got := slices.Sorted(maps.Keys(signInOf(c.schemas, c.program))); !slices.Equal(got, c.want) {
+			t.Errorf("%s: %q, want %q", name, got, c.want)
 		}
 	}
 }

@@ -1,6 +1,7 @@
 {
   "version": 1,
   "name": "Northwind Orders",
+  "release": "v0.9.0",
   "user": { "id": "0e5e0a4c-6a0e-4c53-8d1b-2f1f5a7f9a10", "name": "Ada Lovelace", "detail": "ada@example.com", "mark": "0123456789abcdef", "kind": "person" },
   "breakpoint": 768,
   "prefix": "/app",
@@ -27,7 +28,7 @@
       "create": { "button": "Write the order", "done": "{name} is written" }
     }
   },
-  "shut": { "till": { "path": "/tills", "label": "Tills", "one": "till" } },
+  "shut": { "till": { "path": "/tills", "label": "Tills", "one": "till", "signIn": true } },
   "closed": { "refund": { "path": "/refunds", "label": "Refunds", "one": "refund" } },
   "menus": [
     { "group": "Operations", "icon": "cart", "system": false, "links": [{ "path": "/purchase_orders", "label": "Purchase orders", "one": "purchase order" }] },

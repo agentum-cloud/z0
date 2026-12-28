@@ -10,6 +10,7 @@ import (
 	"maps"
 	"net/http"
 	"path"
+	"reflect"
 	"regexp"
 	"runtime/debug"
 	"slices"
@@ -188,6 +189,15 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	// the config names the scripts and styles the page loads; a font is served (public) and read by the stylesheet, not named by the page
 	u.config.Assets = slices.DeleteFunc(slices.Sorted(maps.Keys(u.bundle.paths)), func(p string) bool { return !strings.HasSuffix(p, ".js") && !strings.HasSuffix(p, ".css") })
 	u.config.Empty = len(u.own) == 0
+	if b, ok := debug.ReadBuildInfo(); ok {
+		u.config.Release = releaseOf(b)
+		for name := range signInOf(schemas, b.Main.Path) {
+			if c, listed := u.config.Resources[name]; listed {
+				c.Link.SignIn = true
+				u.config.Resources[name] = c
+			}
+		}
+	}
 	u.config.Name, u.config.Breakpoint, u.config.Logout, u.config.Account = u.name, u.narrow, u.logout, u.account
 	if cleanPrefix(u.session.Login) {
 		u.config.Login = u.session.Login
@@ -210,6 +220,58 @@ func defaultName() string {
 		return moduleName(b.Main.Path)
 	}
 	return moduleName("")
+}
+
+// commit is the end of a version that is no tag.
+var commit = regexp.MustCompile(`[.-]\d{14}-([0-9a-f]{12})$`)
+
+// releaseOf is the name that the repository of z0 has for the z0 a program was built with: the tag, or the commit; "" for a checkout.
+func releaseOf(b *debug.BuildInfo) string {
+	for _, m := range b.Deps {
+		if m.Path != "github.com/agentum-cloud/z0" || m.Replace != nil || !strings.HasPrefix(m.Version, "v") || strings.Contains(m.Version, "+") {
+			continue
+		}
+		if c := commit.FindStringSubmatch(m.Version); c != nil {
+			return c[1]
+		}
+		return m.Version
+	}
+	return ""
+}
+
+// signInOf are those of schemas that the module which signs people in declares, by the names of their resources: the types of the package that has the type of
+// whoever acts (contrib/identity, where that is its User or a type of the application that embeds it). The program's own module is none, and neither is anything in
+// a program whose module nobody knows.
+func signInOf(schemas []z0.Interface, program string) map[string]bool {
+	if program == "" || program == "command-line-arguments" {
+		return nil
+	}
+	home := func(s z0.Interface) string {
+		t := reflect.TypeOf(s)
+		for {
+			if t.Kind() == reflect.Pointer {
+				t = t.Elem()
+			}
+			if t.Kind() != reflect.Struct || t.NumField() == 0 || !t.Field(0).Anonymous || t.Field(0).Type == reflect.TypeFor[z0.Schema]() {
+				return strings.TrimSuffix(t.PkgPath(), "_test") // (the external tests of a package are its own)
+			}
+			t = t.Field(0).Type
+		}
+	}
+	modules := map[string]bool{}
+	for _, s := range schemas {
+		at := home(s)
+		if a, acts := s.(interface{ Actor() bool }); acts && a.Actor() && at != "main" && at != program && !strings.HasPrefix(at, program+"/") {
+			modules[at] = true
+		}
+	}
+	names := map[string]bool{}
+	for _, s := range schemas {
+		if modules[home(s)] {
+			names[z0.ResourceName(s)] = true
+		}
+	}
+	return names
 }
 
 // majorVersion is the last element of the path of a module at v2 or later, which is no word of its name.

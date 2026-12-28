@@ -1128,7 +1128,7 @@ describe('a hostile text', () => {
   const evil = tableOf(deny(EVIL, { all: [asks('approve'), { field: EVIL, eq: EVIL }] }), allow('javascript:alert(1)', { [EVIL]: EVIL }))
   const nothingRuns = () => {
     expect(document.querySelectorAll('img, script, iframe')).toHaveLength(0)
-    for (const link of document.querySelectorAll('a[href]')) expect(link.getAttribute('href')).toMatch(/^(\/app[/?#]|#|\/app$|https:\/\/github\.com\/agentum-cloud\/z0\/blob\/main\/docs\/ui\.md#how-a-rule-is-changed$)/)
+    for (const link of document.querySelectorAll('a[href]')) expect(link.getAttribute('href')).toMatch(/^(\/app[/?#]|#|\/app$|https:\/\/github\.com\/agentum-cloud\/z0\/blob\/v0\.9\.0\/docs\/ui\.md#how-a-rule-is-changed$)/)
   }
 
   it('in a rule, its rows and its reasons is text, and stands alone', async () => {

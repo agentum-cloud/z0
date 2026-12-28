@@ -46,7 +46,7 @@ var notACall = map[string]string{
 	"https://github.com/agentum-cloud/z0/blob/main/docs/policy.md":                                                "a link in the files that z0 init writes",
 	"https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#sign-up-modes-of-a-client":                    "a link in the files that z0 init writes",
 	"https://github.com/agentum-cloud/z0/blob/main/docs/identity.md#an-application-that-moves-to-another-address": "a link in the files that z0 init writes",
-	"https://github.com/agentum-cloud/z0/blob/main/docs/ui.md#how-a-rule-is-changed":                              "a link on the page of the rules, which a person may press",
+	"https://github.com/agentum-cloud/z0/blob/${e}/docs/":                                                         "a link on the page of the rules, which a person may press",
 	"https://%v/.well-known/webauthn":                                                                             "the application's own address, in a line of its log: which file the browsers read",
 	"https://github.com/date-fns/date-fns/blob/master/docs/unicodeTokens.md":                                      "the link in the text of an error of date-fns, which the calendar of the embedded page uses",
 }

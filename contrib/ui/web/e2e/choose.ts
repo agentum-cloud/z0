@@ -44,6 +44,7 @@ export async function putInForce(page: Page): Promise<void> {
   await main(page).getByRole('button', { name: 'Put in force…' }).click()
   const yes = page.getByRole('alertdialog').getByRole('button', { name: 'Put in force', exact: true })
   await expect(yes).toHaveAttribute('aria-disabled', 'false')
+  await expect(page.getByRole('alertdialog')).not.toContainText('What the page has no words for') // of a rule that the page wrote itself
   await yes.click()
   await expect(main(page).getByText('This version is in force.')).toBeVisible()
   await expect(main(page).getByRole('link', { name: /^Go to / })).toBeVisible() // (which the page has once it is the one that was loaded anew)

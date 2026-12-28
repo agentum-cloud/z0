@@ -10,7 +10,7 @@ import { isTold, member, textOf } from './fields'
 import { type Leaf, exactly } from './exact'
 import { reveal } from './looks'
 import { type Pair, sideOf } from './shown'
-import { type IdPart, type Note, type Phrase, type RowWords, type TableWords, type Terms, inputNamed, inputsIn, inputsOf, outputsOf, rowsIn, tableWords } from './words'
+import { type IdPart, type Note, type Phrase, type RowWords, type TableWords, type Terms, inputNamed, inputsIn, inputsOf, isObject, outputsOf, rowsIn, tableWords } from './words'
 
 export interface Changed {
   readonly key: string
@@ -50,6 +50,9 @@ const raw = (value: unknown): Phrase => (value === undefined ? NONE : [{ kind: '
 const BARE = { hit: 'PRIORITY', inputs: [], outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows: [] }
 const EMPTY = { inputs: [], rows: [] }
 
+/** A table that leaves its inputs out has none, and says the same as one with an empty list of them. */
+const withInputs = (table: unknown): unknown => (isObject(table) && !Object.hasOwn(table, 'inputs') ? { ...table, inputs: [] } : table)
+
 /** The rows of a table by their keys, each with the names of the inputs it reads. */
 function readsOf(table: unknown): ReadonlyMap<string, readonly string[]> {
   const inputs = inputsIn(table)
@@ -68,7 +71,8 @@ export function placesIn(was: readonly string[], will: readonly string[], nameOf
 /** Rows in their order, by their names. */
 export const inOrder = (all: readonly RowWords[]): Phrase => all.flatMap((one, i): Phrase => [`${i === 0 ? '' : ', '}${String(i + 1)}. `, { kind: 'value', text: one.name }])
 
-export function changeOf(before: unknown, after: unknown, resource: string | undefined, terms: Terms): TableChange {
+export function changeOf(now: unknown, then: unknown, resource: string | undefined, terms: Terms): TableChange {
+  const [before, after] = [withInputs(now), withInputs(then)]
   const first = before ?? (resource === undefined ? EMPTY : BARE)
   const leaves = exactly(first, after)
   const told = new Set<Leaf>()

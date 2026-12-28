@@ -55,6 +55,8 @@ export interface LinkConfig {
   /** The label of the entry that opens and has it, among the links of its group; those of one stand one after the other. */
   submenu?: string
   submenuIcon?: string
+  /** Of a resource alone: it is of the module that signs people in, so an edge of it to a person makes it no list of people. */
+  signIn?: boolean
 }
 
 export interface MenuConfig {
@@ -92,6 +94,8 @@ export interface UIConfig {
   version: number
   /** What the application is called. */
   name: string
+  /** The release of z0 that runs, as its repository names it: a tag or a commit. */
+  release?: string
   /** The person of the session, in words for that person. */
   user: UserConfig
   /** Narrower than this many CSS pixels the menu is a sheet. */
@@ -224,10 +228,17 @@ function creation(value: unknown, at: string): CreateConfig {
 function link(value: unknown, at: string): LinkConfig {
   const o = object(value, at)
   const more = (['icon', 'submenu', 'submenuIcon'] as const).flatMap((name) => (o[name] === undefined ? [] : [[name, text(o[name], `${at}.${name}`)] as const]))
-  return { path: text(o['path'], `${at}.path`), label: text(o['label'], `${at}.label`), one: text(o['one'], `${at}.one`), ...Object.fromEntries(more) }
+  return { path: text(o['path'], `${at}.path`), label: text(o['label'], `${at}.label`), one: text(o['one'], `${at}.one`), ...Object.fromEntries(more), ...(o['signIn'] === undefined ? {} : { signIn: flag(o['signIn'], `${at}.signIn`) }) }
 }
 
 const links = (value: unknown, at: string): Record<string, LinkConfig> => table(Object.entries(object(value, at)).map(([name, entry]) => [name, link(entry, `${at}.${name}`)] as const))
+
+/** It is a part of an address of the documents, and nothing else. */
+function release(value: unknown): string {
+  const name = text(value, 'release')
+  if (!/^[\w.-]+$/.test(name)) throw new ConfigError('release', 'a tag or a commit')
+  return name
+}
 
 /** The commands and the numbers of a path: a drawing is no markup, and names no address. */
 const PATH = /^[MmLlHhVvCcSsQqTtAaZz\d\s.,-]*$/
@@ -291,6 +302,7 @@ export function parseConfig(source: string): UIConfig {
   return {
     version,
     name: text(o['name'], 'name'),
+    ...(o['release'] === undefined ? {} : { release: release(o['release']) }),
     user: user(o['user'], 'user'),
     breakpoint: width(o['breakpoint'], 'breakpoint'),
     prefix,

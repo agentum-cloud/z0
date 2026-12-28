@@ -36,9 +36,6 @@ import type { FieldDoc } from '../sdk'
 import { New } from './record-form'
 import { Loading, Page } from './rule'
 
-/** Where it is written how a rule is written, for the AI that is asked for one. */
-const HOW = 'https://github.com/agentum-cloud/z0/blob/main/docs/ui.md#how-a-rule-is-changed'
-
 /** A new rule: that of the resource the address names, which is chosen; with none, the form of a table of values. */
 export function RuleChoice(of: { plural: string; title: string; one: string }) {
   const resource = new URLSearchParams(useLocation().split('?')[1]).get('resource') ?? ''
@@ -135,7 +132,7 @@ function useLists(resource: string) {
   const catalogue = useCatalogue()
   const others = useMemo(() => {
     const naming = catalogue === undefined || catalogue === 'failed' ? undefined : namingOthers(catalogue)
-    return naming === undefined ? [] : allOf(facts).filter((one) => one.resource !== resource && naming.has(one.resource))
+    return naming === undefined ? [] : allOf(facts).filter((one) => one.resource !== resource && one.signIn !== true && naming.has(one.resource))
   }, [facts, catalogue, resource])
   const pages = useResources(useMemo(() => others.map((one) => one.resource), [others]))
   const rules = useLoad('/decisions#in-force', readInForce)
@@ -260,8 +257,8 @@ function PartAsked({ whole, stays, isOpen, onAnswer }: { whole: Whole; stays: st
 
 /** What a person gives to their AI, to be copied: the place, the way, and that it stops before the rule counts. */
 function ForAnAI({ resource, many, safe }: { resource: string; many: string; safe: boolean }) {
-  const { name } = use(FactsContext)
-  const text = t('choice.ai-text', { app: name, address: window.location.origin, resource, many, how: HOW })
+  const { name, docs } = use(FactsContext)
+  const text = t('choice.ai-text', { app: name, address: window.location.origin, resource, many, how: `${docs}ui.md#how-a-rule-is-changed`, way: `${docs}start.md#6-let-an-ai-agent-in`, key: `${docs}identity.md#making-a-key` })
   return (
     <Card>
       <CardHeader>

@@ -259,6 +259,7 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 
 **Whoever may write the list lets people in**, and themselves first. So a list is offered only where the rule in force of that list says plainly that nobody but an owner may make a record of it, change it, bring it back or take an action with it.
 
+- What the module that brings whoever signs in declares is no list, though a record of it may name them, as an app under "Who may join" does: the page does not speak of it. So a module that has both the people and their teams has no list here.
 - A list whose rule lets others write it is not offered, nor one that has no rule in force. Where a line depends on something else (a person by name, a flow, a module, another count) the page cannot tell, says so, and does not offer it either.
 - An AI that works for an owner may write such a list, for it may do what its owner may. The page says that too.
 - The rule of the list may change afterwards. So the page of a version that is not in force yet says who may write each list it leans on, counted or read by its ids, whoever wrote the version, and the page of a new rule for the list says which rules lean on it when the rule lets others write it.
@@ -268,7 +269,11 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 
 **The five are for resources of your own.** What a module brings has its own rule. And they ask whether somebody is a person or an AI: in an application whose sign-in does not say so ([auth.md](auth.md#who-is-calling-the-kind)) they would let nobody in, and the page says that and offers what is left.
 
-**Where none fits**, "have an AI write it" gives the words to copy: the resource, where it is written how a rule is saved, and that the AI stops before the rule is in force.
+**Where none fits**, "have an AI write it" gives the words to copy, whose links are to the documents of the release that runs:
+
+- the resource, and where it is written how a rule is saved;
+- how the AI signs in, and that it asks you for that and never for your password;
+- that it stops before the rule is in force.
 
 ### How a rule is changed
 
