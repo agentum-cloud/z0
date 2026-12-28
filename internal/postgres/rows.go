@@ -374,7 +374,7 @@ func (tx *pgTx) UpdateAll(resource string, ws []model.Announced) error {
 	return err
 }
 
-// Erase deletes the row of id with its announcement. An edge's foreign key (NO ACTION, checked at the end of the statement) refuses it while
+// Erase deletes the row of id. A DELETE is announced to no trigger: that it is one says all there is. An edge's foreign key (NO ACTION, checked at the end of the statement) refuses it while
 // any record names it: model.ErrStillNamed. A record that names itself goes with it.
 func (tx *pgTx) Erase(resource, id string) error {
 	if !tx.write {
@@ -391,7 +391,7 @@ func (tx *pgTx) Erase(resource, id string) error {
 	if err := tx.maskInputs(t, []string{id}); err != nil {
 		return err
 	}
-	rows, err := tx.writer().Query(tx.ctx, "DELETE FROM "+t.name+` WHERE "id" = $1 RETURNING "id"`, u)
+	rows, err := tx.q.Query(tx.ctx, "DELETE FROM "+t.name+` WHERE "id" = $1 RETURNING "id"`, u)
 	if err != nil {
 		return stillNamed(err)
 	}
@@ -483,7 +483,7 @@ func (tx *pgTx) EraseSet(set map[string][]string) error {
 			return err
 		}
 	}
-	rows, err := tx.writer().Query(tx.ctx, "WITH "+strings.Join(ctes, ", ")+" SELECT "+strings.Join(counts, " + "), args...)
+	rows, err := tx.q.Query(tx.ctx, "WITH "+strings.Join(ctes, ", ")+" SELECT "+strings.Join(counts, " + "), args...)
 	if err != nil {
 		return stillNamed(err)
 	}

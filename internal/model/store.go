@@ -207,7 +207,7 @@ type Tx interface {
 	// UpdateAll is Update of the record of each of ws, each with its own announcement (what Announce would say of it), in ONE round trip: the
 	// writes of a set's members. Each record is left as Update leaves it; the first that fails stops the rest, its error Update's.
 	UpdateAll(resource string, ws []Announced) error
-	// Erase deletes the row of the record id for good (DELETE, with the announcement of the transaction's next write). It returns
+	// Erase deletes the row of the record id for good (DELETE, which has no announcement). It returns
 	// ErrNotFound when there is no such record and ErrStillNamed when another record still names it.
 	Erase(resource, id string) error
 	// EraseSet deletes the rows of a closed set of records, ids by resource, in ONE statement over every table (a data-modifying CTE): the

@@ -645,7 +645,7 @@ func OpRestore(ctx context.Context, tx model.Tx, r model.Resource, id string, by
 
 // OpErase removes the deleted record id for good, in one transaction: the rows judge it as they judge a restore (the record stays out of the
 // scope of a live one; a live record is not found), no Hook is asked, and then, in order, a flow run still going refuses it (InUse), each File
-// field is released, the write is announced to the audit trigger, the row is deleted (a record that still names it is model.ErrStillNamed: the
+// field is released, the row is deleted (a record that still names it is model.ErrStillNamed: the
 // foreign key of every edge) and the event, with no values, is enqueued. The answer holds the id alone.
 // Law: Reference.erase_preserves
 func OpErase(ctx context.Context, tx model.Tx, r model.Resource, id string, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
@@ -657,8 +657,7 @@ func OpErase(ctx context.Context, tx model.Tx, r model.Resource, id string, by m
 		if err := releaseFiles(tx, r, id, old, by); err != nil {
 			return nil, false, err
 		}
-		tx.Announce(r.Name, id, model.OpErase, "", model.Noted{}) // the audit trigger scrubs the trail of the record on this DELETE (Audit.erase_scrubs)
-		if err := tx.Erase(r.Name, id); err != nil {
+		if err := tx.Erase(r.Name, id); err != nil { // (the audit trigger scrubs the trail of the record on this DELETE: Audit.erase_scrubs)
 			return nil, false, err
 		}
 		if err := Emit(ctx, tx, r, model.OpErase, "", old, old, by); err != nil {

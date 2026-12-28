@@ -1511,7 +1511,7 @@ The other settings are set the same way, in the same statement, each only when i
 | `z0.request_id` | the id of the request, the one `Event.RequestID` and `X-Request-Id` carry |
 
 With no actor, no kind, no Via, no handler and no request id z0 sets none of them. The two bounds of "Operations: the timeouts of the role" ride the same statement whatever the actor is.
-A write that comes through the engine is also announced to a trigger, in the batch of that write and for that write only, in `z0.write` ([audit.md](audit.md)).
+A write that comes through the engine, but an erase, is also announced to a trigger, in the batch of that write and for that write only, in `z0.write` ([audit.md](audit.md)).
 
 - **They are local to the transaction**: gone at COMMIT or ROLLBACK, so a pooler in transaction mode never hands them to another request.
 - An id that is not valid text (a NUL byte, invalid UTF-8) is refused with 400 `invalid_header` before any rule runs.
