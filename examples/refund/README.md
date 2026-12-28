@@ -2,9 +2,9 @@
 
 The refund flow of [docs/flow.md](../../docs/flow.md): a request for a refund is held, waits for a manager when it is over 100, and is paid
 once. The resources are `RefundRequest` and `Payout` (`refund.go`), the flow is data (`refund.Definition`), who files and approves is data
-(`policy/seed.json`, put in force at the first start, the owner is `admin`; every person files and edits a request, a manager approves
-one that they neither filed nor edited, by a step that stands alone, and what is approved stays), and the rows that let the flow itself act name its id, so a test makes
-them when it makes the flow (`refundFlow` in `refund_test.go`).
+too. So it starts closed, and the flow is not there: an owner puts both in force. In the tests the owner is `admin`, and by the rules put in force there every person files and edits a request, a manager approves
+one that they neither filed nor edited, by a step that stands alone, and what is approved stays. The rows that let the flow itself act name its id, so they are put in force
+once the flow is made (`refundFlow` in `refund_test.go`).
 
 `TestRefund50`, `TestRefund150Approved` and `TestRefund150Expires` run it on PostgreSQL. `TestRefundCompensateAfterWait` is the undo across the wait: a request of 150
 is held and approved, the payment is refused because no row names the flow for `payout`, so the run is an incident; a person with a row for the

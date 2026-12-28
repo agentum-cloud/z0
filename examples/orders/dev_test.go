@@ -1,6 +1,7 @@
 package main
 
 import (
+	_ "embed"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -19,7 +21,12 @@ type env map[string]string
 
 func (e env) get(k string) string { return e[k] }
 
-// trial is the app main serves (the same options()), with ORDERS_DEV_LOGIN set or not; do sends a request as a bearer token ("" for none).
+// rules is what alice puts in force in these tests: somebody wrote it for this shop, so it says more than the ready-made ones.
+//
+//go:embed testdata/rules.json
+var rules []byte
+
+// trial is the app main serves (the same options()), with ORDERS_DEV_LOGIN set or not and the rules in force; do sends a request as a bearer token ("" for none).
 type trial struct {
 	t   *testing.T
 	app *z0.App
@@ -27,12 +34,28 @@ type trial struct {
 
 func newTrial(t *testing.T, login string) trial {
 	t.Helper()
-	app, err := trialApp(database(t), login)
+	app, err := openedApp(database(t), login)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
 	return trial{t, app}
+}
+
+// openedApp is trialApp once alice has put the rules in force, for which she signs in by the trial login.
+func openedApp(pool *pgxpool.Pool, login string) (*z0.App, error) {
+	app, err := trialApp(pool, "1")
+	if err != nil {
+		return nil, err
+	}
+	if err := ownertest.PutInForce(app, ownertest.Bearer("alice"), rules); err != nil || login != "1" {
+		app.Close()
+		if err != nil {
+			return nil, err
+		}
+		return trialApp(pool, login)
+	}
+	return app, nil
 }
 
 // trialApp is the app main serves on pool, with ORDERS_DEV_LOGIN set to login.
@@ -99,11 +122,10 @@ func TestTheTrialLogin(t *testing.T) {
 	}
 }
 
-// The trial opens the shop on its first start and never again: what an owner changes stays, over a second start, and so does a resource that he closed. Where
-// alice is no owner the trial does not start, and says why.
-//
-//testhygiene:serial t.Setenv: the environment is the process's
-func TestTheTrialOpensTheShopOnce(t *testing.T) {
+// The trial is closed, to its owners too, until one of them has put a rule in force; and what is in force then stays over a second start, a resource that an owner
+// closed again too.
+func TestTheTrialIsClosedUntilAnOwnerChooses(t *testing.T) {
+	t.Parallel()
 	pool := database(t)
 	start := func() trial {
 		t.Helper()
@@ -114,16 +136,25 @@ func TestTheTrialOpensTheShopOnce(t *testing.T) {
 		return trial{t, app}
 	}
 	a := start()
-	inForce := func() (out string) {
-		t.Helper()
-		if err := pool.QueryRow(t.Context(), `SELECT string_agg(concat(d.resource, ' ', d.active_version_id, ' ', v.created_by, ' ', (SELECT count(*) FROM decision_versions w WHERE w.decision_id = d.id)), ', ' ORDER BY d.resource)
-			FROM decisions d LEFT JOIN decision_versions v ON v.id = d.active_version_id WHERE d.resource IN ('customer', 'order', 'product')`).Scan(&out); err != nil {
-			t.Fatal(err)
+	for _, p := range people {
+		for _, path := range []string{"/customers", "/orders", "/products"} {
+			if c, b, _ := a.do(here, p.ID, "GET", path, ""); c != 403 {
+				t.Errorf("%s lists %s in a new shop: %d %s", p.ID, path, c, b)
+			}
 		}
-		return out
+		if c, b, _ := a.do(here, p.ID, "POST", "/customers", `{"name":"Acme"}`); c != 403 {
+			t.Errorf("%s makes a customer in a new shop: %d %s", p.ID, c, b)
+		}
 	}
-	if got := inForce(); strings.Count(got, " alice 1") != 3 {
-		t.Errorf("the rules of the first start: %s", got)
+	var made int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM decisions WHERE resource IN ('customer', 'order', 'product')`).Scan(&made); err != nil || made != 0 {
+		t.Errorf("a new shop has %d rules of its own (%v)", made, err)
+	}
+	if err := ownertest.PutInForce(a.app, ownertest.Bearer("alice"), rules); err != nil {
+		t.Fatal(err)
+	}
+	if c, b, _ := a.do(here, "alice", "POST", "/customers", `{"name":"Acme"}`); c != 201 {
+		t.Errorf("alice makes a customer: %d %s", c, b)
 	}
 	decision, c, out := draft(t, a, "bob", "product", func([]any) []any { return []any{} })
 	if c != 201 {
@@ -132,33 +163,24 @@ func TestTheTrialOpensTheShopOnce(t *testing.T) {
 	if c, b := activate(t, a, "bob", decision, out); c != 200 {
 		t.Fatalf("activate: %d %s", c, b)
 	}
-	a.app.Close()
+	inForce := func() (out string) {
+		t.Helper()
+		if err := pool.QueryRow(t.Context(), `SELECT string_agg(concat(resource, ' ', active_version_id, ' ', version), ', ' ORDER BY resource) FROM decisions`).Scan(&out); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
 	before := inForce()
+	a.app.Close()
 	a = start()
+	defer a.app.Close()
 	if now := inForce(); now != before {
 		t.Errorf("the second start: %s, want %s", now, before)
 	}
-	if c, b, _ := a.do(here, "alice", "GET", "/products", ""); c != 403 {
-		t.Errorf("what bob closed is open after a second start: %d %s", c, b)
-	}
-	a.app.Close()
-	if _, err := pool.Exec(t.Context(), `UPDATE decisions SET active_version_id = NULL WHERE resource = 'order'`); err != nil { // as a start that was stopped half way leaves it
-		t.Fatal(err)
-	}
-	a = start()
-	if c, b, _ := a.do(here, "alice", "GET", "/orders", ""); c != 200 {
-		t.Errorf("the start after one that was stopped half way: %d %s", c, b)
-	}
-	if now := inForce(); !strings.HasPrefix(now, before[:strings.Index(before, ", ")]) || !strings.HasSuffix(now, before[strings.LastIndex(before, ", "):]) {
-		t.Errorf("it changed what was in force: %s, was %s", now, before)
-	}
-	a.app.Close()
-	t.Setenv("Z0_OWNER", "bob") //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
-	if app, err := trialApp(database(t), "1"); err == nil || !strings.Contains(err.Error(), "Z0_OWNER=alice,bob") {
-		if app != nil {
-			app.Close()
+	for path, want := range map[string]int{"/customers": 200, "/products": 403} {
+		if c, b, _ := a.do(here, "alice", "GET", path, ""); c != want {
+			t.Errorf("alice lists %s after a second start: %d %s, want %d", path, c, b, want)
 		}
-		t.Errorf("a start where alice is no owner: %v", err)
 	}
 }
 
@@ -254,7 +276,7 @@ func TestTheTrialLoginRefusesToStartBeyondLoopback(t *testing.T) {
 	}
 }
 
-// draft sends, as token, a new version of the table of resource: the one of rules.json with its rows as edit leaves them. It returns
+// draft sends, as token, a new version of the table of resource: the one of testdata/rules.json with its rows as edit leaves them. It returns
 // the id of the decision and the answer.
 func draft(t *testing.T, a trial, token, resource string, edit func(rows []any) []any) (decision string, code int, answer string) {
 	t.Helper()

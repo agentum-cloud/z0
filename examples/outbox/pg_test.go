@@ -3,8 +3,10 @@ package outbox_test
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"errors"
 	"fmt"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -14,18 +16,39 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/outbox"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
+
+var schemas = []z0.Interface{outbox.Task{}}
+
+// rules is what the owner of these tests puts in force: a task is its creator's, and a row is for the handler's actor.
+//
+//go:embed testdata/rules.json
+var rules []byte
+
+// start is the app on the database of the test, which ann, an owner, has opened.
+func start(t *testing.T, opts ...z0.Option) *z0.App {
+	t.Helper()
+	app, err := z0.New(schemas, opts...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	ann := func(r *http.Request) *http.Request { // a bearer token where the app has a login
+		return ownertest.Bearer("ann")(r.WithContext(z0.WithActor(r.Context(), "ann")))
+	}
+	if err := ownertest.PutInForce(app, ann, rules); err != nil {
+		t.Fatal(err)
+	}
+	return app
+}
 
 // TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs.
 func TestMain(m *testing.M) {
 	if os.Getenv("OUTBOX_DDL") != "" {
-		schemas, err := outbox.Schemas()
-		if err != nil {
-			panic(err)
-		}
-		var fx outbox.Effects                                                                                                                     // the table of the outbox exists only for an app that has a handler
-		z0.Run(schemas, append(outbox.Options(), withHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}))...) // exits
+		var fx outbox.Effects                                                                                        // the table of the outbox exists only for an app that has a handler
+		z0.Run(schemas, withHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}})) // exits
 	}
 	os.Exit(m.Run())
 }

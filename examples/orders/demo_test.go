@@ -16,7 +16,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
-// The demo: rules.json lets every person read and pay an order, and its row not-by-who-wrote-it refuses the payment to whoever wrote the order,
+// The demo: testdata/rules.json lets every person read and pay an order, and its row not-by-who-wrote-it refuses the payment to whoever wrote the order,
 // or had an agent write it. Each path to the payment meets the same row. The row paid-stays then refuses every edit and the delete.
 
 const hyper = "application/vnd.z0+json"
@@ -374,7 +374,7 @@ func Example_refusals() {
 		return
 	}
 	defer drop()
-	app, err := trialApp(pool, "1")
+	app, err := openedApp(pool, "1")
 	if err != nil {
 		fmt.Println(err)
 		return

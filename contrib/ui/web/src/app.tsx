@@ -49,7 +49,12 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
     own: Object.entries(config.resources).flatMap(([resource, { system, link }]) => (system ? [] : [{ resource, path: link.path, label: link.label, signIn: link.signIn }])),
     closed: linksOf(config.closed),
     shut: linksOf(config.shut),
-  }), [config.name, config.release, config.user.kind, config.resources, config.closed, config.shut])
+    called: new Map([
+      ...[...config.menus.flatMap(({ links }) => links), ...(config.lists ?? [])].flatMap((link) => (link.resource === undefined ? [] : [[link.resource, link] as const])),
+      ...Object.entries({ ...config.closed, ...config.shut }),
+      ...Object.entries(config.resources).map(([resource, { link }]) => [resource, link] as const),
+    ]),
+  }), [config.name, config.release, config.user.kind, config.menus, config.lists, config.resources, config.closed, config.shut])
   /** Every list this person may open: those of the menu, whose other places are pages of the application, and those that are left out of it. */
   const lists = useMemo(() => {
     const links = [...menus.flatMap((menu) => menu.links).filter((link) => link.one !== '' && closedAt(facts, link.path) === undefined), ...(config.lists ?? [])]

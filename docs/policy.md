@@ -1,7 +1,6 @@
 # Policy: who may do what
 
-A policy answers one question for every request: which records may this actor see and change? z0 has no roles, no grants, no users and
-no rule written in Go. A resource has a **permission table**: rows kept as data and judged by one engine in core. A team, a role or a
+A policy says which records this actor may see and change. z0 has no roles, grants, users or rules written in Go. A resource has a **permission table**: rows kept as data and judged by one engine in core. A team, a role or a
 grant is a resource of your own that the rows read.
 
 The actor is the id a middleware of yours gives `z0.WithActor(ctx, id)`, or the token's with `WithAuth` ([auth.md](auth.md)).
@@ -81,8 +80,8 @@ names what a release took away (a field, an action) closes its resource too: fir
 ## The first policy
 
 The deploy declares the owners (`Z0_OWNER`, or `<app> init --owner OWNER`), who may manage core's decision, flow and approval resources. A
-resource of yours has no table until an owner chooses one: a [ready-made one on the screen](ui.md#choosing-who-may-use-a-resource), or one that
-you or an AI saves. A plugin brings [those of its own resources](plugins.md#the-first-tables-of-a-plugin).
+resource of yours has no table until an owner chooses one: a [ready-made one on the screen](ui.md#choosing-who-may-use-a-resource), or one
+[by hand](by-hand.md) or by an AI. Only z0's own modules bring [first tables](plugins.md#the-first-tables-of-a-plugin).
 
 ## Scopes
 
@@ -148,7 +147,7 @@ Whom the votes would let in is told so ([reference](policy-reference.md#approval
 ## Modules and overrides
 
 A module's handler writes as itself: no actor, and `$request.handler` names it. A row that admits it names the handler and the actions
-([a sample](policy-reference.md#a-modules-rows)). The start and an activation refuse to leave a `Need` of a registered handler without a row.
+([a sample](policy-reference.md#a-modules-rows)). An unmet `Need` of your handler warns at the start, in `check` and at activation. For z0's own handlers it stops all three.
 
 ## What a save refuses and warns
 

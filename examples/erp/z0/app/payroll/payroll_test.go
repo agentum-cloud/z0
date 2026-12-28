@@ -10,7 +10,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/finance/banktest"
 )
 

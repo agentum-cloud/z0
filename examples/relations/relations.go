@@ -1,4 +1,4 @@
-// Package relations declares the relations of docs/relations.md: a one-to-many edge, a join resource, and the tables of policy/seed.json that keep a tenant's records together.
+// Package relations declares the relations of docs/relations.md: a one-to-many edge, a join resource, and what a table needs to keep a tenant's records together.
 package relations
 
 import "github.com/agentum-cloud/z0"

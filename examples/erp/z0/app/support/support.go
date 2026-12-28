@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package support is the customer side of the ERP (cases 10, 11 and 15): the support tickets and their
-// SLA, and the marketing leads, their score, their segment and their nurture. Who may do what, and every flow, is seed/support.json; no Go
+// SLA, and the marketing leads, their score, their segment and their nurture. Who may do what, and every flow, is the owners' to say; no Go
 // but these schemas (README).
 package support
 
@@ -51,7 +51,7 @@ type Lead struct{ z0.Schema }
 func (Lead) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("name").MaxLen(200).Title(),
-		// An Email, as identity's user.email is (the seed row own_address compares the two, and core's kind rule refuses a String
+		// An Email, as identity's user.email is (the row own-address compares the two, and core's kind rule refuses a String
 		// against an Email). A text function takes an Email as its text, so the database computes the domain.
 		z0.Email("email").MaxLen(254).Filter().Immutable(),
 		z0.String("email_domain").GeneratedAs(`{"split_part":[{"ref":"$record.email"},"@",2]}`).Comment("The part of the address after the @, in lower case: an Email is kept so."),

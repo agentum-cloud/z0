@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -100,8 +101,8 @@ func partsOf(t *testing.T, doc, block, file string) {
 	}
 }
 
-// Each TypeScript block of docs/frontend.md is parts of examples/frontend-server/server.ts, which the test of that example runs, and its JSON block is
-// the record of the client in the seed that test starts with. The page is at most 1,000 words without its code.
+// Each TypeScript block of docs/frontend.md is parts of examples/frontend-server/server.ts, which the test of that example runs, and its JSON blocks are
+// what the owner of that test sends: the client she makes, and the row that lets her. The page is at most 1,000 words without its code.
 func TestTheFrontendDocIsTheExample(t *testing.T) {
 	t.Parallel()
 	const page = "docs/frontend.md"
@@ -110,22 +111,26 @@ func TestTheFrontendDocIsTheExample(t *testing.T) {
 		return regexp.MustCompile("(?s)```"+lang+"\n(.*?)```").FindAllStringSubmatch(doc, -1)
 	}
 	ts, js := block("ts"), block("json")
-	if len(ts) == 0 || len(js) != 1 || strings.Count(doc, "```") != 2*(len(ts)+1) {
-		t.Fatalf("%s has %d ts and %d json blocks, want some, one, and no other", page, len(ts), len(js))
+	if len(ts) == 0 || len(js) != 2 || strings.Count(doc, "```") != 2*(len(ts)+2) {
+		t.Fatalf("%s has %d ts and %d json blocks, want some, two, and no other", page, len(ts), len(js))
 	}
 	for _, b := range ts {
 		partsOf(t, page, b[1], "examples/frontend-server/server.ts")
 	}
-	var seed []struct{ Record map[string]any }
-	if err := json.Unmarshal([]byte(read(t, "examples/frontend-server/seed.json")), &seed); err != nil {
+	if js[0][1] != read(t, "examples/frontend-server/testdata/client.json") {
+		t.Errorf("%s: the client is not the one of examples/frontend-server/testdata/client.json", page)
+	}
+	var row any
+	var rules []struct{ Table struct{ Rows []any } }
+	if err := errors.Join(json.Unmarshal([]byte(js[1][1]), &row), json.Unmarshal([]byte(read(t, "examples/frontend-server/testdata/rules.json")), &rules)); err != nil {
 		t.Fatal(err)
 	}
-	var shown map[string]any
-	if err := json.Unmarshal([]byte(js[0][1]), &shown); err != nil {
-		t.Fatal(err)
+	found := false
+	for _, r := range rules {
+		found = found || slices.ContainsFunc(r.Table.Rows, func(its any) bool { return reflect.DeepEqual(its, row) })
 	}
-	if !slices.ContainsFunc(seed, func(e struct{ Record map[string]any }) bool { return reflect.DeepEqual(e.Record, shown) }) {
-		t.Errorf("%s: the client is not a record of examples/frontend-server/seed.json", page)
+	if !found {
+		t.Errorf("%s: the row is none of those that the owner of the test puts in force", page)
 	}
 	if n := len(strings.Fields(regexp.MustCompile("(?s)```.*?```").ReplaceAllString(doc, ""))); n > 1000 {
 		t.Errorf("%s has %d words without its code, at most 1,000", page, n)
@@ -134,11 +139,11 @@ func TestTheFrontendDocIsTheExample(t *testing.T) {
 
 // Each block of code of docs/balances.md is a file of examples/points, whole, whose tests run it, but one: the fields that keep a sum, for points and for money,
 // are those of the forms these tests run. The request of the page and its answer are held by TestTheRequestOfThePage there, and the four lines of the mistake by
-// nobody. An AI agent is sent to the page by AGENTS.md, so it is within maxPage.
+// nobody. The page is within maxPage, what an AI agent is shown in one piece.
 func TestTheBalancesPageIsTheExample(t *testing.T) {
 	t.Parallel()
 	doc, dir := read(t, "docs/balances.md"), "examples/points/"
-	files := []string{"schema/points.go", "policy/seed.json", "", "stored/balance.sql", "stored/balance.json", "stored/check.sql"}
+	files := []string{"schema/points.go", "testdata/rules.json", "", "stored/balance.sql", "stored/check.sql", "stored/balance.json"}
 	shown := regexp.MustCompile("(?s)```(?:go|json|sql)\n(.*?)```").FindAllStringSubmatch(doc, -1)
 	if len(shown) != len(files) {
 		t.Fatalf("docs/balances.md has %d blocks of code, want %d", len(shown), len(files))
@@ -257,7 +262,7 @@ func TestTheReadmeShowsTheRowOfTheDemo(t *testing.T) {
 	var tables []struct {
 		Table struct{ Rows []map[string]any }
 	}
-	if err := json.Unmarshal([]byte(read(t, "examples/orders/rules.json")), &tables); err != nil {
+	if err := json.Unmarshal([]byte(read(t, "examples/orders/testdata/rules.json")), &tables); err != nil {
 		t.Fatal(err)
 	}
 	var want map[string]any
@@ -278,12 +283,8 @@ func TestTheReadmeShowsTheRowOfTheDemo(t *testing.T) {
 	}
 }
 
-// ofAnExample is each page that names the file policy/seed.json without its folder, by the example whose file it means: a program that brings its first rules
-// along for its tests.
-var ofAnExample = map[string]string{"docs/outbox.md": "examples/outbox", "docs/relations.md": "examples/relations", "docs/who-is-who.md": "examples/memberships"}
-
 // TestNobodyIsSentToAFileOfRules: no page that a user or an AI reads, no file that z0 init writes, and no message or comment of the packages says that the rules
-// of an application are in a file: they are data in it, which an owner puts in force. The file of an example is named by its path, or on a page of that example.
+// of an application are in a file: they are data in it, which an owner puts in force. Nor does one lead to the rules that the test of an example puts in force.
 func TestNobodyIsSentToAFileOfRules(t *testing.T) {
 	t.Parallel()
 	list, err := exec.CommandContext(t.Context(), "git", "-C", "../..", "ls-files", "-z", "--cached", "--others", "--exclude-standard",
@@ -291,7 +292,7 @@ func TestNobodyIsSentToAFileOfRules(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seen, named := 0, map[string]bool{}
+	seen := 0
 	for _, file := range strings.FieldsFunc(string(list), func(r rune) bool { return r == 0 }) {
 		if _, err := os.Stat("../../" + file); err != nil || strings.HasSuffix(file, "_test.go") {
 			continue // deleted and not committed yet, or a test, which may bring rules along
@@ -301,20 +302,12 @@ func TestNobodyIsSentToAFileOfRules(t *testing.T) {
 		if m := regexp.MustCompile(`WithSeed\(seed\)|[Yy]our seed is`).FindString(read(t, file)); m != "" && !strings.HasSuffix(file, ".go") {
 			t.Errorf("%s: %q gives the rules of an application to the program: an owner puts them in force in the application", file, m)
 		}
-		if !strings.Contains(regexp.MustCompile(`examples/[\w-]+/policy/seed\.json`).ReplaceAllString(read(t, file), ""), "policy/seed.json") {
-			continue
-		}
-		if named[file] = true; ofAnExample[file] == "" || !strings.Contains(read(t, file), ofAnExample[file]) {
-			t.Errorf("%s names policy/seed.json for the rules of an application: an owner puts them in force in the application, and an AI saves one and stops", file)
+		if m := regexp.MustCompile(`policy/seed\.json|examples/[\w-]+/(seed|rules|testdata/\w+)\.json|testdata/(rules|provider|chosen)\.json`).FindString(read(t, file)); m != "" {
+			t.Errorf("%s names %s for the rules of an application: an owner puts them in force in the application, and an AI saves one and stops", file, m)
 		}
 	}
-	if seen < 100 || len(named) != len(ofAnExample) {
-		t.Errorf("%d files were read, and %v name the file of an example, want %v", seen, named, ofAnExample)
-	}
-	for page, example := range ofAnExample {
-		if _, err := os.Stat("../../" + example + "/policy/seed.json"); err != nil {
-			t.Errorf("%s: %v", page, err)
-		}
+	if seen < 100 {
+		t.Errorf("%d files were read", seen)
 	}
 }
 
@@ -445,14 +438,12 @@ func TestTheSizesOfTheReadme(t *testing.T) {
 		return !strings.HasSuffix(path, "_test.go") && !strings.HasSuffix(path, "_gen.go") && !strings.HasSuffix(filepath.ToSlash(filepath.Dir(path)), "test")
 	}
 	size := 0
-	for _, glob := range []string{"/z0/app/seed/*.json", "/z0/app/*/seed/*.json"} {
-		files, err := filepath.Glob(erp + glob)
-		if err != nil || len(files) == 0 {
-			t.Fatalf("%s: %v", glob, err)
-		}
-		for _, f := range files {
-			size += len(read(t, strings.TrimPrefix(filepath.ToSlash(f), "../../")))
-		}
+	rules, err := filepath.Glob(erp + "/internal/erptest/rules/*.json") // what the owner of its tests puts in force: the program has none
+	if err != nil || len(rules) == 0 {
+		t.Fatalf("no rules of the ERP: %v", err)
+	}
+	for _, f := range rules {
+		size += len(read(t, strings.TrimPrefix(filepath.ToSlash(f), "../../")))
 	}
 	thousands := func(n int) string {
 		if n < 1000 {

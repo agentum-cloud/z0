@@ -25,9 +25,12 @@ const (
 	// message of its delete has gone out. ponytail: a constant of the outbox repeated here; a setting of the outbox keep would make it one source.
 	retentionFloor = 8 * 24 * time.Hour
 	// retentionBatch is the most records of one resource a pass reads at a time, oldest first, and retentionRounds the most rounds of one group of
-	// resources in a pass. ponytail: a head of the list that never goes (a hold) hides the newer records behind it; page past it if that is seen.
+	// resources in a pass.
 	retentionBatch  = 1000
 	retentionRounds = 100
+	// retentionHeld is the most records of one resource whose delete is refused that a pass asks for: each is a transaction, asked again by every pass.
+	// ponytail: more than these at the head hide the newer records behind them; keep where the pass stopped, if that is seen.
+	retentionHeld = 10 * retentionBatch
 )
 
 // retain is one pass of retention (docs/audit.md, docs/schema.md "Erase"), run every purgeEvery: for each stored resource r a live record whose
@@ -61,7 +64,7 @@ func (a *App) retain(ctx context.Context, stderr io.Writer) {
 		// each key is read on its own: a delete the rows refuse does not keep the erase of the same resource from its window
 		k, err := keepFor.committedAt(rctx, keepFor.Key+"@"+n)
 		if err == nil && k > 0 && !a.peers[n].Private { // a Private record is deleted by its parent's cascade alone (keep_for@ of it is refused)
-			err = a.keep(rctx, n, now.Add(-k))
+			err = a.keep(rctx, n, now.Add(-k), retentionHeld)
 		}
 		var werr error
 		win[n], werr = eraseAfter.committedAt(rctx, eraseAfter.Key+"@"+n)
@@ -102,31 +105,100 @@ func (a *App) owner(resource, op string) string {
 	return retentionHandler
 }
 
-// keep deletes the live records of resource created before cutoff, oldest first, up to retentionBatch, each as its owner: the first refusal
-// ends the resource for this pass and is the error.
-func (a *App) keep(ctx context.Context, resource string, cutoff time.Time) error {
-	var ids []string
-	err := a.store.View(ctx, func(tx model.Tx) error {
-		ids = ids[:0]
-		recs, err := tx.List(resource, model.Query{
-			Filters:   []model.Where{{Field: "created_at", Type: model.Time, Cmp: model.Lte, Value: model.TimeText(cutoff)}},
-			SortField: "created_at", SortType: model.Time, Limit: retentionBatch,
-		})
-		for _, rec := range recs {
-			ids = append(ids, fmt.Sprint(rec["id"]))
+// takeable is the ids of up to retentionBatch records of resource that q picks, oldest first, for the pass to take out. The pass is code, so a rule, a
+// flow, a request of approval about one and a vote on that request are never among them (engine.Control), and they hold up no record behind them: a page
+// that holds nothing else is passed over. The cursor advances past the last row read.
+// Law: Origin.pass_leaves_control
+func takeable(tx model.Tx, resource string, q *model.Query) (ids []string, err error) {
+	if model.IsControl(resource) {
+		return nil, nil
+	}
+	q.SortType, q.Limit = model.Time, retentionBatch
+	for {
+		recs, err := tx.List(resource, *q)
+		if err != nil {
+			return nil, err
 		}
-		return err
-	})
-	if err != nil {
-		return err
+		for _, rec := range recs {
+			held, err := engine.Control(tx, resource, rec)
+			if err != nil {
+				return nil, err
+			}
+			if !held {
+				ids = append(ids, fmt.Sprint(rec["id"]))
+			}
+		}
+		if len(recs) == 0 {
+			return ids, nil
+		}
+		last := recs[len(recs)-1]
+		q.After = &model.Position{Value: last[q.SortField], ID: fmt.Sprint(last["id"])}
+		if len(ids) > 0 {
+			return ids, nil
+		}
+	}
+}
+
+// stays says err is the refusal of the delete of one record (its rows, its Hook, a record that names it, the database), so that the pass goes on with the next.
+func stays(err error) bool {
+	_, named := errors.AsType[*engine.Referenced](err)
+	_, hook := errors.AsType[*engine.HookRefusal](err)
+	_, database := errors.AsType[*model.DatabaseRefusal](err)
+	return named || hook || database || errors.Is(err, ErrForbidden)
+}
+
+// keep deletes the live records of resource created before cutoff, oldest first, up to retentionBatch, each as its owner. A record whose delete is
+// refused stays, and the pass goes on with the rest, up to held of these: the error counts them and has the first refusal.
+func (a *App) keep(ctx context.Context, resource string, cutoff time.Time, held int) error {
+	q := model.Query{
+		Filters:   []model.Where{{Field: "created_at", Type: model.Time, Cmp: model.Lte, Value: model.TimeText(cutoff)}},
+		SortField: "created_at",
 	}
 	auth := AsHandler(Handler{mark: a.marks[a.owner(resource, "delete")]})
-	for _, id := range ids {
-		if err := Do(ctx, auth, func(tx Tx) error { _, err := tx.Delete(resource, id); return err }); err != nil && !errors.Is(err, ErrNotFound) {
-			return fmt.Errorf("delete of %s %s: %w", resource, id, err)
+	var first error
+	left, remaining := 0, retentionBatch
+pages:
+	for {
+		var ids []string
+		var page model.Query
+		err := a.store.View(ctx, func(tx model.Tx) (err error) {
+			page = q // a retry starts at the same cursor
+			ids, err = takeable(tx, resource, &page)
+			return err
+		})
+		if err != nil {
+			return err
+		}
+		if len(ids) == 0 {
+			break
+		}
+		q = page
+		for _, id := range ids {
+			err := Do(ctx, auth, func(tx Tx) error { _, err := tx.d.Delete(resource, id); return err }) // (the line of the pass says a refusal: no log line for each)
+			switch {
+			case err == nil:
+				remaining--
+				if remaining == 0 {
+					break pages
+				}
+				continue
+			case errors.Is(err, ErrNotFound):
+				continue
+			case !stays(err): // the database's: the next pass tries again
+				return fmt.Errorf("delete of %s %s: %w", resource, id, err)
+			case first == nil:
+				first = fmt.Errorf("delete of %s %s: %w", resource, id, err)
+			}
+			left++
+		}
+		if left >= held {
+			break
 		}
 	}
-	return nil
+	if left > 1 {
+		return fmt.Errorf("%d records stay, the first by this: %w", left, first)
+	}
+	return first
 }
 
 // retentionGroups are the connected components of the stored resources by their Ref edges, either way: the records of one group may name each
@@ -210,15 +282,12 @@ func (a *App) erase(ctx context.Context, g []string, win map[string]time.Duratio
 				if a.expires(res) { // a row whose expires_at is still ahead stays (a head of rows that stay would hide the newer ones)
 					filters = append(filters, model.Where{Field: "expires_at", Type: model.Time, Cmp: model.Lte, Value: model.TimeText(now)})
 				}
-				recs, err := tx.List(res, model.Query{
-					Filters:   filters,
-					SortField: "deleted_at", SortType: model.Time, Limit: retentionBatch, IncludeDeleted: true,
-				})
+				ids, err := takeable(tx, res, &model.Query{Filters: filters, SortField: "deleted_at", IncludeDeleted: true})
 				if err != nil {
 					return err
 				}
-				for _, rec := range recs {
-					seeds = append(seeds, engine.Member{Resource: res, ID: fmt.Sprint(rec["id"]), Handler: a.owner(res, "erase")})
+				for _, id := range ids {
+					seeds = append(seeds, engine.Member{Resource: res, ID: id, Handler: a.owner(res, "erase")})
 				}
 			}
 			return nil

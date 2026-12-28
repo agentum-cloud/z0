@@ -1,5 +1,5 @@
-// Command orders serves the resources of its schema package. Who may do what is data in its database, which an owner puts in force: the program brings none, and
-// the trial login of dev.go does it for Alice.
+// Command orders serves the resources of its schema package. Who may do what is data in its database, which an owner puts in force: the program brings none, so
+// a new one is closed until somebody has chosen (README.md).
 package main
 
 import (

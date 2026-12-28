@@ -1,7 +1,10 @@
 # examples/settings-approval: the settings module under permission tables
 
-An application of `contrib/settings` whose policy is data: who reads and writes a setting, who asks for an approval and who votes is
-`policy/seed.json`, the decision tables put in force at the first start (`z0.WithSeed`). A module of its own, like `examples/orders`.
+An application of `contrib/settings` whose policy is data: who reads and writes a setting, who asks for an approval and who votes. A module of its own, like
+`examples/orders`.
+
+At first only the owners (`Z0_OWNER=alice,bob`) read settings. Redacted settings are hidden even from them. In person they can change the visible settings except `z0.data.keep_for` and `z0.data.erase_after`. No change waits for a second person.
+What follows is a policy that an owner puts in force over that, by requests, as the tests do: this example has no screens. [docs/settings.md](../../docs/settings.md#a-change-that-needs-approval) shows its row `needs-approval`.
 
 - `shop.api.page`, `shop.api.burst` and core's two retention keys `z0.data.keep_for` and `z0.data.erase_after` are listed by the deny row
   `needs-approval` of `setting`: a create, an update, a patch, a delete or a restore of one is refused (403, the row's key) unless the request
@@ -19,7 +22,7 @@ An application of `contrib/settings` whose policy is data: who reads and writes 
   to change a record she cannot read is answered as one for an id that is not there.
 - `shop.api.max` is an ordinary setting: it applies at once.
 
-The login of `login.go` is a trial: the bearer token names the caller (alice and bob are persons, carol is the one the `hide` row spares, viewer only reads, bot is
+The login of `login.go` is a trial: the bearer token names the caller (alice and bob are persons and the owners, carol is the one the `hide` row spares, viewer only reads, bot is
 an agent, viabot is alice acting through bot). Put your own login in its place.
 
 The app serves the settings resource, so it needs a key encryption key (`z0.WithKeyEncryptionKey`): 64 hex digits in `SHOP_KEK`, kept out

@@ -30,7 +30,7 @@ type person struct{ ID, Name, Does string }
 var people = []person{
 	{"ann", "Ann Kowalska", "repairs the bikes"},
 	{"ben", "Ben Okafor", "is at the front desk"},
-	{"kim", "Kim Larsen", "does the books, and has no rule about repairs"},
+	{"kim", "Kim Larsen", "does the books"},
 }
 
 func trialVerify(_ context.Context, token string) (z0.Principal, error) {

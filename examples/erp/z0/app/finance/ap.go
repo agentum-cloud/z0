@@ -98,8 +98,7 @@ func (Payment) Actions() []z0.Action {
 }
 
 // BankConnection is where the handler finance sends the transfers: the bank's address. A URL the server calls is an SSRF surface, so only the
-// owner writes it: the seed lets the handler read it and nobody else, and the owner puts in force the row that names them (a seed cannot name
-// the owners).
+// owner writes it, by a row that names them, and the handler alone reads it.
 type BankConnection struct{ z0.Schema }
 
 // Fields of a connection.

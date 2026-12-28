@@ -63,7 +63,7 @@ func PoolFor(schemas []Interface, opts ...Option) (Option, func()) {
 }
 
 // plugHandler registers h as a plugin's Handler does (see Plugin.Handler): the handle of [AsHandler] and its option.
-func plugHandler(h Handler) (Handler, Option) { return registerHandler(h, false) }
+func plugHandler(h Handler) (Handler, Option) { return registerHandler(h, false, true) }
 
 // testKEK is the key encryption key of every app the tests make that names none (fallbackKeys), so an app with a Secret field starts;
 // testKeys are its ciphers, for a store a test makes by hand.
@@ -120,3 +120,6 @@ func withSpy(resource string, f func(context.Context, Request)) Option {
 		}
 	}
 }
+
+// FixtureTables supplies tables to tests of the root package alone.
+func FixtureTables(doc []byte) Option { return plugSeed("", doc, false) }

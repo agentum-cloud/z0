@@ -363,7 +363,7 @@ export const RECORDS: readonly Screen[] = [
   { name: 'a stopped run', part: 'main', show: showStoppedRun },
 ]
 
-/** The address of an application that asks to act for the person: the client of the seed of examples/identity, or the one that these tests add, which asks for more. */
+/** The address of an application that asks to act for the person: the client of the application itself, or another one, which asks for more (examples/identity/web_test.go adds both). */
 function application(client = 'notes', scope = 'openid'): string {
   const challenge = createHash('sha256').update(randomUUID()).digest('base64url')
   const asked = { response_type: 'code', client_id: client, redirect_uri: 'http://localhost:3000/callback', scope, state: 's', code_challenge: challenge, code_challenge_method: 'S256' }
@@ -497,7 +497,28 @@ export const PAGES: readonly SignInPage[] = [
       await page.goto(application('assistant', 'openid notes:list notes:read notes:create notes:patch sessions:list'))
       await password(page, await person(page))
       await heading(page, 'Allow access?')
-      await expect(page.getByRole('listitem').filter({ hasText: 'read your notes (notes:list notes:read)' })).toBeVisible()
+      await expect(page.getByRole('listitem').filter({ hasText: /^read your notes$/ })).toBeVisible()
+    },
+  },
+  {
+    name: 'consent-of-an-ai',
+    show: async (page) => {
+      await page.goto(application('ai', '')) // (it may name none: then it asks for all it may)
+      await password(page, await person(page))
+      await heading(page, 'Allow access?')
+      await expect(page.getByRole('main')).toContainText('An AI on this device asks to use your account in')
+      await expect(page.getByRole('main')).toContainText('Another program on this device could pose as this one. Allow it only if you expected this page now. Never send anybody the address you come to after Allow.')
+      await expect(page.getByRole('main')).toContainText('It cannot put a rule or a flow in force.')
+      await expect(page.getByRole('listitem')).toHaveText(['read the rules of Notes', 'read the flows of Notes', 'try the rules of Notes', 'write drafts of rules for Notes', 'write drafts of flows for Notes', 'stay connected when you are away'])
+    },
+  },
+  {
+    name: 'consent-of-an-ai-exact',
+    show: async (page) => {
+      await page.goto(application('ai', ''))
+      await password(page, await person(page))
+      await page.getByText('The exact names').press('Enter')
+      await expect(page.getByText('decision_versions:create decisions:create')).toBeVisible()
     },
   },
   {

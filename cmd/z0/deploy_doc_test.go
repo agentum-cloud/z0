@@ -176,9 +176,8 @@ func TestTheDeployPageRuns(t *testing.T) {
 			t.Fatalf("the invoice of z0 init has no %q", old)
 		}
 		put(t, file, strings.Replace(was, old, new, 1))
-		_, commands, _ := strings.Cut(text(t, m.dir, "README.md"), "a change you call `more`:\n\n```sh\n")
-		commands, _, _ = strings.Cut(commands, "\ncat ")
-		if out := sh.run("{ " + strings.ReplaceAll(commands, "more", name) + "\n} 2>&1; echo exit=$?"); !strings.HasSuffix(out, "exit=0") {
+		write, _ := m.commandsOf(t, name)
+		if out := sh.run("{ " + write + "\n} 2>&1; echo exit=$?"); !strings.HasSuffix(out, "exit=0") {
 			t.Fatalf("the migration %s: %s", name, out)
 		}
 	}

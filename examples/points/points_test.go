@@ -27,10 +27,11 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/points/schema"
 	"github.com/agentum-cloud/z0/examples/points/stored"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// form is a way to keep a balance: the resources, the SQL beside their tables, and the input `balance` that takes the place of the seed's.
+// form is a way to keep a balance: the resources, the SQL beside their tables, and the input `balance` that takes the place of the one in testdata/rules.json.
 type form struct {
 	schemas []z0.Interface
 	sql     string
@@ -66,7 +67,7 @@ func (PointMove) Edges() []z0.Edge {
 func TestMain(m *testing.M) {
 	_ = os.Setenv("Z0_OWNER", "ann") // the deploy: the shop is Ann's
 	if f, ok := forms[os.Getenv("POINTS_FORM")]; ok {
-		z0.Run(f.schemas, z0.WithSeed(f.seed())) // exits
+		z0.Run(f.schemas) // exits
 	}
 	os.Exit(pgtest.Run(m))
 }
@@ -79,10 +80,10 @@ func file(name string) []byte {
 	return b
 }
 
-// seed is policy/seed.json with the input `balance` of the form, and the rows more after those of each table.
-func (f form) seed(more ...string) []byte {
+// rules is testdata/rules.json with the input `balance` of the form, and the rows more after those of each table.
+func (f form) rules(more ...string) []byte {
 	var tables []map[string]any
-	if err := json.Unmarshal(file("policy/seed.json"), &tables); err != nil {
+	if err := json.Unmarshal(file("testdata/rules.json"), &tables); err != nil {
 		panic(err)
 	}
 	if f.balance != "" {
@@ -144,11 +145,14 @@ func open(t testing.TB, f string, rows ...string) shop {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	app, err := z0.New(forms[f].schemas, z0.WithSeed(forms[f].seed(rows...)), z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"))
+	app, err := z0.New(forms[f].schemas, z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	if err := ownertest.PutInForce(app, ownertest.Bearer("ann"), forms[f].rules(rows...)); err != nil {
+		t.Fatal(err)
+	}
 	server := httptest.NewServer(app)
 	t.Cleanup(server.Close)
 	return shop{t, server.URL, pool}

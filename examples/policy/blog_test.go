@@ -22,10 +22,10 @@ func (Post) Fields() []z0.Field {
 	}
 }
 
-// postSeed is the table of the posts: a visitor (the app's key is z0.WithAnonymous(), z0.WithSeed([]byte(postSeed))) may get and list the published ones, nothing else
+// postRules is the table of the posts, which the owner puts in force: a visitor (the app's key is z0.WithAnonymous()) may get and list the published ones, nothing else
 // (a visitor's read is admitted only by a row marked "anonymous": true); a signed-in user reads the published posts and their
 // own drafts, and writes only their own.
-const postSeed = `[{"name":"posts","resource":"post","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],
+const postRules = `[{"name":"posts","resource":"post","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],
 "default":{"effect":"deny"},"rows":[
 {"key":"visitor-published","anonymous":true,"when":{"all":[{"field":"$request.anonymous","eq":true},{"field":"$request.action","in":["get","list"]},{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},
 {"key":"published","when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["get","list"]},{"field":"status","eq":"published"}]},"then":{"effect":"allow"}},
@@ -37,6 +37,7 @@ func Example_visitor() {
 	tokens := map[string]z0.Principal{
 		"ann-s3cret": {Actor: "ann", Audience: []string{api}},
 		"bob-s3cret": {Actor: "bob", Audience: []string{api}},
+		owner:        {Actor: owner, Kind: z0.KindPerson, Audience: []string{api}},
 	}
 	verify := func(_ context.Context, token string) (z0.Principal, error) {
 		for t, p := range tokens {
@@ -52,7 +53,7 @@ func Example_visitor() {
 		fmt.Println(err)
 		return
 	}
-	app, err := z0.New([]z0.Interface{Post{}}, pg, z0.WithAuth(api, verify, "https://idp.example.com"), z0.WithAnonymous(), z0.WithSeed([]byte(postSeed)))
+	app, err := opened([]byte(postRules), []z0.Interface{Post{}}, pg, z0.WithAuth(api, verify, "https://idp.example.com"), z0.WithAnonymous())
 	if err != nil {
 		fmt.Println(err)
 		return

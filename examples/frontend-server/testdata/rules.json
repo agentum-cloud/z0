@@ -1,0 +1,13 @@
+[
+  {"name": "notes", "resource": "note", "table": {
+    "hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
+    "rows": [{"key": "own", "then": {"effect": "allow"}, "when": {"field": "created_by", "eq": {"ref": "$actor.id"}}}]}},
+  {"name": "clients-of-an-owner", "resource": "oauth_client", "extend": true, "table": {"rows": [
+      {"key": "owners-keep-clients", "then": {"effect": "allow"}, "when": {"all": [
+        {"field": "$request.action", "in": ["get", "list", "create", "patch"]}, {"field": "$request.kind", "eq": "person"},
+        {"field": "$actor.owner", "eq": true}]}}]}},
+  {"name": "secrets-of-an-owner", "resource": "oauth_client_secret", "extend": true, "table": {"rows": [
+      {"key": "owners-make-secrets", "then": {"effect": "allow"}, "when": {"all": [
+        {"field": "$request.action", "in": ["create", "activate", "regenerate"]}, {"field": "$request.kind", "eq": "person"},
+        {"field": "$actor.owner", "eq": true}]}}]}}
+]

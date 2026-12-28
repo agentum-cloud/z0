@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // The module adds and rotates keys as itself, so the app must have written its rows: the start of a provider's app refuses to run without a row
@@ -30,7 +31,7 @@ func TestTheStartNamesTheSigningKeyRowsTheAppLacks(t *testing.T) {
 			pool := newDB(t, nil)
 			m := provider(t, pool, "https://id.example.com")
 			verify := noTokens
-			app, err := NewApp(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithSeed([]byte(RigSeed(nil, moduleSigns(c.actions)))), z0.WithPool(pool),
+			app, err := NewApp(m.Resources(), append([]z0.Option{m.Plugin()}, platformtest.Fixture([]byte(RigSeed(nil, moduleSigns(c.actions)))), z0.WithPool(pool),
 				z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 			if app != nil {
 				app.Close()

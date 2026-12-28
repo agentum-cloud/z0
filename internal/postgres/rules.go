@@ -56,7 +56,7 @@ func each(ctx context.Context, tx pgx.Tx, sql string, args []any, fn func() erro
 }
 
 func readRules(ctx context.Context, tx pgx.Tx, s *model.StoredRules, known bool) error {
-	var id, name, of, active, text string
+	var id, name, of, active, text, by, kind, reason string
 	var deleted any
 	if err := each(ctx, tx, `SELECT id::text, name, coalesce(resource, ''), coalesce(active_version_id::text, ''), deleted_at
 		FROM public.decisions ORDER BY created_at, id`, nil, func() error {
@@ -65,26 +65,26 @@ func readRules(ctx context.Context, tx pgx.Tx, s *model.StoredRules, known bool)
 	}, &id, &name, &of, &active, &deleted); err != nil {
 		return err
 	}
-	if err := each(ctx, tx, `SELECT v.id::text, v.decision_id::text, v."table"::text FROM public.decision_versions v
+	if err := each(ctx, tx, `SELECT v.id::text, v.decision_id::text, v."table"::text, coalesce(v.created_by, ''), coalesce(v.created_kind, ''), coalesce(v.reason, '') FROM public.decision_versions v
 		JOIN public.decisions d ON d.id = v.decision_id AND d.active_version_id = v.id WHERE d.`+model.LiveSQL+` AND v.`+model.LiveSQL, nil, func() error {
-		v := model.Record{"id": id, "decision_id": of}
+		v := model.Record{"id": id, "decision_id": of, "created_by": by, "created_kind": kind, "reason": reason}
 		s.Versions[id] = v
 		return stored(text, "the version "+id+" of a decision", func(table any) { v["table"] = table })
-	}, &id, &of, &text); err != nil {
+	}, &id, &of, &text, &by, &kind, &reason); err != nil {
 		return err
 	}
 	if err := each(ctx, tx, `SELECT id::text, name FROM public.flows WHERE `+model.LiveSQL, nil, func() error { s.Flows[name] = id; return nil }, &id, &name); err != nil {
 		return err
 	}
 	var f model.StoredFlow
-	if err := each(ctx, tx, `SELECT v.id::text, f.name, v.definition::text, v.created_at, f.`+model.LiveSQL+` AND coalesce(f.active_version_id = v.id, false), coalesce(r.runs, 0)
+	if err := each(ctx, tx, `SELECT v.id::text, f.name, v.definition::text, v.created_at, f.`+model.LiveSQL+` AND coalesce(f.active_version_id = v.id, false), coalesce(r.runs, 0), coalesce(v.created_by, ''), coalesce(v.created_kind, '')
 		FROM public.flow_versions v JOIN public.flows f ON f.id = v.flow_id
 		LEFT JOIN (SELECT flow_version_id, count(*) AS runs FROM public.flow_runs WHERE `+model.LiveSQL+` AND status = ANY($1) GROUP BY flow_version_id) r ON r.flow_version_id = v.id
 		WHERE v.`+model.LiveSQL+` AND (r.runs > 0 OR f.`+model.LiveSQL+` AND f.active_version_id = v.id) ORDER BY f.name, v.created_at, v.id`, []any{model.LiveRun}, func() error {
 		err := stored(text, "the version "+f.ID+" of a flow", func(def any) { f.Definition = def })
 		s.FlowVersions = append(s.FlowVersions, f)
 		return err
-	}, &f.ID, &f.Flow, &text, &f.Saved, &f.InForce, &f.Runs); err != nil {
+	}, &f.ID, &f.Flow, &text, &f.Saved, &f.InForce, &f.Runs, &f.By, &f.Kind); err != nil {
 		return err
 	}
 	if known {

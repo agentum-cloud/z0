@@ -57,7 +57,7 @@ The resource `users` is declared by the module, in `public`:
 | `email_verified_at`, `disabled_at`, `mfa_confirmed_at` | the module's, read-only; the last is set when a second factor is confirmed |
 | `recovery_codes_left`, `authenticator_confirm_until`, `authenticator_locked_until` | the state of the second factor, Generated fields kept by a trigger. The last two are instants: one that has passed means not pending, not locked |
 
-`email`, `email_verified_at`, `mfa_confirmed_at` and `credentials_changed_at` are `Immutable`: the API never sets them. The password hash is **not** a column of any resource.
+`email`, `email_verified_at` and `credentials_changed_at` are `Immutable`: the API never sets them. The password hash is **not** a column of any resource.
 
 **Who reads and writes.** The module's first table lets a person `GET` their own record and the owners all, and an owner in person end or open an account. The API never creates, changes or deletes users, in REST, batch or MCP.
 
@@ -68,7 +68,7 @@ The resource `users` is declared by the module, in `public`:
   Its proofs and its factor are its own confirmed facts, `Handler.Confirms`: no row ([docs/identity.md](../../docs/identity.md), "The rows the module needs").
 
 The module writes the table through its own pool. Each write by its handler leaves its outbox event ([docs/identity.md](../../docs/identity.md), "Events of the user").
-An app that declares its own `Hook` on its `User` calls `identity.User{}.Hook()` in it.
+The module’s Hook runs before the application’s own `User` Hook. Its refusal ends the write.
 
 **Add fields** by embedding: `type User struct { z0.Schema; identity.User }` with your own `Fields`. A
 struct that embeds only `identity.User` has no `z0.Schema` in it, and `z0 generate` skips it without a word: always hold both.
@@ -206,8 +206,7 @@ The keys are the resource `APIKey` (`/api_keys`, the explorer is its UI). Under 
 - The API changes nothing else of a key and restores none, so a deleted key stays deleted.
 - `scopes` and `audience` are lists separated by spaces. The key itself is in no column of it (the column `digest` is its hex SHA-256).
 
-**The first tables** come with the module, in force from the first start; `tables.go` has each row with its reason, and [docs/identity.md](../../docs/identity.md#the-first-tables) what they let through. An entry of
-the application's seed marked `extend` adds rows to one, and a table of its own takes the place of one.
+**The first tables** come with the module, in force from the first start; `tables.go` has each row with its reason, and [docs/identity.md](../../docs/identity.md#the-first-tables) what they let through. An owner changes them in the application.
 The rows judge; the code keeps the limits above (the kind, the scopes and audiences within the caller's, the end).
 
 **The app's hourly prune** (the `Prune` of the module's plugin: nothing to call, no cron) never deletes a live token. It:
@@ -257,7 +256,7 @@ The whole description, with what is not supported, is [docs/identity.md](../../d
 
 **The kinds of client:**
 
-- **Declared by the deploy**, as a seed record (`{"name", "resource": "oauth_client", "record"}` of `z0.WithSeed`): the module makes it once, at the first install. A client made through the API is public in the shipped rows.
+- **For the application’s own pages**, with `identity.WithOwnClient("web")`. The provider makes it once, by invitation, with PKCE and consent. A client made through the API is public in the shipped rows.
   `trusted`, `pkce_required` false and a `person` ceiling are judged by the rows of the app.
 - **Confidential.** Its secret is the row of the Digest resource `OAuthClientSecret` (`oauth_client_secrets`), which the app lists beside the others. z0 draws and shows it once.
   A person's `regenerate` replaces it and keeps the old one for `identity.client.secret_overlap`, 1 hour by default.
@@ -358,7 +357,7 @@ password) keeps the password: that is the honest path. A reset replaces the pass
 
 **Invitations:** `Invitation{}` (in `Resources()`) and the mail plugin (docs/identity.md, "Invitations").
 
-- The inviter creates a record, the module mails the token, and the seed flow `identity_invitation` expires an unanswered invitation.
+- The inviter creates a record, the module mails the token, and the flow `identity_invitation` expires an unanswered invitation.
 - `POST {Prefix}/invitations/accept {token}` makes the verified user (204, no session, no role).
 - The module's first table has the row by which it mails and the rows by which an owner creates, reads and revokes one. Whoever else may is a row of yours.
 

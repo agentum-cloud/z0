@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -315,7 +316,7 @@ func TestADroppedOrEditedRuleOfTheModuleRefusesTheStart(t *testing.T) {
 			t.Fatal(err)
 		}
 		identity.AtEnd(t, m.Close)
-		app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.RigSeed(m, nil))))
+		app, err := identity.NewApp(m.Resources(), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), platformtest.Fixture([]byte(identity.RigSeed(m, nil))))
 		if err == nil {
 			app.Close()
 		}

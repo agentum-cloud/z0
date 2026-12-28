@@ -18,6 +18,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // The one rig. Every test app of this package is built here: the module over a database of its own (testdata/schema.sql and the migrations), the
@@ -188,7 +189,7 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 		}
 		return p, err
 	}
-	all := append([]z0.Option{m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer()), z0.WithSeed([]byte(identity.RigSeed(m, nil, noteTable)))}, app...)
+	all := append([]z0.Option{m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer()), platformtest.Fixture([]byte(identity.RigSeed(m, nil, noteTable)))}, app...)
 	all = append(all, mailOptions(sp.send)...)
 	resources := m.Resources()
 	if sp.resources != nil {

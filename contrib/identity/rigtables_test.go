@@ -52,12 +52,12 @@ var seeded = sync.OnceValue(func() map[string]rigEntry {
 })
 
 // The copy of the example's table in testdata is the example's, member for member: the table of oauth_client of testdata/example_oauth_client.json (the rows a registrant meets, which differ from
-// testdata/tables.json's on purpose) is examples/identity/testdata/seed.json's. The example is outside this module: a copy of the module alone (a
+// testdata/tables.json's on purpose) is examples/identity/testdata/provider.json's. The example is outside this module: a copy of the module alone (a
 // module zip) has no example to compare with, and the test says it compared nothing.
 func TestTheTestdataCopiesAreTheExamples(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ copy, example, resource string }{
-		{"testdata/example_oauth_client.json", "examples/identity/testdata/seed.json", "oauth_client"},
+		{"testdata/example_oauth_client.json", "examples/identity/testdata/provider.json", "oauth_client"},
 	} {
 		example, err := os.ReadFile("../../" + c.example)
 		if errors.Is(err, fs.ErrNotExist) {
@@ -153,6 +153,27 @@ func RigResources() []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// ShippedWith returns one whole table for a test of a different last row.
+func ShippedWith(resource, row string) string {
+	entry := map[string]string{"user": userTable(), "oauth_client": clientTable(), "invitation": inviteSeed}[resource]
+	var entries []map[string]any
+
+	if err := json.Unmarshal([]byte("["+entry+"]"), &entries); err != nil {
+		panic(err)
+	}
+	table := entries[0]["table"].(map[string]any)
+	var rows []any
+	if err := json.Unmarshal([]byte("["+row+"]"), &rows); err != nil {
+		panic(err)
+	}
+	table["rows"] = append(table["rows"].([]any), rows...)
+	b, err := json.Marshal(entries[0])
+	if err != nil {
+		panic(err)
+	}
+	return string(b)
 }
 
 // RigTable is the rig's table of res (the JSON of its permission table), its rows changed by the edits in order. A resource with no table of the rig

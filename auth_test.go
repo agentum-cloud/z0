@@ -1941,7 +1941,7 @@ func TestAllowedAsksAsAVisitor(t *testing.T) {
 	named := `{"key":"named","when":{"all":[{"field":"$actor.id","eq":"anonymous"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
 	ask := Request{Resource: "mailing", Op: OpCreate, New: map[string]any{"title": "x"}}
 	for row, want := range map[string]bool{visitor: true, named: false} {
-		a, err := pgNew(t, []Interface{Mailing{}, Deal{}}, WithSeed(mailingSeed(row)))
+		a, err := pgNew(t, []Interface{Mailing{}, Deal{}}, FixtureTables(mailingSeed(row)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1964,7 +1964,7 @@ func TestAVisitorWriteNeedsARowOnVisitors(t *testing.T) {
 		row            string
 		person, anyone bool
 	}{{everyone, true, false}, {anyoneCreates, true, false}, {visitor, false, true}} {
-		a, err := pgNew(t, []Interface{Mailing{}, Deal{}}, WithSeed(mailingSeed(c.row)))
+		a, err := pgNew(t, []Interface{Mailing{}, Deal{}}, FixtureTables(mailingSeed(c.row)))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -2284,7 +2284,7 @@ func TestAHandlersWriteBackIsUnknownWithNoActor(t *testing.T) {
 	}
 }
 
-// Mailing has no Go rule: the permission table of WithSeed judges it.
+// Mailing has no Go rule: the permission table of Rules judges it.
 type Mailing struct{ Schema }
 
 func (Mailing) Fields() []Field { return []Field{String("title").MaxLen(20).Default("")} }
@@ -2307,7 +2307,7 @@ func TestNoSystemKind(t *testing.T) {
 		t.Errorf("the kinds a row may test hold the system: %v", dec.Kinds)
 	}
 	system := `{"key":"z0","when":{"all":[{"field":"$request.kind","eq":"system"}]},"then":{"effect":"allow"}}`
-	if a, err := pgNew(t, []Interface{Mailing{}}, WithSeed(mailingSeed(anyoneCreates, system))); err == nil {
+	if a, err := pgNew(t, []Interface{Mailing{}}, FixtureTables(mailingSeed(anyoneCreates, system))); err == nil {
 		a.Close()
 		t.Error("a row on $request.kind \"system\" started")
 	}
@@ -2332,7 +2332,7 @@ func TestTheInvoiceMailerRowAdmitsOnlyItsHandler(t *testing.T) {
 			return nil
 		}}
 	}
-	a, err := pgNew(t, []Interface{Mailing{}}, WithSeed(mailingSeed(anyoneCreates, invoiceMailer)),
+	a, err := pgNew(t, []Interface{Mailing{}}, FixtureTables(mailingSeed(anyoneCreates, invoiceMailer)),
 		withHandler(patcher("send_invoice", "sent")), withHandler(patcher("other", "other")))
 
 	if err != nil {
@@ -2366,7 +2366,7 @@ func TestTheInvoiceMailerRowAdmitsOnlyItsHandler(t *testing.T) {
 	}
 }
 
-// The mcp command over stdio with neither Z0_ACTOR nor WithAuth has no actor and is unknown; with Z0_ACTOR it is that actor, unknown as well.
+// The mcp command over stdio with neither Z0_ACTOR nor WithAuth has no actor and is unknown; with Z0_ACTOR it is that actor, an agent.
 //
 //testhygiene:serial writes dealAsked, package state other tests share
 func TestStdioWithoutAnActorIsUnknown(t *testing.T) {
@@ -2377,7 +2377,7 @@ func TestStdioWithoutAnActorIsUnknown(t *testing.T) {
 		env   []string
 		actor string
 		kind  Kind
-	}{{nil, "", KindUnknown}, {[]string{"Z0_ACTOR", "ann"}, "ann", KindUnknown}} {
+	}{{nil, "", KindUnknown}, {[]string{"Z0_ACTOR", "ann"}, "ann", KindAgent}} {
 		takeAsks()
 		out, errs, code := mcpCommandRunOf(t, []Interface{Deal{}}, in, 2, pgEnv(t, []Interface{Deal{}}, c.env...))
 		if code != 0 {
@@ -2399,6 +2399,40 @@ func TestStdioWithoutAnActorIsUnknown(t *testing.T) {
 		if !found {
 			t.Errorf("%v: the create was not asked", c.env)
 		}
+	}
+}
+
+// Whoever comes over stdio for an owner is an agent: it saves a draft, which says so, and what it would put in force waits for the yes of a person.
+func TestStdioIsAnAgent(t *testing.T) {
+	t.Parallel()
+	d, v := model.NewID(), model.NewID()
+	call := func(id int, href, control, rest string) string {
+		return fmt.Sprintf(`{"jsonrpc":"2.0","id":%d,"method":"tools/call","params":{"name":"run","arguments":{"href":"%s","control":"%s",%s}}}`, id, href, control, rest) + "\n"
+	}
+	in := `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"t","version":"0"}}}` + "\n" +
+		`{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n" +
+		call(2, "/decisions", "create", `"input":{"id":"`+d+`","name":"drafted"}`)
+	env := pgEnv(t, []Interface{Deal{}}, "Z0_OWNER", "ann", "Z0_ACTOR", "ann")
+	hello, _, _ := strings.Cut(in, `{"jsonrpc":"2.0","id":2`)
+	if out, errs, code := mcpCommandRunOf(t, []Interface{Deal{}}, in, 2, env); code != 0 || !strings.Contains(out, `\"status\":201`) {
+		t.Fatalf("exit %d %s: %s", code, errs, out)
+	}
+	in = hello + call(2, "/decision_versions", "create", `"input":{"id":"`+v+`","decision_id":"`+d+`","table":`+emptyTable+`}`)
+	out, errs, code := mcpCommandRunOf(t, []Interface{Deal{}}, in, 2, env)
+	if code != 0 {
+		t.Fatalf("exit %d %s: %s", code, errs, out)
+	}
+	u := env("DATABASE_URL")
+	if countOf(t, u, `SELECT count(*) FROM decision_versions WHERE id = $1 AND created_by = 'ann' AND created_kind = 'agent'`, v) != 1 {
+		t.Fatalf("the draft is not there, by ann's agent: %s", out)
+	}
+	in = hello + call(2, "/decisions/"+d, "activate", `"version":1,"input":{"active_version_id":"`+v+`"}`)
+	out, errs, code = mcpCommandRunOf(t, []Interface{Deal{}}, in, 2, env)
+	if code != 0 || !strings.Contains(out, "waits for the approval of others") {
+		t.Errorf("an activation over stdio: exit %d %s: %s", code, errs, out)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM decisions WHERE id = $1 AND active_version_id IS NULL`, d); n != 1 {
+		t.Error("the draft is in force with no yes of a person")
 	}
 }
 

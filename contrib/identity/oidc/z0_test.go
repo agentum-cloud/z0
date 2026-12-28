@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 const resource = "https://api.example.com"
@@ -32,7 +33,7 @@ func appOf(t *testing.T, p *provider) *z0.App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New([]z0.Interface{Note{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL), z0.WithSeed([]byte(noteSeed))) // a token that names catalogue scopes is held to them too: the rows test the names of the schema
+	app, err := z0.New([]z0.Interface{Note{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL), platformtest.Fixture([]byte(noteSeed))) // a token that names catalogue scopes is held to them too: the rows test the names of the schema
 	if err != nil {
 		t.Fatal(err)
 	}

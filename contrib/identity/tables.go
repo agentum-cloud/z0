@@ -5,12 +5,11 @@ package identity
 
 import "strings"
 
-// The first tables of the module's resources (z0.Plugin.Seed): what a new application has in force with no table of its own for them. A table the
-// application gives takes the place of one of these, and an entry of its seed marked "extend" adds rows to one. Every row says beside it why it is
+// The first tables of the module's resources (z0.Plugin.Rules). Every row says beside it why it is
 // there; what no row names is refused. $request.handler is identity for the module's own code alone, so no person, agent, flow or other plugin meets
 // a row that names it.
 
-// table is the seed entry of the first table of res. fields is among its outputs, so a row an application adds may show a part of a record.
+// table is the first table of res. Its fields output lets a row show part of a record.
 func table(res, inputs string, rows ...string) string {
 	if inputs != "" {
 		inputs = `"inputs":[` + inputs + `],`
@@ -95,11 +94,11 @@ func apiKeyTable() string {
 	)
 }
 
-// clientTable: the applications that sign people in are the deploy's (a record of the seed), register themselves, or are made by an owner, who says who may
+// clientTable: the applications that sign people in are the deploy's (WithOwnClient), register themselves, or are made by an owner, who says who may
 // join through each. One that has to prove itself waits for a row of yours that lets somebody make its secret (clientSecretTable).
 func clientTable() string {
 	return table("oauth_client", "",
-		// the record of the seed and a registration, the check of a consent, the prune of the unused
+		// the client of the pages and a registration, the check of a consent, the prune of the unused
 		allow("module-keeps-clients", byModule, does("create", "get", "delete")),
 		// who may join, and through what; a program of theirs may look too
 		allow("owners-read-clients", byOwner, does("get", "list")),
@@ -114,7 +113,7 @@ func clientTable() string {
 	)
 }
 
-// clientSecretTable has no row: who may hold the secret of an application is for you to say, by an entry that extends this table.
+// clientSecretTable has no rows. The client secrets start closed.
 func clientSecretTable() string { return table("oauth_client_secret", "") }
 
 // grantTable: a person gives, reads and withdraws their own consents.

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // Message is what the Transport is given. ID is the record's id, stable across redeliveries: a provider's idempotency key. Code is the
@@ -108,7 +109,7 @@ const firstTable = `[{"name":"mail","resource":"mail","table":{"hit":"PRIORITY",
 // a table of its own keeps the patch of $request.handler = mail in it (the start refuses without it). The handle is the handler's: z0.Do(..., z0.AsHandler(h), fn) acts as it.
 func New(send Transport) (z0.Handler, z0.Option) {
 	var h z0.Handler
-	h, opt := z0.WithPlugin(z0.Plugin{Name: "mail", Schemas: []z0.Interface{Mail{}}, Seed: []byte(firstTable), Settings: []z0.AnySetting{enabled}, Handler: z0.Handler{
+	h, opt := z0.WithPlugin(z0.Plugin{Name: "mail", Schemas: []z0.Interface{Mail{}}, Rules: platform.Of([]byte(firstTable)), Settings: []z0.AnySetting{enabled}, Handler: z0.Handler{
 		Resources: []string{"mail"}, Attempts: attempts, Lease: lease, // (no Runners: one at a time, or an older code may come after a newer one)
 		Match: func(_ context.Context, r z0.Request) []string { // a create only: the handler's own patch is no new message
 			if r.Op == z0.OpCreate {

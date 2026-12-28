@@ -151,7 +151,17 @@ At each start core marks an `active` row that way, and turns an `out_of_bounds` 
 
 ### A change that needs approval
 
-Which keys need a second person is not a flag of the declaration. A row of the table of `setting` refuses a write of those keys unless it cites an approved request: `needs-approval` of `examples/settings-approval/policy/seed.json`. It covers a create, an update, a patch, a delete and a restore.
+Which keys need a second person is not a flag of the declaration. A row of the table of `setting` refuses a write of those keys unless it cites an approved request: a create, an update, a patch, a delete and a restore.
+An owner puts it in force, in a new version of that table. `examples/settings-approval` has it for two keys of its own and the two of the retention:
+
+```json
+"inputs": [{"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
+  {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}}, {"field": "verdict", "eq": "approve"}, {"field": "by_author", "eq": false}]}}}}],
+"rows": [{"key": "needs-approval", "then": {"effect": "deny"}, "when": {"all": [
+  {"field": "$request.action", "in": ["create", "update", "patch", "delete", "restore"]},
+  {"field": "base", "in": ["shop.api.page", "shop.api.burst", "z0.data.keep_for", "z0.data.erase_after"]},
+  {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}]
+```
 
 1. The client makes an `approval_request` for the operation: `patch_setting` on the row, with the `input` it will send.
 2. Another person votes `approve` (`POST /approvals`).
@@ -161,8 +171,8 @@ Core checks the citation and marks the request used in the write's own transacti
 The write must be the one the request names, on the version of the setting it read, so a write of the setting after the request voids it.
 
 - **A DELETE of a key that needs it is the same**: reset is a cited write.
-- Whether the requester may vote, whether an agent's vote counts (the seed's `approve-person-only` refuses it) and how many votes are enough are rows, never the module's code. A company of one has no such row and writes its own change.
-- **With no table in force the resource is closed**: seed a table for the settings (`z0.WithSeed`, `examples/settings-approval`).
+- Whether the requester may vote, whether an agent's vote counts (the row `approve-person-only` of z0's first table of `approval` refuses it) and how many votes are enough are rows, never the module's code. A company of one has no such row and writes its own change.
+- **With no table in force the resource is closed.** `contrib/settings` brings one: the owners read and write every setting.
 
 The module keeps what is a mechanism: the check of a value, and the question its Hook puts to the rows before it (below).
 
@@ -176,7 +186,7 @@ Who reads and who writes is the rows of the policy in force, and nothing else. T
 A declaration names none, and **no scope shows or writes a Redacted value**.
 
 **The first table**, which `settings.Plugin()` brings, lets the owners read the settings and, in person, change them.
-Not a Redacted one, and not `z0.data.keep_for` and `z0.data.erase_after`, which erase data for good. Rows of yours extend it, or a table of yours takes its place.
+Not a Redacted one, and not `z0.data.keep_for` and `z0.data.erase_after`, which erase data for good. An owner may put a new version in force.
 
 **In a table of your own write the row that hides**: one deny row on `redacted eq true` for every action, that spares the actors who may reveal.
 A deny row wins over every allow row, so the exemption is in its condition, as `examples/settings-approval` does.

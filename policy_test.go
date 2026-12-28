@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentum-cloud/z0/internal/platform"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -157,7 +158,7 @@ func seedTables(ts ...table) []Option {
 		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": tableOf(t.rows)})
 	}
 	b, _ := json.Marshal(tables)
-	return []Option{WithSeed(b)} // no owner: the decision resources stay closed, as in an app with no table
+	return []Option{FixtureTables(b)} // no owner: the decision resources stay closed, as in an app with no table
 }
 
 // tableOf is the permission table of rows: the first allow or deny by priority (deny first), deny by default.
@@ -1077,7 +1078,7 @@ func TestAllowedTakesGoNumbersAsTheJSONBody(t *testing.T) {
 		`"default":{"effect":"deny"},"rows":[` +
 		`{"key":"small","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$new.total","lt":100}]},"then":{"effect":"allow"}},` +
 		`{"key":"was-small","when":{"all":[{"field":"$request.action","eq":"update"},{"field":"$old.total","lt":100}]},"then":{"effect":"allow"}}]}}]`)
-	a, err := pgNew(t, []Interface{Till{}}, WithSeed(seed))
+	a, err := pgNew(t, []Interface{Till{}}, FixtureTables(seed))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1290,7 +1291,7 @@ func TestAllowedWithStaleWritersJudgesTheStoredWriters(t *testing.T) {
 // that is not there).
 func TestAllowedOfAnUnstoredResourceReadsNoTable(t *testing.T) {
 	t.Parallel()
-	a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, WithSeed(lobbySeed(allowRow)))
+	a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, FixtureTables(lobbySeed(allowRow)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1353,10 +1354,10 @@ func TestAllowedUndetermined(t *testing.T) {
 		forbidden, undecided bool
 	}{
 		{"no table in force", nil, true, true},
-		{"no row matches the request", []Option{WithSeed(lobbySeed(allowGet))}, true, true},
-		{"a table with no row", []Option{WithSeed(lobbySeed())}, true, true},
-		{"a deny row matches", []Option{WithSeed(lobbySeed(denyCreate, anyoneCreates))}, true, false},
-		{"an allow row matches", []Option{WithSeed(lobbySeed(anyoneCreates))}, false, false},
+		{"no row matches the request", []Option{FixtureTables(lobbySeed(allowGet))}, true, true},
+		{"a table with no row", []Option{FixtureTables(lobbySeed())}, true, true},
+		{"a deny row matches", []Option{FixtureTables(lobbySeed(denyCreate, anyoneCreates))}, true, false},
+		{"an allow row matches", []Option{FixtureTables(lobbySeed(anyoneCreates))}, false, false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			a, _ := seededOn(t, "postgres", c.opts...)
@@ -1664,35 +1665,13 @@ func TestAnActorIdOwnerWithoutIdentity(t *testing.T) {
 	}
 }
 
-// The developer's seed wins over core's default: a WithSeed that opens the flow table keeps it after the
-// declaration; core puts in force the ones it was not given a table for.
-func TestAnAppSeedOfACoreResourceWinsOverCore(t *testing.T) {
+func TestAHandOverPutsCoresOwnTableBack(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
-	for range 2 { // the first boot, and a hand-over to the same owner and another: the app's table stays
-		mustStart(t, u, "ann", withOpenFlowRules("flow")).Close()
-		mustStart(t, u, "ann,bob", withOpenFlowRules("flow")).Close()
-	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND d.active_version_id = v.id AND v."table"::text LIKE '%$actor.owner%'`); n != 0 {
-		t.Errorf("active flow tables for the owners: %d, want 0 (the app's allow-all stays)", n)
-	}
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'flow' AND d.active_version_id = v.id`); n != 1 {
-		t.Errorf("active flow tables: %d, want the app's one", n)
-	}
-}
-
-// A hand-over puts the app's seed table of a core resource back in force: the app's table of
-// flow lets only dev read; ann, the owner, rewrites it through the API to let every request through; bob is declared. The table in force of
-// flow is then the app seed's again, not ann's edit: the pointer of the decision names the seed's version.
-func TestAHandOverPutsTheAppSeedOfACoreResourceBack(t *testing.T) {
-	t.Parallel()
-	u := initDB(t)
-	appFlows := WithSeed([]byte(`[{"name":"the-apps-flows","resource":"flow","table":{"hit":"PRIORITY",` +
+	appFlows := FixtureTables([]byte(`[{"name":"the-apps-flows","resource":"flow","table":{"hit":"PRIORITY",` +
 		`"outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[{"key":"dev-reads","when":{"all":[` +
 		`{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"dev"}]},"then":{"effect":"allow"}}]}}]`))
-	as := func(a *App, who string, fn func(Tx) error) error {
-		return Do(a.Context(t.Context()), As(Principal{Actor: who, Kind: KindPerson}), fn)
-	}
+	as := func(a *App, who string, fn func(Tx) error) error { return ownerAs(t, a, who, fn) }
 	a := mustStart(t, u, "ann", appFlows)
 	flows := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'flow'`)
 	var edit string
@@ -1713,12 +1692,12 @@ func TestAHandOverPutsTheAppSeedOfACoreResourceBack(t *testing.T) {
 		t.Fatalf("ann's edit is in force before the hand-over: %d", n)
 	}
 	a.Close()
-	mustStart(t, u, "bob", appFlows).Close()
-	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%dev-reads%'`, flows); n != 1 {
-		t.Errorf("active tables of flow from the app's seed: %d, want 1", n)
+	mustStart(t, u, "bob").Close()
+	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND id IN (SELECT active_version_id FROM decisions) AND "table"::text LIKE '%a-person-confirms%'`, flows); n != 1 {
+		t.Errorf("active tables of flow from core: %d, want 1", n)
 	}
 	if n := countOf(t, u, `SELECT count(*) FROM decision_versions WHERE decision_id::text = $1 AND id IN (SELECT active_version_id FROM decisions) AND reason = $2`, flows, "ann's edit"); n != 0 {
-		t.Errorf("ann's edit of flow after the hand-over: %d active, want 0 (the app's table, not ann's edit)", n)
+		t.Errorf("ann's edit of flow after the hand-over: %d active, want 0 (core's table)", n)
 	}
 }
 
@@ -1790,7 +1769,7 @@ func TestASeedActivationEmitsTheAPIEvents(t *testing.T) {
 	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
 	as := func(fn func(Tx) error) {
 		t.Helper()
-		if err := Do(a.Context(t.Context()), As(Principal{Actor: "ann", Kind: KindPerson}), fn); err != nil {
+		if err := ownerAs(t, a, "ann", fn); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -1831,7 +1810,7 @@ func TestASeedThatLeavesANeedUnmetIsRefusedAtItsActivation(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
 	_, opt := plugHandler(Handler{Name: "needy", Needs: []Need{{"alpha", OpCreate}}, Func: func(context.Context, http.Handler, Event) error { return nil }})
-	getOnly := WithSeed([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+	getOnly := FixtureTables([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 		`"default":{"effect":"deny"},"rows":[{"key":"reads","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}}]}}]`))
 	if _, errs, err := ownerStart(t, u, "ann", getOnly, opt); err == nil {
 		t.Fatalf("the start went on with a Need unmet: %s", errs)
@@ -1846,7 +1825,7 @@ func TestASeededVersionIsStampedByItsCheck(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
 	_, opt := plugHandler(Handler{Name: "seen", Func: func(context.Context, http.Handler, Event) error { return nil }})
-	warns := WithSeed([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+	warns := FixtureTables([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 		`"default":{"effect":"deny"},"rows":[{"key":"h","when":{"field":"$request.handler","eq":"seen"},"then":{"effect":"allow"}}]}}]`))
 	if _, errs, err := ownerStart(t, u, "ann", warns, opt); err != nil {
 		t.Fatalf("%v %s", err, errs)
@@ -1883,7 +1862,7 @@ func TestNoAppPathReachesSeedDirect(t *testing.T) {
 func TestARefusedStartWritesNoOwnerRow(t *testing.T) {
 	t.Parallel()
 	u := initDB(t)
-	bad := WithSeed([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+	bad := FixtureTables([]byte(`[{"name":"alphas","resource":"alpha","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 		`"default":{"effect":"deny"},"rows":[{"key":"x","when":{"field":"no_such_field","eq":1},"then":{"effect":"allow"}}]}}]`))
 	if _, errs, err := ownerStart(t, u, "ann", bad); err == nil {
 		t.Fatalf("the start went on: %s", errs)
@@ -1951,7 +1930,7 @@ func TestAHandOverLeavesTheSeedAndAPITables(t *testing.T) {
 	a := mustStart(t, u, "ann")
 	alpha := oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'alpha'`)
 	var edited string
-	if err := Do(a.Context(t.Context()), As(Principal{Actor: "ann", Kind: KindPerson}), func(tx Tx) error {
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
 		v, err := tx.Create("decision_version", map[string]any{"decision_id": alpha, "table": tableOf("[" + allowRow + "]"), "reason": "ann's edit"})
 		if err != nil {
 			return err
@@ -1961,7 +1940,7 @@ func TestAHandOverLeavesTheSeedAndAPITables(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Do(a.Context(t.Context()), As(Principal{Actor: "ann", Kind: KindPerson}), func(tx Tx) error {
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
 		_, err := tx.Action("decision", alpha, "activate", map[string]any{"active_version_id": edited})
 		return err
 	}); err != nil {
@@ -1979,10 +1958,10 @@ func TestAHandOverLeavesTheSeedAndAPITables(t *testing.T) {
 	}
 }
 
-// ownerAs runs fn as the person who in a.
+// ownerAs runs fn as a request of the person who in a.
 func ownerAs(t *testing.T, a *App, who string, fn func(Tx) error) error {
 	t.Helper()
-	return Do(a.Context(t.Context()), As(Principal{Actor: who, Kind: KindPerson}), fn)
+	return Do(a.Context(t.Context()), byRequest(Principal{Actor: who, Kind: KindPerson}), fn)
 }
 
 // D8 (core): at the hand-over the old owner's management writes end: ann made a draft before; after bob is declared she can no longer create
@@ -2582,7 +2561,7 @@ func TestAWriteRacingAnActivationIsJudgedByTheTableItReads(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	owner := As(Principal{Actor: tableOwner, Kind: KindPerson})
+	owner := byRequest(Principal{Actor: tableOwner, Kind: KindPerson}) // the activation is a request of the owner
 	post := func(t *testing.T, step func(at string)) *httptest.ResponseRecorder {
 		t.Helper()
 		ctx := WithActor(t.Context(), "ann")
@@ -3087,7 +3066,7 @@ func seedInputsTables(ts ...inputsTable) []Option {
 		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": tb})
 	}
 	b, _ := json.Marshal(tables)
-	return []Option{WithSeed(b)} // no owner: the decision resources stay closed, as in seedTables
+	return []Option{FixtureTables(b)} // no owner: the decision resources stay closed, as in seedTables
 }
 
 func init() {
@@ -3141,21 +3120,6 @@ type Alpha struct{ Schema }
 func (Alpha) Plural() string  { return "alphas" }
 func (Alpha) Fields() []Field { return []Field{String("n").MaxLen(5).Optional()} }
 
-// ---- seed_extend ----
-
-// A seed entry marked "extend": true appends its inputs and rows to the table another entry (a plugin's, a module's) or core seeds
-// for its resource, instead of being refused as a second table of it.
-
-// extendEntry is the seed entry name, marked extend, that adds the rows given to the table of resource.
-func extendEntry(name, resource string, rows ...string) string {
-	return fmt.Sprintf(`{"name":%q,"resource":%q,"extend":true,"table":{"rows":[%s]}}`, name, resource, strings.Join(rows, ","))
-}
-
-// listRow is the allow row key that lets a list through.
-func listRow(key string) string {
-	return `{"key":"` + key + `","when":{"field":"$request.action","eq":"list"},"then":{"effect":"allow"}}`
-}
-
 // tableOfIn is the row keys (a JSON array) and the reason of the version of resource's table that is in force ("active") or the newest that is
 // not ("draft").
 func tableOfIn(t *testing.T, u, resource, status string) (keys, reason string) {
@@ -3167,132 +3131,6 @@ func tableOfIn(t *testing.T, u, resource, status string) (keys, reason string) {
 }
 
 // draftsOf counts the versions of resource's table that are not in force.
-func draftsOf(t *testing.T, u, resource string) int {
-	t.Helper()
-	return countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id::text = v.decision_id::text WHERE d.resource = $1 AND v.id::text IS DISTINCT FROM d.active_version_id::text`, resource)
-}
-
-// An extend merges onto the table another WithSeed gives (a plugin's: its own WithSeed) and onto core's own (flow_run's, for the
-// owners): the table in force holds the base's rows, then the extend's, and the reason of its version names the extend's entry and rows.
-func TestS1aExtendMergesOntoAPluginOrCoreTable(t *testing.T) {
-	t.Parallel()
-	u := seedFlowDB(t)
-	ext := seedOf(extendEntry("more-alphas", "alpha", listRow("lists"), listRow("lists-too")), extendEntry("more-runs", "flow_run", listRow("run-lists")),
-		extendEntry("last-alphas", "alpha", listRow("lists-last")))
-	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry()), ext); err != nil {
-		t.Fatal(err)
-	}
-	for res, want := range map[string][2]string{
-		"alpha":    {`["all", "lists", "lists-too", "lists-last"]`, `; rows added by the seed entries "more-alphas" (2 rows), "last-alphas" (1 row)`},
-		"flow_run": {`["owners", "owners-mend-a-stopped-run", "engine", "run-lists"]`, `; rows added by the seed entry "more-runs" (1 row)`},
-	} {
-		if keys, reason := tableOfIn(t, u, res, "active"); keys != want[0] || !strings.HasPrefix(reason, "put in force by the start") || !strings.Contains(reason, want[1]) {
-			t.Errorf("%s in force: rows %s, reason %q; want rows %s and a reason naming %q", res, keys, reason, want[0], want[1])
-		}
-	}
-}
-
-// At start: an extend of a resource that no entry and not core seeds stops the start; an app's unmarked entry of core's resource still
-// replaces core's owner table whole.
-func TestS1cExtendWithNoBaseStopsAndAnAppEntryReplacesCore(t *testing.T) {
-	t.Parallel()
-	if _, err := pgNew(t, seedFlowSchemas, seedOf(extendEntry("more-lobbies", "lobby", listRow("lists")))); err == nil ||
-		!strings.Contains(err.Error(), `extends the table of "lobby", which no entry and not core seeds`) {
-		t.Errorf("an extend with no base: %v", err)
-	}
-	u := seedFlowDB(t)
-	runs, _ := json.Marshal(tableOf("[" + allowRow + "]"))
-	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), `{"name":"runs","resource":"flow_run","table":`+string(runs)+`}`)); err != nil {
-		t.Fatal(err)
-	}
-	if keys, _ := tableOfIn(t, u, "flow_run", "active"); keys != `["all"]` {
-		t.Errorf("flow_run in force: rows %s, want the app's alone", keys)
-	}
-}
-
-// At the first install the merged table is in force; a later start of the same seed adds nothing, and one whose extend changed saves
-// the new merged table once as a draft (its reason naming the extend) and leaves the table in force, on a plugin's table and on core's.
-// A later start that drops every extend offers the base table alone, once, by the same rule on a plugin's table and on core's.
-func TestS1dFirstInstallInForceLaterStartDraft(t *testing.T) {
-	t.Parallel()
-	for res, base := range map[string]string{"alpha": `"all"`, "flow_run": `"owners", "owners-mend-a-stopped-run", "engine"`} {
-		t.Run(res, func(t *testing.T) {
-			t.Parallel()
-			u := seedFlowDB(t)
-			start := func(row string) {
-				t.Helper()
-				if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry()), seedOf(extendEntry("more", res, listRow(row)))); err != nil {
-					t.Fatal(err)
-				}
-			}
-			start("one")
-			if keys, _ := tableOfIn(t, u, res, "active"); keys != `[`+base+`, "one"]` {
-				t.Fatalf("in force at the first install: %s", keys)
-			}
-			active := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = '`+res+`'`)
-			start("one")
-			if n := draftsOf(t, u, res); n != 0 {
-				t.Errorf("a later start of the same seed: %d drafts, want none", n)
-			}
-			start("two")
-			start("two")
-			if n := draftsOf(t, u, res); n != 1 {
-				t.Errorf("a changed extend: %d drafts, want 1 (and not two after a second start)", n)
-			}
-			if keys, reason := tableOfIn(t, u, res, "draft"); keys != `[`+base+`, "two"]` || !strings.Contains(reason, `; rows added by the seed entry "more" (1 row)`) {
-				t.Errorf("the draft: rows %s, reason %q", keys, reason)
-			}
-			for range 2 { // every extend dropped
-				if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry())); err != nil {
-					t.Fatal(err)
-				}
-			}
-			if n := draftsOf(t, u, res); n != 2 {
-				t.Errorf("every extend dropped: %d drafts, want 2 (and not three after a second start)", n)
-			}
-			if keys, reason := tableOfIn(t, u, res, "draft"); keys != `[`+base+`]` || strings.Contains(reason, "rows added") {
-				t.Errorf("the draft with no extend: rows %s, reason %q", keys, reason)
-			}
-			if now := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = '`+res+`'`); now != active {
-				t.Errorf("the version in force changed: %s, was %s", now, active)
-			}
-		})
-	}
-}
-
-// The hand-over with an extend of core's table, over the starts with the owners "", ann, bob, ann, bob. With no owner core's table of
-// flow_run is not in force, its extend with it; ann's set puts it in force with the extend's row; bob's puts it back, and lets bob alone
-// in; ann's set again (declared before, not the last) and bob's again change nothing. No start saves a draft: the one version not in force
-// is the older set's.
-func TestS1HandOverWithAnExtend(t *testing.T) {
-	t.Parallel()
-	u := seedFlowDB(t)
-	versions := func() int {
-		t.Helper()
-		return countOf(t, u, `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id::text = v.decision_id::text WHERE d.resource = 'flow_run'`)
-	}
-	for i, c := range []struct {
-		owners, names string
-		versions      int
-	}{{"", "", 0}, {"ann", "ann", 1}, {"bob", "bob", 2}, {"ann", "bob", 2}, {"bob", "bob", 2}} {
-		if err := startSeeded(t, u, c.owners, seedOf(alphaTableEntry()), seedOf(extendEntry("more-runs", "flow_run", listRow("run-lists")))); err != nil {
-			t.Fatalf("start %d (%q): %v", i, c.owners, err)
-		}
-		if n := versions(); n != c.versions {
-			t.Errorf("start %d (%q): %d versions of flow_run's table, want %d", i, c.owners, n, c.versions)
-		}
-		if c.names == "" {
-			continue
-		}
-		if keys, _ := tableOfIn(t, u, "flow_run", "active"); keys != `["owners", "owners-mend-a-stopped-run", "engine", "run-lists"]` {
-			t.Errorf("start %d (%q): flow_run in force: rows %s", i, c.owners, keys)
-		}
-		if other := map[string]string{"ann": "bob", "bob": "ann"}[c.names]; namesOf(t, u, c.names) == 0 || namesOf(t, u, other) != 0 {
-			t.Errorf("start %d (%q): the tables in force let %s in %d times and %s %d, want %s alone", i, c.owners, c.names, namesOf(t, u, c.names), other, namesOf(t, u, other), c.names)
-		}
-	}
-}
-
 // ---- seed_numbers ----
 
 // Dial has a number field, for a seed row that holds a number.
@@ -3306,7 +3144,7 @@ var dialSchemas = []Interface{Dial{}}
 func dialSeed() Option {
 	rows := "[" + allowRow + `,{"key":"low","when":{"field":"level","lt":3e2},"then":{"effect":"allow"}}]`
 	table, _ := json.Marshal(tableOf(rows))
-	return WithSeed([]byte(`[{"name":"dials","resource":"dial","table":` + string(table) + `}]`))
+	return FixtureTables([]byte(`[{"name":"dials","resource":"dial","table":` + string(table) + `}]`))
 }
 
 func versionsOfDial(t *testing.T, u string) int {
@@ -3348,10 +3186,32 @@ func TestASeedVersionNewestOf501IsFound(t *testing.T) {
 	}
 }
 
-// ---- seed_record ----
+// An edit does not carry forward the reason of the first version. Even a mark
+// older than the 500 versions searched for a matching draft protects the edit.
+func TestAnEditKeepsTheAddedRows(t *testing.T) {
+	t.Parallel()
+	u := scratch(t)
+	exec(t, u, seededDDL(t, dialSchemas))
+	start := func() {
+		t.Helper()
+		if err := startSeededOf(t, dialSchemas, u, "ann", dialSeed()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start()
+	exec(t, u, `INSERT INTO decision_versions SELECT (jsonb_populate_record(v, jsonb_build_object('id', gen_random_uuid(),
+		'table', jsonb_set(v."table", '{rows,0,key}', '"earlier"'), 'reason', CASE WHEN g = 500 THEN 'put in force by the start; rows added by the seed entry a' ELSE 'edited' END,
+		'created_at', v.created_at - make_interval(secs => g)))).* FROM decision_versions v JOIN decisions d ON d.id = v.decision_id
+		CROSS JOIN generate_series(1, 500) g WHERE d.resource = 'dial'`)
+	exec(t, u, `UPDATE decision_versions SET reason = 'edited', "table" = jsonb_set("table", '{rows,0,key}', '"edited"')
+		WHERE id = (SELECT active_version_id FROM decisions WHERE resource = 'dial')`)
+	start()
+	if n := versionsOfDial(t, u); n != 501 {
+		t.Errorf("%d versions, want the 501 already there", n)
+	}
+}
 
-// A seed record ({"name", "resource", "record"}) is a first record of a resource a plugin declares: made once at the first install, in
-// the declaration's transaction, as the Handler of that plugin, and judged by the app's own seed tables.
+// ---- seed_record ----
 
 // seedBadge is a resource of the plugin badger below.
 type seedBadge struct{ Schema }
@@ -3360,7 +3220,6 @@ func (seedBadge) Fields() []Field { return []Field{String("code").MaxLen(20).Uni
 
 const (
 	badgerCreates = `{"key":"badger-creates","when":{"all":[{"field":"$request.handler","eq":"badger"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-	badgeRecord   = `{"name":"first-badge","resource":"seed_badge","record":{"code":"A-1"}}`
 )
 
 func badgeTable(rows ...string) string {
@@ -3370,7 +3229,7 @@ func badgeTable(rows ...string) string {
 // badgerOpts are the options of an app with the plugin badger (it declares seedBadge) and the seed entries given, each a JSON object.
 func badgerOpts(entries ...string) []Option {
 	_, plug := WithPlugin(Plugin{Name: "badger", Schemas: []Interface{seedBadge{}}})
-	return []Option{plug, WithSeed([]byte("[" + strings.Join(entries, ",") + "]"))}
+	return []Option{plug, FixtureTables([]byte("[" + strings.Join(entries, ",") + "]"))}
 }
 
 // startOn starts an app of schemas on the database u with opts and closes it at once, and gives its error.
@@ -3406,181 +3265,13 @@ func badgeCodes(t *testing.T, u string) []string {
 	return codes
 }
 
-// Go test 1: the record is made at the first install, as the plugin (the table of the seed admits $request.handler = badger), and a later start does not
-// make it again, nor one that declares new owners: a change made since stands, and a record deleted since stays deleted.
-func TestASeedRecordIsMadeAtTheFirstInstallOnly(t *testing.T) {
-	t.Parallel()
-	schemas := []Interface{Mailing{}}
-	opts := badgerOpts(badgeTable(badgerCreates), badgeRecord)
-	u := pgDB(t, schemas, opts...)
-	if err := startOn(t, u, schemas, opts); err != nil {
-		t.Fatal(err)
-	}
-	if got := badgeCodes(t, u); len(got) != 1 || got[0] != "A-1" {
-		t.Fatalf("after the first install: %v, want [A-1]", got)
-	}
-	c, err := pgx.Connect(context.Background(), u)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = c.Close(context.Background()) }()
-	if _, err := c.Exec(context.Background(), `UPDATE seed_badges SET code = 'B-2'`); err != nil {
-		t.Fatal(err)
-	}
-	if err := startOn(t, u, schemas, opts); err != nil {
-		t.Fatal(err)
-	}
-	if got := badgeCodes(t, u); len(got) != 1 || got[0] != "B-2" {
-		t.Errorf("after the second start: %v, want the record as it was left, [B-2]", got)
-	}
-	if _, err := c.Exec(context.Background(), `UPDATE seed_badges SET deleted_at = now()`); err != nil {
-		t.Fatal(err)
-	}
-	if err := startOn(t, u, schemas, opts); err != nil {
-		t.Fatal(err)
-	}
-	if got := badgeCodes(t, u); len(got) != 0 {
-		t.Errorf("a deleted seed record came back at a later start: %v", got)
-	}
-	if _, err := port(t, u, "ann", schemas, opts...); err != nil {
-		t.Fatal(err)
-	}
-	if got := badgeCodes(t, u); len(got) != 0 {
-		t.Errorf("a deleted seed record came back with new owners: %v", got)
-	}
-}
-
-// Go test 2: an entry that holds a record and a table is refused (exit 2) by every command that reads the seed, and so is a record of a resource that
-// no plugin declares (an app's own, core's, or none).
-func TestASeedRecordIsRefusedWhenItsEntryOrItsResourceIsWrong(t *testing.T) {
-	t.Parallel()
-	schemas := []Interface{Mailing{}, Lobby{}}
-	both := `{"name":"first-badge","resource":"seed_badge","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[]},"record":{"code":"A-1"}}`
-	notObject := `{"name":"first-badge","resource":"seed_badge","record":[1]}`
-	twice := `{"name":"first-badge","resource":"seed_badge","record":{"code":"A-2"}}`
-	for name, c := range map[string]struct {
-		entries []string
-		want    string
-	}{
-		"a record and a table":       {[]string{both}, "a record has a name, a resource and a record"},
-		"a record that is no object": {[]string{notObject}, "a record has a name, a resource and a record"},
-		"a name given twice":         {[]string{badgeTable(badgerCreates), badgeRecord, twice}, "given twice"},
-		"an app's own resource":      {[]string{`{"name":"x","resource":"lobby","record":{"title":"t"}}`}, "no plugin of the app declares it"},
-		"an unknown resource":        {[]string{`{"name":"x","resource":"nothing","record":{}}`}, "no plugin of the app declares it"},
-	} {
-		opts := badgerOpts(c.entries...)
-		for _, args := range [][]string{{"serve"}, {"ddl"}, {"init", "--owner", "ann"}} {
-			var o, e syncBuffer
-			if code := run(context.Background(), args, pgEnv(t, schemas), nil, &o, &e, schemas, opts...); code != 2 || !strings.Contains(e.String(), c.want) {
-				t.Errorf("%s, %v: exit %d, %q, want 2 and %q", name, args, code, e.String(), c.want)
-			}
-		}
-	}
-}
-
-// Go test 3: a record the seed tables refuse (no row for the plugin's create, or a row that refuses the values) stops the first install, names the
-// entry, and leaves no decision and no record behind; the seed tables judge it, never the tables in force.
-func TestASeedRecordTheSeedTablesRefuseStopsTheInstall(t *testing.T) {
-	t.Parallel()
-	schemas := []Interface{Mailing{}}
-	for name, rows := range map[string][]string{
-		"no row":       nil,
-		"another one":  {`{"key":"other","when":{"field":"$request.handler","eq":"badger"},"then":{"effect":"deny"}}`},
-		"a row's data": {`{"key":"only-b","when":{"all":[{"field":"$request.handler","eq":"badger"},{"field":"$request.action","eq":"create"},{"field":"code","eq":"B-1"}]},"then":{"effect":"allow"}}`},
-	} {
-		opts := badgerOpts(badgeTable(rows...), badgeRecord)
-		u := pgDB(t, schemas, opts...)
-		err := startOn(t, u, schemas, opts)
-		if err == nil || !strings.Contains(err.Error(), "first-badge") || !strings.Contains(err.Error(), "seed_badge") {
-			t.Errorf("%s: err = %v, want the install refused naming the entry first-badge of seed_badge", name, err)
-		}
-		if got := badgeCodes(t, u); len(got) != 0 {
-			t.Errorf("%s: the refused install left %v", name, got)
-		}
-	}
-}
-
-// Go test 4: the maker of a seed record is the plugin that declares the resource in Schemas, and no other. A plugin whose Handler
-// only Needs an app's own resource, with a row in the seed that admits it, does not become the author of a record of that resource: the start is refused.
-func TestAPluginThatOnlyNeedsAResourceIsNotItsSeedMaker(t *testing.T) {
-	t.Parallel()
-	schemas := []Interface{Mailing{}}
-	readerCreates := `{"key":"reader-creates","when":{"all":[{"field":"$request.handler","eq":"reader"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-	table := `{"name":"mailings","resource":"mailing","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + readerCreates + `]}}`
-	_, reader := WithPlugin(Plugin{Name: "reader", Handler: Handler{Needs: []Need{{Resource: "mailing", Op: OpCreate}}}})
-	opts := []Option{reader, WithSeed([]byte("[" + table + `,{"name":"first","resource":"mailing","record":{"title":"t"}}]`))}
-	err := startOn(t, pgDB(t, schemas, opts...), schemas, opts)
-	if err == nil || !strings.Contains(err.Error(), "no plugin of the app declares it") || !strings.Contains(err.Error(), "first") {
-		t.Errorf("err = %v, want the record of an app's own resource refused, naming the entry, though a plugin Needs the resource", err)
-	}
-}
-
-// seedVault is a resource of the plugin vaulter below: a label and a Secret pin.
-type seedVault struct{ Schema }
-
-func (seedVault) Fields() []Field {
-	return []Field{String("label").MaxLen(20), String("pin").MaxLen(20).Secret().Optional()}
-}
-
-// Go test 5: a seed record that carries a value for a Secret field is refused at start (exit 2) naming the entry and the field, so no secret
-// sits in the seed document; the same record without it installs.
-func TestASeedRecordNamesNoSecretField(t *testing.T) {
-	t.Parallel()
-	schemas := []Interface{Mailing{}}
-	vaultCreates := `{"key":"vaulter-creates","when":{"all":[{"field":"$request.handler","eq":"vaulter"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`
-	table := `{"name":"vaults","resource":"seed_vault","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[` + vaultCreates + `]}}`
-	optsWith := func(record string) []Option {
-		_, plug := WithPlugin(Plugin{Name: "vaulter", Schemas: []Interface{seedVault{}}})
-		return []Option{plug, WithSeed([]byte("[" + table + `,{"name":"first-vault","resource":"seed_vault","record":` + record + `}]`))}
-	}
-	bad := optsWith(`{"label":"a","pin":"1234-plain"}`)
-	for _, args := range [][]string{{"ddl"}, {"init", "--owner", "ann"}} {
-		var o, e syncBuffer
-		if code := run(context.Background(), args, pgEnv(t, schemas), nil, &o, &e, schemas, bad...); code != 2 || !strings.Contains(e.String(), "first-vault") || !strings.Contains(e.String(), `"pin"`) {
-			t.Errorf("%v: exit %d, %q, want 2 naming the entry first-vault and the field pin", args, code, e.String())
-		}
-	}
-	good := optsWith(`{"label":"a"}`)
-	if err := startOn(t, pgDB(t, schemas, good...), schemas, good); err != nil {
-		t.Errorf("the record without the secret: %v", err)
-	}
-}
-
-// Go test 6: the same type in the app's list and in a plugin's Schemas is one resource: the app's, with no second declaration; the plugin is
-// still the maker of its records.
 func TestAPluginSchemaTheAppListsItselfIsOneResource(t *testing.T) {
 	t.Parallel()
 	schemas := []Interface{Mailing{}, seedBadge{}}
-	opts := badgerOpts(badgeTable(badgerCreates), badgeRecord)
+	opts := badgerOpts(badgeTable(badgerCreates))
 	u := pgDB(t, schemas, opts...)
 	if err := startOn(t, u, schemas, opts); err != nil {
 		t.Fatalf("the same type in both lists: %v", err)
-	}
-	if got := badgeCodes(t, u); len(got) != 1 || got[0] != "A-1" {
-		t.Errorf("the record of a resource the app lists too: %v, want [A-1]", got)
-	}
-}
-
-// Go test 7: a later start names each seed record as first-install data that it does not make again, so a record added by a later release
-// is not skipped silently.
-//
-//testhygiene:serial slog.SetDefault: it reads the process log
-func TestALaterStartSaysItDoesNotMakeEachSeedRecordAgain(t *testing.T) {
-	schemas := []Interface{Mailing{}}
-	opts := badgerOpts(badgeTable(badgerCreates), badgeRecord)
-	u := pgDB(t, schemas, opts...)
-	if err := startOn(t, u, schemas, opts); err != nil {
-		t.Fatal(err)
-	}
-	var logs syncBuffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(old) })
-	if err := startOn(t, u, schemas, opts); err != nil {
-		t.Fatal(err)
-	}
-	if out := logs.String(); !strings.Contains(out, "first-install data") || !strings.Contains(out, "first-badge") {
-		t.Errorf("the later start logged %q, want a line naming the record first-badge as first-install data", out)
 	}
 }
 
@@ -3594,12 +3285,12 @@ func TestEveryStartSaysThatAChangedSeedIsNotInForce(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	const line = "the seed of this program is saved and is NOT in force"
+	const line = "a version from z0 is saved and is NOT in force"
 	from := 0
 	start := func(rows string) string { // what the start says of the seed, "" for nothing
 		t.Helper()
 		table, _ := json.Marshal([]map[string]any{{"name": "alphas", "resource": "alpha", "table": tableOf(rows)}})
-		if _, errs, err := ownerStart(t, u, "ann", WithSeed(table)); err != nil {
+		if _, errs, err := ownerStart(t, u, "ann", FixtureTables(table)); err != nil {
 			t.Fatalf("%v %s", err, errs)
 		}
 		out := logs.String()[from:]
@@ -3623,7 +3314,7 @@ func TestEveryStartSaysThatAChangedSeedIsNotInForce(t *testing.T) {
 		said := start(changed)
 		draft := oneText(t, u, `SELECT v.id::text FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha' ORDER BY v.created_at DESC LIMIT 1`)
 		active := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'alpha'`)
-		for _, want := range []string{"level=WARN", "table=alpha", "version=" + draft, "in_force=" + active, "the older version in force still holds", "make the database again", "an owner activates"} {
+		for _, want := range []string{"level=WARN", "table=alpha", "version=" + draft, "in_force=" + active, "the older version in force still holds", "z0's table", "replaces yours", "do nothing to keep yours"} {
 			if !strings.Contains(said, want) {
 				t.Errorf("%s does not say %q: %s", c, want, said)
 			}
@@ -3647,6 +3338,16 @@ func TestEveryStartSaysThatAChangedSeedIsNotInForce(t *testing.T) {
 	if said := start(changed); said != "" {
 		t.Errorf("after ann put her own version in force: %s", said)
 	}
+	// The current version is an edit. If an earlier one records added rows,
+	// a different draft must not be offered.
+	exec(t, u, `UPDATE decision_versions SET reason = 'put in force by the start; rows added by the seed entry a'
+		WHERE id = (SELECT id FROM decision_versions WHERE decision_id = '`+alpha+`' ORDER BY created_at LIMIT 1)`)
+	if said := start(strings.Replace(first, `"key":"`, `"key":"later-`, 1)); said != "" {
+		t.Errorf("the start offered to replace the edit: %s", said)
+	}
+	if n := countOf(t, u, "SELECT count(*) FROM decision_versions WHERE decision_id=$1", alpha); n != 3 {
+		t.Errorf("the start left %d versions, want the original, the draft and the edit", n)
+	}
 }
 
 // A handler that finds no row is told why: the table in force lacks it, or no table is in force; and which version waits, when one does.
@@ -3661,11 +3362,11 @@ func TestTheStartSaysWhyAHandlerHasNoRow(t *testing.T) {
 		}
 		return err.Error()
 	}
-	const has, write = `the handler "writer" has no row: `, `; write one for $request.handler = "writer"`
+	const has, write = `the handler "writer" has no row: `, `; an owner chooses the rule on the screen, over the API or over MCP`
 	people := `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]`
 	seed := func(rows string) Option {
 		table, _ := json.Marshal([]map[string]any{{"name": "alphas", "resource": "alpha", "table": tableOf(rows)}})
-		return WithSeed(table)
+		return FixtureTables(table)
 	}
 	waits := func(u string) string {
 		return write + " (the newest version of the table, " + oneText(t, u, `SELECT v.id::text FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'alpha' ORDER BY v.created_at DESC LIMIT 1`) +
@@ -3722,7 +3423,7 @@ func TestTheRowOfANewHandlerTakesTwoReleases(t *testing.T) {
 		})
 	}
 	start := func(opts ...Option) (*App, error) {
-		a, _, err := ownerStart(t, u, "ann", append(opts, WithSeed(first))...)
+		a, _, err := ownerStart(t, u, "ann", append(opts, FixtureTables(first))...)
 		return a, err
 	}
 	before, err := start()
@@ -3833,7 +3534,7 @@ type Trunk struct{ Hamper }
 // place. The table of a Trunk has none that may be left out, and refuses what no row allows with the row default.
 func TestEachMemberOfATableDoesWhatThePageSays(t *testing.T) {
 	t.Parallel()
-	_, ts := postgresApp(t, []Interface{Hamper{}, Trunk{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed([]byte(`[
+	_, ts := postgresApp(t, []Interface{Hamper{}, Trunk{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables([]byte(`[
 		{"name": "hampers", "resource": "hamper", "table": {
 			"hit": "PRIORITY",
 			"outputs": [{"name": "effect", "values": ["deny", "allow"]}, {"name": "fields", "type": "list"}],
@@ -3866,7 +3567,7 @@ func TestEachMemberOfATableDoesWhatThePageSays(t *testing.T) {
 
 // ---- seed_twice ----
 
-// WithSeed may be given more than once (the app and a module that keeps a resource of its own): the entries are taken in the
+// The modules give one document each. Their entries are taken in the
 // order given; a resource or a name seeded twice stops the start (exit 2) naming both entries.
 
 var seedSchemas = []Interface{Lobby{}, Mailing{}}
@@ -3894,10 +3595,10 @@ func seededOn(t *testing.T, store string, opts ...Option) (*App, string) {
 	return a, u
 }
 
-// Two WithSeed, one resource each: both tables are in force after the start, the second does not drop the first.
+// Two Rules, one resource each: both tables are in force after the start, the second does not drop the first.
 func TestSeedTwiceConcatenated(t *testing.T) {
 	t.Parallel()
-	a, _ := seededOn(t, "postgres", WithSeed(lobbySeed(anyoneCreates)), WithSeed(mailingSeed(anyoneCreates)))
+	a, _ := seededOn(t, "postgres", FixtureTables(lobbySeed(anyoneCreates)), FixtureTables(mailingSeed(anyoneCreates)))
 	ann := Principal{Actor: "ann", Kind: KindPerson}
 	for _, resource := range []string{"lobby", "mailing"} {
 		ask := Request{Resource: resource, Op: OpCreate, New: map[string]any{"title": "x"}}
@@ -3907,14 +3608,13 @@ func TestSeedTwiceConcatenated(t *testing.T) {
 	}
 }
 
-// What `z0 generate dir/...` writes is a []Option of one WithSeed per module seed file: two module files that seed one resource stop the
-// start, and the error names both entries ("WithSeed i, entry k", the i-th comment of the generated Seed).
+// Two documents with a table of one resource stop the start. The error names both entries.
 func TestSeedOfTwoModulesSameResource(t *testing.T) {
 	t.Parallel()
 	again := []byte(strings.Replace(string(lobbySeed(anyoneCreates)), `"lobbies"`, `"lobbies-b"`, 1))
-	seed := []Option{WithSeed(lobbySeed(anyoneCreates)), WithSeed(again)}
+	seed := []Option{FixtureTables(lobbySeed(anyoneCreates)), FixtureTables(again)}
 	_, err := pgNew(t, seedSchemas, seed...)
-	if err == nil || !strings.Contains(err.Error(), "WithSeed 1, entry 1") || !strings.Contains(err.Error(), "WithSeed 2, entry 1") {
+	if err == nil || !strings.Contains(err.Error(), "Rules 1, entry 1") || !strings.Contains(err.Error(), "Rules 2, entry 1") {
 		t.Fatalf("err = %v", err)
 	}
 }
@@ -3929,8 +3629,8 @@ func TestSeedSameResourceTwice(t *testing.T) {
 		opts []Option
 		want []string
 	}{
-		"a resource": {[]Option{WithSeed(lobbySeed(anyoneCreates)), WithSeed(again)}, []string{`"lobby"`, `"lobbies"`, `"lobbies-again"`, "WithSeed 1", "WithSeed 2"}},
-		"a name":     {[]Option{WithSeed(lobbySeed(anyoneCreates)), WithSeed(sameName)}, []string{`"lobbies"`, `"lobby"`, `"mailing"`, "WithSeed 1", "WithSeed 2"}},
+		"a resource": {[]Option{FixtureTables(lobbySeed(anyoneCreates)), FixtureTables(again)}, []string{`"lobby"`, `"lobbies"`, `"lobbies-again"`, "Rules 1", "Rules 2"}},
+		"a name":     {[]Option{FixtureTables(lobbySeed(anyoneCreates)), FixtureTables(sameName)}, []string{`"lobbies"`, `"lobby"`, `"mailing"`, "Rules 1", "Rules 2"}},
 	} {
 		if _, err := pgNew(t, seedSchemas, c.opts...); err == nil {
 			t.Errorf("%s: New started", name)
@@ -3943,7 +3643,7 @@ func TestSeedSameResourceTwice(t *testing.T) {
 		}
 		for _, args := range [][]string{{"serve"}, {"ddl"}, {"init", "--owner", "ann"}} {
 			var o, e syncBuffer
-			if code := run(context.Background(), args, pgEnv(t, seedSchemas), nil, &o, &e, seedSchemas, c.opts...); code != 2 || !strings.Contains(e.String(), "WithSeed") {
+			if code := run(context.Background(), args, pgEnv(t, seedSchemas), nil, &o, &e, seedSchemas, c.opts...); code != 2 || !strings.Contains(e.String(), "Rules") {
 				t.Errorf("%s, %v: exit %d, %q", name, args, code, e.String())
 			}
 		}
@@ -4032,7 +3732,7 @@ func TestUnstoredHasNoTableNoRouteNoPath(t *testing.T) {
 	if code != 0 || strings.Contains(ddl, `"lobbies"`) || !strings.Contains(ddl, `"mailings"`) {
 		t.Errorf("ddl: exit %d, %s\n%s", code, e, ddl)
 	}
-	a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, WithSeed(lobbySeed(anyoneCreates)))
+	a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, FixtureTables(lobbySeed(anyoneCreates)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -4131,7 +3831,7 @@ func TestUnstoredIsJudgedByItsTable(t *testing.T) {
 	t.Parallel()
 	ask := Request{Resource: "lobby", Op: OpCreate, New: map[string]any{"title": "x"}}
 	ann := Principal{Actor: "ann", Kind: KindPerson}
-	for name, opts := range map[string][]Option{"a row": {WithSeed(lobbySeed(anyoneCreates))}, "no table": nil} {
+	for name, opts := range map[string][]Option{"a row": {FixtureTables(lobbySeed(anyoneCreates))}, "no table": nil} {
 		a, err := pgNew(t, []Interface{Lobby{}, Mailing{}}, opts...)
 		if err != nil {
 			t.Fatal(err)
@@ -4248,7 +3948,7 @@ func (VerPoke) Hook() Hook {
 // withOpenVerPoke opens ver_poke to every request.
 func withOpenVerPoke() Option {
 	b, _ := json.Marshal([]map[string]any{{"name": "allow-ver_poke", "resource": "ver_poke", "table": tableOf("[" + allowRow + "]")}})
-	return WithSeed(b)
+	return FixtureTables(b)
 }
 
 // verEnv is one app of a test, served for one kind, with the person ann.
@@ -4282,7 +3982,7 @@ func noActivate() []Option {
 		ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": tableOf(rows)})
 	}
 	b, _ := json.Marshal(ts)
-	return []Option{WithSeed(b)}
+	return []Option{FixtureTables(b)}
 }
 
 func (e *verEnv) do(method, path, body string, h ...string) (int, string) {
@@ -4609,7 +4309,7 @@ func TestActivateIsJudgedByTheParentsTable(t *testing.T) {
 	owner, bob := Principal{Actor: tableOwner, Kind: KindPerson}, Principal{Actor: "bob", Kind: KindPerson}
 	table := map[string]any{"hit": "FIRST", "outputs": []any{map[string]any{"name": "n", "type": "int"}}, "default": map[string]any{"n": 7}, "rows": []any{}}
 	var d, v, nd, nv string
-	if err := Do(ctx, As(owner), func(tx Tx) error {
+	if err := Do(ctx, byRequest(owner), func(tx Tx) error {
 		rec, err := tx.Create("decision", map[string]any{"name": "judged"})
 		if err != nil {
 			return err
@@ -4624,7 +4324,7 @@ func TestActivateIsJudgedByTheParentsTable(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if err := Do(ctx, As(owner), func(tx Tx) error { // a record is written once in a Do: the versions are made in another
+	if err := Do(ctx, byRequest(owner), func(tx Tx) error { // a record is written once in a Do: the versions are made in another
 		rec, err := tx.Create("decision_version", map[string]any{"decision_id": d, "table": table})
 		if err != nil {
 			return err
@@ -4637,7 +4337,7 @@ func TestActivateIsJudgedByTheParentsTable(t *testing.T) {
 		t.Fatal(err)
 	}
 	activate := func(who Principal, parent, version string) error {
-		return Do(ctx, As(who), func(tx Tx) error {
+		return Do(ctx, byRequest(who), func(tx Tx) error {
 			_, err := tx.Action("decision", parent, "activate", map[string]any{"active_version_id": version})
 			return err
 		})
@@ -4693,7 +4393,7 @@ var (
 
 // module is the option of a plugin that brings schemas, the seed entries tables and a handler with needs.
 func module(name string, schemas []Interface, needs []Need, tables ...string) Option {
-	_, o := WithPlugin(Plugin{Name: name, Schemas: schemas, Seed: []byte("[" + strings.Join(tables, ",") + "]"), Handler: Handler{Needs: needs}})
+	_, o := WithPlugin(Plugin{Name: name, Schemas: schemas, Rules: platform.Of([]byte("[" + strings.Join(tables, ",") + "]")), Handler: Handler{Needs: needs}})
 	return o
 }
 
@@ -4716,7 +4416,7 @@ func knownDDL(t *testing.T) string {
 	t.Helper()
 	ddl := crewDDL(t)
 	from := strings.Index(ddl, `CREATE TABLE "z0_known"`)
-	return ddl[from:from+strings.Index(ddl[from:], ";")+1] + "\nALTER TABLE approval_requests ADD " + sealedApprovals.FindString(ddl) + ";"
+	return ddl[from:from+strings.Index(ddl[from:], ";")+1] + "\nALTER TABLE approval_requests ADD " + sealedApprovals.FindString(ddl) + ";\nALTER TABLE decision_versions ADD COLUMN template jsonb;"
 }
 
 // sealedApprovals is the check of the seals of core's approval_requests in the DDL.
@@ -4894,7 +4594,7 @@ func TestAModuleThatIsAddedStartsWithItsTablesInForce(t *testing.T) {
 	isBerths(t, "installed", u, noCrew)
 	was := inForceOf(t, u, "harbour")
 	started := 0
-	_, plug := WithPlugin(Plugin{Name: "crew", Schemas: []Interface{Sailor{}, Lookout{}}, Seed: []byte("[" + sailorTable + "," + lookoutTable + "]"),
+	_, plug := WithPlugin(Plugin{Name: "crew", Schemas: []Interface{Sailor{}, Lookout{}}, Rules: platform.Of([]byte("[" + sailorTable + "," + lookoutTable + "]")),
 		Handler: Handler{Needs: []Need{{"sailor", OpCreate}, {"lookout", OpPatch}}}, Start: func(context.Context) error { started++; return nil }})
 	a, err := port(t, u, "ann", []Interface{Harbour{}}, seedOf(firstTable("harbour", "app-changed", "")), plug)
 	if err != nil {
@@ -5060,24 +4760,6 @@ func TestWhatTheOwnersDidStays(t *testing.T) {
 	}
 }
 
-// Only the table of the module that declares the resource, or the application's, goes in force; the application's own new resource starts closed.
-// Law: FirstRules.own_only
-func TestATableOfAnotherModuleIsADraft(t *testing.T) {
-	t.Parallel()
-	u := fromDDL(t, crewDDL(t))
-	runs(t, u).Close()
-	runs(t, u, module("crew", []Interface{Sailor{}}, nil), module("fleet", nil, nil, sailorTable))
-	isBerths(t, "a table of another module", u, "harbour=app-harbour* sailor=closed* lookout=none")
-	if _, err := port(t, u, "ann", []Interface{Harbour{}, Lookout{}}, seedOf(harbourTable, lookoutTable)); err != nil {
-		t.Fatal(err)
-	}
-	isBerths(t, "a new resource of the application", u, "harbour=app-harbour* sailor=closed* lookout=closed*")
-}
-
-// fleet is a module that declares nothing and gives a table for what is another's: the application's harbour, the module crew's sailor, and the decisions and
-// the flows of core.
-func fleet(entries ...string) Option { return module("fleet", nil, nil, entries...) }
-
 var fleetTables = []string{firstTable("harbour", "fleet-harbour", ""), firstTable("sailor", "fleet-sailor", ""), firstTable("decision", "fleet-decision", ""), firstTable("flow", "fleet-flow", "")}
 
 // ruling is the key of the first row in force of resource, "none" when nothing is.
@@ -5103,287 +4785,14 @@ func installs(t *testing.T, u, way string, opts ...Option) error {
 	return err
 }
 
-// At the first install a plugin opens its own resources alone: its table for one of the application, of another plugin or of core is a draft, whichever way the
-// application is installed, and core's own tables stand. The application's own tables go in force for all of them.
-// Law: FirstRules.foreign_at_install
-func TestAFirstInstallOpensNothingThatIsNotThePluginsOwn(t *testing.T) {
-	t.Parallel()
-	for _, way := range []string{"start", "init", "no owner"} {
-		for _, own := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, with the application's tables %t", way, own), func(t *testing.T) {
-				t.Parallel()
-				opts := []Option{fleet(fleetTables...), crew(nil, lookoutTable)}
-				want, core, drafts := "harbour=closed* sailor=closed* lookout=crew-lookout*", map[string]string{"decision": "a-person-confirms", "flow": "a-person-confirms"}, 1
-				if way == "no owner" {
-					core = map[string]string{"decision": "none", "flow": "none"}
-				}
-				if own {
-					app := []string{harbourTable, firstTable("sailor", "app-sailor", ""), firstTable("decision", "app-decision", ""), firstTable("flow", "app-flow", "")}
-					opts = append(opts, seedOf(app...))
-					want, core, drafts = "harbour=app-harbour* sailor=app-sailor* lookout=crew-lookout*", map[string]string{"decision": "app-decision", "flow": "app-flow"}, 0
-				}
-				u := fromDDL(t, crewDDL(t))
-				if err := installs(t, u, way, opts...); err != nil {
-					t.Fatal(err)
-				}
-				look := func(when string) {
-					t.Helper()
-					isBerths(t, when, u, want)
-					for r, key := range core {
-						if got := ruling(t, u, r); got != key {
-							t.Errorf("%s: the table of %s in force: %s, want %s", when, r, got, key)
-						}
-					}
-					for _, r := range []string{"harbour", "sailor", "decision", "flow"} {
-						if n := draftsOf(t, u, r); n != drafts {
-							t.Errorf("%s: %d drafts of %s, want %d", when, n, r, drafts)
-						}
-					}
-					if drafts > 0 {
-						if keys, reason := tableOfIn(t, u, "sailor", "draft"); keys != `["fleet-sailor"]` || !strings.Contains(reason, `the plugin "fleet" gives it`) {
-							t.Errorf("%s: the draft: rows %s, reason %q", when, keys, reason)
-						}
-					}
-				}
-				look("installed")
-				again := "start"
-				if way == "no owner" {
-					again = way
-				}
-				writesNothing(t, u, func() { // start_again
-					if err := installs(t, u, again, opts...); err != nil {
-						t.Error(err)
-					}
-				})
-				look("a later start")
-			})
-		}
-	}
-}
-
-// On an application that runs, a start with the plugin and a hand-over open nothing for it either: core's own tables are put back for the new owners, with the
-// rows that an entry of the application adds to them.
-// Law: FirstRules.own_only
-func TestAPluginThatIsAddedTakesNoPlaceOfCores(t *testing.T) {
-	t.Parallel()
-	for _, owner := range []string{"ann", "bob"} {
-		for _, own := range []bool{false, true} {
-			t.Run(fmt.Sprintf("%s, with the application's tables %t", owner, own), func(t *testing.T) {
-				t.Parallel()
-				u := fromDDL(t, crewDDL(t))
-				opts := []Option{fleet(fleetTables...), crew(nil, lookoutTable)}
-				sailor, flow, decision := "closed", "a-person-confirms", "a-person-confirms"
-				app := seedOf(extendEntry("more-flows", "flow", listRow("added")))
-				if own {
-					app = seedOf(firstTable("flow", "app-flow", ""))
-					opts = append(opts, seedOf(firstTable("sailor", "app-sailor", "")))
-					sailor, flow = "app-sailor", "app-flow"
-				}
-				runs(t, u, app).Close()
-				was := map[string]string{"decision": inForceOf(t, u, "decision"), "flow": inForceOf(t, u, "flow")}
-				handedTo(t, u, owner, append(opts, app)...)
-				isBerths(t, "the start with the plugin", u, "harbour=app-harbour* sailor="+sailor+"* lookout=crew-lookout*")
-				for r, want := range map[string]string{"decision": decision, "flow": flow} {
-					if got := ruling(t, u, r); got != want {
-						t.Errorf("the table of %s in force: %s, want %s", r, got, want)
-					}
-					if moved := inForceOf(t, u, r) != was[r]; moved != (owner == "bob") {
-						t.Errorf("the version of %s in force moved: %t", r, moved)
-					}
-				}
-				if n := holding(t, u, "added"); !own && n != 1 {
-					t.Errorf("%d tables in force with the row added to core's, want 1", n)
-				}
-			})
-		}
-	}
-}
-
-// A Need that a table of another plugin alone would meet refuses the first install, by the start and by init --owner, with nothing written, and the words name
-// the plugin, its entry and the cure; check foresees it. An entry that extends that table is no cure. A table of the application's, or of the plugin that
-// declares the resource, is.
-// Law: FirstRules.foreign_need_refused
-func TestATableOfAnotherPluginMeetsNoNeed(t *testing.T) {
-	t.Parallel()
-	sailors := fleet(firstTable("sailor", "fleet-sailor", ""))
-	extends := seedOf(harbourTable, extendEntry("more-sailors", "sailor", `{"key":"any","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`))
-	u := fromDDL(t, crewDDL(t))
-	for name, opts := range map[string][]Option{"the table alone": {seedOf(harbourTable), sailors, crew(crewNeeds, lookoutTable)}, "with an extend": {extends, sailors, crew(crewNeeds, lookoutTable)}} {
-		for _, way := range []string{"start", "init"} {
-			writesNothing(t, u, func() {
-				err := installs(t, u, way, opts...)
-				for _, want := range []string{`the handler "crew" has no row`, "no table of sailor is in force", `the table of sailor is given by the plugin "fleet" (its entry "sailors")`,
-					"which does not declare the resource, so it is a draft", "a whole table that has the row, in z0.WithSeed", `an entry marked "extend" does not help`, "nothing of it is written"} {
-					if err == nil || !strings.Contains(err.Error(), want) {
-						t.Errorf("%s, %s: %v, want %q", name, way, err, want)
-					}
-				}
-			})
-		}
-		if code, found, _ := look(t, u, "ann", []Interface{Harbour{}}, opts...); code != 1 || len(found) != 1 || !strings.Contains(found[0], "no table of sailor is in force") {
-			t.Errorf("%s: check: %d %q", name, code, found)
-		}
-	}
-	for name, opts := range map[string][]Option{
-		"app-sailor":  {seedOf(harbourTable, firstTable("sailor", "app-sailor", "")), sailors, crew(crewNeeds, lookoutTable)}, // Law: FirstRules.app_table_repairs
-		"crew-sailor": {seedOf(harbourTable), crew(crewNeeds, sailorTable, lookoutTable)},
-	} {
-		u := fromDDL(t, crewDDL(t))
-		if err := installs(t, u, "start", opts...); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		isBerths(t, name, u, "harbour=app-harbour* sailor="+name+"* lookout=crew-lookout*")
-	}
-	// check and the start agree, with an owner and with none, and where nothing needs the resource
-	for _, owner := range []string{"ann", ""} {
-		for want, needs := range [][]Need{nil, crewNeeds} {
-			u := fromDDL(t, crewDDL(t))
-			opts := []Option{seedOf(harbourTable), sailors, crew(needs, lookoutTable)}
-			code, found, errs := look(t, u, owner, []Interface{Harbour{}}, opts...)
-			_, err := port(t, u, owner, []Interface{Harbour{}}, opts...)
-			if code != want || (err == nil) != (code == 0) {
-				t.Errorf("owner %q, %d needs: check says %d %q %s, and the start: %v", owner, len(needs), code, found, errs, err)
-			}
-		}
-	}
-	// on an application that runs the plugin that is new is refused with the same words
-	runs(t, u).Close()
-	writesNothing(t, u, func() {
-		turnedAway(t, u, "ann", []string{`given by the plugin "fleet"`, "z0.WithSeed"}, sailors, crew(crewNeeds, lookoutTable))
-	})
-}
-
-// Core's table beside a plugin's for one of its resources: a Need that only the plugin's would meet is refused where core's goes in force, at the first install, by
-// init --owner and at a hand-over of an application that has the plugin's in force, and where there is no owner. The words name the plugin, its entry and the
-// cure, and check says them too. The entry marked extend is the cure, and so is a table of the application's.
-// Law: FirstRules.foreign_need_refused
-func TestAPluginsTableOfCoreMeetsNoNeed(t *testing.T) {
-	t.Parallel()
-	row := `{"key":"fleet","when":{"field":"$request.handler","eq":"fleet"},"then":{"effect":"allow"}}`
-	needy := func(entry string) Option { return module("fleet", nil, []Need{{"flow", OpCreate}}, entry) }
-	theirs, wide := firstTableOf("flow", row), firstTableOf("flow", allowRow)
-	wants := []string{`the table that the plugin "fleet" gives for flow (its entry "flows") is a draft`, `mark the entry "extend": true`, "a whole table in z0.WithSeed"}
-	owned := append([]string{`the handler "fleet" has no row: no row of the table of flow admits it to create`}, wants...)
-	alone := append([]string{"no table of flow is in force", "declare one that was never declared"}, wants...)
-	refused := func(when, u, way, owners string, wants []string, opts ...Option) {
-		t.Helper()
-		writesNothing(t, u, func() {
-			var err error
-			if way == "init" {
-				err = installs(t, u, way, opts...)
-			} else {
-				_, err = port(t, u, owners, []Interface{Harbour{}}, opts...)
-			}
-			for _, want := range append(wants, "nothing of it is written") {
-				if err == nil || !strings.Contains(err.Error(), want) {
-					t.Errorf("%s: %v, want %q", when, err, want)
-				}
-			}
-		})
-		if way == "init" {
-			return
-		}
-		code, found, _ := look(t, u, owners, []Interface{Harbour{}}, opts...)
-		if code != 1 || len(found) != 1 || !strings.Contains(found[0], wants[len(wants)-1]) || !strings.Contains(found[0], `the plugin "fleet"`) {
-			t.Errorf("%s: check: %d %q", when, code, found)
-		}
-	}
-	u := fromDDL(t, crewDDL(t))
-	program := func(entry string) []Option { return []Option{seedOf(harbourTable), crew(nil), needy(entry)} }
-	refused("a first install", u, "start", "ann", owned, program(theirs)...)
-	refused("init --owner", u, "init", "ann", owned, program(theirs)...)
-	refused("no owner", u, "start", "", alone, program(theirs)...)
-	for name, opts := range map[string][]Option{
-		"an extend":                    program(extendEntry("flows", "flow", row)),
-		"a table of the application's": append(program(theirs), seedOf(wide)),
-	} {
-		u := fromDDL(t, crewDDL(t))
-		if err := installs(t, u, "start", opts...); err != nil {
-			t.Errorf("%s: %v", name, err)
-		}
-	}
-
-	runs(t, u, crew(nil), fleet(theirs)).Close()
-	exec(t, u, `UPDATE decisions d SET active_version_id = v.id FROM decision_versions v WHERE v.decision_id = d.id AND d.resource = 'flow' AND v."table"::text LIKE '%"fleet"%'`) // as v0.8.0 left it
-	runs(t, u, crew(nil), needy(theirs)).Close()
-	if code, found, _ := look(t, u, "ann", []Interface{Harbour{}}, program(theirs)...); code != 0 {
-		t.Errorf("the owners of before: check: %d %q", code, found)
-	}
-	refused("a hand-over", u, "start", "bob", owned, program(theirs)...)
-	if got := ruling(t, u, "flow"); got != "fleet" {
-		t.Errorf("after the refused hand-over %s is in force", got)
-	}
-}
-
-// Two plugins that give a table for one resource are refused, that of the plugin which declares it among them: the words name both entries and the cure an
-// application has that wrote neither, a whole table of its own.
-// Law: FirstRules.app_table_repairs
-func TestATableBesideThatOfTheDeclaringPluginIsRefused(t *testing.T) {
-	t.Parallel()
-	u := fromDDL(t, crewDDL(t))
-	both := []Option{crew(crewNeeds, sailorTable, lookoutTable), fleet(strings.Replace(firstTable("sailor", "fleet-sailor", ""), `"sailors"`, `"fleet-sailors"`, 1))}
-	writesNothing(t, u, func() {
-		turnedAway(t, u, "ann", []string{`"sailor" is seeded twice`, `"sailors"`, `"fleet-sailors"`, "a whole table of the application's own, in z0.WithSeed"}, both...)
-	})
-	runs(t, u, append(both, seedOf(firstTable("sailor", "app-sailor", "")))...)
-	isBerths(t, "with the application's table", u, "harbour=app-harbour* sailor=app-sailor* lookout=crew-lookout*")
-}
-
-// What a first install left as a draft waits for an owner: a table the application gives later is a draft too, and the version an owner puts in force stays over
-// later starts. The owners may, for the decisions are ruled by core's table.
-// Law: FirstRules.foreign_draft_waits
-func TestADraftOfAnotherPluginWaitsForAnOwner(t *testing.T) {
-	t.Parallel()
-	u := fromDDL(t, crewDDL(t))
-	guest := func() []Option { return []Option{fleet(fleetTables...), crew(nil, lookoutTable)} }
-	theirs := func() Option { return seedOf(firstTable("sailor", "app-sailor", "")) }
-	runs(t, u, guest()...).Close()
-	draft := oneText(t, u, `SELECT v.id::text FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'sailor'`)
-	a := runs(t, u, append(guest(), theirs())...)
-	isBerths(t, "a later table of the application", u, "harbour=app-harbour* sailor=closed* lookout=crew-lookout*")
-	if n := draftsOf(t, u, "sailor"); n != 2 {
-		t.Errorf("%d drafts of sailor, want the plugin's and the application's", n)
-	}
-	activateBy(t, a, oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'sailor'`), draft)
-	a.Close()
-	for _, opts := range [][]Option{append(guest(), theirs()), guest()} {
-		runs(t, u, opts...).Close()
-		isBerths(t, "after an owner activated it", u, "harbour=app-harbour* sailor=fleet-sailor* lookout=crew-lookout*")
-	}
-
-	// with no owner the draft is a decision, so the next start is no first install any more: the application's table is a draft, for the start that declares an
-	// owner too, who then puts it in force
-	u = fromDDL(t, crewDDL(t))
-	closed := []Option{fleet(firstTable("sailor", "fleet-sailor", "")), crew(nil)}
-	for _, c := range []struct {
-		way  string
-		opts []Option
-	}{{"no owner", closed}, {"no owner", append(closed, theirs())}, {"start", append(closed, theirs())}, {"start", append(closed, theirs())}} {
-		if err := installs(t, u, c.way, c.opts...); err != nil {
-			t.Fatal(err)
-		}
-		isBerths(t, c.way, u, "harbour=none* sailor=closed* lookout=none*")
-	}
-	a, err := port(t, u, "ann", []Interface{Harbour{}}, append(closed, theirs())...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	activateBy(t, a, oneText(t, u, `SELECT id::text FROM decisions WHERE resource = 'sailor'`), oneText(t, u, `SELECT v.id::text FROM decision_versions v WHERE v."table"::text LIKE '%app-sailor%'`))
-	a.Close()
-	if err := installs(t, u, "start", append(closed, theirs())...); err != nil {
-		t.Fatal(err)
-	}
-	isBerths(t, "after the owner activated it", u, "harbour=none* sailor=app-sailor* lookout=none*")
-}
-
 // An application of a release that put such a table in force at its first install keeps it: a start writes nothing. A hand-over moves core's resources alone,
 // whose tables are core's own again.
-// Law: FirstRules.upgrade_same
+// Law: FirstRules.seed_away
 func TestAnUpgradeKeepsATableOfAnotherPlugin(t *testing.T) {
 	t.Parallel()
 	u := fromDDL(t, crewDDL(t))
-	all := func() []Option { return []Option{fleet(fleetTables...), crew(nil, lookoutTable)} }
-	if err := installs(t, u, "start", all()...); err != nil {
+	all := func() []Option { return []Option{crew(nil, lookoutTable)} }
+	if err := installs(t, u, "start", seedOf(fleetTables...), crew(nil, lookoutTable)); err != nil {
 		t.Fatal(err)
 	}
 	// as v0.8.0 left it: every table of the program in force, and none beside it
@@ -5410,150 +4819,6 @@ func TestAnUpgradeKeepsATableOfAnotherPlugin(t *testing.T) {
 	}
 }
 
-// What else a start does by the tables of the program it does by the application's and the declaring plugin's: the account of an owner and the first record of a
-// resource are refused where another plugin's table alone would admit them, and a flow of the seed that calls the resource is a draft. A hand-over judges the
-// new owner's account so too, by a table that was in force before and is not put there again.
-// Law: FirstRules.own_only
-func TestNothingIsJudgedByATableOfAnotherPlugin(t *testing.T) {
-	t.Parallel()
-	const record = `{"name":"first","resource":"sailor","record":{"n":"x"}}`
-	mates := func(table string) Option {
-		_, o := WithPlugin(Plugin{Name: "crew", Schemas: []Interface{Sailor{}, Lookout{}}, Seed: []byte("[" + table + "]"),
-			OwnerKey: func(o string) (string, error) { return o, nil },
-			OwnerResolve: func(tx Tx, key string) (string, error) {
-				rec, err := tx.Create("sailor", map[string]any{"n": key})
-				id, _ := rec["id"].(string)
-				return id, err
-			}})
-		return o
-	}
-	for name, c := range map[string]struct {
-		crew func(table string) Option
-		seed string
-	}{
-		"the account of an owner": {mates, harbourTable},
-		"a first record":          {func(table string) Option { return crew(nil, table) }, harbourTable + "," + record},
-	} {
-		u := fromDDL(t, crewDDL(t))
-		writesNothing(t, u, func() {
-			if err := installs(t, u, "start", seedOf(c.seed), c.crew(lookoutTable), fleet(sailorTable)); err == nil || !strings.Contains(err.Error(), "forbidden") {
-				t.Errorf("%s by the table of another plugin: %v, want it refused", name, err)
-			}
-		})
-		if err := installs(t, u, "start", seedOf(c.seed), c.crew(sailorTable)); err != nil {
-			t.Errorf("%s by the plugin's own: %v", name, err)
-		}
-	}
-	u := fromDDL(t, crewDDL(t))
-	if err := installs(t, u, "start", seedOf(harbourTable), mates(sailorTable)); err != nil {
-		t.Fatal(err)
-	}
-	to := func(owner string, opts ...Option) error {
-		_, err := port(t, u, owner, []Interface{Harbour{}}, append(opts, seedOf(harbourTable))...)
-		return err
-	}
-	if err := to("bob", mates(sailorTable)); err != nil {
-		t.Errorf("a hand-over by the plugin's own table: %v", err)
-	}
-	writesNothing(t, u, func() { // the table in force admits cat, and nobody asks it
-		if err := to("cat", mates(lookoutTable), fleet(sailorTable)); err == nil || !strings.Contains(err.Error(), "the owner cat") || !strings.Contains(err.Error(), "forbidden") {
-			t.Errorf("a hand-over by the table of another plugin: %v, want it refused", err)
-		}
-	})
-	for _, own := range []bool{false, true} {
-		u := fromDDL(t, crewDDL(t))
-		opts := []Option{seedOf(harbourTable, flowEntry("reads_sailor", "sailor")), crew(nil, sailorTable)}
-		if !own {
-			opts = []Option{seedOf(harbourTable, flowEntry("reads_sailor", "sailor")), crew(nil, lookoutTable), fleet(sailorTable)}
-		}
-		if err := installs(t, u, "start", opts...); err != nil {
-			t.Fatal(err)
-		}
-		if n := countOf(t, u, `SELECT count(*) FROM flows WHERE active_version_id IS NOT NULL`); (n == 1) != own {
-			t.Errorf("the plugin's own table %t: %d flows in force", own, n)
-		}
-	}
-}
-
-// A start says which plugin gave a table that waits, and which one added rows to a table that is not its own: at the first install, which puts them in force, and
-// when the plugin is added.
-//
-//testhygiene:serial slog.SetDefault: it reads the process log
-func TestAStartSaysWhatAPluginDidToAnothersTable(t *testing.T) {
-	pgtest.Own(t)
-	var logs syncBuffer
-	old := slog.Default()
-	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
-	t.Cleanup(func() { slog.SetDefault(old) })
-	from := 0
-	said := func(what string, wants ...string) {
-		t.Helper()
-		var lines []string
-		for l := range strings.Lines(logs.String()[from:]) {
-			if strings.Contains(l, what) {
-				lines = append(lines, l)
-			}
-		}
-		if len(lines) != len(wants) {
-			t.Fatalf("%q: %d lines, want %d: %q", what, len(lines), len(wants), lines)
-		}
-		for i, want := range wants {
-			for part := range strings.SplitSeq(want, "|") {
-				if !strings.Contains(lines[i], part) {
-					t.Errorf("%q does not say %q", lines[i], part)
-				}
-			}
-		}
-	}
-	const added, waits = "a plugin added rows to the table of a resource that it does not declare", "is saved and is NOT in force"
-	guest := func() Option {
-		return fleet(firstTable("harbour", "fleet-harbour", ""), firstTable("flow", "fleet-flow", ""), extendEntry("fleet-lookouts", "lookout", listRow("theirs")), extendEntry("fleet-runs", "flow_run", listRow("theirs")))
-	}
-	u := fromDDL(t, crewDDL(t))
-	if err := installs(t, u, "start", guest(), crew(nil, lookoutTable)); err != nil {
-		t.Fatal(err)
-	}
-	said(waits, "table=harbour|plugin=fleet entry=harbours|is closed until an owner activates a version", "table=flow |plugin=fleet entry=flows|The version in force still holds|A resource of core has core's own table")
-	if strings.Count(logs.String(), "activates this one") != 1 {
-		t.Error("the owners are told to activate a plugin's table of the flows")
-	}
-	said(added, `resource=lookout plugin=fleet|fleet-lookouts|1 row`, `resource=flow_run plugin=fleet|fleet-runs`)
-	from = len(logs.String())
-	if err := installs(t, u, "start", guest(), crew(nil, lookoutTable)); err != nil {
-		t.Fatal(err)
-	}
-	said(added)
-	from = len(logs.String())
-	if err := installs(t, fromDDL(t, crewDDL(t)), "no owner", fleet(firstTable("harbour", "fleet-harbour", "")), crew(nil, lookoutTable)); err != nil {
-		t.Fatal(err)
-	}
-	said(waits, "table=harbour|plugin=fleet entry=harbours|No owner is declared yet: <app> init --owner OWNER")
-	from = len(logs.String())
-	u = fromDDL(t, crewDDL(t))
-	runs(t, u, crew(nil)).Close()
-	runs(t, u, crew(nil), fleet(firstTable("harbour", "fleet-harbour", ""))).Close() // the application's table replaces it: no draft
-	said(waits)
-	exec(t, u, `UPDATE decisions SET active_version_id = NULL WHERE resource = 'harbour'`)
-	if a, err := port(t, u, "ann", []Interface{Harbour{}}, crew(nil), fleet(firstTable("harbour", "fleet-harbour", ""))); err != nil {
-		t.Fatal(err)
-	} else {
-		putBy(t, a, u, "harbour", firstTable("harbour", "hers", ""))
-		a.Close()
-	}
-	from = len(logs.String())
-	if err := installs(t, u, "start", crew(nil), fleet(firstTable("harbour", "fleet-later", ""))); err != nil {
-		t.Fatal(err)
-	}
-	said(waits, "table=harbour|plugin=fleet|Nothing is to be done to keep that one; if this table is to take its place, an owner activates the version")
-	u = fromDDL(t, crewDDL(t))
-	runs(t, u).Close()
-	from = len(logs.String())
-	runs(t, u, crew(nil, lookoutTable), fleet(extendEntry("fleet-lookouts", "lookout", listRow("theirs")))).Close()
-	said(added, `resource=lookout plugin=fleet|fleet-lookouts`)
-	said("starts with its first table in force", "resource=lookout module=crew")
-}
-
-// problemDetail is the detail of the problem body.
 func problemDetail(t *testing.T, body string) string {
 	t.Helper()
 	var p struct{ Detail string }
@@ -5571,7 +4836,7 @@ func TestAClosedResourceOfAnApplicationWithOwnersNamesNoMissingOwner(t *testing.
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "http://localhost/sailors", nil)
 	a.ServeHTTP(w, r.WithContext(WithActor(r.Context(), "ann")))
-	if got := problemDetail(t, w.Body.String()); w.Code != 403 || !strings.HasPrefix(got, "no rule is in force for sailor") || !strings.HasSuffix(got, "and a person puts it in force") {
+	if got := problemDetail(t, w.Body.String()); w.Code != 403 || !strings.HasPrefix(got, "no rule is in force for sailor") || !strings.HasSuffix(got, "nothing in the code has to change") {
 		t.Errorf("%d %s", w.Code, w.Body)
 	}
 }
@@ -5580,7 +4845,7 @@ func TestAClosedResourceOfAnApplicationWithOwnersNamesNoMissingOwner(t *testing.
 // names its row, as before. Who sends no token cannot tell the two.
 func TestAClosedResourceSaysThatNoRuleIsInForce(t *testing.T) {
 	t.Parallel()
-	const none, plain = "no rule is in force for bare, so every request to it is refused: whoever may write its rules saves a draft of its table (a decision_version), and a person puts it in force", `"detail":"a policy refused the request"`
+	const none, plain = "no rule is in force for bare, so every request to it is refused until an owner chooses in the application who may use it: nothing in the code has to change", `"detail":"a policy refused the request"`
 	verify := func(_ context.Context, tok string) (Principal, error) {
 		return Principal{Actor: tok, Kind: KindPerson, Audience: bothAud}, nil
 	}
@@ -5622,37 +4887,6 @@ func TestAClosedResourceSaysThatNoRuleIsInForce(t *testing.T) {
 }
 
 type ableSailor = Sailor
-
-// A type of the application that embeds the module's and takes its place is the module's resource still.
-// Law: FirstRules.own_only
-func TestAReplacedTypeIsStillTheModules(t *testing.T) {
-	t.Parallel()
-	type Sailor struct{ ableSailor }
-	u := fromDDL(t, crewDDL(t))
-	runs(t, u).Close()
-	if _, err := port(t, u, "ann", []Interface{Harbour{}, Sailor{}}, seedOf(harbourTable), crew(crewNeeds, sailorTable, lookoutTable)); err != nil {
-		t.Fatal(err)
-	}
-	isBerths(t, "a replaced type", u, bothOpen)
-}
-
-// The application's table of a module's resource takes the place of the module's, which is no version at all: on a running application, on a start
-// after it, and at a first install.
-// Law: FirstRules.app_table_meant
-func TestTheApplicationsTableTakesTheModulesPlace(t *testing.T) {
-	t.Parallel()
-	added, installed := fromDDL(t, crewDDL(t)), fromDDL(t, crewDDL(t))
-	runs(t, added).Close()
-	for name, u := range map[string]string{"added": added, "installed": installed} {
-		for range 2 {
-			runs(t, u, seedOf(noTable("sailor", "app-shut")), crew(nil, sailorTable, lookoutTable)).Close()
-			isBerths(t, name, u, "harbour=app-harbour* sailor=app-shut* lookout=crew-lookout*")
-			if n := savedOf(t, u, "sailor"); n != 1 {
-				t.Errorf("%s: %d versions of the table of sailor, want the application's alone", name, n)
-			}
-		}
-	}
-}
 
 // A Need on a resource that is new here and that no table of the start meets refuses it with nothing written, so the repaired module is as new.
 // Law: FirstRules.refused_then_repaired
@@ -5719,7 +4953,7 @@ func TestAFirstInstallMeetsEveryNeed(t *testing.T) {
 					code := run(t.Context(), []string{"init", "--owner", "ann"}, envOf("DATABASE_URL", u), nil, &o, &e, []Interface{Harbour{}}, seedOf(harbourTable), crew(crewNeeds, tables...))
 					return code, e.String()
 				}
-				wants := []string{`the handler "crew" has no row`, "nothing of it is written", "this is the first install", "give sailor a table"}
+				wants := []string{`the handler "crew" has no row`, "nothing of it is written", "the first install has no row", "check the versions of z0"}
 				writesNothing(t, u, func() {
 					if !byInit {
 						turnedAway(t, u, "ann", wants, crew(crewNeeds, lookoutTable))
@@ -5908,7 +5142,7 @@ func TestAStartThatReadBeforeAnOwnerClosedDoesNotOpen(t *testing.T) {
 		if strings.Contains(u, "?") {
 			sep = "&"
 		}
-		_, err := port(t, u+sep+"application_name=second", "ann", []Interface{Harbour{}}, seedOf(harbourTable), crew(crewNeeds, sailorTable, lookoutTable, flowEntry("reads_harbour", "harbour")))
+		_, err := port(t, u+sep+"application_name=second", "ann", []Interface{Harbour{}}, seedOf(harbourTable), crew(crewNeeds, sailorTable, lookoutTable, flowEntry("reads_sailor", "sailor")))
 		second <- err
 	}()
 	eventually(t, "the second start waits at its first write", func() bool {
@@ -5956,7 +5190,7 @@ func TestAStartSaysWhatItOpenedOnce(t *testing.T) {
 	exec(t, u, `CREATE SEQUENCE runs`, `CREATE FUNCTION again() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 		IF nextval('runs') = 1 THEN RAISE EXCEPTION 'run again' USING ERRCODE = '40001'; END IF; RETURN NULL; END $$`,
 		`CREATE TRIGGER again AFTER INSERT ON z0_known FOR EACH STATEMENT EXECUTE FUNCTION again()`)
-	const replaced, declared = "takes the place of the module's", "the owners are declared"
+	const declared = "the owners are declared"
 	changed := seedOf(firstTable("harbour", "app-changed", ""), flowEntry("reads_sailor", "sailor"))
 	if _, err := port(t, u, "ann", []Interface{Harbour{}}, changed, crew(crewNeeds, sailorTable, lookoutTable)); err != nil {
 		t.Fatal(err)
@@ -5980,17 +5214,14 @@ func TestAStartSaysWhatItOpenedOnce(t *testing.T) {
 	if n := len(said(opened)) + len(said(older)); n != 0 {
 		t.Errorf("a start with nothing new says %d lines", n)
 	}
-	// a hand-over whose first run PostgreSQL refuses at its COMMIT, with a table of the application in place of the module's
+	// a hand-over whose first run PostgreSQL refuses at its COMMIT
 	exec(t, u, `ALTER SEQUENCE runs RESTART`, `CREATE CONSTRAINT TRIGGER again AFTER INSERT ON z0_owner DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION again()`)
 	from = len(logs.String())
-	if _, err := port(t, u, "bob", []Interface{Harbour{}}, seedOf(harbourTable, noTable("sailor", "app-shut")), crew(nil, sailorTable, lookoutTable)); err != nil {
+	if _, err := port(t, u, "bob", []Interface{Harbour{}}, seedOf(harbourTable), crew(nil, sailorTable, lookoutTable)); err != nil {
 		t.Fatal(err)
 	}
 	if n, ls := countOf(t, u, `SELECT last_value FROM runs`), said(declared); n != 2 || len(ls) != 1 || !strings.Contains(ls[0], "managed by: bob") {
 		t.Errorf("a hand-over of %d runs, want 2, says of the owners: %q, want one line", n, ls)
-	}
-	if ls := said(replaced); len(ls) != 1 || !strings.Contains(ls[0], "resource=sailor module=crew entry=sailors") {
-		t.Errorf("of the table of the module that is left out: %q, want one line", ls)
 	}
 	from = len(logs.String())
 	turnedAway(t, fromDDL(t, crewDDL(t)), "ann", nil, crew(crewNeeds))
@@ -6040,7 +5271,7 @@ func TestAFirstInstallKeepsEveryName(t *testing.T) {
 // Law: FirstRules.rename_keeps
 func TestARenamedResourceKeepsWhatItHad(t *testing.T) {
 	t.Parallel()
-	rename := docBlock(t, "docs/plugins.md", "is renamed in the code alone", "sql", "'old'", "'sailor'", "'new'", "'lookout'")
+	rename := docBlock(t, "docs/operating.md", "\n### A resource that is renamed\n", "sql", "'old'", "'sailor'", "'new'", "'lookout'")
 	before := func(tables ...string) Option { return module("crew", []Interface{Sailor{}}, nil, tables...) }
 	after := func(needs ...Need) Option { return module("crew", []Interface{Lookout{}}, needs, lookoutTable) }
 	u := fromDDL(t, crewDDL(t))
@@ -6109,41 +5340,6 @@ func TestAStartThatCannotReadTheNamesIsRefused(t *testing.T) {
 	}
 }
 
-// Rows another plugin adds to a table go in force with it, whoever's table it is, on an application that runs too. So a table with no rows closes nothing
-// when a plugin extends it, and the one docs/operating.md writes out, with its deny row, does.
-func TestTheClosedTableOfTheDocuments(t *testing.T) {
-	t.Parallel()
-	added := strings.Replace(firstTable("sailor", "fleet-row", ""), `"name":"sailors"`, `"name":"fleet-sailors","extend":true`, 1)
-	added = regexp.MustCompile(`"table":.*"rows"`).ReplaceAllString(added, `"table":{"rows"`)
-	fleet := func() Option { return module("fleet", nil, nil, added) }
-	closed := docBlock(t, "docs/operating.md", "closed on purpose, first give it a table", "json", `"user`, `"sailor`)
-	none := regexp.MustCompile(`"rows": \[.*\]\}\}\]`).ReplaceAllString(closed, `"rows": []}}]`)
-	for name, c := range map[string]struct {
-		table []Option
-		want  string
-		opens bool
-	}{
-		"the module's":            {nil, "sailor=crew-sailor*", true},
-		"the application's, none": {[]Option{WithSeed([]byte(none))}, "sailor=fleet-row*", true},
-		"the documents'":          {[]Option{WithSeed([]byte(closed))}, "sailor=closed*", false}, // the key of its row
-	} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			u := fromDDL(t, crewDDL(t))
-			runs(t, u).Close()
-			a := runs(t, u, append(c.table, crew(nil, sailorTable), fleet())...)
-			isBerths(t, name, u, "harbour=app-harbour* "+c.want+" lookout=none*")
-			if n := holding(t, u, "fleet-row"); n != 1 {
-				t.Errorf("tables in force with the added row: %d, want 1", n)
-			}
-			err := ownerAs(t, a, "ann", func(tx Tx) error { _, err := tx.Create("sailor", map[string]any{"n": "x"}); return err })
-			if c.opens && err != nil || !c.opens && !errors.Is(err, ErrForbidden) {
-				t.Errorf("a create: %v, want it to pass: %t", err, c.opens)
-			}
-		})
-	}
-}
-
 // Every decision was removed and the owners are known: no start puts a table in force for them, and the refusal says so, not that a table is missing.
 // A set that was never declared installs the program.
 func TestAnEmptiedDatabaseWaitsForNewOwners(t *testing.T) {
@@ -6165,13 +5361,12 @@ func TestAnEmptiedDatabaseWaitsForNewOwners(t *testing.T) {
 // row. The program that asks for an owner is the one that declares it.
 func TestANeedOnAResourceOfCore(t *testing.T) {
 	t.Parallel()
-	needs := []Need{{"flow", OpCreate}}
-	row := `{"name":"crew-flows","resource":"flow","extend":true,"table":{"rows":[{"key":"crew","when":{"field":"$request.handler","eq":"crew"},"then":{"effect":"allow"}}]}}`
-	const owner, noRow = "flow is a resource of core, whose table goes in force with a set of owners", "no row of the table of flow admits it to create"
+	needs := []Need{{"flow", OpGet}}
+	const owner, noRow = "flow is a resource of core, whose table goes in force with a set of owners", "no row of the table of flow admits it to get"
 	for name, u := range map[string]string{"an older database with no owner": oldDB(t, "ownerless"), "a new one": fromDDL(t, crewDDL(t))} {
-		writesNothing(t, u, func() { turnedAway(t, u, "", []string{owner}, crew(needs, row)) })
+		writesNothing(t, u, func() { turnedAway(t, u, "", []string{owner}, crew(needs)) })
 		writesNothing(t, u, func() { turnedAway(t, u, "ann", []string{noRow}, crew(needs)) })
-		handedTo(t, u, "ann", crew(needs, row))
+		handedTo(t, u, "ann", seedOf(firstTable("flow", "crew", "")), crew(needs))
 		if n := holding(t, u, "crew"); n != 1 {
 			t.Errorf("%s: %d tables in force with the row of the handler, want that of flow", name, n)
 		}
@@ -6189,4 +5384,101 @@ func TestInitOfAKnownOwnerSpeaksOfTheOwners(t *testing.T) {
 		t.Errorf("init: %d %q %q", code, o.String(), e.String())
 	}
 	isBerths(t, "init", u, bothOpen)
+}
+
+// Two programs with different application resources, records and handlers install the same control data.
+// Law: FirstRules.others_write_none
+func TestTwoProgramsOneBootstrap(t *testing.T) {
+	t.Parallel()
+	install := func(s Interface, name string) string {
+		_, plugin := WithPlugin(Plugin{Name: "local", Schemas: []Interface{s}, Handler: Handler{Needs: []Need{{name, OpCreate}}}})
+		schemas := []Interface{Harbour{}}
+		u := pgDB(t, schemas, plugin)
+		for range 2 {
+			a, err := port(t, u, "ann", schemas, plugin)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if opens(t, a, name) {
+				t.Fatal("opened", name)
+			}
+			a.Close()
+			exec(t, u, "INSERT INTO "+name+"s (id,version,created_at,updated_at,n) VALUES (gen_random_uuid(),1,now(),now(),'"+name+"')")
+		}
+		if n := countOf(t, u, `SELECT count(*) FROM decisions WHERE resource IN ('harbour','sailor','lookout')`); n != 0 {
+			t.Fatal("application drafts", n)
+		}
+		if n := countOf(t, u, `SELECT (SELECT count(*) FROM flows)+(SELECT count(*) FROM flow_versions)+(SELECT count(*) FROM approvals)+(SELECT count(*) FROM approval_requests)`); n != 0 {
+			t.Fatal("unexpected objects", n)
+		}
+		return oneText(t, u, `SELECT jsonb_agg(jsonb_build_array(d.name,d.resource,d.active_version_id=v.id,v."table") ORDER BY d.name)::text FROM decisions d FULL JOIN decision_versions v ON v.decision_id=d.id`)
+	}
+	if install(Sailor{}, "sailor") != install(Lookout{}, "lookout") {
+		t.Error("different bootstrap tables")
+	}
+}
+
+type Petition struct{ Folio }
+
+func (Petition) Fields() []Field {
+	return []Field{String("title").MaxLen(50), Enum("status").Values("draft", "submitted", "approved").Default("draft").Strict()}
+}
+
+func TestNewIsOfferedUnderEveryTemplate(t *testing.T) {
+	t.Parallel()
+	for _, resource := range []Interface{Petition{}, Folio{}} {
+		name := ResourceName(resource)
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			rs := []Interface{resource}
+			a, err := port(t, pgDB(t, rs), "ann", rs)
+			if err != nil {
+				t.Fatal(err)
+			}
+			as := func(who string) asker {
+				return via(model.WithActor(t.Context(), model.Actor{ID: who, Kind: KindPerson}), a)
+			}
+			code, b := as("ann")("POST", "/decisions", map[string]any{"name": name + "s", "resource": name})
+			if code != 201 {
+				t.Fatalf("decision %d %s", code, b)
+			}
+			d := idOf(t, b)
+			for i, template := range []string{"owners", "read", "read-own", "own", "together"} {
+				choice := map[string]any{"name": template}
+				if template == "together" {
+					choice["steps"] = map[string]any{"approve": map[string]any{"by": "somebody_else"}}
+				}
+				code, b = as("ann")("POST", "/decision_versions", map[string]any{"decision_id": d, "table": map[string]any{"template": choice}})
+				if code != 201 {
+					t.Fatalf("%s: %d %s", template, code, b)
+				}
+				code, b = as("ann")("POST", "/decisions/"+d+"/activate", map[string]any{"active_version_id": idOf(t, b)}, "If-Match", fmt.Sprintf(`"%d"`, i+1))
+				if code != 200 {
+					t.Fatalf("%s: %d %s", template, code, b)
+				}
+				for _, who := range []string{"ann", "pat"} {
+					want := who == "ann" || template != "owners" && template != "read"
+					code, b = as(who)("GET", "/"+name+"s", nil, "Accept", "application/vnd.z0+json")
+					controls, _ := defOfJSON(t, b)["_controls"].(map[string]any)
+					if (controls["create"] != nil) != want {
+						t.Errorf("%s %s: create offered, want %t: %d %s", template, who, want, code, b)
+					}
+					code, b = as(who)("POST", "/"+name+"s", map[string]any{"title": "new"})
+					if (code == 201) != want || !want && code != 403 {
+						t.Errorf("%s %s: create %d %s", template, who, code, b)
+					}
+					if want {
+						if got := defOfJSON(t, b)["status"]; got != "draft" {
+							t.Errorf("%s %s: starts in %v", template, who, got)
+						}
+						code, b = as(who)("POST", "/"+name+"s", map[string]any{"title": "new", "status": "approved"})
+						_, strict := resource.(Petition)
+						if strict && (code != 400 || !strings.Contains(b, "action_refused")) || !strict && code != 403 {
+							t.Errorf("%s %s: create approved %d %s", template, who, code, b)
+						}
+					}
+				}
+			}
+		})
+	}
 }

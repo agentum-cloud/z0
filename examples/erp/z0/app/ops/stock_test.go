@@ -8,7 +8,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 )
 
 // level is a stock level of a new product with the reorder point and quantity, as sam writes it; it answers the product and the level.

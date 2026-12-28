@@ -39,7 +39,6 @@ var renamed = map[string]string{
 	"Action, Act, Action.Sets, Actions()": "Move, MoveTo, MoveAny, Moves()",
 	"Columns":                             "ConditionFields",
 	"Search, WithSearchFold, RefoldSearch, the `_contains` parameter": "Search, WithSearchFold, RefoldSearch, the `_contains` parameter and the folded column",
-	"WithSeed":                      "WithSeed, the permission table, the resources decision and decision_version",
 	"The inputs of a table":         "Input, ParseInputs",
 	"Request.Action":                "Request.Move",
 	"Event.Action":                  "Event.Move",

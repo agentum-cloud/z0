@@ -6,7 +6,7 @@ package main
 // The isolation matrix, over HTTP. Two orgs, A and B, each with an admin, a head,
 // a member and a pending invite; a person P active in both; an agent key of a B member. Every row is a pair of assertions: the control (B sees its own,
 // so the row is no vacuous denial) and the isolation (B cannot tell A's record from a ghost id, and B's view does not move when A churns).
-// TestEveryIsolationRowMatters removes, widens or adds one group of seed rows at a time and wants the rows that rest on it to fail.
+// TestEveryIsolationRowMatters removes, widens or adds one group of rows at a time and wants the rows that rest on it to fail.
 
 import (
 	"context"
@@ -79,9 +79,9 @@ var kinds = []struct{ path, key, patch string }{
 	{"users", "user", `{"name":"x"}`},
 }
 
-func newFx(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *fx {
+func newFx(t *testing.T, rules []byte, variants ...func(*world) z0.Option) *fx {
 	t.Helper()
-	w := newWorld(t, seed, variants...)
+	w := newWorld(t, rules, variants...)
 	f := &fx{world: w, id: map[string]string{}}
 	for _, p := range []string{"aA", "aB", "hA", "hB", "mA", "mB", "p"} {
 		w.signup(p)
@@ -508,12 +508,12 @@ func (f *fx) r21() {
 }
 
 // isolation runs the matrix on a fixture. Row 17 (a flow) has a fixture of its own (channels_test.go): it needs an owner and the rows of the flow's account.
-func isolation(t *testing.T, seed []byte) *fx { return isolationWaiting(t, seed, 0) }
+func isolation(t *testing.T, rules []byte) *fx { return isolationWaiting(t, rules, 0) }
 
 // isolationWaiting is isolation whose waits for an invite's mail end after wait (0: pgtest.Patience): a mutation that stops the mail
 // waits that long for each, and a mail later than it only fails the row the mutation wants to fail.
-func isolationWaiting(t *testing.T, seed []byte, wait time.Duration) *fx {
-	f := newFx(t, seed)
+func isolationWaiting(t *testing.T, rules []byte, wait time.Duration) *fx {
+	f := newFx(t, rules)
 	f.mail.wait = wait
 	for _, r := range []func(){f.r1, f.r2, f.r3, f.r4, f.r5, f.r6, f.r7, f.r8, f.r9, f.r10, f.r12, f.r13, f.r14, f.r15, f.r16, f.r18, f.r19, f.r20, f.r21, f.r11} {
 		r()
@@ -522,11 +522,11 @@ func isolationWaiting(t *testing.T, seed []byte, wait time.Duration) *fx {
 	return f
 }
 
-// edit changes the rows of one table of seed.json.
+// edit changes the rows of one table of testdata/rules.json.
 func edit(t *testing.T, table string, fn func(rows []any) []any) []byte {
 	t.Helper()
 	var all []map[string]any
-	if err := json.Unmarshal(seed, &all); err != nil {
+	if err := json.Unmarshal(rules, &all); err != nil {
 		t.Fatal(err)
 	}
 	n := 0
@@ -585,7 +585,7 @@ func open(table, resource string, actions ...string) func(*testing.T) []byte {
 		map[string]any{"field": "$actor.present", "eq": true}, map[string]any{"field": "$request.action", "in": actions}}}}
 	return func(t *testing.T) []byte {
 		var all []map[string]any
-		if err := json.Unmarshal(seed, &all); err != nil {
+		if err := json.Unmarshal(rules, &all); err != nil {
 			t.Fatal(err)
 		}
 		for _, tb := range all {
@@ -603,7 +603,7 @@ func open(table, resource string, actions ...string) func(*testing.T) []byte {
 	}
 }
 
-// TestEveryIsolationRowMatters changes the seed one group of rows at a time (a row removed, its org condition dropped, a row added that opens a
+// TestEveryIsolationRowMatters changes the rules one group of rows at a time (a row removed, its org condition dropped, a row added that opens a
 // closed resource) and wants the rows of the matrix that rest on it to fail: a row that stays green without its group proves nothing. Rows 16
 // and 17 have mutations of their own (channels_test.go).
 func TestEveryIsolationRowMatters(t *testing.T) {
@@ -670,7 +670,7 @@ func TestEveryIsolationRowMatters(t *testing.T) {
 
 func TestIsolation(t *testing.T) {
 	t.Parallel()
-	f := isolation(t, seed)
+	f := isolation(t, rules)
 	for _, n := range f.notes {
 		t.Log(n)
 	}

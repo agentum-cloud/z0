@@ -11,7 +11,8 @@ import { standInForABrowser } from './__fixtures__/browser'
 import { type Answer, type Asked, collectionOf, notOpen, problemOf, serve } from './__fixtures__/service'
 import { App } from './app'
 import type { UIConfig } from './config'
-import { ruledOf, tableOf } from './logic/templates'
+import tables from '../../testdata/ready_made_tables.json'
+import type { Template } from './logic/templates'
 
 type Json = Readonly<Record<string, unknown>>
 const uuid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
@@ -39,6 +40,21 @@ const CATALOGUE = {
   operations: [...usual, { id: 'approve_invoice', name: 'approve', op: 'patch', resource: 'invoice', path: '/invoices/{id}/approve', effect: 'write', sets: 'status', to: 'approved' }],
 }
 
+// What the service offers. A test may change the questions without changing the resource.
+const templates = ['owners', 'own', 'read-own', 'read', 'together'].map((name) => ({ name }))
+const changesAfter = (...still: string[]) => ({ answers: [false, true], closed: false, still })
+const approve = { name: 'approve', state: 'approved', changes_after: changesAfter('approve') }
+const invoice = { resource: 'invoice', templates, steps: [approve], parts: [], people: { lists: [] } }
+const line = { resource: 'invoice_line', templates, steps: [], parts: [{ edge: 'invoice_id', whole: 'invoice', states: ['approved'], changes_after: changesAfter() }], people: { lists: [] } }
+const viewOf = (resource: string | null) => resource === 'invoice_line' ? line : { ...invoice, resource }
+
+/** The service returns both the choice and a whole table. The Go test checks these saved tables against the service. */
+function saved(body: Json): Json {
+  const sent = body['table'] as { template: { name: Template } } | undefined
+  if (sent === undefined) return body
+  return { ...body, template: sent.template, table: tables[`invoice-${sent.template.name}`] }
+}
+
 const create = (href: string) => ({ create: { method: 'POST', href, type: 'application/json', fields: [] } })
 
 beforeEach(() => {
@@ -48,7 +64,7 @@ beforeEach(() => {
 afterEach(cleanup)
 
 /** Opens a page of the app over a service that keeps what is made, as `keep` has it. */
-function open(path: string, { with: with_ = owner, keep = (body) => body, refuse = () => undefined, mayWrite = true, closed = notOpen, catalogue = () => CATALOGUE }: { closed?: () => Answer; catalogue?: (resource: string | null) => object;  with?: UIConfig; keep?: (body: Json) => Json; refuse?: (asked: Asked, times: number) => Answer | undefined; mayWrite?: boolean } = {}) {
+function open(path: string, { with: with_ = owner, keep = saved, refuse = () => undefined, mayWrite = true, closed = notOpen, catalogue = () => CATALOGUE, view = viewOf }: { closed?: () => Answer; catalogue?: (resource: string | null) => object; view?: (resource: string | null) => object; with?: UIConfig; keep?: (body: Json) => Json; refuse?: (asked: Asked, times: number) => Answer | undefined; mayWrite?: boolean } = {}) {
   window.history.replaceState(null, '', `/app${path}`)
   const made = new Map<string, Json>()
   let times = 0
@@ -65,7 +81,7 @@ function open(path: string, { with: with_ = owner, keep = (body) => body, refuse
     if (record !== undefined) return { body: { _links: { self: { href: a.path } }, _fields: [], _controls: { patch: { method: 'PATCH', href: a.path, type: 'application/merge-patch+json' } }, ...record } }
     switch (a.path) {
       case '/catalogue.json':
-        return { body: catalogue(a.query.get('resource')) }
+        return { body: (a.query.get('view') === 'templates' ? view : catalogue)(a.query.get('resource')) }
       case '/decisions':
       case '/decision_versions':
         return collectionOf(a.path, [], [...made].flatMap(([at, one]) => (at.startsWith(`${a.path}/`) ? [one] : [])), undefined, mayWrite ? create(a.path) : {})
@@ -100,6 +116,13 @@ describe('a list with no rule in force', () => {
 })
 
 describe('a rule that the app cannot judge by', () => {
+  it('shows why the module has no ready-made replacement', async () => {
+    const why = 'The module supplies the first table for this resource.'
+    open('/decisions/new?resource=invoice', { view: () => ({ ...invoice, templates: [], left_out: { why } }) })
+    expect(await screen.findByText(why)).toBeTruthy()
+    expect(screen.queryByRole('radio')).toBeNull()
+  })
+
   it('is said to be broken to whoever may write another, and to nobody else', async () => {
     const shut: UIConfig = { ...config, shut: { invoice: INVOICES } }
     open('/invoices', { with: shut })
@@ -143,14 +166,14 @@ describe('the parts of a record', () => {
     expect(asked.getByRole('radio', { name: 'No, by nobody' }).getAttribute('aria-checked')).toBe('true')
     next()
     await waitFor(() => { expect(writes()).toHaveLength(2) })
-    expect(JSON.stringify(writes()[1]?.body['table'])).toContain('the-invoice-is-decided')
+    expect(writes()[1]?.body['table']).toEqual({ template: { name: 'owners', steps: {}, parts: { invoice_id: { changes_after: false } } } })
     cleanup()
     const others = open('/decisions/new?resource=invoice_line', { with: both, catalogue: of })
     fireEvent.click(await radio(/^Owners only/))
     fireEvent.click(within(screen.getByRole('radiogroup', { name: 'Once its invoice is approved, may it still be changed?' })).getByRole('radio', { name: 'Yes' }))
     next()
     await waitFor(() => { expect(others()).toHaveLength(2) })
-    expect(JSON.stringify(others()[1]?.body['table'])).not.toContain('is-decided')
+    expect(others()[1]?.body['table']).toEqual({ template: { name: 'owners', steps: {}, parts: { invoice_id: { changes_after: true } } } })
   })
 
   it('say what can still be done with one that nobody changes any more, and what is written with it', async () => {
@@ -161,7 +184,12 @@ describe('the parts of a record', () => {
       step('invoice', 'void', { sets: 'status', to: 'void', from: ['new', 'approved'] }),
     ]
     const catalogue = (resource: string | null) => ({ ...of(resource), operations: [...of(resource).operations, ...more.filter((one) => [null, one.resource].includes(resource))] })
-    open('/decisions/new?resource=invoice_line', { with: both, catalogue })
+    const view = (resource: string | null) => resource === 'invoice_line' ? {
+      ...line,
+      steps: [{ name: 'send', state: 'sent', takes: [{ name: 'sent_on' }, { name: 'by', label: 'Carrier' }], changes_after: changesAfter() }, { name: 'grant', takes: [{ name: 'credit' }] }],
+      parts: [{ edge: 'invoice_id', whole: 'invoice', states: ['approved', 'void'], changes_after: changesAfter('send') }],
+    } : { ...invoice, steps: [{ ...approve, changes_after: changesAfter('approve', 'void') }, { name: 'void', state: 'void', changes_after: changesAfter('approve') }] }
+    open('/decisions/new?resource=invoice_line', { with: both, catalogue, view })
     fireEvent.click(await radio(/^Owners only/))
     const said = 'It is still possible to send (with “Sent on” and “Carrier”).'
     const no = (question: string) => {
@@ -171,7 +199,7 @@ describe('the parts of a record', () => {
     expect(no('Once its invoice is approved or void, may it still be changed?')).toBe(said)
     expect(no('Once sent, may it still be changed?')).toBeUndefined() // (nothing begins there)
     cleanup()
-    open('/decisions/new?resource=invoice', { with: both, catalogue })
+    open('/decisions/new?resource=invoice', { with: both, catalogue, view })
     fireEvent.click(await radio(/^Owners only/))
     expect(no('Once approved, may it still be changed?')).toBe('It is still possible to approve or void.') // (that step begins anywhere)
     expect(no('Once void, may it still be changed?')).toBe('It is still possible to approve.')
@@ -186,23 +214,57 @@ describe('the parts of a record', () => {
 })
 
 describe('the choice of a rule', () => {
-  it('saves the whole of the rule that was chosen, puts nothing in force, and shows what the service kept', async () => {
-    const other = tableOf(ruledOf(CATALOGUE), { template: 'read' })
-    const writes = open('/decisions/new?resource=invoice', { keep: (body) => ('table' in body ? { ...body, table: other } : body) })
+  it('offers nothing without the service’s view of this resource', async () => {
+    for (const missing of [{}, line]) {
+      const writes = open('/decisions/new?resource=invoice', { view: () => missing })
+      await screen.findByText('This page does not exist')
+      expect(screen.queryAllByRole('radio')).toEqual([])
+      expect(screen.queryByRole('button', { name: 'Next: read the rule' })).toBeNull()
+      expect(writes()).toEqual([])
+      cleanup()
+    }
+  })
+
+  it('sends the choice, puts nothing in force, and shows the whole rule that the service kept', async () => {
+    const other = tables['invoice-read']
+    const writes = open('/decisions/new?resource=invoice', { keep: (body) => ('table' in body ? { ...body, table: other, template: { name: 'read' } } : body) })
     expect(screen.queryAllByRole('radio', { checked: true })).toEqual([])
     fireEvent.click(await radio(/^Each their own/))
     expect(main()).toContain('An AI takes no such step, whomever it works for.')
     next()
-    await screen.findByRole('heading', { level: 1, name: 'Invoice, version 1' })
-    const chosen = tableOf(ruledOf(CATALOGUE), { template: 'own' })
+    await screen.findByRole('heading', { level: 1, name: 'Invoices, version 1' })
+    const chosen = { template: { name: 'own', steps: { approve: { changes_after: false } }, parts: {} } }
     expect(writes()).toEqual([
       { path: '/decisions', body: { name: 'who-may-use-invoices', resource: 'invoice' } },
       { path: '/decision_versions', body: { decision_id: RULE, table: chosen, reason: 'Chosen on a page of the app: Each their own' } },
     ])
-    // a table that is not the one that was chosen: the words are of its lines, and so is its name, whatever its reason says
+    // The name comes from the stored choice. The words are of the saved lines.
     await waitFor(() => { expect(main()).toContain('“Everybody reads, owners write”, one of the ready-made rules') })
     expect(main()).toMatch(/a person or an AI asks to read an invoice/i)
     expect(main()).not.toContain('that they made')
+  })
+
+  it('asks only what the service offers and sends the answer for the chosen rule', async () => {
+    const by = { templates: ['together'], answers: ['owner', 'somebody_else'], closed: 'owner' }
+    const view = () => ({ ...invoice, templates: [{ name: 'together' }], steps: [{ name: 'approve', by }] })
+    const writes = open('/decisions/new?resource=invoice', { view })
+    fireEvent.click(await radio(/^Everybody together/))
+    expect(screen.queryByRole('radio', { name: /^Owners only/ })).toBeNull()
+    expect(screen.queryByRole('radiogroup', { name: /may it still be changed/ })).toBeNull()
+    fireEvent.click(await radio(/^Somebody who did not write it/))
+    next()
+    await waitFor(() => { expect(writes()).toHaveLength(2) })
+    expect(writes()[1]?.body['table']).toEqual({ template: { name: 'together', steps: { approve: { by: 'somebody_else' } }, parts: {} } })
+  })
+
+  it('keeps the words of an earlier version without inferring a choice from its lines', async () => {
+    const read = tables['invoice-read']
+    open('/decisions/new?resource=invoice', { keep: (body) => ('table' in body ? { ...body, table: read } : body) })
+    fireEvent.click(await radio(/^Everybody reads, owners write/))
+    next()
+    await screen.findByRole('heading', { level: 1, name: 'Invoices, version 1' })
+    await waitFor(() => { expect(main()).toMatch(/a person or an AI asks to read an invoice/i) })
+    expect(main()).not.toContain('one of the ready-made rules')
   })
 
   it('speaks of no list that is of the sign-in, though its records name a person', async () => {
@@ -213,21 +275,25 @@ describe('the choice of a rule', () => {
       operations: [...CATALOGUE.operations, ...others, { id: 'list_user', name: 'list', op: 'list', resource: 'user', path: '/users', effect: 'read' }].filter((one) => [null, one.resource].includes(resource)),
     })
     const closed = { invoice: INVOICES, member: { path: '/members', label: 'Members', one: 'member' }, client: { path: '/clients', label: 'Who may join', one: 'app', signIn: true } }
-    open('/decisions/new?resource=invoice', { with: { ...owner, closed }, catalogue })
+    const view = (resource: string | null) => ({ ...viewOf(resource), people: { lists: [{ resource: 'member', edge: 'user_id', only: [] }] } })
+    open('/decisions/new?resource=invoice', { with: { ...owner, closed }, catalogue, view })
     fireEvent.click(await radio(/^Owners only/))
     fireEvent.click(await radio(/^The owners, and the people in a list/))
     await waitFor(() => { expect(main()).toContain('“Members” cannot be chosen: it is not open yet.') })
     expect(main()).not.toContain('Who may join')
   })
 
-  it('gives an AI its way in, and the documents of the release that runs', async () => {
+  it('gives the words for an AI that is connected to the app, with no key and no scope of one, and the documents of the release that runs', async () => {
     for (const [with_, at] of [[owner, 'v0.9.0'], [{ ...owner, release: undefined }, 'main']] as const) {
       open('/decisions/new?resource=invoice', { with: with_ as UIConfig })
       fireEvent.click(await radio(/^None fits/))
-      expect(main()).toContain('at http://localhost:3000/mcp, or with a key of the kind “agent” that I make for you. Such a key needs these scopes: decisions:list decisions:read decisions:create decision_versions:list decision_versions:read decision_versions:create. If you have neither yet, stop and ask me for it, and never for my password.')
+      expect(main()).toContain('give it to an AI that is connected to this app, in an empty folder of its own and never in that of the code')
+      expect(main()).toContain('no part of writing its code. You work through its MCP server, http://localhost:3000/mcp, as an AI and never as me.')
+      expect(main()).toContain('Then say so and stop: take no other way, and never ask for my password.')
+      expect(main()).not.toMatch(/decisions:|a key/)
       expect(main()).toContain('Nest the conditions of each line at most two deep, an “any” in an “all”')
-      for (const page of ['start.md#6-let-an-ai-agent-in', 'identity.md#making-a-key', 'ui.md#how-a-rule-is-changed']) expect(main()).toContain(`https://github.com/agentum-cloud/z0/blob/${at}/docs/${page}`)
-      expect(main().match(/\/blob\//g)).toHaveLength(3)
+      for (const page of ['mcp.md#an-ai-that-operates-an-application', 'policy.md']) expect(main()).toContain(`https://github.com/agentum-cloud/z0/blob/${at}/docs/${page}`)
+      expect(main().match(/\/blob\//g)).toHaveLength(2)
       cleanup()
     }
   })
@@ -238,7 +304,7 @@ describe('the choice of a rule', () => {
     next()
     await screen.findByText('the table is refused')
     next()
-    await screen.findByRole('heading', { level: 1, name: 'Invoice, version 1' })
+    await screen.findByRole('heading', { level: 1, name: 'Invoices, version 1' })
     expect(writes().map(({ path }) => path)).toEqual(['/decisions', '/decision_versions', '/decision_versions'])
   })
 
@@ -252,7 +318,8 @@ describe('the choice of a rule', () => {
 
   it('offers only what lets nobody else write, where a step can be written by hand', async () => {
     const loose = { ...CATALOGUE, operations: CATALOGUE.operations.map((one) => (one.name === 'approve' ? { ...one, sets: '', to: '', fields: [{ name: 'note', type: 'text' }] } : one.name === 'create' ? { ...one, fields: [STATUS, { name: 'note', type: 'text' }] } : one)) }
-    open('/decisions/new?resource=invoice', { catalogue: () => loose })
+    const view = () => ({ ...invoice, steps: [{ name: 'approve', takes: [{ name: 'note' }] }], templates: [{ name: 'owners' }, { name: 'read' }], left_out: { step: 'approve', templates: ['own', 'read-own', 'together'] } })
+    open('/decisions/new?resource=invoice', { catalogue: () => loose, view })
     await waitFor(() => { expect(main()).toContain('Whoever may change one of these may also write by hand what “approve” writes.') })
     expect(screen.getAllByRole('radio').map((one) => one.getAttribute('value'))).toEqual(['owners', 'read', 'ai'])
     fireEvent.click(await radio(/^Owners only/))

@@ -696,6 +696,8 @@ func (v *checker) refusal(op operation, kind calls) (code, detail string) {
 	switch {
 	case OwnResource(op.resource.Name):
 		return "module_resource", "the engine's own resources cannot be called by a flow"
+	case op.Writes && model.IsControl(op.resource.Name): // (evaluate and the reads are none)
+		return "module_resource", "a run is no request: " + model.OnlyRequests
 	case op.Action != nil && ownedByCore(op):
 		return faultNotSupported, "a run is no person: the write " + op.Action.Name + " of " + op.resource.Name + " is made by core's own route alone"
 	case kind == callEach && !listOp(op.Operation):

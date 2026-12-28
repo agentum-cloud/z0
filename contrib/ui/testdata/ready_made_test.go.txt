@@ -7,18 +7,21 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http/httptest"
 	"os"
 	"os/exec"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/agentum-cloud/z0"
-	"github.com/agentum-cloud/z0/pgtest"
 	IMPORTS
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/template"
+	"github.com/agentum-cloud/z0/pgtest"
 )
 
 func readyMadeSchemas() []z0.Interface { return SCHEMAS }
@@ -69,60 +72,118 @@ func TestTheReadyMadeRules(t *testing.T) {
 			t.Fatalf("%s %s: %d %s\n%s", method, path, w.Code, w.Body, b)
 		}
 	}
-	var compact json.RawMessage
-	ask("GET", "/catalogue.json?view=compact", nil, &compact)
-	pages, rules := map[string]json.RawMessage{}, map[string]string{}
-	for _, s := range readyMadeSchemas() {
-		name := z0.ResourceName(s)
-		if !strings.Contains(reflect.TypeOf(s).PkgPath()+"/", "/examples/") && reflect.TypeOf(s).PkgPath() != "main" {
-			continue // a module's, which has its own rules
+	resources, equal := 0, 0
+	for _, schema := range readyMadeSchemas() {
+		path := reflect.TypeOf(schema).PkgPath()
+		if !strings.Contains(path+"/", "/examples/") && path != "main" {
+			continue
 		}
-		var page json.RawMessage
-		ask("GET", "/catalogue.json?resource="+name, nil, &page)
+		resources++
+		name := z0.ResourceName(schema)
+		var view template.View
+		ask("GET", "/catalogue.json?view=templates&resource="+name, nil, &view)
 		var rule struct{ ID string }
 		ask("POST", "/decisions", map[string]any{"name": "who-may-use-" + strings.ReplaceAll(name, "_", "-"), "resource": name}, &rule)
-		pages[name], rules[name] = page, rule.ID
-	}
-	given, err := json.Marshal(map[string]any{"compact": compact, "pages": pages})
-	if err != nil {
-		t.Fatal(err)
-	}
-	node := exec.Command("node", os.Getenv("Z0_TEMPLATES"))
-	node.Stdin, node.Stderr = bytes.NewReader(given), os.Stderr
-	out, err := node.Output()
-	if err != nil {
-		t.Fatalf("node: %v", err)
-	}
-	var made []struct {
-		Resource, Name string
-		Open           bool
-		Table          json.RawMessage
-	}
-	if err := json.Unmarshal(out, &made); err != nil {
-		t.Fatal(err)
-	}
-	seen := map[string]bool{}
-	for _, m := range made {
-		seen[m.Resource] = true
-		var version struct {
-			Table    any
-			Warnings []struct{ Code, Field, Detail string }
+		var omitted []string
+		if view.LeftOut != nil {
+			omitted = view.LeftOut.Templates
+			if view.LeftOut.Why == "" {
+				t.Errorf("%s: no reason for leaving out %v", name, omitted)
+			}
 		}
-		ask("POST", "/decision_versions", map[string]any{"decision_id": rules[m.Resource], "table": m.Table}, &version)
-		for _, w := range version.Warnings {
-			// a person answered that the record may be changed after the step, which is what this one says
-			if m.Open && w.Code == "write_after_decided" {
+		for _, key := range []string{"owners", "own", "read-own", "read", "together"} {
+			fits := slices.ContainsFunc(view.Templates, func(one template.Template) bool { return one.Name == key })
+			if fits == slices.Contains(omitted, key) {
+				t.Errorf("%s: %s must appear exactly once among templates and left_out", name, key)
+			}
+			if !fits {
 				continue
 			}
-			t.Errorf("%s, %s: %s at %s: %s", m.Resource, m.Name, w.Code, w.Field, w.Detail)
-		}
-		var sent any
-		if err := json.Unmarshal(m.Table, &sent); err != nil || !reflect.DeepEqual(sent, version.Table) {
-			t.Errorf("%s, %s: the table that was saved is another", m.Resource, m.Name)
+			for _, choice := range choices(view, key, resources) {
+				save := func(table any) any {
+					t.Helper()
+					var v struct {
+						Table    any
+						Warnings []struct{ Code, Field, Detail string }
+					}
+					ask("POST", "/decision_versions", map[string]any{"decision_id": rule.ID, "table": table}, &v)
+					for _, w := range v.Warnings {
+						if choice.open && w.Code == "write_after_decided" {
+							continue
+						}
+						t.Errorf("%s, %v: %s at %s: %s", name, choice.body, w.Code, w.Field, w.Detail)
+					}
+					return v.Table
+				}
+				table := save(map[string]any{"template": choice.body})
+				if table == nil || !reflect.DeepEqual(table, save(table)) {
+					t.Errorf("%s, %v: saving the whole table changes it", name, choice.body)
+				} else {
+					equal++
+				}
+			}
 		}
 	}
-	if len(seen) != len(pages) || len(pages) == 0 {
-		t.Errorf("rules were made for %d of %d resources", len(seen), len(pages))
+	if resources == 0 || equal == 0 {
+		t.Errorf("%d resources, %d tables", resources, equal)
 	}
-	fmt.Printf("READY-MADE %d rules of %d resources\n", len(made), len(pages))
+	fmt.Printf("READY-MADE %d choices of %d resources\n", equal, resources)
+}
+
+type answer struct {
+	body map[string]any
+	open bool
+}
+
+// Try every combination of answers about steps and parts, with and without
+// lists of people. Rotate the lists from one resource to the next.
+func choices(view template.View, name string, index int) (out []answer) {
+	var people []map[string]any
+	for _, l := range view.People.Lists {
+		people = append(people, map[string]any{"resource": l.Resource, "edge": l.Edge})
+		for _, field := range l.Only {
+			people = append(people, map[string]any{"resource": l.Resource, "edge": l.Edge, "only": map[string]any{"field": field.Field, "value": field.Values[0]}})
+		}
+	}
+	who := []map[string]any{{"name": name}}
+	if len(people) > 0 {
+		first, second := people[2*index%len(people)], people[(2*index+1)%len(people)]
+		if name == "owners" {
+			who = append(who, map[string]any{"name": name, "owners": first})
+		} else {
+			who = append(who, map[string]any{"name": name, "everybody": first}, map[string]any{"name": name, "everybody": second, "owners": first})
+		}
+	}
+	for _, by := range []bool{false, true} {
+		for _, open := range []bool{false, true} {
+			steps, parts := map[string]any{}, map[string]any{}
+			askedBy, askedOpen := false, false
+			for _, step := range view.Steps {
+				one := map[string]any{}
+				if by && step.By != nil && slices.Contains(step.By.Templates, name) {
+					one["by"] = "somebody_else"
+					askedBy = true
+				}
+				if step.ChangesAfter != nil {
+					one["changes_after"] = open
+					askedOpen = true
+				}
+				steps[step.Name] = one
+			}
+			for _, part := range view.Parts {
+				if part.ChangesAfter != nil {
+					parts[part.Edge] = map[string]any{"changes_after": open}
+				}
+			}
+			if by && !askedBy || open && !askedOpen && len(parts) == 0 {
+				continue
+			}
+			for _, group := range who {
+				body := maps.Clone(group)
+				body["steps"], body["parts"] = steps, parts
+				out = append(out, answer{body, open && askedOpen})
+			}
+		}
+	}
+	return out
 }

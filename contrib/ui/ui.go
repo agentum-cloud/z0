@@ -20,6 +20,7 @@ import (
 	"golang.org/x/text/language"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // defaultPrefix is where the pages are served unless [WithPrefix] says another.
@@ -45,7 +46,8 @@ type UI struct {
 	name    string      // what the application is called, at the top of the menu and in the title of the tab
 	narrow  int         // the breakpoint: narrower than this many CSS pixels the menu is a sheet
 	entries []menuEntry // the application's own places in the menu; the rules say which of them a person sees
-	base    UITheme     // the theme the application gave its schemas (its own tokens and fonts); the zero value when it gave none
+	themes  bool
+	base    UITheme // the theme the application gave its schemas (its own tokens and fonts); the zero value when it gave none
 	system  []z0.Interface
 	added   []page // the pages the application adds, in the order given
 	files   fs.FS  // the application's own build, when built
@@ -64,6 +66,11 @@ type UI struct {
 
 // Option changes how [New] makes the interface.
 type Option func(*UI)
+
+// WithThemes adds [UITheme] and [UIAppearance] with their first permission tables.
+// For a base of your own, include the value returned by [NewTheme] in the schemas
+// of [New]. With no option the plugin declares neither resource.
+func WithThemes() Option { return func(u *UI) { u.themes = true } }
 
 // WithSession says how a browser proves who it is under the prefix (required): the cookie, the [z0.Verifier] that admits it and the path of
 // the login that a browser with no session is sent to. See the Pages of [z0.Plugin]; the login is a public [z0.Route] the application serves (an
@@ -112,6 +119,13 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 	u.setLanguages(defaultLanguage)
 	for _, o := range opts {
 		o(u)
+	}
+	if u.themes {
+		for _, th := range []z0.Interface{UITheme{}, UIAppearance{}} {
+			if !slices.ContainsFunc(schemas, func(s z0.Interface) bool { return s != nil && reflect.TypeOf(s) == reflect.TypeOf(th) }) {
+				schemas = append(slices.Clip(schemas), th)
+			}
+		}
 	}
 	var errs []error
 	if u.session.Cookie == "" || u.session.Verify == nil || u.session.Login == "" {
@@ -209,8 +223,13 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 // people of the session (Plugin.Pages) and the files of the bundle as one public tail route. It keeps no handle: the UI writes nothing as
 // itself.
 func (u *UI) Plugin() z0.Option {
-	_, o := z0.WithPlugin(z0.Plugin{Name: "ui", Pages: u.pages, PagesPrefix: u.prefix, Session: u.session, Routes: []z0.Route{{
-		Method: http.MethodGet, Path: assetsPrefix + "/{file...}", ID: "get_ui_asset", Summary: "A file of the web app: a hashed asset, or the licences of the code it ships", Public: true, Handler: u.bundle}}})
+	p := z0.Plugin{Name: "ui", Pages: u.pages, PagesPrefix: u.prefix, Session: u.session, Routes: []z0.Route{{
+		Method: http.MethodGet, Path: assetsPrefix + "/{file...}", ID: "get_ui_asset", Summary: "A file of the web app: a hashed asset, or the licences of the code it ships", Public: true, Handler: u.bundle}}}
+	if u.themes {
+		p.Schemas = []z0.Interface{u.base, UIAppearance{}}
+		p.Rules = platform.Of(seed)
+	}
+	_, o := z0.WithPlugin(p)
 	return o
 }
 

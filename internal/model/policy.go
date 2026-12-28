@@ -431,7 +431,12 @@ type Refusal struct {
 	Top bool
 	// Approvable says the write only waits for the approval of others ([Resource.Waits]): the 403 says so, and nothing that judges reads it.
 	Approvable bool
+	// Asker is who asked for a write that only a request from outside makes ([OnlyRequests]), "" for every other refusal: no row was asked.
+	Asker string
 }
+
+// OnlyRequests is what a refusal with an Asker says.
+const OnlyRequests = "only a request of a person, or of an agent they let in, writes rules and flows, and what approves them"
 
 // Judged is where core's own caller of one API request or one question (the flow driver) is handed the refusal that answered it, as the engine
 // made it: its resource, its row and its Top mark, which neither the problem on the wire nor the error of z0.Allowed carries. Only core puts one
@@ -490,6 +495,9 @@ func Asked(ctx context.Context) (context.Context, *Judged) {
 func (e *Refusal) Error() string {
 	if e.Cause != nil {
 		return "z0: forbidden: " + e.Cause.Error()
+	}
+	if e.Asker != "" {
+		return "z0: forbidden: " + e.Asker + " asked for a write of " + e.Resource + ": " + OnlyRequests
 	}
 	return "z0: forbidden"
 }

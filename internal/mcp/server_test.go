@@ -162,6 +162,10 @@ func TestTheToolsAndWhatTheyTellAHost(t *testing.T) {
 		strings.Count(init.Instructions, "A control with high_impact: true has a large effect, which its description says where it has one: ask the person before you run it, or before you send its operation in a batch.") != 1 {
 		t.Errorf("the instructions: %q", init.Instructions)
 	}
+	if !strings.Contains(init.Instructions, "Touch them only when the person gave you that as a task of its own in this running service, never as a part of writing its code. Save a version, do not put it in force, and stop.") ||
+		!strings.Contains(init.Instructions, "say so and stop: take no other way, such as the API with a key, SQL or a file.") {
+		t.Errorf("the instructions do not say when a rule or a flow is touched, and where the work ends: %q", init.Instructions)
+	}
 	tools, err := cs.ListTools(context.Background(), nil)
 	if err != nil {
 		t.Fatal(err)

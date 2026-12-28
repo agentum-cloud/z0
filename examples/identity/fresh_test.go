@@ -52,8 +52,8 @@ func pgURL(t *testing.T, prefix string) string {
 	return u.String()
 }
 
-// startOn applies files, in order, to a database of its own and starts the example's app on it (the module, its plugin, the mail plugin, the
-// seed); edit runs between the two. It returns the error of the start.
+// startOn applies files, in order, to a database of its own and starts the example's app on it (the module, its plugin and the mail
+// plugin); edit runs between the two. It returns the error of the start.
 func startOn(t *testing.T, files []string, edit string) error {
 	t.Helper()
 	ctx := context.Background()
@@ -76,7 +76,7 @@ func startOn(t *testing.T, files []string, edit string) error {
 			t.Fatal(err)
 		}
 	}
-	m, err := users("http://localhost:8080")
+	m, err := users("http://localhost:8080", "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -85,11 +85,11 @@ func startOn(t *testing.T, files []string, edit string) error {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mailPlugin, err := mails(m)
+	mailPlugin, err := mails(m, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(types, m.Plugin(), mailPlugin, pages, z0.WithSeed(seed), z0.WithPool(pool), z0.WithAuth("http://localhost:8080", m.Verify, m.Issuer()),
+	app, err := z0.New(types, m.Plugin(), mailPlugin, pages, z0.WithPool(pool), z0.WithAuth("http://localhost:8080", m.Verify, m.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err == nil {
 		app.Close()

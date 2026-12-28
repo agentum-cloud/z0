@@ -282,7 +282,7 @@ func (User) NoRestore() bool { return true }
 
 // Hook keeps what the fields cannot: an address that [EmailKey] takes, as it gives it, on every write that sets or changes one, and a create with no credential change (Immutable lets a create set any member; mfa_confirmed_at is the database's, Generated). The rest is the engine's: the create and
 // the actions are the module's alone (Only), the members of the module change only by those actions (Immutable); the last live owner is the
-// database's (the trigger users_last_owner of identity.sql), so it holds whatever Hook an application gives. An application that wraps this Hook must call it and keep its refusal.
+// database's (the trigger users_last_owner of identity.sql), so it holds whatever Hook an application gives. This Hook runs before that of an application that embeds User.
 func (User) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
 		switch req.Op {

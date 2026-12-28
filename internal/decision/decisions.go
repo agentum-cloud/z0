@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
@@ -59,15 +60,40 @@ func (j *Judge) spec() versionlife.Spec {
 			return versionlife.MayCreate(ctx, j.core, req, rec)
 		},
 		Check: func(ctx context.Context, req model.Request, parent, rec map[string]any) (map[string]any, error) {
-			// a table names a flow by its name when it is saved, and holds its id from then on: the judge never sees a name. A seed's table
-			// may name a seed flow, which the declaration made before it: it holds the id the flow was given
-			table, fs, changed := resolveFlowRefs(rec["table"], func(n string) (string, bool) { return j.flowID(ctx, n, model.IsStep(req)) })
+			// a version is saved as a whole table, also where a ready-made rule was chosen: the choice stands beside it, and {} beside a table that was sent as one. The
+			// seed's own tables say nothing of it, and an activation is of a table that was saved
+			sent, isMade := rec["table"], false
+			var choice any
+			if req.Op == model.OpCreate && !model.IsStep(req) && j.readyMade != nil {
+				made, chosen, ok, err := j.readyMade(versionlife.Str(parent, "resource"), sent)
+				if err != nil {
+					return nil, err
+				}
+				if choice = any(map[string]any{}); ok {
+					sent, choice, isMade = made, chosen, true
+				}
+			}
+			// A version stores the id of the flow by this name. A later start may find a flow someone else made.
+			var bindings []flowBinding
+			table, fs, changed := resolveFlowRefs(sent, func(n string) (string, bool) {
+				id, ok := j.flowID(ctx, n, model.IsStep(req))
+				if ok && model.IsStep(req) && !j.met.install {
+					b := flowBinding{versionlife.Str(parent, "resource"), n, id}
+					if !slices.Contains(bindings, b) {
+						bindings = append(bindings, b)
+					}
+				}
+				return id, ok
+			})
 			if fs.err() != nil {
 				return nil, fs.err()
 			}
 			t, err := checkVersionTable(j.cat, parent, map[string]any{"table": table})
 			if err != nil {
 				return nil, err
+			}
+			if len(bindings) > 0 {
+				j.met.bindings = append(j.met.bindings, bindings...)
 			}
 			var ws any // nil: no warning
 			if len(t.Warnings) > 0 {
@@ -77,8 +103,8 @@ func (j *Judge) spec() versionlife.Spec {
 				}
 				ws = l
 			}
-			set := map[string]any{"warnings": ws}
-			if changed {
+			set := map[string]any{"warnings": ws, "template": choice}
+			if changed || isMade {
 				set["table"] = table
 			}
 			return set, nil
@@ -103,7 +129,7 @@ type (
 		in       source
 		table    any
 	}
-	// shipped is the app's own tables ([z0.WithSeed]) by resource, under the same key: the rules judge by them, never by a table in force,
+	// shipped is the platform's tables by resource, under the same key: the rules judge by them, never by a table in force,
 	// in the owner resolve of a declaration.
 	shipped map[string]seedTable
 )

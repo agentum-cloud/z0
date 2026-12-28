@@ -220,9 +220,10 @@ func TestDecideSkipFirstWaitRefused(t *testing.T) {
 		if ws, st := d.w.waits(run), d.w.steps(run); len(ws) != 0 || len(st) != 1 || st["approval"]["status"] != fl.StepSkipped {
 			t.Fatalf("the waits %v, the steps %v: want the skipped row and no wait", ws, st)
 		}
-		tuneOf(t).FlowStopped.Store(false)
-		if r, _ := d.runner(run, nil); r.DriveSafe() != nil {
-			t.Fatal("the drive after the race failed")
+		// Keep the handler stopped until this drive has finished the run.
+		r, _ := d.runner(run, nil)
+		if err := r.DriveSafe(); err != nil {
+			t.Fatalf("the drive after the race failed: %v", err)
 		}
 		if got := d.w.ends(run); got != fl.RunCompleted || d.w.steps(run)["mk"]["status"] != fl.StepCompleted || len(d.w.refunds()) != 2 {
 			t.Fatalf("%s: %v, %d refunds", got, d.w.steps(run), len(d.w.refunds()))
@@ -250,9 +251,10 @@ func TestDecideWrongEndRefused(t *testing.T) {
 		if ws, st := d.w.waits(run), d.w.steps(run); len(ws) != 1 || ws[0]["status"] != fl.WaitMatched || len(st) != 0 {
 			t.Fatalf("the waits %v, the steps %v: want the matched wait and no row", ws, st)
 		}
-		tuneOf(t).FlowStopped.Store(false)
-		if r, _ := d.runner(run, nil); r.DriveSafe() != nil {
-			t.Fatal("the drive after the race failed")
+		// Keep the handler stopped until this drive has finished the run.
+		r, _ := d.runner(run, nil)
+		if err := r.DriveSafe(); err != nil {
+			t.Fatalf("the drive after the race failed: %v", err)
 		}
 		st := d.w.steps(run)
 		if got := d.w.ends(run); got != fl.RunCompleted || st["approval"]["status"] != fl.StepCompleted || st["mk"]["status"] != fl.StepCompleted {
@@ -998,7 +1000,7 @@ func onlyCreateDecisions(c *config) {
 	ts := []map[string]any{{"name": "create-decision", "resource": "decision",
 		"table": tableOf(`[{"key":"c","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}}]`)}}
 	b, _ := json.Marshal(ts)
-	WithSeed(b)(c)
+	FixtureTables(b)(c)
 }
 
 // TestSaveFindsOnlyTheTablesTheCallerMayRead: a caller who may save flow versions but not read decisions is told "unknown_decision" of a table
@@ -1093,7 +1095,7 @@ func TestSaveAsksTheReadOfATableAsTheAgentThatSaves(t *testing.T) {
 	noBotReads := func(c *config) {
 		ts := []map[string]any{{"name": "decisions", "resource": "decision", "table": tableOf(`[` + allowRow + `,{"key":"no-bot-reads","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$actor.via","has":"bot"}]},"then":{"effect":"deny"}}]`)}}
 		b, _ := json.Marshal(ts)
-		WithSeed(b)(c)
+		FixtureTables(b)(c)
 	}
 	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules(), noBotReads, asTestActor)
 	var f struct{ ID string }
@@ -1122,7 +1124,7 @@ func TestASaveRefusedToTheAgentTellsItNothingOfTheFlows(t *testing.T) {
 	noBotSaves := func(c *config) {
 		ts := []map[string]any{{"name": "versions", "resource": "flow_version", "table": tableOf(`[` + allowRow + `,{"key":"no-bot","when":{"field":"$actor.via","has":"bot"},"then":{"effect":"deny"}}]`)}}
 		b, _ := json.Marshal(ts)
-		WithSeed(b)(c)
+		FixtureTables(b)(c)
 	}
 	_, ts := postgresApp(t, []Interface{RefundRequest{}, Payout{}}, withOpenFlowRules("flow", "flow_run", "flow_step", "flow_wait"), noBotSaves, asTestActor)
 	var f struct{ ID string }
@@ -3686,13 +3688,10 @@ func startBadger(t *testing.T, u, owners string, entries ...string) error {
 	return nil
 }
 
-// A seed table with a row naming a seed flow is in force at the first start, holding the flow's id, and the start's own judging by the seed
-// tables (the seed record here, made as the plugin) reads it resolved: the row that does not name the flow admits the record. With no owner
-// and with one (the two first installs of Declare).
-func TestASeedTableNamingAFlowJudgesTheFirstInstall(t *testing.T) {
+func TestASeedTableNamesTheFlowByIDOnFirstInstall(t *testing.T) {
 	t.Parallel()
 	flowGets := `{"key":"flow-gets","when":{"all":[{"field":"$actor.id","in":[{"flow":"reads_badge"}]},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`
-	entries := []string{badgeTable(flowGets, badgerCreates), badgeRecord, flowEntry("reads_badge", "seed_badge")}
+	entries := []string{badgeTable(flowGets, badgerCreates), flowEntry("reads_badge", "seed_badge")}
 	for name, owners := range map[string]string{"no owner": "", "an owner": "ann"} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -3700,8 +3699,8 @@ func TestASeedTableNamingAFlowJudgesTheFirstInstall(t *testing.T) {
 			if err := startBadger(t, u, owners, entries...); err != nil {
 				t.Fatalf("the first install: %v", err)
 			}
-			if got := badgeCodes(t, u); len(got) != 1 || got[0] != "A-1" {
-				t.Errorf("the seed record: %v, want [A-1]", got)
+			if got := badgeCodes(t, u); len(got) != 0 {
+				t.Errorf("the install made records: %v", got)
 			}
 			if n := holding(t, u, oneText(t, u, `SELECT id::text FROM flows WHERE name = 'reads_badge'`)); n != 1 {
 				t.Errorf("tables in force holding the flow's id: %d, want 1", n)
@@ -3716,7 +3715,7 @@ func TestASeedTableNamingAFlowJudgesTheFirstInstall(t *testing.T) {
 func TestASeedRowNamingAnUnknownFlowStopsTheInstall(t *testing.T) {
 	t.Parallel()
 	deny := `{"key":"not-nope","when":{"all":[{"field":"$actor.id","eq":{"flow":"nope"}},{"field":"$request.action","eq":"create"}]},"then":{"effect":"deny"}}`
-	entries := []string{badgeTable(deny, badgerCreates), badgeRecord}
+	entries := []string{badgeTable(deny, badgerCreates)}
 	u := pgDB(t, []Interface{Mailing{}}, badgerOpts(entries...)...)
 	err := startBadger(t, u, "", entries...)
 	if err == nil || !strings.Contains(err.Error(), "unknown_flow") || !strings.Contains(err.Error(), "seed_badge") {
@@ -3800,7 +3799,7 @@ func withOpenFlowRules(names ...string) Option {
 			ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": tableOf("[" + allowRow + "]")})
 		}
 		b, _ := json.Marshal(ts)
-		WithSeed(b)(c)
+		FixtureTables(b)(c)
 	}
 }
 
@@ -4115,9 +4114,9 @@ func TestOneLiveRunIndex(t *testing.T) {
 func TestOnePerRecordDefault(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		var fid, vid string
+		var base, fid, vid string
 		got := map[string]string{}
-		engineApp(t, mk, []string{fl.HandlerName}, func(base string) { fid, vid = flowFixture(t, base, "opt") }, map[string]func(context.Context, http.Handler){
+		engineApp(t, mk, []string{fl.HandlerName}, func(b string) { base = b; fid, vid = flowFixture(t, b, "opt") }, map[string]func(context.Context, http.Handler){
 			fl.HandlerName: func(ctx context.Context, api http.Handler) {
 				_, _, b := apiReq(ctx, api, "GET", "/flows/"+fid, "")
 				var f struct {
@@ -4125,9 +4124,9 @@ func TestOnePerRecordDefault(t *testing.T) {
 				}
 				_ = json.Unmarshal([]byte(b), &f)
 				got["default"] = strconv.FormatBool(f.One)
-				set := func(key string, on bool) {
-					_, h, _ := apiReq(ctx, api, "GET", "/flows/"+fid, "")
-					c, _, b := apiReq(ctx, api, "PATCH", "/flows/"+fid, `{"one_run_per_record":`+strconv.FormatBool(on)+`}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+				set := func(key string, on bool) { // a request of ann: no code writes a flow, the engine's neither
+					_, h, _ := hdo(t, "GET", base+"/flows/"+fid, "")
+					c, _, b := hdo(t, "PATCH", base+"/flows/"+fid, `{"one_run_per_record":`+strconv.FormatBool(on)+`}`, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
 					got[key] = strconv.Itoa(c)
 					if c == 422 && strings.Contains(b, "run_live") {
 						got[key] = "run_live"

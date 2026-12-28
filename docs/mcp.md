@@ -31,6 +31,8 @@ The server's `instructions` (what an agent reads first) are the constant `Instru
 - **where every operation is listed**: the entry's `catalogue` link (operationId, method, the names of its input and search fields, no schema; about 200 bytes a row).
   Each resource's href in it opens the full rows of that resource: the whole `/catalogue.json` is over the answer limit (40,000 characters) for an app of any size.
   An app of over about 200 operations reaches the limit in the compact list too: the refusal then has the href of each resource, in `resources`.
+- **when a rule or a flow is touched**: only when the person gave that as a task of its own in the running service, never as a part of writing its code. It saves a version, does not put it in force, and stops.
+  Where it may not, or no control is offered, it says so and takes no other way.
 
 ### `open` (read-only, not open-world)
 
@@ -82,6 +84,30 @@ happened.
 
 The answer is the same envelope as `open`, or a problem with its `code`; a problem is an error result. One sentence
 tells what to do for a 412: open the record again and retry with the new `etag`; the `detail` says the rest.
+
+## An AI that operates an application
+
+An AI may draft a rule or a flow of an application that runs. **It is a task of its own, and not a part of writing the code**: give it in a new conversation, to an AI
+that is connected to `/mcp` of that application, and say what you want in your words, "only the foreman finishes a ticket".
+
+**An AI that works in a folder, as Claude Code does, is connected in an empty one of its own, never in that of the code.** There it would read `AGENTS.md` and the skill, take itself for the one who
+writes the code, and refuse you.
+
+- **You let it in, as yourself, in your browser**, for the names it needs: `decisions` and `decision_versions`, or `flows` and `flow_versions`, each with `:list`, `:read` and `:create`.
+  Never give it your password or your token: z0 would take it for you.
+  1. With `contrib/identity` you make [a client](identity.md#clients) for it. In an application of `z0 init` that is **Who may join**, **New app**: a name, the address that its program comes back to
+     (for a local program, e.g. `["http://localhost/callback","http://127.0.0.1/callback"]` at any port), and **Closed**. Keep it public with PKCE, kind `agent`. Under "For whoever builds the app" stand its allowed scopes: these names, with a space between them, and
+     `offline_access`, or it is out again after some minutes.
+  2. Give its program the address of `/mcp` and the **Client id** that the page then shows. Your browser opens and says who asks and for what. **Allow** is yours to press. Only if you expected it now. Never share the address you come to afterwards.
+  3. A program that takes no client id gets [a key](identity.md#making-a-key) in its place, of the kind `agent`, with the same scopes but `offline_access`, and the address of `/mcp` as its audience.
+- **Ready-made rules.** The operating AI can `open` `/catalogue.json?resource=invoice&view=templates` for an invoice. Use the name of your resource.
+  Ask for the answers you need. Leave the others closed. Through `run` save a version with `template` as the only member of `table`.
+  The version shows the whole rule and the choices ([reference](policy-reference.md#a-ready-made-rule)).
+- **It reads what is there, saves a version, and stops.** You read under **Rules** or **Flows** what would change, and put it in force, or leave it.
+- **Its tools are `open` and `run`, and nothing beside them.** Where it is not connected, may not, or finds no control for what you ask, it says so and stops. It goes no other way: not
+  the API with a key, not SQL, not a file for somebody to load.
+- **Take nothing from the one who wrote the code but sentences.** A table or a file that it hands you is not its work.
+- To end it: your account, Connected apps, Disconnect. A key ends when you delete it, or with a new password of yours.
 
 ## 3. The address rule
 

@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 )
 
 const aud = "https://orders.test"
@@ -35,6 +36,8 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 	case "svc":
 		p.Kind = z0.KindService
 	case "unk": // a verifier that leaves the kind empty
+	case "alice": // the owner, whose token is of a login and of no list of scopes: she puts the rules in force and makes no record
+		p.Kind, p.Scopes = z0.KindPerson, nil
 	default:
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
@@ -193,17 +196,20 @@ func scenario(t *testing.T, base string) []string {
 func newApp(t *testing.T) string {
 	t.Helper()
 	pool := database(t)
-	app, err := z0.New(schema.All, z0.WithSeed(rules), z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"))
+	app, err := z0.New(schema.All, z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	if err := ownertest.PutInForce(app, ownertest.Bearer("alice"), rules); err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
 	return ts.URL
 }
 
-// TestAnswersAreThoseOfTheGoldenFile: every kind of caller gets the answers of rules.json recorded in the golden file (a signed-in
+// TestAnswersAreThoseOfTheGoldenFile: every kind of caller gets the answers of testdata/rules.json recorded in the golden file (a signed-in
 // caller has the records they created; a person also reads and pays every order, but no order they wrote). Z0_GOLDEN=1 records.
 func TestAnswersAreThoseOfTheGoldenFile(t *testing.T) {
 	t.Parallel()

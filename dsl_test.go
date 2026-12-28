@@ -81,9 +81,9 @@ const dslSeed = `[{"name":"dsl_thing","resource":"dsl_thing","table":{"hit":"PRI
 // a delete (a lookup that stops finding either changes these answers).
 func TestTheSchemaDSLIsFrozen(t *testing.T) {
 	t.Parallel()
-	store, drop := z0.PoolFor([]z0.Interface{dslThing{}, dslOwner{}}, z0.WithSeed([]byte(dslSeed)))
+	store, drop := z0.PoolFor([]z0.Interface{dslThing{}, dslOwner{}}, z0.FixtureTables([]byte(dslSeed)))
 	t.Cleanup(drop)
-	app, err := z0.New([]z0.Interface{dslThing{}, dslOwner{}}, store, z0.WithSeed([]byte(dslSeed)))
+	app, err := z0.New([]z0.Interface{dslThing{}, dslOwner{}}, store, z0.FixtureTables([]byte(dslSeed)))
 	if err != nil {
 		t.Fatal(err)
 	}

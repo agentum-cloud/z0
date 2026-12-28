@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
@@ -17,8 +19,15 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/examples/memberships/z0/schema"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
+
+// rules is what the owner of these tests puts in force: a team table for the docs, and what is the admin's.
+//
+//go:embed testdata/rules.json
+var rules []byte
 
 // TestMain lets the test binary print the DDL of the app: the database of a PostgreSQL test is made from it, as a team makes theirs.
 func TestMain(m *testing.M) {
@@ -88,7 +97,7 @@ func postgres(t *testing.T) z0.Option {
 
 const resource = "https://api.example.com"
 
-// api is an app with the rules of the example. do sends a request as an actor, "" being nobody. An api with tokens
+// api is an app with the rules of these tests in force. do sends a request as an actor, "" being nobody. An api with tokens
 // takes the actor as the bearer token, which the verifier turns into a Principal: that is where an agent acts Via.
 type api struct {
 	t      *testing.T
@@ -98,16 +107,18 @@ type api struct {
 
 func newAPI(t *testing.T, store z0.Option, opts ...z0.Option) api {
 	t.Helper()
-	schemas, engineOpts, err := engine()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// the policy of the example is policy/seed.json, put in force at the first start
-	app, err := z0.New(schemas, slices.Concat([]z0.Option{store}, engineOpts, opts)...)
+	app, err := z0.New(schema.All, slices.Concat([]z0.Option{store}, opts)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { app.Close() })
+	admin := func(r *http.Request) *http.Request { return r.WithContext(z0.WithActor(r.Context(), "admin")) }
+	if len(opts) > 0 { // with a login
+		admin = ownertest.Bearer("admin")
+	}
+	if err := ownertest.PutInForce(app, admin, rules); err != nil {
+		t.Fatal(err)
+	}
 	return api{t: t, app: app}
 }
 

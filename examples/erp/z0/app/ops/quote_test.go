@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"testing"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 )
 
 // quote is a draft quote of the customer at the discount, with one line of 2 of the product, as tok writes it.
@@ -19,17 +19,16 @@ func (o *world) quote(tok string, discount int, product string) string {
 	return q
 }
 
-// assist widens erp-assistant's allowed scopes by scopes, as the owner through the API under a row the world adds (agents' assist: a static
-// client is first-install data, so a module added after it reaches the client as an admin's patch).
+// assist widens the allowed scopes of the assistant's client by scopes, as the owner through the API under a row the world adds.
 func (o *world) assist(scopes string) {
 	o.T.Helper()
 	var id, had string
-	if err := o.Pool.QueryRow(context.Background(), `SELECT id::text, allowed_scopes FROM oauth_clients WHERE client_id = $1`, erptest.AssistantClient).Scan(&id, &had); err != nil {
+	if err := o.Pool.QueryRow(context.Background(), `SELECT id::text, allowed_scopes FROM oauth_clients WHERE client_id = $1`, o.Assistant).Scan(&id, &had); err != nil {
 		o.T.Fatal(err)
 	}
 	o.AddRows("oauth_client", `{"key":"world-owner-widens","when":{"all":[{"field":"$actor.id","eq":"`+o.OwnerID()+`"},{"field":"$request.action","in":["get","patch"]}]},"then":{"effect":"allow"}}`)
 	if c := o.Patch(o.Owner(), "/oauth_clients/"+id, `{"allowed_scopes":"`+had+" "+scopes+`"}`); c != 200 {
-		o.T.Fatalf("the owner widens erp-assistant: %d", c)
+		o.T.Fatalf("the owner widens the assistant: %d", c)
 	}
 }
 
@@ -76,7 +75,7 @@ func TestCase01QuoteFourEyes(t *testing.T) {
 	}
 
 	ann := o.Person("ann")
-	// the agent is bob's assistant (erp-assistant, kind agent, Via the client), bob being staff outside the vote set
+	// the agent is bob's assistant (kind agent, Via the client), bob being staff outside the vote set
 	const agentScopes = "quotes:read quotes:patch quotes:revise quotes:submit quotes:approve approvals:create"
 	o.assist(agentScopes + " approval_requests:create")
 	agent := o.Consent("bob", agentScopes)

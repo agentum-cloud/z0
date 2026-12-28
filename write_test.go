@@ -743,7 +743,9 @@ const (
 )
 
 // wSeed is the seed of a table of wslips of rows (and the row that lets everyone create).
-func wSeed(rows ...string) Option { return WithSeed([]byte(wTable + strings.Join(rows, ",") + `]}}]`)) }
+func wSeed(rows ...string) Option {
+	return FixtureTables([]byte(wTable + strings.Join(rows, ",") + `]}}]`))
+}
 
 // wApp serves wslips under the rows.
 func wApp(t *testing.T, mk appMaker, rows ...string) *httptest.Server {
@@ -938,7 +940,7 @@ func TestWritableNamesOnlyWhatAPatchMayName(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		table := strings.NewReplacer(`"wslips"`, `"wrecs"`, `"wslip"`, `"wrec"`).Replace(wTable)
 		rows := wRow("read", "allow", readA, `["title","code","num"]`) + `,` + wRow("edit", "allow", patchA, "")
-		_, ts := mk(t, []Interface{Wrec{}}, WithSeed([]byte(table+rows+`]}}]`)))
+		_, ts := mk(t, []Interface{Wrec{}}, FixtureTables([]byte(table+rows+`]}}]`)))
 		code, _, out := hdo(t, "POST", ts.URL+"/wrecs", `{"title":"t","code":"c"}`)
 		var rec struct{ ID string }
 		if err := json.Unmarshal([]byte(out), &rec); code != 201 || err != nil {
@@ -1128,7 +1130,7 @@ func TestWritableReadsThroughTheMemo(t *testing.T) {
 				wRow("edit-n", "allow", patchA, rankFields, `{"field":"$input.n","gte":1}`),
 				wRow("edit-m", "allow", patchA, amountFields, `{"field":"$input.n","gte":2}`)}
 			seed := strings.Replace(wTable, `"table":{`, `"table":{"inputs":`+inputs+`,`, 1) + strings.Join(rows, ",") + `]}}]`
-			_, ts := mk(t, []Interface{Wslip{}}, WithSeed([]byte(seed)))
+			_, ts := mk(t, []Interface{Wslip{}}, FixtureTables([]byte(seed)))
 			id := newWslip(t, ts, wBody)
 			n.Store(0)
 			_, _, names = patchOf(t, ts, id)
@@ -1194,7 +1196,7 @@ func TestWritableReadsAListOnce(t *testing.T) {
 				}
 				table := strings.NewReplacer(`"wslips"`, `"wnodes"`, `"wslip"`, `"wnode"`).Replace(wTable)
 				seed := strings.Replace(table, `"table":{`, `"table":{"inputs":[`+c.input+`],`, 1) + strings.Join(rows, ",") + `]}}]`
-				_, ts := mk(t, []Interface{Wnode{}}, WithSeed([]byte(seed)))
+				_, ts := mk(t, []Interface{Wnode{}}, FixtureTables([]byte(seed)))
 				post := func(body string) string {
 					code, _, out := hdo(t, "POST", ts.URL+"/wnodes", body)
 					var rec struct{ ID string }

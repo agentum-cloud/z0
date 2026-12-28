@@ -28,6 +28,8 @@ export type Phrase = readonly Part[]
 export interface Terms {
   /** What one record of the resource it rules is called; undefined for a table that rules none. */
   readonly one: string | undefined
+  /** What one record of any resource is called. */
+  readonly oneOf: (resource: string) => string
   /** The fields of a resource, as far as they are known. */
   readonly fieldsOf: (resource: string) => readonly FieldDoc[]
   /** What the records of a resource are called together. */
@@ -529,7 +531,7 @@ function ofCount(place: Place, { slot, name, op, right }: Atom): Counted | undef
   // the records that belong to this one, or any others
   const part = belongs(place, parts)
   const rest = relative(inside, part?.others ?? parts, any === undefined)
-  const what = any === undefined ? counts([...many, ...(part === undefined ? [] : phrase('words.of-its-own')), ...rest]) : phrase(any ? 'words.some' : 'words.no', { what: [spaced(resource), ...(part === undefined ? [] : phrase('words.of-its-own')), ...rest] })
+  const what = any === undefined ? counts([...many, ...(part === undefined ? [] : phrase('words.of-its-own')), ...rest]) : phrase(any ? 'words.some' : 'words.no', { what: [place.terms.oneOf(resource), ...(part === undefined ? [] : phrase('words.of-its-own')), ...rest] })
   const there = any === undefined ? 'are' : 'is'
   return part === undefined ? { after: phrase(`words.while-there-${there}`, { what }), alone: phrase(`words.there-${there}`, { what }) } : { after: phrase('words.with', { what }), alone: phrase('words.it-has', { what }) }
 }
@@ -930,7 +932,7 @@ export function outputsOf(table: unknown): Phrase {
     'and',
   )
 }
-const NOWHERE: Place = { terms: { one: undefined, fieldsOf: () => [], many: spaced, listOf: () => undefined, acts: () => false }, resource: '', ruled: '', counted: false, inputs: new Map() }
+const NOWHERE: Place = { terms: { one: undefined, oneOf: spaced, fieldsOf: () => [], many: spaced, listOf: () => undefined, acts: () => false }, resource: '', ruled: '', counted: false, inputs: new Map() }
 
 /** The values of the output that ranks the rows, first first. */
 function ranked(table: Json): readonly string[] {

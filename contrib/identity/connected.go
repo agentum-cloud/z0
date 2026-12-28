@@ -333,7 +333,13 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 	}
 	may := map[string]bool{}
 	for i, a := range pg.Apps {
-		pg.Apps[i].May = strings.Join(m.inWords(ctx, who, may, a.Scopes), ", ")
+		says, names := m.inWords(ctx, who, may, a.Scopes)
+		for n, exact := range names {
+			if says[n] != exact { // (a scope that nothing explains is said by its name)
+				says[n] += " (" + exact + ")"
+			}
+		}
+		pg.Apps[i].May = strings.Join(says, ", ")
 	}
 	pg.CSRF = csrf(w, r)
 	w.Header().Set("Content-Security-Policy", accountCSP)

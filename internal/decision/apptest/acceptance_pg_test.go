@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/internal/postgres"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
@@ -222,7 +223,7 @@ func TestRefundJourneys(t *testing.T) {
 	}
 }
 
-// TestSeedFile: the app's own first tables are put in force beside the module's, only while there is no decision, and a fault stops the start.
+// TestSeedFile: the fixture's tables are put in force beside the platform's, only while there is no decision, and a fault stops the start.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestSeedFile(t *testing.T) {
@@ -254,12 +255,12 @@ func TestSeedFile(t *testing.T) {
 }
 
 // TestSeedOnePath: the start runs one seed through core's store, on PostgreSQL: the tables in force (core's three for the owners, and
-// the app's of WithSeed); a start of an app that has had a decision seeds nothing and declares nothing.
+// the test fixture's); a start of an app that has had a decision seeds nothing and declares nothing.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestSeedOnePath(t *testing.T) {
 	seed := []byte(`[{"name":"refunds","resource":"refund","table":` + permTable("", anyRow) + `}]`)
-	j, err := judgeOf([]z0.Interface{Refund{}, RefundApproval{}}, z0.WithSeed(seed),
+	j, err := judgeOf([]z0.Interface{Refund{}, RefundApproval{}}, platformtest.Fixture(seed),
 		z0.WithAuth(aud, verify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
@@ -290,7 +291,7 @@ func TestSeedOnePath(t *testing.T) {
 		return tables
 	}
 	start := func(ctx context.Context, tx model.Tx) error { // the declaration of the start with the same set, then its compile
-		if _, _, err := j.Declare(ctx, tx, []string{"ann"}, nil, func(_ context.Context, key string) (string, error) { return key, nil }, nil); err != nil {
+		if _, _, err := j.Declare(ctx, tx, []string{"ann"}, nil, func(_ context.Context, key string) (string, error) { return key, nil }); err != nil {
 			return err
 		}
 		_, err := j.Start(tx)
@@ -343,7 +344,7 @@ func inForceTables(tx model.Tx) (string, error) {
 	return strings.Join(out, ";"), nil
 }
 
-// startSeeded is start with the app's seed data.
+// startSeeded is start with the fixture's tables.
 func (a seededApp) startSeeded(file []byte, owners ...string) string {
 	a.t.Helper()
 	a.t.Setenv("Z0_OWNER", strings.Join(owners, ",")) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
@@ -359,4 +360,39 @@ func (a seededApp) startSeeded(file []byte, owners ...string) string {
 	ts := httptest.NewServer(app)
 	a.t.Cleanup(ts.Close)
 	return ts.URL
+}
+
+// A hand-over restores core's tables. The start names every changed table,
+// including the version it replaced. Declaring the same set changes nothing.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log; t.Setenv: the environment is the process's
+func TestNewOwnersAreToldWhatIsReplaced(t *testing.T) {
+	a := newSeeded(t, "ann")
+	was := map[string]string{}
+	for _, resource := range []string{"approval", "approval_request"} {
+		d := a.decisionOf(resource)
+		table := a.text(`SELECT jsonb_set(v."table", '{rows,0,key}', '"edited"')::text
+			FROM decisions d JOIN decision_versions v ON d.active_version_id=v.id WHERE d.id=$1`, d)
+		v := a.version("ann", d, table)
+		a.activate(200, "/decision_versions/"+v)
+		was[resource] = v
+	}
+	logs := captureLog(t)
+	const note = "the new owners replace"
+	a.start("ann")
+	if strings.Contains(logs.String(), note) {
+		t.Fatalf("the same owners: %s", logs)
+	}
+	a.start("bob")
+	if strings.Count(logs.String(), note) != len(was) {
+		t.Errorf("the new owners: %s", logs)
+	}
+	for resource, v := range was {
+		if !strings.Contains(logs.String(), v) || !strings.Contains(logs.String(), resource) {
+			t.Errorf("the start did not name %s, version %s: %s", resource, v, logs)
+		}
+		if id := a.text("SELECT active_version_id::text FROM decisions WHERE resource=$1", resource); id == v {
+			t.Errorf("%s still has %s in force", resource, v)
+		}
+	}
 }

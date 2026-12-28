@@ -1,8 +1,10 @@
 package relations_test
 
 import (
+	_ "embed"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"regexp"
@@ -10,27 +12,31 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 )
+
+// rules is what the owner of these tests puts in force: owner-only tables for the four edge resources, and two others for Client and Job.
+//
+//go:embed testdata/rules.json
+var rules []byte
 
 const hypermedia = "application/vnd.z0+json"
 
 // client drives an app with requests; ids are fixed so that the output is the same on every run.
 type client struct{ app *z0.App }
 
-// newClient is an app on a PostgreSQL of its own (skipped when none answers) with the policy of policy/seed.json.
-// ann and bob own the decisions.
+// newClient is an app on a PostgreSQL of its own, for which ann, who owns it with bob, has put the rules in force.
 func newClient(t *testing.T) client {
 	t.Helper()
-	store := postgres(t)
-	schemas, opts, err := engine()
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := z0.New(schemas, append([]z0.Option{store}, opts...)...)
+	app, err := z0.New(all(), postgres(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	ann := func(r *http.Request) *http.Request { return r.WithContext(z0.WithActor(r.Context(), "ann")) }
+	if err := ownertest.PutInForce(app, ann, rules); err != nil {
+		t.Fatal(err)
+	}
 	return client{app}
 }
 

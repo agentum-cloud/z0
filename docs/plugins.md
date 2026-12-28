@@ -1,7 +1,7 @@
 # Plugins
 
 A plugin is how a module gives an app its resources, routes, settings and handler. `z0.WithPlugin(z0.Plugin{...})` is the one option for it:
-each thing a module brings is a field of `Plugin`, so an app cannot wire half of a module. The other options (`WithAuth`, `WithPool`, `WithSeed`,
+each thing a module brings is a field of `Plugin`, so an app cannot wire half of a module. The other options (`WithAuth`, `WithPool`,
 `WithMiddleware`, `WithBasePath` and the rest) are the app's own.
 
 `z0.Plugin` has these fields; a field left empty brings nothing:
@@ -10,13 +10,15 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   word of every key of `Settings` (`shop` for `shop.api.page`).
 - `Schemas`: the plugin's resources. They join the app's list after the app's own and before core's, so the app lists only its own. A type of
   the app that embeds one of them replaces it, under the same name (the plugin's code finds its resource by that name and stays its owner);
-  one of another name is refused at the start, exit 2, naming both types.
+  one of another name is refused at the start, exit 2, naming both types. **The types of z0's own modules cannot be replaced**, even under the same name.
+  You may extend `identity.User`. Its Hook runs before yours.
 - `Routes`: the routes the plugin serves itself, the one way to mount an `http.Handler`. See ["Routes"](#routes), below.
 - `Bind`: called once with the app's own `z0.Host`, when the app has opened its database and before the owners, the first tables and any `Start`. `Host.Pool` is the
   app's pool, `Host.Scopes` the names of all its scopes, those of a plugin that is listed later among them, and `Host.Schemas` the resources of the app and of its plugins. A plugin that needs one takes it here, so
   whoever lists it hands it none. `ddl` and `migrate` read the declarations alone, `check` and `rewrap` run nothing of a plugin, and none of them calls `Bind`: what a declaration needs is known before. An error
   refuses the start and names the plugin.
-- `Handler`, `Seed`, `Settings`, `SettingsResource`, `LoginMethods`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage`, `Start` and `Prune`: what each brings is said at the field, in the Go documentation of `z0.Plugin`.
+- `Handler`, `Settings`, `SettingsResource`, `LoginMethods`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage`, `Start` and `Prune`: what each brings is said at the field, in the Go documentation of `z0.Plugin`.
+  No code of a plugin writes a rule or a flow, `Start`, `Prune` and `OwnerResolve` among it ([policy-reference.md](policy-reference.md#who-writes-a-rule)): a `Start` that asks for one stops the start, with the name of the plugin.
   `Prune` is the plugin's hourly job: the app's loop that purges the Idempotency-Keys calls it every hour on every instance, with the context of the app. An error is one line on stderr, and the next hour tries again.
 
 `WithPlugin` returns the plugin's `Handler` and the `Option`. The `Handler` is the handle of `z0.AsHandler`: the capability to write as the
@@ -122,7 +124,7 @@ A plugin that writes as itself keeps the handle and builds the option once:
 ```go
 func New(...) (*Identity, error) {
 	m := &Identity{}
-	m.self, m.plug = z0.WithPlugin(z0.Plugin{Name: "identity", Handler: z0.Handler{Needs: needs}, Settings: settings, Routes: m.routes(), Seed: tables, Bind: m.bind})
+	m.self, m.plug = z0.WithPlugin(z0.Plugin{Name: "identity", Handler: z0.Handler{Needs: needs}, Settings: settings, Routes: m.routes(), Bind: m.bind})
 	return m, nil
 }
 
@@ -151,49 +153,24 @@ Keep the handle in the value `New` returns, never in a package variable: two app
 
 ## The first tables of a plugin
 
-A plugin brings the rules of its resources, so that listing it is all there is to do: `contrib/identity`, `contrib/mail`, `contrib/settings` and `contrib/audit` do, and `examples/identity` copies none of their tables.
-`Seed` holds the first permission tables of the plugin's resources ([policy-reference.md](policy-reference.md#the-first-policy)). They are in force from the first start that serves the resource: at the
-install of an application, when an application that runs adds the plugin, and when a later version of the plugin brings a resource. The start writes
-one line for each table it puts in force. Everything after that is the owners':
+The resources your plugin brings in `Schemas` start closed, just as the application's do. An owner chooses who may use each one in the running application.
+Your plugin supplies no rule, flow or first record. Leave `Plugin.Rules` to z0's own modules.
 
-- **A table that you change in a later version is a draft.** The version in force stays, whoever wrote it. So does a resource that is closed.
-- **Your plugin opens its own resources alone,** those in `Schemas`. What a table you give for any other does, at the install as later:
+- List each operation your handler needs in `Handler.Needs`. The start, `check` and an activation warn of a missing row. The write is refused until an owner
+  puts a table in force that admits it. A handler that returns the error from `Start` still stops the application.
+- **Only z0's own modules bring first tables**, each for its own resources. The first start that serves such a resource puts its table in force, also when
+  an installation adds the module or the module gains a resource. A change to that table later is a draft for the owner. A resource already served stays
+  closed if the owner closed it. [Upgrades from older releases](operating.md#upgrades) may need two deploys.
+- **For those modules an unmet `Need` stops the start.** On a first install, or where a new resource with no rule needs one, the declaration rolls back.
+  A version that would take such a row away is refused at activation too.
+- If all decisions were removed, a start with owners declared before puts nothing back. Restore the decisions from a backup.
 
-  | The resource is | Your table | A `Need` that counts on it |
-  |---|---|---|
-  | the application's, or of another plugin that gives none | a draft: the resource stays closed until an owner puts a table in force | refuses the start: the application gives a whole table in `z0.WithSeed` |
-  | z0's own | a draft: z0's own table holds | refuses the start: mark the entry `extend`, or the application gives a whole table |
-  | of another plugin that gives a table | a second one: the application does not start | the same: mark the entry `extend`, or the application gives a whole table, which takes the place of both |
+**A rename in code alone gives you a new resource.** Your plugin's resource is then closed until an owner chooses a rule. A module of z0, though, could put
+its first table in force over records an owner had closed. Two rows tie the rule to the new name. No migration or plugin may write them.
+Name the change in the release notes so [whoever runs the database can move both](operating.md#a-resource-that-is-renamed), after the migration and before the new version starts.
 
-  The start names your plugin and the entry, as long as the draft is newer than the version in force.
-- **Rows are another matter: an entry marked `extend` is in force with the table it extends,** whoever's that is. To list a plugin is the word of whoever deploys it, and its code runs in the program anyway.
-  The start names each entry that added rows to a table that is not its plugin's.
-- **The application's own table wins.** One it gives with `z0.WithSeed` for a resource of your plugin takes the place of yours, which is not saved, deny rows
-  and all; the start names each table it leaves out. An entry marked `extend` adds rows to the table there is, yours or the application's, and they go
-  in force with it: a table with no rows is open to whoever a plugin's added row allows, so one that is to refuse everybody has a deny row
-  ([operating.md](operating.md#a-module-that-was-tried-under-an-older-release) writes one out).
-- **Write the narrow table.** What your table lets through is let through in every application that lists the plugin. Name the owners by `$actor.owner`, a person in person by
-  [the direct row](policy-reference.md#the-direct-row), and your own writes by `$request.handler` with their actions; leave the rest to a row of the application. A resource that nobody is to touch yet has a table with no rows, which an
-  entry can extend. Give `fields` among the outputs, or no added row can show a part of a record.
-- **A row key is a name others build on.** An entry that extends your table and has the key of one of your rows is refused, so a new row of a later version has a key that no application is likely to have.
-- **The start checks `Needs` before it writes.** When a handler needs a row on a resource that is new here and no table of this start has it, the start is
-  refused and nothing is written. Repair the table and start again: it is the first start still. So a row for each of your `Needs` belongs in `Seed`.
-- **Only the tables go in force.** In an application that runs already the seed flows of a plugin that is added are drafts, for an owner to activate, and its
-  seed records are never made: the start says both, and a record is made through the API. Do not let `Needs` or `Start` count on either.
-- **A resource you once shipped with no table stays closed** when a later version brings one: the application served it, and may rely on that.
-  An application with no table at all yet, not even z0's own, as one that never had an owner may be, is at its first install still.
-
-**A resource that is renamed in the code alone is a new one**, open at once over the records it had, also where an owner had closed it. A release that
-renames one says so in its migration, with two rows for each name:
-
-```sql
-UPDATE z0_known SET resource = 'new' WHERE resource = 'old';
-UPDATE decisions SET resource = 'new' WHERE resource = 'old';
-```
-
-Then what was open stays open, and what was closed stays closed. The first line alone locks the plugin out: the name is known, nothing is in force for
-it, and a Need on it is unmet at every start. A table that names the old one, in a count for example, needs a new version, that of the renamed
-resource itself too: until then it refuses every request that reads the count.
+Moving both keeps a resource open or closed as it was. Moving only the name in `z0_known` leaves the resource with no table.
+A table that uses the old name in a count needs a new version, even if it is the table of the renamed resource itself.
 
 ## What a plugin does not see
 

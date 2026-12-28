@@ -18,7 +18,7 @@ func Example() {
 		fmt.Println(err)
 		return
 	}
-	app, err := z0.New([]z0.Interface{policy.Doc{}, policy.Grant{}}, pg, z0.WithSeed(policy.Seed))
+	app, err := opened(rules, []z0.Interface{policy.Doc{}, policy.Grant{}}, pg)
 	if err != nil {
 		fmt.Println(err)
 		return

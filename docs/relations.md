@@ -1,11 +1,11 @@
 # Relations: declaring and using them
 
 z0 has one relation mechanism, the edge `z0.To`, and documents the rest as recipes over it. The Go
-block is `examples/relations/relations.go` and the transcripts are what `examples/relations/example_test.go` prints, against a PostgreSQL (the policy is
-`policy/seed.json`: see its README). Every section runs there but "A target that leaves the scope", which the tests of core run (`TestAKeptReferenceIsNotJudgedAndANamedOneIsUnknownWhateverItsState`).
+block is `examples/relations/relations.go` and the transcripts are what `examples/relations/example_test.go` prints, against a PostgreSQL (its owner
+puts the rules in force first). Every section runs there but "A target that leaves the scope", which the tests of core run (`TestAKeptReferenceIsNotJudgedAndANamedOneIsUnknownWhateverItsState`).
 
 ```go
-// Package relations declares the relations of docs/relations.md: a one-to-many edge, a join resource, and the tables of policy/seed.json that keep a tenant's records together.
+// Package relations declares the relations of docs/relations.md: a one-to-many edge, a join resource, and what a table needs to keep a tenant's records together.
 package relations
 
 import "github.com/agentum-cloud/z0"
@@ -163,7 +163,7 @@ To name it again, bring the target back into the scope, or write as an actor who
 
 A scope cannot cross an edge yet, so the tenant is a field copied onto every record, and the
 table of the child compares it with the record its edge names. The scope alone is not enough for an actor of several companies:
-both records are theirs, but a job of one company could name a client of the other. The `job-company` table of `policy/seed.json` counts the
+both records are theirs, but a job of one company could name a client of the other. The table of `Job`, `job-company`, counts the
 client the job names if it is of the job's own company, and ann's row asks for one:
 
 ```json

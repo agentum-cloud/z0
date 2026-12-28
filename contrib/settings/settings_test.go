@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -29,7 +30,7 @@ const allowSetting = `[{"name":"allow-setting","resource":"setting","table":{"hi
 
 // ungovernedOptions is the module's options and a table of setting that allows every request.
 func ungovernedOptions() []z0.Option {
-	return append([]z0.Option{settings.Plugin()}, z0.WithSeed([]byte(allowSetting)))
+	return append([]z0.Option{settings.Plugin()}, platformtest.Fixture([]byte(allowSetting)))
 }
 
 // testOptions is the module's options and a table that allows every request: the tests here are of the module's Hook (the bounds,

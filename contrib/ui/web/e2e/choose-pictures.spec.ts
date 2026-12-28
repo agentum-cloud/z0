@@ -87,7 +87,7 @@ test('the first rules', async ({ page, watch }) => {
   await take(page, 'version-list')
   await openTo(page, 'product', 'products', 'Everybody together')
   await go(page, 'lan', '/decisions')
-  await main(page).getByRole('link', { name: 'Product', exact: true }).click()
+  await main(page).getByRole('link', { name: 'Products', exact: true }).click()
   await expect(main(page).getByText(/^“Everybody together”, one of the ready-made rules/)).toBeVisible()
   await take(page, 'rule')
   await main(page).getByRole('link', { name: 'Choose another rule' }).click()

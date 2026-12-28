@@ -154,10 +154,10 @@ const agree = async (name: string | RegExp, role = 'alertdialog') => {
 
 describe('the rules', () => {
   it('are by what they are of and in the order of their names, the tables of values apart, and one with no version in force says what that means', async () => {
-    const rules = [rule({ id: uuid(31), resource: 'vendor_bill', description: 'Who pays' }), rule({ id: uuid(32) }), rule({ id: uuid(33), resource: 'contract', active_version_id: undefined, ...RULE_SEEN }), rule({ id: uuid(35), resource: 'invoice', active_version_id: undefined }), rule({ id: uuid(34), resource: undefined, name: 'approval-limits' })]
+    const rules = [rule({ id: uuid(31), resource: 'vendor_bill', name: 'vendor-bill', description: 'Who pays' }), rule({ id: uuid(32) }), rule({ id: uuid(33), resource: 'contract', name: 'who-signs', active_version_id: undefined, ...RULE_SEEN }), rule({ id: uuid(35), resource: 'invoice', name: undefined, active_version_id: undefined }), rule({ id: uuid(34), resource: undefined, name: 'approval-limits' })]
     open('/decisions', { answers: (a) => (a.path === '/decisions' ? collectionOf('/decisions', [], rules) : undefined) })
     const listed = async (name: string) => within(await screen.findByRole('list', { name })).getAllByRole('listitem').map((item) => item.textContent)
-    expect(await listed('Who may do what')).toEqual(['ContractNo version is in force, so everything is refused.', 'InvoiceYou may not see all of this, so what is in force cannot be said here.', 'Quote', 'Vendor billWho pays'])
+    expect(await listed('Who may do what')).toEqual(['ContractWho signs · No version is in force, so everything is refused.', 'InvoiceYou may not see all of this, so what is in force cannot be said here.', 'Quote', 'Vendor billWho pays'])
     expect(await listed('Tables of values')).toEqual(['Approval limits'])
   })
 
@@ -172,11 +172,51 @@ describe('the rules', () => {
     await screen.findByRole('list', { name: 'Waits to be put in force' })
     const lists = [...document.querySelectorAll('[data-home] ul')].map((one) => [one.getAttribute('aria-label'), ...within(one as HTMLElement).getAllByRole('link').map((to) => to.textContent)])
     expect(lists).toEqual([
-      ['Waits to be put in force', 'Quote'],
+      ['Waits to be put in force', 'Quotes'],
       ['2 things are not open yet', 'Invoices', 'Contracts'], // (the one with a version that waits before the one with none)
-      ['Who may do what', 'Customer'],
-      ['The rest of the app', 'API key', 'User'],
+      ['Who may do what', 'Customers'],
+      ['The rest of the app', 'API key', 'Users'],
     ])
+  })
+})
+
+/** An application that calls its quotes "Requests", and each a "request" (ui.Called). */
+const CALLED: UIConfig = { ...config, resources: { quote: { link: { path: '/quotes', label: 'Requests', one: 'request' }, columns: [], groups: [], lines: [], widgets: {}, hidden: false, system: false } } }
+const SAID = { name: 'Who may ask, and who says yes' }
+
+describe('a rule of what the application calls by a name of its own', () => {
+  it('is called as the menu calls that, with the name its writer gave it, in the list, on its page and on that of a version', async () => {
+    open('/decisions', { answers: (a) => (a.path === '/decisions' ? collectionOf('/decisions', [], [rule({ ...SAID, description: 'For the shop' })]) : undefined) }, false, CALLED)
+    expect((await screen.findByRole('link', { name: 'Requests' })).closest('li')?.textContent).toBe('RequestsWho may ask, and who says yes · For the shop')
+    cleanup()
+    open(`/decisions/${RULE}`, { rule: rule(SAID), versions: VERSIONS }, false, CALLED)
+    await heading('Requests')
+    expect((await part('Refused when')).textContent).toContain('somebody asks to approve a request whose discount pct is above 10')
+    expect(main()).toContain('The rule “Who may ask, and who says yes”Who may do what with each request')
+    cleanup()
+    open(`/decision_versions/${THIRD}`, { rule: rule(SAID), versions: VERSIONS }, false, CALLED)
+    await heading('Requests, version 3')
+    expect(main()).toContain('The rule “Who may ask, and who says yes”Written by')
+  })
+
+  it('says its first version by that name too, where nobody may use the thing yet', async () => {
+    const closed: UIConfig = { ...config, resources: {}, closed: { quote: { path: '/quotes', label: 'Requests', one: 'request' } } }
+    const first = rule({ ...SAID, active_version_id: undefined, ...RULE_SEEN })
+    open('/decisions', { answers: (a) => (a.path === '/decisions' ? collectionOf('/decisions', [], [first]) : a.path === '/decision_versions' ? { body: { items: [VERSIONS[2]] } } : undefined) }, false, closed)
+    await waitFor(() => { expect(screen.getByRole('list', { name: '1 thing is not open yet' }).textContent).toBe('RequestsWho may ask, and who says yes · A newer version is not in force') })
+  })
+
+  it('counts them in quotation marks, whatever the words are, and one of the system is called as the menu has it', async () => {
+    const some = deny('one-at-a-time', { all: [asks('create'), { field: '$input.open', gte: 1 }] })
+    const two = deny('two', { all: [asks('list'), { field: '$input.open', gte: 2 }] })
+    const table = { ...tableOf(some, two, reads), inputs: [{ name: 'open', value: { count: { resource: 'quote', where: { field: 'status', eq: 'submitted' } } } }] }
+    open(`/decisions/${RULE}`, { rule: rule({ ...SAID, resource: 'approval_request' }), versions: [version(SECOND, NOW, table)] }, false, {
+      ...CALLED, menus: config.menus.map((menu) => ({ ...menu, links: menu.links.map((link) => (link.path === '/approval_requests' ? { ...link, resource: 'approval_request' } : link)) })),
+    })
+    await heading('Approvals')
+    const refused = (await part('Refused when')).textContent
+    expect(refused).toContain('somebody asks to create a request for approval, while there is at least one request whose status is Submitted')
+    expect(refused).toContain('while there are at least 2 “Requests” whose status is Submitted')
   })
 })
 
@@ -252,7 +292,7 @@ describe('a rule', () => {
     const said = await screen.findByRole('note')
     expect(said.textContent).toContain('Version 3 is newer, and not in force')
     expect(within(said).getByRole('link').getAttribute('href')).toBe(`/app/decision_versions/${THIRD}`)
-    expect(main()).toContain('You choose one of the ready-made rules, or an AI writes one in your words.')
+    expect(main()).toContain('You choose one of the ready-made rules, or an AI that is connected to this app writes one in your words.')
     cleanup()
     open(`/decision_versions/${THIRD}`, service())
     await waitFor(() => { expect(main()).toContain('Not in force') })
@@ -977,6 +1017,9 @@ it('says before a yes what the rules of the parts do once a record is decided, a
   const edge = { name: 'quote_id', type: 'ref', required: true, options: { href: '/quotes', value: 'id' } }
   const parts = { resources: [...CATALOGUE.resources, { name: 'refund', fields: [{ name: 'quote_id', kind: 'ref', part: 'quote' }] }], operations: [...CATALOGUE.operations.map((one) => ({ op: one.name === 'approve' ? 'patch' : one.name, effect: 'write', ...one })), { id: 'create_refund', name: 'create', op: 'create', resource: 'refund', path: '/refunds', effect: 'write', input: ['quote_id'], fields: [edge] }] }
   const answers = ({ path, query }: Asked) => {
+    if (path === '/catalogue.json' && query.get('view') === 'templates') {
+      return { body: { resource: 'refund', templates: [], steps: [], parts: [{ edge: 'quote_id', whole: 'quote', states: ['approved'], changes_after: {} }] } }
+    }
     const isAsked = (name: string) => [null, name].includes(query.get('resource'))
     return path === '/catalogue.json' ? { body: { resources: parts.resources.filter(({ name }) => isAsked(name)), operations: parts.operations.filter(({ resource }) => isAsked(resource)) } } : undefined
   }

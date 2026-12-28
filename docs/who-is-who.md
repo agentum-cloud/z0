@@ -22,7 +22,7 @@ application, and your table reads it. The code below is `examples/memberships`, 
 
 ## Roles are not in the core
 
-A membership is a resource of your app: a user, a team and a role. The policy is data (`policy/seed.json`): the table of `Doc`
+A membership is a resource of your app: a user, a team and a role. The policy is data, which an owner puts in force: the table of `Doc`
 (`team-doc`, rows `members` and `managers`) says "an active member of the team this doc names
 reads and writes it, an active manager of that team deletes and restores it". It counts the memberships in an input and its row asks for one:
 
@@ -35,7 +35,7 @@ reads and writes it, an active manager of that team deletes and restores it". It
 ```
 
 A list and a get run the count as one correlated subquery, so a doc the actor may not see is neither counted, filtered nor ordered
-([policy-reference.md](policy-reference.md#the-record-in-an-aggregate), "The record in an aggregate"). Admin is the literal actor `admin`, a shortcut of this demo: a hand table of the seed.
+([policy-reference.md](policy-reference.md#the-record-in-an-aggregate), "The record in an aggregate"). Admin is the literal actor `admin`, a shortcut of this demo.
 
 ```go
 // Package schema declares the resources of the memberships application.
@@ -43,8 +43,8 @@ package schema
 
 import "github.com/agentum-cloud/z0"
 
-// Team groups users. A signed-in actor reads teams (a reference to a team is checked by reading it as the actor); only "admin" changes them:
-// the tables team-admin of policy/seed.json say so.
+// Team groups users. A signed-in actor reads teams (a reference to a team is checked by reading it as the actor); by the rules of the tests
+// only "admin" changes them.
 type Team struct{ z0.Schema }
 
 // Fields lists the fields of a team.
@@ -72,7 +72,7 @@ package schema
 
 import "github.com/agentum-cloud/z0"
 
-// Doc is a document of a team. Who reads, writes, deletes and restores it is data: the team table of policy/seed.json.
+// Doc is a document of a team. Who reads, writes, deletes and restores it is data, which counts the memberships of whoever asks.
 type Doc struct{ z0.Schema }
 
 // Fields lists the fields of a doc.

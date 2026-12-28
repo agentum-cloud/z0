@@ -16,6 +16,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // What belongs to a person points to the account and goes with it. A user's delete ends their sessions, links, keys and grants, each judged by its own
@@ -37,7 +38,7 @@ func startWith(t *testing.T, userEdit ...func([]identity.Row) []identity.Row) er
 	}
 	identity.AtEnd(t, m.Close)
 	app, err := identity.NewApp(m.Resources(), append([]z0.Option{m.Plugin()}, z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()),
-		z0.WithSeed([]byte(identity.RigSeed(m, map[string][]func([]identity.Row) []identity.Row{"user": userEdit}))))...)
+		platformtest.Fixture([]byte(identity.RigSeed(m, map[string][]func([]identity.Row) []identity.Row{"user": userEdit}))))...)
 	if err == nil {
 		app.Close()
 	}

@@ -61,7 +61,7 @@ func maskSeed(rows ...string) []byte {
 // maskApp serves Notice and Mailing under the tables of rows; newNotice creates a memo of title as a person, with a mailing.
 func maskApp(t *testing.T, rows ...string) *authFixture {
 	t.Helper()
-	return newAuth(t, kindVerifier, []Interface{Notice{}, Mailing{}}, WithSeed(maskSeed(rows...)), WithAnonymous())
+	return newAuth(t, kindVerifier, []Interface{Notice{}, Mailing{}}, FixtureTables(maskSeed(rows...)), WithAnonymous())
 }
 
 func (f *authFixture) newNotice(t *testing.T, title string) string {
@@ -241,7 +241,7 @@ func TestMaskUpdateAnswerOfARedactedRecord(t *testing.T) {
 		}
 		return p, nil
 	}
-	f := newAuth(t, verify, []Interface{Keyring{}}, WithSeed([]byte(seed)))
+	f := newAuth(t, verify, []Interface{Keyring{}}, FixtureTables([]byte(seed)))
 	w := f.send(t, "/keyrings", `{"value":"s3cret","redacted":true}`, bearerOf("reveal")...)
 	var rec struct{ ID string }
 	if err := json.Unmarshal(w.Body.Bytes(), &rec); w.Code != 201 || err != nil || !strings.Contains(w.Body.String(), "s3cret") {
@@ -282,7 +282,7 @@ func lockerSeed(rows ...string) []byte {
 // lockers serves Pouch under the rows on the store of mk and creates a locker of each (title, rank), as a person: ids in that order.
 func lockers(t *testing.T, mk appMaker, rows []string, recs ...[2]any) (base string, ids []string) {
 	t.Helper()
-	_, ts := mk(t, []Interface{Pouch{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(lockerSeed(rows...)), WithAnonymous())
+	_, ts := mk(t, []Interface{Pouch{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables(lockerSeed(rows...)), WithAnonymous())
 	for _, r := range recs {
 		code, _, body := hdo(t, "POST", ts.URL+"/pouches", fmt.Sprintf(`{"title":%q,"rank":%d}`, r[0], r[1]), bearerOf("person")...)
 		var rec struct{ ID string }
@@ -385,7 +385,7 @@ func TestMaskAPageWeighsTheMaskedRecords(t *testing.T) {
 		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + personCreates + `,` + lockerReaders + `]}}]`)
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		for _, size := range []int{1, 1<<20 - 64} {
-			_, ts := mk(t, []Interface{Satchel{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(seed), WithAnonymous())
+			_, ts := mk(t, []Interface{Satchel{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables(seed), WithAnonymous())
 			body := fmt.Sprintf(`{"title":"t","body":%q}`, strings.Repeat("x", size))
 			for range 12 {
 				if code, _, got := hdo(t, "POST", ts.URL+"/satchels", body, bearerOf("person")...); code != 201 {
@@ -427,7 +427,7 @@ func TestMaskIdempotentReplayIsMasked(t *testing.T) {
 		}
 		return p, nil
 	}
-	f := newAuth(t, verify, []Interface{Notice{}, Mailing{}}, WithSeed(maskSeed(personCreates, reveal, memoReaders)), WithAnonymous())
+	f := newAuth(t, verify, []Interface{Notice{}, Mailing{}}, FixtureTables(maskSeed(personCreates, reveal, memoReaders)), WithAnonymous())
 	body := `{"title":"closed","note":"secret"}`
 	w := f.send(t, "/notices", body, append(bearerOf("reveal"), "Idempotency-Key", "k1")...)
 	if got := fieldsOf(t, w.Body.Bytes(), "note"); w.Code != 201 || !got["note"] {
@@ -464,7 +464,7 @@ var guardedSeed = []byte(`[{"name":"guardeds","resource":"guarded","table":{"hit
 // allows everything else, and a resource with no table stays closed.
 func TestAReadGuardNarrowsEveryRoadOfARead(t *testing.T) {
 	t.Parallel()
-	for name, opts := range map[string][]Option{"a table": {WithSeed(guardedSeed)}} {
+	for name, opts := range map[string][]Option{"a table": {FixtureTables(guardedSeed)}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			_, ts := postgresApp(t, []Interface{Guarded{}, Unguarded{}}, opts...)
@@ -547,7 +547,7 @@ type mug struct {
 // mugs serves Mug under the rows on the store of mk, with the options, and creates each record as a person: ids in that order.
 func mugs(t *testing.T, mk appMaker, rows []string, recs []mug, opts ...Option) (base string, ids []string) {
 	t.Helper()
-	opts = append([]Option{WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(mugSeed(rows...)), WithAnonymous()}, opts...)
+	opts = append([]Option{WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables(mugSeed(rows...)), WithAnonymous()}, opts...)
 	_, ts := mk(t, []Interface{Mug{}}, opts...)
 	for _, m := range recs {
 		body := map[string]any{"name": m.name, "rank": m.rank}
@@ -985,7 +985,7 @@ var mugSchemas = []Interface{Mug{}, Scribe{}}
 
 // mugStores runs test on PostgreSQL (its pool, to read the folded column), over Mug and Scribe.
 func mugStores(t *testing.T, test func(t *testing.T, a *App, ts *httptest.Server, pool *pgxpool.Pool), opts ...Option) {
-	opts = append([]Option{WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(writeSeed()), WithAnonymous()}, opts...)
+	opts = append([]Option{WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables(writeSeed()), WithAnonymous()}, opts...)
 	t.Run("postgres", func(t *testing.T) {
 		var out, errs syncBuffer
 		if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, mugSchemas, append(allowAllSeed(mugSchemas), opts...)...); code != 0 {
@@ -1202,7 +1202,7 @@ func TestContainsBackfill(t *testing.T) {
 		if _, err := pool.Exec(t.Context(), `UPDATE mugs SET name_fold = NULL, note_fold = NULL`); err != nil {
 			t.Fatal(err)
 		}
-		a2, err := New(mugSchemas, append(allowAllSeed(mugSchemas), WithPool(pool), WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(writeSeed()), WithAnonymous())...)
+		a2, err := New(mugSchemas, append(allowAllSeed(mugSchemas), WithPool(pool), WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables(writeSeed()), WithAnonymous())...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1223,7 +1223,7 @@ func TestContainsBackfill(t *testing.T) {
 // restartOn starts another app over the pool of mugStores, as a replica or a later start does, and returns it with its server.
 func restartOn(t *testing.T, pool *pgxpool.Pool, opts ...Option) (*App, *httptest.Server, error) {
 	t.Helper()
-	opts = append([]Option{WithPool(pool), WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(writeSeed()), WithAnonymous()}, opts...)
+	opts = append([]Option{WithPool(pool), WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables(writeSeed()), WithAnonymous()}, opts...)
 	a, err := New(mugSchemas, append(allowAllSeed(mugSchemas), opts...)...)
 	if err != nil {
 		return nil, nil, err
@@ -1326,7 +1326,7 @@ func TestContainsWidestFold(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		seed := `[{"name":"tomes","resource":"tome","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 			`"default":{"effect":"deny"},"rows":[{"key":"all","when":{"all":[{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]}}]`
-		_, ts := mk(t, []Interface{Tome{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed([]byte(seed)), WithAnonymous())
+		_, ts := mk(t, []Interface{Tome{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables([]byte(seed)), WithAnonymous())
 		wide := strings.Repeat("ﷺ", 500)
 		if code, _, out := hdo(t, "POST", ts.URL+"/tomes", `{"text":"`+wide+`"}`, bearerOf("person")...); code != 201 {
 			t.Fatalf("the widest text: %d %s", code, out)
@@ -1413,7 +1413,7 @@ func TestTheFoldOfARuleKeepsTheComposedForm(t *testing.T) {
 		"the stored fold": `{"field":"key","eq":"한국"}`, "the stored fold and fold": `{"field":"key","eq":{"fold":["한국"]}}`} {
 		seed := `[{"name":"passports","resource":"passport","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
 			`"rows":[{"key":"no","when":{"all":[{"field":"$request.action","in":["get","list"]},` + cell + `]},"then":{"effect":"deny"}},` + personCreates + `,` + read + `]}}]`
-		_, ts := postgresApp(t, []Interface{Passport{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed([]byte(seed)), WithAnonymous())
+		_, ts := postgresApp(t, []Interface{Passport{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables([]byte(seed)), WithAnonymous())
 		asPerson(t, "POST", ts.URL+"/passports", `{"name":"한국"}`, 201)
 		p, body := listMugs(t, ts.URL+"/passports", "name_contains="+url.QueryEscape("한"))
 		if want := map[bool]int{true: 1, false: 0}[name == "none"]; len(p.Items) != want {

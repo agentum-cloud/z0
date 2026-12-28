@@ -1,8 +1,8 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// Package schema declares the resources of the multi-org SaaS: an org is an Immutable edge on every record (docs/relations.md, "Tenancy
-// through an edge"), and who may do what is policy/seed.json.
+// Package schema declares the resources of the multi-org SaaS. An org is an Immutable edge on every record
+// (docs/relations.md, "Tenancy through an edge"). An owner chooses access in the running application.
 package schema
 
 import (

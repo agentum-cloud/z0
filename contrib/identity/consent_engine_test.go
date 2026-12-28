@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // A consent is ONE z0.Do as the person: the grant is created, or its scopes widened, by the engine (the rows of oauth_grant for the person, the
@@ -32,7 +33,7 @@ func consentRig(t *testing.T, rows ...string) (m *Identity, pool *pgxpool.Pool, 
 	t.Helper()
 	m, pool, _ = pm(t)
 	uid = signed(t, m, "ann@example.com", goodPassword, true)
-	servedWith(m, z0.WithSeed([]byte(grantRows(rows...))), grantsHeard())
+	servedWith(m, platformtest.Fixture([]byte(grantRows(rows...))), grantsHeard())
 	return m, pool, uid, newClient(t, pool, nil)
 }
 

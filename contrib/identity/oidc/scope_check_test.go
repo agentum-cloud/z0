@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // allowAllNotes is a table that allows every action of the notes: only the check of the token's scopes can refuse.
@@ -50,7 +51,7 @@ func TestAnOutsideTokenIsCheckedUnlessIssuedToTheLoginClient(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		app, err := z0.New([]z0.Interface{Note{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL), z0.WithSeed([]byte(allowAllNotes)))
+		app, err := z0.New([]z0.Interface{Note{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL), platformtest.Fixture([]byte(allowAllNotes)))
 		if err != nil {
 			t.Fatal(err)
 		}

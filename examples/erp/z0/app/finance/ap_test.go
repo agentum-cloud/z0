@@ -15,7 +15,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/mail"
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app"
 )
 
@@ -263,7 +263,7 @@ func (b *books) restart() {
 	}
 	b.T.Cleanup(id.Close)
 	send := func(context.Context, mail.Message) error { return nil }
-	b.App, err = z0.New(app.All, slices.Concat(app.Seed, app.Plugins(id, send), []z0.Option{z0.WithPool(b.Pool),
+	b.App, err = z0.New(app.All, slices.Concat(app.Plugins(id, send), []z0.Option{z0.WithPool(b.Pool),
 		z0.WithAuth(erptest.Resource, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(bytes.Repeat([]byte{0x5a}, 32))})...) // erptest's key: the database is sealed under it
 	if err != nil {
 		b.T.Fatal(err)

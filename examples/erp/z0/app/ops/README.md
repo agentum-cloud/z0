@@ -3,7 +3,7 @@
 The operations of the ERP: sales (`sales.go`: quotes, the shop's orders, their payment and shipment), purchasing (`purchase.go`), stock
 (`stock.go`) and contracts (`contract.go`), and the module's plugin (`ops.go`). The plugin has one SQL file, `ops.sql`, which gives the values no
 writer chooses: a line's price, an order's total, a payment's amount and the stock on hand. It also runs the handler `ops`, which sends payments,
-shipments and envelopes to the outside parties. Who may do what, and the six flows, are in `seed/ops.json`. `opstest` holds the fake parties
+shipments and envelopes to the outside parties. Who may do what, and the six flows, are what the owners put in force. `opstest` holds the fake parties
 of the tests.
 
 ## Measures (2026-12-20)
@@ -18,10 +18,10 @@ tests no longer pin it: a wait and a date come on time with P at its default). L
 | logic Go (the Hook of a stock move, `stock.go`) | 21 |
 | integration Go (`ops.go`: the plugin and the handler of the parties) | 148 |
 | SQL (`ops.sql`) | 44 |
-| seed JSON (`seed/ops.json`) | 182, plus 4 rows and 1 input in `master/seed/master.json` and 11 rows and 6 inputs in `finance/seed/finance.json` (below) |
+| rules and flows, JSON | 182, plus 4 rows and 1 input on master's tables and 11 rows and 6 inputs on finance's (below) |
 | tests (`*_test.go`) and the fake parties (`opstest`) | 1204 and 72 |
 
-`seed/ops.json` has 19 tables, 94 rows (31 of them deny) and 6 flows. The start logged no save warning.
+They are 19 tables, 94 rows (31 of them deny) and 6 flows. No save warned.
 
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
@@ -32,12 +32,12 @@ tests no longer pin it: a wait and a date come on time with P at its default). L
 | 17 shop order | data plus integration Go (gateway, carrier) plus SQL (total, amount) | ops-order (reserve with `expect: [{"row": "out-of-stock"}]`, release and cancel when short, pay, wait with `expect: ["wait_timeout"]`, ship, issue the stock, invoice and issue it, complete; when unpaid: expire, release, cancel; `compensate` on the order, each hold and the intent); shopper-opens, shopper-places, staff-not-shopper, no-lines, placed-order-kept, product-inactive, out-of-stock, reserved-stock, link-expired, gateway-captures, carrier-delivers; finance's ops-order rows (invoice, invoice_line, account, journal_entry, journal_line), run-invoice-kept and run-invoice-lines-kept | `TestCase17Paid` 21.7 s, `TestCase17ShortOrderReleased`, `TestCase17ReservedStockKept` 19.5 s, `TestCase17UnpaidReleases` 27.7 s, `TestCase17OwnerCompensates`, `TestCase17Guest` 3.3 s, `TestCase17RunInvoiceKept`, `TestPartyPersonLoginCapturesNothing` |
 | SSRF | data (the owner's row) plus the handler's client | party_connection: the handler's read only; no redirect followed | `TestPartyConnectionOwnerOnly` 15.2 s, `TestPostRefusesRedirect` 0.0 s |
 
-Rows on other modules' tables, appended to the entry of the module that owns it:
-- `master/seed/master.json`, customer: the input `shop` and the rows `ops-shopper` (a shopper reads the customer of their shop account, which a
+Rows on other modules' tables:
+- master's customer: the input `shop` and the rows `ops-shopper` (a shopper reads the customer of their shop account, which a
   create of their order checks) and `ops-order` (its create of an invoice names the customer). A write that keeps the customer reads
   nothing of it, so `ops-quote`, `ops-contract` and `ops-renew` need no row there;
 - vendor: `ops-po`; product: `ops-flows` (the `get` of ops-po and ops-order, one row with `in`);
-- `finance/seed/finance.json`, invoice: `ops-order` (create, get, issue); invoice_line: `ops-order` (create on a draft invoice) and
+- finance's invoice: `ops-order` (create, get, issue); invoice_line: `ops-order` (create on a draft invoice) and
   `ops-order-reads`; account: `ops-order` (get, list); journal_entry: `ops-order` (create, get); journal_line: `ops-order` (create). They hand
   off order-to-cash: the paid order becomes an invoice of its total for its customer, which the run issues (the issue's Hook reads the lines
   and the accounts and posts the entry as the run), so no staff member edits or deletes it. The books need the accounts 1100 and 4000 and the
@@ -54,12 +54,12 @@ Rows on other modules' tables, appended to the entry of the module that owns it:
   order gets finance's four-eyes alone, as case 4's bills do. The cost: a vendor with purchase orders gets no bill approved that no order line
   names (a service bill of that vendor), a product choice of this build.
 
-Rows a test adds, the owner's ones because no seed may name the owners:
+Rows a test adds, which are no rule of the ERP:
 - the owner's `world-owner-connects` on party_connection;
-- `staffVote` on core's approval_request and approval: no owner in it, so a seed `extend` entry could give it;
+- `staffVote` on core's approval_request and approval;
 - the owner's `world-owner-retries` on core's flow_run, for a run that is an `incident` (`$old.status`), and `world-owner-compensates`
   and `world-owner-pauses` there;
-- the owner's `world-owner-widens` on identity's oauth_client (case 1: erp-assistant's scopes).
+- the owner's `world-owner-widens` on identity's oauth_client (case 1: the scopes of the assistant's client).
 
 ## How it holds
 
@@ -81,7 +81,7 @@ Rows a test adds, the owner's ones because no seed may name the owners:
   - core refuses an agent's vote (`approve-person-only`).
 - **`each`.** Case 2 uses one `each` (requisition lines to order lines) and case 17 uses three (reserve, release, issue), each filtered by an edge.
   Equality filters were enough, so no workaround and no flag was needed. A body reads `$steps.<step>.id` of a step before its `each`.
-- **The outside parties (SSRF).** Each party's address and caller live in party_connection. The seed lets only the handler read it; the owner
+- **The outside parties (SSRF).** Each party's address and caller live in party_connection. The table lets only the handler read it; the owner
   puts in force the row that names them, and staff get a 403. Only a party's own machine client moves its records (capture, deliver, sign), by
   an input that matches `caller` with `$actor.id`. A party's user is no person (identity's `CreateNonPerson`): it never holds a person's
   login, and a reset to its address answers as one to an address no account has (`identity.can_login`), so the rows need no atom on the
@@ -92,7 +92,7 @@ Rows a test adds, the owner's ones because no seed may name the owners:
   (`expect: [{"row": "out-of-stock"}]`), so an order with a line short of stock is no incident: the run deletes the order's
   reservations (`short`), cancels the order (`void`) and ends `completed`, with no person. A run that stops after its reservations for another
   reason (a gateway that never answers, a link past the wait's cap) is an incident holding stock. `ops-order` declares the undos: each hold
-  deletes its reservation, the intent expires (pending or sent), and the first step's undo cancels the order. No seed row lets a person
+  deletes its reservation, the intent expires (pending or sent), and the first step's undo cancels the order. No rule lets a person
   compensate an `ops-order` run: the owner adds a row on `flow_run` for that, for an unpaid order (an intent not captured), as
   `TestCase17OwnerCompensates` does. Compensating a paid order strands it: the undo
   stops at the captured intent (403), the run stays an incident with `compensation_started` and never goes forward, the delivered order is never
@@ -122,7 +122,7 @@ Rows a test adds, the owner's ones because no seed may name the owners:
    delivery, which can lag, and the row refuses a late capture in the capture's own transaction.
 5. **A party needs no read of the record its own names.** The gateway that captures a payment does not `get` the order, nor the e-sign
    service the contract: their writes keep those references and read nothing of them.
-6. **The consent client's scopes cover only the master data** (`erp-assistant`). So case 1's test widens them by the quote scopes, as the
+6. **The consent client's scopes cover only the master data** (the assistant's client). So case 1's test widens them by the quote scopes, as the
    owner's patch of the client (agents' `assist`), and its agent is a staff person's assistant (bob's, outside the vote set): kind agent, Via
    the client, admitted by `staff-drafts` as bob. It is not a standing agent: a standing agent is never a person and never staff, and no ops
    row is written for one. The outside parties' clients are erptest's `Standing` (a user of their own, no staff_member), which the rows

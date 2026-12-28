@@ -2,37 +2,27 @@ package main
 
 import (
 	"encoding/json"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 )
 
-// variant is a rig whose first tables are those of policy/seed.json after edit has changed them: the rows are data, so a variation of the
+// variant is a rig whose tables are those of testdata/rules.json after edit has changed them: the rows are data, so a variation of the
 // rules is a variation of the file.
 func variant(t *testing.T, edit func(tables []map[string]any)) *rig {
 	t.Helper()
-	raw, err := os.ReadFile("policy/seed.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var tables []map[string]any
-	if err := json.Unmarshal(raw, &tables); err != nil {
+	if err := json.Unmarshal(rules, &tables); err != nil {
 		t.Fatal(err)
 	}
 	edit(tables)
-	raw, err = json.Marshal(tables)
+	raw, err := json.Marshal(tables)
 	if err != nil {
 		t.Fatal(err)
 	}
-	path := filepath.Join(t.TempDir(), "seed.json")
-	if err := os.WriteFile(path, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return newRigWith(t, path)
+	return newRigWith(t, raw)
 }
 
-// tableOf is the table of the entry name of the seed.
+// tableOf is the table of the entry name.
 func tableOf(t *testing.T, tables []map[string]any, name string) map[string]any {
 	t.Helper()
 	for _, tb := range tables {

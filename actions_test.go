@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -1815,8 +1816,8 @@ func (Squatter) Hook() Hook {
 	}
 }
 
-// The activate of a flow is a route (a named move), and a Writer has no way to name one: a Hook of the app that asks for the pointer through
-// its Writer writes an Immutable field with no route, so the pointer stays as the activate left it and the create of the Hook is refused.
+// A Hook of the app that asks for the pointer of a flow through its Writer is refused before the rows, in the request of one whom they let do everything: only
+// a request writes a flow. The pointer stays as the activate left it, and nothing of the create is there.
 // (The activate is judged by the parent's table, in policy_test.go.)
 func TestAnAppHookCannotMoveThePointer(t *testing.T) {
 	t.Parallel()
@@ -1826,14 +1827,49 @@ func TestAnAppHookCannotMoveThePointer(t *testing.T) {
 		_, _, b := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+flow+`","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`)
 		v2 := idOf(t, b)
 		activateFlowVersion(t, ts.URL, v1)
-		if code, _, b := hdo(t, "POST", ts.URL+"/squatters", `{"flow":"`+flow+`","target":"`+v2+`","what":"pointer"}`); code != 400 && code != 422 { // the Hook's refusal, not a closed resource (403)
-			t.Errorf("a Hook that writes the pointer: %d %s, want 400 or 422", code, b)
+		if code, _, b := hdo(t, "POST", ts.URL+"/squatters", `{"flow":"`+flow+`","target":"`+v2+`","what":"pointer"}`); code != 403 || !strings.Contains(b, onlyRequests) {
+			t.Errorf("a Hook that writes the pointer: %d %s, want 403, that only a request writes a flow", code, b)
+		}
+		if _, _, b := hdo(t, "GET", ts.URL+"/squatters", ""); !strings.Contains(b, `"items":[]`) {
+			t.Errorf("the record of the refused Hook is there: %s", b)
 		}
 		_, _, b = hdo(t, "GET", ts.URL+"/flows/"+flow, "")
 		var m map[string]any
 		_ = json.Unmarshal([]byte(b), &m)
 		if m["active_version_id"] != v1 {
 			t.Errorf("the pointer is %v, want %s", m["active_version_id"], v1)
+		}
+	})
+}
+
+// TestTheLogNamesTheCodeThatAskedForARule: the caller, who may have written none of that code, gets a 403; whoever runs the program finds in its log which code
+// asked, on which path. A refusal by a rule writes no such line.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestTheLogNamesTheCodeThatAskedForARule(t *testing.T) {
+	var logs syncBuffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		_, ts := mk(t, []Interface{Squatter{}}, withOpenRules(), withOpenFlowRules(), withOpenFlowRules("squatter"), asAnn)
+		const line = "refused a write that no request from outside asked for"
+		if code, _, b := hdo(t, "GET", ts.URL+"/decisions/00000000-0000-4000-8000-000000000000", ""); code == 200 || strings.Contains(logs.String(), line) {
+			t.Errorf("a request of a person: %d %s, and the log: %s", code, b, logs.String())
+		}
+		flow, _ := flowFixture(t, ts.URL, "squat")
+		_, _, b := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+flow+`","definition":{"steps":[{"stepId":"d","delay":"1h"}]}}`)
+		if code, _, b := hdo(t, "POST", ts.URL+"/squatters", `{"flow":"`+flow+`","target":"`+idOf(t, b)+`","what":"pointer"}`); code != 403 {
+			t.Fatalf("a Hook that writes the pointer: %d %s", code, b)
+		}
+		var said []string
+		for l := range strings.Lines(logs.String()) {
+			if strings.Contains(l, line) {
+				said = append(said, l)
+			}
+		}
+		if len(said) != 1 || !strings.Contains(said[0], "level=WARN") || !strings.Contains(said[0], "path=/squatters") || !strings.Contains(said[0], "asked for a write of flow") {
+			t.Errorf("the log says %q, want one line that names the path and what was asked", said)
 		}
 	})
 }
@@ -2356,7 +2392,7 @@ func promoted(t *testing.T, url, plural string) string {
 func TestAGuardAnswersAfterTheRuleAndTheVersion(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		seed := WithSeed([]byte("[" + guardTable("medal", "", `["create","promote"]`) + "," + guardTable("pennant", "", `["create","promote","patch","update"]`) + "]"))
+		seed := FixtureTables([]byte("[" + guardTable("medal", "", `["create","promote"]`) + "," + guardTable("pennant", "", `["create","promote","patch","update"]`) + "]"))
 		_, ts := mk(t, []Interface{Medal{}, Pennant{}}, seed)
 		for _, plural := range []string{"medals", "pennants"} {
 			one := promoted(t, ts.URL, plural)
@@ -2406,7 +2442,7 @@ func TestAGuardAnswersAfterTheRuleAndTheVersion(t *testing.T) {
 func TestAFieldTheMaskHidesIsOutsideTheWrite(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		seed := WithSeed([]byte("[" + hiddenTable("badge", `["create","promote"]`) + "," + hiddenTable("lanyard", `["create","promote","patch","update","pay","ship"]`) + "]"))
+		seed := FixtureTables([]byte("[" + hiddenTable("badge", `["create","promote"]`) + "," + hiddenTable("lanyard", `["create","promote","patch","update","pay","ship"]`) + "]"))
 		a, ts := mk(t, []Interface{Badge{}, Lanyard{}}, seed)
 		stored := func(resource, url string) model.Record {
 			t.Helper()
@@ -2529,7 +2565,7 @@ func rawSet(t *testing.T, a *App, resource, url string, set map[string]any) {
 func TestAHiddenMovedEnumIsOutsideAPlainWrite(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		_, ts := mk(t, []Interface{Lanyard{}}, WithSeed([]byte("["+hiddenTable("lanyard", `["create","patch","update","pay","ship"]`)+"]")))
+		_, ts := mk(t, []Interface{Lanyard{}}, FixtureTables([]byte("["+hiddenTable("lanyard", `["create","patch","update","pay","ship"]`)+"]")))
 		stages := map[string]string{"new": lanyardAt(t, ts.URL), "paid": lanyardAt(t, ts.URL, "pay"), "shipped": lanyardAt(t, ts.URL, "pay", "ship")}
 		answers := map[string]bool{}
 		for at, one := range stages {
@@ -2563,7 +2599,7 @@ func TestAHiddenMovedEnumIsOutsideAPlainWrite(t *testing.T) {
 func TestCheckSkipsAHiddenStoredValueByProvenance(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		seed := WithSeed([]byte("[" + hiddenTable("lanyard", `["create","patch","update"]`) + "," + guardTable("pennant", "", `["create","patch","update"]`) + "]"))
+		seed := FixtureTables([]byte("[" + hiddenTable("lanyard", `["create","patch","update"]`) + "," + guardTable("pennant", "", `["create","patch","update"]`) + "]"))
 		a, ts := mk(t, []Interface{Lanyard{}, Pennant{}}, seed)
 		long := strings.Repeat("x", 25) // memo is MaxLen(20), imm Max(100)
 		lan, twin := lanyardAt(t, ts.URL), lanyardAt(t, ts.URL)
@@ -2621,7 +2657,7 @@ func TestAReplaceChangesAHiddenWriteOnlyField(t *testing.T) {
 		rows := `{"key":"create","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}},` +
 			`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["note"]}},` +
 			`{"key":"edit","when":{"field":"$request.action","in":["patch","update"]},"then":{"effect":"allow","fields":["note"]}}`
-		seed := WithSeed([]byte(`[{"name":"m-lanyard","resource":"lanyard","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rows + `]}}]`))
+		seed := FixtureTables([]byte(`[{"name":"m-lanyard","resource":"lanyard","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rows + `]}}]`))
 		a, ts := mk(t, []Interface{Lanyard{}}, seed)
 		c, _, b := hdo(t, "POST", ts.URL+"/lanyards", `{"imm":42,"note":"n","memo":"secret"}`)
 		if c != 201 {
@@ -2670,7 +2706,7 @@ func TestAReplaceKeepsAHiddenSecretAndDigest(t *testing.T) {
 		rows := `{"key":"create","when":{"field":"$request.action","eq":"create"},"then":{"effect":"allow"}},` +
 			`{"key":"read","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow","fields":["title","note"]}},` +
 			`{"key":"edit","when":{"field":"$request.action","in":["patch","update"]},"then":{"effect":"allow","fields":["note"]}}`
-		seed := WithSeed([]byte(`[{"name":"m-coupon","resource":"coupon","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rows + `]}}]`))
+		seed := FixtureTables([]byte(`[{"name":"m-coupon","resource":"coupon","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rows + `]}}]`))
 		f := newScoped(t, mk, []Interface{Coupon{}}, seed)
 		const tok = "u|coupons:create coupons:read coupons:update"
 		c, _, b := f.call(tok, "POST", "/coupons", `{"title":"t","note":"n","pin":"1234"}`)
@@ -2730,7 +2766,7 @@ func (Plaque) Edges() []Edge   { return []Edge{To("customer", Customer{}).Option
 func TestAHiddenReferenceNamedAgainAsksItsReadScope(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
-		seed := WithSeed([]byte("[" + guardTable("plaque", `,"fields":["name"]`, `["create","patch","update"]`) + "," + guardTable("customer", "", `["create"]`) + "]"))
+		seed := FixtureTables([]byte("[" + guardTable("plaque", `,"fields":["name"]`, `["create","patch","update"]`) + "," + guardTable("customer", "", `["create"]`) + "]"))
 		f := newScoped(t, mk, []Interface{Customer{}, Plaque{}}, seed)
 		var ids []string
 		for _, name := range []string{"c", "o"} {

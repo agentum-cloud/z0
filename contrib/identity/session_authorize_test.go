@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // A code made from a browser session that was made before the rows of session is asked again (RFC 6749 4.1.2.1, ASVS 6.3.4). The
@@ -34,7 +35,7 @@ func reuseAppWith(t *testing.T, rows func(second cfx) string, edit func(*Identit
 	first, second = newClient(t, pool, nil), newClient(t, pool, nil)
 	table := sessionSeedOf(rows(second))
 	verify := noTokens
-	app, err := NewApp(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(table)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
+	app, err := NewApp(m.Resources(), append(m.optionsWithStart(), platformtest.Fixture([]byte(table)), platformtest.Fixture([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

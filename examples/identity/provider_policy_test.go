@@ -1,5 +1,5 @@
 // The provider asked THROUGH the real policy engine: a z0 app with identity and core's decision tables, whose consent and client registration are rows of data
-// (testdata/seed.json, decision tables), never Go. Needs PostgreSQL (Z0_TEST_PG, default
+// (testdata/provider.json, decision tables), never Go. Needs PostgreSQL (Z0_TEST_PG, default
 // 127.0.0.1:5464); the test fails when none answers.
 package main
 
@@ -7,6 +7,7 @@ import (
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
@@ -17,7 +18,6 @@ import (
 	"net/url"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -52,10 +52,6 @@ var markField = regexp.MustCompile(`name="mark" value="([^"]*)"`)
 // app's, the provider module's (its Private tables come with its plugin) and the module's SQL file after them.
 func TestMain(m *testing.M) {
 	if os.Getenv("IDENTITY_EXAMPLE_DDL") != "" {
-		schemas, opts, err := engine("testdata/seed.json")
-		if err != nil {
-			panic(err)
-		}
 		lazy, err := pgxpool.New(context.Background(), "") // ddl reads the declarations only: the pool never connects
 		if err != nil {
 			panic(err)
@@ -64,21 +60,19 @@ func TestMain(m *testing.M) {
 		if err != nil {
 			panic(err)
 		}
-		z0.Run(schemas, append([]z0.Option{mod.Plugin()}, opts...)...) // exits
+		z0.Run(providerSchemas, mod.Plugin()) // exits
 	}
 	os.Exit(pgtest.Run(m))
 }
 
-// engine is the example's resources and those of the decision tables, with the options of the engine: the first start puts the tables of the
-// file seed in force.
-func engine(seed string) ([]z0.Interface, []z0.Option, error) {
-	tables, err := os.ReadFile(seed)
-	if err != nil {
-		return nil, nil, err
-	}
-	return []z0.Interface{User{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.Session{}, identity.LoginIdentity{}, identity.ClientMetadata{}}, // the module's two tables with no resource route are not in the catalogue
-		[]z0.Option{z0.WithSeed(tables)}, nil
-}
+// providerSchemas are the example's resources and those of the module that are among its own here (the module's two tables with no resource route are not in the catalogue).
+var providerSchemas = []z0.Interface{User{}, identity.OAuthClient{}, identity.OAuthClientSecret{}, identity.OAuthGrant{}, identity.APIKey{}, identity.Invitation{}, identity.SigningKey{}, identity.Session{},
+	identity.LoginIdentity{}, identity.ClientMetadata{}}
+
+// provider is the tables that the owner puts in force here, in the place of those of the module.
+//
+//go:embed testdata/provider.json
+var provider []byte
 
 // newDatabase makes a database of its own with the tables of the app (the example's, the decision tables) and the identity module's SQL, and returns a pool on it.
 func newDatabase(t *testing.T) *pgxpool.Pool {
@@ -132,7 +126,7 @@ type rig struct {
 	m    *identity.Identity
 }
 
-// newRig starts the app. The tables in force are those of testdata/seed.json after edit changed the list (nil: as it is).
+// newRig starts the app. The tables in force are those of testdata/provider.json after edit changed the list (nil: as it is).
 func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 	t.Helper()
 	return newRigScopes(t, edit, "notes:read", "notes:list")
@@ -142,22 +136,14 @@ func newRig(t *testing.T, edit func(tables []any) []any) *rig {
 func newRigScopes(t *testing.T, edit func(tables []any) []any, scopes ...string) *rig {
 	t.Helper()
 	pool := newDatabase(t)
-	raw, err := os.ReadFile("testdata/seed.json")
-	if err != nil {
-		t.Fatal(err)
-	}
 	var tables []any
-	if err := json.Unmarshal(raw, &tables); err != nil {
+	if err := json.Unmarshal(provider, &tables); err != nil {
 		t.Fatal(err)
 	}
 	if edit != nil {
 		tables = edit(tables)
 	}
-	raw, _ = json.Marshal(tables)
-	seed := filepath.Join(t.TempDir(), "seed.json")
-	if err := os.WriteFile(seed, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
+	raw, _ := json.Marshal(tables)
 	kek := make([]byte, 32)
 	_, _ = rand.Read(kek)
 	ctx := context.Background()
@@ -166,17 +152,12 @@ func newRigScopes(t *testing.T, edit func(tables []any) []any, scopes ...string)
 		t.Fatal(err)
 	}
 	t.Cleanup(m.Close)
-	schemas, engineOpts, err := engine(seed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	opts := append([]z0.Option{m.Plugin()}, engineOpts...)
-	opts = append(opts, z0.WithPool(pool), z0.WithAuth(apiAudience, m.Verify, m.Issuer()), z0.WithKeyEncryptionKey(kek)) // the app's key seals the signing keys and the second factors
-	app, err := z0.New(schemas, opts...)
+	app, err := z0.New(providerSchemas, m.Plugin(), z0.WithPool(pool), z0.WithAuth(apiAudience, m.Verify, m.Issuer()), z0.WithKeyEncryptionKey(kek)) // the app's key seals the signing keys and the second factors
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	ownerPuts(t, app, pool, raw)
 	r := &rig{t: t, pool: pool, h: app, m: m}
 	for _, mail := range []string{annMail, bobMail} {
 		a, err := m.CreateUser(app.Context(ctx), mail, true)
@@ -190,8 +171,8 @@ func newRigScopes(t *testing.T, edit func(tables []any) []any, scopes ...string)
 	return r
 }
 
-// No row of the seed grants rights to an actor name: a person whose actor is the string cli (an outside subject, anyone) patches no client of
-// another person (the one row for it is admin-writes-clients); the admin the seed names does. (A create is open to any person by `register`.)
+// No row grants rights to an actor name: a person whose actor is the string cli (an outside subject, anyone) patches no client of
+// another person (the one row for it is admin-writes-clients); the admin a row names does. (A create is open to any person by `register`.)
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestAPersonNamedCliPatchesNoClient(t *testing.T) {
@@ -219,7 +200,7 @@ func TestAPersonNamedCliPatchesNoClient(t *testing.T) {
 		t.Errorf("a person named cli patches a client of another: %v, want a refusal", err)
 	}
 	if err := as("00000000-0000-4000-8000-0000000000ad", patch); err != nil {
-		t.Errorf("the admin of the seed patches a client: %v", err)
+		t.Errorf("the admin a row names patches a client: %v", err)
 	}
 }
 

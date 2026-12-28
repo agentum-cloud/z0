@@ -7,8 +7,10 @@ import (
 	"errors"
 	"fmt"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // A scope at the bound of its tree (327 nodes of 200 values) and a filter of 200 values more bind over 65,535 parameters: the Store refuses
@@ -17,7 +19,8 @@ func TestAStatementOfMoreThan65535ParametersIsRefusedBeforeItIsSent(t *testing.T
 	t.Parallel()
 	rs := GuardResources()
 	doc := rs[1]
-	s := newStore(t, rs)
+	s := newStore(t, rs).(*postgres.Store)
+	s.IdleTimeout = time.Minute // under -race on a slow machine the text of 65,401 parameters takes longer than the 5 seconds of a request
 	values := func(from int) []any {
 		vs := make([]any, model.MaxIn)
 		for i := range vs {

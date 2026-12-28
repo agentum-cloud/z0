@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/ui"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // The four resources of the menu tests. An order, a memo and a note may be listed by anyone signed in; an invoice only by a person who holds
@@ -82,7 +83,7 @@ func menuVerify(_ context.Context, tok string) (z0.Principal, error) {
 func newMenuSite(t *testing.T, opts ...ui.Option) *site {
 	t.Helper()
 	schemas := []z0.Interface{ui.UITheme{}, ui.UIAppearance{}, OrderRow{}, InvoiceRow{}, MemoRow{}, NoteRow{}}
-	u, err := ui.New(schemas, append([]ui.Option{ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: menuVerify, Login: "/login"}), ui.InEveryMenu("ui_theme", "ui_appearance")}, opts...)...)
+	u, err := ui.New(schemas, append([]ui.Option{ui.WithThemes(), ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: menuVerify, Login: "/login"}), ui.InEveryMenu("ui_theme", "ui_appearance")}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -95,7 +96,7 @@ func serveMenuSite(t *testing.T, u *ui.UI) *site {
 	schemas := []z0.Interface{ui.UITheme{}, ui.UIAppearance{}, OrderRow{}, InvoiceRow{}, MemoRow{}, NoteRow{}}
 	login := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "login") })
 	newPG(t, "testdata/menu_schema.sql")
-	app, err := z0.New(schemas, append([]z0.Option{u.Plugin()}, z0.WithSeed(ui.Seed()), z0.WithSeed(menuSeed(t)), z0.WithAuth(aud, menuVerify, "https://idp.test"),
+	app, err := z0.New(schemas, append([]z0.Option{u.Plugin()}, platformtest.Fixture(menuSeed(t)), z0.WithAuth(aud, menuVerify, "https://idp.test"),
 		withPublic(login, "/login"))...)
 	if err != nil {
 		t.Fatal(err)
@@ -195,7 +196,7 @@ func TestTheGroupOfTheSystemIsForWhoeverMayReadTheRules(t *testing.T) {
 		{nil, nil, []string{"/ui_appearances", "/ui_themes"}},
 		{[]ui.Option{ui.InEveryMenu("ui_theme")}, []string{"/ui_themes"}, []string{"/ui_appearances"}},
 	} {
-		u, err := ui.New(schemas, append([]ui.Option{session}, c.opts...)...)
+		u, err := ui.New(schemas, append([]ui.Option{session, ui.WithThemes()}, c.opts...)...)
 		if err != nil {
 			t.Fatal(err)
 		}

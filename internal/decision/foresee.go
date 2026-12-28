@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/condition"
@@ -101,21 +102,20 @@ func (j *Judge) Foresee(ctx context.Context, st *model.StoredRules, owners []str
 	for _, t := range first {
 		table, err := j.firstTable(t, st.Flows)
 		if err != nil {
-			unfit = append(unfit, faultsOf(fmt.Sprintf("the first table of %q, the entry %q of the seed, with which the start is refused", t.Resource, t.Name), err)...)
+			unfit = append(unfit, faultsOf(fmt.Sprintf("the first table of %q, the entry %q of Rules, with which the start is refused", t.Resource, t.Name), err)...)
 			continue
 		}
 		s.put(t, table)
 	}
 	for _, d := range s.decisions {
-		id, resource := versionlife.Str(d, "active_version_id"), versionlife.Str(d, "resource")
-		v, ok := s.versions[id]
+		resource := versionlife.Str(d, "resource")
+		v, ok := s.versions[versionlife.Str(d, "active_version_id")]
 		if !model.IsLive(d) || !ok || v["decision_id"] != d["id"] { // nothing is in force: [inForce]
 			continue
 		}
-		what := fmt.Sprintf("the table %q of %q, version %s in force", versionlife.Str(d, "name"), resource, id)
+		what := tableInForce(d)
 		var err error
 		if resource == "" { // a value table, which evaluate computes, and checks each time
-			what = fmt.Sprintf("the table %q, version %s in force", versionlife.Str(d, "name"), id)
 			raw, _ := json.Marshal(v["table"]) // what was decoded encodes
 			_, err = checkSavedTable(j.cat, "", raw)
 		} else if p, _, _, fault := j.compile(resource, v["table"]); fault != nil {
@@ -129,6 +129,93 @@ func (j *Judge) Foresee(ctx context.Context, st *model.StoredRules, owners []str
 	}
 	shut, err = j.Start(s)
 	return s, shut, unfit, err
+}
+
+// tableInForce names the version in force of the decision d.
+func tableInForce(d model.Record) string {
+	of := ""
+	if r := versionlife.Str(d, "resource"); r != "" { // else a value table
+		of = fmt.Sprintf(" of %q", r)
+	}
+	return fmt.Sprintf("the table %q%s, version %s in force", versionlife.Str(d, "name"), of, versionlife.Str(d, "active_version_id"))
+}
+
+// Notes are what whoever deploys is told of the versions in force that st holds, none of it a fault. unwritten has a line for each table and each flow that no
+// person wrote ([writtenBy]), but those that core or a module of z0 gives in this release: they are known by their text, for a start that puts a table in force writes
+// the same words whoever gave it. replaced names each table of a resource of core that a set of owners who are new takes the place of,
+// for it differs from the one that such a set puts in force ([Judge.handed]); next says that the next start declares such a set. It is asked after [Judge.Foresee].
+func (j *Judge) Notes(st *model.StoredRules) (unwritten, replaced []string, next bool, err error) {
+	core, err := parseSeed(seedTables)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	modules, err := seedOf(j.ofZ0)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	ofZ0 := slices.Concat(core, modules)
+	own, rest, err := j.handed()
+	if err != nil {
+		return nil, nil, false, err
+	}
+	handed := slices.DeleteFunc(slices.Concat(own, rest), func(t seedTable) bool { return !t.goesInForce(j.cat.Resources) })
+	among := func(tables []seedTable, resource string, table any) (given, same bool) {
+		for _, t := range tables {
+			if resource != "" && t.isTable() && t.Resource == resource {
+				given, same = true, same || versionlife.SameJSON(table, asStored(t, st.Flows))
+			}
+		}
+		return given, same
+	}
+	for _, d := range st.Decisions {
+		resource := versionlife.Str(d, "resource")
+		v, ok := st.Versions[versionlife.Str(d, "active_version_id")]
+		if !model.IsLive(d) || !ok || v["decision_id"] != d["id"] {
+			continue
+		}
+		if from := writtenBy(versionlife.Str(v, "created_by"), versionlife.Str(v, "created_kind"), versionlife.Str(v, "reason")); from != "" {
+			if _, same := among(ofZ0, resource, v["table"]); !same {
+				unwritten = append(unwritten, tableInForce(d)+": "+from)
+			}
+		}
+		if given, same := among(handed, resource, v["table"]); given && !same && ofCore(resource) {
+			replaced = append(replaced, tableInForce(d))
+		}
+	}
+	for _, f := range st.FlowVersions {
+		if from := writtenBy(f.By, f.Kind, ""); f.InForce && from != "" && !slices.ContainsFunc(modules, func(t seedTable) bool {
+			var def any
+			return t.Definition != nil && t.Name == f.Flow && wirejson.Unmarshal(t.Definition, &def) == nil && versionlife.SameJSON(f.Definition, def)
+		}) {
+			unwritten = append(unwritten, fmt.Sprintf("the flow %q, version %s in force: %s", f.Flow, f.ID, from))
+		}
+	}
+	return unwritten, replaced, len(j.met.owners) > 0, nil
+}
+
+// declaredBy is what the reason of a version says of a declaration beyond that it was one ([declaredReason]).
+var declaredBy = regexp.MustCompile(` [0-9a-f]{64} \(request [^)]*\)`)
+
+// writtenBy is where a version that no person wrote came from, as far as its row says it, and "" for one that bears the name of a person, or of an agent, which
+// acts for somebody who let it in. A flow that runs is a service.
+func writtenBy(by, kind, reason string) string {
+	switch {
+	case by != "" && kind == string(model.KindService):
+		return fmt.Sprintf("written by the service %q", by)
+	case by != "":
+		return ""
+	case reason != "":
+		return "its reason says: " + declaredBy.ReplaceAllString(reason, "")
+	}
+	return "source unknown"
+}
+
+// asStored is the table of t as a version holds it, each flow by its id in flows; one that names a flow which is not there is that of no version.
+func asStored(t seedTable, flows map[string]string) any {
+	var doc any
+	_ = wirejson.Unmarshal(t.Table, &doc) // CheckSeeds has read it
+	table, _, _ := resolveFlowRefs(doc, func(name string) (string, bool) { id, ok := flows[name]; return id, ok })
+	return table
 }
 
 // opens are the entries of the seed whose tables the start puts in force, what [Judge.meet] found being so and declared the keys of the sets of owners

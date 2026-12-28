@@ -17,6 +17,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httputil"
 	"net/url"
 	"os"
 	"os/exec"
@@ -30,6 +31,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -121,9 +123,9 @@ type logbuf struct {
 func (l *logbuf) Write(p []byte) (int, error) { l.mu.Lock(); defer l.mu.Unlock(); return l.b.Write(p) }
 func (l *logbuf) String() string              { l.mu.Lock(); defer l.mu.Unlock(); return l.b.String() }
 
-// startApp makes a database of its own, applies the migrations, builds the app and starts it; it returns the app's address, the inbox of its mail, what it
-// logged and the database. Everything is undone when t ends.
-func startApp(t *testing.T) (base string, mail *inbox, logs *logbuf, db *pgx.Conn) {
+// startApp makes a database of its own, applies the migrations, builds the app and starts it, and has its owner open it; it returns the app's address, the client
+// that people sign up through, the inbox of its mail, what it logged and the database. Everything is undone when t ends.
+func startApp(t *testing.T) (base, client string, mail *inbox, logs *logbuf, db *pgx.Conn) {
 	t.Helper()
 	mail, server := newInbox(t)
 	ctx := context.Background()
@@ -175,13 +177,51 @@ func startApp(t *testing.T) (base string, mail *inbox, logs *logbuf, db *pgx.Con
 			t.Fatalf("the app did not start:\n%s", logs.String())
 		}
 	}
-	return base, mail, logs, db
+	return base, ownerOpens(t, base, mail), mail, logs, db
+}
+
+// ownerOpens is what the README has the owner do in a new app: choose a password by a code of the inbox, say who may use the notes, and make the client that anybody
+// may sign up through, whose client_id it returns.
+func ownerOpens(t *testing.T, base string, mail *inbox) string {
+	t.Helper()
+	post := func(token, path, body string, want int) map[string]any {
+		t.Helper()
+		r, _ := http.NewRequest("POST", base+path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		if token != "" {
+			r.Header.Set("Authorization", "Bearer "+token)
+		}
+		res, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = res.Body.Close() }()
+		b, _ := io.ReadAll(res.Body)
+		var out map[string]any
+		if err := json.Unmarshal(b, &out); err != nil || res.StatusCode != want {
+			t.Fatalf("the owner sends %s: %d %s, want %d", path, res.StatusCode, b, want)
+		}
+		return out
+	}
+	asked := post("", "/auth/otp", `{"email":"`+ownerMail+`","purpose":"reset"}`, 202)
+	proof, _ := json.Marshal(map[string]any{"challenge": asked["challenge"], "email": ownerMail, "purpose": "reset", "code": mail.code(t, ownerMail, "Reset your password"), "password": userSecret})
+	token, _ := post("", "/auth/otp/verify", string(proof), 200)["access_token"].(string)
+	to, err := url.Parse(base)
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(to) }}
+	if err := ownertest.PutInForce(app, ownertest.Bearer(token), rules); err != nil {
+		t.Fatal(err)
+	}
+	client, _ := post(token, "/oauth_clients", `{"name":"Notes","redirect_uris":["http://localhost:3000/callback"],"allowed_scopes":"openid","signup_mode":"open"}`, 201)["client_id"].(string)
+	return client
 }
 
 func TestE2E(t *testing.T) {
 	t.Parallel()
 	ctx := context.Background()
-	base, mail, _, db := startApp(t)
+	base, client, mail, _, db := startApp(t)
 
 	do := func(method, path, token, ctype, body string) (int, string, http.Header) {
 		t.Helper()
@@ -252,7 +292,7 @@ func TestE2E(t *testing.T) {
 	}
 
 	// sign up, the code by mail, the proof of the address, which is also a login
-	c, b, _ := do("POST", "/auth/signup", "", "", fmt.Sprintf(`{"client_id":"notes","email":%q,"password":%q}`, email, pw1))
+	c, b, _ := do("POST", "/auth/signup", "", "", fmt.Sprintf(`{"client_id":%q,"email":%q,"password":%q}`, client, email, pw1))
 	is("signup answers 202 and a challenge", c, 202, b)
 	has("signup has a challenge", b, `"challenge"`)
 	challenge := str(b, "challenge")
@@ -281,7 +321,7 @@ func TestE2E(t *testing.T) {
 	c, b, _ = do("GET", "/users", acc, "", "")
 	is("nobody lists users", c, 403, b)
 	// a second user sees none of it
-	c, b, _ = do("POST", "/auth/signup", "", "", `{"client_id":"notes","email":"bob@example.com","password":"bob has a long password"}`)
+	c, b, _ = do("POST", "/auth/signup", "", "", `{"client_id":"`+client+`","email":"bob@example.com","password":"bob has a long password"}`)
 	is("a second user signs up", c, 202, b)
 	c, b, _ = do("POST", "/auth/otp/verify", "", "", fmt.Sprintf(`{"challenge":%q,"email":"bob@example.com","purpose":"verify","code":%q}`, str(b, "challenge"), mail.code(t, "bob@example.com", "Verify your email address")))
 	is("and proves the address", c, 200, b)
@@ -452,7 +492,7 @@ func TestE2E(t *testing.T) {
 // TestMail runs sign up, verify, login and a reset, and reads the mails as a person does: what they say, and that no code of them is in the app's log.
 func TestMail(t *testing.T) {
 	t.Parallel()
-	base, mail, logs, _ := startApp(t)
+	base, client, mail, logs, _ := startApp(t)
 	const email = "ann@example.com"
 	post := func(path, body string) (int, string) {
 		t.Helper()
@@ -488,7 +528,7 @@ func TestMail(t *testing.T) {
 		return c
 	}
 
-	ch := challenge("/auth/signup", fmt.Sprintf(`{"client_id":"notes","email":%q,"password":%q}`, email, pw1))
+	ch := challenge("/auth/signup", fmt.Sprintf(`{"client_id":%q,"email":%q,"password":%q}`, client, email, pw1))
 	if c := login(pw1); c != 401 {
 		t.Fatalf("login before the address is proved: %d, want 401", c)
 	}

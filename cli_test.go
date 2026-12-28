@@ -255,7 +255,7 @@ func initDB(t *testing.T) string {
 // key is the owner in lower case (none when nil).
 func initRun(t *testing.T, u string, resolve func(Tx, string) (string, error), args ...string) (code int, out, errs string) {
 	t.Helper()
-	var opts []Option // do2 gives the app's own table (Alpha) as the seed; WithSeed concatenates, so it is not given twice
+	var opts []Option // do2 gives the app's own table (Alpha) as the seed; Rules concatenates, so it is not given twice
 	if resolve != nil {
 		opts = append(opts, lookupOf(resolve)...)
 	}
@@ -386,7 +386,7 @@ func TestInitAfterATableIsInForceHandsOver(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	seed := WithSeed([]byte(`[{"name":"approvals","resource":"flow","table":` + string(tbl) + `}]`))
+	seed := FixtureTables([]byte(`[{"name":"approvals","resource":"flow","table":` + string(tbl) + `}]`))
 	a := start(t, envOf("DATABASE_URL", u), initSchemas, seed) // the start puts the app's table in force, here one of core's
 	a.stop(t)
 	var o, e syncBuffer
@@ -1020,6 +1020,26 @@ func TestMigrateDiffThenCheckThenLint(t *testing.T) {
 	code, out, errs = do(t, g, one, "migrate", "lint", "-dir", dir)
 	if code != 1 || !strings.Contains(out, "b_drop.sql:") || !strings.Contains(out, "DS102") {
 		t.Errorf("lint of a destructive file: %d %q %s", code, out, errs)
+	}
+	// a file that writes a rule beside it, applied long ago: both name it and end with the way out, lint says that it looked at nothing else, and the way out is one
+	hand := filepath.Join(dir, "99990101000000_rename.sql")
+	const statement = "UPDATE decisions SET resource = 'new' WHERE resource = 'old';\n"
+	for text, want := range map[string]int{"-- renamed\n" + statement: 1, "-- renamed\n": 0} {
+		if err := os.WriteFile(hand, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, errs := do(t, g, one, "migrate", "hash", "-dir", dir); code != 0 {
+			t.Fatalf("hash: %d %s", code, errs)
+		}
+		code, _, errs := do(t, g, one, "migrate", "check", "-dir", dir)
+		if code != want || strings.Contains(errs, "take the statements out of it and run `migrate hash`") != (want == 1) {
+			t.Errorf("check of %q: %d %s", text, code, errs)
+		}
+		code, out, errs = do(t, g, one, "migrate", "lint", "-dir", dir)
+		if code != 1 || strings.Contains(out, "DS102") == (want == 1) || strings.Contains(out, "99990101000000_rename.sql:2 Z0101 UPDATE on decisions") != (want == 1) ||
+			strings.Contains(errs, "take the statements out of it and run `migrate hash`") != (want == 1) || strings.Contains(errs, "Nothing else was looked at") != (want == 1) {
+			t.Errorf("lint of %q: %d %q %q", text, code, out, errs)
+		}
 	}
 }
 

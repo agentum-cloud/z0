@@ -22,7 +22,7 @@ const name = {{printf "%q" .Title}} // what the screens and the mails call the a
 func main() {
 	d := must(deployment())
 	id := must(identity.New(context.Background(), nil, identity.Config{Prefix: "/auth", Resource: d.url, Issuer: d.url, TrustedProxies: d.proxies},
-		identity.WithAppName(name), identity.WithPagesClient(clientID)))
+		identity.WithAppName(name), identity.WithOwnClient(clientID)))
 	_, mails := mail.New(must(mail.SMTP(d.smtp, d.from, id.MailText(clientID))))
 	screens := must(ui.New(append(schema.All, identity.User{}, identity.Invitation{}, identity.OAuthClient{}),
 		ui.WithName(name), ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"),
@@ -43,5 +43,5 @@ func main() {
 		audit.Plugin(audit.Of(schema.All)), // who changed what; z0/trail prints its triggers
 		settings.Plugin(),                  // what an owner may set while it runs
 		screens.Plugin(),                   // z0 UI, at /app
-		z0.WithAuth(d.url, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(d.key, d.previous...), z0.WithSeed(d.client()))
+		z0.WithAuth(d.url, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(d.key, d.previous...))
 }

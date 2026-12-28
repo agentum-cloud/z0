@@ -1,5 +1,5 @@
 // Command ui-page is the app of a bicycle shop. It has one resource, the repairs, and one page of its own in z0 UI: a board of them by status, whose
-// React is in web/src/board.tsx. Everything else on the screen is z0's.
+// React is in web/src/board.tsx. Everything else on the screen is z0's. Who may do what with a repair is data, which an owner chooses: a new shop is closed.
 package main
 
 import (
@@ -16,12 +16,6 @@ import (
 
 //go:generate go tool z0 generate ./z0/schema
 
-// seed is who may do what with a repair, put in force at the first start: ann, the mechanic, and ben, at the front desk, work with all of them, and only
-// ann says that one is finished. kim has no row, so for kim there is no repair and no board.
-//
-//go:embed policy/seed.json
-var seed []byte
-
 // dist is the build of web, which the README says how to make. Git keeps one file of it, so that the program compiles without.
 //
 //go:embed all:web/dist
@@ -29,7 +23,7 @@ var dist embed.FS
 
 func main() {
 	if len(os.Args) > 1 {
-		z0.Run(schema.All, z0.WithSeed(seed)) // ddl and init: they need no login and no pages
+		z0.Run(schema.All) // ddl and init: they need no login and no pages
 		return
 	}
 	login, err := trialLogin(os.Getenv)
@@ -44,7 +38,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	z0.Run(schema.All, append(login, screens, z0.WithSeed(seed))...)
+	z0.Run(schema.All, append(login, screens)...)
 }
 
 // errNotBuilt is what the start says when nobody has built the board.

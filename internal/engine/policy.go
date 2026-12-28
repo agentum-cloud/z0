@@ -360,6 +360,9 @@ func unchecked(ctx context.Context) context.Context {
 // and what the table leaves out of the reads in rd.hides. Every write, the outer and each inner one, is asked of its own rows.
 // Law: Replay.first_run_within_rows
 func ruleScope(ctx context.Context, rd *reader, r model.Resource, req model.Request) ([]model.Where, error) {
+	if err := refusedOrigin(ctx, rd.tx, r, req); err != nil {
+		return nil, err
+	}
 	// a handler-only write (r.Only), before any row: its op and its action, named or derived, are both asked, so neither key hides the other
 	asker := onlyAsker(ctx)
 	for _, k := range [...]string{string(req.Op), req.Action} {

@@ -40,9 +40,9 @@ func ExampleSchema() {
 
 // New returns an http.Handler: mount it on your own server, behind your own authentication, which names the actor.
 func ExampleNew() {
-	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}, z0.WithSeed([]byte(invoiceSeed))) // a database for this test alone; in a program of yours: store := z0.WithPool(pool)
+	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}, z0.FixtureTables([]byte(invoiceSeed))) // a database for this test alone; in a program of yours: store := z0.WithPool(pool)
 	defer drop()
-	app, err := z0.New([]z0.Interface{Invoice{}}, store, z0.WithSeed([]byte(invoiceSeed)))
+	app, err := z0.New([]z0.Interface{Invoice{}}, store, z0.FixtureTables([]byte(invoiceSeed)))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -88,9 +88,9 @@ const ticketSeed = `[{"name":"ticket","resource":"ticket","table":{"hit":"PRIORI
 // An action is a step of a record, with a route of its own. Who may take it is a row of the permission table, not Go: here bob sees the ticket of
 // ann and may not close it.
 func ExampleAct() {
-	store, drop := z0.PoolFor([]z0.Interface{Ticket{}}, z0.WithSeed([]byte(ticketSeed))) // a database for this test alone; in a program of yours: store := z0.WithPool(pool)
+	store, drop := z0.PoolFor([]z0.Interface{Ticket{}}, z0.FixtureTables([]byte(ticketSeed))) // a database for this test alone; in a program of yours: store := z0.WithPool(pool)
 	defer drop()
-	app, err := z0.New([]z0.Interface{Ticket{}}, store, z0.WithSeed([]byte(ticketSeed)))
+	app, err := z0.New([]z0.Interface{Ticket{}}, store, z0.FixtureTables([]byte(ticketSeed)))
 	if err != nil {
 		fmt.Println(err)
 		return
@@ -135,9 +135,9 @@ func ExampleWithAuth() {
 		}
 		return z0.Principal{}, z0.ErrInvalidToken
 	}
-	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}, z0.WithSeed([]byte(invoiceSeed)))
+	store, drop := z0.PoolFor([]z0.Interface{Invoice{}}, z0.FixtureTables([]byte(invoiceSeed)))
 	defer drop()
-	app, err := z0.New([]z0.Interface{Invoice{}}, store, z0.WithSeed([]byte(invoiceSeed)), z0.WithAuth(api, verify, "https://idp.example.com"))
+	app, err := z0.New([]z0.Interface{Invoice{}}, store, z0.FixtureTables([]byte(invoiceSeed)), z0.WithAuth(api, verify, "https://idp.example.com"))
 	if err != nil {
 		fmt.Println(err)
 		return

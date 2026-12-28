@@ -127,6 +127,9 @@ func TestTheSystemGroupIsWhatTheAppServesAndNewWasNotGiven(t *testing.T) {
 		{resource: "flow_task", system: true, link: linkConfig{Path: "/flow_tasks", Label: "Flow tasks", One: "flow task"}},
 		{resource: "ui_theme", system: true, link: linkConfig{Path: "/ui_themes", Label: "Themes", One: "theme"}},
 	}
+	for i := range want {
+		want[i].link.Resource = want[i].resource // the page of its rule finds what the menu calls it
+	}
 	for range 3 {
 		if got, _ := system(r); !reflect.DeepEqual(got, want) {
 			t.Fatalf("the group is %+v; want %+v", got, want)
@@ -153,7 +156,7 @@ func TestAModulesResourceThatNewHasToBeGivenStandsWithTheSystem(t *testing.T) {
 	system, _ := u.systemOf(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = io.WriteString(w, `{"_links":{"item":[{"name":"module_row","href":"/module_rows"},{"name":"work_row","href":"/work_rows"}]}}`)
 	}))(httptest.NewRequest("GET", "/app", nil))
-	if want := []menuEntry{{resource: "module_row", system: true, link: linkConfig{Path: "/module_rows", Label: "Module rows", One: "module row"}}}; !reflect.DeepEqual(system, want) {
+	if want := []menuEntry{{resource: "module_row", system: true, link: linkConfig{Path: "/module_rows", Label: "Module rows", One: "module row", Resource: "module_row"}}}; !reflect.DeepEqual(system, want) {
 		t.Errorf("the group of the system is %+v; want %+v", system, want)
 	}
 	for name, s := range map[string]z0.Interface{"one that New was not given": ownRow{}, "none": nil} {

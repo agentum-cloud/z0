@@ -158,10 +158,10 @@ func TestAgentsMDIsCurrent(t *testing.T) {
 func TestAStaleAgentsMDIsFound(t *testing.T) {
 	t.Parallel()
 	for _, ok := range []string{
-		"`z0.Act` `z0.WithSeed(data)` `z0.KindPerson` `z0.Schema`",
+		"`z0.Act` `z0.WithPool(pool)` `z0.KindPerson` `z0.Schema`",
 		"`go run .` `go run . migrate diff NAME` `go run . init --owner ann` `go run . serve`",
 		"`go tool z0 init` `go tool z0 generate -check ./z0/schema`", "`Z0_LISTEN`",
-		"[a](docs/schema.md) [b](docs/schema.md#5-migrations-and-the-check-at-start) [c](examples/policy/seed.json)",
+		"[a](docs/schema.md) [b](docs/schema.md#5-migrations-and-the-check-at-start) [c](examples/policy/policy.go)",
 		"## A page\n[a](#a-page) [b](https://example.com/x#y)",
 	} {
 		if f := staleIn(t, ok); len(f) > 0 {
@@ -193,19 +193,20 @@ func TestAStaleAgentsMDIsFound(t *testing.T) {
 // theSection is the command of AGENTS.md that prints one section of a page: of this one, or of another by its title and its page.
 const theSection = `sed -n '/^#* Actions/,/^#/p' DIR/docs/schema.md`
 
-// mapFaults is what is wrong with the table of guide that leads from a task to sections, whose pages are in dir/docs, and how many sections it names.
-// Each is printed by the command of the guide itself.
-func mapFaults(t *testing.T, guide, dir string) (faults []string, sections int) {
+// mapFaults is what is wrong with the table of guide that leads from a task to sections, whose pages are in dir/docs, and the sections it names, by their page and
+// title. Each is printed by the command of the guide itself.
+func mapFaults(t *testing.T, guide, dir string) (faults []string, sections map[string]string) {
 	t.Helper()
 	_, table, _ := strings.Cut(guide, "\n| Task | Page: sections |\n|---|---|\n")
 	table, _, _ = strings.Cut(table, "\n\n")
+	sections = map[string]string{}
 	for row := range strings.Lines(table) {
 		cells, page := strings.Split(strings.Trim(row, "| \n"), " | "), ""
 		for title := range strings.SplitSeq(cells[len(cells)-1], "; ") {
 			if m := regexp.MustCompile("^`([\\w-]+)`: (.+)$").FindStringSubmatch(title); m != nil {
 				page, title = m[1], m[2]
 			}
-			sections++
+			sections[page+": "+title] = ""
 			fault := func(what string) { faults = append(faults, page+": "+title+": "+what) }
 			doc, err := os.ReadFile(filepath.Join(dir, "docs", page+".md"))
 			if err != nil {
@@ -219,6 +220,7 @@ func mapFaults(t *testing.T, guide, dir string) (faults []string, sections int) 
 			show := exec.CommandContext(t.Context(), "sh", "-c", strings.NewReplacer("Actions", title, "schema", page, "DIR", ".").Replace(theSection))
 			show.Dir = dir
 			out, err := show.CombinedOutput()
+			sections[page+": "+title] = string(out)
 			lines := strings.Split(strings.TrimSpace(string(out)), "\n")
 			switch {
 			case err != nil || !strings.HasPrefix(lines[0], "#"):
@@ -247,8 +249,8 @@ func TestTheMapLeadsToItsSections(t *testing.T) {
 	for _, f := range faults {
 		t.Errorf("AGENTS.md: %s", f)
 	}
-	if sections < 15 {
-		t.Errorf("the table of AGENTS.md names %d sections: does this test still read it?", sections)
+	if len(sections) < 15 {
+		t.Errorf("the table of AGENTS.md names %d sections: does this test still read it?", len(sections))
 	}
 
 	dir := t.TempDir()
@@ -267,6 +269,120 @@ func TestTheMapLeadsToItsSections(t *testing.T) {
 		if want == "" && len(got) != 0 || want != "" && (len(got) != 1 || !strings.Contains(got[0], want)) {
 			t.Errorf("%s: %q, want %q", cell, got, want)
 		}
+	}
+}
+
+// aRule is a line that holds a rule about who may do what, a flow, the way to save one, or a person who is made up to try it.
+// inATask is what leads whoever writes the code of an application there in words.
+var (
+	aRule   = regexp.MustCompile(`"(hit|when|then|effect|stepId|trigger|table|definition)"\s*:|\bWithSeed\b|\b(decision|flow)_versions?\b|/(decisions|flows)\b|\b(?i:ann|bob|alice)\b`)
+	inATask = regexp.MustCompile(`\bz0\.(As|WithActor|WithAuthority)\b|\b[Ss]ave (a|the|its|each) (rule|version)|[Ww]rite its rule|you draft it|an AI has written`)
+	ofRules = regexp.MustCompile(`"(hit|then|effect|stepId)"\s*:|\bWithSeed\b`) // the text of a rule or of a flow itself, and the way to bring one in code
+)
+
+// linesOf is the lines of doc that one of the patterns finds.
+func linesOf(doc string, patterns ...*regexp.Regexp) (found []string) {
+	for line := range strings.Lines(doc) {
+		if slices.ContainsFunc(patterns, func(p *regexp.Regexp) bool { return p.MatchString(line) }) {
+			found = append(found, strings.TrimSpace(line))
+		}
+	}
+	return found
+}
+
+// sectionAt is the section of a page whose heading has the anchor, up to the next heading, and the whole page for "".
+func sectionAt(doc, anchor string) (section string) {
+	if anchor == "" {
+		return doc
+	}
+	in, fenced := false, false
+	for line := range strings.Lines(doc) {
+		if strings.HasPrefix(line, "```") {
+			fenced = !fenced
+		}
+		if !fenced && strings.HasPrefix(line, "#") {
+			in = slices.Contains(anchors(line), anchor)
+		}
+		if in {
+			section += line
+		}
+	}
+	return section
+}
+
+// linked is what each link of doc, a text beside page, leads to in the documents of the tree: the section, or the whole page where the link names none.
+func linked(t *testing.T, page, doc string) map[string]string {
+	t.Helper()
+	to := map[string]string{}
+	for _, m := range regexp.MustCompile(`\]\(([^)#: ]*)(?:#([^) ]*))?\)`).FindAllStringSubmatch(doc, -1) {
+		file := path.Join(path.Dir(page), m[1])
+		if m[1] == "" { // a heading of the page itself
+			file = page
+		}
+		if path.Ext(file) != ".md" || file == "CHANGELOG.md" { // (that says what each release did)
+			continue
+		}
+		to[file+"#"+m[2]] = sectionAt(read(t, file), m[2])
+	}
+	return to
+}
+
+// TestNoBuildersTextHoldsARule: what a coding agent reads that writes an application, the skill, the guide, and the two files that z0 init writes for it, with each section
+// that the map of the guide names, holds no table, no flow, no way to save one and no invented person. Nor does it lead to one: a rule or a flow, or the way to give
+// one to the program, is on no page or section that these link to, and on none that a section of the map or of such a link leads on to. Who may do what is chosen in the running application.
+func TestNoBuildersTextHoldsARule(t *testing.T) {
+	t.Parallel()
+	guide := read(t, "AGENTS.md")
+	seen := map[string]bool{}
+	holds := func(where, doc string, patterns ...*regexp.Regexp) {
+		if doc == "" {
+			t.Errorf("%s: nothing is there", where)
+		}
+		for _, line := range linesOf(doc, patterns...) {
+			t.Errorf("%s: %.160s", where, line)
+		}
+	}
+	leads := func(from, page, doc string) (sections map[string]string) {
+		sections = linked(t, page, doc)
+		for where, section := range sections {
+			if !seen[where] {
+				holds(from+" leads to "+where, section, ofRules)
+			}
+			seen[where] = true
+		}
+		return sections
+	}
+	for file, doc := range map[string]string{
+		"AGENTS.md": guide, "skills/z0-business-app/SKILL.md": read(t, "skills/z0-business-app/SKILL.md"),
+		"cmd/z0/template/AGENTS.md.tmpl": read(t, "cmd/z0/template/AGENTS.md.tmpl"), "cmd/z0/template/README.md.tmpl": read(t, "cmd/z0/template/README.md.tmpl"),
+	} {
+		holds(file, doc, aRule, inATask)
+		for where, section := range leads(file, "AGENTS.md", strings.ReplaceAll(doc, "{{.Docs}}", "docs/")) {
+			page, _, _ := strings.Cut(where, "#")
+			leads(where, page, section)
+		}
+	}
+	_, sections := mapFaults(t, guide, "../..")
+	for title, section := range sections {
+		page, _, _ := strings.Cut(title, ":")
+		holds("the map leads to "+title, section, aRule)
+		leads(title, "docs/"+page+".md", section)
+	}
+	if len(seen) < 20 {
+		t.Errorf("%d links were followed: does this test still read them?", len(seen))
+	}
+
+	for line, want := range map[string]bool{
+		`{"key": "own", "then": {"effect": "allow"}}`: true, `z0.WithSeed(rules)`: true, "`POST /decisions`": true, "a `flow_version`": true, `do(201, "ann", "POST")`: true,
+		`{"stepId": "cancel", "when": 1}`: true, "z0.WithActor(ctx, id)": true, "You save a rule there and stop": true,
+		"You make no rule about who may do what, and no flow": false, `z0.Decimal("amount", 10, 2).Check(` + "`" + `{"field": "amount", "gt": 0}` + "`)": false, "An annual plan, and a decision": false,
+	} {
+		if got := len(linesOf(line, aRule, inATask)) == 1; got != want {
+			t.Errorf("%s: found %t, want %t", line, got, want)
+		}
+	}
+	if got := sectionAt("# A\n```sh\n# no heading\n```\n## B: `x`\ntext\n### C\nmore\n", "b-x"); got != "## B: `x`\ntext\n" {
+		t.Errorf("the section is %q", got)
 	}
 }
 
@@ -338,5 +454,16 @@ func TestTheLinksOfThePagesAreThere(t *testing.T) {
 	}
 	if seen < 100 {
 		t.Errorf("%d links read, want the hundreds the pages have", seen)
+	}
+}
+
+// The choice of a ready-made rule belongs to the owner in the running application.
+func TestTheBuildersTextsNameNoTemplate(t *testing.T) {
+	t.Parallel()
+	choice := regexp.MustCompile(`(?i)\btemplates?\b|view=templates|ready-made rule`)
+	for _, file := range []string{"AGENTS.md", "skills/z0-business-app/SKILL.md", "cmd/z0/template/AGENTS.md.tmpl", "cmd/z0/template/README.md.tmpl"} {
+		if lines := linesOf(read(t, file), choice); len(lines) > 0 {
+			t.Errorf("%s leads to a ready-made rule: %v", file, lines)
+		}
 	}
 }

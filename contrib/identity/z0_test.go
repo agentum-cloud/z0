@@ -19,6 +19,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 const resource = "http://localhost"
@@ -45,7 +46,7 @@ type rig struct{ *tokRig }
 
 func newRig(t *testing.T, user z0.Interface, ddl string) *rig {
 	t.Helper()
-	sp := rigSpec{bare: true, schemas: []z0.Interface{Probe{}}, app: []z0.Option{z0.WithSeed([]byte("[" + tableOf("probe", "", allowAllRow) + "]"))},
+	sp := rigSpec{bare: true, schemas: []z0.Interface{Probe{}}, app: []z0.Option{platformtest.Fixture([]byte("[" + tableOf("probe", "", allowAllRow) + "]"))},
 		ddl: `CREATE TABLE probes (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 		created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, name text NOT NULL)`}
 	if ddl != "" {
@@ -79,6 +80,25 @@ func (r *rig) do(t *testing.T, method, path, token, body string, hdr ...string) 
 	defer func() { _ = res.Body.Close() }()
 	b, _ := io.ReadAll(res.Body)
 	return res.StatusCode, string(b), res.Header
+}
+
+func TestTheModuleTablesHaveNoReadyMadeReplacement(t *testing.T) {
+	t.Parallel()
+	r := &rig{buildRig(t, rigSpec{bare: true, edit: func(c *identity.Config) { c.Issuer = resource }})}
+	r.foreign.Store(z0.Verifier(verify))
+	for _, name := range []string{"user", "session", "api_key", "oauth_client", "oauth_grant", "login_identity", "invitation", "signing_key"} {
+		code, body, _ := r.do(t, "GET", "/catalogue.json?resource="+name+"&view=templates", "p-ann", "")
+		var view struct {
+			Templates []any
+			Left      struct {
+				Templates []string
+				Why       string
+			} `json:"left_out"`
+		}
+		if code != 200 || json.Unmarshal([]byte(body), &view) != nil || len(view.Templates) != 0 || len(view.Left.Templates) != 5 || !strings.Contains(view.Left.Why, "identity") {
+			t.Errorf("%s: %d, offered %d, left out %v", name, code, len(view.Templates), view.Left)
+		}
+	}
 }
 
 // TestUserThroughZ0: a row the module wrote reads like a row z0 wrote, and nobody reads or writes another's.
@@ -185,6 +205,9 @@ func TestUserThroughMCP(t *testing.T) {
 		}
 		return res.Content[0].(*mcp.TextContent).Text
 	}
+	if txt := call("open", map[string]any{"href": "/catalogue.json?resource=invitation&view=templates"}); !strings.Contains(txt, `"templates":[]`) || !strings.Contains(txt, "identity") {
+		t.Errorf("templates of invitation: %s", txt)
+	}
 	for _, href := range []string{"/users/" + bob.ID, "/users"} {
 		var out struct{ Status int }
 		txt := call("open", map[string]any{"href": href})
@@ -204,6 +227,7 @@ func TestUserThroughMCP(t *testing.T) {
 type User struct {
 	z0.Schema
 	identity.User
+	onCreate func()
 }
 
 func (User) Fields() []z0.Field {
@@ -212,12 +236,29 @@ func (User) Fields() []z0.Field {
 
 // Hook is the application's own, and does not call identity.User{}.Hook(): the module's members are still guarded by the engine (Only, Immutable,
 // HookSet), not by the Hook. A write of the display name "make me a machine" sets the kind too (G-K1: a Hook that sets it).
-func (User) Hook() z0.Hook {
+func (u User) Hook() z0.Hook {
 	return func(_ context.Context, req z0.Request, rec map[string]any) error {
+		if req.Op == z0.OpCreate && u.onCreate != nil {
+			u.onCreate()
+		}
 		if req.Op != z0.OpCreate && rec["display_name"] == "make me a machine" {
 			rec["person"] = false
 		}
 		return nil
+	}
+}
+
+// The application would accept an address starting with a hyphen. It sees only the
+// accepted writes, after the module has checked the address.
+func TestTheHookOfUserRunsFirst(t *testing.T) {
+	t.Parallel()
+	called := false
+	r := newRig(t, User{onCreate: func() { called = true }}, `ALTER TABLE users ADD COLUMN display_name text`)
+	if err := r.m.MakeUserWithKey("-ann@example.com"); err == nil || !strings.Contains(err.Error(), "the address of a user") || called {
+		t.Fatalf("bad address: %v, application's Hook called: %t", err, called)
+	}
+	if err := r.m.MakeUserWithKey("ann@example.com"); err != nil || !called {
+		t.Fatalf("good address: %v, application's Hook called: %t", err, called)
 	}
 }
 
@@ -307,6 +348,7 @@ import (
 type User struct {
 	z0.Schema
 	identity.User
+	onCreate func()
 }
 
 type Bare struct{ identity.User }

@@ -1611,7 +1611,7 @@ func refSeed(supplierRows ...string) []byte {
 // refApp serves the four resources under refSeed(supplierRows...) and returns its URL.
 func refApp(t *testing.T, mk appMaker, supplierRows ...string) string {
 	t.Helper()
-	_, ts := mk(t, []Interface{Supplier{}, Depot{}, Region{}, Payable{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(refSeed(supplierRows...)))
+	_, ts := mk(t, []Interface{Supplier{}, Depot{}, Region{}, Payable{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables(refSeed(supplierRows...)))
 	return ts.URL
 }
 
@@ -1800,7 +1800,7 @@ func TestARefFilterToItsOwnResourceOffersTheListItself(t *testing.T) {
 	}
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		fieldsOf := func(rows ...string) map[string]map[string]any {
-			_, ts := mk(t, []Interface{Unit{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(seed(rows...)))
+			_, ts := mk(t, []Interface{Unit{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables(seed(rows...)))
 			code, _, body := hdo(t, "GET", ts.URL+"/units", "", append(bearerOf("person"), "Accept", "application/vnd.z0+json")...)
 			var doc struct {
 				Controls struct {

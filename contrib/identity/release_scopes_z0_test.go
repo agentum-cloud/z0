@@ -27,6 +27,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // A release adds an action to an application whose people are signed in: the cases of the law ReleaseScopes. Two releases are two applications over one
@@ -53,8 +54,6 @@ const (
 	ordersDDL = `CREATE TABLE orders (` + systemCols + `, status text NOT NULL)`
 	assistant = "assistant" // the client_id of the AI
 	aiScopes  = "orders:read offline_access"
-	aiClient  = `{"name":"assistant","resource":"oauth_client","record":{"client_id":"` + assistant + `","source":"static","name":"Assistant","redirect_uris":["` + agentCB + `"],` +
-		`"allowed_scopes":"` + aiScopes + `","kind_ceiling":"agent","signup_mode":"closed"}}`
 	// noRefund lets everybody read and make an order, and nobody refund one.
 	noRefund = `{"key":"no-refund","when":{"field":"$request.action","in":["get","list","create"]},"then":{"effect":"allow"}}`
 	// listed lets in who holds the name notes:list.
@@ -73,7 +72,7 @@ func shopDB(t *testing.T) *pgxpool.Pool {
 func shop(t *testing.T, pool *pgxpool.Pool, is release) *tokRig {
 	t.Helper()
 	var h z0.Handler
-	p := z0.Plugin{Name: "shop", Schemas: []z0.Interface{Order{refunds: is.refunds}}, Seed: []byte("[" + tableOf("order", "", allowWhoMade) + "]"),
+	p := z0.Plugin{Name: "shop", Schemas: []z0.Interface{Order{refunds: is.refunds}}, Rules: platform.Of([]byte("[" + tableOf("order", "", allowWhoMade) + "]")),
 		Routes: []z0.Route{{Method: "GET", Path: "/takings", ID: "takings", Summary: "The takings", Status: 204,
 			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) })}}}
 	if is.served {
@@ -97,7 +96,10 @@ func shop(t *testing.T, pool *pgxpool.Pool, is release) *tokRig {
 			})})
 	}
 	h, plug := z0.WithPlugin(p)
-	r, _ := openApp(t, pool, true, []string{tableOf("note", "", allowWhoMade), webClient, aiClient}, plug)
+	r, _ := openApp(t, pool, true, []string{tableOf("note", "", allowWhoMade)}, plug)
+	if err := r.m.PutClient(identity.ClientSpec{ID: assistant, Name: "Assistant", RedirectURIs: []string{agentCB}, Scopes: strings.Fields(aiScopes), Ceiling: "agent", Signup: "closed"}); err != nil {
+		t.Fatal(err)
+	}
 	return r
 }
 

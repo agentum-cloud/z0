@@ -20,6 +20,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/audit"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -118,7 +119,7 @@ func TestRewrapLeavesNoAuditRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rotated, err := z0.New(own, audit.Plugin(), z0.WithPool(g.pool), z0.WithSeed(seed), z0.WithKeyEncryptionKey(kekB, kekA), z0.WithAuth(aud, verify(all), "https://idp.test"))
+	rotated, err := z0.New(own, audit.Plugin(), z0.WithPool(g.pool), platformtest.Fixture(seed), z0.WithKeyEncryptionKey(kekB, kekA), z0.WithAuth(aud, verify(all), "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -209,7 +210,7 @@ func newRigOf(t *testing.T, of []z0.Interface, tables string, seed []byte, off [
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(of, append(append([]z0.Option{audit.Plugin()}, z0.WithPool(pool), z0.WithSeed(seed), z0.WithKeyEncryptionKey(kekA),
+	app, err := z0.New(of, append(append([]z0.Option{audit.Plugin()}, z0.WithPool(pool), platformtest.Fixture(seed), z0.WithKeyEncryptionKey(kekA),
 		z0.WithAuth(aud, verify(append(all, "routes:copy_note")), "https://idp.test")), more...)...) // the scope of the route of sight_test.go
 	if err != nil {
 		t.Fatal(err)
@@ -606,13 +607,13 @@ func (g *rig) askAs(who, method, path, body string, etag ...string) (int, string
 	return resp.StatusCode, string(out)
 }
 
-// The table of the module lets the owners read the trail and nobody else; an entry of the application's seed that extends it opens it to more, and nobody may write it.
+// The table of the module lets the owners read the trail and nobody else; a table with one more row opens it to more, and nobody may write it.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestTheOwnersReadTheTrailAndNobodyElseDoes(t *testing.T) {
 	t.Setenv("Z0_OWNER", "olga") //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
-	const extend = `[{"name":"trail","resource":"audit","extend":true,"table":{"rows":[{"key":"owners-read-audit","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"alice"}]},"then":{"effect":"allow"}}]}}]`
-	for seed, want := range map[string]map[string]int{`[]`: {"olga": 200, "alice": 403, "bob": 403}, extend: {"olga": 200, "alice": 200, "bob": 403}} {
+	withAlice := strings.TrimSuffix(audit.FirstTable, "]}}]") + `,{"key":"owners-read-audit","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"alice"}]},"then":{"effect":"allow"}}]}}]`
+	for seed, want := range map[string]map[string]int{`[]`: {"olga": 200, "alice": 403, "bob": 403}, withAlice: {"olga": 200, "alice": 200, "bob": 403}} {
 		g := newRig(t, []byte(seed))
 		for who, code := range want {
 			if c, b := g.askAs(who, "GET", "/audits", ""); c != code {

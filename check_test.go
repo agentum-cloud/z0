@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentum-cloud/z0/internal/platform"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -96,7 +97,44 @@ func look(t *testing.T, u, owners string, schemas []Interface, opts ...Option) (
 	return code, found, errs
 }
 
+// lookOnly is look with what check wrote as it is, but for the notes of who wrote what is in force, which stand behind the rest ([notes]).
 func lookOnly(t *testing.T, u, owners string, schemas []Interface, opts ...Option) (code int, out, errs string) {
+	t.Helper()
+	code, out, _, errs = lookAll(t, u, owners, schemas, opts...)
+	return code, out, errs
+}
+
+// The two lines that the notes stand under.
+const (
+	unwrittenHead = "z0: check: in force and written by no person, as far as the rows say: "
+	replacedHead  = "tables that come with this program in the place of these: "
+)
+
+// notes runs check, which must be code, and gives what is under each of the two lines.
+func notes(t *testing.T, u, owners string, code int, schemas []Interface, opts ...Option) (unwritten, replaced []string, next bool) {
+	t.Helper()
+	before := ledger(t, u)
+	got, _, notes, errs := lookAll(t, u, owners, schemas, opts...)
+	if got != code || ledger(t, u) != before {
+		t.Errorf("exit %d, want %d, and nothing written: %s", got, code, errs)
+	}
+	var to *[]string
+	for l := range strings.Lines(notes) {
+		switch l = strings.TrimSuffix(l, "\n"); {
+		case strings.HasPrefix(l, unwrittenHead):
+			to = &unwritten
+		case strings.Contains(l, replacedHead):
+			to, next = &replaced, strings.HasPrefix(l, "z0: check: the next start declares owners that are new here")
+		case to != nil && strings.HasPrefix(l, "z0: check:   "):
+			*to = append(*to, strings.TrimPrefix(l, "z0: check:   "))
+		default:
+			t.Errorf("a line that is no note: %q", l)
+		}
+	}
+	return unwritten, replaced, next
+}
+
+func lookAll(t *testing.T, u, owners string, schemas []Interface, opts ...Option) (code int, out, notes, errs string) {
 	t.Helper()
 	var o, e syncBuffer
 	code = run(t.Context(), []string{"check"}, envOf("DATABASE_URL", u, "Z0_OWNER", owners), nil, &o, &e, schemas, opts...)
@@ -105,7 +143,14 @@ func lookOnly(t *testing.T, u, owners string, schemas []Interface, opts ...Optio
 			t.Errorf("the output holds %q of the address: %s%s", secret, o.String(), e.String())
 		}
 	}
-	return code, o.String(), e.String()
+	out = o.String()
+	at := len(out)
+	for _, head := range []string{unwrittenHead, replacedHead} {
+		if i := strings.Index(out, head); i >= 0 {
+			at = min(at, strings.LastIndex(out[:i], "\n")+1)
+		}
+	}
+	return code, out[:at], out[at:], e.String()
 }
 
 // tells asks that there is a finding for each of wants, which holds every part of it (between bars), and no other.
@@ -255,25 +300,6 @@ func TestCheckOfTheVersionBeforeAResourceCame(t *testing.T) {
 	if err != nil || !strings.Contains(string(b), "`the app has no resource`, in the line of the table of that resource,") {
 		t.Errorf("the page does not say what the line means: %v", err)
 	}
-}
-
-// A first install saves the flows of the seed, and is refused for one that does not check.
-func TestCheckNamesAFlowOfTheSeedThatAnInstallCannotSave(t *testing.T) {
-	t.Parallel()
-	bad := seedOf(flowSeed("lost", `{"steps":[{"stepId":"a","operationId":"get_nobody"}]}`))
-	u := fromDDL(t, crewDDL(t))
-	for _, owners := range []string{"ann", ""} {
-		_, found, _ := lookCrew(t, u, owners, bad)
-		tells(t, found, `the flow "lost" of the seed|/steps/0/operationId: unknown_operation: "get_nobody"`)
-		if _, err := port(t, u, owners, []Interface{Harbour{}}, seedOf(harbourTable), bad); err == nil || !strings.Contains(err.Error(), "the seed flow lost") {
-			t.Errorf("the start: %v", err)
-		}
-	}
-	runs(t, u).Close() // on an application that runs, it is a draft that is not offered
-	if code, found, _ := lookCrew(t, u, "ann", bad); code != 0 {
-		t.Errorf("an application that runs: exit %d, %q", code, found)
-	}
-	runs(t, u, bad).Close()
 }
 
 // What serve refuses of its environment and of a plugin's SQL before it opens a port is a 2.
@@ -505,7 +531,6 @@ func TestCheckAsksTheNeedsOfTheTablesThatWillBeInForce(t *testing.T) {
 	t.Parallel()
 	const sailor, none = `the handler "crew" has no row|sailor|create|the start is refused`, "no table of sailor is in force"
 	people := firstTable("sailor", "people", `{"field":"$request.kind","eq":"person"}`)
-	flowRow := `{"name":"crew-flows","resource":"flow","extend":true,"table":{"rows":[{"key":"crew","when":{"field":"$request.handler","eq":"crew"},"then":{"effect":"allow"}}]}}`
 	installed := func(t *testing.T) string { u := fromDDL(t, crewDDL(t)); runs(t, u).Close(); return u }
 	older := func(name string) func(*testing.T) string {
 		return func(t *testing.T) string { return oldDB(t, name) }
@@ -529,10 +554,10 @@ func TestCheckAsksTheNeedsOfTheTablesThatWillBeInForce(t *testing.T) {
 		"a module that v0.7.0 refused":                   {older("tried"), "ann", []Option{crew(crewNeeds, sailorTable, lookoutTable)}, []string{sailor + "|" + none}},
 		"a first install":                                {func(t *testing.T) string { return fromDDL(t, crewDDL(t)) }, "ann", []Option{crew(crewNeeds, sailorTable)}, nil},
 		"a first install that lacks the table":           {func(t *testing.T) string { return fromDDL(t, crewDDL(t)) }, "ann", []Option{crew(crewNeeds, lookoutTable)}, []string{sailor + "|" + none}},
-		"core's table with the owners":                   {func(t *testing.T) string { return fromDDL(t, crewDDL(t)) }, "ann", []Option{crew([]Need{{"flow", OpCreate}}, flowRow)}, nil},
-		"core's table with no owner":                     {func(t *testing.T) string { return fromDDL(t, crewDDL(t)) }, "", []Option{crew([]Need{{"flow", OpCreate}}, flowRow)}, []string{`"crew"|no table of flow is in force`}},
-		"core's table, which only a hand-over changes":   {installed, "ann", []Option{crew([]Need{{"flow", OpCreate}}, flowRow)}, []string{`"crew"|no row of the table of flow`}},
-		"core's table, which a hand-over puts back":      {installed, "bob", []Option{crew([]Need{{"flow", OpCreate}}, flowRow)}, nil},
+		"core's table with the owners":                   {func(t *testing.T) string { return fromDDL(t, crewDDL(t)) }, "ann", []Option{crew([]Need{{"flow", OpGet}}), seedOf(firstTable("flow", "crew", ""))}, nil},
+		"core's table with no owner":                     {func(t *testing.T) string { return fromDDL(t, crewDDL(t)) }, "", []Option{crew([]Need{{"flow", OpGet}})}, []string{`"crew"|no table of flow is in force`}},
+		"core's table, which only a hand-over changes":   {installed, "ann", []Option{crew([]Need{{"flow", OpGet}}), seedOf(firstTable("flow", "crew", ""))}, []string{`"crew"|no row of the table of flow`}},
+		"core's table, which a hand-over puts back":      {installed, "bob", []Option{crew([]Need{{"flow", OpGet}}), seedOf(firstTable("flow", "crew", ""))}, nil},
 		"a database whose decisions were all removed": {func(t *testing.T) string {
 			u := installed(t)
 			exec(t, u, `SET session_replication_role = replica; DELETE FROM decision_versions; DELETE FROM decisions`)
@@ -562,7 +587,7 @@ func TestCheckAsksTheNeedsOfTheTablesThatWillBeInForce(t *testing.T) {
 			}
 			if name == "a new resource of the application needed at once" {
 				b, _ := os.ReadFile("docs/deploy.md")
-				if err == nil || !strings.Contains(err.Error(), `sailor is a resource of no module, so its first table is a draft for an owner`) ||
+				if err == nil || !strings.Contains(err.Error(), `sailor is a resource of no module: deploy it before the handler`) ||
 					!strings.Contains(err.Error(), `(docs/deploy.md, "A handler needs a row")`) || !strings.Contains(string(b), "\n### A handler needs a row\n") {
 					t.Errorf("the refusal leads nobody to the page: %v", err)
 				}
@@ -909,7 +934,7 @@ func TestCheckRunsNothingOfAPlugin(t *testing.T) {
 	u := fromDDL(t, crewDDL(t))
 	runs(t, u, crew(nil, sailorTable, lookoutTable)).Close()
 	never := func(what string) error { t.Errorf("check called %s", what); return nil }
-	_, p := WithPlugin(Plugin{Name: "crew", Schemas: []Interface{Sailor{}, Lookout{}}, Seed: []byte("[" + sailorTable + "," + lookoutTable + "]"),
+	_, p := WithPlugin(Plugin{Name: "crew", Schemas: []Interface{Sailor{}, Lookout{}}, Rules: platform.Of([]byte("[" + sailorTable + "," + lookoutTable + "]")),
 		Handler:  Handler{Needs: crewNeeds, Func: func(context.Context, http.Handler, Event) error { return never("the handler") }},
 		Bind:     func(Host) error { return never("Bind") },
 		Start:    func(context.Context) error { return never("Start") },
@@ -917,5 +942,136 @@ func TestCheckRunsNothingOfAPlugin(t *testing.T) {
 		OwnerKey: func(o string) (string, error) { return o, nil }, OwnerResolve: func(Tx, string) (string, error) { return "", never("OwnerResolve") }})
 	if code, found, errs := lookCrew(t, u, "bob", p); code != 0 {
 		t.Errorf("exit %d %q %s", code, found, errs)
+	}
+}
+
+// What is in force and bears nobody's name is a note, with what its row says of it, and the exit code is what it was: a rule and a flow of a seed, rows that a seed
+// added to a table of core, what SQL wrote, and what a flow wrote. What a person wrote is none, nor what core and a module of z0 give in this release.
+func TestCheckNamesWhatNoPersonWrote(t *testing.T) {
+	t.Parallel()
+	entries := []string{firstTableOf("umbrella", allowRow), firstTableOf("cloakroom", allowRow), flowSeed("late", approves), flowSeed("hers", reads), coreWithRows(t, `{"resource":"flow_run","table":{"rows":[{"key":"more","when":{"field":"$request.action","eq":"restore"},"then":{"effect":"deny"}}]}}`)}
+	u, a := oldBuild(t, entries...)
+	a.Close() // its runs write
+	exec(t, u, `UPDATE decision_versions SET reason = reason || '; rows added by the seed entry "more" (1 row)' WHERE id IN (SELECT active_version_id FROM decisions WHERE resource='flow_run')`)
+	version := func(table, by, name string) string {
+		return oneText(t, u, `SELECT active_version_id::text FROM `+table+` WHERE `+by+` = '`+name+`'`)
+	}
+	schemas := []Interface{Umbrella{}, Cloakroom{}, Harbour{}}
+	see := func(what string, owners string, opts []Option, wants ...string) {
+		t.Helper()
+		got, _, _ := notes(t, u, owners, 0, schemas, opts...)
+		t.Log(what)
+		tells(t, got, wants...)
+	}
+	const start = "in force: its reason says: put in force by the start by the declaration of the owners"
+	harbour, umbrella := `the table "harbours" of "harbour", version `, `the table "umbrellas" of "umbrella", version `
+	runs := `the table "flow-runs-access" of "flow_run", version |` + start + `; rows added by the seed entry "more" (1 row)`
+	late, hers := `the flow "late", version `+version("flows", "name", "late")+` in force: source unknown`, `the flow "hers", version |in force: source unknown`
+	see("a seed", "ann", nil, harbour+"|"+start, umbrella+version("decisions", "resource", "umbrella")+" "+start, `the table "cloakrooms" of "cloakroom"|`+start, runs, late, hers)
+
+	// what a module gives is left out when the module is one of z0, and by its text alone
+	ofZ0 := func(entries ...string) []Option {
+		return []Option{module("brolly", nil, nil), func(c *config) {
+			c.pluginSchemas = append(c.pluginSchemas, Harbour{})
+			c.declarers = map[string][]Handler{"harbour": {{Name: "brolly"}}}
+			plugSeed("brolly", []byte("["+strings.Join(entries, ",")+"]"), true)(c)
+		}}
+	}
+	see("of z0", "ann", ofZ0(harbourTable, flowSeed("late", approves)), umbrella, "cloakrooms", runs, hers)
+	see("a text that is not", "ann", ofZ0(firstTable("harbour", "other", ""), flowSeed("late", reads)), harbour, umbrella, "cloakrooms", runs, late, hers)
+
+	// an owner writes a version of a rule and of a flow
+	a, err := port(t, u, "ann", schemas, seedOf(append(entries, harbourTable)...))
+	if err != nil {
+		t.Fatal(err)
+	}
+	putBy(t, a, u, "cloakroom", firstTable("cloakroom", "ann", ""))
+	flow := oneText(t, u, `SELECT id::text FROM flows WHERE name = 'hers'`)
+	var v map[string]any
+	if err := ownerAs(t, a, "ann", func(tx Tx) (err error) {
+		v, err = tx.Create("flow_version", map[string]any{"flow_id": flow, "definition": defOfJSON(t, strings.ReplaceAll(reads, "cloakroom", "umbrella"))})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
+		_, err := tx.Action("flow", flow, "activate", map[string]any{"active_version_id": v["id"]})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	see("an owner's own", "ann", nil, harbour, umbrella, runs, late)
+
+	// SQL, a flow that writes a rule, and an agent that somebody let in; a name of two lines is one line
+	exec(t, u, `SET session_replication_role = replica; UPDATE decision_versions SET reason = NULL WHERE decision_id = (SELECT id FROM decisions WHERE resource = 'harbour')`,
+		`UPDATE decisions SET name = E'a\nz0: check: b' WHERE resource = 'harbour'`,
+		`SET session_replication_role = replica; UPDATE decision_versions SET created_by = 'a-flow', created_kind = 'service' WHERE decision_id = (SELECT id FROM decisions WHERE resource = 'umbrella')`,
+		`SET session_replication_role = replica; UPDATE flow_versions SET created_by = 'ann', created_kind = 'agent', created_via = 'helper' WHERE id::text = '`+version("flows", "name", "late")+`'`)
+	see("others", "ann", nil, `the table "a\nz0: check: b" of "harbour", version |in force: source unknown`, umbrella+`|in force: written by the service "a-flow"`, runs)
+}
+
+// A database of an older release says the same before its migration and after it, and a rule that does not fit is the exit code beside the notes.
+func TestCheckNamesWhatNoPersonWroteInAnOlderRelease(t *testing.T) {
+	t.Parallel()
+	var parts []string
+	for _, f := range []string{"ddl", "alone"} {
+		b, err := os.ReadFile("testdata/v0.7.0/" + f + ".sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		parts = append(parts, string(b))
+	}
+	for what, u := range map[string]string{"before": fromDDL(t, parts...), "after": oldDB(t, "alone")} {
+		got, replaced, _ := notes(t, u, "ann", 0, []Interface{Harbour{}}, crew(nil))
+		if len(got) != 1 || !strings.HasPrefix(got[0], `the table "harbours" of "harbour", version 3f948443-3fbb-4614-b4e5-5d51fefed939 in force: its reason says: put in force by the start by the declaration of the owners`) ||
+			strings.Contains(got[0], "9709202e") || replaced != nil {
+			t.Errorf("%s the migration: %q, %q", what, got, replaced)
+		}
+		if got, _, _ := notes(t, u, "ann", 1, []Interface{Sailor{}, Lookout{}}); len(got) != 1 {
+			t.Errorf("%s the migration, with a rule that does not fit: %q", what, got)
+		}
+	}
+}
+
+// A table of core that is not the one a new set of owners puts in force is named, whoever wrote it, and that is what then happens to it.
+func TestCheckNamesWhatNewOwnersReplace(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
+	u := fromDDL(t, crewDDL(t))
+	asks := seedOf(firstTable("approval_request", "asks", ""))
+	a := runs(t, u, asks)
+	schemas, program := []Interface{Harbour{}}, []Option{seedOf(harbourTable), asks}
+	if _, got, _ := notes(t, u, "ann", 0, schemas, program...); got != nil { // the program puts its own back
+		t.Errorf("the program that brought it: %q", got)
+	}
+	const requests = `the table "approval_requests" of "approval_request", version `
+	was := oneText(t, u, `SELECT active_version_id::text FROM decisions WHERE resource = 'approval_request'`)
+	_, got, next := notes(t, u, "ann", 0, schemas, seedOf(harbourTable))
+	tells(t, got, requests+was+" in force")
+	if next {
+		t.Error("the next start declares nobody new")
+	}
+	putBy(t, a, u, "approval", firstTable("approval", "ann", "")) // an owner's own is lost there too, and a table of the application is not
+	putBy(t, a, u, "harbour", firstTable("harbour", "ann", ""))
+	a.Close()
+	unwritten, got, next := notes(t, u, "bob", 0, schemas, seedOf(harbourTable))
+	tells(t, got, requests, `of "approval", version `)
+	tells(t, unwritten, requests)
+	if !next {
+		t.Error("the next start declares bob")
+	}
+	b, err := port(t, u, "bob", schemas, seedOf(harbourTable))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b.Close()
+	for resource, key := range map[string]string{"approval_request": `["owners"]`, "harbour": `["ann"]`} {
+		if keys, _ := tableOfIn(t, u, resource, "active"); keys != key {
+			t.Errorf("after the start the rows of %s are %s, want %s", resource, keys, key)
+		}
+	}
+	if unwritten, got, _ := notes(t, u, "bob", 0, schemas, seedOf(harbourTable)); got != nil || unwritten != nil {
+		t.Errorf("after the start: %q, %q", unwritten, got)
 	}
 }

@@ -25,6 +25,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The helpers of the internal tests, for the external ones.
@@ -139,7 +140,7 @@ func (m *Identity) options() []z0.Option          { return m.variant(false, fals
 func (m *Identity) variant(seed, start bool) []z0.Option {
 	p := m.plugin()
 	if !seed {
-		p.Seed = []byte("[" + privateSeed() + "]")
+		p.Rules = platform.Of([]byte("["+privateSeed()+"]"), "user")
 	}
 	if !start {
 		p.Start = nil
@@ -601,4 +602,22 @@ func PastMark(t *testing.T, pool *pgxpool.Pool, client string) {
 		t.Fatal(err)
 	}
 	time.Sleep(time.Until(mark) + time.Millisecond)
+}
+
+// PutClient makes a public or confidential client as the module without generating a secret.
+func (m *Identity) PutClient(spec ClientSpec) error {
+	_, _, record, err := clientRecord(spec)
+	if err != nil {
+		return err
+	}
+	return z0.Do(*m.app.Load(), z0.AsHandler(m.self), func(tx z0.Tx) error {
+		_, _, err := tx.CreateIfAbsentOn("oauth_client", "client_id", record)
+		return err
+	})
+}
+
+// MakeUserWithKey sends the address as given to the Hook.
+func (m *Identity) MakeUserWithKey(key string) error {
+	_, err := m.newUser(*m.app.Load(), key, false, true)
+	return err
 }

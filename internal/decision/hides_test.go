@@ -51,7 +51,7 @@ func (noRecords) Get(string, string) (map[string]any, bool, error)          { re
 func (noRecords) List(string, int, ...model.Cond) ([]map[string]any, error) { return nil, nil }
 
 // A write carries the Hides of the plan that judged it only when that plan is the table in force. Judged by the
-// app's seed table (shipped) or by a version being activated, the decision names none (HidesKnown false), so the engine reads the table in force
+// platform's first table (shipped) or by a version being activated, the decision names none (HidesKnown false), so the engine reads the table in force
 // itself and the audit row keeps no value of a field the table in force hides.
 func TestAWriteJudgedByAPlanNotInForceCarriesNoHides(t *testing.T) {
 	t.Parallel()

@@ -1,0 +1,28 @@
+[{"name": "Customer", "resource": "customer", "table": {
+  "hit": "PRIORITY",
+  "outputs": [{"name":"effect","values":["deny","allow"]}],
+  "default": {"effect":"deny"},
+  "rows": [
+    {"key":"owners","then":{"effect":"allow"},"when":{"field":"$actor.owner","eq":true}},
+    {"key":"everybody","then":{"effect":"allow"},"when":{"all":[{"field":"$request.kind","in":["person","agent"]},{"field":"$request.action","in":["get","list","create","update","patch"]}]}}
+  ]}},
+ {"name": "Order", "resource": "order", "table": {
+  "hit": "PRIORITY",
+  "outputs": [{"name":"effect","values":["deny","allow"]}],
+  "default": {"effect":"deny"},
+  "rows": [
+    {"key":"cancelled-stays","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$old.status","eq":"cancelled"}]}},
+    {"key":"paid-stays","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$old.status","eq":"paid"}]}},
+    {"key":"returned-stays","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$old.status","eq":"returned"}]}},
+    {"key":"shipped-stays","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch","delete"]},{"field":"$old.status","eq":"shipped"}]}},
+    {"key":"cancelled-by-the-step-alone","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$new.status","eq":"cancelled"},{"any":[{"field":"$old.status","eq":null},{"field":"$old.status","ne":"cancelled"}]}]}},
+    {"key":"paid-by-the-step-alone","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$new.status","eq":"paid"},{"any":[{"field":"$old.status","eq":null},{"field":"$old.status","ne":"paid"}]}]}},
+    {"key":"returned-by-the-step-alone","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$new.status","eq":"returned"},{"any":[{"field":"$old.status","eq":null},{"field":"$old.status","ne":"returned"}]}]}},
+    {"key":"shipped-by-the-step-alone","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$new.status","eq":"shipped"},{"any":[{"field":"$old.status","eq":null},{"field":"$old.status","ne":"shipped"}]}]}},
+    {"key":"only-an-owner","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["cancel","return","ship"]},{"field":"$actor.owner","eq":false}]}},
+    {"key":"not-your-own","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["pay"]},{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}]}},
+    {"key":"a-person-decides","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["cancel","pay","return","ship"]},{"field":"$request.kind","ne":"person"}]}},
+    {"key":"owners","then":{"effect":"allow"},"when":{"field":"$actor.owner","eq":true}},
+    {"key":"everybody","then":{"effect":"allow"},"when":{"all":[{"field":"$request.kind","in":["person","agent"]},{"field":"$request.action","in":["get","list","create","update","patch"]}]}},
+    {"key":"somebody-else-decides","then":{"effect":"allow"},"when":{"all":[{"field":"$actor.present","eq":true},{"field":"$request.action","in":["pay"]}]}}
+  ]}}]

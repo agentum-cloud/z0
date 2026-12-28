@@ -32,6 +32,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/decision/fixture"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/agentum-cloud/z0/pgtest"
 )
@@ -462,7 +463,7 @@ func seedAllow(res ...string) z0.Option {
 		ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": json.RawMessage(allowAllTable)})
 	}
 	b, _ := json.Marshal(ts)
-	return z0.WithSeed(b)
+	return platformtest.Fixture(b)
 }
 
 // NewWorld makes the app over PostgreSQL (the test fails when none answers).

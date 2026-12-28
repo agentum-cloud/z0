@@ -20,7 +20,7 @@ import (
 func TestShippedDirectRowsKeepPolarity(t *testing.T) {
 	t.Parallel()
 	files := []string{
-		"examples/identity/seed.json", "examples/identity/testdata/seed.json", "examples/settings-approval/policy/seed.json",
+		"examples/identity/testdata/rules.json", "examples/identity/testdata/provider.json", "examples/settings-approval/testdata/rules.json",
 		"contrib/identity/testdata/tables.json", "internal/decision/seeds/decisions.json",
 		"internal/decision/apptest/testdata/tables/confirm-mfa.json", "internal/decision/apptest/testdata/tables/flow-approval.json",
 		"internal/decision/apptest/testdata/examples/confirm-mfa.json", "internal/decision/apptest/testdata/examples/flow-approval.json",

@@ -3,7 +3,7 @@
 
 // The first day with what `z0 init` makes, over http://localhost as docker compose serves it: TestTheFirstMinutesInABrowser of cmd/z0. The page is
 // watched (page.ts), so a violation of the policy and an error of the console fail it.
-import { PASSWORD, chooseFirst, comeIn, firstInvoice, firstSignIn, inviteByPage, mailed, main, menu, owner, smallOnes, toast, underToast } from './first'
+import { DRAFTS, PASSWORD, asks, chooseFirst, comeIn, firstInvoice, firstSignIn, inviteByPage, mailed, main, menu, owner, smallOnes, toast, underToast } from './first'
 import { call, expect, field, geometry, onPhone, send, test } from './page'
 import { fill } from './people'
 
@@ -90,8 +90,9 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await system.click()
   await menu(page).getByRole('link', { name: 'Rules 1 has a newer version that is not in force' }).click()
   await expect(main(page).getByRole('list', { name: 'Waits to be put in force' }).getByRole('listitem')).toHaveText([/^Invoice/])
-  await expect(main(page)).toContainText('You choose one of the ready-made rules, or an AI writes one in your words.')
-  await main(page).getByRole('link', { name: 'Invoice', exact: true }).click()
+  await expect(main(page)).toContainText('You choose one of the ready-made rules, or an AI that is connected to this app writes one in your words.')
+  await main(page).getByRole('link', { name: 'Invoices', exact: true }).click()
+  await expect(main(page)).toContainText('The rule “Who may use invoices”')
   await expect(main(page).getByRole('note')).toContainText('Version 2 is newer, and not in force')
   // a new description of the rule is no word on the version, which waits on; the first is the one that was chosen
   await expect(main(page).getByRole('list', { name: 'Versions' }).getByRole('listitem').last()).toContainText('Each their own')
@@ -156,6 +157,22 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await field(page, 'Allowed scopes').fill('openid')
   await send(page, 'Create')
   await expect(page.getByRole('heading', { level: 1, name: 'Phone' })).toBeVisible()
+  // the owner makes the client of an AI (docs/mcp.md): its page shows the id, and the AI that asks by it is let in
+  await menu(page).getByRole('link', { name: 'Who may join' }).click()
+  await expect(main(page).getByRole('row', { name: /An AI on this device/ })).toHaveCount(0)
+  await main(page).getByRole('link', { name: 'New app' }).first().click()
+  await fill([field(page, 'Name'), 'The AI of Lan'], [field(page, 'Addresses'), '["http://localhost/callback", "http://127.0.0.1/callback"]'])
+  await page.getByRole('radio', { name: 'Closed' }).check()
+  await page.getByText('For whoever builds the app').click()
+  await field(page, 'Allowed scopes').fill(DRAFTS)
+  await send(page, 'Create')
+  await expect(page.getByRole('heading', { level: 1, name: 'The AI of Lan' })).toBeVisible()
+  const id = (await main(page).getByRole('definition').filter({ hasText: /^[\w-]{32}$/ }).textContent()) ?? ''
+  expect(id).toHaveLength(32)
+  await page.goto(asks(id))
+  await expect(page.getByRole('listitem')).toHaveCount(6)
+  await expect(page.getByText('Another program on this device could pose as this one.')).toBeVisible()
+  await page.goto('/app')
   // while nobody can join nobody is invited, and the page says where that is chosen
   const joins = async (mode: 'Closed' | 'Open') => {
     await menu(page).getByRole('link', { name: 'Who may join' }).click()

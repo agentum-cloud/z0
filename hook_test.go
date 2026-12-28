@@ -2475,7 +2475,7 @@ const p10Rows = `[{"key":"make","when":{"field":"$request.action","in":["create"
 // Items 7 and 8: under a row that gives patch of [name], each write is answered by its edits alone.
 func TestP10ARowOfFieldsReadsTheEditsAlone(t *testing.T) {
 	t.Parallel()
-	a, err := pgNew(t, []Interface{Quire{}}, WithSeed([]byte(`[{"name":"allow-quire","resource":"quire","table":{"hit":"PRIORITY","outputs":[`+
+	a, err := pgNew(t, []Interface{Quire{}}, FixtureTables([]byte(`[{"name":"allow-quire","resource":"quire","table":{"hit":"PRIORITY","outputs":[`+
 		`{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":`+p10Rows+`}}]`)))
 	if err != nil {
 		t.Fatal(err)

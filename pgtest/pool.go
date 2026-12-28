@@ -90,6 +90,7 @@ func Run(m *testing.M) int {
 // is copied from it once, and its role gets statement_timeout, lock_timeout and idle_in_transaction_session_timeout 30s. A database given
 // back is reset to the template's rows and sequence values. A test that changed the schema or the database (a table, a function, a
 // trigger, a setting...) fails, and the database is dropped: such a test calls Own first. Run must wrap the tests of the package.
+// Each of ddl may be a whole migration, one with CREATE INDEX CONCURRENTLY too: the index is then made without the word.
 func FromDDL(t testing.TB, ddl ...string) string {
 	t.Helper()
 	if owned(t) {

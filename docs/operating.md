@@ -33,8 +33,8 @@ sections 3 and 5; what is promised not to change is in [stability.md](stability.
 | `init --owner OWNER` | declares the owner (an email address or an id) as the start does, once per owner set: their decision tables go in force; a set already declared changes no owner |
 
 A script reads the exit code: 0 done, 1 failed or found something, 2 refused because the command line, the environment or what the program
-brings (an option, a setting, a seed, a plugin, a first table) is wrong. 2 stays 2 until that is repaired. Of `check` a 2 says that it could not look. Most of it is said before the database is asked, but not
-a first table that does not check, nor a handler's Need that no row in force meets ([stability.md](stability.md), "Exit codes 0, 1, 2" and "Output streams").
+brings (an option, a setting, a plugin, a first table) is wrong. 2 stays 2 until that is repaired. Of `check` a 2 says that it could not look. Most of it is said before the database is asked, but not
+a first table that does not check, nor a Need of z0's own handler that no row in force meets ([stability.md](stability.md), "Exit codes 0, 1, 2" and "Output streams").
 
 ## The environment
 
@@ -138,6 +138,16 @@ key by a line of your own: `z0.WithKeyEncryptionKey(current, previous)`. To rota
 
 `<app> migrate lint -n N` says what the last N files do to the data: run it, and read it, before you apply them. In CI, N is the number of files that the change adds,
 and with `-n 0` it judges none. Without `-n` it judges every file of the directory, those applied long ago too, and one dropped column keeps it red for good.
+
+**A migration writes no rule and no flow.** `migrate lint` and `migrate check` name each `INSERT`, `UPDATE`, `DELETE`, `MERGE`, `COPY` or `TRUNCATE` of a file on
+`decisions`, `decision_versions`, `flows`, `flow_versions`, `flow_tasks`, `z0_owner` or `z0_known`, and each trigger that it makes on one, but for those of the [audit trail](audit.md).
+`<app> ddl`, `migrate diff` and `migrate check` refuse the same in the SQL of a plugin. An owner saves the rule or the flow and puts it in force, on the screen or by a request.
+
+- This is a tool and no wall: SQL in a `DO` block or in a body of a function that stands in quotes (`$$ ... $$`) passes, and so does whoever does not run it.
+- Is such a file applied everywhere already? Take the statements out of it, and run `migrate hash`: the tables that the files make are the same without them.
+- `migrate lint` says these alone and looks at nothing else in any file, so ask it again when they are gone.
+- It goes by the name, bare or in `public`. A temporary table of your own called `flows`, or one that `SET search_path` leads to, is refused too: write its schema, `pg_temp.flows` or `crm.flows`.
+- What no owner can do, whoever runs the database does by hand: the rules of a resource that is [renamed](#a-resource-that-is-renamed) or [taken away](#taking-away-a-resource-or-a-value-of-a-status).
 
 An app that declares `Search()` needs the PostgreSQL extension `pg_trgm`, and its first migration makes it (`CREATE EXTENSION IF NOT EXISTS
 pg_trgm`). The role that applies the migrations needs `CREATE` on the database for that line (`GRANT CREATE ON DATABASE shop TO migrator`) and no
@@ -375,6 +385,16 @@ To go back to a version that has the resource, take that back **before** you sta
 UPDATE decisions SET deleted_at = NULL WHERE id = (SELECT id FROM decisions WHERE resource = 'receipt' ORDER BY deleted_at DESC LIMIT 1);
 ```
 
+### A resource that is renamed
+
+To z0 it is a new resource, and one that is gone. What ties its rules to the new name is two rows, and no migration of the application may write them: whoever runs the database does it by
+hand, when the migration has given the table its new name and before the new version starts. [Plugins](plugins.md#the-first-tables-of-a-plugin) says what happens without them.
+
+```sql
+UPDATE z0_known SET resource = 'new' WHERE resource = 'old';
+UPDATE decisions SET resource = 'new' WHERE resource = 'old';
+```
+
 ### The tables of a newer version
 
 You go [back](deploy.md#the-way-back) to a version, and its `check` says that the tables are not those of the program. Where it names nothing that is missing, nothing is lost, and the tables are made to fit:
@@ -400,13 +420,14 @@ A trigger "that its file does not make" is of the newer one: drop it. Then ask `
 ### What does not go back
 
 - A mail that was sent, and a call that a flow made. After a restore those since the backup are made **again**.
-- The rules after a change of `Z0_OWNER`, and the first rules of a plugin that was added.
+- The rules after a change of `Z0_OWNER`, and the first rules of a module of z0 that was added.
 - What was sealed with [a new key](#the-key-encryption-key).
 
 ## What `check` does not see
 
 `<app> check` judges the tables, and the functions and triggers of the plugins, as [the start does](schema.md#the-check-at-start), the rules, the flows, the `Needs` and the variables of the environment.
 A role that can only read is enough. Each fault is a line of its own on stdout, and one is exit 1. A line that begins with `z0: check: ` is no fault: it sums up, or it is the note of the tables, which never changes the exit code, for a release asks before its migration too.
+An unmet `Need` of your handler is a note too. For a handler of z0 itself it is a fault.
 **To compare the tables** the role needs two rights more, else `check` says that nobody looked, and why:
 
 - `TEMPORARY` on the database, as every role has until somebody takes it away, in a session that may write: what is compared stands in a temporary table that no commit keeps;
@@ -415,31 +436,56 @@ A role that can only read is enough. Each fault is a line of its own on stdout, 
 It is no answer to these:
 
 - The start refuses a rule that lets a visitor in where nobody signs in, unless the address is this machine's own.
-- It refuses a new owner in `Z0_OWNER` whose account cannot be one, a record of the seed that a first install cannot make, and what a plugin asks in its `Bind` and `Start`.
+- It refuses a new owner in `Z0_OWNER` whose account cannot be one, and what a plugin asks in its `Bind` and `Start`.
 - The audit trail is of that last kind: `check` says nothing of a trigger or a `z0_audit()` that is missing or old. The start says it, or refuses with [`audit.Required()`](audit.md).
 - What the records hold: a value of a status that is gone, above.
 - A resource that is closed because no table of it is in force: that may be meant.
+
+## What no person wrote
+
+Beside the rest `check` lists what is in force and bears no person's name, also in the database of an older release, before its migration:
+
+```text
+z0: check: in force and written by no person, as far as the rows say: 2. That is no fault, for a start or a program may put a rule there. Whoever owns the rules may look through them (docs/operating.md, "What no person wrote"):
+z0: check:   the table "invoices" of "invoice", version 9ef264b7-4172-4c50-a534-1944efe86b4a in force: its reason says: put in force by the start by the declaration of the owners
+z0: check:   the flow "reminders", version 1ecb2583-c6c2-4f06-90bb-3be656cba0ea in force: source unknown
+```
+
+They are notes: the exit code is what it was, and nothing is changed or closed. An application that gave its first rules in the program has them here, and they stay in force.
+
+- **What is listed:** a version with nobody in `created_by`, which a start, a program or SQL wrote, and one that a service wrote, as a flow that runs is.
+- **What is left out:** the rules and flows that z0 and its modules bring in this release, by their text, so one that an older release brought is listed where this one's differs. What an
+  agent wrote for somebody bears the name of that person. And a version with a name whose row does not say of what kind the writer was (`created_kind` is empty): it is taken for a person's.
+- **Where it came from** is what the row says of it, its `reason`. A flow has none, nor has what was written without one: "source unknown". Whoever writes a row by SQL writes its reason
+  too, and a name in `created_by`, so this is a help to look and no proof.
+- **What to do:** let an owner read each under **Rules** and **Flows**. Who wants it saves it again and puts that version in force, which then bears their name.
+
+**New owners.** A set of owners that is new in `Z0_OWNER` puts z0's own tables back in force for `decision`, `flow`, `approval` and the other resources of core.
+Where another table is in force, `check` and the start name it. After that start it is an older version, and an owner puts it in force again if it is still wanted.
 
 ## Upgrades
 
 Raise every module of z0 that your `go.mod` names, in one `go get`: `github.com/agentum-cloud/z0` and each `contrib/` one. The first alone leaves the others where they were, and nothing says so.
 
-z0 keeps the names of the resources an application has served, in the table `z0_known`. That is how a start tells a plugin that is new, whose
-first tables go in force, from a resource somebody closed, which stays closed ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). Releases up to v0.7.0 did not have the table. The
+**On the way back**, keep the same owners. An older program can save drafts of its own. A new set of owners can put its own rules for core back in force.
+With no declared owner and no decision at all it can install all its first rules again.
+
+z0 keeps the names of the resources an application has served, in the table `z0_known`. That is how a start tells a module of z0 that is new, whose
+first tables go in force, from a resource somebody closed, which stays closed. Releases up to v0.7.0 did not have the table. The
 first start after an upgrade from one of them therefore opens nothing: it keeps the names, says so in one line, and the next start knows.
 
-1. **Deploy the upgrade alone:** the migration, and the plugins that ran before, in the versions that ran, no more and no fewer. A plugin that is
-   left out of that deploy and listed again later is new then, and what you had closed of it opens. A resource that a plugin gains in that same deploy
+1. **Deploy the upgrade alone:** the migration, and the same modules of z0 that ran before. A module that is
+   left out of that deploy and listed again later is new then, and what you had closed of it opens. A resource that a module gains in that same deploy
    is not opened, then or later: its table is a draft, which an owner puts in force.
-2. **Upgrade and add plugins in the next deploy.** One that needs a table which is not in force is refused in the first, and nothing is written: if it
+2. **Upgrade and add modules in the next deploy.** One that needs a table which is not in force is refused in the first, and nothing is written: if it
    ran before, deploy the version that ran; if it is new, leave it out until the next.
-3. **While you are rolled back to the older release, add and upgrade no plugin.** The older release keeps no names, so what it served alone is new to the next start.
+3. **While you are rolled back to the older release, add and upgrade no module.** The older release keeps no names, so what it served alone is new to the next start.
 
 Do not edit `z0_known`, but for a resource that is renamed. If it is emptied, the next start takes the database for an older one and opens nothing.
 
 ### A module that was tried under an older release
 
-A plugin that was added under v0.7.0 or before, and refused there for a table it needs, left its tables as drafts. They look like those of a plugin
+A module of z0 that was added under v0.7.0 or before, and refused there for a table it needs, left its tables as drafts. They look like those of a plugin
 whose resources were closed on purpose, so each start with it is refused, and says which resources have one. No owner can clear that through the API,
 for a deleted table counts as one. Whoever runs the database does it by SQL, while the plugin is **not** deployed, for the resources of that plugin
 alone (here `user` and `session`), and only if none of them has a version in force:
@@ -452,16 +498,8 @@ DELETE FROM decisions WHERE active_version_id IS NULL AND resource IN ('user', '
 COMMIT;
 ```
 
-Then deploy the upgrade alone, if it is not yet, and then the plugin. **That start puts the plugin's first tables in force.** If you left one of its resources
-closed on purpose, first give it a table of your own that refuses every request (`z0.WithSeed`), which takes the place of the plugin's:
-
-```json
-[{"name": "user-closed", "resource": "user", "table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
-  "default": {"effect": "deny"}, "rows": [{"key": "closed", "then": {"effect": "deny"}}]}}]
-```
-
-The row is what closes it. A table with no rows refuses too, until another plugin adds an allow row to it with an entry marked `extend`; a deny row
-wins over every row that is added. A plugin that needs a row on a resource you close this way does not start.
+Then deploy the upgrade alone, if it is not yet, and then the module. **That start puts the module's first tables in force.**
+If any of those resources was closed on purpose, keep the module out and leave those rows in place.
 
 ## The test databases of z0 itself
 

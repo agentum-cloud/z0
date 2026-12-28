@@ -15,7 +15,7 @@ import (
 func TestTheZ0PrefixIsCores(t *testing.T) {
 	t.Parallel()
 	schemas := []z0.Interface{dslThing{}, dslOwner{}}
-	seed := z0.WithSeed([]byte(dslSeed))
+	seed := z0.FixtureTables([]byte(dslSeed))
 	store, drop := z0.PoolFor(schemas, seed)
 	t.Cleanup(drop)
 	for _, name := range []string{"z0_identity", "z0_flow"} {

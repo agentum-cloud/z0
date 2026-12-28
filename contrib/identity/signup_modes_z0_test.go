@@ -15,6 +15,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // The sign-up mode of a client (Accounts.lean doors_of_mode, account_through_admitted_door, global_switch_bypasses, picked_mode_breaks,
@@ -388,8 +389,8 @@ func TestNobodyIsInvitedWhileNobodyCanJoin(t *testing.T) {
 	}
 }
 
-// The seed of a first install invites also while nobody can join, for a refusal there would stop the start. Another handler, of the application, is refused.
-func TestTheSeedInvitesWhateverTheModeIs(t *testing.T) {
+// The application cannot invite while nobody may join.
+func TestAHandlerCannotInviteWhenClosed(t *testing.T) {
 	t.Parallel()
 	id, err := identity.New(t.Context(), nil, identity.Config{Prefix: "/auth", Resource: resource, Issuer: resource})
 	if err != nil {
@@ -400,16 +401,15 @@ func TestTheSeedInvitesWhateverTheModeIs(t *testing.T) {
 	inviter, invites := z0.WithPlugin(z0.Plugin{Name: "inviter"})
 	pool := identity.NewDB(t, nil, notesDDL)
 	_, mailPlugin := mail.New(make(inbox, 5).send)
-	seed := "[" + strings.Replace(webClient, `"open"`, `"closed"`, 1) + `,{"name":"the-deploy-invites","resource":"invitation","extend":true,"table":{"rows":[{"key":"the-deploy-invites","then":{"effect":"allow"},"when":{"all":[
-		{"field":"$request.handler","in":["identity","inviter"]},{"field":"$request.action","eq":"create"}]}}]}},{"name":"invite-bob","resource":"invitation","record":{"email":"bob@example.com"}}]`
-	app, err := identity.NewApp([]z0.Interface{Note{}}, id.Plugin(), mailPlugin, invites, z0.WithAuth(resource, withOwner(id.Verify), id.Issuer()), z0.WithSeed([]byte(seed)), z0.WithPool(pool))
+	seed := "[" + identity.ShippedWith("invitation", `{"key":"the-deploy-invites","then":{"effect":"allow"},"when":{"all":[
+		{"field":"$request.handler","in":["identity","inviter"]},{"field":"$request.action","eq":"create"}]}}`) + "]"
+	app, err := identity.NewApp([]z0.Interface{Note{}}, id.Plugin(), mailPlugin, invites, z0.WithAuth(resource, withOwner(id.Verify), id.Issuer()), platformtest.Fixture([]byte(seed)), z0.WithPool(pool))
 	if err != nil {
 		t.Fatalf("the first start: %v", err)
 	}
 	identity.AtEnd(t, app.Close)
-	var n int
-	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM invitations WHERE email = 'bob@example.com'`).Scan(&n); err != nil || n != 1 {
-		t.Errorf("%d invitations of the seed, %v", n, err)
+	if err := id.PutClient(identity.ClientSpec{ID: webClientID, Name: "Web", RedirectURIs: []string{"https://web.example.com/cb"}, Scopes: []string{"openid", "notes:read"}, Ceiling: "person", Signup: "closed"}); err != nil {
+		t.Fatal(err)
 	}
 	err = z0.Do(app.Context(t.Context()), z0.AsHandler(inviter), func(tx z0.Tx) error {
 		_, err := tx.Create("invitation", map[string]any{"email": "cy@example.com"})

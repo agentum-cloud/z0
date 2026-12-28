@@ -6,7 +6,7 @@ import (
 	"github.com/agentum-cloud/z0/examples/refund"
 )
 
-// The rows of policy/seed.json, said again: a table is put in force whole, so the rows that name the flow are added to these.
+// The rows of testdata/rules.json, said again: a table is put in force whole, so the rows that name the flow are added to these.
 const (
 	clerksRow   = `{"key":"clerks","then":{"effect":"allow"},"when":{"all":[{"field":"$request.kind","eq":"person"},{"field":"$request.action","in":["create","get","list","patch"]}]}}`
 	managersRow = `{"key":"managers-approve","then":{"effect":"allow"},"when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$actor.id","in":["manager"]}]}}`

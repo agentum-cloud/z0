@@ -2,24 +2,35 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 )
 
+// rules is what alice, the owner, puts in force here and in e2e.sh.
+//
+//go:embed testdata/rules.json
+var rules []byte
+
+// The deploy declares the owner by Z0_OWNER, as every app does.
+func init() { _ = os.Setenv("Z0_OWNER", alice) }
+
 const (
-	alice = "00000000-0000-4000-8000-0000000a11ce" // the owner (seed.json), as realm.json fixes the ids
+	alice = "00000000-0000-4000-8000-0000000a11ce" // the owner, as realm.json fixes the ids
 	bob   = "00000000-0000-4000-8000-000000000b0b"
 	carol = "00000000-0000-4000-8000-0000000ca201"
 	res   = "http://localhost:8181"
 )
 
-// TestTheRowsOfTheSeed runs what e2e.sh checks of the rows, with a verifier in place of Keycloak.
-func TestTheRowsOfTheSeed(t *testing.T) {
+// TestTheRowsOfTheOwner runs what e2e.sh checks of the rows, with a verifier in place of Keycloak.
+func TestTheRowsOfTheOwner(t *testing.T) {
 	t.Parallel()
 	// z0 checks a token that holds a name of the catalogue, so each token holds every scope of the app; orders:write is the
 	// scope no operation names that the rows test: bob lacks it.
@@ -36,11 +47,14 @@ func TestTheRowsOfTheSeed(t *testing.T) {
 		p.Audience = []string{res, res + "/mcp"}
 		return p, nil
 	}
-	srv, err := z0.New(schemas, append(options(verify, res, "http://localhost:8180/realms/z0"), pgOption(t))...)
+	srv, err := z0.New(schemas, z0.WithAuth(res, verify, "http://localhost:8180/realms/z0"), pgOption(t))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(srv.Close)
+	if err := ownertest.PutInForce(srv, ownertest.Bearer("alice"), rules); err != nil {
+		t.Fatal(err)
+	}
 	do := func(method, path, tok, body string) (int, map[string]any) {
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
 		r.Host = "localhost"

@@ -8,9 +8,9 @@ Tagged with each minor release of z0, and by itself for a fix. A name may change
 |---|---|
 | `UITheme` | the resource `ui_theme`: a name, `tokens` (`light`, `dark`, `shared`) and `warnings`; Immutable. Its fields `Base` (the application's own tokens) and `Fonts` (the families the application hosts) are the application's, in code. |
 | `UIAppearance` | the resource `ui_appearance`: the pointer to the theme in force (one live record, the unique `slot`), an edge `theme`; `PATCH` rolls back, `DELETE` resets, the theme in use cannot be deleted. |
-| `NewTheme(base, fonts...)` | the `UITheme` an application lists in its schemas: it checks `base` by the grammar and the floor and each family name, and returns the error when the application is built. |
-| `Plugin()` | what the application gives `z0.New` next to the schemas: it names the scope `ui:theme` to the policy. |
-| `Seed()` | the first permission tables of both resources, for `z0.WithSeed`. A person or an agent that holds `ui:theme` creates and deletes a theme and writes the pointer (the theme in force cannot be deleted). |
+| `NewTheme(base, fonts...)` | the `UITheme` an application can give `New` with `WithThemes()`: it checks `base` by the grammar and the floor and each family name, and returns the error when the application is built. |
+| `u.Plugin()` | what the application gives `z0.New` next to the schemas. The themes bring the scope `ui:theme`. |
+| `WithThemes()` | both resources and their first permission tables through `u.Plugin()`. A person or an agent that holds `ui:theme` creates and deletes a theme and writes the pointer (the theme in force cannot be deleted). |
 | `Scope` | the string `ui:theme`. |
 | `New(schemas, opts...)` | the `*UI` of an application: it checks the session, the prefix and the schemas and reads the embedded bundle (no I/O). |
 | `WithSession(s)`, `WithPrefix(p)` | the session of a browser (required) and the prefix of the pages (default `/app`). |

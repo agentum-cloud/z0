@@ -12,6 +12,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // fullScopes is the suffix of a token that holds every scope of the settings resource.
@@ -42,7 +43,7 @@ func scoped(t *testing.T, opts []z0.Option, ss ...z0.AnySetting) hi {
 
 // table is the table of the resource setting with the rows given, in order, and every request refused by default.
 func table(rows ...string) []z0.Option {
-	return []z0.Option{settings.Plugin(), z0.WithSeed([]byte(`[{"name":"settings","resource":"setting","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+	return []z0.Option{settings.Plugin(), platformtest.Fixture([]byte(`[{"name":"settings","resource":"setting","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 		`"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}]`))}
 }
 

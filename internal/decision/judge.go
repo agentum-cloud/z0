@@ -62,12 +62,10 @@ func (a App) ScopeNames() []string {
 	return slices.Compact(out)
 }
 
-// Options are what the app gives the judge beyond its resources: the app's own first tables (the form of seeds/decisions.json) and the
-// methods of a login.
+// Options are the platform's rules and the catalogue and checks given to the judge.
 type Options struct {
-	Seed []SeedDoc // the documents of WithSeed and of the plugins, in the order given
-	// Declares is the module that declares each resource (z0.Plugin.Schemas), by the resource: a table another module gives for it is a draft at every
-	// start, and the application's first table of a resource with none goes in force at the first install alone.
+	Seed []SeedDoc // the first tables and flows of the platform's modules, in order
+	// Declares gives the module that declares each resource (z0.Plugin.Schemas).
 	Declares     map[string]string
 	LoginMethods []string
 	Handlers     []string // the names of the app's handlers (z0.Plugin.Handler), set at assembly
@@ -78,6 +76,9 @@ type Options struct {
 	// imports no flow package): the form a version of it would hold and the resources it calls. Nil: a seed flow is never put in force by the
 	// start, it stays a draft.
 	SeedFlow func(ctx context.Context, req model.Request, definition any) (stored any, calls []string, err error)
+	// ReadyMade is the table that a save keeps in the place of the choice of a ready-made rule, and that choice with every answer filled in; ok is false for a table
+	// that is no choice (decision imports nothing of the ready-made rules). Nil: there are none.
+	ReadyMade func(resource string, table any) (made, choice any, ok bool, err error)
 }
 
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
@@ -92,8 +93,9 @@ type Judge struct {
 	core      func(ctx context.Context, req model.Request) error               // whether core's rules allow req as the actor of ctx: only the root knows
 	needs     func(ctx context.Context, resource string) error                 // Options.Needs
 	flowCalls func(context.Context, model.Request, any) (any, []string, error) // Options.SeedFlow
+	readyMade func(string, any) (any, any, bool, error)                        // Options.ReadyMade
 	seed      []seedTable                                                      // the entries of Options.Seed, in the order given
-	left      []seedTable                                                      // the tables of modules that are not among them: the application gives its own
+	ofZ0      []SeedDoc                                                        // the documents of Options.Seed that z0's own modules give
 	declares  map[string]string                                                // Options.Declares
 	waiting   []waitingSeed                                                    // what Declare found of them that is not in force, for Say (the start alone calls both)
 	met       meeting                                                          // what Declare found of the resources the start serves for the first time
@@ -105,8 +107,9 @@ type Judge struct {
 func New(rs []model.Resource, allowed func(ctx context.Context, req model.Request) error, o Options) *Judge {
 	cat := AppOf(rs)
 	cat.LoginMethods, cat.Handlers = o.LoginMethods, o.Handlers
-	_, left := entriesOf(o.Seed, o.Declares)
-	return &Judge{left: left, cat: cat, core: allowed, needs: o.Needs, flowCalls: o.SeedFlow, seed: seedOf(o.Seed, o.Declares), declares: o.Declares}
+	seed, _ := seedOf(o.Seed) // CheckSeeds ran before assembly
+	ofZ0 := slices.DeleteFunc(slices.Clone(o.Seed), func(d SeedDoc) bool { return !d.OfZ0 })
+	return &Judge{ofZ0: ofZ0, cat: cat, core: allowed, needs: o.Needs, flowCalls: o.SeedFlow, readyMade: o.ReadyMade, seed: seed, declares: o.Declares}
 }
 
 // Assembled, when not nil, is given the judge of every app the root assembles: how a test package above the root reaches the resources
@@ -163,7 +166,7 @@ func (j *Judge) Rules(resource string) model.JudgeFunc {
 		)
 		current := true // only the table in force names the fields an audit row keeps no value of (Hides): another plan would name its own
 		switch a := ctx.Value(activatingKey{}).(type) {
-		case shipped: // the owner resolve of a declaration and its seed records: the app's own table judges, never the live one; a resource it does not seed is closed (p nil)
+		case shipped: // an owner lookup: only a table of the platform judges, with no fallback to the live one
 			current = false
 			if t, ok := a[resource]; ok {
 				in, p = source{decision: t.Name}, j.seedPlan(ctx, rd, resource, t.Table)

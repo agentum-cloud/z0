@@ -21,16 +21,8 @@ import (
 //testhygiene:serial os.Setenv: the environment is the process's
 func TestTheExampleOfTheDoc(t *testing.T) {
 	var fx outbox.Effects
-	database(t) // a PostgreSQL: the policy of the example is read from its seed, and the seed needs one (skipped when none answers)
-	schemas, err := outbox.Schemas()
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := z0.New(schemas, append(outbox.Options(), withHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer app.Close()
+	database(t)
+	app := start(t, withHandler(z0.Handler{Name: "task_handler", Func: fx.Handle, Resources: []string{"task"}}))
 	do := func(method, path, body, version string) string {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Host = "localhost"
@@ -83,15 +75,7 @@ func TestTheExampleOfTheDoc(t *testing.T) {
 //testhygiene:serial os.Setenv: the environment is the process's
 func TestATaskIsItsCreators(t *testing.T) {
 	database(t)
-	schemas, err := outbox.Schemas()
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := z0.New(schemas, outbox.Options()...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer app.Close()
+	app := start(t)
 	do := func(actor, method, path, body string) (int, string) {
 		req := httptest.NewRequest(method, path, strings.NewReader(body))
 		req.Host = "localhost"
@@ -128,19 +112,11 @@ func TestTheTestPeopleCanChangeThePolicy(t *testing.T) {
 	if got := visible(t, base, "bob", "tasks", "title"); got != "" {
 		t.Fatalf("bob sees %q before the change", got)
 	}
-	seed, err := os.ReadFile("policy/seed.json")
-	if err != nil {
+	var tables []struct{ Table map[string]any } // the one of task
+	if err := json.Unmarshal(rules, &tables); err != nil {
 		t.Fatal(err)
 	}
-	type seeded struct {
-		Resource string
-		Table    map[string]any
-	}
-	var tables []seeded
-	if err := json.Unmarshal(seed, &tables); err != nil {
-		t.Fatal(err)
-	}
-	table := tables[slices.IndexFunc(tables, func(e seeded) bool { return e.Resource == "task" })].Table
+	table := tables[0].Table
 	table["rows"] = append(table["rows"].([]any), map[string]any{"key": "read", "then": map[string]any{"effect": "allow"}, "when": map[string]any{"field": "$request.action", "in": []any{"get", "list"}}})
 	var found struct{ Items []struct{ ID string } }
 	if c, out := call(t, base, "ann", "GET", "/decisions?resource=task", ""); c != 200 || json.Unmarshal([]byte(out), &found) != nil || len(found.Items) != 1 {

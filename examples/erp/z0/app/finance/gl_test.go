@@ -19,7 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 )
 
 // TestCase06CloseAndLock: the close of a period (the flow gl-close, on the period's close_from; started here by the owner, as a person may start

@@ -266,3 +266,16 @@ func TestInOwnerScope(t *testing.T) {
 		}
 	}
 }
+
+// TestTheWordsOfARefusal: a refusal names the code that asked for a write only where code did.
+func TestTheWordsOfARefusal(t *testing.T) {
+	t.Parallel()
+	for want, r := range map[string]*Refusal{
+		"z0: forbidden": {Resource: "flow"},
+		"z0: forbidden: the Hook of note asked for a write of flow: " + OnlyRequests: {Resource: "flow", Asker: "the Hook of note"},
+	} {
+		if got := r.Error(); got != want {
+			t.Errorf("%q, want %q", got, want)
+		}
+	}
+}

@@ -17,7 +17,7 @@ import (
 )
 
 // Invitation is the resource of an invitation to an address, the table invitations. The inviter creates it, and the module's handler sends it after that
-// commit ([Identity.sendInvitation]): the action send, once, draws the token, keeps its digest and queues the mail that carries it. The seed flow
+// commit ([Identity.sendInvitation]): the action send, once, draws the token, keeps its digest and queues the mail that carries it. The flow
 // identity_invitation waits until the status leaves pending, and marks an invitation nobody answered by the action expire. The token reaches no answer, no event, no audit row and no
 // log: its one copy is the Secret member of the mail record, which the mail handler wipes at the delivery. POST {Prefix}/invitations/accept
 // is the module's own accept ([Identity.acceptInvitation]); the action accept is its alone (z0.Handler.Only and Confirms), so core's route is 403.
@@ -33,7 +33,7 @@ type Invitation struct {
 }
 
 // nobodyJoins says, in a Hook, that the link of an invitation would lead nobody in: each client that MailText was given is there, and its sign-up mode is neither
-// invitation_only nor open. One that is not there yet is not judged: the seed of a first install may make it after the invitations.
+// invitation_only nor open.
 func (m *Identity) nobodyJoins(ctx context.Context) (shut bool, err error) {
 	m.invites.Range(func(client, _ any) bool {
 		var found []map[string]any
@@ -92,7 +92,7 @@ func (Invitation) Actions() []z0.Action {
 	return []z0.Action{
 		z0.Act(inviteActionSend).Comment("Mail the token to the address, once: the module does it when an invitation is made."),
 		z0.Act(inviteActionRevoke).Sets("status", inviteStatusRevoked).From(inviteStatusPending).HighImpact().Comment("The link in the mail stops working. Whoever is to come after all needs a new invitation."),
-		z0.Act(inviteActionExpire).Sets("status", inviteStatusExpired).From(inviteStatusPending).Comment("Mark an invitation nobody answered: the seed flow calls it at the deadline."),
+		z0.Act(inviteActionExpire).Sets("status", inviteStatusExpired).From(inviteStatusPending).Comment("Mark an unanswered invitation as expired at its deadline."),
 		z0.Act(inviteActionAccept).Sets("status", inviteStatusAccepted).From(inviteStatusPending).Comment("The module's own: POST {Prefix}/invitations/accept makes it."),
 	}
 }
@@ -131,7 +131,7 @@ func (i Invitation) Hook() z0.Hook {
 			if _, listed := z0.LookupSetting(ctx, "mail.send.enabled"); !listed {
 				return errors.New("no mail plugin is listed in this app: an invitation could never be mailed")
 			}
-			if i.barred != nil && req.Handler != handlerName { // what the module writes itself is the seed of the deploy, which is made and waits
+			if i.barred != nil {
 				if shut, err := i.barred(ctx); err != nil {
 					return err
 				} else if shut {

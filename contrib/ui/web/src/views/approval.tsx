@@ -32,6 +32,7 @@ import { type Operation, useResource } from '../logic/catalogue'
 import { changesOf, latest, versionOf } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { type Leaf, exactly, patched } from '../logic/exact'
+import { FactsContext, titleOf } from '../logic/facts'
 import { type Name, SHORT, clip, exactValue, fieldLabel, fieldOf, hasMember, isEnum, isTold, member, recordSections, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { type Labels, nameOfRecord } from '../logic/names'
@@ -361,6 +362,7 @@ function Whole({ read, title, again }: { read: ApprovalRead; title: string; agai
   const doc = latest(useSyncExternalStore(changes.subscribe, changes.get), read.asked.doc)
   const now = doc === undefined || doc === read.asked.doc ? read : { ...read, asked: askedOf(doc) }
   const { asked, record, version, rule } = now
+  const facts = use(FactsContext)
   const votes = (now.votes?.items ?? []).map(voteOf)
   const people = useMemo(() => makersOf([read.asked.doc, ...(read.votes?.items ?? [])]), [read])
   const names = useNames(people)
@@ -368,7 +370,7 @@ function Whole({ read, title, again }: { read: ApprovalRead; title: string; agai
   const setting = useSettingRequest(read.asked, read.record)
   const shown = setting?.shown ?? found
   const called = record === undefined ? undefined : nameOfRecord(hm, record._fields ?? [], record)
-  const versionName = version !== undefined && rule !== undefined ? titleOfVersion(titleOfRule(rule.rule), rule.versions?.find((one) => one.id === textOf(version, 'id'))) : undefined
+  const versionName = version !== undefined && rule !== undefined ? titleOfVersion(titleOfRule(rule.rule, facts), rule.versions?.find((one) => one.id === textOf(version, 'id'))) : undefined
   const question = setting !== undefined ? setting.question : versionName !== undefined ? t('approval.question-activate', { name: versionName }) : questionOf(asked, nameOf(asked), called)
   const thing = setting !== undefined ? setting.question.replace(/\?$/, '') : versionName !== undefined ? `“${versionName}”` : called === undefined ? spaced(asked.resource) : thingOf(asked.resource, called)
   useTitle(question)
@@ -525,6 +527,7 @@ const ofTable = /^[a-z\d]+(?:[-_][a-z\d]+)*$/
 
 function Parts({ read: { open, over, votes, mayVote, paths, versions, more } }: { read: ApprovalsRead }) {
   const me = use(MeContext)
+  const facts = use(FactsContext)
   const everybody = useMemo(() => makersOf([...open, ...over].map((asked) => asked.doc)), [open, over])
   const wanted = useMemo(() => recordsOf([...open, ...over], paths, me.lists), [open, over, paths, me.lists])
   const labels = useLabels(wanted)
@@ -535,7 +538,9 @@ function Parts({ read: { open, over, votes, mayVote, paths, versions, more } }: 
     if (label?.state !== 'known' || asked.record === undefined) return undefined
     const short = asked.record.slice(0, SHORT)
     if (label.text.endsWith(` ${short}`)) return { text: label.text.slice(0, -short.length - 1), short } // (it has no name)
-    return { text: holderOf(asked.resource) !== undefined && ofTable.test(label.text) ? words(label.text.replaceAll('-', '_')) : label.text }
+    if (holderOf(asked.resource) === undefined || !ofTable.test(label.text)) return { text: label.text }
+    const name = label.text.replaceAll('-', '_')
+    return { text: asked.resource === 'flow' ? words(name) : titleOf(facts, name) } // (a rule that has the name of what it rules is called as that is)
   }
   /** The key of the setting that a request is about, as far as this person may see it. */
   const keyOf = (asked: Asked): string | undefined => {

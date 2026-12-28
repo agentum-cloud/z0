@@ -15,6 +15,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // An application that an owner makes on the screen, with the tables the module brings: whoever may join signs in through it, by the page of the consent.
@@ -31,7 +32,7 @@ var phoneVerifier = strings.Repeat("v", 43)
 // newPhone is an application with the module's tables and the client Phone, which the owner made with body more than its name, its address and a scope.
 func newPhone(t *testing.T, more string, entries ...string) (r *tokRig, p *pagesRig, mails inbox, made map[string]any) {
 	t.Helper()
-	r, mails = freshApp(t, true, append([]string{tableOf("note", "", allowWhoMade), webClient}, entries...))
+	r, mails = freshApp(t, true, append([]string{tableOf("note", "", allowWhoMade)}, entries...))
 	return r, &pagesRig{tokRig: r}, mails, r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Phone","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"openid"`+more+`}`, 201, "")
 }
 
@@ -154,7 +155,7 @@ func TestAPersonSignsInThroughAnApplicationThatAnOwnerMade(t *testing.T) {
 			a = b.signs(t, b.asks(t, phone, phoneCB, "openid"), email)
 		}
 		page, a := b.consents(t, a)
-		for _, says := range []string{"<b>Phone</b> asks to sign you in.", `id="added_here"`, "know who you are (openid)", "phone.example.com"} {
+		for _, says := range []string{"<b>Phone</b> asks to sign you in.", `id="added_here"`, "<li>know who you are</li>", "phone.example.com"} {
 			if !strings.Contains(page.body, says) {
 				t.Errorf("%s: the page of the consent lacks %q: %s", mode, says, page.body)
 			}
@@ -209,8 +210,8 @@ func TestThePageOfTheConsentSaysTheScopesInWords(t *testing.T) {
 			entries = append(entries, tableOf(res, "", allowWhoMade))
 		}
 	}
-	_, plug := z0.WithPlugin(z0.Plugin{Name: "books", Schemas: []z0.Interface{Bill{}, Tally{}, Layoff{}}, Seed: []byte("[" + strings.Join(entries, ",") + "]")})
-	r, _ := openApp(t, identity.NewDB(t, nil, ddl...), true, []string{tableOf("note", "", allowWhoMade), webClient}, plug)
+	_, plug := z0.WithPlugin(z0.Plugin{Name: "books", Schemas: []z0.Interface{Bill{}, Tally{}, Layoff{}}, Rules: platform.Of([]byte("[" + strings.Join(entries, ",") + "]"))})
+	r, _ := openApp(t, identity.NewDB(t, nil, ddl...), true, []string{tableOf("note", "", allowWhoMade)}, plug)
 	r.user(t, "ann@example.com")
 	const asked = "openid bills:list bills:read tallies:list bills:create bills:update bills:patch bills:delete bills:restore bills:erase bills:mark_paid notes:write layoffs:list"
 	made := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Phone","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"`+asked+`"}`, 201, "")
@@ -220,11 +221,24 @@ func TestThePageOfTheConsentSaysTheScopesInWords(t *testing.T) {
 		t.Fatalf("the yes gives no code: %d %s", a.code, a.body)
 	}
 	const bills = "your bills &lt;i&gt;of&lt;/i&gt; the shop"
-	want := []string{"create " + bills + " (bills:create)", "delete " + bills + " (bills:delete)", "erase " + bills + " for good (bills:erase)", "read " + bills + " (bills:list bills:read)",
-		"use “Mark paid” on " + bills + " (bills:mark_paid)", "change " + bills + " (bills:patch bills:update)", "bring back " + bills + " that were deleted (bills:restore)",
-		"layoffs:list", "notes:write", "know who you are (openid)", "read your tallies (tallies:list)"}
+	// who the person is, then what is read, and last what changes something
+	want := []string{"know who you are (openid)", "read " + bills + " (bills:list bills:read)", "layoffs:list", "read your tallies (tallies:list)",
+		"create " + bills + " (bills:create)", "delete " + bills + " (bills:delete)", "erase " + bills + " for good (bills:erase)",
+		"use “Mark paid” on " + bills + " (bills:mark_paid)", "change " + bills + " (bills:patch bills:update)", "bring back " + bills + " that were deleted (bills:restore)", "notes:write"}
+	// the words stand alone, and the exact names under them, folded away
+	words, exact, folded := strings.Cut(page.body, `<details id="exact"><summary>The exact names</summary>`)
+	exact, _, _ = strings.Cut(exact, "</details>")
+	if !folded || strings.Contains(words, "bills:") {
+		t.Errorf("the page has the exact names beside the words: %s", words)
+	}
 	var got []string
-	for _, li := range regexp.MustCompile(`<li>(.*?)</li>`).FindAllStringSubmatch(page.body, -1) {
+	for _, li := range regexp.MustCompile(`<li>(.*?): <code>(.*?)</code></li>`).FindAllStringSubmatch(exact, -1) {
+		if !strings.Contains(words, "<li>"+li[1]+"</li>") {
+			t.Errorf("the page does not say %q", li[1])
+		}
+		if li[1] != li[2] {
+			li[1] += " (" + li[2] + ")"
+		}
 		got = append(got, li[1])
 	}
 	if !slices.Equal(got, want) {
@@ -238,11 +252,41 @@ func TestThePageOfTheConsentSaysTheScopesInWords(t *testing.T) {
 	const reaches = "It reaches what you can reach in localhost, also what others made."
 	tablet := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Tablet","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"openid bills:read bills:list bills:read"}`, 201, "")
 	second, a := b.consents(t, b.asks(t, s(tablet, "client_id"), phoneCB, ""))
-	if codeAt(a, phoneCB) == "" || !strings.Contains(second.body, "<li>read "+bills+" (bills:list bills:read)</li>") {
+	if codeAt(a, phoneCB) == "" || !strings.Contains(second.body, "<li>read "+bills+": <code>bills:list bills:read</code></li>") {
 		t.Errorf("a scope that stands twice: %d %s", a.code, second.body)
 	}
 	if !strings.Contains(page.body, reaches) || !strings.Contains(second.body, reaches) {
 		t.Errorf("the page does not say %q", reaches)
+	}
+	// the rules and the flows have words of their own; what a client reaches is said of all but the provider's three scopes, and that nothing goes in force where
+	// it saves drafts and no more. Ann is no owner
+
+	for scopes, c := range map[string]struct {
+		says    []string
+		reaches bool
+		limit   string
+	}{
+		"openid email offline_access": {[]string{"see your email address", "know who you are", "stay connected when you are away"}, false, ""},
+		"decisions:activate offline_access decision_versions:create decisions:list": {[]string{"read the rules of localhost", "write drafts of rules for localhost", "stay connected when you are away",
+			"put rules in force, which decides who may do what in localhost"}, true, ""},
+		"decisions:activate":                                              {[]string{"put rules in force, which decides who may do what in localhost"}, true, ""},
+		"flows:activate flow_versions:create":                             {[]string{"write drafts of flows for localhost", "put flows in force, which decides what localhost does by itself"}, true, ""},
+		"decisions:patch decision_versions:create decision_versions:read": {[]string{"read the rules of localhost", "write drafts of rules for localhost", "change the rules of localhost"}, true, ""},
+		"flow_versions:create":                                            {[]string{"write drafts of flows for localhost"}, true, "It cannot put a flow in force."},
+		"flows:create decisions:create":                                   {[]string{"write drafts of rules for localhost", "write drafts of flows for localhost"}, true, "It cannot put a rule or a flow in force."},
+		"decisions:create decisions:evaluate flows:list":                  {[]string{"read the flows of localhost", "try the rules of localhost", "write drafts of rules for localhost"}, true, "It cannot put a rule in force."},
+	} {
+		app := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Desk","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"`+scopes+`"}`, 201, "")
+		body := b.open(t, b.asks(t, s(app, "client_id"), phoneCB, scopes).to).body
+		said, _, _ := strings.Cut(body, "<details")
+		var got []string
+		for _, li := range regexp.MustCompile(`<li>(.*?)</li>`).FindAllStringSubmatch(said, -1) {
+			got = append(got, li[1])
+		}
+		limit := regexp.MustCompile(`It cannot put [^.]* in force\.`).FindString(body)
+		if !slices.Equal(got, c.says) || strings.Contains(body, reaches) != c.reaches || limit != c.limit {
+			t.Errorf("%s: the page says %q, want %q; what it reaches: %t, limit %q, want %q", scopes, got, c.says, c.reaches, limit, c.limit)
+		}
 	}
 	asks := map[string]int{}
 	r.m.SpyLists(func(resource string) { asks[resource]++ })
@@ -259,7 +303,7 @@ func TestThePageOfTheConsentSaysTheScopesInWords(t *testing.T) {
 // application has a row for it. An agent consents to neither. One that a person who is no owner made, by a row of the application, is told as one nobody has checked.
 func TestAnApplicationThatMadeItselfKnownGetsNoConsent(t *testing.T) {
 	t.Parallel()
-	r, p, _, made := newPhone(t, "", `{"name":"open-registration","resource":"oauth_client","extend":true,"table":{"rows":[`+visitorRow+`]}}`)
+	r, p, _, made := newPhone(t, "", identity.ShippedWith("oauth_client", visitorRow))
 	r.m.SetRegistration(true, 100, 100)
 	r.user(t, "ann@example.com")
 	c, out, _ := r.do(t, "POST", "/register", "", `{"redirect_uris":["`+phoneCB+`"],"client_name":"Phone","scope":"openid"}`)
@@ -388,7 +432,7 @@ func TestAnApplicationWithAnotherAddressAsksEverybodyAgain(t *testing.T) {
 func TestTheRowOfAnOwnersApplicationComesAsADraft(t *testing.T) {
 	t.Parallel()
 	pool := identity.NewDB(t, nil, notesDDL)
-	entries := []string{tableOf("note", "", allowWhoMade), webClient}
+	entries := []string{tableOf("note", "", allowWhoMade)}
 	first, _ := openApp(t, pool, true, entries)
 	const with = ` FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'oauth_grant' AND v."table"->'rows' @> '[{"key":"identity-writes-agent-grant"}]'`
 	if n := first.count(t, `SELECT count(*)`+with+` AND d.active_version_id = v.id`); n != 1 {
@@ -402,4 +446,49 @@ func TestTheRowOfAnOwnersApplicationComesAsADraft(t *testing.T) {
 	if in, all := r.count(t, `SELECT count(*)`+with+` AND d.active_version_id = v.id`), r.count(t, `SELECT count(*)`+with); in != 0 || all != 1 {
 		t.Errorf("the row is in force %d times and in %d versions, want a draft", in, all)
 	}
+}
+
+// The owner adds a client and consents in the browser. Its own token can save
+// the draft, and can do nothing with the records or the activation.
+//
+//testhygiene:serial t.Setenv sets the application's owner
+func TestAnOwnerLetsAnAgentIn(t *testing.T) {
+	t.Setenv("Z0_OWNER", annMail) //testhygiene:ok the deploy names the owner by address
+	r, mails := freshApp(t, true, nil)
+	ch, code := r.ask(t, mails, annMail, "reset")
+	if c, ans := r.prove(t, ch, annMail, "reset", code, pw); c != 200 {
+		t.Fatalf("the owner: %d %v", c, ans)
+	}
+	token := s(r.call(t, "POST", "/auth/login", "", `{"email":"`+annMail+`","password":"`+pw+`"}`, 200, ""), "access_token")
+	const back = "http://127.0.0.1:51234/callback"
+	made := r.call(t, "POST", "/oauth_clients", token, `{"name":"Desk","redirect_uris":["http://127.0.0.1/callback"],"signup_mode":"closed","allowed_scopes":"decisions:list decisions:read decisions:create decision_versions:list decision_versions:read decision_versions:create offline_access"}`, 201, "")
+	client := s(made, "client_id")
+	p := &pagesRig{tokRig: r}
+	b := p.tab()
+	page, after := b.consents(t, b.signs(t, b.asks(t, client, back, ""), annMail))
+	if !strings.Contains(page.body, "It cannot put a rule in force: only you can.") || !strings.Contains(page.body, "Another program on this device could pose as this one.") {
+		t.Fatalf("no limit or device warning: %s", page.body)
+	}
+	agent := s(p.redeems(t, client, back, codeAt(after, back)), "access_token")
+	if who, err := r.m.Verify(t.Context(), agent); err != nil || who.Kind != z0.KindAgent || who.Via != client {
+		t.Fatalf("the token: %+v %v", who, err)
+	}
+	rule := s(r.call(t, "POST", "/decisions", agent, `{"resource":"note","name":"Notes"}`, 201, ""), "id")
+	draft := s(r.call(t, "POST", "/decision_versions", agent, `{"decision_id":"`+rule+`","table":{"template":{"name":"owners"}}}`, 201, ""), "id")
+	if c, out, _ := r.do(t, "POST", "/decisions/"+rule+"/activate", agent, `{"active_version_id":"`+draft+`"}`, "If-Match", `"1"`); c != 403 {
+		t.Errorf("activation: %d %v", c, out)
+	}
+	r.call(t, "GET", "/notes", agent, "", 403, "")
+	if d := r.call(t, "GET", "/decisions/"+rule, agent, "", 200, ""); d["active_version_id"] != nil {
+		t.Fatalf("draft is in force: %v", d)
+	}
+	var grant string
+	if err := r.pool.QueryRow(t.Context(), `SELECT id::text FROM oauth_grants WHERE client_id=$1`, client).Scan(&grant); err != nil {
+		t.Fatal(err)
+	}
+	b.open(t, "/account")
+	if a := b.form(t, "/account/revoke", url.Values{"id": {grant}}); a.code != 303 {
+		t.Fatalf("Disconnect: %d %s", a.code, a.body)
+	}
+	r.call(t, "GET", "/decisions", agent, "", 401, "")
 }

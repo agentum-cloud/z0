@@ -104,8 +104,12 @@ func newEnv(t *testing.T, store string) *env { return newEnvWith(t, store, ui.UI
 func newEnvWith(t *testing.T, store string, th ui.UITheme) *env {
 	t.Helper()
 	heard := &events{}
+	u, err := ui.New([]z0.Interface{th}, ui.WithThemes(), ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: verify, Login: "/login"}))
+	if err != nil {
+		t.Fatal(err)
+	}
 	opts := []z0.Option{
-		z0.WithSeed(ui.Seed()),
+		u.Plugin(), withPublic(http.NotFoundHandler(), "/login"),
 		z0.WithAuth(aud, verify, "https://idp.test"),
 		withHandler(z0.Handler{
 			Name: "spy", Resources: []string{"ui_theme", "ui_appearance"},
@@ -117,7 +121,7 @@ func newEnvWith(t *testing.T, store string, th ui.UITheme) *env {
 		}),
 	}
 	newPG(t)
-	app, err := z0.New([]z0.Interface{th, ui.UIAppearance{}}, opts...)
+	app, err := z0.New(nil, opts...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -933,5 +937,41 @@ func TestTheFloorIsReadOverTheBaseTheTypeCarries(t *testing.T) {
 				t.Errorf("text the colour of the base's ground: %d %s", code, body)
 			}
 		})
+	}
+}
+
+// WithThemes adds both resources, with their tables, without a schema of the application.
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestTheThemesComeWithTheirTables(t *testing.T) {
+	for _, enabled := range []bool{false, true} {
+		newPG(t, "testdata/menu_schema.sql")
+		opts := []ui.Option{ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: verify, Login: "/login"})}
+		if enabled {
+			opts = append(opts, ui.WithThemes())
+		}
+		u, err := ui.New([]z0.Interface{OrderRow{}}, opts...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		app, err := z0.New([]z0.Interface{OrderRow{}}, u.Plugin(), z0.WithAuth(aud, verify, "https://idp.test"), withPublic(http.NotFoundHandler(), "/login"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, path := range []string{"/ui_themes", "/ui_appearances"} {
+			r := httptest.NewRequest("GET", path, nil)
+			r.Host = "localhost"
+			r.Header.Set("Authorization", "Bearer person")
+			w := httptest.NewRecorder()
+			app.ServeHTTP(w, r)
+			want := 404
+			if enabled {
+				want = 200
+			}
+			if w.Code != want {
+				t.Errorf("WithThemes %t: %s: %d want %d: %s", enabled, path, w.Code, want, w.Body)
+			}
+		}
+		app.Close()
 	}
 }

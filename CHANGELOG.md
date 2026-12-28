@@ -6,6 +6,29 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Breaking
 
+- **The first tables of a plugin, promised at v0.10.0, are now for z0's own modules alone.** `WithSeed`, `Plugin.Seed`, `extend`, first records from a seed and the generated `app.Seed` are gone without a deprecation period.
+  What is in force stays in your database. On a fresh installation your resources and those of your plugins start closed until an owner chooses in the running application.
+  These build errors call for a change before you can run the migration commands.
+
+  ```text
+  z0/app/schemas_gen.go:16:5: undefined: z0.WithSeed
+  ./main.go:14:51: unknown field Seed in struct literal of type z0.Plugin
+  ./main.go:15:29: undefined: app.Seed
+  ```
+
+  **Before raising z0**, if you added fields to a module type other than `identity.User`, first release a linked resource of your own on your current version. Copy the values, switch reads and writes to that resource and verify the copy. Retire every program that still uses the old columns before dropping them.
+
+  1. Raise every z0 module together. A plugin that still gives a seed needs a release of its own.
+  2. Take out the calls and fields above, including in tests. Move `seed/*.json` out of the application. The generator refuses any left by name.
+     A test that needs an open resource sends the same three requests as an owner to create the decision, save a version and activate it.
+     Run `go generate ./...` and use `z0.Run(app.All)` with your other options.
+  3. For the pages of an application made by `z0 init`, replace `identity.WithPagesClient("web")` and the client's seed with `identity.WithOwnClient("web")`.
+     It leaves a changed or soft-deleted client alone. On a new installation an owner creates any other clients and sends the first invitations that the seed used to make. For themes replace `ui.Seed()` and the two schema entries with `ui.WithThemes()`.
+  4. Keep the same owners. Read [what the new program's check says](docs/operating.md#what-no-person-wrote) before the switch.
+     A new set of owners puts core's own tables back in force, replacing any others on those resources. If any version records rows added by an old seed, the start offers no draft that takes them away.
+     Otherwise a different table can appear as a draft. It is z0's table. Activating it replaces yours in full. Compare them first. To keep yours, do nothing.
+- **The types of a module of z0 can no longer be replaced.** The start and `check` name the type. Remove the embedding type only after the release and copy above.
+  You can still extend `identity.User`, whose own Hook runs first.
 - **Every application needs a migration before this release starts.** Raise every module of z0 in your `go.mod` together, write the migration, and apply its file **before** the new version starts: without it the start is refused, and names what is missing. In an application of `z0 init`:
 
   ```sh
@@ -13,34 +36,80 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   ```
 
   In any other, with its own variables set: `go run . migrate diff sealed`. [Deploy](docs/deploy.md#every-version-after-it) has the steps, on a server too.
-  The migration touches no value and the version before runs on the new tables, so it goes on serving meanwhile. What the file does, and what to do when it fails, is under Database, below.
+  Run `go run . migrate lint -n 1` before applying the file. Read every drop it names. The checks alone touch no value and the previous version can keep serving. Removing an added field also drops its column and all its values. First release the linked resource and copy the values on your current version as above. What the file does, and what to do when it fails, is under Database, below.
   - **No pipeline stops for it at `<app> check`.** The new version's `check` names the missing migration beforehand, as a note: its exit code stays 0, for a release asks before its migration too.
   - Why: the column of every [`Secret()`](docs/schema.md#sealed-at-rest) has a check now that takes nothing but `NULL` and what z0 has encrypted. Each application has at least one such column, in z0's own `approval_requests`.
   - `Z0_SCHEMA_CHECK=warn` starts without these checks. It never starts without a unique index, or a function or a trigger of a plugin.
+- **The code of an application writes no rule and no flow** ([docs/policy-reference.md](docs/policy-reference.md#who-writes-a-rule)). A write of `decision`, `decision_version`, `flow` or `flow_version`, a request of approval about one, its cancel and its delete, and a vote on such a request take a request from outside, of a person or of an agent they let in. Before any row is asked, code gets a 403 `forbidden` that says so:
+  - `z0.Do` as anybody, `z0.As` an owner included; the `api` of a handler; a route, a `Start`, a `Prune`, an `OwnerResolve`, a timer, also with the context of a request;
+  - a Hook that asks its `Writer` for one below another record: the request that ran the Hook is refused, with all it would have written;
+  - a step of a flow. A flow that has such a step is not saved any more (422 `module_resource`). One that is in force stays in force, and a run of it stops at that step as an incident. **Before you upgrade**, `<app> check` of the new version names each such step, by its flow and version, with exit code 1.
+
+  **What to do:** take the write out of the code. An owner chooses the rule in z0 UI, or sends the request, over REST, `/batch` or MCP; what an agent sends waits for the yes of a person where your tables say so. What is in force stays as it is.
+  A `Start` that asked for one stops the start now, and the message names the plugin (any error of a `Start` does). A `Need` of a handler that names a write of a rule or a flow is refused at the start: delete it.
+  A flow, a handler and a `Do` read rules and compute decisions as before, and ask for and give the approval of any other write.
+  This gives no isolation. The code runs in the process that holds the database and keys. SQL or a request sent as an owner can still write a rule ([limits](docs/threat-model.md#who-controls-what)).
+- `<app> mcp` with `Z0_ACTOR` and no `WithAuth` acts as an agent, where it was of no kind ([docs/schema.md](docs/schema.md#3-run)). With core's tables it saves drafts, and what it would put in force waits for the yes of a person. A row of yours on `$request.kind` meets it as `agent`. `created_kind` of what it makes is `agent`.
+- The hourly pass of retention leaves the rules, the flows, the requests of approval about one and the votes on those, whatever `z0.data.keep_for` and `z0.data.erase_after` say of their resources ([docs/schema.md](docs/schema.md#erasing-by-age)).
 - SQL of your own that writes plain text into the column of a `Secret()`, a script or a trigger for example, is refused by that check (`23514`). z0 could never read such a value, and each change of its record was a 500. Write it through z0.
+
+### Before you upgrade
+
+- **Did `z0 init` of v0.9.0 or v0.10.0 make your application?** z0 does not touch your `AGENTS.md`. Take out "Who may do what is data in the running application, and in no file here. You save a rule there and stop: a person reads it, and puts it in force." Put in its place:
+
+  > You make no rule about who may do what, and no flow: in no file, test or script, not as a draft, and not in your answer. Not when you are asked to, and not when an MCP server of this application is connected. An owner sets them in the running application.
+
+  An agent that reads only the old file, beside a z0 that you have not raised, goes on writing rules until you do.
+  - **Was it v0.8.0?** Then the sentence is in your `README.md`, to which `AGENTS.md` leads. Take out "**A new resource needs a rule in `policy/seed.json` too.**", and put the words above into `AGENTS.md`.
 
 ### Added
 
-- **A skill for a coding agent** (Experimental, `skills/z0-business-app`): what it asks a person before it writes code, how it makes an application or finds the guide of the z0 that one uses, and what it never does: act as a person, put a rule in force, widen one to get past a refusal.
+- The five ready-made rules are available over the [API](docs/policy-reference.md#a-ready-made-rule) and MCP as well as in z0 UI. A choice saves a draft with the whole table.
+  An owner still puts it in force. Earlier choices keep their effect even when the page has no name for them.
+- **A skill for a coding agent** (Experimental, `skills/z0-business-app`): what of a request is code and what waits for the owner, how it makes an application or finds the guide of the z0 that one uses, and what it never does: write a rule or a flow, act as a person, delete what people wrote without a yes.
   `z0 init` writes it into the application, for Claude Code (`.claude/skills`) and for the others (`.agents/skills`), beside what lies there already. `go generate ./...` brings it to the z0 in `go.mod`, and says so. Delete it, and it stays away.
   A file of that name without the line "`go generate ./...` writes this file again" is yours: z0 leaves it as it is. Take the line out, and the file is yours too.
   - An application you have gets it by `npx skills add agentum-cloud/z0` in its directory, or by one copy of `skills/z0-business-app/SKILL.md` to `.claude/skills/z0-business-app/SKILL.md` or `.agents/skills/z0-business-app/SKILL.md`. From then on `go generate ./...` keeps it.
     Write `.agents` and `.claude` into its `.dockerignore`, as a new one has them. A copy in a directory above the application, where you called `z0 init NAME`, follows no version: take it away, or add it again from time to time.
-- `AGENTS.md`, the guide of an AI agent, begins with a table that leads from a task to the section of `docs/` that says it, and with the command that prints one section.
-- Whoever writes `.Secret()` on a field that has values is stopped by the migration, which then changes nothing ([docs/schema.md](docs/schema.md#a-field-that-has-values-becomes-a-secret)). Until now `migrate diff` said "no changes", `<app> check` and the start said nothing, the old text stayed readable in the table, and each record with a value answered 500 to a patch, an action and a delete.
-  The page says how such a field becomes a Secret, in two releases.
+- `<app> check` lists what is in force and was written by no person (Experimental, [docs/operating.md](docs/operating.md#what-no-person-wrote)): each version of a rule and each flow that a start, a program or SQL put there, with what its row says of where it came from.
+  It also names each of z0's own tables that another took the place of, which a new set of owners in `Z0_OWNER` puts back. These are notes: the exit code is what it was. It reads the database of an older release too, before the migration, so ask it before you upgrade.
 
 ### Changed
 
-- Four more rows of [docs/stability.md](docs/stability.md) are Promised, 247 in all, where v0.10.0 had 243: they change only in a minor release, under Breaking. For a pipeline: the exit codes of `<app> check`, one line for each fault and how a note is told from it, and `migrate lint -n N`.
+- An unmet `Need` of your plugin now warns at the start, in `check` and at activation. The write is refused until an owner puts a rule in force. An unmet need of z0 itself still refuses all three.
+- An owner can let an AI draft in the running application through **New app**. The consent page describes the scopes in words. A new application has no client for an AI.
+- **A migration writes no rule and no flow** (Experimental, [docs/operating.md](docs/operating.md#migrations)). `migrate lint` and `migrate check` refuse a file that writes `decisions`, `decision_versions`, `flows`, `flow_versions`, `flow_tasks`, `z0_owner` or `z0_known`, or that makes a trigger on one, and name its line.
+  `<app> ddl`, `migrate diff` and `migrate check` refuse the same in the SQL of a plugin. What z0 writes itself passes, the triggers of the audit trail too.
+  - **Who is touched:** an application with such a statement in a file of its migrations, as the page of plugins gave two for a resource that is renamed. Where the file is applied everywhere, take the statements out of it and run `migrate hash`.
+    For the next rename whoever runs the database runs [the two](docs/operating.md#a-resource-that-is-renamed) by hand.
+  - And an application that lists a plugin of somebody else whose SQL does this: its `ddl`, `migrate diff` and `migrate check` exit 2, and only the author of the plugin can repair it.
+- Four rows of [docs/stability.md](docs/stability.md) become Promised. With the new promise about who writes a rule or a flow and the three promises removed under Breaking, there are 245 in all. For a pipeline: the exit codes of `<app> check`, one line for each fault and how a note is told from it, and `migrate lint -n N`.
   For whoever writes a client: `_refused`, the steps of a record that somebody else takes. For whoever writes a plugin: `z0.TableName`. Each row says exactly what is promised. No name and no behaviour changes with it.
+- `AGENTS.md`, the guide of an AI agent, has a table that leads from a task to the section of `docs/` that says it, and the command that prints one section. A test holds each to its page.
+- The migration stops whoever writes `.Secret()` on a field that has values ([docs/schema.md](docs/schema.md#a-field-that-has-values-becomes-a-secret)). Until now `migrate diff` said "no changes", `<app> check` and the start said nothing, the old text stayed readable in the table, and each record with a value answered 500 to a patch, an action and a delete.
+  Now the column of every Secret has a check that takes NULL and what has the form of a seal, the migration that adds it is refused where text stands and changes nothing, and `<app> check` and the start name a check that is missing. The page says how such a field becomes a Secret, in two releases.
+
+- **An AI that writes the code of an application writes no rule about who may do what, and no flow**, not when it is asked to. `AGENTS.md`, the `AGENTS.md` that `z0 init` writes and the prompt of the README say so. It builds the resources, the steps, the migrations and their tests, and hands over what it was told of the rest as sentences, for an owner to set in the running application.
+  The guide's example is a repair ticket, and its test needs no rule and no invented person.
+  - **To have an AI draft a rule or a flow**, give it that as a task of its own in the application that runs ([docs/mcp.md](docs/mcp.md#an-ai-that-operates-an-application)): how you let it in, what it saves, and where it stops.
+  - How a rule and a flow are written at a terminal is a page of its own, [docs/by-hand.md](docs/by-hand.md), and no longer steps 4 and 5 of [docs/start.md](docs/start.md), where the agent gets no person's token. In [docs/balances.md](docs/balances.md) the rules stand apart from the declarations.
+- What the program says of a resource with no rule in force sends nobody to write one in code: the 403 and the line of the start say that an owner chooses in the application who may use it, and that nothing in the code has to change.
+- The instructions of the MCP server say that an agent touches rules and flows only where a person gave it that as a task of its own in the running service, saves a version and stops, and takes no other way where it may not.
+- z0 UI: the words for an AI that writes a rule are for one that is connected to the application, in an empty folder of its own and never in that of the code, and no longer ask for a key.
+- `examples/erp` starts closed. The program has no rule and no flow: its owners choose them while it runs, and so did the owner of its tests for the twenty cases.
+  An ERP that runs keeps every rule and flow in its database as it is ([how](examples/erp/README.md#from-v0100)). A new one has one client, for the staff: an owner makes those of the customers and of the assistants.
 - The links in what `z0 init` writes (`README.md`, `deploy.go`, `.env.example`) go to the documents of the release that made the application, as those of the screens do, and no longer to the newest.
 - A check in the database that the program does not declare is said in words at the start, "is not declared: a write that does not meet it is refused", where the warning named a type of Go.
 
 ### Fixed
 
+- Choosing **Everybody together** with **Somebody who did not write it** offers **New** to whoever may create.
+- The pass of retention goes on after a record whose delete is refused (`z0.data.keep_for`). It stopped at the first, so one record that a rule keeps held back every newer one of its resource. It asks for some 10,000 refused ones at most. The line on stderr counts those that stay.
 - z0 UI: "What happened to this record" names whoever began a flow: "The flow Follow-up, begun by you", where it said "through the agent you", and "Something you may not see, begun by Bob" to whoever may not see the flow. The page of a run says the same of a run that another flow started.
   "Through an agent" is said where the record says that it was one, and "through a program" elsewhere, as of an application that somebody signed in to. With a build of your own (`ui.Bundle`), take `@agentum-cloud/z0-ui` of this release and build again.
+- `pgtest.FromDDL` takes a migration with `CREATE INDEX CONCURRENTLY`, as `migrate diff` writes one for a new `Filter()` on a table in use. It failed with "cannot run inside a transaction block".
+- The commands for a change of a resource, in the `README.md` of a new application and in [docs/start.md](docs/start.md#2-say-what-can-happen), stop at the first that fails. They went on, and could leave a file of triggers for a table that no migration makes.
+  The `README.md` also says to leave out the `-1` where a file begins with `-- atlas:txmode none`, which PostgreSQL refused. In an application you have, write `&&` at the end of each line but the last.
 - `z0 init` puts its tool, `go tool z0`, at the release that made the application. An older `init` took the newest one, and raised z0 in `go.mod` with it.
 - The command in the `AGENTS.md` of a new application finds the guide of its z0 also with a `vendor/` directory, and in a fresh clone whose modules are not fetched yet. It printed an empty line there. In an application you have, put it in the place of the other:
   `go list -mod=readonly -f '{{.Module.Dir}}' github.com/agentum-cloud/z0`.
@@ -53,7 +122,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Database
 
-- **One migration for every application**: `migrate diff` adds a check to `approval_requests`, to `signing_keys` and `mfa` of `contrib/identity`, to `mails` of `contrib/mail`, and to each table of yours with a `Secret()`. It touches no value, and takes everything that z0 has encrypted.
+- The same migration adds the optional `template` column to `decision_versions`. Existing tables stay as they are.
+- **One migration for every application**: `migrate diff` adds a check to `approval_requests`, to `signing_keys` and `mfa` of `contrib/identity`, to `mails` of `contrib/mail`, and to each table of yours with a `Secret()`. These checks touch no value and accept everything z0 encrypted. If you added fields to a module type that can no longer be replaced, first release a linked resource on your current version and copy the values. A drop in the same file loses those values. Run `migrate lint -n 1` before applying it.
   Each table is locked while PostgreSQL reads it, about 2.6 seconds for a million values. [The page](docs/schema.md#a-field-that-has-values-becomes-a-secret) says how a large one is done without that.
 - **If it fails with `violated by some row`**, the column named holds plain text: a field of yours that had values when it became a `Secret()`, or a value written by SQL. Nothing was changed, and the version that runs goes on. Those records answer 500 today to each change of theirs.
   Deploy no new version yet, and **leave `.Secret()` on the field**: without it everybody who may read the record would see the old text. A few lines of SQL at the head of the same migration put that text aside, and a short program seals it once the new version runs. [The page](docs/schema.md#a-secret-that-holds-plain-text) has both.
@@ -168,7 +238,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - [Deploy](docs/deploy.md), for whoever never did: the image and the variables of a server, the order of a release, what takes two of them, and the way back. A test runs its commands.
 - [Take over a running application](docs/operating.md#take-over-a-running-application), for whoever gets a dump, the source and the key from another host: what is restored, what the old host knew and is cut off, what to do when you do not trust the old host, the change of the key, the start, and the passkeys when
   the old address is gone. Beside it [a backup every day](docs/operating.md#a-backup-every-day) and its restore. A test runs both on a dump.
-- [Several people from the first start](docs/identity.md#several-people-from-the-first-start): invitations in the seed of a new application, which the first start mails.
+- [Several people from the first start](https://github.com/agentum-cloud/z0/blob/v0.9.0/docs/identity.md#several-people-from-the-first-start): invitations in the seed of a new application, which the first start mails.
 - What `z0 init` makes reads the key of before from `APP_KEK_PREVIOUS`, beside `APP_KEK`, so that the key can be changed ([docs/operating.md](docs/operating.md#the-key-encryption-key)). An application that was made before gives it to `z0.WithKeyEncryptionKey` by a line of its own.
 - `z0.TableName(s)` is the name of the table of a schema (Experimental), for code that writes SQL, and empty for one with none or a Private one.
 - `contrib/identity`: an application moves to another address and its people keep their passkeys (Experimental, [docs/identity.md](docs/identity.md#an-application-that-moves-to-another-address)). `identity.WithPasskeys("old.example.app", "https://new.example.com", "https://old.example.app")`
@@ -203,7 +273,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - z0 UI: what z0 stamps on every record stands closed under "About this record"; on a phone a message has a place of its own, and lies over nothing.
 - **`z0 init` writes no file of rules.** Nobody may use the invoices of a new application, its owner neither, until they have opened them and chosen who may: the start says so, and the menu, and the 403. The rule is data in the application from the first one on.
   - **An application that was made before stays as it is.** Its `policy/seed.json` and the `z0.WithSeed` in its `main.go` do what they did, and nothing that is in force changes by the upgrade, with the file, with a changed one or without it. You may take both away.
-  - `z0.WithSeed` stays, for a test, for the rows a `Need` asks for, for rows added to the table of a module, for the first records of one, and for a ready-made package of modules ([docs/policy-reference.md](docs/policy-reference.md#a-seed-document)). The first people are invited by it, as before ([docs/identity.md](docs/identity.md#several-people-from-the-first-start)).
+  - `z0.WithSeed` stays, for a test, for the rows a `Need` asks for, for rows added to the table of a module, for the first records of one, and for a ready-made package of modules ([docs/policy-reference.md](https://github.com/agentum-cloud/z0/blob/v0.9.0/docs/policy-reference.md#a-seed-document)). The first people are invited by it, as before ([docs/identity.md](https://github.com/agentum-cloud/z0/blob/v0.9.0/docs/identity.md#several-people-from-the-first-start)).
   - [AGENTS.md](AGENTS.md) and [docs/start.md](docs/start.md) teach it so: an AI writes a rule, proves it by a test, saves it in the application and stops, and a person puts it in force.
 - The lines of a start on what is closed say that an owner puts a table in force, and with screens there is one line more, for the resources of your own: `z0: nobody may use invoices yet: an owner opens /app and chooses who may`.
 - `z0 init` makes an invoice with a customer, by whom it is called, and no number that somebody has to invent. What is approved stays as it is. An application that was made before stays as it is.

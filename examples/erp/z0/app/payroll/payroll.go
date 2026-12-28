@@ -4,7 +4,7 @@
 // Package payroll is the monthly pay of the ERP: a profile for each payee, a run for each month, and the payslips the flow payroll-run makes of
 // the active profiles (an each, the tax an expression of the step). A staff member approves the run in person, with a second person's vote when
 // the total moves more than a tenth from the month before; the flow then releases the run to the bank (the handler finance). Who may do what,
-// and the flow, are seed/payroll.json.
+// and the flow, are the owners' to say.
 package payroll
 
 import "github.com/agentum-cloud/z0"

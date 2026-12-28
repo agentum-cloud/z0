@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
@@ -116,6 +117,7 @@ func TestTheLargestTreeOfAScopeRunsOnPostgreSQL(t *testing.T) {
 	rs := GuardResources()
 	doc := rs[1]
 	s := newStore(t, rs).(*postgres.Store)
+	s.IdleTimeout = time.Minute // under -race on a slow machine the text of so many parameters takes longer than the 5 seconds of a request
 	rec := model.NewRecord(model.Record{"owner": "ann"}, model.Stamp{})
 	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("doc", rec) }); err != nil {
 		t.Fatal(err)

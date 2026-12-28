@@ -33,13 +33,13 @@ type site struct {
 func newSite(t *testing.T, opts ...ui.Option) *site {
 	t.Helper()
 	schemas := []z0.Interface{ui.UITheme{}, ui.UIAppearance{}}
-	u, err := ui.New(schemas, append([]ui.Option{ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: verify, Login: "/login"})}, opts...)...)
+	u, err := ui.New(schemas, append([]ui.Option{ui.WithThemes(), ui.WithSession(z0.Session{Cookie: "__Host-z0_session", Verify: verify, Login: "/login"})}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	login := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "login") })
 	newPG(t)
-	app, err := z0.New(schemas, append([]z0.Option{u.Plugin()}, z0.WithSeed(ui.Seed()), z0.WithAuth(aud, verify, "https://idp.test"), withPublic(login, "/login"))...)
+	app, err := z0.New(schemas, append([]z0.Option{u.Plugin()}, z0.WithAuth(aud, verify, "https://idp.test"), withPublic(login, "/login"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

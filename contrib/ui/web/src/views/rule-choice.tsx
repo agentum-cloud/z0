@@ -20,17 +20,16 @@ import { RadioGroup, RadioGroupItem } from '../components/ui/radio-group'
 import { Skeleton } from '../components/ui/skeleton'
 import { t } from '../i18n'
 import { MeContext } from '../logic/actors'
-import { type ResourcePage, manyOf, namingOthers, useCatalogue, useResource, useResources } from '../logic/catalogue'
+import { manyOf, useCatalogue, useResources } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
-import { FactsContext, type Own, allOf } from '../logic/facts'
+import { FactsContext, type Own, allOf, manyIn, oneOf } from '../logic/facts'
 import { fieldLabel, isEnum, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { handlersOf, writersOf } from '../logic/people'
-import { refOptions } from '../logic/refs'
 import { waitingOf } from '../logic/rule'
 import { type ChoiceRead, RULE_VERSIONS, TRAIL, readChoice, readInForce } from '../logic/rule-read'
 import { type Sent, type Trouble, runnerOf } from '../logic/run'
-import { type Answer, type Choice, type People, type Step, TEMPLATES, type Template, type Whole, asksParts, asksStays, mayBeEmpty, mayBeOthers, offeredFor, staysOpen, tableOf } from '../logic/templates'
+import { type Answer, type Choice, type People, type Step, TEMPLATES, type Template, type Whole, type View, answersTo, mayBeOthers, staysOpen, useTemplates } from '../logic/templates'
 import { PrefixContext, navigate, toHref, useLocation } from '../router'
 import type { FieldDoc } from '../sdk'
 import { New } from './record-form'
@@ -45,18 +44,18 @@ export function RuleChoice(of: { plural: string; title: string; one: string }) {
 function Choosing({ resource }: { resource: string }) {
   const { lists } = use(MeContext)
   const loaded = useLoad(`/decisions?${new URLSearchParams({ resource, limit: '1' }).toString()}${lists.has(TRAIL) ? '#trail' : ''}`, readChoice)
-  const page = useResource(resource)
+  const templates = useTemplates(resource)
   const catalogue = useCatalogue()
   if (loaded.state === 'failed') return <ProblemScreen problem={loaded.problem} again={loaded.again} />
-  if (page === 'failed') {
+  if (templates.state === 'failed') {
     return (
       <Notice icon={FileQuestion} title={t('page.missing')}>
         {t('page.missing-hint')}
       </Notice>
     )
   }
-  if (loaded.state === 'loading' || page === undefined || catalogue === undefined) return <Loading />
-  return <Choose resource={resource} many={manyOf(catalogue, resource)} page={page} read={loaded.data} />
+  if (loaded.state === 'loading' || templates.state === 'loading' || catalogue === undefined) return <Loading />
+  return <Choose resource={resource} many={manyIn(use(FactsContext), resource, manyOf(catalogue, resource))} page={templates.data} read={loaded.data} />
 }
 
 /** One of several, as large as what it says, so that a finger meets it anywhere. */
@@ -104,7 +103,7 @@ interface Who {
 }
 const ALL: Who = { by: 'all' }
 
-function WhoIs({ of, resource, who, onPick }: { of: 'everybody' | 'owner'; resource: string; who: Who; onPick: (who: Who) => void }) {
+function WhoIs({ of, resource, who, onPick }: { of: 'everybody' | 'owner'; resource: View; who: Who; onPick: (who: Who) => void }) {
   return (
     <div className="flex flex-col gap-3">
       <Asked question={t(`choice.${of}`)} value={who.by} onPick={(by) => { onPick({ by: by === 'list' ? 'list' : 'all' }) }}>
@@ -127,33 +126,26 @@ interface Listed extends Own {
  * The lists of the app that may stand for people. One is offered only where its rule in force says plainly that nobody but an owner may write it: whoever may add
  * a record, or change one, lets in whom they like, and themselves first. Of the others it is said why they are not.
  */
-function useLists(resource: string) {
+function useLists(resource: View) {
   const facts = use(FactsContext)
-  const catalogue = useCatalogue()
-  const others = useMemo(() => {
-    const naming = catalogue === undefined || catalogue === 'failed' ? undefined : namingOthers(catalogue)
-    return naming === undefined ? [] : allOf(facts).filter((one) => one.resource !== resource && one.signIn !== true && naming.has(one.resource))
-  }, [facts, catalogue, resource])
+  const others = useMemo(() => allOf(facts).filter((one) => one.signIn !== true && resource.people?.lists.some((list) => list.resource === one.resource)), [facts, resource])
   const pages = useResources(useMemo(() => others.map((one) => one.resource), [others]))
   const rules = useLoad('/decisions#in-force', readInForce)
   return useMemo(() => {
     if (rules.state === 'failed') return rules.problem
-    if (rules.state === 'loading' || pages === undefined || catalogue === undefined || catalogue === 'failed') return undefined
-    const acting = new Set([...catalogue.resources.values()].filter(({ actor }) => actor).map(({ path }) => path))
+    if (rules.state === 'loading' || pages === undefined) return undefined
     return others.flatMap((one): Listed[] => {
       const page = pages.get(one.resource)
       const made = [...(page?.operations.values() ?? [])].find(({ name }) => name === 'create')?.fields ?? []
-      const edges = made.filter((field) => {
-        const href = refOptions(field)?.href ?? ''
-        return acting.has(href.slice(href.lastIndexOf('/')))
-      })
+      const lists = resource.people?.lists.filter((list) => list.resource === one.resource) ?? []
+      const edges = made.filter((field) => lists.some((list) => list.edge === field.name))
       if (page === undefined || edges.length === 0) return []
-      return [{ ...one, edges, kinds: made.filter((field) => isEnum(field) && field.writeOnly !== true), writers: rules.data.has(one.resource) ? writersOf(page.ruled, rules.data.get(one.resource)) : 'closed' }]
+      return [{ ...one, edges, kinds: made.filter((field) => isEnum(field) && field.writeOnly !== true && lists.every((list) => list.only.some((kind) => kind.field === field.name))), writers: rules.data.has(one.resource) ? writersOf(page.ruled, member(rules.data.get(one.resource) ?? {}, 'table')) : 'closed' }]
     })
-  }, [others, pages, catalogue, rules])
+  }, [others, pages, resource, rules])
 }
 
-function ListOfPeople({ resource, onPick }: { resource: string; onPick: (people: People | undefined) => void }) {
+function ListOfPeople({ resource, onPick }: { resource: View; onPick: (people: People | undefined) => void }) {
   const lists = useLists(resource)
   const [list, only] = [useId(), useId()]
   const [at, setAt] = useState('')
@@ -168,7 +160,7 @@ function ListOfPeople({ resource, onPick }: { resource: string; onPick: (people:
     setKind(word)
     const one = offered.find((other) => other.key === key)
     const narrowed = kinds.find((other) => other.key === word)
-    onPick(one === undefined ? undefined : { resource: one.resource, edge: one.edge.name, ...(mayBeEmpty(one.edge) ? { optional: true } : {}), ...(narrowed === undefined ? {} : { only: { field: narrowed.field.name, value: narrowed.value, ...(mayBeEmpty(narrowed.field) ? { optional: true } : {}) } }) })
+    onPick(one === undefined ? undefined : { resource: one.resource, edge: one.edge.name, ...(narrowed === undefined ? {} : { only: { field: narrowed.field.name, value: narrowed.value } }) })
   }
   return (
     <div className="flex flex-col gap-4 border-l-3 pl-4">
@@ -215,11 +207,11 @@ function ListOfPeople({ resource, onPick }: { resource: string; onPick: (people:
 }
 
 /** What is asked of one step: who may take it, where there is a choice, and whether the record may be changed after it. */
-function StepAsked({ step, page, template, answer, onAnswer }: { step: Step; page: ResourcePage; template: Template; answer: Answer; onAnswer: (answer: Answer) => void }) {
+function StepAsked({ step, page, template, answer, onAnswer }: { step: Step; page: View; template: Template; answer: Answer; onAnswer: (answer: Answer) => void }) {
   const called = spaced(step.name)
   return (
     <>
-      {template === 'together' && mayBeOthers(page.ruled) ? (
+      {mayBeOthers(step, template) ? (
         <Asked question={t('choice.step', { step: called })} value={answer.byOthers === true ? 'other' : 'owner'} onPick={(by) => { onAnswer({ ...answer, byOthers: by === 'other' }) }}>
           <Option value="owner" title={t('choice.step-owner')} />
           <Option value="other" title={t('choice.step-other')}>
@@ -229,13 +221,13 @@ function StepAsked({ step, page, template, answer, onAnswer }: { step: Step; pag
       ) : (
         <p className="text-sm">{t('choice.step-only', { step: called })}</p>
       )}
-      {asksStays(page.ruled, step) && (
-        <Asked question={t('choice.stays', { state: spaced(step.to ?? '').toLocaleLowerCase() })} value={answer.open === true ? 'yes' : 'no'} onPick={(open) => { onAnswer({ ...answer, open: open === 'yes' }) }}>
+      {step.changes_after !== undefined && (
+        <Asked question={t('choice.stays', { state: spaced(step.state ?? '').toLocaleLowerCase() })} value={answer.open === true ? 'yes' : 'no'} onPick={(open) => { onAnswer({ ...answer, open: open === 'yes' }) }}>
           <Option value="no" title={t('choice.stays-no')}>
-            {openText(staysOpen(page.ruled, step))}
+            {openText(staysOpen(page, step.changes_after))}
           </Option>
           <Option value="yes" title={t('choice.stays-yes')}>
-            {answer.byOthers === true ? t('choice.stays-yes-what', { state: spaced(step.to ?? '').toLocaleLowerCase() }) : undefined}
+            {answer.byOthers === true ? t('choice.stays-yes-what', { state: spaced(step.state ?? '').toLocaleLowerCase() }) : undefined}
           </Option>
         </Asked>
       )}
@@ -246,7 +238,7 @@ function StepAsked({ step, page, template, answer, onAnswer }: { step: Step; pag
 /** What is asked of a part, of its whole: whether it may be changed once that is decided. */
 function PartAsked({ whole, stays, isOpen, onAnswer }: { whole: Whole; stays: string | undefined; isOpen: boolean; onAnswer: (isOpen: boolean) => void }) {
   return (
-    <Asked question={t('choice.part', { whole: spaced(whole.resource), state: decidedText(whole) })} value={isOpen ? 'yes' : 'no'} onPick={(value) => { onAnswer(value === 'yes') }}>
+    <Asked question={t('choice.part', { whole: oneOf(use(FactsContext), whole.whole), state: decidedText(whole) })} value={isOpen ? 'yes' : 'no'} onPick={(value) => { onAnswer(value === 'yes') }}>
       <Option value="no" title={t('choice.stays-no')}>
         {stays}
       </Option>
@@ -258,7 +250,7 @@ function PartAsked({ whole, stays, isOpen, onAnswer }: { whole: Whole; stays: st
 /** What a person gives to their AI, to be copied: the place, the way, and that it stops before the rule counts. */
 function ForAnAI({ resource, many, safe }: { resource: string; many: string; safe: boolean }) {
   const { name, docs } = use(FactsContext)
-  const text = t('choice.ai-text', { app: name, address: window.location.origin, resource, many, how: `${docs}ui.md#how-a-rule-is-changed`, way: `${docs}start.md#6-let-an-ai-agent-in`, key: `${docs}identity.md#making-a-key` })
+  const text = t('choice.ai-text', { app: name, address: window.location.origin, resource, many, how: `${docs}policy.md`, way: `${docs}mcp.md#an-ai-that-operates-an-application` })
   return (
     <Card>
       <CardHeader>
@@ -280,14 +272,14 @@ function ForAnAI({ resource, many, safe }: { resource: string; many: string; saf
 
 const isTemplate = (value: string | undefined): value is Template => TEMPLATES.some((one) => one === value)
 
-function Choose({ resource, many, page, read }: { resource: string; many: string; page: ResourcePage; read: ChoiceRead }) {
+function Choose({ resource, many, page, read }: { resource: string; many: string; page: View; read: ChoiceRead }) {
   const facts = use(FactsContext)
   const { unknown } = facts
   const mine = allOf(facts).find((one) => one.resource === resource)
-  const [step] = page.ruled.steps
+  const [step] = page.steps
   // where nobody is known to be a person, a line that asks for one lets nobody in: what is left is the rule that has none
-  const loose = page.ruled.steps.find((one) => one.loose)
-  const offered = mine === undefined ? [] : !unknown ? offeredFor(page.ruled) : step === undefined ? (['owners'] as const) : []
+  const loose = page.steps.find((one) => one.name === page.left_out?.step)
+  const offered = mine === undefined ? [] : page.templates.map(({ name }) => name).filter(isTemplate).filter((name) => !unknown || (step === undefined && name === 'owners'))
   const mayWrite = read.makeVersion !== undefined && (read.rule !== undefined || read.makeRule !== undefined)
   const [picked, setPicked] = useState<string | undefined>(offered.length === 0 ? 'ai' : undefined)
   const [everybody, setEverybody] = useState(ALL)
@@ -295,14 +287,14 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
   const [answers, setAnswers] = useState<Readonly<Record<string, Answer>>>({})
   const [openParts, setOpenParts] = useState<readonly string[]>([])
   const [fault, setFault] = useState<string>()
-  const { busy, trouble, save } = useSave(resource, mine, read)
+  const { busy, trouble, save } = useSave(page, mine, read)
   const { rule } = read
   const waits = rule !== undefined && waitingOf(rule.rule, (rule.versions ?? []).map(({ doc }) => doc), rule.left ?? new Set()).length > 0
   const handlers = handlersOf(rule?.active === undefined ? undefined : member(rule.active.doc, 'table'))
   const group = useId()
 
   const next = () => {
-    if (!isTemplate(picked)) {
+    if (!isTemplate(picked) || !offered.includes(picked)) {
       setFault(t('choice.none'))
       return
     }
@@ -335,7 +327,9 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
         {rule?.active !== undefined && <p className="text-sm">{t('choice.instead')}</p>}
         {handlers.length > 0 && <p className="text-sm">{t('choice.handler', { names: handlers.map((name) => `“${name}”`).join(', ') })}</p>}
         {!mayWrite && <p className="text-sm">{t('choice.may-not')}</p>}
-        {mine === undefined && <p className="text-sm">{t('choice.not-own')}</p>}
+        {page.templates.length === 0 && page.left_out?.why !== undefined
+          ? <p className="text-sm">{page.left_out.why}</p>
+          : mine === undefined && <p className="text-sm">{t('choice.not-own')}</p>}
         {mine !== undefined && unknown && <p className="text-sm">{step === undefined ? t('choice.unknown') : t('choice.unknown-steps', { step: spaced(step.name) })}</p>}
         {mine !== undefined && !unknown && loose !== undefined && <p className="text-sm">{t('choice.loose', { step: spaced(loose.name) })}</p>}
         {offered.length > 0 && (
@@ -353,17 +347,17 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
         {picked === 'ai' && <ForAnAI resource={resource} many={many} safe={offered.length > 0} />}
         {isTemplate(picked) && (
           <>
-            {picked !== 'owners' && <WhoIs of="everybody" resource={resource} who={everybody} onPick={change(setEverybody)} />}
-            <WhoIs of="owner" resource={resource} who={owner} onPick={change(setOwner)} />
-            {page.ruled.steps.map((one) => (
+            {picked !== 'owners' && <WhoIs of="everybody" resource={page} who={everybody} onPick={change(setEverybody)} />}
+            <WhoIs of="owner" resource={page} who={owner} onPick={change(setOwner)} />
+            {page.steps.map((one) => (
               <StepAsked key={one.name} step={one} page={page} template={picked} answer={answers[one.name] ?? {}} onAnswer={(answer) => { setAnswers({ ...answers, [one.name]: answer }) }} />
             ))}
-            {page.ruled.wholes.filter((whole) => asksParts(page.ruled, whole)).map((whole) => (
-              <PartAsked key={whole.edge} whole={whole} stays={openText(staysOpen(page.ruled))} isOpen={openParts.includes(whole.edge)} onAnswer={(isOpen) => { setOpenParts(isOpen ? [...openParts, whole.edge] : openParts.filter((edge) => edge !== whole.edge)) }} />
+            {page.parts.filter((whole) => whole.changes_after !== undefined).map((whole) => (
+              <PartAsked key={whole.edge} whole={whole} stays={openText(staysOpen(page, whole.changes_after))} isOpen={openParts.includes(whole.edge)} onAnswer={(isOpen) => { setOpenParts(isOpen ? [...openParts, whole.edge] : openParts.filter((edge) => edge !== whole.edge)) }} />
             ))}
-            {page.ruled.wholes.filter(({ within }) => within.length > 0).map(({ edge, resource: whole, within }) => (
+            {page.parts.filter(({ within = [] }) => within.length > 0).map(({ edge, whole, within = [] }) => (
               <p key={edge} className="text-sm">
-                {t('choice.part-within', { whole: spaced(whole), outer: within.map(spaced).join(', ') })}
+                {t('choice.part-within', { whole: oneOf(facts, whole), outer: within.map((one) => oneOf(facts, one)).join(', ') })}
               </p>
             ))}
             <PartsApart resource={resource} />
@@ -386,15 +380,15 @@ function Choose({ resource, many, page, read }: { resource: string; many: string
 }
 
 /** Saves what was chosen as a version of the rule, which it makes first where there is none, and leads to its page. A rule that was made is not made again by a second press. */
-function useSave(resource: string, mine: Own | undefined, { rule, makeRule, makeVersion }: ChoiceRead) {
+function useSave(page: View, mine: Own | undefined, { rule, makeRule, makeVersion }: ChoiceRead) {
   const runner = runnerOf(useHypermedia())
   const prefix = use(PrefixContext)
-  const page = useResource(resource)
+  const { resource } = page
   const [busy, setBusy] = useState(false)
   const [trouble, setTrouble] = useState<Trouble>()
   const [ofRule, ofVersion, id] = [useRef<Sent>(undefined), useRef<Sent>(undefined), useRef(rule === undefined ? '' : textOf(rule.rule, 'id'))]
   const save = async (choice: Choice): Promise<void> => {
-    if (busy || makeVersion === undefined || page === undefined || page === 'failed') return
+    if (busy || makeVersion === undefined) return
     setBusy(true)
     setTrouble(undefined)
     if (id.current === '' && makeRule !== undefined) {
@@ -403,7 +397,7 @@ function useSave(resource: string, mine: Own | undefined, { rule, makeRule, make
       else setTrouble(made.trouble)
     }
     if (id.current !== '') {
-      const body = { decision_id: id.current, table: tableOf(page.ruled, choice), reason: t('choice.reason', { name: t(`choice.name-${choice.template}`) }) }
+      const body = { decision_id: id.current, table: answersTo(page, choice), reason: t('choice.reason', { name: t(`choice.name-${choice.template}`) }) }
       const saved = await runner.write({ control: makeVersion, body, sent: ofVersion, confirmed: false })
       const href = saved.done ? toHref(prefix, `${RULE_VERSIONS}/${textOf(saved.now ?? {}, 'id')}`) : undefined
       if (href !== undefined) navigate(href)

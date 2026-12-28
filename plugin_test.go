@@ -5,6 +5,7 @@ package z0
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"os"
+	osexec "os/exec"
 	"reflect"
 	"slices"
 	"strings"
@@ -22,7 +25,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/agentum-cloud/z0/internal/generate"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/platform"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -649,44 +654,52 @@ func TestTheStartChecksTheRowsOfAModuleThenRunsWithStart(t *testing.T) {
 	}
 }
 
-// A version the Do itself activates decides the Do's later writes: the write after it is refused (the same Do's write before it, and the
-// same write with no activation, pass).
+// A version that a request activates decides the later writes of the same transaction: the write after it in the /batch is refused, and nothing of the
+// batch is written (the same batch without the activation is). The Do of a program activates none, whoever it acts as, and the write before it goes with it.
 //
 //testhygiene:serial writes modSeen, package state other tests share
 func TestAVersionTheDoActivatedDecidesItsLaterWrites(t *testing.T) {
 	a, pool := modApp(t, owned)
-	ctx := a.Context(t.Context())
-	owner := Principal{Actor: tableOwner, Kind: KindPerson}
-	var before, after error
-	var dec, draft string // a record is written once in a Do: the draft is made in another
-	if err := Do(ctx, As(owner), func(tx Tx) error {
-		ds, err := tx.List("decision", 1, Eq("resource", "mod_line"))
-		if err != nil || len(ds) != 1 {
-			return errors.Join(err, errors.New("no decision of mod_line"))
-		}
-		dec, _ = ds[0]["id"].(string)
-		v, err := tx.Create("decision_version", map[string]any{"decision_id": ds[0]["id"], "table": tableOf("[]")}) // no row: every request is refused
-		draft, _ = v["id"].(string)
-		return err
-	}); err != nil {
-		t.Fatal(err)
+	send := func(method, path, body string) (int, string) { return asUser(a, tableOwner, method, path, body) }
+	var ds struct{ Items []struct{ ID string } }
+	if _, b := send("GET", "/decisions?resource=mod_line", ""); json.Unmarshal([]byte(b), &ds) != nil || len(ds.Items) != 1 {
+		t.Fatalf("no decision of mod_line: %s", b)
 	}
-	err := Do(ctx, As(owner), func(tx Tx) error {
-		_, before = tx.Create("mod_line", map[string]any{"memo": "before"})
-		if _, err := tx.Action("decision", dec, "activate", map[string]any{"active_version_id": draft}); err != nil {
-			return err
-		}
-		_, after = tx.Create("mod_line", map[string]any{"memo": "after"})
-		return nil
-	})
-	if before != nil || !errors.Is(after, ErrForbidden) || !errors.Is(err, ErrForbidden) {
-		t.Errorf("before %v, after %v, Do %v: want nil, ErrForbidden, ErrForbidden", before, after, err)
+	dec := ds.Items[0].ID
+	code, b := send("POST", "/decision_versions", `{"decision_id":"`+dec+`","table":`+emptyTable+`}`) // no row: every request is refused
+	if code != 201 {
+		t.Fatalf("the draft: %d %s", code, b)
+	}
+	draft := idOf(t, b)
+	line := func(memo string) string {
+		return `{"resource":"mod_lines","op":"create","body":{"memo":"` + memo + `"}}`
+	}
+	activation := `{"resource":"decisions","op":"activate","id":"` + dec + `","if_match":"*","body":{"active_version_id":"` + draft + `"}}`
+	_, b = send("GET", "/decisions/"+dec, "")
+	var d struct{ Version json.Number }
+	_ = json.Unmarshal([]byte(b), &d)
+	activation = strings.Replace(activation, `"*"`, d.Version.String(), 1)
+	batch := func(ops ...string) (int, string) {
+		return send("POST", "/batch", `{"operations":[`+strings.Join(ops, ",")+`]}`)
+	}
+	if code, b := batch(line("before"), activation, line("after")); code != 403 || !strings.Contains(b, `"index":2`) {
+		t.Errorf("a write before the activation and one after it: %d %s, want 403 of the third", code, b)
 	}
 	if n := rowsIn(t, pool, "mod_lines"); n != 0 {
-		t.Errorf("%d lines committed by a Do that failed", n)
+		t.Errorf("%d lines committed by a batch that failed", n)
 	}
-	if err := Do(ctx, As(owner), create("mod_line", map[string]any{"memo": "plain"})); err != nil {
-		t.Errorf("without the activation the write is refused: %v", err)
+
+	var before, activated error
+	err := Do(a.Context(t.Context()), As(Principal{Actor: tableOwner, Kind: KindPerson}), func(tx Tx) error {
+		_, before = tx.Create("mod_line", map[string]any{"memo": "before"})
+		_, activated = tx.Action("decision", dec, "activate", map[string]any{"active_version_id": draft})
+		return nil
+	})
+	if before != nil || !errors.Is(activated, ErrForbidden) || !strings.Contains(fmt.Sprint(activated), onlyRequests) || !errors.Is(err, ErrForbidden) || rowsIn(t, pool, "mod_lines") != 0 {
+		t.Errorf("before %v, the activation %v, Do %v, %d lines: want nil, the refusal of code twice, none", before, activated, err, rowsIn(t, pool, "mod_lines"))
+	}
+	if code, b := batch(line("one"), line("two")); code != 200 || rowsIn(t, pool, "mod_lines") != 2 {
+		t.Errorf("without the activation: %d %s", code, b)
 	}
 }
 
@@ -744,7 +757,7 @@ func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 	owner := Principal{Actor: tableOwner, Kind: KindPerson}
 	line := Request{Resource: "mod_line", Op: OpCreate, New: map[string]any{"memo": "q"}}
 	var dec, draft string
-	if err := Do(ctx, As(owner), func(tx Tx) error {
+	if err := Do(ctx, byRequest(owner), func(tx Tx) error {
 		ds, err := tx.List("decision", 1, Eq("resource", "mod_line"))
 		if err != nil || len(ds) != 1 {
 			return errors.Join(err, errors.New("no decision of mod_line"))
@@ -757,7 +770,7 @@ func TestAllowedInADoReadsTheDosOwnTransaction(t *testing.T) {
 		t.Fatal(err)
 	}
 	var yes, no error
-	err := Do(ctx, As(owner), func(tx Tx) error {
+	err := Do(ctx, byRequest(owner), func(tx Tx) error {
 		yes = Allowed(tx.Context(), line, ann)
 		if _, err := tx.Action("decision", dec, "activate", map[string]any{"active_version_id": draft}); err != nil {
 			return err
@@ -1251,6 +1264,32 @@ func TestTheCommandsOfTheDeclarationsBindNothing(t *testing.T) {
 	}
 	if never != 0 {
 		t.Errorf("the plugin was bound %d times", never)
+	}
+}
+
+// The SQL of a plugin that writes a rule goes into no migration, and its functions do: what they do when they run is not read.
+func TestThePluginsSQLWritesNoRule(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // migrate wipes it
+	dev := fromDDL(t)
+	const function = "CREATE OR REPLACE FUNCTION f() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN DELETE FROM flows; RETURN NEW; END $$;\n"
+	for text, want := range map[string]string{
+		function: "",
+		function + "UPDATE decisions SET name = 'x';\n":                                                              "the SQL of the plugin rules, line 2: UPDATE on decisions",
+		function + "CREATE OR REPLACE TRIGGER t BEFORE INSERT ON flow_versions FOR EACH ROW EXECUTE FUNCTION f();\n": "the SQL of the plugin rules, line 2: CREATE TRIGGER on flow_versions",
+	} {
+		_, o := WithPlugin(Plugin{Name: "rules", SQL: func([]Interface) (string, error) { return text, nil }})
+		dir := t.TempDir()
+		for _, args := range [][]string{{"ddl"}, {"migrate", "diff", "-dir", dir, "init"}, {"migrate", "check", "-dir", dir}} {
+			var out, e syncBuffer
+			code := run(t.Context(), args, envOf("Z0_DEV_DATABASE_URL", dev), nil, &out, &e, []Interface{Harbour{}}, o)
+			if want == "" && code == 0 {
+				continue
+			}
+			if want == "" || code != 2 || out.String() != "" || !strings.Contains(e.String(), want) {
+				t.Errorf("%v of %q: exit %d %q %q", args, want, code, out.String(), e.String())
+			}
+		}
 	}
 }
 
@@ -2192,5 +2231,250 @@ func TestPagesTheAPIOfAPage(t *testing.T) {
 	// a same-origin POST page writes
 	if w := via("POST", "POST", "/orders", `{"number":"W"}`, hdrs(cookieOf("sess"), fetchSame)...); w.Code != 201 {
 		t.Errorf("a write through the api of a same-origin page: %d %s", w.Code, w.Body)
+	}
+}
+
+func TestRulesAreOfTheModulesOwn(t *testing.T) {
+	t.Parallel()
+	for _, entry := range []string{
+		harbourTable, firstTable("flow", "core", ""),
+		`{"name":"extra","resource":"sailor","table":{},"extend":true}`,
+		`{"name":"first","resource":"sailor","record":{}}`,
+		flowSeed("foreign", `{"trigger":{"type":"harbour.create"}}`),
+		flowSeed("foreign", `{"trigger":{"at":{"resource":"harbour","field":"arrival"}}}`),
+		flowSeed("foreign", `{"steps":[{"operationId":"create_harbour"}]}`),
+		flowSeed("foreign", `{"steps":[{"compensate":{"operationId":"delete_harbour"}}]}`),
+		flowSeed("foreign", `{"steps":[{"each":{"operationId":"list_harbours"}}]}`),
+		flowSeed("foreign", `{"steps":[{"each":{"operationId":"list_sailors"},"steps":[{"operationId":"create_harbour"}]}]}`),
+		flowSeed("foreign", `{"steps":[{"wait":{"record":{"resource":"harbour"},"until":{"field":"n","eq":"x"}}}]}`),
+	} {
+		_, o := WithPlugin(Plugin{Name: "crew", Schemas: []Interface{Sailor{}}, Rules: platform.Of([]byte("[" + entry + "]"))})
+		c := newConfig([]Option{o})
+		rs, err := c.resources([]Interface{Harbour{}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = c.rulesFault(rs); err == nil || !strings.Contains(err.Error(), "crew") {
+			t.Errorf("entry %s: %v", entry, err)
+		}
+	}
+}
+
+func TestOnlyTheFirstTablesOfModulesExcludeChoices(t *testing.T) {
+	t.Parallel()
+	_, third := WithPlugin(Plugin{Name: "third", Schemas: []Interface{Harbour{}}})
+	c := newConfig([]Option{crew(nil, sailorTable), third})
+	rs, err := c.resources(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	set := c.readyMade(rs)
+	for _, resource := range []string{"sailor", "lookout", "harbour"} {
+		v := set.View(resource)
+		_, _, ok, err := set.Make(resource, map[string]any{"template": map[string]any{"name": "owners"}})
+		if resource == "sailor" {
+			if !ok || err == nil || !strings.Contains(err.Error(), "crew") || len(v.Templates) != 0 {
+				t.Errorf("a first table: %v, %v", v, err)
+			}
+		} else if !ok || err != nil || len(v.Templates) != 5 {
+			t.Errorf("no first table for %s: %v, %v", resource, v, err)
+		}
+	}
+}
+
+func TestAPluginWithANeedStartsClosedAndOpens(t *testing.T) {
+	t.Parallel()
+	openCrew(t)
+}
+
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestAnOwnerPutsATableInForceThatLeavesANeedUnmet(t *testing.T) {
+	write, activate := openCrew(t)
+	var logs syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	activate(noTable("sailor", "closed"))
+	for _, want := range []string{"WARN", "crew", "sailor", "create", "an owner chooses the rule on the screen, over the API or over MCP"} {
+		if !strings.Contains(logs.String(), want) {
+			t.Errorf("activation warning lacks %q: %s", want, logs.String())
+		}
+	}
+	if err := write(); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("after: %v", err)
+	}
+}
+
+func openCrew(t *testing.T) (func() error, func(string)) {
+	t.Helper()
+	u := fromDDL(t, crewDDL(t))
+	h, o := WithPlugin(Plugin{Name: "crew", Schemas: []Interface{Sailor{}, Lookout{}}, Handler: Handler{Needs: crewNeeds}})
+	code, out, _, errs := lookAll(t, u, "ann", []Interface{Harbour{}}, o)
+	if code != 0 || !strings.Contains(out, `the handler "crew"`) || !strings.Contains(out, "MCP") {
+		t.Errorf("check: %d %s %s", code, out, errs)
+	}
+	var log syncBuffer
+	c := newConfig([]Option{o})
+	rs, err := c.resources([]Interface{Harbour{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, err := newApp(t.Context(), rs, envOf("DATABASE_URL", u, "Z0_OWNER", "ann"), &log, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after(t, a.Close)
+	for _, want := range []string{`warning: the handler "crew"`, "sailor", "create", "an owner chooses the rule on the screen, over the API or over MCP"} {
+		if !strings.Contains(log.String(), want) || !strings.Contains(out, strings.TrimPrefix(want, "warning: ")) {
+			t.Errorf("missing %q in start or check: %s / %s", want, log.String(), out)
+		}
+	}
+	write := func() error {
+		return Do(a.Context(t.Context()), AsHandler(h), func(tx Tx) error { _, e := tx.Create("sailor", map[string]any{"n": "test"}); return e })
+	}
+	if err := write(); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("before: %v", err)
+	}
+	ask := via(model.WithActor(t.Context(), model.Actor{ID: "ann", Kind: KindPerson}), a)
+	post := func(path string, body any) string {
+		var headers []string
+		if strings.HasSuffix(path, "/activate") {
+			_, rec := ask("GET", strings.TrimSuffix(path, "/activate"), nil)
+			headers = []string{"If-Match", fmt.Sprintf(`"%.0f"`, defOfJSON(t, rec)["version"])}
+		}
+		code, b := ask("POST", path, body, headers...)
+		if code < 200 || code >= 300 {
+			t.Fatalf("%s: %d %s", path, code, b)
+		}
+		return defOfJSON(t, b)["id"].(string)
+	}
+	d := post("/decisions", map[string]any{"name": "sailors", "resource": "sailor"})
+	activate := func(entry string) {
+		v := post("/decision_versions", map[string]any{"decision_id": d, "table": defOfJSON(t, entry)["table"]})
+		post("/decisions/"+d+"/activate", map[string]any{"active_version_id": v})
+	}
+	activate(sailorTable)
+	if err := write(); err != nil {
+		t.Fatal(err)
+	}
+	return write, activate
+}
+
+func moduleBuild(t *testing.T, src string, vendor bool) string {
+	t.Helper()
+	d := t.TempDir()
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for f, content := range map[string]string{"go.mod": "module example.com/x\n\ngo 1.27.5\n\nrequire github.com/agentum-cloud/z0 v0.0.0\nreplace github.com/agentum-cloud/z0 => " + root + "\n", "main.go": src} {
+		if err := os.WriteFile(d+"/"+f, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Contains(src, "example.com/x/app") {
+		if err := os.Mkdir(d+"/app", 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(d+"/app/schema.go", []byte(`package app
+import "github.com/agentum-cloud/z0"
+type Note struct{ z0.Schema }
+func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text")} }`), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := generate.Generate(d + "/app/..."); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run := func(args ...string) (string, error) {
+		cmd := osexec.CommandContext(t.Context(), "go", args...)
+		cmd.Dir = d
+		cmd.Env = append(os.Environ(), "GOWORK=off")
+		b, e := cmd.CombinedOutput()
+		return string(b), e
+	}
+	if vendor {
+		if out, e := run("mod", "tidy"); e != nil {
+			t.Fatal(out, e)
+		}
+		if out, e := run("mod", "vendor"); e != nil {
+			t.Fatal(out, e)
+		}
+	}
+	mode := "-mod=mod"
+	if vendor {
+		mode = "-mod=vendor"
+	}
+	out, e := run("build", mode, ".")
+	if e == nil {
+		t.Error("program built")
+	}
+	return out
+}
+
+func TestAModuleOutsideZ0CannotNameTheDoor(t *testing.T) {
+	t.Parallel()
+	for _, vendor := range []bool{false, true} {
+		out := moduleBuild(t, `package main
+ import "github.com/agentum-cloud/z0/internal/platform"
+ func main(){_ = platform.Of(nil)}`, vendor)
+		if !strings.Contains(out, "use of internal package github.com/agentum-cloud/z0/internal/platform not allowed") {
+			t.Error(out)
+		}
+	}
+}
+
+func TestAProgramThatBringsARuleDoesNotBuild(t *testing.T) {
+	t.Parallel()
+	out := moduleBuild(t, `package main
+ import "github.com/agentum-cloud/z0"
+ import "example.com/x/app"
+ func main(){
+ _ = z0.WithSeed(nil)
+ _ = z0.Plugin{Seed:nil}
+ _ = app.Seed
+ }`, false)
+	for _, want := range []string{"undefined: z0.WithSeed", "unknown field Seed in struct literal of type z0.Plugin", "undefined: app.Seed"} {
+		if !strings.Contains(out, want) {
+			t.Error(out)
+		}
+	}
+}
+
+func TestAModulesTypeIsNotReplaced(t *testing.T) {
+	t.Parallel()
+	type Sailor struct{ ableSailor }
+	schemas := []Interface{Harbour{}, Sailor{}}
+	for _, cmd := range []string{"ddl", "check", "serve"} {
+		var out, err syncBuffer
+		if code := run(t.Context(), []string{cmd}, envOf(), nil, &out, &err, schemas, crew(nil, sailorTable)); code != 2 || !strings.Contains(err.String(), "embeds") || !strings.Contains(err.String(), "crew") || !strings.Contains(err.String(), "Sailor") ||
+			!strings.Contains(err.String(), "current version") || !strings.Contains(err.String(), "copy") || !strings.Contains(err.String(), "migrate lint -n 1") {
+			t.Errorf("%s: %d %s", cmd, code, err.String())
+		}
+	}
+}
+
+// Even a program in the same tree has no test fixtures outside go test.
+func TestANonTestCannotUseFixtures(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	root, err := os.Getwd()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(dir+"/go.mod", []byte("module github.com/agentum-cloud/z0/checkfixture\n\ngo 1.27.5\nrequire github.com/agentum-cloud/z0 v0.0.0\nreplace github.com/agentum-cloud/z0 => "+root+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	file := dir + "/main.go"
+	if err := os.WriteFile(file, []byte(`package main
+ import "github.com/agentum-cloud/z0/internal/platform"
+ func main(){platform.Fixture(nil)}`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd := osexec.CommandContext(t.Context(), "go", "run", "-mod=mod", ".")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "platform.Fixture is for tests alone") {
+		t.Errorf("%v: %s", err, out)
 	}
 }

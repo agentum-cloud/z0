@@ -52,7 +52,7 @@ z0.Run(schema.All,
 `go run . ddl | psql "$DATABASE_URL"` makes the whole database instead, with `APP_KEK` set.
 
 - **The rules of the accounts, the keys, the logins and the mail come with the modules:** ["The first tables"](#the-first-tables). You copy none of them.
-  An owner changes one as any other rule. To begin with a row more, give `z0.WithSeed` an entry marked `extend`; to say all of it yourself, a table of your own.
+  An owner changes one as any other rule.
 - **Who may use your own resources** is no part of the program: they are closed until an owner has chosen a rule for each ([policy.md](policy.md#the-first-policy)).
 - **An application that runs already** adds the lines too: the first start with them puts their tables in force ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). `Z0_OWNER`
   is an address of mail from then on. With an `Issuer` there is one step more: "The pages, added to an application that runs already", below.
@@ -66,17 +66,16 @@ z0.Run(schema.All,
 
 `examples/identity` is the whole of it in one file, with z0 UI.
 
-**The pages, added to an application that runs already.** With an `Issuer` people sign up through a client, and a client is a record of the seed, which only the first install of an application makes.
-So an owner makes one, in person: the module's first table of `oauth_client` lets them.
+**The pages, added to an application that runs already.** Give `identity.New` the option `identity.WithOwnClient("web")` and give `id.MailText` the same id.
+The provider makes the client on start. An owner puts `identity_invitation` in force, a draft when the module is added.
+Without it invitations are mailed and accepted, and one that nobody answers is never marked `expired`.
 
-After that start the owner chooses a password ("The first people", below), signs in with `POST /auth/login`, and sends `POST /oauth_clients`:
+An owner who wants a separate client for another program signs in with `POST /auth/login` and sends `POST /oauth_clients`.
+Here anyone may sign up through Notes. Choose `closed` to admit nobody new. The answer gives its `client_id`.
 
 ```json
 {"name": "Notes", "redirect_uris": ["https://app.example.com/cb"], "allowed_scopes": "openid", "signup_mode": "open"}
 ```
-
-The answer has the `client_id`, which a sign-up names and `id.MailText` and `identity.WithPagesClient` are given in the next deploy. Then the owner puts the flow `identity_invitation` in force, a draft here as every seed flow of a plugin that is
-added: without it invitations are mailed and accepted, and one that nobody answers is never marked `expired`.
 
 **The first people.** No command makes a user, and nothing should write the module's tables by SQL.
 
@@ -87,23 +86,11 @@ added: without it invitations are mailed and accepted, and one that nobody answe
    the same `email` and `purpose`, and a `password`. Until the owner has done it, every start logs a warning.
 3. The others come by an invitation of the owner, or sign up where that is open: "Create an account" on the sign-in page, or `POST /auth/signup`, then `POST /auth/otp/verify` with the purpose `verify`.
 
-### Several people from the first start
+### Inviting more people
 
-Give their invitations to `z0.WithSeed`. In what `z0 init` makes they are a file `people.go`, and `main.go` gets `z0.WithSeed([]byte(people))` beside `z0.WithSeed(d.client())`.
-The first start makes them, and each person gets the mail with the link:
-
-```go
-package main
-
-const people = `[{"name": "the-deploy-invites", "resource": "invitation", "extend": true, "table": {"rows": [
-  {"key": "the-deploy-invites", "then": {"effect": "allow"}, "when": {"all": [
-    {"field": "$request.handler", "eq": "identity"}, {"field": "$request.action", "eq": "create"}]}}]}},
- {"name": "invite-bob", "resource": "invitation", "record": {"email": "bob@example.test"}},
- {"name": "invite-cy", "resource": "invitation", "record": {"email": "cy@example.test"}}]`
-```
-
-- **Only the first start on a database reads them.** Whoever comes later, and whoever let the seven days pass, is invited by the owner.
-- **The seed cannot say what somebody is**: a team or a role is a record that names the id of the person, and there is none before the accept. The owner makes it then.
+The owner opens **Invitations**, chooses **New invitation**, gives an address and presses **Send the invitation**.
+Repeat for each person. Each follows the link in the mail and chooses a password.
+Once a person accepts, they have an id that a team or role can name.
 
 ## The flows
 
@@ -248,7 +235,7 @@ A **session** is the family of tokens one login made; a refresh stays in it. It 
 
 Nothing about the client is kept, no address and no user agent, so there is no personal data to list. A label for a device, by which a person would recognise a lost laptop, is a later addition.
 
-**Reading them.** `GET /sessions` and `GET /sessions/{id}` are core's list and get of the resource `session`; the Prefix is not in the path. The row `read-own` of the seed shows a person their own.
+**Reading them.** `GET /sessions` and `GET /sessions/{id}` are core's list and get of the resource `session`; the Prefix is not in the path. The row `read-own` of the first table shows a person their own.
 
 | Field | What it says |
 |---|---|
@@ -403,7 +390,7 @@ To let a person consent to one that registered itself, that an agent or a key ma
 
 An admin ends a person's API keys and consents with the delete the API already has: `DELETE /api_keys/{id}` and `DELETE /oauth_grants/{id}`, judged by the rows like any other write, never by code.
 
-**Who may is a row of yours**, in an entry that extends the table of `api_key` and one that extends `oauth_grant`. Let it name who, for example by an input that counts the admin's own membership resource.
+**Who may is a row of yours**, in the tables of `api_key` and `oauth_grant`. Let it name who, for example by an input that counts the admin's own membership resource.
 Let it name a direct actor too ([the direct row](policy-reference.md#the-direct-row)), on every row that lets a delete of a credential through.
 Then a token issued to an OAuth client for the admin ends nothing of another person's.
 
@@ -502,7 +489,7 @@ It is true for an agent that acts for the owner and for an API key of the owner'
 
 A program that holds a forgotten key of the owner's then invites nobody and locks nobody out.
 
-If your AI is to invite people, say so with a row of its own, which names the kind and the agent and nothing more. It goes in an entry that extends the table of `invitation`:
+If your AI is to invite people, say so with a row of its own, which names the kind and the agent and nothing more. It goes in the table of `invitation`:
 
 ```json
 {"key": "assistant-invites", "when": {"all": [
@@ -521,7 +508,7 @@ From the commit every verifier refuses the user's tokens (`u.deleted_at IS NULL`
 **Each kind needs a row that lets the deleter end it.** Each live session record, link, key and grant is deleted by its own delete, as the same actor, in the same transaction.
 The rows of its own resource judge it, and it has its own Hook, audit row and outbox row. The actor is the deleter, never the handler.
 
-- **`session` and `login_identity`**: the module's seed has the row, the rule `ends-with-user`. Its input `user_live` counts the live users the record names, and the row allows a `delete` when it is 0.
+- **`session` and `login_identity`**: the module's first table has the row, the rule `ends-with-user`. Its input `user_live` counts the live users the record names, and the row allows a `delete` when it is 0.
   While the user lives it opens nothing.
 - **`api_key`, `oauth_grant` and the delete of the user itself**: no row of the module allows these, and the app adds the rows.
   Whoever may delete a user may delete these too, or use the same input and row.
@@ -537,7 +524,7 @@ A refused child is a 409 `referenced`, and the user stays, with everything of th
 A user with thousands of sessions, links, keys and grants is deleted in one transaction.
 
 **The module's own tables** (`token`, `otp`, `mfa`, `recovery`, `password`) are Private children of the user, of a session record, a grant and a client, by `Cascade()` edges.
-The delete of the parent ends them in one statement, judged once by their tables; the module's seed allows the delete.
+The delete of the parent ends them in one statement, judged once by their tables; the module's first table allows the delete.
 
 **Session records with no live login** are deleted by the hourly prune, once the family has lapsed. A record lives as long as its login family:
 each refresh raises its `expires_at` to the end of the new refresh token, in the refresh's own transaction. So the prune never ends a family that refreshes still.
@@ -848,7 +835,7 @@ curl https://lan-shop.example.app/.well-known/webauthn
 **3. Change `PUBLIC_URL`** to the new address, by a release as any other. Everything but the passkeys is of one address:
 
 - **People** sign in once at the new one: a browser sends its cookie to the old address alone. The session itself goes on for whoever brings the cookie along. To end them all: ["The sessions"](#the-sessions).
-- **The client `web`** of what `z0 init` makes keeps the old address among its `redirect_uris`, for a record of the seed is made once. Step 3 of ["Take over"](operating.md#take-over-a-running-application) has the statement that changes it.
+- **The client `web`** of what `z0 init` makes keeps the old address among its `redirect_uris`, for the client is made once. Step 3 of ["Take over"](operating.md#take-over-a-running-application) has the statement that changes it.
 - **API keys** stop at that moment, those of a till or a nightly import too: 401. Make each anew right after the switch, and put it into its program.
 - **Connected apps** are connected again.
 
@@ -927,7 +914,7 @@ The paths are `POST /login` and `/otp/verify`, the second step (`/login/mfa` and
 
 The module declares those five methods to core (`Plugin.LoginMethods`), so a row that names another is refused at save.
 
-**The first table** is the module's (`m.Plugin()` seeds it): every create allowed, and a delete of a session whose `user` is the actor.
+**The first table** is the module's (`m.Plugin()` brings it): every create allowed, and a delete of a session whose `user` is the actor.
 `identity.Session` belongs in the resources beside `User`; `m.Resources()` lists it.
 
 **The record of a login** is written by the module as the handler `identity`: a create of `session` with no actor, no kind and no `amr`.
@@ -935,9 +922,9 @@ The module declares those five methods to core (`Plugin.LoginMethods`), so a row
 - The start refuses an app whose table has no row for it: `identity-writes-session`, `$request.handler` is `identity` and the action `create`, before any deny row.
 - A deny row must be FALSE for that write, as a deny row fires unless its condition is false. Name `$actor.present` true (or the kind `person`) in it.
 
-**To tighten it** write a new version of that table. A seed is a first table only, and `WithSeed` may not name `session` a second time.
-When the module's seed changes in a later release, the start saves the new table as a draft of the same decision, for the owners to read and activate.
-It never replaces the version in force ([policy-reference.md](policy-reference.md), "Seed flows").
+**To tighten it** an owner writes a new version of that table.
+When the module's table changes in a later release, the start saves the new table as a draft of the same decision, for the owners to read and activate.
+It never replaces the version in force ([policy-reference.md](policy-reference.md)).
 
 To require MFA of every person, deny `kind eq person` and `amr lacks mfa`:
 
@@ -990,7 +977,7 @@ Begin such a row with `{"field": "client_id", "ne": null}`, or the missing field
 
 #### Ending a session is a delete
 
-Who may end a session is the delete row of this table: the account page's `POST /account/end`, and `DELETE /sessions/{id}`. Its `$old` is the record (`user_id`, `kind`, `auth_time`). The shipped seed lets:
+Who may end a session is the delete row of this table: the account page's `POST /account/end`, and `DELETE /sessions/{id}`. Its `$old` is the record (`user_id`, `kind`, `auth_time`). The first table lets:
 
 - a person end their own: `user_id eq $actor.id`, as their `read-own` and `end-own` rows name it;
 - the module end a lapsed record: `module-ends-sessions`, for Prune;
@@ -1225,7 +1212,7 @@ The plugin's handler gives it to your `mail.Transport`, `func(ctx, mail.Message)
 | `expires_in` | `ExpiresIn` | the time left at the delivery: what the writer gave, less the time since the create, rounded up to a second. A code that has run out by a late retry is dropped, never mailed |
 | `locale` | `Locale` | the `Accept-Language` of the request parsed as BCP 47 tags, best first, at most 100 bytes. A header that is not a list of tags gives no locale: the app's default |
 
-List the plugin and seed its two rows (see "The rows the module needs"). With no plugin nothing is sent and no one can verify.
+List the plugin with its two rows (see "The rows the module needs"). With no plugin nothing is sent and no one can verify.
 An administrator turns it off with the setting `mail.send.enabled`: a message is then dropped and its code wiped, never held.
 
 ### The messages
@@ -1298,7 +1285,7 @@ A first sign-in never makes an account by itself: a token of another provider th
 
 **A client that an admin or the deploy makes without one is `invitation_only`.** Nothing else is guessed: no purpose of a client (a browser app, a machine, a partner) maps to a mode, and `open` is always somebody's word.
 
-- That is of a create, through the API and by a seed record. **A `PUT` that leaves the member out leaves the client with no mode**, whatever it had, and nobody joins through it any more: use `PATCH` to change something else of a client.
+- That is of a create, through the API or by the module. **A `PUT` that leaves the member out leaves the client with no mode**, whatever it had, and nobody joins through it any more: use `PATCH` to change something else of a client.
 - A machine client has one too: say `closed` in its record.
 - Clearing the mode (`null`, "Not given" on the screen) leaves a client that admits nothing, as `closed` does.
 - **A registered client** (RFC 7591) has none, whatever its body says (the member is not read), and so has a client known by a metadata document (it has no row). Both doors refuse them.
@@ -1311,7 +1298,7 @@ The first table of `oauth_client` lets an owner read the clients (`owners-read-c
 - change who may join through any, and its name (`owners-change-clients`);
 - change the addresses it returns to and its scopes (`owners-change-addresses`), but not of one of the deploy, nor of a `trusted` one: nobody is asked before that one gets a code.
 
-What goes past that, and a secret, is for a row of yours, in an entry that extends the table. An application that runs already has the new table as a draft.
+What goes past that, and a secret, is for a row of yours, in the table. An application that runs already has the new table as a draft.
 
 **A second app, from "New app" to the first sign-in.** Lan's shop has an app for whoever delivers, made by somebody else:
 
@@ -1326,7 +1313,7 @@ What goes past that, and a secret, is for a row of yours, in an entry that exten
 9. The app has his ID token, and an access token of the kind `agent`: at the API it may do what your rows let an assistant do for him.
 10. When Lan gives the app another address later, Minh is asked once more ("When consent is asked again", below).
 
-**At the pages of your application** (z0 UI) a person comes through the client that `identity.WithPagesClient` names. While it is `open`, the sign-in page has "Create an account" ("The pages of your application", below).
+**At the pages of your application** (z0 UI) a person comes through the client that `identity.WithOwnClient` or `identity.WithPagesClient` names. While it is `open`, the sign-in page has "Create an account" ("The pages of your application", below).
 Name the client that `id.MailText` is given. With none named nobody makes an account there, whatever the clients say. In a sign-in for an authorization request it is the client of the request.
 
 **Who may write it** is for the rows of `oauth_client`, as for any other field of a client. **It is the field that widens a client the most: `open` lets anyone make an account.**
@@ -1412,7 +1399,7 @@ The inviter makes `POST /invitations {"email": ...}`, or in z0 UI a record of th
 - **To invite again** is to revoke (`POST /invitations/{id}/revoke`, which clears the digest) and create: a new record and a new token. A delete does not revoke, and a record that was deleted is not restored.
 - The create is `422` when no mail plugin is listed. Its answer does not depend on whether the address has a user.
 - **While nobody can join, nobody is invited**: the create is `422 hook_refused`, with `nobody_may_join` in its `errors`, where the client given to `id.MailText` is `closed`, or has no mode, and it says to choose who may join first ([the modes](#sign-up-modes-of-a-client)).
-  An invitation of before stays `pending`. Its link says that nobody can join at the moment and that it is not used up, and it works again, until its end, as soon as the mode admits it. What the seed of a deploy invites is made all the same, and its mail waits for the mode.
+  An invitation of before stays `pending`. Its link says that nobody can join at the moment and that it is not used up, and it works again, until its end, as soon as the mode admits it.
   Whoever may not invite gets the 403 of your rows, whatever the mode is.
 
 **The mail says who invites**: the name of the one who made the invitation (a field `name` of your `User`), or their address. Whoever is invited is nobody yet, so the module asks your rows for the inviter's record as the invitation itself:
@@ -1423,7 +1410,7 @@ an actor whose id is that of the invitation, of the kind `unknown` and with no t
 
 A name is said only when it is words: one with an address, a digit, a line break or a mark of HTML in it gives way to the address.
 
-**Who invites.** The owners read the invitations, and create and revoke one in person (`owner-reads-invitations`, `owner-invites`). Whoever else may is a row of yours, in an entry that extends the table of `invitation`.
+**Who invites.** The owners read the invitations, and create and revoke one in person (`owner-reads-invitations`, `owner-invites`). Whoever else may is a row of yours, in the table of `invitation`.
 
 - `send` is judged by rows like any action, and the module's table gives it to the module. **A row of yours that admits every principal on `invitation` admits it too**, so scope your rows to the people they name.
 - `accept` is the module's alone, so core's `POST /invitations/{id}/accept` is a 403 whatever the table says.
@@ -1436,7 +1423,7 @@ A name is said only when it is words: one with an address, a digit, a line break
 - **The clear token** is the Secret `code` of the mail record and nowhere else: not in an answer, an event, an audit row or a log, and no API or data path reads it. The mail handler wipes it at the delivery.
   Go the app trusts, a `Do` with `Tx.Get` or a Hook's reader, sees the column raw, as it sees any.
 
-**The flow ends it.** The seed flow `identity_invitation` waits for the status to leave `pending` until `expires_at`, and marks the invitation `expired` at the deadline. It reads and expires an invitation and writes no mail.
+**The flow ends it.** The flow `identity_invitation` waits for the status to leave `pending` until `expires_at`, and marks the invitation `expired` at the deadline. It reads and expires an invitation and writes no mail.
 
 **An application of v0.7.0 that upgrades** has a flow that mails, and two drafts wait for its owner. Put them in force in this order:
 
@@ -1689,9 +1676,13 @@ No script runs but one, allowed by its hash (see "Passkeys"): the passkey ceremo
 
 The consent page shows, in this order: the client's host and the host of the redirect address, then its name, the scopes in words, the resource, and what the token will be.
 
-**A scope in words** is what it lets, by the name your application gives the resource, with the exact scopes behind it: "read your invoices (invoices:list invoices:read)", "use “Approve” on your invoices (invoices:approve)".
+**A scope in words** is what it lets, by the name your application gives the resource, such as "read your invoices" and "use “Approve” on your invoices". The exact scopes stand under "The exact names", which is closed at first (`Page.Names` in a page of your own).
 
 - The name is the title of the list in z0 UI: the `Comment() string` of the resource where that can be one, else its plural. A sentence is none, nor what is over 60 characters or begins with "a", "an", "the" or "your".
+- **What only reads comes first**, then what tries and what saves a draft, and last what changes something or puts it in force.
+- **The rules and the flows have words of their own**, the same for everybody: "read the rules of Shop", "try the rules of Shop", "write drafts of rules for Shop", "change the rules of Shop", "put rules in force, which decides who may do what in Shop", and the same of the flows.
+  A rule and its versions are one thing there. What is saved of either counts for nothing before somebody puts it in force.
+  The page names what can only be drafted, a rule, a flow or both. For rules it says "It cannot put a rule in force: only you can", and to who is no owner "It cannot put a rule in force" (`Page.Limit`).
 - A scope that nothing explains stays as it is: one that a resource adds with `Scopes()`, and `routes:<ID>` of a route.
 - So does one of a resource that the person may not list, asked of the rules when the page is shown: the page names nothing that your application would not show them.
 - "Connected apps" on the page of the account says the same words.
@@ -1735,7 +1726,7 @@ A client is a record of the resource `oauth_clients` (`OAuthClient`). Who may re
 - **by an admin's rows, through the API**: public, never trusted, with PKCE. The shipped row `register` judges `token_endpoint_auth_method` `none`, PKCE, no `resource`, no `actor_id`, not `trusted`, and an `agent` or `service` ceiling.
   What a person makes by it, people may then consent to at the kind `agent`, whoever that person is, and the page says that nobody has checked it. A table of `oauth_grant` of yours can be narrower;
 - **by a person, through the API**, when it is a confidential client;
-- **by the deploy**, as a seed record: "Static clients are seed records", below.
+- **by the module**, for the application’s own pages, below.
 
 **Scopes.** The Hook refuses a scope outside that list (`unknown_scope`), and an issued token never carries one.
 A client that asks for no scope gets every scope it may have, `offline_access` included, and the consent page lists them all.
@@ -1751,6 +1742,14 @@ It has no fragment, and no response parameter (`code`, `state`, `error`, ...) in
 The private-use scheme departs from the MCP security considerations, by decision. They say every redirect address MUST be `localhost` or https, and point to OAuth 2.1 §1.5, which allows a native app's private-use scheme.
 RFC 8252 §7 says an authorization server MUST offer all three kinds.
 Any program of the machine can claim the scheme, **so a client on it is never taken for identified and is asked every time**.
+
+**The client of an AI on the person's own machine.** An owner [makes one](mcp.md#an-ai-that-operates-an-application) in the application.
+A new application has none. The consent page says what it asks for and gives the exact names too.
+
+- Allow only what you started. Any program on your device could take the reply. Never send anyone the address you come to after Allow.
+- Scopes limit what it can ask for. The rows judge each call by who the person is then. Before making someone an owner, have them check **Connected apps**.
+- Even `decisions:evaluate` can reveal data, for example a count of invoices. Leave it out unless needed.
+- Disconnect, a new password or a reset of the second factor ends the consent.
 
 ### The secret of a client
 
@@ -1772,9 +1771,9 @@ What to know:
 - The create reads the client as the writer would, judged by the rows of `oauth_client`. A person who may not get a client cannot make its secret, and is told what an unknown client is told (422).
 - A public, dynamic or CIMD client has no row, so core's purge of a pending row never reaches a client.
 - The secret was a column of `oauth_clients` once: `migrate diff` writes the change of the schema, and there is no data migration.
-- **The deploy holds no secret.** The first install needs the row of `oauth_client` for the module's create in the seed, and the start needs none for `oauth_client_secret`.
+- **The deploy holds no secret.** The first install needs the row of `oauth_client` for the module's own client, and the start needs none for `oauth_client_secret`.
 
-### Four values only the deploy gives
+### Four values that widen a client
 
 These widen a client past what any registrant should give it:
 
@@ -1786,7 +1785,7 @@ These widen a client past what any registrant should give it:
 | a `signup_mode` that is not `closed` | a client through which anyone, or an invited person, may make an account: "Sign-up modes of a client" |
 
 The rows judge them, not the Hook. The shipped `register` row admits a create with `trusted` false, `pkce_required` true, `signup_mode` closed and an `agent` or `service` ceiling, and an admin's row lists the `fields` a patch may change.
-The deploy gives them in the seed record of a static client, and an admin's row sets them through the API (the command `z0identity client add|set` is gone).
+An admin's row sets them through the API (the command `z0identity client add|set` is gone).
 
 A public client (no secret) is never stored with PKCE off.
 
@@ -1816,7 +1815,7 @@ At most one grant of a user for a client and a resource is live: the unique inde
 
 - **A person for themselves:** the module's first table of `oauth_grant` lets them, at the kind `person`.
 - **At the kind `agent`**, which a client of that ceiling asks for: the same table lets them where the client was added by the deploy (its `source` is `static`), or through the API by an owner or a person whom your table of `oauth_client` lets, themselves (`identity-writes-agent-grant`).
-  A client that registered itself, one that an agent, a key or a program made and one known by a document need a row of yours (`agent-consents` of `examples/erp/z0/app/seed/identity.json`), and so does an application whose table is of before this row.
+  A client that registered itself, one that an agent, a key or a program made and one known by a document need a row of yours, which lets the module `create` and `widen` the grant whose `actor_id` is `$actor.id` at the kind `agent`, and so does an application whose table is of before this row.
 - **At the kind `service`:** closed until an app writes the row. A client whose ceiling is `service` is asked as a service, and those rows have none for that kind, so it gets no grant and no code.
 - **An application with no rule for the grants** asks nobody and so issues nothing, a trusted client included.
 
@@ -1934,35 +1933,17 @@ The three public caps are above.
 
 The last three are 256 random bits each, base64url.
 
-### Static clients are seed records
+### The client of the application's own pages
 
-A client the deploy wants from the first install, such as a single-page application of its own, is an entry of the seed document given to `z0.WithSeed`:
+Give `identity.New` the option `identity.WithOwnClient("web")` with an `Issuer`. The id has 1 to 64 letters (ASCII), digits, hyphens or underscores.
+It also names the client of the pages, as `WithPagesClient` does. Give just `WithPagesClient` to use an existing client without making one.
 
-```json
-{"name": "web", "resource": "oauth_client", "record": {
-  "client_id": "web", "source": "static", "name": "Web", "redirect_uris": ["https://app.example.com/cb"],
-  "allowed_scopes": "openid notes:read", "signup_mode": "closed"}}
-```
+On start the provider makes the client once, through the Hook and the rules in force for `identity`.
+If the create is refused, the application cannot start. A later start leaves a changed or soft-deleted client alone. If `z0.data.erase_after@oauth_client` erases its row, the next start makes it again, by invitation only.
 
-**It is made once**, at the first install: the declaration of the start, when no decision table ever was.
-
-- A client changed or deleted since stays as it is.
-- **A record added to the seed by a later release is not made**: a seed record is first-install data. Each later start logs one line naming every record of the seed as such. Make the client through the API.
-
-**A confidential client has no secret in its record.** The deploy holds none: a person whose row allows it makes it with `POST /oauth_client_secrets` (shown once) and replaces it with `regenerate`.
-
-**Who judges it.** It is made in the declaration's transaction, as the handler (`$request.handler` is `identity`), and judged by the app's own tables of the same seed, never by the live ones.
-So the seed holds the row that admits the handler's create of an `oauth_client` (`module-keeps-clients` of the module's first table).
-A record the rows or the Hook refuse, one with a mode that is none for example, stops the install and names the entry.
-
-**What a record may name.**
-
-- It names `client_id` and `source` `static`: the Hook admits those values to the handler alone.
-- It names no other record, so a client with an `actor_id` (a machine) is made through the API.
-- One that names a Secret or Digest field is refused at the start (exit 2): the seed holds no secret.
-
-**Which plugin makes it.** The one that declares the resource in its `Schemas`, never a plugin that only reads it. The module's `Plugin` declares `Resources()`;
-an app that lists a type of them, or declares its own `User` that embeds `identity.User`, replaces it.
+The provider sets the name of the application and the redirect address `Issuer` followed by the prefix of the pages.
+It is public, with PKCE and consent, the scope `openid`, a `person` ceiling and `invitation_only`.
+An owner changes who may join in the application. Give other programs their own client through the API.
 
 ### The forms of `/token`, `/revoke` and `/introspect`
 
@@ -2026,7 +2007,7 @@ Discovery names `revocation_endpoint` and `revocation_endpoint_auth_methods_supp
 
 A third-party resource server asks the provider about the tokens it is given.
 
-1. The deploy registers it as a confidential client with its address, the member `resource`: as a seed record, or through the API (the command `z0identity client add --resource` is gone). An admin makes its secret.
+1. The deploy registers it as a confidential client with its address, the member `resource`: through the API (the command `z0identity client add --resource` is gone). An admin makes its secret.
 2. A client of the application asks `/authorize` with `resource=` that address, exactly, byte for byte. The token is for it alone: this server's API refuses it.
 3. The resource server sends the token to `POST /introspect`, a form with one `token`.
 
@@ -2192,7 +2173,7 @@ It is signed after the transaction commits: a signing failure ends the family an
 - A refresh's ID token carries `sid` only while that session is live and lists the client.
 - After a logout or an idle end the refresh still works (a client's refresh token needs `offline_access`, which a logout keeps), and its ID token has no `sid`.
 
-**A client made before this release has no `openid` in its allowed scopes**, so it gets no ID token and no `/userinfo` until an admin adds it: the field `allowed_scopes` of the client through the clients API, or the scopes of its seed record.
+**A client made before this release has no `openid` in its allowed scopes**, so it gets no ID token and no `/userinfo` until an admin adds it: the field `allowed_scopes` of the client through the clients API.
 Until then `openid` is treated like any scope the client may not have:
 
 - it is left out of what is granted and the other scopes go on;
@@ -2248,7 +2229,7 @@ but `prompt`, `max_age` and `id_token_hint` still decide how the user is asked: 
 
 - **`login_required`** is for a user who is not signed in, or whose login is not the one the request allows, at any step. A login that ages past `max_age` in the code transaction is `login_required` too, never the login page.
 - **`consent_required`** is for one who has not consented.
-- They are redirected to the registered address (with `state` and `iss`) **only when the user is signed in, or the client is one the deploy declared (`source` static: a seed record) or marked `trusted`** (RFC 9700 4.11.2).
+- They are redirected to the registered address (with `state` and `iss`) **only when the user is signed in, or the client is one the deploy declared (`source` static) or marked `trusted`** (RFC 9700 4.11.2).
   A client made through the API, by dynamic registration or by a client metadata document may register any https address. For a visitor who is nobody and such a client the answer is an error page and never a redirect.
 - So the OpenID conformance client must be a static or a trusted client: its Basic plan expects `login_required` at its address when nobody is signed in.
 
@@ -2404,7 +2385,7 @@ The renewal in a hidden iframe (`prompt=none`) needs the provider's session cook
   The `id_token_hint` and `state` are then in the URL, as in any `GET`: in the browser history and in the request logs of the server and its proxies. The hint names the user by `sub`; it holds no address or profile.
 - **Registering the addresses:** `post_logout_redirect_uris`, at most 10, judged as `redirect_uris` are: https, a private-use scheme of a native application such as `com.example.app:/out`, or http for a loopback host and only for a confidential client.
   A `web` client has https only, and none has a `state` in its query.
-  It is a member of `OAuthClient` (the API), of a dynamic registration, of a client metadata document, and of the record of a static client (a seed record).
+  It is a member of `OAuthClient` (the API), of a dynamic registration, of a client metadata document, and of the record of a static client.
 - **Rotating a key during a conformance run.** Nothing bypasses the horizon of the signing keys: the command `z0identity key add-next --jwks-max-age 0s` and its override are gone.
   1. Set `identity.signing_key.jwks_max_age` low, as the conformance app does in its settings. After a lowering, `rotate` refuses (`ErrKeyNotPublished`) until the horizon passes.
   2. Make the next key with `POST /signing_keys` and wait the published time.
@@ -2629,10 +2610,11 @@ A host with letters beyond ASCII is in its `xn--` form, so that a look-alike doe
 
 - **It says that the client made itself known** when it did: it registered itself, is a document, or was created through the API by anybody but an owner in person.
   Of one of the deploy or of an owner it says that whoever runs the application added it.
-- **It says that another program on the device could pose as the application** when every redirect address of such a client is a loopback or a private-use one (MCP security considerations, "Localhost Redirect URI Risks").
+- **It says that another program on the device could pose as the application** when every redirect address of a client is a loopback or a private-use one (MCP security considerations, "Localhost Redirect URI Risks").
+  It says so of one that the deploy or an owner added too: whoever added it, the address is any program's. And it says never to send anybody the address one comes to after Allow, for the code is in it.
 - **A consent is reused without a page only when the identity of the client is proven** (see above): a client with an https redirect address counts, loopback and private-use ones do not.
 
-**The `source` of a client.** The module writes `api` for one made through the API, whatever the request says. Only a client the deploy declared (a seed record) is `static` and presented as the deploy's.
+**The `source` of a client.** The module writes `api` for one made through the API, whatever the request says. Only a client the deploy declared is `static` and presented as the deploy's.
 An `api` client is not counted by the registration caps and not pruned when unused. Its owner is an authenticated user and the rows say who may create one, so a limit on how many clients a person owns is a policy matter.
 
 **Its name** is only a name, escaped like every value. A name is refused in a registration (`invalid_client_metadata`) and in a document (the client is invalid) when it holds a character that can reorder or hide what the page shows:
@@ -2790,8 +2772,8 @@ A deleted key stays revoked: `APIKey` is `NoRestore` (no restore route, scope or
 
 The login identity of an account is the module's. No create, update or patch through the API sets one of these members, whatever the rows say: the person's, an agent's acting for them, a flow step's, or a `z0.Do` of the app's own code.
 
-- `email`, `person`, `email_verified_at`, `disabled_at`, `credentials_changed_at`, `sessions_valid_after` and `factors_reset_at` are `Immutable` members of `User`: 400 `immutable`.
-- `external_id` and `mfa_confirmed_at` are `HookSet`: 400 `generated`.
+- `email`, `person`, `email_verified_at` and `credentials_changed_at` are `Immutable` members of `User`.
+- `disabled_at`, `sessions_valid_after` and `factors_reset_at` are `HookSet`. The database keeps `mfa_confirmed_at`.
 
 **How each changes instead:**
 
@@ -2812,7 +2794,7 @@ The marks of `disable`, `end_sessions` and `reset_factors` are written at their 
 
 **An app extends `User` by embedding `identity.User`**, which keeps the Hook and the members above. A member an application adds to `User` is open to the rows.
 
-- **An app that declares its own `Hook` method on that type must call `identity.User{}.Hook()` and return its error.** It still runs inside the handler's actions, so it can do no more than `CreateUser` does.
+- **The module’s Hook runs first.** If it refuses a write, the application’s Hook never sees it. No other type of the module can be replaced.
 - There is no start probe of the Hook: the `Immutable` members and `Only` keep the handler's writes whatever a Hook of the app does.
 
 ### The last live owner
@@ -2848,16 +2830,8 @@ adds the module later ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). `
 | `oauth_client_secret`, `signing_key`, `client_metadata` | nothing | nothing | keeps them |
 | `mail` | nothing | nothing | any module of the program writes one; no flow |
 
-An invitation sees who made it, for its mail ([Invitations](#invitations)). Nobody deletes a user, registers a client from outside or gives one a secret, and no agent consents for its person, until you say who may:
-
-```json
-[{"name": "helpdesk", "resource": "user", "extend": true, "table": {"rows": [
-  {"key": "helpdesk-reads", "then": {"effect": "allow", "fields": ["email", "disabled_at"]}, "when": {"all": [
-    {"field": "$request.action", "in": ["get", "list"]}, {"field": "$actor.id", "eq": "<the id of a user>"}]}}]}}]
-```
-
-An entry marked `extend` adds rows, and a deny row of it refuses what a row of the module allows. A table without the mark takes the place of the module's whole, rows for the module's own work
-included: "The rows the module needs" lists those. In an application that runs, a change of either kind is a draft for an owner to put in force.
+An invitation sees who made it, for its mail ([Invitations](#invitations)). Nobody deletes a user, registers a client from outside or gives one a secret, and no agent consents for its person, until an owner chooses.
+An owner changes a table in the running application. A version holds the whole table, including the rows the module needs.
 
 ## The rows the module needs
 
@@ -2942,13 +2916,13 @@ The create is the module's alone (`Only`), so no row lets a person or an agent m
 
 **`admin-writes-clients`.** The get is needed: who cannot read a client can neither see the `client_id` it was given nor make its secret.
 It names the admin by data (the id of a person; in an app, the owner or a group or role read from rows), never by an actor name: no row grants rights to a name such as `cli`.
-A client the deploy needs is a seed record ("Static clients are seed records"): the module makes it as itself at the first install, so the seed holds the row that admits the module's create of `oauth_client`.
+The module makes its own client as itself, so the table must let it create an `oauth_client`.
 
 **`identity-reads-clients`.** The module reads a client's row for the consent (the check of the grant's edge `oauth_client_id`) and the account page: a `Need` of `OpGet`, so the start of a provider refuses to run without it.
 
-**`client-names`** is in `examples/erp/z0/app/seed/identity.json` (the fields `name`, `client_id`, `source`).
+**`client-names`** is a row of yours on `oauth_client`: a person may `get` one, and sees its `name`, `client_id` and `source` (the row's `fields`).
 It lets `GET /oauth_grants?expand=oauth_client` and the account page show the name of the client a person consented to.
-The module's first table does not have it, so the list shows the client id only: add it to `oauth_client` by an entry that extends the table.
+The module's first table does not have it, so the list shows the client id only.
 
 ### There is no operator
 
@@ -2957,7 +2931,7 @@ Nothing writes outside the engine. The command `z0identity`, the principal `cli`
 | For | Use |
 |---|---|
 | the first user | the owner the deploy declares (below) |
-| a client | an admin's rows through the API, or a seed record of the deploy |
+| a client | an admin's rows through the API, or `WithOwnClient` for the application’s own pages |
 | a lost second factor, the end of a person's sessions, a disable and an enable | the four actions `reset_factors`, `end_sessions`, `disable` and `enable` of `user`: see "The four actions on a user" above. An app with no row has them closed |
 | an invitation | the resource `invitation` (see "Invitations") |
 
@@ -3163,7 +3137,7 @@ Two deny rows, for a consent given with a password alone and for a login older t
 None of the module's settings is marked for approval in Go: which keys need a second person is a row of the app's decision table ([settings.md](settings.md), "A change that needs approval").
 
 **The row** is a deny row on `setting` that refuses a write of these keys that cites no approved request, so a client asks for approval and a person votes.
-The row `needs-approval` of `examples/settings-approval/policy/seed.json`, with its input `votes`, is one, for an entry that extends the table of `setting`. Put the keys in the `in` of its `base` atom.
+The row `needs-approval` of [settings.md](settings.md#a-change-that-needs-approval), with its input `votes`, is one, for a new version of the table of `setting`. Put the keys in the `in` of its `base` atom.
 
 **The keys an app would protect** open the door wider or weaken a limit when changed:
 

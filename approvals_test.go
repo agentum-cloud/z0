@@ -910,13 +910,12 @@ func TestAnActivationAskedByNoPersonWaitsForAPerson(t *testing.T) {
 	}
 }
 
-// The same rows over /mcp, where whoever signs in is an agent, and in a handler: its write as itself and for an agent are refused though a row of
-// the app admits them, and the one for a person in person is as it was.
+// The same rows over /mcp, where whoever signs in is an agent, and in a handler: its write is refused whoever it is for, though a row of the app admits it.
 func TestNoRoadGoesRoundThePersonWhoConfirms(t *testing.T) {
 	t.Parallel()
 	h, reg := plugHandler(Handler{Name: "helper"})
-	admits := WithSeed([]byte(`[{"name":"helper-decisions","resource":"decision","extend":true,"table":{"rows":[
-		{"key":"helper","when":{"all":[{"field":"$request.handler","eq":"helper"},{"field":"$request.action","in":["get","activate"]}]},"then":{"effect":"allow"}}]}}]`))
+	admits := seedOf(coreWithRows(t, `{"name":"helper-decisions","resource":"decision","table":{"rows":[
+		{"key":"helper","when":{"all":[{"field":"$request.handler","eq":"helper"},{"field":"$request.action","in":["get","activate"]}]},"then":{"effect":"allow"}}]}}`))
 	f := ownedApp(t, apBoth, reg, admits)
 	ts := httptest.NewServer(f.a)
 	after(t, ts.Close)
@@ -948,23 +947,23 @@ func TestNoRoadGoesRoundThePersonWhoConfirms(t *testing.T) {
 	v = f.make(apCarol, "/decision_versions", `{"decision_id":"`+d+`","table":`+emptyTable+`}`)
 	alice := Principal{Actor: "n-alice", Kind: KindPerson}
 	agent := Principal{Actor: "n-alice", Kind: KindAgent, Via: "n-x"}
-	for _, c := range []struct {
-		what string
-		as   Authority
-		ok   bool
-	}{
-		{"the handler as itself", AsHandler(h), false},
-		{"the handler for an agent", AsHandlerFor(h, agent), false},
-		{"code that acts for an agent", As(agent), false},
-		{"the handler for a person", AsHandlerFor(h, alice), true},
+	for what, as := range map[string]Authority{
+		"the handler as itself":       AsHandler(h),
+		"the handler for an agent":    AsHandlerFor(h, agent),
+		"code that acts for an agent": As(agent),
+		"the handler for a person":    AsHandlerFor(h, alice),
+		"code that acts for a person": As(alice),
 	} {
-		err := Do(f.a.Context(t.Context()), c.as, func(tx Tx) error {
+		err := Do(f.a.Context(t.Context()), as, func(tx Tx) error {
 			_, err := tx.Action("decision", d, "activate", map[string]any{"active_version_id": v})
 			return err
 		})
-		if c.ok && err != nil || !c.ok && !errors.Is(err, ErrForbidden) {
-			t.Errorf("%s: %v, want it done %v", c.what, err, c.ok)
+		if !errors.Is(err, ErrForbidden) || !strings.Contains(err.Error(), onlyRequests) {
+			t.Errorf("%s: %v, want it refused: only a request writes a rule", what, err)
 		}
+	}
+	if code, b := f.run(apAlice, d, v, ""); code != 200 {
+		t.Errorf("Alice in person, by a request: %d %s", code, b)
 	}
 }
 
@@ -1036,7 +1035,7 @@ func feSeed(extra, inputs map[string]string, more ...Interface) []Option {
 		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": tb})
 	}
 	b, _ := json.Marshal(tables)
-	return []Option{WithSeed(b)}
+	return []Option{FixtureTables(b)}
 }
 
 // feApp is an app of feSeed, served in process.
@@ -1511,7 +1510,7 @@ func TestApprovalNeverReplacesScope(t *testing.T) {
 	mustHave(t, "the token with the scope", code, b, 200)
 }
 
-// Sluice is a record whose open move writes a decision through the Writer, as its Hook: the inner write is no run of the request.
+// Sluice is a record whose open move writes a deed through the Writer, as its Hook: the inner write is no run of the request.
 type Sluice struct{ Schema }
 
 func (Sluice) Fields() []Field {
@@ -1525,15 +1524,15 @@ func (Sluice) Hook() Hook {
 		if req.Action != "open" {
 			return nil
 		}
-		_, err := WriterFrom(ctx).Create("decision", map[string]any{"name": "inner"})
+		_, err := WriterFrom(ctx).Create("deed", map[string]any{"note": "inner"})
 		return err
 	}
 }
 
-// bobNeedsCite denies Bob's create of a decision that cites no request.
+// bobNeedsCite denies Bob's create of a deed that cites no request.
 const bobNeedsCite = `{"key":"bob-needs-cite","when":{"all":[{"field":"$request.action","in":["create"]},{"field":"$actor.id","eq":"n-bob"},{"field":"$request.approval_request","eq":null}]},"then":{"effect":"deny"}}`
 
-// A citation binds the outer request alone: the decision a Hook writes through the Writer is judged with $request.approval_request NULL,
+// A citation binds the outer request alone: the deed a Hook writes through the Writer is judged with $request.approval_request NULL,
 // whatever the run cites. Without the row, the run commits and uses the request; with it, the inner write is refused and everything rolls back.
 func TestCitationBindsOuterOnly(t *testing.T) {
 	t.Parallel()
@@ -1541,8 +1540,8 @@ func TestCitationBindsOuterOnly(t *testing.T) {
 		name  string
 		extra map[string]string
 		want  int
-	}{{"no row", nil, 200}, {"a row that asks a citation", map[string]string{"decision": bobNeedsCite}, 403}} {
-		f := feAppWith(t, apVerify, c.extra, nil, Sluice{})
+	}{{"no row", nil, 200}, {"a row that asks a citation", map[string]string{"deed": bobNeedsCite}, 403}} {
+		f := feAppWith(t, apVerify, c.extra, nil, Sluice{}, Deed{})
 		g := f.make(apAlice, "/sluices", `{}`)
 		r := f.make(apBob, "/approval_requests", `{"operation":"open_sluice","record_id":"`+g+`","input":{},"expires_at":"`+inAnHour()+`"}`)
 		code, b := f.do(apBob, "POST", "/sluices/"+g+"/open", "", "If-Match", `"1.z0"`, "Approval-Request", r)
@@ -1554,8 +1553,8 @@ func TestCitationBindsOuterOnly(t *testing.T) {
 		if f.status(r) != want || f.get(apAlice, "/sluices/"+g)["status"] != wantStatus {
 			t.Errorf("%s: the request is %v and the gate %v, want %s and %s", c.name, f.status(r), f.get(apAlice, "/sluices/"+g)["status"], want, wantStatus)
 		}
-		if code, b := f.do(apBob, "POST", "/decisions", `{"name":"direct"}`); c.extra != nil && code != 403 {
-			t.Errorf("%s: Bob's own create of a decision: %d %s, want 403", c.name, code, b)
+		if code, b := f.do(apBob, "POST", "/deeds", `{"note":"direct"}`); c.extra != nil && code != 403 {
+			t.Errorf("%s: Bob's own create of a deed: %d %s, want 403", c.name, code, b)
 		}
 	}
 }
@@ -1644,7 +1643,7 @@ func TestAnApprovedReplaceBindsItsDefaults(t *testing.T) {
 // the approved run cannot close an opened sluice that no sealed member shows; named, the value is sealed and the approved PUT stores it.
 func TestAReplacesInputNamesAGuardedDefault(t *testing.T) {
 	t.Parallel()
-	f := feAppWith(t, apVerify, map[string]string{"sluice": putNeedsApproval}, map[string]string{"sluice": votesInput}, Sluice{})
+	f := feAppWith(t, apVerify, map[string]string{"sluice": putNeedsApproval}, map[string]string{"sluice": votesInput}, Sluice{}, Deed{})
 	g := f.make(apAlice, "/sluices", `{}`)
 	if code, b := f.do(apAlice, "POST", "/sluices/"+g+"/open", "", "If-Match", `"1.z0"`); code != 200 {
 		t.Fatalf("Alice opens the sluice: %d %s", code, b)
@@ -2893,7 +2892,7 @@ func TestTheDepartmentsOfThePolicyPage(t *testing.T) {
 		t.Fatal("docs/policy-example.md has no table of the departments")
 	}
 	schemas := []Interface{Membership{}, Expense{}}
-	opts := append([]Option{WithAuth(authRes, apBoth, "https://idp.example.com"), WithSeed([]byte(seed[1]))}, seedTables(table{approvalRequest{}, allowAll()}, table{approval{}, allowAll()})...)
+	opts := append([]Option{WithAuth(authRes, apBoth, "https://idp.example.com"), FixtureTables([]byte(seed[1]))}, seedTables(table{approvalRequest{}, allowAll()}, table{approval{}, allowAll()})...)
 	a, err := newEnv(envOf("Z0_OWNER", "n-alice"), schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -3027,7 +3026,7 @@ func TestTheSamplesOfThePagesPartTheEditFromTheStep(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		schemas, opts := []Interface{Pledge{}}, []Option{WithAuth(authRes, apBoth, "https://idp.example.com"), WithSeed(table)}
+		schemas, opts := []Interface{Pledge{}}, []Option{WithAuth(authRes, apBoth, "https://idp.example.com"), FixtureTables(table)}
 		a, err := newEnv(envOf("Z0_OWNER", "n-alice"), schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
 		if err != nil {
 			t.Fatal(err)
@@ -3194,7 +3193,7 @@ func controlGroup(t *testing.T, seated bool, votes []string, without ...string) 
 		run.Inputs = json.RawMessage(strings.Replace(string(run.Inputs), text, "", 1))
 	}
 	if votes == nil {
-		votes = []string{string(entries[0]), string(entries[1])}
+		votes = []string{coreWithRows(t, string(entries[0])), coreWithRows(t, string(entries[1]))}
 	}
 	row := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(run.Rows)), "["), "]")
 	return colleagues(t, seated, append([]string{firstTable("controller", "all", ""), payRunTable(string(run.Inputs), row)}, votes...)...)
@@ -3791,4 +3790,35 @@ func TestWithHandlerRefusesABadConfirms(t *testing.T) {
 			}
 		})
 	}
+}
+
+// coreWithRows makes a whole test table from the inputs and rows added in the example.
+func coreWithRows(t *testing.T, part string) string {
+	t.Helper()
+	raw, err := os.ReadFile("internal/decision/seeds/decisions.json")
+	var tables []map[string]any
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = json.Unmarshal(raw, &tables); err != nil {
+		t.Fatal(err)
+	}
+	extra := defOfJSON(t, part)
+	for _, e := range tables {
+		if e["resource"] != extra["resource"] {
+			continue
+		}
+		table := e["table"].(map[string]any)
+		for k, v := range extra["table"].(map[string]any) {
+			rows, _ := table[k].([]any)
+			table[k] = append(rows, v.([]any)...)
+		}
+		b, err := json.Marshal(e)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	t.Fatal("no such table", extra["resource"])
+	return ""
 }

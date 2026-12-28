@@ -1,13 +1,12 @@
 // Package refund is the refund flow of docs/flow.md: a request for a refund is held, waits for a manager when it is over 100, and is paid once.
 //
-// The resources are the app's, the flow is data (Definition), who may do what is data (policy/seed.json) and, for the flow, rows that name its id
+// The resources are the app's, the flow is data (Definition), who may do what is data, which an owner puts in force, and, for the flow, rows that name its id
 // once it exists (a flow holds nothing until a row names it).
 package refund
 
 import (
 	"context"
 	"fmt"
-	"os"
 
 	"github.com/agentum-cloud/z0"
 )
@@ -78,12 +77,3 @@ func Definition(timeout string) string {
 
 // Schemas are the resources of the app; the flow resources are core's.
 func Schemas() []z0.Interface { return []z0.Interface{RefundRequest{}, Payout{}} }
-
-// Options put the first tables in force: the owner "admin" manages the tables and the flows, and policy/seed.json says who files and approves.
-func Options() ([]z0.Option, error) {
-	seed, err := os.ReadFile("policy/seed.json")
-	if err != nil {
-		return nil, err
-	}
-	return []z0.Option{z0.WithSeed(seed)}, nil
-}

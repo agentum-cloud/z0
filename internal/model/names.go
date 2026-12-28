@@ -58,6 +58,15 @@ const (
 	ResOutboxMessage   = "outbox_message"
 )
 
+// IsControl says the records of resource are rules or flows, or the versions of one: what decides over the others.
+func IsControl(resource string) bool {
+	switch resource {
+	case ResDecision, ResDecisionVersion, ResFlow, ResFlowVersion:
+		return true
+	}
+	return false
+}
+
 // The actions of core's resources that more than one package names; the actions of a flow run are internal/flow's.
 const (
 	ActionActivate   = "activate"   // a version of a decision or a flow is put in force, and a pending record of a Digest resource gets its value

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // offline is the scope that makes a refresh token come with the pair.
@@ -619,7 +620,7 @@ func TestADenyRowThatReadsTheGrantAnswers404AndIsLogged(t *testing.T) {
 func TestAccountRevokeLeavesTheOutboxRowOfTheDeleteAndEndsTheTokensTogether(t *testing.T) {
 	t.Parallel()
 	m, pool, a, _, _ := twoClients(t)
-	servedWith(m, z0.WithSeed([]byte(grantSeed)), grantsHeard())
+	servedWith(m, platformtest.Fixture([]byte(grantSeed)), grantsHeard())
 	ag := newAgent(t, m)
 	v, chal := pkce()
 	code, w := ag.code(a, "ann@example.com", chal, "scope", offlineScope)

@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // A changed client document ends the consents given to the old one as the MODULE: the engine deletes each grant (the Hook, the rows of oauth_grant
@@ -96,7 +97,7 @@ func changedDoc(t *testing.T, first ...func(clientID string) string) (r *docRig,
 		for _, f := range first {
 			rows = append(rows, f(id))
 		}
-		return z0.WithSeed([]byte(grantRows(append(rows, personCreates, personPatches)...))) // the consent of the first step is the person's
+		return platformtest.Fixture([]byte(grantRows(append(rows, personCreates, personPatches)...))) // the consent of the first step is the person's
 	}, func(string) z0.Option { return grantsHeard() })
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	access = issued(t, r.m, r.client(), "ann@example.com")["access_token"].(string)
@@ -195,7 +196,7 @@ func TestARefreshTheRowsHideFromTheModuleIsLoggedWithTheClient(t *testing.T) {
 		return `{"key":"hide","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":false},{"field":"client_id","eq":"` + id + `"}]},"then":{"effect":"deny"}}`
 	}
 	r, _ := newDocRig(t, true, func(id string) z0.Option {
-		return z0.WithSeed([]byte(grantRows(hide(id), personCreates, personPatches)))
+		return platformtest.Fixture([]byte(grantRows(hide(id), personCreates, personPatches)))
 	})
 	signed(t, r.m, "ann@example.com", goodPassword, true)
 	access := issued(t, r.m, r.client(), "ann@example.com", "scope", "openid notes:read")["access_token"].(string)

@@ -410,6 +410,8 @@ func (a *App) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(a.carry(model.WithCode(model.Unmarked(r.Context()), "")), a.timeout) // a mark a kept context carries is not the network's, nor is its code: the app's own code runs from here
 	defer cancel()
+	ctx, end := engine.FromOutside(ctx)
+	defer end()
 	defer func() { // a public Route's handler and a middleware run outside the recover of the API: net/http would log the value of their panic, which may be a credential
 		if p := recover(); p != nil {
 			if e, _ := p.(error); !errors.Is(e, http.ErrAbortHandler) {
@@ -498,7 +500,7 @@ func handlerAPI(api http.Handler, name string) http.Handler {
 			}
 			auth = AsHandler(h)
 		}
-		actx, ok := auth.ctx(ctx)
+		actx, ok := auth.ctx(engine.ByItself(ctx))
 		if !ok {
 			slog.ErrorContext(ctx, "z0: a handler's api request has an authority that cannot act here", "module", name, "method", r.Method, "path", r.URL.Path)
 			rest.Authentication(w, http.StatusForbidden, "the authority of this request cannot act")
@@ -610,7 +612,8 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 	if err != nil {
 		return nil, err
 	}
-	ropts = append(ropts, rest.WithPage("", "GET /catalogue.json", rest.CataloguePage(rs, ops, func(o Operation) string { return o.Resource }, compactOperation, c.basePath)),
+	readyMade := c.readyMade(rs)
+	ropts = append(ropts, rest.WithPage("", "GET /catalogue.json", rest.CataloguePage(rs, ops, func(o Operation) string { return o.Resource }, compactOperation, func(resource string) any { return readyMade.View(resource) }, c.basePath)),
 		rest.WithLink("catalogue", "/catalogue.json?view=compact"))
 	h, err := rest.Handler(rs, store, ropts...)
 	if err != nil {
@@ -763,7 +766,7 @@ func openStore(ctx context.Context, rs []model.Resource, getenv func(string) str
 		for i, h := range hs {
 			names[i] = h.Name
 		}
-		// the first heartbeat, before any write that can enqueue (a seed, a module's start, a request) and before the first runner
+		// the first heartbeat, before any write that can enqueue (a first table, a module's start, a request) and before the first runner
 		// Law: Instances.live_instance_keeps_row
 		if err := s.Beat(cctx, names); err != nil {
 			closePool()

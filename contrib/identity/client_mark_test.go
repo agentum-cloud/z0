@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // The tests of ClientMark (z0-laws Z0laws/Chunks.lean, "What the Go must satisfy"): a client whose metadata document changed has its mark raised
@@ -34,7 +35,7 @@ const (
 func markRig(t *testing.T, rows ...string) *docRig {
 	t.Helper()
 	r, _ := newDocRig(t, true, func(string) z0.Option {
-		return z0.WithSeed([]byte(grantRows(append(rows, personCreates, personPatches, personEnds)...)))
+		return platformtest.Fixture([]byte(grantRows(append(rows, personCreates, personPatches, personEnds)...)))
 	}, func(string) z0.Option { return grantsHeard() })
 	r.set(markDoc(r.id, false), 200, "")
 	return r

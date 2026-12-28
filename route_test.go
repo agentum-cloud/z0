@@ -341,7 +341,7 @@ func ovAppOf(t *testing.T, tune func(*pgxpool.Config), rows map[string]string, a
 		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": tb})
 	}
 	seed, _ := json.Marshal(tables)
-	opts := []Option{WithAuth(authRes, ovVerify, "https://idp.example.com"), plug, WithSeed(seed)}
+	opts := []Option{WithAuth(authRes, ovVerify, "https://idp.example.com"), plug, FixtureTables(seed)}
 	schemas := []Interface{Carrier{}, Packet{}}
 	pool := pgStoreWith(t, tune, schemas, opts...)
 	c := newConfig(append([]Option{pool}, opts...))

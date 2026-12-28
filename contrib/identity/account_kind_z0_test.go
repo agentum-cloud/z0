@@ -435,7 +435,7 @@ func TestGO2TheLastLiveOwnerIsNeverDisabledOrDeleted(t *testing.T) {
 	}
 }
 
-// G-O2, the route the module's Hook does not see: the application's own User, whose Hook does not call identity.User{}.Hook(), under rows that
+// G-O2, the application's own User, whose Hook does not call identity.User{}.Hook(), under rows that
 // allow every write of a user. The last owner's delete through REST and in a z0.Do is refused (409 last_owner, z0.ErrLastOwner), and her
 // disable leaves her enabled; nothing changes: the rule is the database's. Another user's delete is not refused.
 func TestGO2AnAppHookThatSkipsTheModulesKeepsTheLastOwner(t *testing.T) {
@@ -456,8 +456,8 @@ func TestGO2AnAppHookThatSkipsTheModulesKeepsTheLastOwner(t *testing.T) {
 	}
 	tok := "p-" + bob.ID
 	etag := func(id string) string { _, _, h := r.do(t, "GET", "/users/"+id, tok, ""); return h.Get("ETag") }
-	if code, out, _ := r.do(t, "POST", "/users/"+ann.ID+"/disable", tok, `{}`, "If-Match", etag(ann.ID)); code != 409 && code != 200 {
-		t.Errorf("the last owner's disable: %d %s", code, out) // 200: this app's Hook stamps nothing, so the action writes no disabled_at
+	if code, out, _ := r.do(t, "POST", "/users/"+ann.ID+"/disable", tok, `{}`, "If-Match", etag(ann.ID)); code != 409 || !strings.Contains(out, `"last_owner"`) {
+		t.Errorf("the last owner's disable: %d %s, want 409 last_owner", code, out)
 	}
 	if code, out, _ := r.do(t, "DELETE", "/users/"+ann.ID, tok, "", "If-Match", etag(ann.ID)); code != 409 || !strings.Contains(out, `"last_owner"`) {
 		t.Errorf("the last owner's delete: %d %s, want 409 last_owner", code, out)

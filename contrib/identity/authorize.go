@@ -962,8 +962,26 @@ func (m *Identity) showConsent(w http.ResponseWriter, r *http.Request, id string
 	default:
 		acts = "use your account in " + m.appName()
 	}
-	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: acts, Scopes: m.inWords(r.Context(), m.who(bs), map[string]bool{}, scopes), Reaches: slices.ContainsFunc(scopes, func(s string) bool { return scopeWords[s] == "" }), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)), Mark: mark,
-		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: !added, LocalOnly: c.source != sourceStatic && localOnly(c.redirects)})
+	says, names := m.inWords(r.Context(), m.who(bs), map[string]bool{}, scopes)
+	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: acts, Scopes: says, Names: names, Limit: m.limitWords(r.Context(), bs, scopes), Reaches: slices.ContainsFunc(scopes, func(s string) bool { return scopeWords[s] == "" }), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)), Mark: mark,
+		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: !added, LocalOnly: localOnly(c.redirects)})
+}
+
+// limitWords says that what the scopes let a program save waits for a person, "" where they let it do more, or save nothing. Only an owner is told that it waits for
+// them: anybody else may not be who puts it in force.
+func (m *Identity) limitWords(ctx context.Context, bs bsession, scopes []string) string {
+	what := m.draftsAlone(scopes)
+	if what == "" {
+		return ""
+	}
+	var owner bool
+	if err := m.pool.QueryRow(ctx, `SELECT `+ownerIs+`$1)`, bs.actor).Scan(&owner); err != nil {
+		slog.Warn("identity: the page of the consent does not know whether an owner reads it", "error", err)
+	}
+	if owner {
+		return "It cannot put " + what + " in force: only you can."
+	}
+	return "It cannot put " + what + " in force."
 }
 
 // addedHere says somebody who runs the application added the client: the deploy, or an owner in person. One that anybody else made through the API is shown as one
@@ -1013,8 +1031,8 @@ func redirectHost(redirect string) string {
 }
 
 // localOnly says every redirect address of a client is on the device of the user: a loopback address or a private-use scheme. Another program on the
-// device can then take the place of the application, and nothing on the server's side can tell them apart (MCP security considerations, "Localhost
-// Redirect URI Risks": MCP-auth-sec-19).
+// device can then take the place of the application, whoever added that, and nothing on the server's side can tell them apart (MCP security
+// considerations, "Localhost Redirect URI Risks": MCP-auth-sec-19).
 func localOnly(redirects []string) bool {
 	return len(redirects) > 0 && !slices.ContainsFunc(redirects, func(r string) bool { return strings.HasPrefix(r, "https://") })
 }

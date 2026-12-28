@@ -3,15 +3,15 @@
 A z0 app with two resources, `Order` and `Membership`, behind a real Keycloak (26.8.2, pinned in `compose.yaml`) through `contrib/identity/oidc`. It shows:
 
 - `oidc.New(ctx, issuer)` as the `Verifier` of `z0.WithAuth`: the app trusts the signature, the issuer and the expiry of Keycloak's tokens, and z0 checks the audience.
-- The org is data, not a claim: a `Membership` (user_id, org) says who belongs to which org, and the table of `order` in `seed.json`
-  counts it. A member reads with `orders:read` and writes with `orders:write`, and only the orders of their org; anything else is a
+- The org is data, not a claim: a `Membership` (user_id, org) says who belongs to which org, and the rule of `order` that
+  `e2e.sh` puts in force counts it. A member reads with `orders:read` and writes with `orders:write`, and only the orders of their org; anything else is a
   403 `forbidden`. A token holds the catalogue names (`orders:create`, `memberships:read`, ...) as default scopes; `orders:write` is the one
   scope the realm maps to a role, and the rows test it. The owner (the user id the `membership` table names, alice)
   writes the memberships through the API. Copying a claim of the IdP (here the `org_id` claim, from the user attribute `org`) into
   memberships is the app's job: no row reads a token's claims.
 - The same rows through `/mcp`: the tool call of an agent carries the caller's actor and principal.
 
-It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no JOSE library. `main.go` and `seed.json` are the
+It is a module of its own (`replace` lines point at this checkout), so z0 itself imports no JOSE library. `main.go` is the
 whole app; `main_test.go` runs the rows with a verifier in place of Keycloak.
 
 ## Run it
@@ -20,16 +20,20 @@ Needs docker (OrbStack or Docker Desktop), Go, curl and python3. Keycloak is on 
 
 ```bash
 docker compose -p z0-keycloak-example up -d      # Keycloak, with realm.json imported (about 10 s)
-go run .                                         # on 127.0.0.1:8181; the app, on the PostgreSQL of DATABASE_URL; Z0_LISTEN and Z0_RESOURCE move it
+Z0_OWNER=00000000-0000-4000-8000-0000000a11ce go run . # alice owns it; on 127.0.0.1:8181; the app, on the PostgreSQL of DATABASE_URL; Z0_LISTEN and Z0_RESOURCE move it
 docker compose -p z0-keycloak-example down -v    # when done
 ```
 
-`./e2e.sh` does all of it (start, the memberships, 42 checks, tear down, also on a failure) and prints PASS or FAIL per line; it takes about a minute, part of it
+**The app starts closed**: a request with a good token is a 403 until an owner has put rules in force. Alice is the owner, by the `sub` of her token (`Z0_OWNER`). `owner_opens` in `e2e.sh` is what she sends: for each resource
+a decision, a version of it, and the version in force ([docs/policy.md](../../docs/policy.md)). She asks Keycloak for the scopes of that, `decisions:create` and its like, which are optional ones of `z0-cli` with no role mapping: whoever asks
+has them, and z0's first rules admit the owner alone.
+
+`./e2e.sh` does all of it (start, the rules, the memberships, 44 checks, tear down, also on a failure) and prints PASS or FAIL per line; it takes about a minute, part of it
 the wait for an expired token. `APP_PORT=8282 ./e2e.sh` serves the app elsewhere (the port is the audience in the tokens: the script passes it to
 the realm as `Z0_RESOURCE`).
 
 The realm `z0` has users `alice` and `bob` (password: their name; org `acme`) and `carol` (org `beta`), with fixed ids (`realm.json`), so
-`seed.json` can name alice as the owner. All can read; alice and carol can write, bob cannot. A fresh app has no memberships: as alice, add
+`Z0_OWNER` can name alice as the owner. All can read; alice and carol can write, bob cannot. A fresh app has no memberships: as alice, add
 them first (`e2e.sh` does), e.g. `curl -s -X POST localhost:8181/memberships -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' -d '{"user_id":"00000000-0000-4000-8000-0000000a11ce","org":"acme"}'`.
 
 ## A token by hand
@@ -42,7 +46,7 @@ curl -s localhost:8181/orders -H "Authorization: Bearer $TOKEN"
 curl -si localhost:8181/orders | head -4     # no token: 401 and the address of the metadata document
 ```
 
-Only `orders:read` and `orders:write` are optional client scopes: a token has one only when it asks (`scope=`) and the user has the matching realm role
+`orders:read` and `orders:write` are optional client scopes: a token has one only when it asks (`scope=`) and the user has the matching realm role
 (`realm.json`: a role scope mapping per scope). Asking for both as `bob` gives `orders:read` only. The other names of the catalogue (`orders:list`, `orders:create`,
 `orders:update`, `orders:patch`, `orders:delete`, `orders:restore`, and the seven `memberships:*`) are default client scopes with no role mapping: every token of `z0-cli` and `z0-short` and of a dynamically registered client holds them (`z0-other` holds `basic` only).
 The verifier names no login client (`oidc.WithLoginClient`), so every token is held to its scopes; `z0-cli` serves the CLI and MCP and must never be named the login client.

@@ -37,7 +37,8 @@ const (
 	// textAsking follows textInsufficientScope where a token lacks one of askingScopes: whoever holds the token has to know that asking for an approval takes them all
 	textAsking = ". An approval_request asks for a write that waits for the yes of a person: a token that asks for one needs approval_requests:list, approval_requests:create and approval_requests:read"
 	// textNoTable names a resource that no table in force rules: who is told it, and of which resource, is resourceHandler.forbidden's
-	textNoTable = "no rule is in force for %s, so every request to it is refused: whoever may write its rules saves a draft of its table (a decision_version), and a person puts it in force"
+	textNoTable = "no rule is in force for %s, so every request to it is refused until an owner chooses in the application who may use it: nothing in the code has to change"
+	textAsker   = "the application's own code or a step of a flow asked for a write here: " + model.OnlyRequests
 	textNoOwner = ". No owner is declared yet, so first whoever runs the application declares one: Z0_OWNER, or <app> init --owner OWNER"
 )
 

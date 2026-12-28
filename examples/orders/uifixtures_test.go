@@ -17,6 +17,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 )
 
 // fixtureDir is where the TypeScript client of contrib/ui keeps the documents this app answers: its OpenAPI document and the exchanges
@@ -25,10 +26,10 @@ const fixtureDir = "../../contrib/ui/web/packages/sdk/src/__fixtures__"
 
 const vnd = "application/vnd.z0+json"
 
-// uiSeed is the policy of the app with what the browser tests and the fixtures need beside it. lan and ann do alone what takes two people: their orders are
+// uiRules is the rules of the app with what the browser tests and the fixtures need beside it. lan and ann do alone what takes two people: their orders are
 // theirs to pay, and to edit once they are paid. Nobody else reads the orders of lan, so the lists the browser tests count stay as they were made. carol reads
 // two fields of an order and does nothing with one, so there is a reader who meets a masked record.
-func uiSeed(t *testing.T) []byte {
+func uiRules(t *testing.T) []byte {
 	t.Helper()
 	var tables []map[string]any
 	if err := json.Unmarshal(rules, &tables); err != nil {
@@ -205,11 +206,14 @@ func firstDifference(now, was string) string {
 func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 	t.Parallel()
 	pool := database(t)
-	app, err := z0.New(schema.All, z0.WithSeed(uiSeed(t)), z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"))
+	app, err := z0.New(schema.All, z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	if err := ownertest.PutInForce(app, ownertest.Bearer("alice"), uiRules(t)); err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
 	r := &recorder{t: t, base: ts.URL, out: map[string]exchange{}}

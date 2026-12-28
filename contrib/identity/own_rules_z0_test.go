@@ -17,6 +17,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // The rows of these tests. The rows of the module's tables are the rig's (testdata/tables.json), read by key: no test writes one by hand,
@@ -81,7 +82,7 @@ var (
 	moduleEndsCutGrants = identity.RigRow("oauth_grant", "module-ends-cut-grants")
 	grantInputs         = identity.RigInputs("oauth_grant")
 	// moduleDeletesClients is the module's own delete of a registered client (a registration that makes room, Prune), moduleCreatesClients the
-	// module's create of a static client's seed record, identityReadsClients the get the consent's create of a grant makes of its client, and
+	// module's create of a static client, identityReadsClients the get the consent's create of a grant makes of its client, and
 	// operatorWritesClients the create and patch of an administrator (the person adminActor in the fixtures).
 	moduleDeletesClients  = identity.RigRow("oauth_client", "module-deletes-clients")
 	moduleCreatesClients  = identity.RigRow("oauth_client", "module-creates-clients")
@@ -215,7 +216,7 @@ func mailOptions(send mail.Transport) []z0.Option {
 		return nil
 	}
 	_, plug := mail.New(send)
-	return []z0.Option{plug, z0.WithSeed([]byte("[" + identity.RigEntry("mail") + "]"))}
+	return []z0.Option{plug, platformtest.Fixture([]byte("[" + identity.RigEntry("mail") + "]"))}
 }
 
 // mintTable is the entry of api_key a test puts in force over the rig's when it wants an app with no row for the activate of a key (a

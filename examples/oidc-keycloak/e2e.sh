@@ -50,14 +50,31 @@ token() {
 	[ -n "$t" ] || die "Keycloak gave no token for $1 ($2)" # an empty token would be sent as no token at all
 	echo "$t"
 }
-# call METHOD PATH TOKEN [BODY]: sets STATUS, HDR (the WWW-Authenticate header) and leaves the body in $B
+# call METHOD PATH TOKEN [BODY [VERSION]]: sets STATUS, HDR (the WWW-Authenticate header) and leaves the body in $B
 call() {
 	local args=(-s -o "$B" -D "$H" -w '%{http_code}' -X "$1" "$Z0_RESOURCE$2")
 	[ "${3-x}" != "" ] || die "call $1 $2: an empty token (a script bug)" # no token at all is call METHOD PATH with no third argument
 	[ $# -lt 3 ] || args+=(-H "Authorization: Bearer $3")
 	[ -z "${4:-}" ] || args+=(-H 'Content-Type: application/json' -d "$4")
+	[ -z "${5:-}" ] || args+=(-H "If-Match: \"$5\"")
 	STATUS=$(curl "${args[@]}" || true)
 	HDR=$(grep -i '^www-authenticate:' "$H" | tr -d '\r' | cut -d' ' -f2- || true)
+}
+# owner_opens TOKEN: puts every rule of testdata/rules.json in force, by the requests of an owner: the rule, a version of it, and the version in force
+owner_opens() {
+	local n i rule version
+	n=$(py 'import json; print(len(json.load(open("testdata/rules.json"))))')
+	for ((i = 0; i < n; i++)); do
+		call POST /decisions "$1" "$(py 'import sys,json; r=json.load(open("testdata/rules.json"))[int(sys.argv[1])]; print(json.dumps({"name": r["name"], "resource": r["resource"]}))' "$i")"
+		[ "$STATUS" = 201 ] || return 1
+		rule=$(jget id <"$B")
+		call POST /decision_versions "$1" "$(py 'import sys,json; r=json.load(open("testdata/rules.json"))[int(sys.argv[1])]; print(json.dumps({"decision_id": sys.argv[2], "table": r["table"]}))' "$i" "$rule")"
+		[ "$STATUS" = 201 ] || return 1
+		version=$(jget id <"$B")
+		call GET "/decisions/$rule" "$1"
+		call POST "/decisions/$rule/activate" "$1" "{\"active_version_id\":\"$version\"}" "$(jget version <"$B")"
+		[ "$STATUS" = 200 ] || return 1
+	done
 }
 mcp() { # MCP TOKEN JSON: one JSON-RPC request to /mcp (a stateless endpoint: no session)
 	local args=(-s -o "$B" -D "$H" -w '%{http_code}' -X POST "$Z0_RESOURCE/mcp" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' -d "$2")
@@ -83,12 +100,16 @@ echo "== start: Keycloak (realm z0 imported) and the app at $Z0_RESOURCE"
 $COMPOSE down -v >/dev/null 2>&1 || true
 kc_up
 go build -o "$DIR/app" .
-Z0_LISTEN=127.0.0.1:$PORT "$DIR/app" >"$DIR/app.log" 2>&1 &
+Z0_OWNER=00000000-0000-4000-8000-0000000a11ce Z0_LISTEN=127.0.0.1:$PORT "$DIR/app" >"$DIR/app.log" 2>&1 &
 APP_PID=$!
 wait_for "$Z0_RESOURCE/healthz" 30 || { echo "the app did not come up"; tail -n 20 "$DIR/app.log"; exit 1; }
 
 ALICE=$(token alice z0-cli "orders:read orders:write")
-# the app's data: alice (realm.json fixes the user ids; seed.json makes hers the owner) writes the memberships through the API
+call GET /orders "$ALICE"
+is "a new app is closed, to its owner too: GET /orders 403" "$STATUS" 403
+# alice is the owner (Z0_OWNER; realm.json fixes the user ids), and asks for the scopes of what an owner does
+if owner_opens "$(token alice z0-cli "decisions:list decisions:read decisions:create decisions:activate decision_versions:create")"; then pass "the owner puts the rules in force"; else die "the owner puts the rules in force: $STATUS $(cat "$B")"; fi
+# the app's data: alice writes the memberships through the API
 for m in "$(claim "$ALICE" sub) acme" "00000000-0000-4000-8000-000000000b0b acme" "00000000-0000-4000-8000-0000000ca201 beta"; do
 	call POST /memberships "$ALICE" "{\"user_id\":\"${m% *}\",\"org\":\"${m#* }\"}"
 	is "the owner adds the membership $m: 201" "$STATUS" 201

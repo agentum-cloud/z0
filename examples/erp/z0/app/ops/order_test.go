@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 )
 
 // shop is a world with its parties, a product of 10.00 with 10 in stock, eve, a shopper tied to the customer by a shop account, and the books
@@ -411,7 +411,7 @@ func TestCase17OwnerCompensates(t *testing.T) {
 }
 
 // TestCase17Guest: a visitor (no token) cannot open an order, since a create needs an actor; the guest checks out as a signed-up
-// shopper (erp-shop's open sign-up, then a shop account), which TestCase17Paid runs.
+// shopper (the shop's open sign-up, then a shop account), which TestCase17Paid runs.
 func TestCase17Guest(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)

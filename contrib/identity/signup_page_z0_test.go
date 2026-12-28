@@ -384,7 +384,7 @@ func TestTheSignInHasTheAddressOfWhoJustChoseAPassword(t *testing.T) {
 func TestTheMailOfAnInvitationNamesWhoInvites(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test adds a column
-	r, mails := freshApp(t, true, []string{tableOf("note", "", allowWhoMade), webClient})
+	r, mails := freshApp(t, true, []string{tableOf("note", "", allowWhoMade)})
 	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_verified_at, person) VALUES ($1, 1, now(), now(), 'lan@example.com', now(), true)`, ownerID)
 	out := r.call(t, "POST", "/invitations", "owner", `{"email":"new@example.com"}`, 201, "")
 	m := mails.next(t)
@@ -434,8 +434,8 @@ func TestTheMailOfAnInvitationNamesWhoInvites(t *testing.T) {
 		t.Error("the invitation lists the accounts")
 	}
 
-	narrow, others := freshApp(t, true, []string{tableOf("note", "", allowWhoMade), webClient, `{"name":"quiet","resource":"user","extend":true,"table":{"rows":[
-		{"key":"nobody-is-named","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":true}]},"then":{"effect":"deny"}}]}}`})
+	narrow, others := freshApp(t, true, []string{tableOf("note", "", allowWhoMade), identity.ShippedWith("user", `
+		{"key":"nobody-is-named","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"unknown"},{"field":"$actor.present","eq":true}]},"then":{"effect":"deny"}}`)})
 	narrow.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_verified_at, person) VALUES ($1, 1, now(), now(), 'lan@example.com', now(), true)`, ownerID)
 	narrow.call(t, "POST", "/invitations", "owner", `{"email":"new@example.com"}`, 201, "")
 	got, err := narrow.m.MailText("web")(narrow.app.Context(context.Background()), others.next(t))
@@ -449,7 +449,8 @@ func TestTheMailOfAnInvitationNamesWhoInvites(t *testing.T) {
 // and sends the codes of one that the deploy trusts nowhere else.
 func TestAnOwnerSaysWhoMayJoin(t *testing.T) {
 	t.Parallel()
-	r, mails := freshApp(t, true, []string{tableOf("note", "", allowWhoMade), strings.Replace(webClient, `"open"`, `"closed"`, 1)})
+	r, mails := freshApp(t, true, []string{tableOf("note", "", allowWhoMade)})
+	r.sql(t, `UPDATE oauth_clients SET signup_mode='closed' WHERE client_id='web'`)
 	r.sql(t, `INSERT INTO users (id, version, created_at, updated_at, email, email_verified_at, person) VALUES ($1, 1, now(), now(), 'bob@example.com', now(), true)`, annID)
 	const body = `{"name":"Phone","redirect_uris":["https://phone.example.com/cb"],"allowed_scopes":"openid"`
 	made := r.call(t, "POST", "/oauth_clients", "owner", body+`}`, 201, "")

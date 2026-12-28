@@ -7,7 +7,10 @@
 // z0.request_id); the module holds no Hook and no code that runs at a write.
 package audit
 
-import "github.com/agentum-cloud/z0"
+import (
+	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
+)
 
 // Audit is one write of one record: the resource, the record, the version it has after the write (record_version), the op (create,
 // update, patch, delete, restore, erase), the action when the write was one, the handler that wrote it and the request it was part of, and what changed. Who, which kind, through which agent and when are
@@ -36,7 +39,7 @@ func (Audit) Fields() []z0.Field {
 func (Audit) Immutable() bool { return true }
 
 // firstTable is the first permission table of the resource. Its one row lets the owners read the trail, who may give themselves that row in any case; who else may
-// is for the application to say, by an entry of its seed marked "extend" (docs/audit.md, "Who may read it"). An application that had the module before the row
+// is for the owners to say in the application (docs/audit.md, "Who may read it"). An application that had the module before the row
 // keeps the table it has in force, and finds this one as a draft (docs/plugins.md, "The first tables of a plugin"). The key is none that docs/audit.md gave as an
 // example before, for a key is given once.
 const firstTable = `[{"name":"audit","resource":"audit","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` +
@@ -56,7 +59,7 @@ func Plugin(opts ...Option) z0.Option {
 	for _, o := range opts {
 		o(&t)
 	}
-	_, o := z0.WithPlugin(z0.Plugin{Name: "audit", Bind: t.check, Schemas: []z0.Interface{Audit{}}, Seed: []byte(firstTable), Handler: z0.Handler{Only: []z0.Need{
+	_, o := z0.WithPlugin(z0.Plugin{Name: "audit", Bind: t.check, Schemas: []z0.Interface{Audit{}}, Rules: platform.Of([]byte(firstTable)), Handler: z0.Handler{Only: []z0.Need{
 		{Resource: "audit", Op: z0.OpCreate}, {Resource: "audit", Op: z0.OpDelete}}}})
 	return o
 }

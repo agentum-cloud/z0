@@ -6,6 +6,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -318,113 +319,205 @@ func TestAnApplicationMovesToAnotherAddress(t *testing.T) {
 	stop()
 }
 
-// TestAgentsMDIsWhatAnInitAppRuns: the AGENTS.md init writes leads to the guide of the z0 the app uses, and an agent that follows the guide, and its map, on
-// a new application, already in use, gets what it says: its resource, the migration that holds that table alone, and its test, which passes; the next start
-// has the resource closed. Over MCP the agent saves the rule of the test, may not put it in force, and stops; the owner's yes opens the resource.
-func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
-	t.Parallel()
-	pgtest.Own(t) // the migration changes the schema
-	m := madeShop(t)
-	at := m.guide(t)
-	guide := text(t, at, "AGENTS.md")
-	blocks := map[string][]string{}
-	for _, b := range regexp.MustCompile("(?s)```(go|json)\n(.*?)```").FindAllStringSubmatch(guide, -1) {
-		blocks[b[1]] = append(blocks[b[1]], b[2])
-	}
-	if len(blocks["go"]) != 2 || len(blocks["json"]) != 1 {
-		t.Fatalf("the guide has %d Go and %d JSON blocks, want a resource, a test with the rules, and what a rule on the writers adds to them", len(blocks["go"]), len(blocks["json"]))
-	}
-	// what a rule on the invoice adds to them is in the section that the map of the guide names for it
-	_, section, _ := strings.Cut(text(t, at, "docs/policy-reference.md"), "\n### The record in an aggregate\n")
-	section, _, _ = strings.Cut(section, "\n#")
-	notMine := slices.DeleteFunc(blocksOf(section), func(b [2]string) bool { return b[0] != "json" || !strings.Contains(b[1], `"not-my-invoice"`) })
-	if len(notMine) != 1 || !strings.Contains(guide, "`policy-reference`: The record in an aggregate") {
-		t.Fatalf("%d blocks of the section on the record in an aggregate add to the rules of the guide, want 1, and the map leads there", len(notMine))
-	}
-	_, rules, _ := strings.Cut(blocks["go"][1], "const rules = `")
-	rules, _, _ = strings.Cut(rules, "`")
-	var entries []struct {
-		Resource string
-		Table    map[string]any
-	}
-	if err := json.Unmarshal([]byte(rules), &entries); err != nil || len(entries) != 2 || entries[1].Resource != "payment" {
-		t.Fatalf("the rules of the test of the guide: %+v, %v", entries, err)
-	}
-
-	dsn, dev, owner := m.database(t), pgtest.Scratch(t, ""), ownerOf(t)
-	over := map[string]string{"Z0_OWNER": owner, "Z0_DEV_DATABASE_URL": dev}
-	site, stop := m.start(t, m.exe(), dsn, "", over)
-	a, in := api{t, site}, gateInbox()
-	const password = "a horse of battery staples"
-	ann := a.owner(in, owner, password)
-	a.chooses(ann, "invoice", eachTheirOwn(t))
-	stop()
-
-	for name, content := range map[string]string{"z0/schema/payment.go": blocks["go"][0], "payment_test.go": blocks["go"][1]} {
-		put(t, filepath.Join(m.dir, name), content)
-	}
-	// README.md of the application has the commands that take a change to the database, for one that is called more
-	m.add(t, "Z0_DEV_DATABASE_URL="+dev)
-	exe, done := filepath.Join(m.dir, "app"), false
-	for _, b := range blocksOf(text(t, m.dir, "README.md")) {
-		lines, docker, found := strings.Cut(strings.ReplaceAll(b[1], "more", "payment"), "\ncat ")
-		if !found {
-			continue
-		}
-		if done = true; !strings.HasPrefix(docker, "z0/migrations/*_payment*.sql | docker compose exec") {
-			t.Fatalf("what the database gets: cat %s", docker)
-		}
-		newShell(t, m.dir).run("set -e\n" + lines)
-	}
-	files, err := filepath.Glob(filepath.Join(m.dir, "z0", "migrations", "*_payment*.sql"))
-	if err != nil || len(files) != 2 || !done {
-		t.Fatalf("the commands of README.md wrote %q, %v", files, err)
-	}
-	aSecondApart(t, files)
-	m.goRun(t, "build", "-o", exe, ".")
-	app := func(args ...string) string {
-		t.Helper()
-		c := exec.Command(exe, args...)
-		c.Dir, c.Env = m.dir, m.environment(t, dsn, over)
-		out, code := said(c)
-		if code != 0 {
-			t.Fatalf("%v: exit %d\n%s", args, code, out)
-		}
-		return strings.TrimSpace(out)
-	}
-	file, trail := text(t, "", files[0]), text(t, "", files[1])
-	if n := strings.Count(file, "CREATE TABLE"); n != 1 || !strings.Contains(file, `CREATE TABLE "payments"`) {
-		t.Fatalf("the migration after the first makes %d tables, want payments alone:\n%s", n, file)
-	}
+// controls is what the database dsn holds of the rules and the flows, who may do what and what happens by itself, one line each, an id for an id: each start draws its own.
+func controls(t *testing.T, dsn string) (all string) {
+	t.Helper()
 	db, err := pgx.Connect(t.Context(), dsn)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer func() { _ = db.Close(context.WithoutCancel(t.Context())) }()
-	if _, err := db.Exec(t.Context(), file+trail); err != nil {
+	if err := db.QueryRow(t.Context(), `SELECT string_agg(regexp_replace(line, '\m[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}\M', 'id', 'g'), E'\n' ORDER BY line) FROM (
+		SELECT format('rule %s of %s, in force %s, taken away %s: %s %s', d.name, d.resource, v.id = d.active_version_id, d.deleted_at IS NOT NULL OR v.deleted_at IS NOT NULL, v.reason, v."table")
+			FROM decisions d LEFT JOIN decision_versions v ON v.decision_id = d.id
+		UNION ALL SELECT format('flow %s, in force %s, taken away %s: %s', f.name, v.id = f.active_version_id, f.deleted_at IS NOT NULL OR v.deleted_at IS NOT NULL, v.definition)
+			FROM flows f LEFT JOIN flow_versions v ON v.flow_id = f.id
+		UNION ALL SELECT format('%s runs, %s requests of an approval, %s keys', (SELECT count(*) FROM flow_runs), (SELECT count(*) FROM approval_requests), (SELECT count(*) FROM api_keys))
+		) f(line)`).Scan(&all); err != nil || strings.Count(all, "\nrule ") < 5 {
+		t.Fatalf("the rules and the flows of the database: %v\n%s", err, all)
+	}
+	return all
+}
+
+// TestAgentsMDIsWhatAnInitAppRuns: the AGENTS.md init writes leads to the guide of the z0 the app uses, and an agent that follows the guide on a new application,
+// already in use, gets what it says: its resource, the quick check, the migration that holds that table alone, and its test, which passes. The next start has the
+// resource closed, and the rules and the flows of the application are those of one that nobody touched. Once the owner has chosen, the steps are those that were declared.
+func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the migration changes the schema
+	m, untouched := madeShop(t), madeShop(t)
+	guide, blocks := text(t, m.guide(t), "AGENTS.md"), map[string][]string{}
+	for _, b := range blocksOf(guide) {
+		blocks[b[0]] = append(blocks[b[0]], b[1]+"\n")
+	}
+	if len(blocks["go"]) != 2 || len(blocks["sh"]) != 2 || len(blocks) != 2 {
+		t.Fatalf("the guide has the blocks %q, want a resource and its test, the quick check and how a page is read", blocks)
+	}
+	quick := func() (string, int) {
+		c := exec.Command("sh", "-c", blocks["sh"][0])
+		c.Dir, c.Env = m.dir, append(os.Environ(), "GOFLAGS=", "GOPROXY=off")
+		return said(c)
+	}
+
+	dsn, dev, owner := m.database(t), pgtest.Scratch(t, ""), ownerOf(t)
+	over := map[string]string{"Z0_OWNER": owner, "Z0_DEV_DATABASE_URL": dev}
+	site, stop := m.start(t, m.exe(), dsn, "", over)
+	a := api{t, site}
+	const password = "a horse of battery staples"
+	a.owner(gateInbox(), owner, password)
+	stop()
+
+	schema := filepath.Join(m.dir, "z0", "schema", "repair.go")
+	put(t, schema, strings.Replace(blocks["go"][0], `.From("repairing")`, `.From("mended")`, 1))
+	if out, code := quick(); code == 0 || !strings.Contains(out, "mended") {
+		t.Errorf("the quick check lets a step begin at a state that is none: exit %d\n%s", code, out)
+	}
+	put(t, schema, blocks["go"][0])
+	put(t, filepath.Join(m.dir, "repair_test.go"), blocks["go"][1])
+	if out, code := quick(); code != 0 {
+		t.Fatalf("the quick check of the resource of the guide: exit %d\n%s", code, out)
+	}
+	m.add(t, "Z0_DEV_DATABASE_URL="+dev)
+	files := m.writes(t, "repair")
+	file, trail := text(t, "", files[0]), text(t, "", files[1])
+	if n := strings.Count(file, "CREATE TABLE"); n != 1 || !strings.Contains(file, `CREATE TABLE "repairs"`) {
+		t.Fatalf("the migration after the first makes %d tables, want repairs alone:\n%s", n, file)
+	}
+	db, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
 		t.Fatal(err)
 	}
-	app("migrate", "lint")
-	app("migrate", "check")
+	if _, err = db.Exec(t.Context(), file+trail); err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close(t.Context()) }()
+	exe := filepath.Join(m.dir, "app")
+	m.goRun(t, "build", "-o", exe, ".")
+	for _, command := range []string{"migrate lint", "migrate check"} {
+		c := exec.Command(exe, strings.Fields(command)...)
+		c.Dir, c.Env = m.dir, m.environment(t, dsn, over)
+		if out, code := said(c); code != 0 {
+			t.Fatalf("%s: exit %d\n%s", command, code, out)
+		}
+	}
 	m.goRun(t, "test", "-count=1", ".")
 
 	_, stop = m.start(t, exe, dsn, site[strings.LastIndex(site, ":")+1:], over)
 	defer stop()
-	ann = a.signIn(owner, password)
+	other := untouched.database(t)
+	_, stopOther := untouched.start(t, untouched.exe(), other, "", over)
+	stopOther()
+	if got, want := controls(t, dsn), controls(t, other); got != want {
+		t.Errorf("the application of the agent has the rules and the flows\n%s\nand one that nobody touched has\n%s", got, want)
+	}
+	ann := a.signIn(owner, password)
+	const repair = `{"code":"R-1","description":"screen"}`
+	if out := a.want(403, ann.token, "POST", "/repairs", repair); !strings.Contains(out, "until an owner chooses in the application who may use it: nothing in the code has to change") {
+		t.Errorf("the closed resource says %s", out)
+	}
+	a.chooses(ann, "repair", `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}]}`)
+	ticket := "/repairs/" + member(t, a.want(201, ann.token, "POST", "/repairs", repair), "id")
+	var creates int
+	if err := db.QueryRow(t.Context(), `SELECT count(*) FROM audits WHERE resource = 'repair' AND op = 'create' AND record_id = $1`, strings.TrimPrefix(ticket, "/repairs/")).Scan(&creates); err != nil || creates != 1 {
+		t.Errorf("the trail has %d creates for %s, want one: %v", creates, ticket, err)
+	}
+	if code, out, _ := a.do(ann.token, "POST", ticket+"/finish", `{}`, "If-Match", `"1"`); code/100 != 4 {
+		t.Errorf("a ticket is finished that nobody has begun: %d %s", code, out)
+	}
+	if code, out, _ := a.do(ann.token, "PATCH", ticket, `{"status":"finished"}`, "If-Match", `"1"`); code/100 != 4 {
+		t.Errorf("the status changes without an action: %d %s", code, out)
+	}
+	a.want(200, ann.token, "POST", ticket+"/start", `{}`, "If-Match", `"1"`)
+	if out := a.want(200, ann.token, "POST", ticket+"/finish", `{}`, "If-Match", `"2"`); member(t, out, "status") != "finished" {
+		t.Errorf("the ticket is finished: %s", out)
+	}
+	if found := a.want(200, ann.token, "GET", "/repairs?code=R-1", ""); strings.Count(found, `"code":"R-1"`) != 1 {
+		t.Errorf("the ticket by its code: %s", found)
+	}
+}
+
+// aPayment is a resource beside the invoice of z0 init, whoMayPay a rule of it, by which whoever is signed in works with their own, and notYourOwnRefund two rows more:
+// nobody refunds a payment they wrote, and the one who is named refunds that of another.
+const (
+	aPayment = `package schema
+
+import "github.com/agentum-cloud/z0"
+
+type Payment struct{ z0.Schema }
+
+func (Payment) Fields() []z0.Field {
+	return []z0.Field{
+		z0.Decimal("amount", 10, 2).Check("{\"field\": \"amount\", \"gt\": 0}"),
+		z0.Enum("status").Values("received", "refunded").Default("received").Strict().Filter(),
+	}
+}
+
+func (Payment) Edges() []z0.Edge { return []z0.Edge{z0.To("invoice", Invoice{}).Immutable()} }
+
+func (Payment) Actions() []z0.Action {
+	return []z0.Action{z0.Act("refund").Sets("status", "refunded").From("received").HighImpact()}
+}
+
+func (Payment) Writers() bool { return true }
+`
+	whoMayPay = `{"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
+		{"key": "refunded-stays", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "refunded"}]}},
+		{"key": "own", "then": {"effect": "allow"}, "when": {"all": [{"field": "$request.action", "in": ["get", "list", "create", "patch", "delete", "refund"]},
+			{"field": "created_by", "eq": {"ref": "$actor.id"}}]}}]}`
+	notYourOwnRefund = `[{"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "refund"},
+		{"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}},
+		{"key": "refunds", "then": {"effect": "allow"}, "when": {"all": [{"field": "$actor.id", "eq": "bob"}, {"field": "$request.action", "in": ["get", "refund"]}]}}]`
+)
+
+// TestAnAgentsDraftWaitsForAYes: the task that docs/mcp.md has for an AI, apart from the code. By a key of its own, of the kind that the page names and good for /mcp alone,
+// an agent finds a resource closed, saves a rule for it, may not put it in force, and is left with nothing else; the yes of the owner opens the resource. Then the
+// rows that docs/policy-reference.md adds to such a rule do what the page says of them.
+func TestAnAgentsDraftWaitsForAYes(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t) // the schema is another one than that of the other tests
+	m, owner, in := madeShop(t), ownerOf(t), gateInbox()
+	_, section, _ := strings.Cut(text(t, "../..", "docs/policy-reference.md"), "\n### The record in an aggregate\n")
+	section, _, _ = strings.Cut(section, "\n#")
+	notMine := slices.DeleteFunc(blocksOf(section), func(b [2]string) bool { return b[0] != "json" || !strings.Contains(b[1], `"not-my-invoice"`) })
+	if len(notMine) != 1 {
+		t.Fatalf("%d blocks of the section on the record in an aggregate add to a rule, want 1", len(notMine))
+	}
+	put(t, filepath.Join(m.dir, "z0", "schema", "payment.go"), aPayment)
+	m.add(t, "Z0_DEV_DATABASE_URL="+pgtest.Scratch(t, ""))
+	m.writes(t, "payment")
+	exe, dsn := filepath.Join(m.dir, "app"), m.database(t)
+	m.goRun(t, "build", "-o", exe, ".")
+	site, stop := m.start(t, exe, dsn, "", map[string]string{"Z0_OWNER": owner})
+	defer stop()
+	a := api{t, site}
+	const password = "a horse of battery staples"
+	ann := a.owner(in, owner, password)
+	a.chooses(ann, "invoice", eachTheirOwn(t))
 	bob := a.joins(in, ann, "bob."+owner, password)
 
-	// the rule by the way of the guide: an agent of the owner over MCP finds the resource closed, saves the rule, is refused what puts it in force, and stops
-	mcp := func(tool string, args map[string]any) string {
+	_, page, _ := strings.Cut(text(t, "../..", "docs/mcp.md"), "\n## An AI that operates an application\n")
+	for _, says := range []string{"`decisions` and `decision_versions`", "each with `:list`, `:read` and `:create`", "of the kind `agent`, with the same scopes but `offline_access`, and the address of `/mcp` as its audience", "in an empty one of its own, never in that of the code"} {
+		if !strings.Contains(page, says) {
+			t.Errorf("docs/mcp.md does not say %q any more", says)
+		}
+	}
+	key := member(t, a.want(201, ann.token, "POST", "/api_keys", `{"name":"operator","kind":"agent","audience":"`+site+`/mcp",
+		"scopes":"decisions:list decisions:read decisions:create decision_versions:list decision_versions:read decision_versions:create payments:list"}`), "digest")
+	call := func(want int, tool string, args map[string]any) string {
 		t.Helper()
 		body, err := json.Marshal(map[string]any{"jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": map[string]any{"name": tool, "arguments": args}})
 		if err != nil {
 			t.Fatal(err)
 		}
+		return a.want(want, key, "POST", "/mcp", string(body), "Accept", "application/json, text/event-stream")
+	}
+	mcp := func(tool string, args map[string]any) string {
+		t.Helper()
 		var out struct {
 			Result struct{ Content []struct{ Text string } }
 		}
-		if err := json.Unmarshal([]byte(a.want(200, ann.token, "POST", "/mcp", string(body), "Accept", "application/json, text/event-stream")), &out); err != nil || len(out.Result.Content) == 0 {
-			t.Fatalf("%s %v: %+v, %v", tool, args, out, err)
+		if answer := call(200, tool, args); json.Unmarshal([]byte(answer), &out) != nil || len(out.Result.Content) == 0 {
+			t.Fatalf("%s %v: %s", tool, args, answer)
 		}
 		return out.Result.Content[0].Text
 	}
@@ -444,18 +537,28 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		}
 		a.want(403, ann.token, "GET", "/payments", "")
 	}
+	var table map[string]any
+	if err := json.Unmarshal([]byte(whoMayPay), &table); err != nil {
+		t.Fatal(err)
+	}
 	closed("before there is a rule")
-	if out := mcp("open", map[string]any{"href": "/decisions"}); !strings.Contains(out, `"_items":[{`) || !strings.Contains(out, `"evaluate":{`) { // where an agent looks for a rule first
+	a.want(401, key, "GET", "/decisions", "")                                                            // the key opens /mcp, and no API
+	if out := mcp("open", map[string]any{"href": "/decisions"}); !strings.Contains(out, `"_items":[{`) { // where an agent looks for a rule first
 		t.Errorf("the agent opens the rules: %.300s", out)
 	}
 	if out := mcp("open", map[string]any{"href": "/decisions?resource=payment"}); !strings.Contains(out, `"_items":[]`) {
 		t.Errorf("the payment has a rule before the agent makes one: %s", out)
 	}
 	rule := made("/decisions", map[string]any{"name": "who-may-use-payments", "resource": "payment"})
-	version := made("/decision_versions", map[string]any{"decision_id": rule, "table": entries[1].Table})
+	version := made("/decision_versions", map[string]any{"decision_id": rule, "table": table})
 	closed("with the rule saved")
-	if out := mcp("run", map[string]any{"href": "/decisions/" + rule, "control": "activate", "input": map[string]any{"active_version_id": version}, "version": "1"}); !strings.Contains(out, "waits for the approval of others") && !strings.Contains(out, "a-person-confirms") {
+	activate := map[string]any{"href": "/decisions/" + rule, "control": "activate", "input": map[string]any{"active_version_id": version}, "version": "1"}
+	if out := mcp("run", activate); !strings.Contains(out, "not offered now") { // its scopes leave it out
 		t.Errorf("the agent puts its rule in force: %s", out)
+	}
+	key = member(t, a.want(201, ann.token, "POST", "/api_keys", `{"name":"more","kind":"agent","audience":"`+site+`/mcp","scopes":"decisions:read decisions:activate decision_versions:read payments:list"}`), "digest")
+	if out := mcp("run", activate); !strings.Contains(out, "waits for the approval of others") && !strings.Contains(out, "a-person-confirms") {
+		t.Errorf("an agent with the scope puts a rule in force: %s", out)
 	}
 	closed("after the agent tried")
 	a.want(200, ann.token, "POST", "/decisions/"+rule+"/activate", `{"active_version_id":"`+version+`"}`, "If-Match", `"1"`) // on the screen: "Put in force"
@@ -486,20 +589,14 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		}
 		a.chooses(ann, resource, string(body))
 	}
-	payment, invoiceTable := entries[1].Table, map[string]any{}
-	if err := json.Unmarshal([]byte(eachTheirOwn(t)), &invoiceTable); err != nil {
+	var more struct{ Inputs, Rows []any }
+	invoiceTable, refunds := map[string]any{}, []any{}
+	if err := errors.Join(json.Unmarshal([]byte(eachTheirOwn(t)), &invoiceTable), json.Unmarshal([]byte(notMine[0][1]), &more),
+		json.Unmarshal([]byte(strings.ReplaceAll(notYourOwnRefund, `"bob"`, `"`+a.idOf(ann, owner)+`"`)), &refunds)); err != nil {
 		t.Fatal(err)
 	}
 	pay(201, bob, bob)
-	var kept int
-	if err := db.QueryRow(t.Context(), `SELECT count(*) FROM audits WHERE resource = 'payment' AND op = 'create'`).Scan(&kept); err != nil || kept != 1 {
-		t.Errorf("the trail of the new resource has %d rows (%v), want the payment", kept, err)
-	}
-	var more struct{ Inputs, Rows []any }
-	if err := json.Unmarshal([]byte(notMine[0][1]), &more); err != nil {
-		t.Fatal(err)
-	}
-	addTo("payment", payment, more.Inputs, more.Rows)
+	addTo("payment", table, more.Inputs, more.Rows)
 	if refused := pay(403, bob, bob); !strings.Contains(refused, `"not-my-invoice"`) {
 		t.Errorf("another row refused the payment: %s", refused)
 	}
@@ -509,8 +606,7 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	pay(201, bob, ann) // the rule is about the invoice named, though bob has written others
 	pay(403, ann, ann)
 
-	// the check of the first Go block, and the JSON block of the guide: whoever wrote the payment does not refund it
-	a.want(422, bob.token, "POST", "/payments", `{"amount":"0.00","invoice_id":"`+lastInvoice+`"}`)
+	// whoever wrote the payment does not refund it
 	pay(201, bob, ann)
 	refund := func(want int, who person) string {
 		t.Helper()
@@ -518,16 +614,108 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		return a.want(want, who.token, "POST", "/payments/"+id+"/refund", `{}`, "If-Match", `"1"`)
 	}
 	refund(200, bob)
-	var writers struct{ Rows []any }
-	if err := json.Unmarshal([]byte(strings.ReplaceAll(blocks["json"][0], `"bob"`, `"`+a.idOf(ann, owner)+`"`)), &writers); err != nil {
-		t.Fatal(err)
-	}
-	addTo("payment", payment, nil, writers.Rows)
+	addTo("payment", table, nil, refunds)
 	refund(200, ann) // the row that lets another person refund
 	his := "/payments/" + member(t, a.want(201, bob.token, "POST", "/payments", `{"amount":"10.00","invoice_id":"`+lastInvoice+`"}`), "id")
 	a.want(403, ann.token, "PATCH", his, `{"amount":"99.00","status":"refunded"}`, "If-Match", `"1"`) // and changes nothing of it in the same request
 	if refused := refund(403, bob); !strings.Contains(refused, `"not-your-own"`) {
 		t.Errorf("another row refused the refund: %s", refused)
+	}
+}
+
+// psqlOfTheTrial answers the commands of the README of an application that are for its compose file: what goes to psql of the database there goes to the real psql, which
+// $DOCKER runs on the network of this machine, at the database $TRIAL of the test. The start of the new program is the test's own.
+const psqlOfTheTrial = `#!/bin/sh
+case "$1 $2 $3 $4 $5 $6 $7" in
+"compose exec -T trial-db psql -U app") shift 7; exec "$DOCKER" run --rm --interactive --network host postgres:18.7 psql "$TRIAL" "$@" ;;
+"compose up --build --force-recreate --detach app ") exit 0 ;;
+esac
+exit 125
+`
+
+// TestTheReadmesPromptRuns: what the README of z0 asks a coding agent for, done by hand in an application in use: a field that is optional and filtered, and its migration
+// by the words of the application's README alone, which say what to do with an index that is built beside the writes. An invoice from before still loads, one is
+// found by its number, and the rule that the owner chose is as it was.
+func TestTheReadmesPromptRuns(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
+	if os.Getenv("Z0_TEST_DOCKER") == "" {
+		t.Skip("Z0_TEST_DOCKER is not set: bin/check sets it")
+	}
+	docker, err := exec.LookPath("docker")
+	if err != nil {
+		t.Skip("no Docker")
+	}
+	_, prompt, _ := strings.Cut(text(t, "../..", "README.md"), "\n> Read AGENTS.md. ")
+	prompt, _, _ = strings.Cut(prompt, "\n\n")
+	prompt = strings.ReplaceAll(prompt, "\n> ", " ")
+	const asks = "Add an optional reference number to invoices. Show it in the list and on the page of an invoice, let me filter by the exact number, and prove that an invoice from before the migration still loads."
+	if prompt != asks {
+		t.Fatalf("the README asks for\n%s\nand this test does\n%s", prompt, asks)
+	}
+	m, owner := madeShop(t), ownerOf(t)
+	dsn, over := m.database(t), map[string]string{"Z0_OWNER": owner}
+	site, stop := m.start(t, m.exe(), dsn, "", over)
+	a := api{t, site}
+	ann := a.owner(gateInbox(), owner, "a horse of battery staples")
+	a.chooses(ann, "invoice", eachTheirOwn(t))
+	before := "/invoices/" + member(t, a.want(201, ann.token, "POST", "/invoices", anInvoice), "id")
+	stop()
+	rules := controls(t, dsn)
+
+	file := filepath.Join(m.dir, "z0", "schema", "invoice.go")
+	const note = "		z0.Text(\"note\").Optional(),\n"
+	was := text(t, "", file)
+	if strings.Count(was, note) != 1 {
+		t.Fatalf("the invoice of z0 init has no %q", note)
+	}
+	put(t, file, strings.Replace(was, note, note+"		z0.String(\"reference\").MaxLen(40).Optional().Filter(),\n", 1))
+	_, apply := m.commandsOf(t, "reference")
+	m.add(t, "Z0_DEV_DATABASE_URL=postgres://nobody@127.0.0.1:1/none?connect_timeout=5")
+	if out, code := m.writesOrNot(t, "nowhere"); code == 0 || len(out) != 0 { // with no scratch database: it stops there, and leaves no file behind
+		t.Errorf("the commands go on after a failure: exit %d, %q", code, out)
+	}
+	m.add(t, "Z0_DEV_DATABASE_URL="+pgtest.Scratch(t, ""))
+	files := m.writes(t, "reference")
+	if first := text(t, "", files[0]); !strings.HasPrefix(first, "-- atlas:txmode none\n") || !strings.Contains(first, "CREATE INDEX CONCURRENTLY") {
+		t.Fatalf("the migration builds no index beside the writes: is the sentence of the README on it still true?\n%s", first)
+	}
+	stub := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stub, "docker"), []byte(psqlOfTheTrial), 0o700); err != nil { // #nosec G306 -- a script of this test
+		t.Fatal(err)
+	}
+	runs := func(commands string) (string, int) {
+		c := exec.Command("sh", "-c", `PATH="`+stub+`:$PATH"; `+commands)
+		c.Dir, c.Env = m.dir, append(os.Environ(), "DOCKER="+docker, "TRIAL="+dsn)
+		return said(c)
+	}
+	if out, code := runs(apply); code == 0 || !strings.Contains(out, "cannot run inside a transaction block") {
+		t.Errorf("with the -1: exit %d\n%s", code, out)
+	}
+	if readme := text(t, m.dir, "README.md"); !strings.Contains(readme, "If one of them begins with\n`-- atlas:txmode none`, as where a field with `Filter()` is added, leave out the `-1`:") || strings.Count(apply, " -1 &&\n") != 1 {
+		t.Fatalf("the README does not say what to do then:\n%s", readme)
+	}
+	if out, code := runs(strings.Replace(apply, " -1 &&\n", " &&\n", 1)); code != 0 {
+		t.Fatalf("the migration by the words of the README: exit %d\n%s", code, out)
+	}
+
+	exe := filepath.Join(m.dir, "app")
+	m.goRun(t, "build", "-o", exe, ".")
+	_, stop = m.start(t, exe, dsn, site[strings.LastIndex(site, ":")+1:], over)
+	defer stop()
+	ann = a.signIn(owner, ann.password)
+	if out := a.want(200, ann.token, "GET", before, ""); member(t, out, "customer") != "A-1" || strings.Contains(out, `"reference":"`) {
+		t.Errorf("the invoice from before the migration: %s", out)
+	}
+	a.want(201, ann.token, "POST", "/invoices", strings.Replace(anInvoice, `{`, `{"reference":"R-7",`, 1))
+	if found := a.want(200, ann.token, "GET", "/invoices?reference=R-7", ""); strings.Count(found, `"customer"`) != 1 || !strings.Contains(found, `"reference":"R-7"`) {
+		t.Errorf("the invoice by its number: %s", found)
+	}
+	if doc := a.want(200, ann.token, "GET", before, "", "Accept", "application/vnd.z0+json"); !strings.Contains(doc, `"name":"reference"`) { // what the screens are drawn from
+		t.Errorf("the page of the invoice does not know the number: %s", doc)
+	}
+	if after := controls(t, dsn); after != rules {
+		t.Errorf("the rules and the flows were\n%s\nand are\n%s", rules, after)
 	}
 }
 
@@ -574,5 +762,19 @@ func TestThePagesBeginAlike(t *testing.T) {
 	}
 	if got := threeCommands(t, "docs/schema.md"); !slices.Equal(got, want) {
 		t.Errorf("docs/schema.md begins with %q, docs/start.md with %q", got, want)
+	}
+}
+
+func TestANewApplicationHasNoClientForAnAgent(t *testing.T) {
+	t.Parallel()
+	m := madeShop(t)
+	dsn := m.database(t)
+	_, stop := m.start(t, m.exe(), dsn, "", map[string]string{"Z0_OWNER": ownerOf(t)})
+	defer stop()
+	db := connect(t, dsn)
+	defer func() { _ = db.Close(t.Context()) }()
+	var n, web int
+	if err := db.QueryRow(t.Context(), `SELECT count(*), count(*) FILTER (WHERE client_id='web' AND kind_ceiling='person' AND allowed_scopes='openid' AND signup_mode='invitation_only' AND NOT trusted AND pkce_required) FROM oauth_clients`).Scan(&n, &web); err != nil || n != 1 || web != 1 {
+		t.Fatalf("clients: %d of which %d for the pages, want only web: %v", n, web, err)
 	}
 }

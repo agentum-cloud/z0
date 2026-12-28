@@ -446,8 +446,8 @@ func TestWhatInitWritesLinksToItsRelease(t *testing.T) {
 				t.Errorf("of %s: %s links to another version:\n%s", at, f.path, got)
 			}
 		}
-		if links != 6 {
-			t.Errorf("of %s: %d links, want 6", at, links)
+		if links != 5 {
+			t.Errorf("of %s: %d links, want 5", at, links)
 		}
 	}
 	if got := docsOf(debug.Module{Path: repo, Version: "v0.10.0", Replace: &debug.Module{Path: "../z0"}}); got != docsOf(debug.Module{}) {

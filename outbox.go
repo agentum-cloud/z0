@@ -66,7 +66,7 @@ type Handler struct {
 	// Match, when set, chooses the writes this handler gets. It is called when a write is made, inside its transaction,
 	// with the [Request] of the write: Resource, Op, Action, Actor, At, ID, Writers, Outer and Handler, and Old (the record before, nil for a
 	// create) and New (the record after, nil for a delete; on a restore the restored record, where a Rule gets no New), both without
-	// their Secret fields. A write the start's seed makes carries core's own declaration as Outer: that mark is how core's Hooks know the
+	// their Secret fields. A write the start makes carries core's own declaration as Outer: that mark is how core's Hooks know the
 	// write, not a request of a client. It returns the tags this write carries for the handler, in [Event.Tags]; no tag, and the
 	// write leaves no row for this handler. A nil Match gives the handler every
 	// write of its Resources, with no tags. Match must be a pure function of its argument and of what it reads through
@@ -87,8 +87,8 @@ type Handler struct {
 	// failing row about 6.5 days and 100 about 62 years. A [RetryAt] wait is not an attempt, and a dead row
 	// stays dead until it is run again by hand (docs/outbox.md).
 	Attempts int
-	// Needs are the writes this handler makes as itself with [AsHandler], each of which the app must have a row for $request.handler =
-	// Name: the start of the app refuses to run, naming it, when the table in force of the resource has none that admits Op.
+	// Needs are the writes this handler makes as itself with [AsHandler], each of which needs a row admitting Op for this handler.
+	// Without one the start, check and activation warn. For z0’s own modules they refuse. The write itself is always judged.
 	// An entry {Resource, OpGet} is the read of a record of that resource as the handler: the check A of a write that names an edge reads the
 	// edge's target under the writer's get, so a handler that writes such a record needs the row. They need PostgreSQL: the check runs a [Do].
 	Needs []Need
@@ -143,7 +143,7 @@ func RetryAt(t time.Time) error { return &outbox.WaitError{At: t} }
 
 var handlerName = regexp.MustCompile(`^[a-z][a-z0-9_]{0,39}$`)
 
-// reservedName is the names of core's own handlers (z0_flow, ...): an app's rows copied from a seed must not pass to a handler of the app
+// reservedName is the names of core's own handlers (z0_flow, ...): an app's rows of an older release must not pass to a handler of the app
 // that takes the same name. Only core's own registration (newConfig) may take one; a plugin of that Name is refused.
 var reservedName = regexp.MustCompile(`^z0_`)
 
@@ -158,6 +158,9 @@ func namedWrite(rs []model.Resource, h, member string, n Need, reads bool) error
 	i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == n.Resource })
 	if i < 0 {
 		return fmt.Errorf("Plugin.Handler %q: the %s names %q, which is no resource of the app", h, member, n.Resource)
+	}
+	if reads && n.Op != OpGet && model.IsControl(n.Resource) { // no row could ever let it
+		return fmt.Errorf("Plugin.Handler %q: the %s of %q names %q: %s", h, member, n.Resource, n.Op, model.OnlyRequests)
 	}
 	if isWrite(n.Op) || reads && n.Op == OpGet {
 		return nil

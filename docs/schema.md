@@ -14,7 +14,7 @@ cd shop
 docker compose up
 ```
 
-[Learn z0 with one small app](start.md) goes on from there: the sign-in, a change of the resource, the rules, a workflow and an AI agent.
+[Learn z0 with one small app](start.md) goes on from there: the sign-in, a change of the resource, the rules and an AI agent.
 
 **`z0 init [name] [--module PATH] [--owner ADDRESS]`** makes the directory `name` with a whole application in it. It asks nothing, and needs the network once, for the modules.
 
@@ -33,13 +33,13 @@ docker compose up
 
 Who may use the invoice is in none of them: the owner chooses it in the application, which is closed until then ([start.md](start.md#1-run-it)).
 
-**`<app> init --owner OWNER`** declares the owner, who alone may then put a rule in force ([policy.md](policy.md)), and puts z0's own tables, the modules' and those of `z0.WithSeed` in force.
+**`<app> init --owner OWNER`** declares the owner, who alone may then put a rule in force ([policy.md](policy.md)), and puts the first tables of z0 and its modules in force.
 It needs PostgreSQL: `DATABASE_URL`, and the tables of the migrations or of `<app> ddl`. The variable `Z0_OWNER` declares the owner at the start in its place.
 
 - The same owner again writes nothing. One declared earlier changes nothing, and the command says so.
 - **An owner never declared before is a hand-over**: the tables of the decisions are put in force for the new one, and the rules of your resources stay as they are.
 - OWNER is the actor id as given, unless a module turns it into one (`Plugin.OwnerKey and Plugin.OwnerResolve`): `contrib/identity` finds or makes the user of an email address, whose address must be verified.
-- A start with no owner declared puts the tables of `z0.WithSeed` in force too, and nobody may change them.
+- A first start with no owner declared puts the tables of z0's modules in force. Nobody may change them until an owner is declared.
 
 Nobody may use a resource you add until an owner chooses its rule. The generated code never executes anything from a table.
 
@@ -95,7 +95,7 @@ func (Order) Writers() bool { return true }
 ```
 
 Who may use it is no part of the declaration. That is a permission table, data in the database, which an owner puts in force; a resource with none is closed ([policy.md](policy.md#closed-by-default)).
-The trial login of the example does it for Alice, with [the tables of its people](../examples/orders/rules.json).
+In the example Alice, an owner, [chooses it on the screen](../examples/orders/README.md#run-it).
 
 `go generate` writes the list of every such type in the package, so the program can name them (there is no registry):
 
@@ -113,8 +113,8 @@ var All = []z0.Interface{Customer{}, Order{}, Product{}}
 The program hands the list to `z0.Run`:
 
 ```go
-// Command orders serves the resources of its schema package. Who may do what is data in its database, which an owner puts in force: the program brings none, and
-// the trial login of dev.go does it for Alice.
+// Command orders serves the resources of its schema package. Who may do what is data in its database, which an owner puts in force: the program brings none, so
+// a new one is closed until somebody has chosen (README.md).
 package main
 
 import (
@@ -941,7 +941,7 @@ What z0 does with it:
   - An edge it keeps (left out of the body and unchanged) is not judged, and nothing of its target is read. That target is live while the record names it (the delete below is refused), and the writer's access was judged when the edge was made.
   - A judged edge whose target is not there, is deleted, or is one the actor cannot get answers 400 `unknown_reference` at the field, one answer for the three.
   - A missing required `customer_id` answers 400 like any required field. A record may name itself.
-  - A body-named edge the write changes also asks the token `<target plural>:read` ([policy-reference.md](policy-reference.md), "Scopes").
+  - A body-named edge the write changes also asks the token `<target plural>:read` ([scopes](policy.md#scopes)).
 - **A delete of a record that a live record names** answers 409 `referenced`, unless the edge is `Cascade()`. Delete the referrers first, or in the Hook of the delete through its Writer (the check reads the state after the Hook's writes).
   A deleted record names nothing. Restoring a record whose target was deleted answers 400 `unknown_reference` until the target is restored.
 - Both checks read inside the write's SERIALIZABLE transaction, so a write and a delete that cross end with exactly one of them refused.
@@ -1132,7 +1132,7 @@ The contract:
   for a create). The hook changes nothing else but through the `Writer` below.
 - An error it returns is the 422 `hook_refused` with its text. Two errors are answered another way:
   - **`z0.ErrAsRule`**, returned on a create, an update or a patch, is the table's own refusal (a plain 403 where it would allow). A hook that reads other records asks `z0.Allowed` first and returns it for a no, so the answer tells nothing of them.
-  - **`z0.InsufficientScope(scopes...)`** (wrapped or not) refuses with the 403 `insufficient_scope`, the `scope` member and the step-up challenge ([policy-reference.md](policy-reference.md#what-a-table-sees-of-a-write)).
+  - **`z0.InsufficientScope(scopes...)`** (wrapped or not) refuses with the 403 `insufficient_scope`, the `scope` member and the step-up challenge ([auth.md](auth.md#scopes-a-hook-asks-the-client-steps-up)).
     A record the actor cannot get answers the 404 of any refusal.
 - It can read: `z0.ReaderFrom(ctx)` is the `Reader` (`Get`, `List(resource, limit, filters...)` with `z0.Eq`, `Gt`, `Gte`, `Any` and `All`; limit 1 to 200, oldest first; live records only; raw, no table applies), in the transaction of the write,
   so a record the write or the item before it in a `/batch` changed is read as changed (there is no memo). It is valid only inside
@@ -1167,7 +1167,7 @@ The contract:
     - The table asks the actor for the right to the ledger line, not only to the invoice, so a row of the ledger line can ask `$request.scopes has "ledger_lines:create"`. The token's scope names stay in `$request.scopes` for a row that asks for one.
     - **The scope of the token is checked once, for the action the client asked, and that scope covers the writes the action makes inside.** A token that holds `invoices:submit` submits, ledger line included, and needs no `ledger_lines:create`.
     - **An inner write is judged by the rows alone**, so a Hook that writes a target the client picked, or answers an inner read, widens its action to what the rows allow.
-    - No row sees the write that asked for it ([policy-reference.md](policy-reference.md#what-a-table-sees-of-a-write)). There is no `If-Match` and no `Idempotency-Key` on an inner write.
+    - No row sees the write that asked for it. There is no `If-Match` and no `Idempotency-Key` on an inner write.
   - *What it sees.* The queue runs after the write is stored, so an inner write sees the record of the hook (a `Ref` to it resolves) and a row reads it.
     The answer of the client's write is the record read again after the queue ran: a `Part` line that bumped the invoice is in its
     `version` and `ETag`, equal to a `GET` right after.
@@ -1186,7 +1186,7 @@ The contract:
     delete is stored and are judged with the delete as `Outer` (which has no `New` and no action). The `Writer` of the hook of a restore, of any other
     context and one the hook kept after it returned answers `z0.ErrNoWriter` on every call. A replay of an `Idempotency-Key` runs no hook, so no line is written twice.
   - *The outbox.* Each inner write leaves its own message in the same commit, with the `RequestID` of the write that asked for it
-    ([outbox.md](outbox.md)).
+    ([outbox.md](outbox.md#what-is-promised)).
 - Besides those writes the hook has **no side effect**: it is not a pure function of its arguments, a serialization failure runs it again and what it
   read may then differ. Other effects belong in the outbox.
 - Order of a write: the record is stamped or merged, the **hook** runs, the fields are checked again (`id`, `version` and the
@@ -1314,6 +1314,10 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | `z0.data.erase_after@<resource>` | erases the deleted records past it, and at least 8 days old, together with the records that name them, to a fixpoint |
 | `z0.data.keep_for@<resource>` | deletes the records older than it |
 
+**It leaves the rules and the flows** (`decision`, `decision_version`, `flow`, `flow_version`), the requests of approval about one and the votes on those, whatever their age.
+Only a request of a person, or of an agent they let in, takes one out ([policy-reference.md](policy-reference.md#who-writes-a-rule)). The requests and votes about other writes go by their age.
+A record whose delete is refused stays too, by its rows, its Hook or a record that names it, and the pass goes on with those behind it, until 10,000 or a few more have been refused; one line on stderr counts them.
+
 **A writer of these two keys has the strength of a delete and an erase on the resource.** Hold the two keys with an approval row, as `examples/settings-approval` does (they are in its `needs-approval` list), so that a change needs a second person.
 
 - **A round is one transaction** and takes at most `z0.data.erase_set_max` records ([settings](settings.md), "The settings of core").
@@ -1343,11 +1347,11 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | `serve` (the default) | serves the API until SIGINT or SIGTERM |
 | `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
 | `mcp` | serves MCP on stdin and stdout, against the same store |
-| `check` | reads the database of `DATABASE_URL` and prints a line for each fault: what this program does not fit of a table in force, of a flow in force or that a run still follows, or of a `Need` of a handler. A line that begins with `z0: check: ` is no fault: the sum, or the note that a migration is missing. It writes nothing and starts nothing; see [deploy.md](deploy.md) |
+| `check` | reads the database of `DATABASE_URL` and prints a line for each fault: what this program does not fit of a table in force, of a flow in force or that a run still follows, or of a `Need` of a handler of z0. An unmet need of your own handler is a note. A line that begins with `z0: check: ` is no fault: the sum, or a note: that a migration is missing, or [what is in force that no person wrote](operating.md#what-no-person-wrote). It writes nothing and starts nothing; see [deploy.md](deploy.md) |
 | `migrate diff [-dir D] NAME` | writes the migration that reaches the declarations; prints its path, or `no changes` |
 | `migrate down [-dir D] [-n N] [-allow-destructive] NAME` | writes `D/down/<timestamp>_NAME.down.sql`, the SQL that goes back over the last N migrations (default 1); prints its path; z0 never applies it: see Going back |
-| `migrate lint [-dir D] [-n N]` | analyzes the migrations, with `-n` the last N alone (0: none); prints each finding as `file:line code text` |
-| `migrate check [-dir D]` | fails when the directory does not reach the declarations |
+| `migrate lint [-dir D] [-n N]` | analyzes the migrations, with `-n` the last N alone (0: none); prints each finding as `file:line code text`; one that writes a rule or a flow is `Z0101` ([why](operating.md#migrations)) |
+| `migrate check [-dir D]` | fails when the directory does not reach the declarations, or when a file writes a rule or a flow |
 | `migrate hash [-dir D]` | rewrites `atlas.sum` for the files in the directory, after you added one by hand; prints `atlas.sum: written` |
 | `rewrap` | seals every Secret value again under the current key encryption key, after a rotation, and does nothing else: no message, flow or plugin runs; prints the count, and is exit 1 while a value opens under no key given (see "Secret") |
 | `init --owner OWNER` | puts the first tables of z0 and its modules in force, with OWNER as the one who may change them (needs `DATABASE_URL`); an owner declared before changes no owner, a new one is a hand-over; see the first steps above and docs/policy.md |
@@ -1358,8 +1362,8 @@ An erase releases the files the record held (the [sweep](#files) deletes them af
 | 1 | it failed on contact: a database that does not answer, a start check failed, a file it cannot read |
 | 1 | a declaration error: the types do not make a schema |
 | 1 | it found something: `check` or `migrate lint` a finding, `migrate check` a difference, `migrate down` a statement that loses data and was not allowed |
-| 2 | it was refused before any contact, because of what it was given: an unknown command or flag, a variable with a bad value, two variables in conflict, no store named, or a wrong option, setting, scope name, seed or plugin of the program |
-| 2 | it asked the database, and what the program brings is wrong: a first table that does not check, or a handler's Need that no row in force meets |
+| 2 | it was refused before any contact, because of what it was given: an unknown command or flag, a variable with a bad value, two variables in conflict, no store named, or a wrong option, setting, scope name or plugin of the program |
+| 2 | it asked the database, and what the program brings is wrong: a first table that does not check, or a Need of a handler of z0 that no row in force meets |
 | 2 | `check` could not look, whatever the reason: no answer, no right to read, a table or a column of the rules themselves that is missing, a declaration error |
 
 Flags come before `NAME`. `-dir` defaults to `z0/migrations`.
@@ -1374,7 +1378,7 @@ The environment says where the records are kept and how the service is reached:
 | `Z0_ALLOWED_HOSTS` | comma list of the names accepted as `Host` besides `localhost` and IP addresses (the public name of a deployment behind a proxy that forwards it); each is matched exactly, in lower case, with no wildcard, against the `Host` of the request without its port: write a name (`app.example.com`); an entry that is not a plain name, only letters, digits, `-`, `_` and `.` (a wildcard, a port, a URL), is refused at start, exit 2, naming the entry |
 | `Z0_SCHEMA_CHECK=warn` | `serve` starts although the database differs from the declarations, except for a missing unique index (section 5) |
 | `Z0_TOKEN` | for the command `mcp`, and only with `WithAuth`: the bearer token of the process, verified once at start for the audience `<resource>/mcp`; a missing or refused one is exit 2, and `Z0_ACTOR` with it is exit 2 ([auth.md](auth.md)) |
-| `Z0_ACTOR` | for the command `mcp` only: the actor of every call (what `WithActor` sets for a request); unset, there is no actor and a policy refuses, as for a request with none; a value with a NUL byte or invalid UTF-8 is exit 2. It is safe because the program serves only the process that started it, over its stdin: the operating system user who starts it is the trust boundary, and one who could set the variable could run `serve` against the same database anyway |
+| `Z0_ACTOR` | for the command `mcp` only: the actor of every call, and an [agent](auth.md#who-is-calling-the-kind) (a program that speaks for them, so what it would put in force waits for a person's yes); unset, there is no actor and a policy refuses, as for a request with none; a value with a NUL byte or invalid UTF-8 is exit 2. It is safe because the program serves only the process that started it, over its stdin: the operating system user who starts it is the trust boundary, and one who could set the variable could run `serve` against the same database anyway |
 | `Z0_DEV_DATABASE_URL` | the scratch database `migrate` replays the migrations on; a malformed URL is exit 2 |
 
 ### Who may reach it
@@ -1492,13 +1496,9 @@ Install it once with `go get -tool github.com/agentum-cloud/z0/cmd/z0`; `z0 init
 A new resource is a new file, then `go generate ./...`. Forgetting `go generate` is silent: `serve` starts without the new
 resource. In CI, `go tool z0 generate -check [dir]` writes nothing and exits 1 when the file is out of date.
 
-`go tool z0 generate z0/app/...` is for an app of modules. Run its result as `z0.Run(app.All, app.Seed...)`. It lists:
-
-- in `app.All`, the exported schema types of every module package under `z0/app`, qualified by package;
-- in `app.Seed`, one `z0.WithSeed` per `<module>/seed/*.json` file, in path order, each under a comment that names its file.
-
-A resource or a name seeded twice stops the start; an entry marked `"extend": true` adds rows to another's table instead ([policy-reference.md](policy-reference.md#a-seed-document)).
-The error's "WithSeed i, entry k" is the i-th comment of `Seed`, counting from the first `WithSeed` of the app that holds data, when `app.Seed` comes first.
+`go tool z0 generate z0/app/...` is for an app of modules. Run its result as `z0.Run(app.All)`.
+It lists the exported schema types of every module package under `z0/app` in `app.All`, qualified by package.
+A `seed/*.json` file stops the generator, which names the file. What is in force in the database stays.
 
 Two module packages of one name are refused. Plugins stay outside `app.All`: `z0.Run(app.All, x.Plugin())`.
 
@@ -1520,7 +1520,7 @@ The format is that of [Atlas](https://atlasgo.io), used as a library: no Atlas p
 **A failed concurrent build leaves an INVALID index: drop it before a rerun.** Checked on PostgreSQL: the transaction error, the multi-statement string and the invalid index. The settings of the four tools are from each tool's documentation.
 
 **What is promised of the DDL.** The naming RULE: a table is the plural snake name of its resource, a field is a column of that name, an edge is the column `<edge>_id`.
-Not promised are the order of the tables in the output of `migrate diff` and `ddl`, the bytes of the DDL, and the names of indexes and constraints, which are generated and may change (that of [the check of a Secret](#sealed-at-rest) has a row of its own in [stability.md](stability.md)).
+Not promised are the order of the tables in the output of `migrate diff` and `ddl`, the bytes of the DDL, and the names of indexes and constraints, which are generated and may change (that of [the check of a Secret](#sealed-at-rest) has a row of its own in [stability.md](stability.md#2-database-contract)).
 The start check finds a unique index by its columns and its predicate (`WHERE deleted_at IS NULL`), not by its name, so renaming one is harmless. A unique index that is not partial counts as missing.
 
 `migrate check` also fails when `atlas.sum` does not match the files. `migrate lint` runs Atlas's checks for destructive, data-dependent and incompatible changes.
@@ -1594,6 +1594,8 @@ Atlas, which writes the files, cannot write an extension, a trigger or a row-lev
 2. Run `migrate hash`. Until then `migrate check` fails with `checksum mismatch`, because `atlas.sum` does not know the file.
 
 **`migrate hash`** rewrites `atlas.sum` from the files that are there and writes no other file (it never edits a `.sql`). It needs neither `Z0_DEV_DATABASE_URL` nor the resources. In an empty directory it writes the sum of no files; a directory it cannot read is exit 1.
+
+**A file of yours writes no rule and no flow:** `migrate lint` and `migrate check` name the line of [one that does](operating.md#migrations).
 
 A file that adds an extension or a policy leaves `check` at 0 and `lint` at 0 (tried with `CREATE EXTENSION IF NOT EXISTS pg_trgm; ALTER TABLE products ENABLE ROW LEVEL SECURITY; CREATE POLICY ...`).
 

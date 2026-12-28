@@ -92,6 +92,9 @@ type linkConfig struct {
 	SubmenuIcon string `json:"submenuIcon,omitempty"`
 	// Of a resource alone: it is of the module that signs people in (its clients, its invitations), so an edge of it to a person makes it no list of people.
 	SignIn bool `json:"signIn,omitempty"`
+	// Of a list of the group of the system: the resource it is of, so that the page of its rule calls it as the menu does. (Those of the application's own have it
+	// from the member they stand under.)
+	Resource string `json:"resource,omitempty"`
 }
 
 // menuConfig is a group of the menu: with an icon an entry that opens, and with none a section under a heading, or, with no label either, links that stand by

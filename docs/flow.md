@@ -1,5 +1,7 @@
 # Flows
 
+[A first one, step by step](by-hand.md#4-let-a-workflow-do-the-waiting), or [have an AI draft it](mcp.md#an-ai-that-operates-an-application).
+
 A flow is what starts it and the steps that follow, one after another. A step calls an operation of your app, waits a fixed time (`delay`), or
 waits until a record meets a condition (`wait`). A flow has no rights of its own: every call it makes is judged by your permission tables as the
 **account of the flow** (its id), acting for the person or agent that started the run. A run that waits for days is the same run when it goes on:
@@ -28,17 +30,17 @@ Like every resource they are **closed** until a permission table opens them. The
 - **On a run that has stopped an owner may act from the first day**, in person and not through an agent, a key or a flow: the row `owners-mend-a-stopped-run` opens `retry`, `settle`, `compensate` and `terminate` of an `incident`, and no other action.
 - **The engine's own requests** (`$request.handler` `z0_flow`), which are its bookkeeping, are let through.
 
-Every other act on a run (`pause`, `resume`, any of them by somebody else or while it runs) is a row an app adds to the table of `flow_runs` ("Who may act on a run" below).
-The seed opens no row of `flow_tasks`: who reads and deletes the tasks is a row an app adds.
+Every other act on a run (`pause`, `resume`, any of them by somebody else or while it runs) needs a row an owner adds to the table of `flow_runs` ("Who may act on a run" below).
+Core opens no row of `flow_tasks`. An owner chooses who reads and deletes the tasks.
 
-**An app that was started before these tables existed** has the seven closed until it writes them. One whose first table of `flow_runs` is from a release before the owners' row, or is its own, keeps the table it has: it adds the row itself.
+**An app that was started before these tables existed** has the seven closed until an owner puts their tables in force. One whose first table of `flow_runs` is from a release before the owners' row, or is its own, keeps that table until an owner changes it.
 
 **What a table you write yourself needs:**
 
-- **Of `flow_runs`**: the seed's row `engine` names `retry`, the action the engine makes after a settle that landed ("Settle"). A table without it leaves a person's `retry` to go on in its place.
+- **Of `flow_runs`**: core's row `engine` names `retry`, the action the engine makes after a settle that landed ("Settle"). A table without it leaves a person's `retry` to go on in its place.
 - **Of `flow_scans`, the row `engine`** (`$request.handler` `z0_flow`), which lets the engine `get`, `list`, `create` and `patch` it. Without it the engine cannot write the scan state of a date trigger, and no date makes a run.
 - **Of `flow_scans`, the row `ends-with-version`** (`delete` once the version of the row is gone, the cascade of the delete of the version). Without it the delete of a version that was ever scanned is refused (409 `referenced`).
-  A module's handler that acts as itself has no actor, so that row does not let it delete a scanned version: it acts for a person (`AsHandlerFor`), or the app adds a row of its own.
+  A handler cannot delete a version, even when it acts for a person.
 
 A schedule needs no such row: it keeps no cursor.
 
@@ -80,6 +82,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - **a call**: `operationId`, `parameters`, `requestBody` (values, below), `outputs` (the only thing a step
   keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
   A step calls no upload, download or batch (the save refuses it, `not_supported`); a list is a list step's or an `each`'s (below).
+  It writes no rule and no flow (`module_resource`), and a vote on a request about one is a 403 in the run: only a request of a person, or of an agent they let in, does ([policy-reference.md](policy-reference.md#who-writes-a-rule)).
 - **a list**: a call of a list operation keeps the ids of the records it lists, and nothing else of them:
 
   ```json
@@ -204,7 +207,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   - **What the scan binds.** Each row as a run acts: the action `patch`, `$request.kind` `service`, `$request.anonymous` false, no `$request.handler`, `$actor.id` the flow's id, every other fact (the run's chain, its token) unknown.
   - **When it is silent.** A row FALSE then (a person's edit, another flow's row) does not silence it; any other row does, a patch row apart from the action's included, so it may stay silent where a row holds for some runs only.
     With no table in force for the target, or rows it cannot bind so, it says nothing.
-  - **Whom it tells.** The table is read only when the caller who saves may get its decision, as a step that names a decision is found (the seed's own save reads the tables it made).
+  - **Whom it tells.** The table is read only when the caller who saves may get its decision, as a step that names a decision is found (the start of z0 reads the tables it made).
     One the caller may not read gives no warning, so a save tells nothing of a table its caller cannot see.
   - **The stored warning is read by whoever may read the version**, whatever their right on the decision, as the decision id a step stores is.
     An app that lets callers who may not get a decision read flow versions leaves `warnings` out of the `fields` of every row that lets them read flow versions (a read shows the union of the rows that hold) ([policy-reference.md](policy-reference.md#the-fields-a-read-shows)).
@@ -286,12 +289,9 @@ effect is made once. A refused call is an incident, with the steps already done 
   `created_by` and `updated_by` (a run writes as its flow: `created_by eq {"flow": "F"}` is "a run of F made it"); the save of the
   version stores the id of the live flow of that name, when the saver may read it ([policy-reference.md](policy-reference.md), `$actor.id`). The name is
   resolved once: renaming the flow moves nothing, and a flow deleted and made again under its name is another account the table does not
-  name. A flow's name never has the shape of an id. A seed table (`WithSeed`) writes the name of a flow the same seed makes, or an id.
-- **A seed makes flows.** `z0.WithSeed` takes `{"name", "title", "definition"}` entries beside tables ([policy-reference.md](policy-reference.md), "Seed flows"): the flow
-  is made once at the first install and is activated only when every resource it calls has a table that start puts in force, else its version is not in force. A
-  later seed that changes the definition is a new version of the same flow, not in force (found by its name, so a flow an owner renamed is made again, with a
-  version that is not in force); the version in force never changes. A later seed finds its flow by name, so a flow the owners give that name
-  receives the seed's drafts (a draft only, never in force).
+  name. A flow's name never has the shape of an id.
+- **A step writes no rule or flow.** Before you upgrade, `check` names a version in force or still followed by a run that calls such a write.
+  Nothing changes the stored version. A run that reaches that step is refused. Put a version without the write in force and end the old runs before the switch.
 
 ## Schedules
 
@@ -465,12 +465,12 @@ run (from `incident`; `POST /flow_runs/{id}/settle` with `If-Match`):
   (`settlement`).
 - Look at the target after the instant z0 shows (`last_sent_at` + L), never before: a wrong "not landed" pays twice, and a wrong "landed" plans a
   refund of nothing.
-- Who may settle is a row of `flow_runs` (`$request.action` `settle`, scope `flow_runs:settle`), as for every action: the seed's lets an owner in person, and z0 itself
+- Who may settle is a row of `flow_runs` (`$request.action` `settle`, scope `flow_runs:settle`), as for every action: core's table lets an owner in person, and z0 itself
   asks no kind of principal. An app that wants a person to say it writes `{"field": "$request.kind", "eq": "person"}` in the row.
 
 ## Who may act on a run
 
-The first tables open the acts on a stopped run to an owner in person ("The seven resources"), and nothing else is open until an app adds the rows.
+The first tables open the acts on a stopped run to an owner in person ("The seven resources"), and nothing else is open until an owner adds the rows.
 Each of `pause`, `resume`, `retry`, `terminate`, `compensate` and `settle` is a row of the table of `flow_runs` that names the action in `$request.action`.
 
 For a token, the scope is `flow_runs:<action>`. It covers the cancel of the run's open waits that `compensate` and `terminate` make inside: no `flow_waits` scope is asked of the token, and the rows of `flow_waits` still judge each write.

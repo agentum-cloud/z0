@@ -1358,7 +1358,7 @@ func (Unruled) Fields() []Field {
 func (Unruled) Actions() []Action { return []Action{Act("finish").Sets("status", "done").From("new")} }
 
 // withOpenRules opens core's two decision resources to every request: an allow-all table each, put beside the seeds the options before it
-// gave (WithSeed concatenates; the app's own resources are opened by allowAllSeed).
+// gave (the fixtures are combined; the app's own resources are opened by allowAllSeed).
 func withOpenRules() Option {
 	return func(c *config) {
 		var ts []map[string]any
@@ -1366,7 +1366,7 @@ func withOpenRules() Option {
 			ts = append(ts, map[string]any{"name": "allow-" + r, "resource": r, "table": tableOf("[" + allowRow + "]")})
 		}
 		b, _ := json.Marshal(ts)
-		WithSeed(b)(c)
+		FixtureTables(b)(c)
 	}
 }
 
@@ -1377,11 +1377,11 @@ const coreClosed = "decisions, decision_versions, flows, flow_versions, flow_run
 // coreNote is the start line of an app without WithRules whose own resources all have a rule: core's resources are closed
 // until a table of theirs is in force.
 const coreNote = "z0: closed, no table: " + coreClosed + "\n  every request to them is refused, until an owner " +
-	"puts a permission table in force for each (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` declares the owner, and opens z0's own)\n"
+	"chooses in the application who may use it, and what a module keeps for itself stays so: nothing in the code has to change (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` declares the owner, and opens z0's own)\n"
 
 // serveNote is coreNote of a served app: serve runs the flow engine, a handler, so core's outbox_message resource is listed first of core's.
 const serveNote = "z0: closed, no table: outbox_messages, " + coreClosed + "\n  every request to them is refused, until an owner " +
-	"puts a permission table in force for each (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` declares the owner, and opens z0's own)\n"
+	"chooses in the application who may use it, and what a module keeps for itself stays so: nothing in the code has to change (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` declares the owner, and opens z0's own)\n"
 
 // TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt: it starts (serve and mcp too), says on stderr which resources are closed and how
 // to give them a rule, and nothing is refused at start any more.
@@ -1393,7 +1393,7 @@ func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	for _, want := range []string{"z0: closed, no table: bares, bare2s, " + coreClosed + "\n", "permission table", "init --owner", "docs/policy.md"} {
+	for _, want := range []string{"z0: closed, no table: bares, bare2s, " + coreClosed + "\n", "chooses in the application who may use it", "init --owner", "docs/policy.md"} {
 		if got := e.String(); strings.Count(got, want) != 1 {
 			t.Errorf("the start line lacks %q once: %q", want, got)
 		}
@@ -1404,7 +1404,7 @@ func TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt(t *testing.T) {
 }
 
 // TestTheClosedNoteNamesWhatNoTableRules: an app is told at start, after the seed, every resource with no table in force; with no seed (no
-// owner, no WithSeed) that is all of them, whatever their Go Policy.
+// owner, no Rules) that is all of them, whatever their Go Policy.
 func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
 	t.Parallel()
 	var e syncBuffer
@@ -1419,8 +1419,7 @@ func TestTheClosedNoteNamesWhatNoTableRules(t *testing.T) {
 }
 
 // TestTheStartSaysWhoOpensWhatNobodyMayUse: in everyday words the start names the resources of the application itself that have no rule, and the page where an
-// owner chooses who may use them; none of z0 or of a plugin, and nothing where there is no such page, no owner, or a rule for each. It is said as it is once the plugins have started, and an
-// owner who was declared before this start is one.
+// owner chooses who may use them, plugins included. None of core, and nothing where there is no such page, no owner, or a rule for each. An owner who was declared before this start is one.
 func TestTheStartSaysWhoOpensWhatNobodyMayUse(t *testing.T) {
 	t.Parallel()
 	verify := func(context.Context, string) (Principal, error) { return Principal{}, ErrInvalidToken }
@@ -1434,9 +1433,9 @@ func TestTheStartSaysWhoOpensWhatNobodyMayUse(t *testing.T) {
 		opts  []Option
 		want  string
 	}{
-		"two of its own":      {"ann", []Option{pages, module, auth}, "z0: nobody may use alphas, bares yet: an owner opens /app and chooses who may\n"},
-		"under a prefix":      {"ann", append(allowTables(Alpha{}), pages, module, auth, WithBasePath("/shop")), "z0: nobody may use bares yet: an owner opens /shop/app and chooses who may\n"},
-		"a rule for each":     {"ann", append(allowTables(Alpha{}, Bare{}), pages, module, auth), ""},
+		"two of its own":      {"ann", []Option{pages, module, auth}, "z0: nobody may use alphas, bares, bare2s yet: an owner opens /app and chooses who may\n"},
+		"under a prefix":      {"ann", append(allowTables(Alpha{}), pages, module, auth, WithBasePath("/shop")), "z0: nobody may use bares, bare2s yet: an owner opens /shop/app and chooses who may\n"},
+		"a rule for each":     {"ann", append(allowTables(Alpha{}, Bare{}, Bare2{}), pages, module, auth), ""},
 		"no page":             {"ann", []Option{module, auth}, ""},
 		"nobody who may open": {"", []Option{pages, module, auth}, ""},
 	} {
@@ -1465,34 +1464,11 @@ func TestTheStartSaysWhoOpensWhatNobodyMayUse(t *testing.T) {
 		a.Close()
 		return e.String()
 	}
-	if got := start("ann"); !strings.Contains(got, "nobody may use alphas, bares yet") {
+	if got := start("ann"); !strings.Contains(got, "nobody may use alphas, bares, bare2s yet") {
 		t.Errorf("the start that declares the owner: %q", got)
 	}
-	if got := start(""); !strings.Contains(got, "nobody may use alphas, bares yet") {
+	if got := start(""); !strings.Contains(got, "nobody may use alphas, bares, bare2s yet") {
 		t.Errorf("a start after it that names no owner: %q", got)
-	}
-	_, opens := WithPlugin(Plugin{Name: "opens", Start: func(ctx context.Context) error {
-		ann, ids := As(Principal{Actor: "ann", Kind: KindPerson}), [2]string{}
-		if err := Do(ctx, ann, func(tx Tx) error {
-			d, err := tx.Create("decision", map[string]any{"name": "bare", "resource": "bare"})
-			if err != nil {
-				return err
-			}
-			v, err := tx.Create("decision_version", map[string]any{"decision_id": d["id"], "table": tableOf("[" + allowRow + "]")})
-			if err == nil {
-				ids = [2]string{d["id"].(string), v["id"].(string)}
-			}
-			return err
-		}); err != nil {
-			return err
-		}
-		return Do(ctx, ann, func(tx Tx) error {
-			_, err := tx.Action("decision", ids[0], "activate", map[string]any{"active_version_id": ids[1]})
-			return err
-		})
-	}})
-	if got := start("", opens); !strings.Contains(got, "nobody may use alphas yet") || strings.Contains(got, "bares") {
-		t.Errorf("a start whose plugin puts a table in force: %q", got)
 	}
 	var e syncBuffer
 	_, fails := WithPlugin(Plugin{Name: "fails", Start: func(context.Context) error { return errors.New("not today") }})

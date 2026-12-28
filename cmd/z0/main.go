@@ -31,12 +31,12 @@
 //
 //	//go:generate go tool z0 generate ./z0/schema
 //
-// With dir/... it lists every package under dir, one for each part of a larger application, and adds Seed, one z0.WithSeed for each file
-// <part>/seed/*.json:
+// With dir/... it lists every package under dir, one for each part of a larger application, and refuses
+// <part>/seed/*.json. A program gives no rule and no flow.
 //
 //	//go:generate go tool z0 generate ./z0/app/...
 //
-//	func main() { z0.Run(app.All, app.Seed...) }
+//	func main() { z0.Run(app.All) }
 //
 // It also brings each of the two files of the skill that lies beside the go.mod of that package to its own version, and says so. It makes none that is not
 // there: delete the skill, and it stays away. A file without the line that says so is yours, and stays as it is. Words of your own go into AGENTS.md, which
@@ -73,7 +73,7 @@ import (
 const usage = `usage: z0 init [name] [--module PATH] [--owner ADDRESS]   make the directory name with a whole application: docker compose up runs it
                                     (no name: in this directory)
        z0 generate [-check] [dir]   write schemas_gen.go, the list of the schema types of the package in dir (default .);
-                                    dir/... lists every module package under dir and adds Seed, one WithSeed per <module>/seed/*.json`
+                                    dir/... lists every module package under dir and refuses <module>/seed/*.json`
 
 // say prints one line; a failed write to a terminal has no better remedy.
 func say(w io.Writer, a ...any) { _, _ = fmt.Fprintln(w, a...) }

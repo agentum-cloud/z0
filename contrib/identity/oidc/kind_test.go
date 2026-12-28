@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // The kind comes from the claim the app names and from nothing else: the words person, agent and service; no option, a missing claim, a
@@ -67,7 +68,7 @@ func TestKindClaimReachesTheRule(t *testing.T) {
 	k := newKey(t, "k", "RS256")
 	p := newProvider(t, k)
 	v, _ := verifierOf(t, p, WithKindClaim("kind"))
-	app, err := z0.New([]z0.Interface{Verdict{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL), z0.WithSeed([]byte(verdictSeed)))
+	app, err := z0.New([]z0.Interface{Verdict{}}, poolOption(t), z0.WithAuth(resource, v, p.srv.URL), platformtest.Fixture([]byte(verdictSeed)))
 	if err != nil {
 		t.Fatal(err)
 	}

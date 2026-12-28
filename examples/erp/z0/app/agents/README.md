@@ -1,9 +1,9 @@
 # agents: cases 18, 19 and 20
 
-AI agents in two modes. **Assistant**: a person's consent through `erp-assistant`, the person with the client
+AI agents in two modes. **Assistant**: a person's consent through a client that an owner makes (the assistant's client below), the person with the client
 in `$actor.via`, holding no more than that person. **Standing**: a user of its own with a machine client (client_credentials) and an
 `agent_profile` the owner makes: its sponsor (staff), its mode (`plan`, `ask`, `auto`), its daily cap, and what it may pay (envelope and
-budget). Schemas are `agents.go`, every rule a row or a flow of `seed/agents.json`, except its flow's read of a user in the app's `seed/identity.json` and the rows on
+budget). Schemas are `agents.go`, every rule a row or a flow that the owners put in force, among them its flow's read of a user and rows on
 support's `ticket` and `lead` and finance's `payment_run` (below). No hand-written route, no Hook, no SQL, no Plugin.
 
 **A standing agent is an agent, never a person.** Its user is no person and has no `staff_member`: the owner makes it with identity's
@@ -25,7 +25,7 @@ cannot read, and the row is named on a create.
 
 | Case | Test | Verdict | Flows | How |
 |---|---|---|---|---|
-| 18 Triage, assistant | TestCase18AssistantMode | runs, the owner widens `erp-assistant` (below) | agents-task, agents-triage | Each ticket opens an `agent_task`. The assistant proposes a category; a wait (72 h, `expect wait_timeout`, then `end`) holds until a person accepts or rejects; on `accepted` the run categorizes the ticket by the task's stored `ticket_id`. The assistant categorizes nothing itself. |
+| 18 Triage, assistant | TestCase18AssistantMode | runs, the owner widens the assistant's client (below) | agents-task, agents-triage | Each ticket opens an `agent_task`. The assistant proposes a category; a wait (72 h, `expect wait_timeout`, then `end`) holds until a person accepts or rejects; on `accepted` the run categorizes the ticket by the task's stored `ticket_id`. The assistant categorizes nothing itself. |
 | 18 Triage, standing | TestCase18StandingMode | runs | agents-task, agents-triage | The same with an active profile (`standing-proposes`, the direct chain); its user is not staff and has no password. A machine user with no profile, or a suspended agent, reads no task and proposes nothing (404: it cannot read the task); resumed, it proposes again. |
 | 18 VIP | both | runs | agents-triage | The run's write on a VIP customer's ticket is refused (`vip-in-person` on `ticket`: its `$actor.via` holds the agent), the run is an incident at `apply`, a person categorizes in person. |
 | 20 Outreach modes | TestCase20Modes | runs | agents-tell-sponsor | A standing draft names its own active profile. `plan` and `ask`: the agent's send is 403 `not-in-auto` (a person sends in `ask`). `auto`: it sends its own drafts up to the cap, then 403 `over-daily-cap`. The sponsor is told of each draft (`agent_notice`). No one but the agent names its profile: a person's draft, or their assistant's, naming it is 403 `profile-is-own`, and the sponsor is told of nothing. |
@@ -39,7 +39,7 @@ cannot read, and the row is named on a create.
 Controls, each tried and refused in the tests:
 - Four-eyes on `agent_task` (deny `four-eyes`: `$request.writers` intersects the actor and their chain): the agent, the person it acts for,
   and the person whose ticket opened the task (the flow wrote it for them) cannot accept; another staff member accepts, directly.
-- The agent changes neither its mode, nor its cap, nor its status: a profile is made by the owner (a test admin row; no seed names owners).
+- The agent changes neither its mode, nor its cap, nor its status: a profile is made by the owner (a test admin row).
   The sponsor patches `mode` alone (the row's `fields`) and suspends or resumes, in person. Other staff change nothing.
 - A sponsor is staff (deny `sponsor-is-staff` on create, update, patch, resume): the owner's profile for a customer sponsor is refused.
   And at use: `agent-unsponsored` (above).
@@ -72,14 +72,14 @@ run). Measures it cost:
 - A list input (`values`) on the right of `in` inside an aggregate's `where` works (`agents_spent`, `agents_sponsor_staff`).
 - A deny row that reads `agents_active` with no kind atom refused finance's handler (its `mark_sent` of a payment re-reads the run, and the
   input cannot be computed for it: a NULL denies), so `agents-unsponsored` asks `kind eq agent`.
-- The votes are core's `approval` rows, which the tests add (finance's README): a seed `extend` entry could give the staff's rows; rows that name the owners stay the tests', since no seed names the owners.
+- The votes are core's `approval` rows, which the tests add (finance's README).
 
 ## The assistant's scopes and the user row
 
-- `erp-assistant` is a static client, a seed record made at the first install; its `allowed_scopes` are master's. A module added later
-  reaches it as an admin's act: `assist` in the test patches the client as the owner (an admin row on `oauth_client`).
+- The assistant's client is one that the owner made, and its `allowed_scopes` are master's. A module
+  reaches it as the owner's act: `assist` in the test patches the client (a row on `oauth_client`).
 - `agents-sponsor-gone` gets the user it triggers on (its suspend keeps the profile's users and reads nothing of them): it is named in
-  `flows-get-users` of the app's `seed/identity.json`, beside people's flows (people's README).
+  `flows-get-users` on `user`, beside people's flows (people's README).
 - **The rows at use:** `agent-unsponsored` / `agents-unsponsored` on `ticket`, `lead`, `agent_task`, `outbound_message`
   and `payment_run` guard what the flow cannot: a sponsor whose `staff_member` is deleted (no flow runs), and the window
   between a sponsor's disable and the suspend the flow makes after it.
@@ -95,7 +95,7 @@ run). Measures it cost:
 |---|---|
 | schema Go (`agents.go`) | 105 lines, 4 resources |
 | logic, integration Go, SQL | 0 |
-| seed JSON | 75 lines: 4 tables, 34 rows (agent_profile 8, agent_task 10, outbound_message 14, agent_notice 2), 4 flows (7 steps); 1 flow name in `seed/identity.json`'s `flows-get-users`; on support's `ticket` and `lead` (the agent's suspend and sponsor) 8 inputs and 4 rows, 12 lines; on finance's `payment_run` (case 19) 11 inputs and 8 rows, 19 lines |
+| rules and flows, JSON | 75 lines: 4 tables, 34 rows (agent_profile 8, agent_task 10, outbound_message 14, agent_notice 2), 4 flows (7 steps); 1 flow name in `flows-get-users` on `user`; on support's `ticket` and `lead` (the agent's suspend and sponsor) 8 inputs and 4 rows, 12 lines; on finance's `payment_run` (case 19) 11 inputs and 8 rows, 19 lines |
 | tests (`agents_test.go`) | 729 lines, including `assist`, `standing`, `admin`, `lists` and case 19's `ledger` (40 lines that make a payment run as finance's tests do) |
 | rows the tests add | owner admin rows on `agent_profile` (create, get), `oauth_client` (get, patch), `user` (disable), `staff_member` (delete), `bank_connection`; the actors' ask and vote rows on core's `approval_request` and `approval` |
 
@@ -106,4 +106,4 @@ Wall time (`go test ./z0/app/agents/`, ten tests in parallel, 2026-12-20): 20.7 
 is a count and a sum row, the envelope a row, the vote core's approvals.
 
 **The closed domains the rows name:** `$request.kind` `person`, `agent`; `$request.token` `session`, `access`, `key`, `oauth`; the
-client `erp-assistant` in `$actor.via`.
+assistant's client in `$actor.via`.

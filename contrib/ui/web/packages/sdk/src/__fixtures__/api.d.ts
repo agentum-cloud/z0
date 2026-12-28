@@ -1890,6 +1890,8 @@ export interface components {
             reason?: string;
             /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. */
             table?: components["schemas"]["z0_decision_table"];
+            /** @description The ready-made rule the table was made from, with every answer; {} where the table was sent whole. A version from before this was kept has none. What counts is the table. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly template?: unknown;
             /** Format: date-time */
             readonly updated_at: string;
             readonly updated_by?: string;
@@ -1921,6 +1923,8 @@ export interface components {
             reason?: string;
             /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. */
             table: components["schemas"]["z0_decision_table"];
+            /** @description The ready-made rule the table was made from, with every answer; {} where the table was sent whole. A version from before this was kept has none. What counts is the table. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly template?: unknown;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -1939,6 +1943,8 @@ export interface components {
             reason?: string | null;
             /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             table?: unknown;
+            /** @description The ready-made rule the table was made from, with every answer; {} where the table was sent whole. A version from before this was kept has none. What counts is the table. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly template?: unknown;
             /** @description What the save says of the table it kept, as {code, field, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
@@ -1962,6 +1968,8 @@ export interface components {
             reason?: string;
             /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. */
             table: components["schemas"]["z0_decision_table"];
+            /** @description The ready-made rule the table was made from, with every answer; {} where the table was sent whole. A version from before this was kept has none. What counts is the table. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            readonly template?: unknown;
             /** Format: date-time */
             readonly updated_at?: string;
             readonly updated_by?: string;
@@ -3671,7 +3679,7 @@ export interface components {
              * @description a permission table is PRIORITY; FIRST is for a value table
              * @enum {unknown}
              */
-            hit: "PRIORITY" | "FIRST";
+            hit?: "PRIORITY" | "FIRST";
             /** @description named values computed for the record judged, in order: {name, value}; a value table may also take {name, type} from its caller */
             inputs?: ({
                 name: string;
@@ -3681,14 +3689,14 @@ export interface components {
                 /** @enum {unknown} */
                 type: "int" | "decimal" | "string" | "bool";
             })[];
-            outputs: {
+            outputs?: {
                 name: string;
                 /** @enum {unknown} */
                 type?: "int" | "decimal" | "string" | "bool" | "list";
                 /** @description the closed list of values, first first when the table is PRIORITY */
                 values?: string[];
             }[];
-            rows: {
+            rows?: {
                 /** @description an allow row of a permission table only (a deny row and a value table row refuse it): true admits a visitor, who has no sign-in, as well; no row names visitors without it */
                 anonymous?: boolean;
                 key: string;
@@ -3696,7 +3704,9 @@ export interface components {
                 then: Record<string, never>;
                 when?: components["schemas"]["z0_condition"];
             }[];
-        };
+            /** @description of a create alone, in the place of everything else: a ready-made rule by its name and answers, of which the save writes the whole table */
+            template?: Record<string, never>;
+        } | unknown | unknown;
         /** @description a z0 Hypermedia document (docs/hypermedia.md): the members of a record, then _links, _fields and _controls */
         z0_document: {
             _controls?: Record<string, never>;

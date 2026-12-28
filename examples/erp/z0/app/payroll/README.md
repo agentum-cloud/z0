@@ -3,7 +3,7 @@
 The monthly pay of the ERP: a profile for each payee, a run for each month, and the payslips the flow payroll-run makes of the active
 profiles. The flow is an `each`; the tax is an expression of the step and the net is the database's. A staff member approves the run in person.
 When the total moves more than a tenth from the month before, the approval needs the vote of a second person who did not open the run. The
-flow then releases the run to the bank, through finance's handler. Who may do what, and the flow, are `seed/payroll.json`.
+flow then releases the run to the bank, through finance's handler. Who may do what, and the flow, are what the owners put in force.
 
 ## Measures (case 9, 2026-12-20)
 
@@ -11,10 +11,10 @@ flow then releases the run to the bank, through finance's handler. Who may do wh
 |---|---|
 | schema Go (`payroll.go`) | 76 |
 | logic Go, integration Go, SQL | 0 (the bank is finance's handler) |
-| seed JSON (`seed/payroll.json`) | 36 |
+| rules and flows, JSON | 36 |
 | tests (`payroll_test.go`) | 309 |
 
-There are 3 tables, 18 rows (6 deny) and 1 flow. No warning was logged at the start. The verdict for case 9 is **data**.
+There are 3 tables, 18 rows (6 deny) and 1 flow. No save warned. The verdict for case 9 is **data**.
 
 | Test | Wall time | Measure |
 |---|---|---|

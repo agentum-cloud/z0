@@ -20,6 +20,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -151,7 +152,7 @@ var revealRows = []byte(`[{"name":"settings","resource":"setting","table":{"hit"
 // revealRows.
 func releaseHosts(t *testing.T, db pg, mode string) string {
 	t.Helper()
-	opts := append([]z0.Option{settings.Plugin()}, db.opt(t), kek, z0.WithSeed(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
+	opts := append([]z0.Option{settings.Plugin()}, db.opt(t), kek, platformtest.Fixture(revealRows), z0.WithAuth(aud, verifyAll, "https://idp.test"))
 	if mode != "" {
 		opts = append(opts, withSettings(&z0.Setting[string]{Key: "shop.net.hosts", Default: "a", OneOf: []string{"a", secret}, Live: true, Redacted: mode == "redacted"}))
 	}

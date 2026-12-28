@@ -22,6 +22,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5"
@@ -32,7 +33,7 @@ import (
 // types such as schema.All, and exits with 0 when it went well (help, -h and --help print the usage on stdout and exit 0), 1 when it failed on
 // contact (a database that does not answer, a start check that failed), a declaration error, or found something (check, migrate lint, migrate check), 2 when it was refused
 // because the command line, the environment or what the program brings is wrong (an unknown command or flag, a variable with a bad value, two
-// variables in conflict, a wrong option, setting, seed or plugin, a first table that does not check, a Need that no row in force meets).
+// variables in conflict, a wrong option, setting or plugin, a first table that does not check, an unmet Need of z0 itself).
 // check exits with 2 whenever it could not look, whatever the reason.
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
@@ -91,6 +92,10 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		if err := c.check(rs); err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return exitCode(err)
+		}
+		if err := migrate.RefuseSQL(c.sql); err != nil {
+			_, _ = fmt.Fprintln(stderr, "z0:", err)
+			return 2
 		}
 		ddl, err := migrate.DDL(rs, c.extra(rs)...)
 		if err != nil {
@@ -335,6 +340,18 @@ func usage() string {
 	return b.String()
 }
 
+// scratchURL is the database that migrate replays on.
+func scratchURL(getenv func(string) string) (string, error) {
+	url := getenv("Z0_DEV_DATABASE_URL")
+	if url == "" {
+		return "", errors.New("Z0_DEV_DATABASE_URL is not set: migrate replays the migrations on a scratch database and wipes it, so it is never DATABASE_URL")
+	}
+	if _, err := pgx.ParseConfig(url); err != nil {
+		return "", fmt.Errorf("Z0_DEV_DATABASE_URL: %w", err)
+	}
+	return url, nil
+}
+
 // migrateCommand runs migrate diff NAME, down NAME, lint, check or hash over the directory of -dir and the development database of Z0_DEV_DATABASE_URL.
 func migrateCommand(ctx context.Context, args []string, getenv func(string) string, stdout, stderr io.Writer, schemas []Interface, c config) int {
 	if len(args) > 0 && isHelp(args[0]) {
@@ -387,13 +404,15 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
 		return exitCode(err)
 	}
-	url := getenv("Z0_DEV_DATABASE_URL")
-	if url == "" {
-		_, _ = fmt.Fprintln(stderr, "z0: Z0_DEV_DATABASE_URL is not set: migrate replays the migrations on a scratch database and wipes it, so it is never DATABASE_URL")
-		return 2
+	if sub == "diff" || sub == "check" { // which write that SQL into the migrations, or ask that it is there
+		if err := migrate.RefuseSQL(c.sql); err != nil {
+			_, _ = fmt.Fprintln(stderr, "z0:", err)
+			return 2
+		}
 	}
-	if _, err := pgx.ParseConfig(url); err != nil {
-		_, _ = fmt.Fprintln(stderr, "z0: Z0_DEV_DATABASE_URL:", err)
+	url, err := scratchURL(getenv)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0:", err)
 		return 2
 	}
 	cfg := migrate.Config{Dir: *dir, DevURL: url, SQL: c.sql}
@@ -437,6 +456,9 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		}
 		for _, d := range ds {
 			_, _ = fmt.Fprintf(stdout, "%s:%d %s %s\n", d.File, d.Line, d.Code, d.Text)
+		}
+		if len(ds) > 0 && ds[0].Code == migrate.ControlCode { // these come alone
+			_, _ = fmt.Fprintln(stderr, "z0:", migrate.WayOut, "Nothing else was looked at in any file: ask again when these are gone.")
 		}
 		if len(ds) > 0 {
 			return 1
@@ -491,7 +513,7 @@ func initCommand(ctx context.Context, args []string, getenv func(string) string,
 	if who == "" || len(who) > maxOwner || !utf8.ValidString(who) || strings.ContainsRune(who, 0) {
 		return fail(2, fmt.Sprintf("--owner is required: an email address or an id of 1 to %d bytes of text", maxOwner))
 	}
-	ers := rs // the resources with the handlers' outbox, as the start serves them: the seed's events reach them
+	ers := rs // the resources with the handlers' outbox, as the start serves them: the declaration's events reach them
 	if len(c.handlers) > 0 {
 		if ers, err = model.EnableOutbox(rs, c.outboxHandlers()); err != nil {
 			return fail(2, err)
@@ -531,7 +553,8 @@ func databaseOf(raw string) string {
 	return "db " + u.Host + "/" + strings.TrimPrefix(u.Path, "/")
 }
 
-// mcpCommand serves MCP on stdin and stdout against the service serve would run: the same store, the same check at start, and logs on stderr only.
+// mcpCommand serves MCP on stdin and stdout against the service serve would run: the same store, the same check at start, and logs on stderr only. Whoever
+// speaks to it is a program: an agent at most.
 func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) string, stdin io.Reader, stdout, stderr io.Writer, c config) int {
 	fail := func(err error) int {
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
@@ -547,13 +570,15 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 	if c.auth == nil && getenv("Z0_ACTOR") == "" { // no port, so no probe: the stdio user is the one Z0_ACTOR names
 		_, _ = fmt.Fprintln(stderr, "z0: warning: Z0_ACTOR is not set: requests run with no user and an unknown kind, and records you create have no owner; set Z0_ACTOR")
 	}
-	api := app.h
-	if app.snap != nil { // the stdio surface has no App.ServeHTTP: its requests carry the settings of the app here
-		inner := api
-		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			inner.ServeHTTP(w, r.WithContext(app.carry(r.Context())))
-		})
-	}
+	var api http.Handler = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { // the stdio surface has no App.ServeHTTP: its requests carry the settings of the app here, and come from outside
+		ctx := r.Context()
+		if app.snap != nil {
+			ctx = app.carry(ctx)
+		}
+		ctx, end := engine.FromOutside(ctx)
+		defer end()
+		app.h.ServeHTTP(w, r.WithContext(ctx))
+	})
 	if c.auth != nil { // Z0_TOKEN is read only here, and Z0_ACTOR, which would bypass the verifier, is refused
 		if getenv("Z0_ACTOR") != "" {
 			return fail(wrongSetup(errors.New("Z0_ACTOR is set and WithAuth is on: the actor is the one the verifier gives Z0_TOKEN")))
@@ -574,7 +599,7 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 		}
 		inner := api
 		api = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-			inner.ServeHTTP(w, r.WithContext(WithActor(r.Context(), id)))
+			inner.ServeHTTP(w, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: id, Kind: KindAgent}))) // a program over stdio is no person, as Z0_TOKEN's is none
 		})
 	} // else no user at all: no actor and the kind unknown (no request is z0 itself)
 	srv, err := newMCP(api, c)

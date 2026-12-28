@@ -72,6 +72,7 @@ CREATE TABLE "decision_versions" (
   "table" jsonb NOT NULL,
   "reason" text NULL,
   "warnings" jsonb NULL,
+  "template" jsonb NULL,
   "decision_id" uuid NOT NULL,
   PRIMARY KEY ("id")
 );

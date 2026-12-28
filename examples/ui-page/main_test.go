@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -19,6 +20,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/ui-page/z0/schema"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -38,7 +40,13 @@ var noScreen = fstest.MapFS{
 	"THIRD-PARTY-NOTICES.txt": {Data: []byte("none")},
 }
 
-// shop is the app on a database of its own, with this build of the board.
+// rules is what ann, who owns the shop of these tests, puts in force: she, the mechanic, and ben, at the front desk, work with all the repairs, and only
+// ann says that one is finished. kim has no row, so for kim there is no repair and no board.
+//
+//go:embed testdata/rules.json
+var rules []byte
+
+// shop is the app on a database of its own, with this build of the board and the rules in force.
 func shop(t *testing.T, board fs.FS) *z0.App {
 	t.Helper()
 	tables, err := exec.Command(os.Args[0], "ddl").Output()
@@ -58,11 +66,17 @@ func shop(t *testing.T, board fs.FS) *z0.App {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(schema.All, append(login, screens, z0.WithSeed(seed), z0.WithPool(pool))...)
+	app, err := z0.New(schema.All, append(login, screens, z0.WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	if code, _ := ask(t, app, "ann", "GET", "/app/api/repairs", nil, 0); code != http.StatusForbidden {
+		t.Errorf("before the owner has chosen anything she lists the repairs: %d", code)
+	}
+	if err := ownertest.PutInForce(app, ownertest.Bearer("ann"), rules); err != nil {
+		t.Fatal(err)
+	}
 	return app
 }
 

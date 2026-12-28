@@ -21,14 +21,16 @@ import (
 )
 
 // handlerMark is what a registered [Handler] is: its Name, which is $request.handler of its writes, and the writes it needs rows for. It
-// holds the Handler as given, with no mark of its own, and whether z0's own code registered it (core or a contrib module: internal/model.Reserved).
+// holds the Handler as given, with no mark of its own, and whether core registered it (ours) and whether its Needs must be met (strict).
 type handlerMark struct {
 	Handler
-	ours bool
+	ours, strict bool
 }
 
-// A Need is one kind of write a handler makes as itself: the start of the app refuses to run unless the table in force of Resource has a row
+// A Need is one kind of write a handler makes as itself: the app warns unless the table in force of Resource has a row
 // that admits Op for $request.handler = the handler's Name. Op is a write operation, the name of an action of the resource, or OpGet (the read of an edge's target that check A of the handler's write makes).
+// An unmet Need of a module of z0 itself refuses the start or activation.
+// A write of a rule or a flow (decision, decision_version, flow, flow_version) is refused at assembly: no row could let a handler make one.
 type Need struct {
 	Resource string
 	Op       Op
@@ -137,14 +139,14 @@ func startCtx(ctx context.Context) context.Context {
 // the settings, then the Start of each plugin. rs are the resources as the engine serves them. ctx is the app's. The declaration is the first committed step: a start refused after it keeps the row and the
 // hand-over, and the redeploy of the same set writes nothing. A start that is refused says beside its error which tables in force this release
 // cannot read, and why: such a table admits nobody, so a handler that needs a row of it finds none, and the row is there for whoever looks. What is
-// closed is said at the end, as it is then.
+// closed is said at the end: no Start of a plugin opens anything.
 func (a *App) start(ctx context.Context, c config, owners []string, rs []model.Resource, stderr io.Writer) error {
 	_, shut, err := declare(ctx, a, c, owners, stderr) // every resource no table in force rules is closed
 	if err != nil {
 		return err
 	}
 	stamp := func() error { return stampSettings(ctx, c, a.store, rs, a.snap) }
-	if err := a.ready(a.carry(ctx), c, shut, stamp); err != nil {
+	if err := a.ready(a.carry(ctx), c, shut, stamp, stderr); err != nil {
 		errs := []error{err}
 		for _, name := range slices.Sorted(maps.Keys(shut)) {
 			if why := shut[name]; why != "" {
@@ -155,11 +157,8 @@ func (a *App) start(ctx context.Context, c config, owners []string, rs []model.R
 		return errors.Join(errs...)
 	}
 	var owned bool
-	if err := a.store.View(ctx, func(tx model.Tx) (err error) { // again: a plugin's Start may have put a table in force
-		var ids string
-		if ids, err = tx.OwnerIDs(); err == nil {
-			shut, err = c.judge.Start(tx)
-		}
+	if err := a.store.View(ctx, func(tx model.Tx) error {
+		ids, err := tx.OwnerIDs()
 		owned = ids != ""
 		return err
 	}); err != nil {
@@ -173,9 +172,9 @@ func (a *App) start(ctx context.Context, c config, owners []string, rs []model.R
 func sayClosed(c config, rs []model.Resource, shut map[string]string, owned bool, stderr io.Writer) {
 	var closed, own []string
 	for _, r := range rs {
-		if why, is := shut[r.Name]; is && why == "" {
+		if why, is := shut[r.Name]; is && why == "" && !r.Private {
 			closed = append(closed, r.Plural)
-			if !isCoreSchema(r.Name) && len(c.seedMakers[r.Name]) == 0 {
+			if !isCoreSchema(r.Name) {
 				own = append(own, r.Plural)
 			}
 		}
@@ -190,13 +189,20 @@ func sayClosed(c config, rs []model.Resource, shut map[string]string, owned bool
 // ready checks the rows of each handler's Needs, stamps the settings (stamp: [stampSettings]) and runs the Start of each plugin. shut are the
 // closed resources, with the reason (see [declare]). The stamp follows the declarations of this release, and a reveal row reads it, so a start
 // that is refused must not leave it to the release that still runs: it comes after every check, and before the code of a plugin.
-func (a *App) ready(ctx context.Context, c config, shut map[string]string, stamp func() error) error {
+func (a *App) ready(ctx context.Context, c config, shut map[string]string, stamp func() error, stderr io.Writer) error {
 	for _, m := range c.marks {
 		if len(m.Needs) == 0 {
 			continue
 		}
-		if err := a.checkRows(ctx, c.judge, m, shut); err != nil {
-			return wrongSetup(err)
+		missing, err := a.checkRows(ctx, c.judge, m, shut)
+		if err != nil {
+			return err
+		}
+		if m.strict && len(missing) > 0 {
+			return wrongSetup(errors.Join(missing...))
+		}
+		for _, msg := range missing {
+			_, _ = fmt.Fprintln(stderr, "z0: warning:", msg)
 		}
 	}
 	if err := stamp(); err != nil {
@@ -212,13 +218,13 @@ func (a *App) ready(ctx context.Context, c config, shut map[string]string, stamp
 
 // checkRows asks the table in force of each Need of m whether any row admits the handler, and names each that none does, with what is wrong: no
 // table is in force, this release cannot read it, or it has no such row; and the version of it that waits for an owner, when one does.
-func (a *App) checkRows(ctx context.Context, j *dec.Judge, m *handlerMark, shut map[string]string) error {
+func (a *App) checkRows(ctx context.Context, j *dec.Judge, m *handlerMark, shut map[string]string) ([]error, error) {
 	var missing []error
 	err := Do(ctx, AsHandler(Handler{mark: m}), func(tx Tx) (err error) { // fn runs again after a serialization failure: missing is set anew
 		missing, err = lacking(tx, m, shut, func(string) bool { return true }, func(resource string) (string, error) { return j.Newest(tx.mtx, resource) })
 		return err
 	})
-	return errors.Join(append(missing, err)...)
+	return missing, err
 }
 
 // lacking is [unadmitted] of the Needs of m on the resources asks says, asked in tx, a Do of the handler, with what is wrong of each table and the
@@ -236,14 +242,14 @@ func lacking(tx Tx, m *handlerMark, shut map[string]string, asks func(resource s
 	})
 }
 
-// meetNeeds is the part of the check of the Needs that is asked in the transaction of the declaration (raw, mtx), before it commits: those on a
+// meetNeeds is the part of the check of the platform Needs that is asked in the transaction of the declaration (raw, mtx), before it commits: those on a
 // resource that this start is the first to serve and that no table in force ruled, and every one at a first install (dec.Judge.Asks). Committed
 // with one unmet, the resource would be known with nothing in force, and no later start would open it, so the start is refused with nothing
 // written, and the repaired program finds the database as this one did. Every other Need is asked after the commit ([App.checkRows]), so
 // that the draft an owner has to put in force stays.
 // Law: FirstRules.unasked_need_locks
 func (a *App) meetNeeds(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx, shut map[string]string) error {
-	missing, on, err := a.unmet(ctx, c, raw, mtx, shut, c.judge.Asks)
+	missing, on, _, err := a.unmet(ctx, c, raw, mtx, shut, c.judge.Asks, true)
 	if err != nil || len(missing) == 0 {
 		return err
 	}
@@ -251,9 +257,12 @@ func (a *App) meetNeeds(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx,
 }
 
 // unmet asks in the transaction raw, mtx the tables in force of each Need on a resource asks says, as its handler: what is wrong, and beside each the resource it is on.
-func (a *App) unmet(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx, shut map[string]string, asks func(resource string) bool) (missing []error, on []string, err error) {
+func (a *App) unmet(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx, shut map[string]string, asks func(resource string) bool, strictOnly bool) (missing []error, on, warnings []string, err error) {
 	unsaid := func(string) (string, error) { return "", nil } // a draft of this start is gone with it, and one that was there is not this error's to advise
 	for _, m := range c.marks {
+		if strictOnly && !m.strict {
+			continue
+		}
 		var asked []string
 		for _, n := range m.Needs {
 			if asks(n.Resource) && !slices.Contains(asked, n.Resource) {
@@ -270,21 +279,26 @@ func (a *App) unmet(ctx context.Context, c config, raw pgx.Tx, mtx model.Tx, shu
 				if err != nil {
 					return err
 				}
-				for _, m := range got {
-					missing, on = append(missing, m), append(on, resource)
+				for _, msg := range got {
+					if !m.strict {
+						warnings = append(warnings, msg.Error())
+						continue
+					}
+					missing, on = append(missing, msg), append(on, resource)
 				}
 			}
 			return nil
 		}); err != nil {
-			return nil, nil, err
+			return nil, nil, nil, err
 		}
 	}
-	return missing, on, nil
+	return missing, on, warnings, nil
 }
 
 // needsAt is the check of the start (unadmitted) asked as a table of resource is activated, in the transaction of the activation, of every
 // handler with a Need on resource: ctx is the Hook's, in which the rule of resource judges by the version being activated. Its error names
-// each handler and Need that version would leave with no row, and refuses the activation (one rule, checked at the start and here).
+// each unmet Need of the platform and refuses the activation. A Need of another plugin only warns.
+// Law: FirstRules.others_need_never_refuses
 func (c *config) needsAt(ctx context.Context, resource string) error {
 	var missing []error
 	for _, m := range c.marks {
@@ -300,7 +314,13 @@ func (c *config) needsAt(ctx context.Context, resource string) error {
 		if err != nil {
 			return err
 		}
-		missing = append(missing, got...)
+		if m.strict {
+			missing = append(missing, got...)
+		} else {
+			for _, msg := range got {
+				slog.WarnContext(ctx, "z0: the new table leaves a handler without a row", "warning", msg)
+			}
+		}
 	}
 	return errors.Join(missing...)
 }
@@ -332,9 +352,9 @@ func unadmitted(m *handlerMark, asks func(resource string) bool, admitted func(s
 			if newest != "" { // whose it is, and what it holds, nobody has looked at: it is named and not advised
 				waits = " (the newest version of the table, " + newest + ", waits and is not in force: read whether it has the row)"
 			}
-			missing = append(missing, fmt.Errorf("the handler %q has no row: %s; write one for $request.handler = %q%s", m.Name, why, m.Name, waits))
+			missing = append(missing, fmt.Errorf("the handler %q has no row: %s; an owner chooses the rule on the screen, over the API or over MCP%s", m.Name, why, waits))
 		default:
-			missing = append(missing, fmt.Errorf("the handler %q is denied: a row of the table of %s refuses it to %s", m.Name, n.Resource, n.Op))
+			missing = append(missing, fmt.Errorf("the handler %q is denied: a row of the table of %s refuses it to %s; an owner chooses the rule on the screen, over the API or over MCP", m.Name, n.Resource, n.Op))
 		}
 	}
 	return missing, nil
@@ -344,7 +364,10 @@ func unadmitted(m *handlerMark, asks func(resource string) bool, admitted func(s
 // read it: the same answer, as a person is given): the resource, the operation and the handler, never a record.
 func logRefused(ctx context.Context, resource, op string, err error) {
 	h := model.InternalFrom(ctx)
+	ref, _ := errors.AsType[*model.Refusal](err)
 	switch {
+	case ref != nil && ref.Asker != "":
+		slog.ErrorContext(ctx, "z0: a write of the program was refused", "resource", resource, "op", op, "error", ref)
 	case h == "":
 	case errors.Is(err, ErrForbidden):
 		slog.ErrorContext(ctx, "z0: a handler's write was refused by the rules (is its row there?)", "module", h, "resource", resource, "op", op)

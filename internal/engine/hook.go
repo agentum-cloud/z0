@@ -237,7 +237,7 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 			err = hw.fault
 		}
 	}()
-	if err := r.Hook(hctx, req, rec); err != nil {
+	if err := r.Hook(ByItself(hctx), req, rec); err != nil {
 		if su, ok := errors.AsType[*model.StepUpError](err); ok { // z0.StepUp: a login that is recent enough, once the rows allow (stepUpOf)
 			return &model.Refusal{Resource: r.Name, Why: &model.Why{StepUp: true, AcrValues: "", MaxAge: su.MaxAge}}
 		}

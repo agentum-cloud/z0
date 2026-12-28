@@ -47,7 +47,7 @@ type config struct {
 	pins           pinSet                        // Z0_SETTINGS, read and checked by assemble
 	storage        Storage                       // Plugin.Storage; nil for the default of the store
 	storages       int                           // how many plugins gave one (a second is refused)
-	decisions      dec.Options                   // WithSeed, Plugin.LoginMethods
+	decisions      dec.Options                   // Plugin.Rules, Plugin.LoginMethods
 	judge          *dec.Judge                    // core's judge, set at assembly
 	flow           *driver.Engine                // the driver of the runs, set by newConfig; its catalogue is set at assembly
 	decisionsErr   error                         // a login method Plugin.LoginMethods refuses
@@ -55,13 +55,16 @@ type config struct {
 	starts         []func(context.Context) error // Plugin.Start, in the order given
 	binds          []pluginBind                  // Plugin.Bind, in the order given; called by openStore
 	prunes         []pruneJob                    // Plugin.Prune, in the order given
-	seedMakers     map[string][]Handler          // the Handlers of the plugins that declare each resource in their Schemas, by name: a seed record is made as its one
+	declarers      map[string][]Handler          // the Handlers of the plugins that declare each resource in their Schemas, by name
 
 	// ownerLookup is what Plugin.OwnerKey and Plugin.OwnerResolve give the declaration (nil: an owner is an actor id as given), and ownerLookups how many were
 	// given (a second is refused)
 	ownerLookup  *ownerLookup
 	ownerLookups int
 
+	fixed         []Interface   // the types of z0's modules that no type of the app takes the place of (platform.Rules)
+	grown         []Interface   // those of z0's modules that the app may extend: the module's Hook runs first
+	given         []givenRules  // Plugin.Rules, in the order given; checked by config.check
 	pluginSchemas []Interface   // WithPlugin: the schemas of the plugins, in the order given; joined to the app's by config.resources
 	pluginErrs    error         // WithPlugin: a setting key that is not under the plugin's name
 	sqlOf         []pluginSQL   // Plugin.SQL, in the order given
@@ -84,11 +87,11 @@ type config struct {
 
 // closedNote is the line of assemble, which ddl, migrate and generate do not run because they serve nothing: a resource with no table
 // in force answers every request with a refusal, and the line names these resources (their URL names) and how to give them a table.
-// own are those among them that the application itself declares, and pages where an owner of it chooses who may use them, "" when there is no such place: in
+// own are those among them that a person chooses for ([sayClosed]), and pages where an owner of the application does, "" when there is no such place: in
 // everyday words, for whoever starts a new application and wonders where it is.
 func closedNote(closed, own []string, pages string, stderr io.Writer) {
 	if len(closed) > 0 {
-		_, _ = fmt.Fprintf(stderr, "z0: closed, no table: %s\n  every request to them is refused, until an owner puts a permission table in force for each "+
+		_, _ = fmt.Fprintf(stderr, "z0: closed, no table: %s\n  every request to them is refused, until an owner chooses in the application who may use it, and what a module keeps for itself stays so: nothing in the code has to change "+
 			"(docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` declares the owner, and opens z0's own)\n", strings.Join(closed, ", "))
 	}
 	if len(own) > 0 && pages != "" {
@@ -196,9 +199,10 @@ func WithoutExplorer() Option { return func(c *config) { c.noExplorer = true } }
 // There is no authentication yet, so /mcp has the same exposure as the API.
 func WithoutMCP() Option { return func(c *config) { c.noMCP = true } }
 
-// registerHandler registers the Handler of a plugin (Plugin.Handler); ours says that core itself registers it (newConfig, the flow engine's z0_flow), so it may take a z0_ name.
-func registerHandler(h Handler, ours bool) (Handler, Option) {
-	m := &handlerMark{Handler: h, ours: ours}
+// registerHandler registers the Handler of a plugin (Plugin.Handler); ours says that core itself registers it (newConfig, the flow engine's z0_flow), so it may take a z0_ name, and
+// strict that it is core's or a module's of z0, whose start an unmet Need refuses.
+func registerHandler(h Handler, ours, strict bool) (Handler, Option) {
+	m := &handlerMark{Handler: h, ours: ours, strict: strict}
 	m.Needs, m.Only, m.Confirms = slices.Clone(h.Needs), slices.Clone(h.Only), slices.Clone(h.Confirms) // the mark's own: a later write to the returned handle's lists changes nothing
 	h.mark = m
 	return h, func(c *config) {
@@ -264,9 +268,9 @@ func newConfig(opts []Option) config {
 	}
 	c.settings = append(slices.Clone(c.settings), coreSettings...) // core's, whether or not the app registers its own
 	c.flow = newFlowEngine(c.tune)                                 // the driver of the runs is a handler of the app, the last one
-	_, register := registerHandler(flowHandler(c.flow), true)
+	_, register := registerHandler(flowHandler(c.flow), true, true)
 	register(&c)
-	_, retain := registerHandler(Handler{Name: retentionHandler}, true) // the pass of retention.go: an authority only, no outbox
+	_, retain := registerHandler(Handler{Name: retentionHandler}, true, true) // the pass of retention.go: an authority only, no outbox
 	retain(&c)
 	return c
 }
@@ -336,7 +340,7 @@ func WithPool(pool *pgxpool.Pool) Option { return func(c *config) { c.pool = poo
 // raw SQL of the code that owns the resource, a Do as the plugin's handler ([Tx.Seal], [Tx.Open]), and the app's own resource has no such handler.
 func (c config) privateSecretFault(rs []model.Resource) error {
 	for _, r := range rs {
-		if fs := r.SealedFields(); r.Private && len(fs) > 0 && len(c.seedMakers[r.Name]) == 0 {
+		if fs := r.SealedFields(); r.Private && len(fs) > 0 && len(c.declarers[r.Name]) == 0 {
 			return fmt.Errorf("resource %q is Private with the Secret field %s: only a plugin's Private resource may have one, which the plugin's own SQL seals and opens as its handler (Tx.Seal, Tx.Open)", r.Name, fs[0].Name)
 		}
 	}
@@ -351,8 +355,8 @@ func (c config) check(rs []model.Resource) error {
 		c.scopesErr,
 		func() error { return c.decisionsErr },
 		func() error { return c.pluginErrs },
+		func() error { return c.rulesFault(rs) },
 		func() error { return dec.CheckSeeds(c.decisions.Seed) },
-		func() error { return c.seedRecordFault(rs) },
 		func() error {
 			if c.ownerLookups > 1 {
 				return errors.New("Plugin.OwnerResolve is given more than once: one module turns the owner of init into an id")

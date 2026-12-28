@@ -10,7 +10,7 @@ import "time"
 type StoredRules struct {
 	New          bool              // no table of z0 is in the database, and nothing else is said of it
 	Decisions    []Record          // every one, the deleted too, oldest first: id, name, resource, active_version_id, deleted_at
-	Versions     map[string]Record // the version in force of each live decision that has one, by its id: id, decision_id, table
+	Versions     map[string]Record // the version in force of each live decision that has one, by its id: id, decision_id, table, reason, created_by, created_kind
 	Flows        map[string]string // the live flows: the id by the name
 	FlowVersions []StoredFlow
 	Known        []string // the names of KnownTable, none where a release that kept none left the database
@@ -25,4 +25,5 @@ type StoredFlow struct {
 	Saved      time.Time
 	InForce    bool
 	Runs       int
+	By, Kind   string // created_by and created_kind of the version, "" for none
 }

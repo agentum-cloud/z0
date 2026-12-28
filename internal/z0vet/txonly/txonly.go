@@ -80,9 +80,10 @@ var allowedFuncs = map[string]string{
 // A test adds its own entry before it runs the analyzer and removes it after, and is serial (testhygiene:serial): no parallel test runs while
 // the map changes. The parallel tests only read it, and TestTxonlyReads, the one parallel test that runs the analyzer, sets its -reads flag.
 var allowedPkgs = map[string]string{
-	z0Module + "/internal/decision/apptest": "test support: makes and drops the database of a test, and lays its tables",
-	z0Module + "/internal/testdb":           "test support: the tables of a scratch database",
-	z0Module + "/pgtest":                    "test support: CREATE and DROP DATABASE run outside any transaction, then the DDL of a scratch database",
+	z0Module + "/internal/decision/apptest":     "test support: makes and drops the database of a test, and lays its tables",
+	z0Module + "/examples/erp/internal/erptest": "test support: what the owner of the tests put in force, as one script for the scratch database of the next world",
+	z0Module + "/internal/testdb":               "test support: the tables of a scratch database",
+	z0Module + "/pgtest":                        "test support: CREATE and DROP DATABASE run outside any transaction, then the DDL of a scratch database",
 }
 
 // plain is a statement that reads: it starts with SELECT, and nothing in the text that is known writes or locks.

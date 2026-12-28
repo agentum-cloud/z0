@@ -9,14 +9,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/ops/opstest"
 )
 
 // The operations cases of the ERP acceptance build: 1 (a quote's discount approval, quote_test.go),
 // 2 (the match by line, purchase_test.go), 3 (the reorder point, stock_test.go), 12 (a contract signed and renewed, contract_test.go) and 17
-// (a shop order paid, shipped and invoiced, order_test.go). Every rule is the app's seed; a test adds only the rows of its test actors on core's
-// resources and on the owner-only party_connection, which no seed can give (README, "Measures").
+// (a shop order paid, shipped and invoiced, order_test.go). Every rule is one that the owner of the tests puts in force (erptest); a test adds only the rows of its test actors on core's
+// resources and on the owner-only party_connection.
 
 func TestMain(m *testing.M) { erptest.Main(m) }
 
@@ -48,7 +48,7 @@ var scopes = map[string]string{
 }
 
 // connect points the app at the test's parties, as the owner: an address the server posts to and the caller a party is are owner-only (an
-// SSRF surface, and who may capture, deliver or sign), so the owner puts in force the row that names them, the seed naming nobody.
+// SSRF surface, and who may capture, deliver or sign), so the owner puts in force the row that names them, the ERP's rules naming nobody.
 func (o *world) connect() {
 	o.T.Helper()
 	o.parties = opstest.New(o.T)
@@ -85,8 +85,8 @@ func (o *world) product(sku, price string) string {
 	return o.Make(o.sam, "/products", `{"sku":"`+sku+`","name":"Product `+sku+`","price":"`+price+`"}`)
 }
 
-// staffVote are the owner's rows on core's approval resources for the test actors: they ask an approval and vote. A seed cannot give them:
-// a seed table of a resource of core replaces the owners' table, and a seed cannot name the owners (README, "Measures").
+// staffVote are the owner's rows on core's approval resources for the test actors: they ask an approval and vote. They are the tests' and
+// no rule of the ERP, beside the owners' own table.
 func (o *world) staffVote(names ...string) {
 	o.T.Helper()
 	ids := make([]string, len(names))

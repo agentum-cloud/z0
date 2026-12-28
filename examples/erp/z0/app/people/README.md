@@ -2,8 +2,8 @@
 
 The HR and identity side of the ERP: employees and their hire and leave, the onboarding checklist and the laptop ticket, access a person asks
 for and loses at an instant, the groups (`hr`, `it`, `mfa-required`), the trial workspace a sign-up gets, and the notes the flows leave.
-Schemas are `people.go`. Every rule is a row or a flow of `seed/people.json`, but `user`'s rows, in the app's `seed/identity.json`; the
-rows on identity's `invitation` and `session` are entries of `seed/people.json` marked `extend` (below).
+Schemas are `people.go`. Every rule is a row or a flow that the owners put in force, among them rows on identity's
+`user`, `invitation` and `session` (below).
 
 ## Who is who
 
@@ -51,8 +51,7 @@ Controls that hold after the fact. Each test tries every one as staff and gets r
   their address after the link in reach (TestCase08NoticeOnLastDay).
 - **An account older than the hire is linked by the owner.** Staff the owner made before HR used the hire flow (an `erptest.Person`, IT,
   HR), a customer who becomes staff, a hire whose clock check failed: the hire's join never links them (the `unmatched` note). The owner
-  links the employee to the account with the action `link`, under a row of their own on `employee`, which no seed may name (the owners'
-  ids are the deploy's). A link chooses whose account the offboard disables, so `link` is `HighImpact` like `give_notice` (an AI host asks the
+  links the employee to the account with the action `link`, under a row of their own on `employee`. A link chooses whose account the offboard disables, so `link` is `HighImpact` like `give_notice` (an AI host asks the
   person first), and the row asks what `give_notice`'s does: the owner in person,
   directly, by a session, access, key or oauth token:
   `{"key":"owner-links","when":{"all":[{"field":"$actor.id","eq":"<owner's id>"},{"field":"$request.action","eq":"link"},{"field":"$request.kind","eq":"person"},{"not":{"field":"$actor.via","intersects":{"ref":"$actor.via"}}},{"field":"$request.token","in":["session","access","key","oauth"]}]},"then":{"effect":"allow"}}`,
@@ -66,22 +65,20 @@ Each flow needs rows on resources that identity owns. The hire flow creates an `
 lists and disables users and gets and revokes the invitation the hire kept. A flow that creates a record naming a user, or names one in a
 write, must be able to get that user; a write that keeps the reference reads nothing of it (`docs/relations.md`, "A target that leaves the
 scope"). Case 16's deny row lives on `session`.
-- **`user`**: its table comes with the identity plugin, and `seed/identity.json` extends it with the module's rows: `flows-get-users`
+- **`user`**: its table comes with the identity plugin, and the owners add the module's rows to it: `flows-get-users`
   (the `get` of every flow of the module that reads a user, and agents-sponsor-gone's, one row with `in`), `people-flows-list-users` (the
   hire's and the offboard's `list`) and `people-offboard` (its `disable`, of the user the hire invited: its inputs `people_hired` and
   `people_invited`, above).
-- **`invitation` and `session`** get their table from the identity plugin's own seed. The module's rows on them are the entries
-  `people-invitation` and `people-session` of `seed/people.json`, marked `"extend": true`: the start appends their inputs and rows to
-  identity's tables and puts the merged tables in force at the first install, with the flows (a later release's change
-  is a draft the owner activates). A row key or an input name that identity's table holds too stops the start.
+- **`invitation` and `session`** get their table from the identity plugin too. The owners put a version of each in force that has the inputs and the rows of
+  the module after identity's own.
 
-The row that has no flow is in `seed/identity.json`: `people-staff-edge-check` lets a staff person `get` a user and see `disabled_at` alone, no
+One row on `user` is for no flow: `people-staff-edge-check` lets a staff person `get` a user and see `disabled_at` alone, no
 `list`, no agent and no address. A create judges every reference it makes against the target's rows, so a staff person's create of an access
 request, a workspace, an IT ticket and IT's create of a group member each need a `get` of the user their record names. A write that keeps a
 reference judges nothing of it, so HR's give_notice and staff's patch of a workspace need no row.
 
-Rows on other modules' resources, appended to the entry of the module that owns it: `seed/identity.json` user, `people-staff-edge-check`;
-`master/seed/master.json` staff_member, `people-hire-makes-staff` and `people-offboard-ends-staff`.
+Rows on other modules' resources: identity's `user`, `people-staff-edge-check`;
+master's `staff_member`, `people-hire-makes-staff` and `people-offboard-ends-staff`.
 
 ## Gaps and findings
 
@@ -117,13 +114,13 @@ Rows on other modules' resources, appended to the entry of the module that owns 
 | schema Go (`people.go`) | 186 lines, 9 resources |
 | logic Go | 0 |
 | integration Go | 0 (no Plugin, no SQL, no `app.go` line) |
-| seed JSON | `seed/people.json` 134 lines: 9 tables, 50 rows, 8 flows (30 steps), and 2 entries that extend identity's tables: 4 rows. 6 rows appended to identity's and master's entries (one of the 3 flow rows on `user` names agents' flow too) |
+| rules and flows, JSON | 134 lines: 9 tables, 50 rows, 8 flows (30 steps), and 4 rows on 2 of identity's tables. 6 rows on identity's `user` and master's `staff_member` (one of the 3 flow rows on `user` names agents' flow too) |
 | SQL | 0 |
 | tests (`people_test.go`) | 688 lines, including `act`, `hireWaiting` and a TOTP of 10 lines for case 16 |
 | rows the tests add | 2 owner admin rows (`group_member` create, get; `employee` get, link in case 8's owner link) |
 | save warnings | none logged |
 
-Rows by resource (`seed/people.json`): department 2, employee 10, onboarding_task 5, it_ticket 3, notification 6, access_request 7, membership 5, group_member 5, workspace 7; extends: invitation 3, session 1; `seed/identity.json`: user 4 (`people-staff-edge-check` and the three flow rows).
+Rows by resource: department 2, employee 10, onboarding_task 5, it_ticket 3, notification 6, access_request 7, membership 5, group_member 5, workspace 7; on identity's: invitation 3, session 1, user 4 (`people-staff-edge-check` and the three flow rows).
 
 Wall time (`go test ./z0/app/people/`, seven tests in parallel, 2026-12-20): 23.5 s, with the `at` flows scanning every 10 s (`z0.flow.wait_poll` pinned in `TestMain`; the tests no longer pin it: a pass comes at the next
 due date).

@@ -6,22 +6,23 @@ notes as that person. It needs Node 22.18 or later and `@agentum-cloud/z0-sdk`, 
 | File | What it is |
 |---|---|
 | `server.ts` | the front end: sign-in, sessions, two calls of the API, sign-out |
-| `app.go`, `seed.json` | the app behind it: one resource, `contrib/identity` as the provider, the client `web` as first data, and two rows for the person who makes its secret |
+| `app.go` | the app behind it: one resource, and `contrib/identity` as the provider. It starts closed: an owner opens the notes and makes the client |
 | `frontend_test.go` | runs the two together and plays the browser |
 
 ## Use it with your app
 
-1. Declare the client in your seed, as `seed.json` does, with your own addresses. Its scopes are those of the operations you call.
-2. Give one person the rows `admin-keeps-clients` and `admin-makes-secrets` of `seed.json` (put their id there): they extend the tables of the module, which let nobody do it. The row on the client matters: who may not
-   get a client cannot make its secret. Signed in at the app (`POST /auth/login`), they send `POST /oauth_client_secrets` with
-   `{"oauth_client_id": "<the id of the client's record>"}`. The answer shows the secret once.
+An owner of the app does the first two, signed in there (`POST /auth/login`).
+
+1. Put in force who may use your resources, and a row more in two rules of the module, which let nobody make a client that skips the consent, or a secret: [the guide](../../docs/frontend.md#1-tell-the-app-about-the-client) has them.
+2. Send `POST /oauth_clients` with the client, your own addresses in it. Its scopes are those of the operations you call. The answer has its `client_id` and its `id`. Send `POST /oauth_client_secrets` with
+   `{"oauth_client_id": "<the id>"}`. The answer shows the secret once.
 3. Copy `server.ts`, `package.json` and `tsconfig.json`, and run:
 
 ```sh
 pnpm install
 curl -f -H "Authorization: Bearer $TOKEN" https://api.example.com/openapi.json -o openapi.json
 pnpm run types && pnpm run typecheck
-API_URL=https://api.example.com FRONTEND_URL=https://app.example.com CLIENT_ID=web CLIENT_SECRET=... node server.ts
+API_URL=https://api.example.com FRONTEND_URL=https://app.example.com CLIENT_ID=... CLIENT_SECRET=... node server.ts
 ```
 
 It listens on `127.0.0.1:3000` (`HOST` and `PORT` change that); a proxy with HTTPS goes in front. `API_URL` is the issuer, so the app is at the root of its host.

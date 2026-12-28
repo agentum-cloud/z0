@@ -46,12 +46,12 @@ u, err := ui.New(schema.All, ui.WithSession(id.Session()),
 | `ui.Submenu(label, resources...)` | an entry of a `Menu` that opens, for what is looked up now and then. It is closed until the person opens it or the page is in it. There is none in another: a menu has a heading, an entry and what is under it, and no more | every resource an entry |
 | `ui.MenuIcon(label, icon)` | the icon of a `Submenu`. A `Menu` that has one is no section: it is an entry that opens, and holds resources alone | the label alone; its first letters where the menu is folded |
 | `ui.Icon(name)`, and `ui.PageIcon(name)` for a page of your own | the icon of a resource: any of [Lucide's](https://lucide.dev/icons), by its name there. The page of a person gets the drawings of what is in their menu, and no other | a dot before the name, in line with the icons of the others; its first letters where the menu is folded. An icon is never guessed |
-| `ui.Tones(field, tones)` | the colour of the words of an Enum, in the list and on the record: `neutral`, `info`, `success`, `warning` or `danger`, which are colours of [the theme](#the-theme) | neutral. The word is always there: a colour never says it alone |
+| `ui.Tones(field, tones)` | the colour of the words of an Enum, in the list and on the record: `neutral`, `info`, `success`, `warning` or `danger`, which are colours of the theme | neutral. The word is always there: a colour never says it alone |
 | `ui.Columns(members...)` | the columns of the list, in this order; the first is the link to the record. [More](#the-columns-of-a-list) | the field with `Title()`, the records it names, then the others, six at most, and when it was changed |
 | `ui.Groups(ui.Group(label, members...)...)` | the sections of the record, which are those of its form. What is in none stands in the last, "Other": a field that you add later is seen without a change here | one section |
 | `ui.Folded(label, fields...)`, in `ui.Groups` in place of a `ui.Group` | a section that a form shows closed, for what most people leave as it is. It is open as soon as something in it is wrong, was typed before or was changed by somebody else | every section is open |
 | `ui.Begins(field, value)` | what the form of a new record holds in the field at first: the person sees it, may change it, and sends it. The API knows nothing of it | the `Default` of the schema, or nothing |
-| `ui.Called(list, one)` | the words people have for a resource, where those of its schema are not yours to change: the title of its list, in the menu too, and one record of it ("New app") | those of the schema |
+| `ui.Called(list, one)` | the words people have for a resource, where those of its schema are not yours to change: the title of its list, in the menu and of its rule too, and one record of it ("New app") | those of the schema |
 | `ui.CreateWords(button, done)` | the button that makes one, and what is said once it is there, with `{name}` where the record is named: "Send the invitation", "{name} is invited. The mail is on its way." | "Create", and "… is created" |
 | `ui.InEveryMenu(names...)` | what of the group "System" stands in the menu of whoever may list it. [More](#who-has-the-group-system) | the group is for those who may read the rules |
 | `ui.Hidden()` | no entry in the menu, for what is read on the page of another record, such as the lines of an order | an entry |
@@ -263,7 +263,9 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 - **Whoever approves what somebody else wrote changes nothing else in the same request.** An edit and the step in one `PATCH` is asked about as both, and the rule refuses the edit, an owner's too: who sends it is not among the writers yet.
 - **Every line names its operations**, but the one of the owners. So an action that you add to the resource later is the owners' until a rule gives it to others.
 - **The choice puts nothing in force.** It saves a version of the whole rule, as a program would, and leads to its page, which says it in sentences made from what was saved. "Put in force…" is there. Over a rule that is in force it is a whole new version: no line of the old one is kept in it.
-- A version says that it is one of the five only where the page makes the same table again from it, to the letter. What its reason claims counts for nothing.
+- The page asks the [catalogue](policy-reference.md#a-ready-made-rule) which rules fit and what to ask.
+  A version saved this way keeps the choice and its answers beside the whole table. The table alone decides.
+  A version saved by an earlier page keeps its effect and loses the name of the choice. The page never guesses by the reason.
 
 **Whoever may write the list lets people in**, and themselves first. So a list is offered only where the rule in force of that list says plainly that nobody but an owner may make a record of it, change it, bring it back or take an action with it.
 
@@ -280,12 +282,16 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 **Where none fits**, "have an AI write it" gives the words to copy, whose links are to the documents of the release that runs:
 
 - the resource, and where it is written how a rule is saved;
-- how the AI signs in, with the scopes that a key for this work needs, and that it asks you for that and never for your password;
+- that it is a task of its own in the running app, for an AI that is [connected to it](mcp.md#an-ai-that-operates-an-application) in an empty folder of its own, and no part of writing the code;
+- that it says so and stops where it is not connected or may not, and never asks for your password;
 - that it stops before the rule is in force.
 
 ### How a rule is changed
 
-"Choose another rule" on its page, as above; "Name and description" changes what it is called. For anything else ask your AI, or whoever writes your programs: "Bob may approve invoices up to 100". They save a new version through the API or MCP ([start.md](start.md#4-change-a-rule-while-the-app-runs), [policy.md](policy.md)).
+A rule stands under the title of the list it is of, as the menu has it, and the page says the name that whoever wrote it gave it: an AI speaks of its rule by that.
+
+"Choose another rule" on its page, as above; "Name and description" changes that name. For anything else ask an AI that is [connected to this app](mcp.md#an-ai-that-operates-an-application): "Bob may approve invoices up to 100". It saves a new version, and you read it here.
+Or write one [by hand](by-hand.md#3-change-a-rule-while-the-app-runs): [policy.md](policy.md) says what a rule is made of.
 A module whose release changes the rule of its own resource saves one too, at the next start.
 
 - **A new version changes nothing until it is put in force.** Until then it says "Not in force", and its rule, the list of the rules and the menu say that a newer version is not in force.
@@ -348,7 +354,7 @@ The page says that an action waits only where the service does ([policy-referenc
 **A flow is read step by step.** "Flows", in the group "System", says of each what starts it. Its page has the steps in their order, each with what it does, when, with which values, what it keeps and what undoes it. A member that has no words stands as it is written.
 
 - **A new version is judged by its difference**, step by step, with the exact list under each: a step is known by its `stepId`, one that goes into the list of another or out of it is a change, and so is the order. It is put in force, asked for and approved as a rule is.
-- Give a flow a `title`, in its seed entry too: without one it is called by its name in words. Two steps whose ids read alike have the id beside the name.
+- Give a flow a `title`: without one it is called by its name in words. Two steps whose ids read alike have the id beside the name.
 
 **A stopped run says why first.** "Flow runs" begins with those that stopped: the flow, the record, why, and since.
 The page of a run says it in a sentence, with the name of the record: which line of which rule refused what, with the way to that line, or what did not come in time. Then there is one thing to do next:
@@ -505,7 +511,7 @@ it loads. After a change, build and start the app again. Take the npm package of
 Nothing else can be imported, so nothing else changes under you without a line in the [changelog](../CHANGELOG.md).
 
 **It looks like the rest** when it uses the names of the theme: Tailwind's classes are read from the files under `src`, and a colour, a radius or a shadow is one of
-[the theme](#the-theme) (`bg-card`, `text-muted-foreground`, `rounded-lg`), light and dark. A class that names another colour (`bg-red-500`) is none.
+the theme (`bg-card`, `text-muted-foreground`, `rounded-lg`), light and dark. A class that names another colour (`bg-red-500`) is none.
 
 **What cannot work stops the start**, or says so on a page that can be read:
 
@@ -529,8 +535,9 @@ The module writes no SQL and has no writer of its own: it declares two `z0.Schem
 ```go
 th, err := ui.NewTheme(myTokens, fonts...) // myTokens: the application's own tokens, in code (may be empty); fonts: the families it hosts
 if err != nil { /* a bad token or family name stops the build of the app */ }
-app, err := z0.New([]z0.Interface{th, ui.UIAppearance{}, /* the app's own */},
-	[]z0.Option{u.Plugin(), z0.WithSeed(ui.Seed()) /* , WithAuth, a store ... */}...)
+u, err := ui.New(append(schema.All, th), ui.WithThemes(), ui.WithSession(sess))
+if err != nil { /* handle the error */ }
+app, err := z0.New(schema.All, u.Plugin() /* , WithAuth, a store ... */)
 ```
 
 `NewTheme` checks the base by the grammar and the contrast floor, and the family names by `theme.CheckFont`.
@@ -578,11 +585,11 @@ The Hook merges the stored tokens over the application's `Base`, then over z0's 
 
 ## Who may write
 
-`ui.Seed()` is the first permission table of both resources, and `ui.Options` names its scope `ui:theme`. A signed-in caller reads.
+`ui.WithThemes()` brings both resources with their first tables through `u.Plugin()`. Its scope is `ui:theme`. A signed-in caller reads.
 
 - **A person or an agent that holds `ui:theme`** creates a theme and writes the pointer, under the same guards: there is no "a person applies" step. The same two delete a theme, except the one the pointer names (409 `referenced`).
 - **A create is denied (403) when 50 live themes exist**: a theme never changes, so an agent in a loop would fill the store. A deleted theme counts no more.
-  That number is the application's row, in the seed's `no-create-at-50-live-themes` and its input `themes`. An application that wants another limit writes its own tables and does not give this seed.
+  That number is the application's row, in the first table's `no-create-at-50-live-themes` and its input `themes`. An owner changes it in the running application.
 - The input reads the live themes, but each judged request of the resource reads the whole table.
   So the rows of deleted themes stay in that read until the application purges them with its own SQL; at the size an interface reaches this costs nothing.
 

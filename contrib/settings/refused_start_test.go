@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // Berth is the resource of a module that is added later.
@@ -42,6 +43,7 @@ func TestARefusedStartStampsNoSetting(t *testing.T) {
 	}
 	atStart := ""
 	crew := func(p z0.Plugin) z0.Option {
+		p.Rules = platform.Of([]byte("[]")) // An unmet Need refuses the start of a module of z0.
 		p.Name, p.Settings = "crew", []z0.AnySetting{&z0.Setting[int]{Key: "crew.api.max", Default: 5, Min: 1, Max: 100, Live: true}}
 		p.Start = func(context.Context) error { atStart = row(); return nil }
 		_, o := z0.WithPlugin(p)

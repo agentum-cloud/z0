@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/sha256"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -16,6 +17,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 )
 
 const secret = "hosts-b-secret" // the value of the Redacted setting no caller but carol (whom the hide row spares) may learn
@@ -27,21 +29,25 @@ type rig struct {
 	n   int
 }
 
-func newRig(t *testing.T) *rig { return newRigWith(t, "policy/seed.json") }
+// rules is what alice, an owner, puts in force: in the place of the first tables of a setting, of an approval request and of an approval.
+//
+//go:embed testdata/rules.json
+var rules []byte
 
-// newRigWith is a rig whose first tables are the file seed.
-func newRigWith(t *testing.T, seed string) *rig {
+func newRig(t *testing.T) *rig { return newRigWith(t, rules) }
+
+// newRigWith is a rig whose owner put these tables in force.
+func newRigWith(t *testing.T, rules []byte) *rig {
 	t.Helper()
 	pool, dsn := database(t)
-	all, opts, err := engineFrom(seed)
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := z0.New(all, append(options(opts), z0.WithPool(pool))...)
+	app, err := z0.New(nil, append(options(), z0.WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	if err := ownertest.PutInForce(app, ownertest.Bearer("alice"), rules); err != nil {
+		t.Fatal(err)
+	}
 	ts := httptest.NewServer(app)
 	t.Cleanup(ts.Close)
 	return &rig{t: t, url: ts.URL, dsn: dsn}
@@ -192,7 +198,7 @@ func refused(t *testing.T, what string, code int, body, row string) {
 }
 
 // A key no row lists applies at once; a listed key changes only by a request that cites an approval_request another person voted on (the
-// rows of the seed say four eyes, and only a person votes).
+// rows say four eyes, and only a person votes).
 func TestAListedKeyChangesOnlyByARequestAnotherPersonVotedOn(t *testing.T) {
 	t.Parallel()
 	g := newRig(t)

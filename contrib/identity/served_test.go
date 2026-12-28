@@ -19,6 +19,7 @@ import (
 	"golang.org/x/oauth2"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 var servedApps sync.Map // *Identity to its servedApp
@@ -45,7 +46,7 @@ func operatorOnly(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	_, self := z0.WithPlugin(z0.Plugin{Name: handlerName}) // the seed's rows name the handler, and a row naming none registered is refused
 	app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, z0.WithPool(pool), self,
-		z0.WithSeed([]byte(`[`+RigEntry("user")+`,`+RigEntry("oauth_client")+`]`)))
+		platformtest.Fixture([]byte(`[`+RigEntry("user")+`,`+RigEntry("oauth_client")+`]`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -126,7 +127,7 @@ const openRegistrationRow = `{"key":"visitors-register","anonymous":true,"when":
 
 // rigFor is the seed of an app of m on the rig's tables of its resources, the tables in edit changed (the key is the resource).
 func rigFor(m *Identity, edit map[string][]func([]Row) []Row, extra ...string) z0.Option {
-	return z0.WithSeed([]byte(RigSeed(m, edit, extra...)))
+	return platformtest.Fixture([]byte(RigSeed(m, edit, extra...)))
 }
 
 // consentsAtAnyKind is the consent of an app whose people consent at any kind (the session's kind lowered to the client's ceiling, agent or
@@ -149,7 +150,9 @@ func registrationOpen(m *Identity, opts ...z0.Option) {
 
 // linkOpt is the tables of login_identity and passkey the module seeds (linkSeed, passkeySeed), for an app made of the module's options with no
 // Plugin (m.options, which carry no seed): the module's own create and delete of a link and a passkey, and a person's own.
-func linkOpt() z0.Option { return z0.WithSeed([]byte("[" + linkSeed + "," + passkeySeed + "]")) }
+func linkOpt() z0.Option {
+	return platformtest.Fixture([]byte("[" + linkSeed + "," + passkeySeed + "]"))
+}
 
 // userEntry is the seed entry of the table of user whose rows are the given ones (the test's subject: the rows the module needs).
 func userEntry(rows ...string) string { return RigEntry("user", Rows(rows...)) }

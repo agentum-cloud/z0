@@ -185,14 +185,14 @@ func (flowScan) Fields() []Field {
 }
 
 // Edges: the version the scan is of; one row for each. A delete of the version deletes its row (Cascade: the row belongs to its version, so a version that was ever
-// scanned can be deleted; the Hook and the row `ends-with-version` of the seed let that delete through and no other).
+// scanned can be deleted; the Hook and the row `ends-with-version` of the first table let that delete through and no other).
 func (flowScan) Edges() []Edge {
 	return []Edge{To("flow_version", flowVersion{}).Unique().Immutable().Cascade()}
 }
 
 // flowTask is what the end of a flow's schedule leaves for a person: the first due instant of it that no run fired (docs/flow.md, "Schedules"). The
 // transaction that ends the schedule makes it, as a step of the activate (internal/flow); no client and no handler makes one, and none is written. A
-// person reads it and closes it by deleting it, as the rows of its table let them; the seed opens none.
+// person reads it and closes it by deleting it, as the rows of its table let them; the first tables open none.
 // Law: Schedule.end_writes_one_task
 type flowTask struct{ Schema }
 

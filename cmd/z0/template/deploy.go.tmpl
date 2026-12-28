@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -89,15 +88,9 @@ func (d deploy) elsewhere(scheme string) error {
 	return nil
 }
 
+// The application's own pages. People join by invitation until an owner says otherwise
+// under People, Who may join: {{.Docs}}identity.md#sign-up-modes-of-a-client
 const clientID = "web"
-
-// client is the record through which people join, made with a new database. They need an invitation until an owner says otherwise, on the screen under
-// People, Who may join: {{.Docs}}identity.md#sign-up-modes-of-a-client
-func (d deploy) client() []byte {
-	return must(json.Marshal([]any{map[string]any{"name": clientID, "resource": "oauth_client", "record": map[string]any{
-		"client_id": clientID, "source": "static", "name": name, "redirect_uris": []string{d.url + "/app"},
-		"allowed_scopes": "openid", "kind_ceiling": "person", "signup_mode": "invitation_only"}}}))
-}
 
 func must[T any](v T, err error) T {
 	if err != nil {

@@ -246,13 +246,13 @@ func (m *Identity) mintKey(ctx context.Context, tokenID, caller string, b mintBo
 }
 
 // Reuse of a used refresh token by an authenticated confidential client (the one party that has a grace): refused inside
-// the grace, the family revoked after it. A login's family and a public client's have none (refresh_reuse_test.go).
+// the grace (a second before its end, and no nearer: the database's clock goes on while the test asks), the family revoked after it. A login's family and a public client's have none (refresh_reuse_test.go).
 func TestReuseAfterTheGrace(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		age     string // how long ago the token was used
 		revoked bool
-	}{"grace-1s": {"9 seconds", false}, "inside": {"9.9 seconds", false}, "grace+1s": {"11 seconds", true}, "long after": {"1 hour", true}} {
+	}{"grace-1s": {"9 seconds", false}, "grace+1s": {"11 seconds", true}, "long after": {"1 hour", true}} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			m, pool, _ := pm(t)

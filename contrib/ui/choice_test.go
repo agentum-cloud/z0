@@ -14,7 +14,6 @@ import (
 	"os"
 	"os/exec"
 	"reflect"
-	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -25,6 +24,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/ui"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -200,13 +200,12 @@ const shopOwner = "lan"
 
 // shop is the application, with the pages at /app, and the accounts of its helpers by their names.
 type shop struct {
-	t    *testing.T
-	app  *z0.App
-	pool *pgxpool.Pool
-	mu   sync.Mutex
-	ids  map[string]string
-	// keyed are the scopes of the key of an AI ("lan-key"), a []string.
-	keyed atomic.Value
+	t     *testing.T
+	app   *z0.App
+	pool  *pgxpool.Pool
+	mu    sync.Mutex
+	ids   map[string]string
+	keyed atomic.Value // []string, the scopes of the agent key
 }
 
 // verify knows the owner, her helpers by the ids of their accounts, an AI of each ("bob-ai"), each of them through an application that they have signed in to
@@ -274,27 +273,37 @@ func (s *shop) start(schemas []z0.Interface) {
 		w.Header().Set("Location", r.URL.Query().Get("return"))
 		w.WriteHeader(http.StatusSeeOther)
 	})
-	s.app, err = z0.New(schemas, u.Plugin(), z0.WithPool(s.pool), z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)), z0.WithSeed([]byte(people)), z0.WithAuth(aud, s.verify, "https://idp.test"), withPublic(login, "/login"))
+	s.app, err = z0.New(schemas, u.Plugin(), z0.WithPool(s.pool), z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)), platformtest.Fixture([]byte(people)), z0.WithAuth(aud, s.verify, "https://idp.test"), withPublic(login, "/login"))
 	if err != nil {
 		s.t.Fatal(err)
 	}
 	s.t.Cleanup(s.app.Close)
 }
 
-// The scopes that the page names to an owner, for the key of her AI, are what it takes to write a rule as those words ask: each is needed, and no more.
+// The list and read of the rule and its versions, and a save of each, take
+// the six scopes the owner instructions name. Omit each in turn.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
-func TestAKeyOfTheScopesThatThePageNamesWritesARule(t *testing.T) {
-	texts, err := os.ReadFile("web/src/locales/en.json")
+func TestEachScopeOfTheAgentIsNeeded(t *testing.T) {
+	b, err := os.ReadFile("../../docs/mcp.md")
+	if errors.Is(err, os.ErrNotExist) {
+		t.Skip("the owner instructions are outside the module")
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
-	named := regexp.MustCompile(`Such a key needs these scopes: ([a-z_: ]+)\.`).FindSubmatch(texts)
-	if named == nil {
-		t.Fatal("the words for an AI name no scopes")
+	_, page, _ := strings.Cut(string(b), "## An AI that operates an application")
+	page, _, _ = strings.Cut(page, "\n## ")
+	var all []string
+	for _, resource := range []string{"decisions", "decision_versions"} {
+		for _, op := range []string{":list", ":read", ":create"} {
+			if !strings.Contains(page, "`"+resource+"`") || !strings.Contains(page, "`"+op+"`") {
+				t.Fatalf("docs/mcp.md does not name %s%s", resource, op)
+			}
+			all = append(all, resource+op)
+		}
 	}
 	s := newShop(t, "shop")
-	all := strings.Fields(string(named[1]))
 	used := map[string]bool{}
 	asks := func(scope, method, path, body string, code int) map[string]any {
 		t.Helper()
@@ -307,13 +316,12 @@ func TestAKeyOfTheScopesThatThePageNamesWritesARule(t *testing.T) {
 		return s.want(code, "lan-key", method, path, body, 0)
 	}
 	s.keyed.Store(all)
-	s.want(200, "lan-key", "GET", "/catalogue.json?resource=invoice", "", 0)
+	s.want(200, "lan-key", "GET", "/catalogue.json?resource=invoice&view=templates", "", 0)
 	asks("decisions:list", "GET", "/decisions?resource=invoice", "", 200)
 	rule := asks("decisions:create", "POST", "/decisions", `{"name":"invoice","resource":"invoice"}`, 201)["id"].(string)
 	asks("decisions:read", "GET", "/decisions/"+rule, "", 200)
 	asks("decision_versions:list", "GET", "/decision_versions?decision_id="+rule, "", 200)
-	version := asks("decision_versions:create", "POST", "/decision_versions", `{"decision_id":"`+rule+`","reason":"Owners alone","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},
-		"rows":[{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}]}}`, 201)["id"].(string)
+	version := asks("decision_versions:create", "POST", "/decision_versions", `{"decision_id":"`+rule+`","table":{"template":{"name":"owners"}}}`, 201)["id"].(string)
 	asks("decision_versions:read", "GET", "/decision_versions/"+version, "", 200)
 	if len(used) != len(all) {
 		t.Errorf("the page names %v, and the work uses %v", all, used)
@@ -363,43 +371,37 @@ func (s *shop) want(code int, who, method, path, body string, version int) map[s
 	return doc
 }
 
-// put has the owner save this table as a version of the rule of the resource, made when there is none, and put it in force. The save finds nothing to warn of.
-func (s *shop) put(resource string, table json.RawMessage) {
+func (s *shop) save(resource string, table any) (map[string]any, map[string]any) {
 	s.t.Helper()
+	b, err := json.Marshal(table)
+	if err != nil {
+		s.t.Fatal(err)
+	}
 	items := s.want(200, shopOwner, "GET", "/decisions?resource="+resource, "", 0)["items"].([]any)
 	if len(items) == 0 {
 		items = append(items, s.want(201, shopOwner, "POST", "/decisions", `{"name":"who-may-use-`+resource+`","resource":"`+resource+`"}`, 0))
 	}
 	rule := items[0].(map[string]any)
-	version := s.want(201, shopOwner, "POST", "/decision_versions", `{"decision_id":"`+rule["id"].(string)+`","table":`+string(table)+`}`, 0)
+	version := s.want(201, shopOwner, "POST", "/decision_versions", `{"decision_id":"`+rule["id"].(string)+`","table":`+string(b)+`}`, 0)
+	return rule, version
+}
+
+// put has the owner save this table as a version of the rule of the resource, made when there is none, and put it in force. The save finds nothing to warn of.
+func (s *shop) put(resource string, table json.RawMessage) any {
+	s.t.Helper()
+	rule, version := s.save(resource, table)
 	// (but that a record may be changed after its step, where that was the answer, and that the edge of a mark may be empty, which its line asks beside the count)
-	known := (resource == "invoice" || resource == "paper") && !strings.Contains(string(table), "-stays") || resource == "deed_mark"
+	known := (resource == "invoice" || resource == "paper") && !strings.Contains(fmt.Sprint(version["table"]), "-stays") || resource == "deed_mark"
 	if version["warnings"] != nil && !known {
 		s.t.Errorf("the rule of the %s is saved with %v", resource, version["warnings"])
 	}
 	s.want(200, shopOwner, "POST", "/decisions/"+rule["id"].(string)+"/activate", `{"active_version_id":"`+version["id"].(string)+`"}`, int(rule["version"].(float64)))
+	return version["table"]
 }
 
-// page is what the catalogue says of a resource and of what it is a part of, for tablesOf.
-func (s *shop) page(resource string) string {
+func (s *shop) choose(resource, choice string) any {
 	s.t.Helper()
-	of := func(name string) map[string]any {
-		return s.want(200, shopOwner, "GET", "/catalogue.json?resource="+name, "", 0)
-	}
-	page, wholes := of(resource), map[string]any{}
-	for _, f := range page["resources"].([]any)[0].(map[string]any)["fields"].([]any) {
-		if whole, is := f.(map[string]any)["part"].(string); is {
-			wholes[whole] = of(whole)
-		}
-	}
-	b, err := json.Marshal(struct {
-		Page   any `json:"page"`
-		Wholes any `json:"wholes"`
-	}{page, wholes})
-	if err != nil {
-		s.t.Fatal(err)
-	}
-	return string(b)
+	return s.put(resource, json.RawMessage(`{"template":`+choice+`}`))
 }
 
 var shopBodies = map[string]string{"invoice": `{"customer":"Florist","amount":"10.00"}`, "product": `{"name":"Lamp"}`}
@@ -445,10 +447,9 @@ func (s *shop) may(who, resource, writer string) string {
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestEachReadyMadeRuleLetsInWhomItSays(t *testing.T) {
-	needsNode(t)
 	s := newShop(t, "shop")
-	own := json.RawMessage(`{"template":"owners"}`)
-	s.put("member", tablesOf(t, s.page("member"), string(own))[0])
+	const own = `{"name":"owners"}`
+	s.choose("member", own)
 	add := func(name, position string) string {
 		return "/members/" + s.want(201, shopOwner, "POST", "/members", `{"account_id":"`+s.ids[name]+`","position":"`+position+`"}`, 0)["id"].(string)
 	}
@@ -466,32 +467,32 @@ func TestEachReadyMadeRuleLetsInWhomItSays(t *testing.T) {
 		invoice      who    // beside whoever is not named, who may do nothing
 		product      who
 	}{
-		{"owners only", `{"template":"owners"}`, "lan", who{"lan": "cruda", "lan-ai": "crud"}, who{"lan": "crud", "lan-ai": "crud"}},
-		{"owners only, changed after the step", `{"template":"owners","answers":{"approve":{"open":true}}}`, "lan", who{"lan": "crudas", "lan-ai": "cruds"}, nil},
-		{"each their own", `{"template":"own"}`, "bob", who{"lan": "cruda", "lan-ai": "crud", "bob": "crud", "bob-ai": "crud", "cara": "c", "cara-ai": "c", "dave": "c"},
+		{"owners only", `{"name":"owners"}`, "lan", who{"lan": "cruda", "lan-ai": "crud"}, who{"lan": "crud", "lan-ai": "crud"}},
+		{"owners only, changed after the step", `{"name":"owners","steps":{"approve":{"changes_after":true}}}`, "lan", who{"lan": "crudas", "lan-ai": "cruds"}, nil},
+		{"each their own", `{"name":"own"}`, "bob", who{"lan": "cruda", "lan-ai": "crud", "bob": "crud", "bob-ai": "crud", "cara": "c", "cara-ai": "c", "dave": "c"},
 			who{"lan": "crud", "lan-ai": "crud", "bob": "crud", "bob-ai": "crud", "cara": "c", "cara-ai": "c", "dave": "c"}},
-		{"read all, change your own", `{"template":"read-own"}`, "bob", who{"lan": "cruda", "lan-ai": "crud", "bob": "crud", "bob-ai": "crud", "cara": "cr", "cara-ai": "cr", "dave": "cr"},
+		{"read all, change your own", `{"name":"read-own"}`, "bob", who{"lan": "cruda", "lan-ai": "crud", "bob": "crud", "bob-ai": "crud", "cara": "cr", "cara-ai": "cr", "dave": "cr"},
 			who{"lan": "crud", "lan-ai": "crud", "bob": "crud", "bob-ai": "crud", "cara": "cr", "cara-ai": "cr", "dave": "cr"}},
-		{"everybody reads, owners write", `{"template":"read"}`, "lan", who{"lan": "cruda", "lan-ai": "crud", "bob": "r", "bob-ai": "r", "cara": "r", "cara-ai": "r", "dave": "r"},
+		{"everybody reads, owners write", `{"name":"read"}`, "lan", who{"lan": "cruda", "lan-ai": "crud", "bob": "r", "bob-ai": "r", "cara": "r", "cara-ai": "r", "dave": "r"},
 			who{"lan": "crud", "lan-ai": "crud", "bob": "r", "bob-ai": "r", "cara": "r", "cara-ai": "r", "dave": "r"}},
-		{"everybody together", `{"template":"together"}`, "bob", who{"lan": "cruda", "lan-ai": "crud", "bob": "cru", "bob-ai": "cru", "cara": "cru", "cara-ai": "cru", "dave": "cru"},
+		{"everybody together", `{"name":"together"}`, "bob", who{"lan": "cruda", "lan-ai": "crud", "bob": "cru", "bob-ai": "cru", "cara": "cru", "cara-ai": "cru", "dave": "cru"},
 			who{"lan": "crud", "lan-ai": "crud", "bob": "cru", "bob-ai": "cru", "cara": "cru", "cara-ai": "cru", "dave": "cru"}},
-		{"everybody together, approved by another", `{"template":"together","answers":{"approve":{"byOthers":true}}}`, "bob",
+		{"everybody together, approved by another", `{"name":"together","steps":{"approve":{"by":"somebody_else"}}}`, "bob",
 			who{"lan": "cruda", "lan-ai": "crud", "bob": "cru", "bob-ai": "cru", "cara": "crua", "cara-ai": "cru", "dave": "crua"}, nil},
-		{"the owner wrote it, approved by another", `{"template":"together","answers":{"approve":{"byOthers":true}}}`, "lan",
+		{"the owner wrote it, approved by another", `{"name":"together","steps":{"approve":{"by":"somebody_else"}}}`, "lan",
 			who{"lan": "crud", "lan-ai": "crud", "bob": "crua", "bob-ai": "cru", "cara": "crua", "cara-ai": "cru", "dave": "crua"}, nil},
 		// the list: bob, a helper, and dave, a manager, are in it, and cara is not
-		{"each their own, of a list", `{"template":"own","everybody":` + inList + `}`, "bob", who{"lan": "cruda", "lan-ai": "crud", "bob": "crud", "bob-ai": "crud", "dave": "c"},
+		{"each their own, of a list", `{"name":"own","everybody":` + inList + `}`, "bob", who{"lan": "cruda", "lan-ai": "crud", "bob": "crud", "bob-ai": "crud", "dave": "c"},
 			who{"lan": "crud", "lan-ai": "crud", "bob": "crud", "bob-ai": "crud", "dave": "c"}},
-		{"everybody together, of one kind of a list", `{"template":"together","everybody":` + managers + `}`, "lan", who{"lan": "cruda", "lan-ai": "crud", "dave": "cru"}, who{"lan": "crud", "lan-ai": "crud", "dave": "cru"}},
-		{"everybody reads, managers as an owner", `{"template":"read","owners":` + managers + `}`, "lan", who{"lan": "cruda", "lan-ai": "crud", "dave": "cruda", "bob": "r", "bob-ai": "r", "cara": "r", "cara-ai": "r"},
+		{"everybody together, of one kind of a list", `{"name":"together","everybody":` + managers + `}`, "lan", who{"lan": "cruda", "lan-ai": "crud", "dave": "cru"}, who{"lan": "crud", "lan-ai": "crud", "dave": "cru"}},
+		{"everybody reads, managers as an owner", `{"name":"read","owners":` + managers + `}`, "lan", who{"lan": "cruda", "lan-ai": "crud", "dave": "cruda", "bob": "r", "bob-ai": "r", "cara": "r", "cara-ai": "r"},
 			who{"lan": "crud", "lan-ai": "crud", "dave": "crud", "bob": "r", "bob-ai": "r", "cara": "r", "cara-ai": "r"}},
 	} {
 		for resource, want := range map[string]who{"invoice": c.invoice, "product": c.product} {
 			if want == nil {
 				continue
 			}
-			s.put(resource, tablesOf(t, s.page(resource), c.choice)[0])
+			s.choose(resource, c.choice)
 			for _, name := range []string{"lan", "lan-ai", "bob", "bob-ai", "cara", "cara-ai", "dave", "robot", ""} {
 				if got := s.may(name, resource, c.writer); got != want[name] {
 					t.Errorf("%s: %q may %q with a %s of %s, want %q", c.name, name, got, resource, c.writer, want[name])
@@ -501,7 +502,7 @@ func TestEachReadyMadeRuleLetsInWhomItSays(t *testing.T) {
 	}
 
 	// taken out of the list, and in it as what does not count
-	s.put("product", tablesOf(t, s.page("product"), `{"template":"together","everybody":`+inList+`}`)[0])
+	s.choose("product", `{"name":"together","everybody":`+inList+`}`)
 	if got := s.may("bob", "product", "lan"); got != "cru" {
 		t.Errorf("bob, who is in the list, may %q", got)
 	}
@@ -515,10 +516,10 @@ func TestEachReadyMadeRuleLetsInWhomItSays(t *testing.T) {
 	}
 
 	// a record that names nobody shuts nobody else out
-	s.put("shift", tablesOf(t, s.page("shift"), string(own))[0])
+	s.choose("shift", own)
 	s.want(201, shopOwner, "POST", "/shifts", `{"day":"2026-01-05"}`, 0)
 	s.want(201, shopOwner, "POST", "/shifts", `{"day":"2026-01-05","account_id":"`+s.ids["cara"]+`"}`, 0)
-	s.put("product", tablesOf(t, s.page("product"), `{"template":"together","everybody":{"resource":"shift","edge":"account_id","optional":true}}`)[0])
+	s.choose("product", `{"name":"together","everybody":{"resource":"shift","edge":"account_id"}}`)
 	if cara, bob := s.may("cara", "product", "lan"), s.may("bob", "product", "lan"); cara != "cru" || bob != "" {
 		t.Errorf("of the shifts, cara may %q and bob %q", cara, bob)
 	}
@@ -529,7 +530,6 @@ func TestEachReadyMadeRuleLetsInWhomItSays(t *testing.T) {
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
-	needsNode(t)
 	s := newShop(t, "papers")
 	refused := func(what, who, method, path, body string, version int) {
 		t.Helper()
@@ -537,8 +537,8 @@ func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
 			t.Errorf("%s: %s: %s %s %s: %d %v, want it refused", what, who, method, path, body, code, doc)
 		}
 	}
-	for _, choice := range []string{`{"template":"own"}`, `{"template":"read-own"}`, `{"template":"together"}`, `{"template":"together","answers":{"sign":{"byOthers":true}}}`} {
-		s.put("paper", tablesOf(t, s.page("paper"), choice)[0])
+	for _, choice := range []string{`{"name":"own"}`, `{"name":"read-own"}`, `{"name":"together"}`, `{"name":"together","steps":{"sign":{"by":"somebody_else"}}}`} {
+		s.choose("paper", choice)
 		paper := func(status string) string {
 			return "/papers/" + s.want(201, "bob", "POST", "/papers", `{"name":"Lease","status":"`+status+`"}`, 0)["id"].(string)
 		}
@@ -561,8 +561,8 @@ func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
 		s.want(200, "bob", "PATCH", draft, `{"name":"Lease"}`, 6)
 	}
 	// and where nobody but an owner writes, an AI of hers takes no step by hand either
-	for _, choice := range []string{`{"template":"owners"}`, `{"template":"read"}`, `{"template":"read","answers":{"sign":{"open":true},"seal":{"open":true}}}`} {
-		s.put("paper", tablesOf(t, s.page("paper"), choice)[0])
+	for _, choice := range []string{`{"name":"owners"}`, `{"name":"read"}`, `{"name":"read","steps":{"sign":{"changes_after":true},"seal":{"changes_after":true}}}`} {
+		s.choose("paper", choice)
 		paper := func(status string) string {
 			return "/papers/" + s.want(201, "lan-ai", "POST", "/papers", `{"name":"Lease","status":"`+status+`"}`, 0)["id"].(string)
 		}
@@ -585,7 +585,7 @@ func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
 		s.want(200, "lan", "POST", sent+"/reopen", `{}`, 2)
 	}
 	// what may still be changed after the step is, and by the step alone it came there
-	s.put("paper", tablesOf(t, s.page("paper"), `{"template":"own","answers":{"sign":{"open":true}}}`)[0])
+	s.choose("paper", `{"name":"own","steps":{"sign":{"changes_after":true}}}`)
 	id := "/papers/" + s.want(201, "bob", "POST", "/papers", `{"name":"Lease","status":"sent"}`, 0)["id"].(string)
 	s.want(200, "lan", "POST", id+"/sign", `{}`, 1)
 	s.want(200, "bob", "PATCH", id, `{"name":"The lease"}`, 2)
@@ -595,13 +595,13 @@ func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
 	s.want(200, "bob", "PUT", id, `{"name":"Lease","status":"signed"}`, 3)
 
 	const managers = `{"resource":"member","edge":"account_id","only":{"field":"position","value":"manager"}}`
-	s.put("member", tablesOf(t, s.page("member"), `{"template":"owners"}`)[0])
+	s.choose("member", `{"name":"owners"}`)
 	for name, position := range map[string]string{"cara": "helper", "dave": "manager"} {
 		s.want(201, shopOwner, "POST", "/members", `{"account_id":"`+s.ids[name]+`","position":"`+position+`"}`, 0)
 	}
-	const byOthers = `"answers":{"approve":{"byOthers":true}}`
-	for _, choice := range []string{`{"template":"together",` + byOthers + `}`, `{"template":"together","owners":` + managers + `,` + byOthers + `}`, `{"template":"together","everybody":` + managers + `,"owners":` + managers + `,` + byOthers + `}`} {
-		s.put("invoice", tablesOf(t, s.page("invoice"), choice)[0])
+	const byOthers = `"steps":{"approve":{"by":"somebody_else"}}`
+	for _, choice := range []string{`{"name":"together",` + byOthers + `}`, `{"name":"together","owners":` + managers + `,` + byOthers + `}`, `{"name":"together","everybody":` + managers + `,"owners":` + managers + `,` + byOthers + `}`} {
+		s.choose("invoice", choice)
 		invoice := func() string {
 			return "/invoices/" + s.want(201, "lan", "POST", "/invoices", shopBodies["invoice"], 0)["id"].(string)
 		}
@@ -635,14 +635,14 @@ func TestAStepIsTakenByNoOtherRoad(t *testing.T) {
 	id = "/invoices/" + s.want(201, "dave-web", "POST", "/invoices", shopBodies["invoice"], 0)["id"].(string)
 	refused("an AI of the owner", "lan-ai", "POST", id+"/approve", `{}`, 1)
 	s.want(200, "lan", "POST", id+"/approve", `{}`, 1)
-	s.put("invoice", tablesOf(t, s.page("invoice"), `{"template":"own"}`)[0])
+	s.choose("invoice", `{"name":"own"}`)
 	id = "/invoices/" + s.want(201, "bob", "POST", "/invoices", shopBodies["invoice"], 0)["id"].(string)
 	refused("an AI of the owner", "lan-ai", "POST", id+"/approve", `{}`, 1)
 	s.want(200, "lan-web", "POST", id+"/approve", `{}`, 1)
 }
 
 // allTemplates are the five, with the answers that are there from the first.
-var allTemplates = []string{`{"template":"owners"}`, `{"template":"own"}`, `{"template":"read-own"}`, `{"template":"read"}`, `{"template":"together"}`}
+var allTemplates = []string{`{"name":"owners"}`, `{"name":"own"}`, `{"name":"read-own"}`, `{"name":"read"}`, `{"name":"together"}`}
 
 // TestARecordIsKeptWithItsParts: once a deed is approved, or in any other state that a step leads to, nobody adds a line to it, changes one, takes one away, brings
 // one back, moves one in or out, or writes into one by a step that sets no state, under whatever rule of the lines; where that was the answer they still may. The lines of a deed that is not decided, and the
@@ -650,10 +650,9 @@ var allTemplates = []string{`{"template":"owners"}`, `{"template":"own"}`, `{"te
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestARecordIsKeptWithItsParts(t *testing.T) {
-	needsNode(t)
 	s := newShop(t, "deeds")
-	for _, choice := range append([]string{`{"template":"together","answers":{"approve":{"byOthers":true},"void":{"byOthers":true}}}`}, allTemplates...) {
-		s.put("deed", tablesOf(t, s.page("deed"), choice)[0]) // (states in any letters: each of them is saved, without a warning)
+	for _, choice := range append([]string{`{"name":"together","steps":{"approve":{"by":"somebody_else"},"void":{"by":"somebody_else"}}}`}, allTemplates...) {
+		s.choose("deed", choice) // (states in any letters: each of them is saved, without a warning)
 	}
 	id := func(who, path, body string) string {
 		t.Helper()
@@ -668,8 +667,8 @@ func TestARecordIsKeptWithItsParts(t *testing.T) {
 		if strings.Contains(choice, "owners") || strings.Contains(choice, `"read"`) {
 			who = "lan" // (who alone may write a line)
 		}
-		s.put("deed_line", tablesOf(t, s.page("deed_line"), choice)[0])
-		s.put("deed_mark", tablesOf(t, s.page("deed_mark"), choice)[0])
+		s.choose("deed_line", choice)
+		s.choose("deed_mark", choice)
 		for _, way := range []string{"approve", "void", "wait"} {
 			deed, other := id("lan", "/deeds", `{"name":"Lease"}`), id("lan", "/deeds", `{"name":"Another"}`)
 			line := func(of string) string {
@@ -716,7 +715,7 @@ func TestARecordIsKeptWithItsParts(t *testing.T) {
 		}
 	}
 	// the answer that a line may still be changed
-	s.put("deed_line", tablesOf(t, s.page("deed_line"), `{"template":"together","openParts":["deed_id"]}`)[0])
+	s.choose("deed_line", `{"name":"together","parts":{"deed_id":{"changes_after":true}}}`)
 	deed := id("lan", "/deeds", `{"name":"Lease"}`)
 	line := "/deed_lines/" + id("bob", "/deed_lines", `{"deed_id":"`+deed+`","amount":"900.00"}`)
 	s.want(200, "lan", "POST", "/deeds/"+deed+"/approve", `{}`, version("/deeds/"+deed))
@@ -729,9 +728,8 @@ func TestARecordIsKeptWithItsParts(t *testing.T) {
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestAStepWithAnInputAndWhatWasDeleted(t *testing.T) {
-	needsNode(t)
 	s := newShop(t, "deeds")
-	s.put("deed", tablesOf(t, s.page("deed"), `{"template":"together","answers":{"approve":{"byOthers":true}}}`)[0])
+	s.choose("deed", `{"name":"together","steps":{"approve":{"by":"somebody_else"}}}`)
 	deed := func(who string) string {
 		return "/deeds/" + s.want(201, who, "POST", "/deeds", `{"name":"Lease"}`, 0)["id"].(string)
 	}
@@ -758,15 +756,15 @@ func TestAStepWithAnInputAndWhatWasDeleted(t *testing.T) {
 	s.want(200, "lan", "POST", id+"/reopen", `{}`, 3)
 	s.want(200, "bob", "PATCH", id, `{"name":"Another"}`, 4)
 
-	for choice, sees := range map[string]bool{`{"template":"own"}`: false, `{"template":"read-own"}`: true, `{"template":"read"}`: true, `{"template":"together"}`: true} {
-		s.put("product", tablesOf(t, s.page("product"), `{"template":"together"}`)[0])
+	for choice, sees := range map[string]bool{`{"name":"own"}`: false, `{"name":"read-own"}`: true, `{"name":"read"}`: true, `{"name":"together"}`: true} {
+		s.choose("product", `{"name":"together"}`)
 		lamp := func(who string) string {
 			id := "/products/" + s.want(201, who, "POST", "/products", shopBodies["product"], 0)["id"].(string)
 			s.want(204, "lan", "DELETE", id, "", 1)
 			return strings.TrimPrefix(id, "/products/")
 		}
 		lans, bobs := lamp("lan"), lamp("bob")
-		s.put("product", tablesOf(t, s.page("product"), choice)[0])
+		s.choose("product", choice)
 		items, _ := s.want(200, "bob", "GET", "/products?include_deleted=true&id_in="+lans, "", 0)["items"].([]any)
 		if len(items) == 1 != sees {
 			t.Errorf("%s: bob sees %d deleted products of the owner", choice, len(items))
@@ -796,17 +794,17 @@ func (s *shop) configOf(who, path string) map[string]json.RawMessage {
 	return doc
 }
 
-// TestTheRulesOfThePagesAreThoseOfTheScreen: the rule that docs/start.md shows as JSON is the one the screen makes of the answers the page names, to the letter,
+// TestTheRulesOfThePagesAreThoseOfTheScreen: the rule that docs/by-hand.md shows as JSON is the one the screen makes of the answers that docs/start.md names, to the letter,
 // and so is the one by which the tests of what z0 init makes open its invoices.
 //
 //testhygiene:serial newShop sets Z0_OWNER, the environment of the process
 func TestTheRulesOfThePagesAreThoseOfTheScreen(t *testing.T) {
-	needsNode(t)
 	page, err := os.ReadFile("../../docs/start.md")
-	if err != nil {
+	hand, herr := os.ReadFile("../../docs/by-hand.md")
+	if err := errors.Join(err, herr); err != nil {
 		t.Fatal(err)
 	}
-	_, shown, found := strings.Cut(string(page), "```json\n{\"hit\"")
+	_, shown, found := strings.Cut(string(hand), "```json\n{\"hit\"")
 	shown, _, ended := strings.Cut(shown, "\n```")
 	for _, answer := range []string{"**Each their own**", "Pick **Everybody together**", "For \"Who may approve?\" tick\n**Somebody who did not write it**"} {
 		if !strings.Contains(string(page), answer) {
@@ -814,19 +812,20 @@ func TestTheRulesOfThePagesAreThoseOfTheScreen(t *testing.T) {
 		}
 	}
 	if !found || !ended {
-		t.Fatal("docs/start.md shows no rule")
+		t.Fatal("docs/by-hand.md shows no rule")
 	}
 	init, err := os.ReadFile("../../cmd/z0/testdata/each-their-own.json")
 	if err != nil {
 		t.Fatal(err)
 	}
 	for name, c := range map[string]struct{ choice, table string }{
-		"init":  {`{"template":"own"}`, string(init)},
-		"start": {`{"template":"together","answers":{"approve":{"byOthers":true}}}`, `{"hit"` + shown},
+		"init":  {`{"name":"own"}`, string(init)},
+		"start": {`{"name":"together","steps":{"approve":{"by":"somebody_else"}}}`, `{"hit"` + shown},
 	} {
 		s := newShop(t, name)
-		var want, got any
-		if err := errors.Join(json.Unmarshal(tablesOf(t, s.page("invoice"), c.choice)[0], &want), json.Unmarshal([]byte(c.table), &got)); err != nil {
+		want := s.choose("invoice", c.choice)
+		var got any
+		if err := json.Unmarshal([]byte(c.table), &got); err != nil {
 			t.Fatal(err)
 		}
 		if !reflect.DeepEqual(got, want) {

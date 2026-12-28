@@ -121,7 +121,8 @@ type options struct {
 	algs                   []string
 	jwksAge, retiredWindow time.Duration
 	pages                  http.Handler
-	prefix, appName        string   // the prefix of the application's pages, and what the module's pages call the application ("": the host)
+	prefix, appName        string // the prefix of the application's pages, and what the module's pages call the application ("": the host)
+	ownClient              bool
 	pagesClient            string   // the client_id of the client whose mode says whether a visitor of the pages may sign up ("": none does)
 	rpID                   string   // the RP ID of the passkeys ("": the host of Issuer, else of Resource)
 	origins                []string // the origins whose passkey ceremonies are taken (nil: the origin of Issuer, else of Resource)

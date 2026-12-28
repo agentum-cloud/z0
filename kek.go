@@ -107,7 +107,7 @@ func rewrap(ctx context.Context, s *postgres.Store) (int, error) {
 }
 
 // rewrapCommand is `<app> rewrap`: the Rewrap of the store the environment names, and the count on stdout. It seals and does nothing else: no App is made, so
-// no plugin is bound or started, nothing of the seed or of the owners is written, no message is delivered, no run of a flow goes on and nothing is purged.
+// no plugin is bound or started, nothing of the first tables or of the owners is written, no message is delivered, no run of a flow goes on and nothing is purged.
 // Whoever has the database of somebody else changes its key before anything in it acts.
 func rewrapCommand(ctx context.Context, rs []model.Resource, getenv func(string) string, stdout, stderr io.Writer, c config) int {
 	refused := func(err error) int {

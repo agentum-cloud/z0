@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Command erp is the ERP acceptance build of z0 (the twenty cases of README.md): business modules under z0/app, each its
-// schemas and its seed, and every rule of the business as data (tables, flows, SQL). The assembly is z0/app (app.go), which the tests share.
+// schemas, and every rule of the business as data, which its owners put in force while it runs. The assembly is z0/app (app.go), which the tests share.
 package main
 
 import (
@@ -25,7 +25,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	// with neither variable set it is the Mailpit of the compose.yaml of z0; the staff join through the client erp-web of seed/identity.json
+	// with neither variable set it is the Mailpit of the compose.yaml of z0; the staff join through the client erp-web of z0/app/app.go
 	send, err := mail.SMTP(env("SMTP_URL", "smtp://127.0.0.1:1025"), env("MAIL_FROM", "ERP <noreply@example.test>"), id.MailText("erp-web"))
 	if err != nil {
 		log.Fatal(err)
@@ -34,7 +34,7 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	z0.Run(app.All, slices.Concat(app.Seed, app.Plugins(id, send), kek(), []z0.Option{screens, z0.WithAuth(resource, id.Verify, id.Issuer())})...)
+	z0.Run(app.All, slices.Concat(app.Plugins(id, send), kek(), []z0.Option{screens, z0.WithAuth(resource, id.Verify, id.Issuer())})...)
 }
 
 // kek is the key encryption key of the app, 64 hex digits in APP_KEK: the provider's signing keys and the mailed codes are Secret fields, sealed

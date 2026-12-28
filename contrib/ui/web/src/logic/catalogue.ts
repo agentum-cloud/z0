@@ -8,7 +8,13 @@ import type { FieldDoc, Hypermedia } from '../sdk'
 import { useHypermedia } from './client'
 import { spaced } from './fields'
 import { createStore, perClient } from './store'
-import { type Ruled, joined, ruledOf } from './templates'
+
+/** What a rule may let somebody do to a record. */
+export interface Ruled {
+  readonly has: ReadonlySet<string>
+  readonly steps: readonly { name: string }[]
+  readonly parts: readonly string[]
+}
 
 /** One thing that can be done, by the `operation` a request names. */
 export interface Operation {
@@ -80,7 +86,11 @@ function catalogueOf(page: unknown): Catalogue {
       return path === undefined ? [] : [[text(row['name']), { path, actor: row['actor'] === true }] as const]
     })),
     operations: new Map(operations.map((one) => [one.id, one])),
-    ruled: ruledOf(page),
+    ruled: {
+      has: new Set(operations.map(({ name }) => name)),
+      steps: listOf(page, 'operations').filter((one) => one['op'] === 'patch' && one['effect'] !== 'read' && one['name'] !== 'patch').map((one) => ({name: text(one['name'])})),
+      parts: listOf(listOf(page, 'resources')[0], 'fields').map((field) => text(field['part'])).filter(Boolean),
+    },
   }
 }
 
@@ -141,25 +151,12 @@ function usePages(names: readonly string[]): ReadonlyMap<string, Catalogue | 'fa
   }, [names, all])
 }
 
-/**
- * What is said of each of these resources; undefined until all of them have been read, with those that one of them is a part of, for a rule of a part asks about its
- * whole. One that could not be read is not there, nor one whose whole could not.
- */
+/** A page that could not be read is absent. */
 export function useResources(names: readonly string[]): ReadonlyMap<string, ResourcePage> | undefined {
   const pages = usePages(names)
-  const wholes = usePages(useMemo(() => [...new Set([...(pages?.values() ?? [])].flatMap((page) => (page === 'failed' ? [] : page.ruled.wholes.map(({ resource }) => resource))))], [pages]))
-  return useMemo(() => {
-    if (pages === undefined || wholes === undefined) return undefined
-    const wholeOf = (name: string) => {
-      const page = wholes.get(name)
-      return page === 'failed' ? undefined : page?.ruled
-    }
-    return new Map(
-      [...pages].flatMap(([name, page]) =>
-        page === 'failed' || page.ruled.wholes.some(({ resource }) => wholeOf(resource) === undefined) ? [] : [[name, { fields: fieldsOf(page), operations: page.operations, ruled: joined(page.ruled, wholeOf) }] as const],
-      ),
-    )
-  }, [pages, wholes])
+  return useMemo(() => pages === undefined ? undefined : new Map([...pages].flatMap(([name, page]) =>
+    page === 'failed' ? [] : [[name, { fields: fieldsOf(page), operations: page.operations, ruled: page.ruled }] as const],
+  )), [pages])
 }
 
 /** What is said of one resource. */

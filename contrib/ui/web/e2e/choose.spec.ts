@@ -20,8 +20,8 @@ async function looksRight(page: Page, names = false): Promise<void> {
   const { violations } = await new AxeBuilder({ page }).analyze()
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => node.html).join(' | ')}`)).toEqual([])
   await expect.poll(() => geometry(page)).toEqual([])
-  // (the words for an AI name the scopes of its key, as whoever makes the key has to write them)
-  if (!names) expect((await main(page).innerText()).replace(/Such a key needs these scopes: [a-z_: ]+\./, '')).not.toMatch(INSIDE)
+  // (the words for an AI lead to the page of the documents that is called policy.md)
+  if (!names) expect((await main(page).innerText()).replace(/https:\S+\/docs\/\S+/g, '')).not.toMatch(INSIDE)
 }
 
 const menu = async (page: Page) => {
@@ -74,7 +74,7 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
 
   // what was saved is read, in sentences, and nothing has changed
   const version = await readIt(page)
-  await expect(heading(page, 'Invoice, version 1')).toBeVisible()
+  await expect(heading(page, 'Invoices, version 1')).toBeVisible()
   await expect(main(page)).toContainText('“Each their own”, one of the ready-made rules')
   await expect(main(page)).not.toContainText('through a program')
   await expect(main(page)).toContainText(/an owner of the app asks to do anything with an invoice/i)
@@ -110,7 +110,7 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
   // the rules say what is still closed, a line for each
   await go(page, 'lan', '/decisions')
   await expect(main(page).getByRole('list', { name: '6 things are not open yet' }).getByRole('link')).toHaveText(['Deeds', 'Deed lines', 'Deed marks', 'Members', 'Products', 'Shifts'])
-  await expect(main(page).getByRole('list', { name: 'Who may do what' }).getByRole('link', { name: 'Invoice', exact: true })).toBeVisible()
+  await expect(main(page).getByRole('list', { name: 'Who may do what' }).getByRole('link', { name: 'Invoices', exact: true })).toBeVisible()
   await looksRight(page, true)
   await other.context().close()
 })
@@ -149,7 +149,7 @@ test('the people in a list stand for everybody, where only an owner may write th
 
   // the other way round: a rule of the list that lets others write it says whom that lets in, before it is in force
   await go(page, 'lan', '/decisions')
-  await main(page).getByRole('link', { name: 'Member', exact: true }).click()
+  await main(page).getByRole('link', { name: 'Members', exact: true }).click()
   await main(page).getByRole('link', { name: 'Choose another rule' }).click()
   await expect(main(page)).toContainText('There is a rule in force already. What you choose here is a whole new one')
   await choice(page, 'Everybody together').click()
@@ -170,6 +170,7 @@ test('the people in a list stand for everybody, where only an owner may write th
   await choice(page, 'None fits: have an AI write it').click()
   await expect(main(page)).toContainText('In the app “Shop” (https://127.0.0.1:')
   await expect(main(page)).toContainText('Do not put it in force: I read it in the app and do that myself.')
+  await expect(main(page)).toContainText('/docs/mcp.md#an-ai-that-operates-an-application')
   await expect(main(page).getByRole('button', { name: 'Next: read the rule' })).toHaveCount(0)
   await looksRight(page)
 })

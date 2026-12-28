@@ -17,6 +17,7 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/template"
 	"github.com/jackc/pgx/v5"
 )
 
@@ -61,6 +62,7 @@ func (decisionVersion) Fields() []Field {
 		JSON("table").grammar(dec.TableGrammar).Comment("The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md."),
 		String("reason").MaxLen(500).Optional().Comment("Why this change."),
 		JSON("warnings").Optional().HookSet().Comment("What the save says of the table it kept, as {code, field, detail}, field a JSON Pointer; written by the save, never by a client."),
+		JSON("template").Optional().HookSet().Comment("The ready-made rule the table was made from, with every answer; {} where the table was sent whole. A version from before this was kept has none. What counts is the table."),
 	}
 }
 
@@ -73,26 +75,6 @@ var coreSchemas = []Interface{decision{}, decisionVersion{}, flow{}, flowVersion
 // isCoreSchema says name is a resource of [coreSchemas], never an app's or a plugin's.
 func isCoreSchema(name string) bool {
 	return slices.ContainsFunc(append([]Interface{outboxMessage{}}, coreSchemas...), func(s Interface) bool { r, _, _ := resourceOf(s); return r.Name == name })
-}
-
-// seedRecordFault is the fault of a seed record whose resource is no resource of the app, or that no plugin declares (Schemas; two plugins that
-// declare one resource are refused by config.ownerFault before): a record is made as that one plugin, whatever its Handler needs. The app's own
-// and core's resources have none. A record names no secret: a member that is a Secret or a Digest field of its resource, or the hint of one, is refused, so no secret value sits in the seed (the repository) or in a column.
-func (c config) seedRecordFault(rs []model.Resource) error {
-	var errs []error
-	for _, rec := range dec.Records(c.decisions.Seed) {
-		at := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == rec.Resource })
-		if len(c.seedMakers[rec.Resource]) == 0 || at < 0 {
-			errs = append(errs, fmt.Errorf("WithSeed: the record %q of the resource %q: no plugin of the app declares it (a seed record is made as the plugin that declares its resource in Schemas)", rec.Name, rec.Resource))
-			continue
-		}
-		for _, f := range rs[at].Fields {
-			if (f.Secret || f.Digest || f.Hint != "") && slices.Contains(rec.Members, f.Name) {
-				errs = append(errs, fmt.Errorf("WithSeed: the record %q of the resource %q names %q, a secret value (a Secret or Digest field, or its hint): the seed holds none, it is made through the API", rec.Name, rec.Resource, f.Name))
-			}
-		}
-	}
-	return errors.Join(errs...)
 }
 
 // plugLoginMethods: see Plugin.LoginMethods.
@@ -108,30 +90,10 @@ func plugLoginMethods(names ...string) Option {
 	}
 }
 
-// WithSeed gives first permission tables, for a test, for rows that a [Need] asks for at the start and for a module's resource. The rules of an
-// application's own resources need none: its owners put them in force while it runs. They are put in force beside core's by the declaration of the owners (Z0_OWNER):
-// data is a JSON array of {"name", "resource", "table"}, each table checked against the app's resources, and of {"name", "definition"}, a flow:
-// made once at the first install, its definition saved as a version after the tables, and put in force when every resource it calls has a
-// table of that start, else left a draft; and of {"name", "resource", "record"}, a first record of a resource a [Plugin] declares (identity's
-// static client): made once at the first install, in the declaration's transaction, as the Handler of that plugin and judged by the app's own tables
-// of this seed (never the live ones), so the seed holds a row that admits `$request.handler` of the plugin to create it. A record names no table or
-// definition and no other record: a secret or a link to another record is made through the API, and a record that names a Secret or Digest field is refused
-// (exit 2). A resource that no plugin declares in its [Plugin].Schemas is refused (exit 2): the plugin that declares it is the maker, and no other. A record
-// is first data: one added by a later release is never made (each later start logs the entry), and is made through the API.
-// A table may name a seed flow by {"flow": name}. A table that does not check stops the start. It may be given more than once, by the app and by each module that keeps a resource of its own (identity
-// seeds its `session`): the entries are taken in the order given. A resource or a name given twice is refused (exit 2) with both
-// entries named, but for a table of the app for a resource a plugin seeds, which takes the place of the plugin's, and for a table entry marked "extend": true, whose inputs and rows are appended to the table another entry, or core, seeds for
-// its resource (a module's rows on identity's `invitation`); a plugin's table of a resource it does not declare is a draft and takes nobody's place, core's neither; a row key or an input name given twice, or an extend with no table to extend, is
-// refused (exit 2) naming both sources, and the reason of the merged version names the rows of each extend. A seed is a first table only: a table in force is never replaced by a later seed. In an app that runs, the first table of a
-// plugin's resource is put in force by the first start that serves the resource (docs/plugins.md, "The first tables of a plugin"); any other later start whose seed has changed saves
-// the new table or flow definition as a draft of the same decision or flow, once, for the owners to activate or delete (docs/policy-reference.md, "The first policy").
-func WithSeed(data []byte) Option { return plugSeed("", data) }
-
-// plugSeed: see Plugin.Seed; module is the plugin's name, "" for the application's own ([WithSeed]).
-func plugSeed(module string, data []byte) Option {
+func plugSeed(module string, data []byte, ofZ0 bool) Option {
 	return func(c *config) {
 		if len(data) > 0 {
-			c.decisions.Seed = append(c.decisions.Seed, dec.SeedDoc{Module: module, JSON: data})
+			c.decisions.Seed = append(c.decisions.Seed, dec.SeedDoc{Module: module, JSON: data, OfZ0: ofZ0})
 		}
 	}
 }
@@ -173,7 +135,7 @@ func ownerKeys(c config, ids []string) ([]string, error) {
 // declare is the owner declaration of the start and of `init --owner`, in one SERIALIZABLE transaction of a's store, run again on 40001 (the
 // loser of two starts of one set then finds the winner's row and writes nothing): the set owners, written once, and the first tables of a module
 // that is new here (dec.Judge.Declare, which resolves a new set through Plugin.OwnerResolve, as the plugin's handler, in the same transaction),
-// then the compile of every table in force, which names the resources that are closed and why (dec.Judge.Start), then the Needs that no later
+// then the compile of every table in force, which names the resources that are closed and why (dec.Judge.Start), then the platform Needs that no later
 // start could repair ([App.meetNeeds]): one unmet rolls all of it back. A set declared before that is not the last one is a warning.
 func declare(ctx context.Context, a *App, c config, owners []string, stderr io.Writer) (inserted bool, closed map[string]string, err error) {
 	ctx = model.WithRequestID(model.WithAt(a.carry(ctx)), model.NewID())
@@ -187,15 +149,7 @@ func declare(ctx context.Context, a *App, c config, owners []string, stderr io.W
 				return id, err
 			}
 		}
-		makeRecord := func(rctx context.Context, resource string, rec map[string]any) error { // a seed record is made as the plugin that declares its resource
-			hs := c.seedMakers[resource]
-			if len(hs) != 1 { // check has refused it
-				return wrongSetup(fmt.Errorf("no one plugin of the app declares the resource %q", resource))
-			}
-			actx, _ := AsHandler(hs[0]).ctx(rctx) // always the app's own, as the lookup's above
-			return inTx(actx, a.peers, raw, tx, nil, func(t Tx) error { _, err := t.Create(resource, rec); return err })
-		}
-		if inserted, last, err = c.judge.Declare(ctx, tx, owners, a.peers, resolve, makeRecord); err != nil {
+		if inserted, last, err = c.judge.Declare(ctx, tx, owners, a.peers, resolve); err != nil {
 			return err
 		}
 		if closed, err = c.judge.Start(tx); err != nil {
@@ -226,29 +180,19 @@ func seedFlow(check func(context.Context, model.Request, map[string]any, map[str
 			return nil, nil, err
 		}
 		stored := set["definition"]
-		steps, err := fl.StepsOf(stored)
-		var out []string
-		var walk func([]fl.Step)
-		walk = func(ss []fl.Step) {
-			for _, s := range ss {
-				ids := []string{s.Operation}
-				if s.Undo != nil {
-					ids = append(ids, s.Undo.Operation)
-				}
-				if s.Each != nil {
-					ids = append(ids, s.Each.Operation)
-					walk(s.Each.Body)
-				}
-				for _, id := range ids {
-					if _, r, ok := ops.Find(id); ok {
-						out = append(out, r.Name)
-					}
-				}
-			}
-		}
-		walk(steps)
+		out, _, err := ops.Names(stored)
 		return stored, out, err
 	}
+}
+
+// readyMade are the ready-made rules of the resources rs.
+func (c config) readyMade(rs []model.Resource) *template.Set {
+	return template.New(rs, isCoreSchema, dec.ModuleTables(c.decisions.Seed), func(resource string) string {
+		if hs := c.declarers[resource]; len(hs) > 0 {
+			return hs[0].Name
+		}
+		return ""
+	})
 }
 
 // judged is rs with core's judge: the hooks of the two decision resources and the evaluate row of decision, and the judge as the one rule of every resource: with no table in
@@ -266,14 +210,15 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		return j.Patchable(model.ReaderFrom(ctx), resource, flowID)
 	}
 	o := c.decisions
-	o.Needs = c.needsAt // an activation that would fail a handler's Need is refused, as the start is
+	o.Needs = c.needsAt // an unmet platform Need refuses activation, any other unmet Need warns
 	o.SeedFlow = seedFlow(fl.Spec(rs, allowed, patchable).Check, fl.NewOps(rs))
+	o.ReadyMade = c.readyMade(rs).Make
 	o.Handlers = []string{} // the catalogue's names of $request.handler: every registered mark, z0_flow among them; never nil (nil checks none)
 	for _, m := range c.marks {
 		o.Handlers = append(o.Handlers, m.Name)
 	}
-	o.Declares = make(map[string]string, len(c.seedMakers))
-	for res, hs := range c.seedMakers { // one plugin each (ownerFault)
+	o.Declares = make(map[string]string, len(c.declarers))
+	for res, hs := range c.declarers { // one plugin each (ownerFault)
 		o.Declares[res] = hs[0].Name
 	}
 	j = dec.New(rs, allowed, o)
@@ -311,7 +256,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	hooked := j.Hooks(rs)
 	for i := range hooked { // before the flow engine reads them: the save of a flow refuses a step core's route alone makes
 		hooked[i].Only, hooked[i].Confirms = only[hooked[i].Name], confirms[hooked[i].Name]
-		if hs := c.seedMakers[hooked[i].Name]; len(hs) > 0 { // the plugins that declare it, as they make its seed records: their code opens its Secrets
+		if hs := c.declarers[hooked[i].Name]; len(hs) > 0 { // the plugins that declare it, their code opens its Secrets
 			owners := make([]string, len(hs))
 			for k, h := range hs {
 				owners[k] = h.Name

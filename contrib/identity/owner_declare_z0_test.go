@@ -20,6 +20,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // The owners of a deploy with identity's lookup: the deploy declares the owners by address (Z0_OWNER), once per set, in the start's
@@ -39,7 +40,7 @@ type deployRig struct {
 
 // options is the rig's seed with note's table and extra; the table of user is the rig's, edited by d.userEdit.
 func (d *deployRig) options() []z0.Option {
-	seed := z0.WithSeed([]byte(identity.RigSeed(d.m, map[string][]func([]identity.Row) []identity.Row{"user": d.userEdit}, noteTable)))
+	seed := platformtest.Fixture([]byte(identity.RigSeed(d.m, map[string][]func([]identity.Row) []identity.Row{"user": d.userEdit}, noteTable)))
 	return append(append([]z0.Option{seed}, d.extra...), mailOptions(d.mails.send)...) // every instance of the deploy lists the mail plugin
 }
 
@@ -457,7 +458,7 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 			t.Fatal(err)
 		}
 		os.Args = []string{"app", "init", "--owner", "Ann@Example.com"}
-		z0.Run(append(m.Resources(), Note{}), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), z0.WithSeed([]byte(identity.RigSeed(m, nil, noteTable))))
+		z0.Run(append(m.Resources(), Note{}), m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, m.Verify, m.Issuer()), platformtest.Fixture([]byte(identity.RigSeed(m, nil, noteTable))))
 	}
 	d := newDeploy(t, "")
 	child := exec.Command(os.Args[0], "-test.run=^TestInitOwnerIsTheDeclaration$")
@@ -526,7 +527,7 @@ func poisoned(t *testing.T) (d *deployRig, b *tokRig, ann, annTok string) {
 }
 
 // Ann edits the live table of user so that the module's create of an address is denied; the deploy that names bob is judged by the
-// shipped table (the app's WithSeed, which admits the create), so it is not blocked: bob is made, core's tables name him and not ann, and
+// shipped table (which admits the create), so it is not blocked: bob is made, core's tables name him and not ann, and
 // ann's management write is 403.
 //
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's

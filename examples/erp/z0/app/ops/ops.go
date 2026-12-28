@@ -4,7 +4,7 @@
 // Package ops is the operations of the ERP: sales (a quote's discount approval, case 1; the shop's orders, paid, shipped and invoiced in one run,
 // case 17), purchasing (a requisition, its purchase order and the match of the vendor's bill against the order and the receipts, line by line,
 // case 2), stock (the moves, the stored level and the reorder when the level is crossed, case 3) and contracts (approval, e-signature and
-// renewal, case 12). Who may do what, and the flows, are seed/ops.json; the values no writer chooses (a line's price, an order's total, a
+// renewal, case 12). Who may do what, and the flows, are the owners' to say; the values no writer chooses (a line's price, an order's total, a
 // payment's amount, a stock level) are ops.sql, the SQL of [Plugin]. The one logic in Go is the Hook of a stock move (stock.go); the handler ops
 // (here) is the integration with the three outside parties: the payment gateway, the carrier and the e-signature service.
 package ops
@@ -51,8 +51,8 @@ var sqlText string
 var parties = map[string]string{"payment_intent": "gateway", "shipment": "carrier", "signature_request": "esign"}
 
 // PartyConnection is where the handler ops sends a party's records, and who that party is when it calls back. A URL the server calls is an SSRF
-// surface and the caller is who may capture a payment, deliver a shipment or sign a contract, so only the owner writes it: the seed has no table
-// for it (closed), and the owner puts in force the row that names them (a seed cannot name the owners).
+// surface and the caller is who may capture a payment, deliver a shipment or sign a contract, so only the owner writes it, by a
+// row that names them.
 type PartyConnection struct{ z0.Schema }
 
 // Fields of a connection.

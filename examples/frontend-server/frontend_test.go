@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -24,18 +25,26 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
 const (
-	ann = "ann@example.com"
-	// annID is the person the rows of seed.json let make the secret of a client.
-	annID    = "00000000-0000-4000-8000-0000000000ad"
+	ann      = "ann@example.com" // the owner
 	password = "correct horse battery"
 	// hash is the argon2id hash of password (the module's parameters), so a person is made without a sign-up.
 	hash = "$argon2id$v=19$m=19456,t=2,p=1$lIr7li3o1NSjFaFh/3gIjQ$vd7Og4qayqw+Y4leCBO6lTUnIHkJgPLDr4pEZoXgXxo"
 	// packages is where the workspace of contrib/ui has the SDK, its compiler and its types: the tests ask no registry.
 	packages = "../../contrib/ui/web"
+)
+
+var (
+	// rules is what ann puts in force: who may do what with a note, and a row for each of two tables of the module, which let nobody make such a client or its secret.
+	//go:embed testdata/rules.json
+	rules []byte
+	// client is the client she makes, as docs/frontend.md shows it.
+	//go:embed testdata/client.json
+	client string
 )
 
 // TestMain prints the DDL of the app when the test binary is run as `ddl`: the database of a test is made from it, as a team makes theirs.
@@ -47,6 +56,7 @@ func TestMain(m *testing.M) {
 		}
 		z0.Run(schemas, opts...) // exits
 	}
+	_ = os.Setenv("Z0_OWNER", ann) // the deploy declares the owner, once, before any test runs
 	os.Exit(pgtest.Run(m))
 }
 
@@ -119,9 +129,11 @@ type rig struct {
 	app      *z0.App
 	api, web string // their addresses
 	dir      string
+	ann      string // her id
+	client   string // the client_id of server.ts
 }
 
-// start runs the app on a database of its own, as docs/frontend.md says to set it up: the client is a record of the seed, and a person makes its
+// start runs the app on a database of its own, as docs/frontend.md says to set it up: an owner puts the rules in force, and makes the client and its
 // secret through the API. Then it runs server.ts with that secret.
 func start(t *testing.T, more ...identity.Option) *rig {
 	t.Helper()
@@ -157,7 +169,7 @@ func start(t *testing.T, more ...identity.Option) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(id.Close)
-	app, err := z0.New(schemas, append(opts, z0.WithPool(pool), z0.WithSeed(bytes.ReplaceAll(Seed, []byte("http://localhost:3000"), []byte(r.web))), z0.WithKeyEncryptionKey(kek[:]))...)
+	app, err := z0.New(schemas, append(opts, z0.WithPool(pool), z0.WithKeyEncryptionKey(kek[:]))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -167,16 +179,21 @@ func start(t *testing.T, more ...identity.Option) *rig {
 	go func() { _ = server.Serve(listener) }()
 	t.Cleanup(func() { _ = server.Close() })
 
-	user, err := id.CreateUser(app.Context(t.Context()), ann, true)
-	if err != nil {
+	// the start made the account of the owner; she has proved the address and chosen the password
+	if err := pool.QueryRow(t.Context(), `UPDATE users SET email_verified_at = now() WHERE email = $1 RETURNING id::text`, ann).Scan(&r.ann); err != nil {
 		t.Fatal(err)
 	}
-	for _, sql := range []string{`UPDATE users SET id = '` + annID + `' WHERE id = '` + user.ID + `'`, `INSERT INTO password (user_id, hash, changed_at) VALUES ('` + annID + `', '` + hash + `', now())`} {
-		if _, err := pool.Exec(t.Context(), sql); err != nil {
-			t.Fatal(err)
-		}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO password (user_id, hash, changed_at) VALUES ($1, $2, now())`, r.ann, hash); err != nil {
+		t.Fatal(err)
 	}
-	r.serve("CLIENT_SECRET=" + r.secret())
+	token := r.login()
+	if err := ownertest.PutInForce(app, ownertest.Bearer(token), rules); err != nil {
+		t.Fatal(err)
+	}
+	made := r.json(token, "POST", "/oauth_clients", strings.ReplaceAll(client, "http://localhost:3000", r.web), 201)
+	r.client = made["client_id"].(string)
+	secret := r.json(token, "POST", "/oauth_client_secrets", `{"oauth_client_id":"`+made["id"].(string)+`"}`, 201)["secret"].(string)
+	r.serve("CLIENT_SECRET=" + secret)
 	return r
 }
 
@@ -184,16 +201,6 @@ func start(t *testing.T, more ...identity.Option) *rig {
 func (r *rig) login() (token string) {
 	r.t.Helper()
 	return r.json("", "POST", "/auth/login", `{"email":"`+ann+`","password":"`+password+`"}`, 200)["access_token"].(string)
-}
-
-// secret makes the secret of the client `web`, as a person whose row allows it does, once.
-func (r *rig) secret() string {
-	r.t.Helper()
-	var row string
-	if err := r.pool.QueryRow(r.t.Context(), `SELECT id::text FROM oauth_clients WHERE client_id = 'web'`).Scan(&row); err != nil {
-		r.t.Fatal(err)
-	}
-	return r.json(r.login(), "POST", "/oauth_client_secrets", `{"oauth_client_id":"`+row+`"}`, 201)["secret"].(string)
 }
 
 // json is a call of the API with a token ("" for none), and the object it answers.
@@ -227,7 +234,7 @@ func (r *rig) serve(env ...string) {
 	cmd := exec.CommandContext(r.t.Context(), "node", "server.ts")
 	cmd.Dir = r.dir
 	u, _ := url.Parse(r.web)
-	cmd.Env = append(os.Environ(), append(env, "API_URL="+r.api, "FRONTEND_URL="+r.web, "PORT="+u.Port(), "CLIENT_ID=web")...)
+	cmd.Env = append(os.Environ(), append(env, "API_URL="+r.api, "FRONTEND_URL="+r.web, "PORT="+u.Port(), "CLIENT_ID="+r.client)...)
 	log := &output{ready: make(chan struct{})}
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.WaitDelay = 5 * time.Second // a `node` that is a script leaves its child with the pipe
@@ -405,15 +412,15 @@ func csrf(t *testing.T, page answer) string {
 	return m[1]
 }
 
-func (r *rig) count(sql string) (n int) {
+func (r *rig) count(sql string, args ...any) (n int) {
 	r.t.Helper()
-	if err := r.pool.QueryRow(r.t.Context(), sql).Scan(&n); err != nil {
+	if err := r.pool.QueryRow(r.t.Context(), sql, args...).Scan(&n); err != nil {
 		r.t.Fatal(err)
 	}
 	return n
 }
 
-const liveTokens = `SELECT count(*) FROM token WHERE client_id = 'web' AND deleted_at IS NULL AND kind IN ('access', 'refresh')`
+const liveTokens = `SELECT count(*) FROM token WHERE client_id = $1 AND deleted_at IS NULL AND kind IN ('access', 'refresh')`
 
 // TestAPersonSignsInWritesReadsAndSignsOut is the whole life of a session of the front end: the code with PKCE and no consent page, a write and a
 // read by the API as the person, the forms that another site sends and the callbacks that are not this browser's, and the sign-out, here and at the app.
@@ -483,7 +490,7 @@ func TestAPersonSignsInWritesReadsAndSignsOut(t *testing.T) {
 	if home.status != 200 || !strings.Contains(home.body, "<li>&#60;b&#62;milk&#60;/b&#62; &#38; &#34;bread&#34;</li>") {
 		t.Errorf("after the write: %d %s", home.status, home.body)
 	}
-	if n := r.count(`SELECT count(*) FROM notes WHERE created_by = '` + annID + `' AND created_kind = 'person' AND created_via = 'web' AND text = '<b>milk</b> & "bread"'`); n != 1 {
+	if n := r.count(`SELECT count(*) FROM notes WHERE created_by = $1 AND created_kind = 'person' AND created_via = $2 AND text = '<b>milk</b> & "bread"'`, r.ann, r.client); n != 1 {
 		t.Errorf("%d notes of ann through the client, want 1", n)
 	}
 	if a := b.do("POST", r.web+"/notes", url.Values{"text": {strings.Repeat("x", 1001)}, "csrf": {csrf(t, home)}}); a.status != 400 || !strings.Contains(a.body, "Back") {
@@ -496,7 +503,7 @@ func TestAPersonSignsInWritesReadsAndSignsOut(t *testing.T) {
 	}
 
 	// the sign-out
-	if a := b.do("POST", r.web+"/logout", url.Values{}); a.status != 403 || r.count(liveTokens) == 0 {
+	if a := b.do("POST", r.web+"/logout", url.Values{}); a.status != 403 || r.count(liveTokens, r.client) == 0 {
 		t.Errorf("a sign-out from another site: %d", a.status)
 	}
 	stolen := r.browser()
@@ -508,7 +515,7 @@ func TestAPersonSignsInWritesReadsAndSignsOut(t *testing.T) {
 	if a := stolen.do("GET", r.web+"/", nil); !strings.Contains(a.body, `href="/login"`) {
 		t.Errorf("the cookie of before still opens the notes: %s", a.body)
 	}
-	if n := r.count(liveTokens); n != 0 {
+	if n := r.count(liveTokens, r.client); n != 0 {
 		t.Errorf("%d tokens of the client live after the sign-out", n)
 	}
 	if again := b.follow("GET", r.web+"/login", nil); again.url.Path != "/login" { // the session at the app is over too: it asks for the password
@@ -534,10 +541,10 @@ func TestTheServerRefreshesOnceForManyRequests(t *testing.T) {
 		}
 		wg.Wait()
 	}
-	if n := r.count(`SELECT count(*) FROM token WHERE client_id = 'web' AND kind = 'refresh'`); n < 4 {
+	if n := r.count(`SELECT count(*) FROM token WHERE client_id = $1 AND kind = 'refresh'`, r.client); n < 4 {
 		t.Errorf("%d refresh tokens, want the first and at least one for each round", n)
 	}
-	if _, err := r.id.RevokeGrant(r.app.Context(t.Context()), annID, "web"); err != nil {
+	if _, err := r.id.RevokeGrant(r.app.Context(t.Context()), r.ann, r.client); err != nil {
 		t.Fatal(err)
 	}
 	if a := b.follow("GET", r.web+"/", nil); a.status != 200 || !strings.Contains(a.body, `href="/login"`) {

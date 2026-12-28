@@ -24,6 +24,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // handlerName is the name the handler is registered with (z0.WithPlugin): $request.handler of the writes it makes as itself, which the rows of the
@@ -88,8 +89,11 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 		slog.Info("identity: passkeys work at another site too, named in WithPasskeys, as long as this file answers: whoever can write a page there can sign in as anybody who uses a passkey there",
 			"origin", origin, "file", "https://"+opt.rpID+relatedOriginsPath)
 	}
+	if opt.ownClient && (cfg.Issuer == "" || !ownClientID.MatchString(opt.pagesClient)) {
+		return nil, errors.New("identity: WithOwnClient needs an Issuer and a client id of 1 to 64 letters, digits, - or _")
+	}
 	if cfg.SignupOpen && cfg.Issuer != "" {
-		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients, which a static client's seed record gives) decides who may sign up")
+		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients) decides who may sign up")
 	}
 	m := &Identity{pool: pool, ownPool: pool != nil, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, askIn: z0.AllowedIn, hash: newHasher()}
 	m.thr, m.tmpl = &throttle{m: m}, m.templates()
@@ -116,7 +120,7 @@ func (m *Identity) bind(h z0.Host) error {
 		m.opt.scopes = slices.DeleteFunc(slices.Clone(h.Scopes), func(s string) bool { return slices.Contains(userinfoScopes, s) })
 	}
 	if m.provider() { // only its pages say what a scope lets
-		uses, err := scopeUses(h.Schemas)
+		uses, err := scopeUses(h.Schemas, m.appName())
 		if err != nil {
 			return err
 		}
@@ -172,8 +176,8 @@ func (m *Identity) needs() []z0.Need {
 		return own // the grants and the rest are the provider's
 	}
 	// grantOnly is not here: a consent is the person's (the row names the person, and no start probe stands for one), and an app with no row
-	// for it refuses every consent at run time, as it did before Only. Nor is the create of oauth_client: a static client is a seed record, which
-	// the seed tables of the app judge at the first install, and the start probes nothing for it.
+	// for it refuses every consent at run time, as it did before Only. Nor is the create of oauth_client: the table in force
+	// judges the create of the client of the pages if the provider needs to make it.
 	return slices.Concat(own, metadataNeeds, []z0.Need{ // metadataNeeds: the fetch, the refresh and the failure of the client metadata documents (cimd.go)
 		{Resource: "oauth_grant", Op: z0.OpDelete},            // RevokeGrant: the operator or the host ends a grant, no end user acting
 		{Resource: "oauth_client", Op: z0.OpDelete},           // a registration that makes room, and the hourly prune: a registered client nobody holds a consent for goes
@@ -194,7 +198,7 @@ func (m *Identity) needs() []z0.Need {
 // [Identity.routes]: each its operationId, its OpenAPI entry and its way of authenticating.
 func (m *Identity) Plugin() z0.Option { return m.plug }
 
-// plugin is the [z0.Plugin] of the module: with the first tables of its resources (tables.go; an app's own table of one takes its place) and, for a
+// plugin is the [z0.Plugin] of the module: with the first tables of its resources (tables.go) and, for a
 // provider, with the start (the first key of each algorithm, after the app checked the rows of the module, before it serves) and with
 // the Prune of the hourly loop (the expired rows, the scheduled rotation of the keys). The start of every module warns of an owner set that names no
 // live person. A test that runs an app with no table of session, or with no first key, clears them (export_test.go).
@@ -205,7 +209,7 @@ func (m *Identity) plugin() z0.Plugin {
 	}
 	p := z0.Plugin{
 		Name:    handlerName,
-		Schemas: m.Resources(), // the plugin declares its resources: the maker of a seed record is the plugin that declares the resource (an app that lists a type of them, or embeds it, replaces it)
+		Schemas: m.Resources(),
 		// Func deletes the open codes an administrator's disable, end_sessions or reset_factors ended, after its commit (useractions.go), and tells the
 		// person a passkey they deleted (passkey.go), and mails a new invitation (invitation.go); Match gives it those. It also delivers the back-channel logouts (backchannel.go), whose rows the
 		// end of a session record writes itself (identity.session_ended): Resources names no session, so no engine write of one leaves a second
@@ -218,7 +222,7 @@ func (m *Identity) plugin() z0.Plugin {
 		Routes:       m.routes(),
 		Settings:     slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
 	}
-	p.Seed = m.seed()
+	p.Rules = platform.Of(m.seed(), "user")
 	p.Bind = m.bind
 	p.SQL = SQL
 	p.Prune = func(ctx context.Context) error { _, err := m.prune(ctx); return err }

@@ -25,9 +25,9 @@ import (
 	"github.com/agentum-cloud/z0/contrib/mail"
 )
 
-// webSeed is the rows the browser tests need beside the example's and the modules': a note opens, and is made, after a sign-in of the last ten minutes only, the list
+// webRules is the rows the browser tests need beside the example's and the modules': a note opens, and is made, after a sign-in of the last ten minutes only, the list
 // of a person's consents after one with a second factor, and every person may do to an account and to a stopped run what an administrator does.
-func webSeed() []byte {
+func webRules() []byte {
 	// the allow row beside each: a read is answered with the challenge when the request alone decides it, not a field of the record
 	var out []string
 	for resource, rows := range map[string]string{
@@ -38,15 +38,12 @@ func webSeed() []byte {
 		"user": `[{"key":"persons-read-accounts","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},
 			{"key":"persons-run-accounts","when":{"all":[{"field":"$request.action","in":["disable","end_sessions","reset_factors"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}},
 			{"key":"persons-enable-accounts","when":{"all":[{"field":"$request.action","eq":"enable"},{"field":"$old.disabled_at","ne":null},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
-		// core seeds a table of its own for the runs of the flows
+		// core has a table of its own for the runs of the flows
 		"flow_run": `[{"key":"persons-run-flows","when":{"all":[
 			{"field":"$request.action","in":["get","list","retry","compensate","terminate","settle","patch"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 	} {
 		out = append(out, `{"name":"test-`+resource+`","resource":"`+resource+`","extend":true,"table":{"rows":`+rows+`}}`)
 	}
-	// an application that asks for more than who the person is, for the page of the consent
-	out = append(out, `{"name":"assistant","resource":"oauth_client","record":{"client_id":"assistant","source":"static","name":"Notes assistant","redirect_uris":["http://localhost:3000/callback"],
-		"allowed_scopes":"openid notes:list notes:read notes:create notes:patch sessions:list","kind_ceiling":"agent"}}`)
 	return []byte("[" + strings.Join(out, ",") + "]")
 }
 
@@ -58,7 +55,7 @@ func webApp(t *testing.T, moved bool) string {
 	srv := httptest.NewUnstartedServer(nil)
 	served := "https://localhost" + srv.Listener.Addr().String()[strings.LastIndex(srv.Listener.Addr().String(), ":"):]
 	base := served
-	id, err := users(base)
+	id, err := users(base, "notes")
 	if moved {
 		base = "https://lanshop.test"
 		id, err = identity.New(t.Context(), nil, identity.Config{Prefix: "/auth", Resource: base, Issuer: base}, identity.WithAppName(appName),
@@ -86,15 +83,21 @@ func webApp(t *testing.T, moved bool) string {
 		sent.Store(m.To+" "+m.Purpose, about)
 		return nil
 	})
-	app, err := z0.New(types, id.Plugin(), pages, mailPlugin, people(t, pool, &sent), z0.WithSeed(seed), z0.WithSeed(webSeed()), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
+	app, err := z0.New(types, id.Plugin(), pages, mailPlugin, people(t, pool, &sent), z0.WithPool(pool), z0.WithAuth(base, id.Verify, id.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	// the owner has proved the address and chosen the password of these tests
-	if _, err := pool.Exec(t.Context(), `WITH o AS (UPDATE users SET email_verified_at = now() WHERE email = $1 RETURNING id)
-		INSERT INTO password (user_id, hash, changed_at) SELECT id, $2, now() FROM o`, ownerMail, userHash); err != nil {
+	ownerPuts(t, app, pool, rules, webRules())
+	// the client that people join through, and applications that ask for more than who the person is, for the page of the consent: all are the deploy's own,
+	// which no request makes
+	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_clients (id, version, created_at, updated_at, client_id, source, name, redirect_uris, allowed_scopes, kind_ceiling, signup_mode,
+			token_endpoint_auth_method, pkce_required, trusted)
+		SELECT gen_random_uuid(), 1, now(), now(), c.id, 'static', c.name, '["http://localhost:3000/callback"]', c.scopes, c.kind, c.mode, 'none', true, false FROM (VALUES
+			('notes', 'Notes', 'openid', 'person', 'open'),
+			('ai', 'An AI on this device', 'decisions:list decisions:read decisions:create decisions:evaluate decision_versions:list decision_versions:read decision_versions:create flows:list flows:read flows:create flow_versions:list flow_versions:read flow_versions:create offline_access', 'agent', 'closed'),
+			('assistant', 'Notes assistant', 'openid notes:list notes:read notes:create notes:patch sessions:list', 'agent', 'invitation_only')) AS c (id, name, scopes, kind, mode)`); err != nil {
 		t.Fatal(err)
 	}
 	srv.Config.Handler = app

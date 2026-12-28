@@ -1,9 +1,10 @@
 # examples/saas: a multi-org SaaS on z0
 
 People sign up (contrib/identity), make an org and become its admin, invite others by address, and build a department tree. An org is an
-`Immutable` edge on every record; core has no tenancy. Who may do what is `seed.json` (permission tables, put in force at the first start); the rules of the keys, the logins and the mail
-come with the modules. The table of `user` is the app's own and takes the place of identity's: people see the name and the address of whoever shares an org with them, and
-the owner of the deployment sees no account.
+`Immutable` edge on every record; core has no tenancy. Who may do what is data; the rules of the keys, the logins and the mail come with the modules.
+
+**It starts closed.** People sign up and sign in, and nobody makes an org or reads a record until the owner of the deployment (`Z0_OWNER`) has put rules in force for the seven tables of the measure below. This example has no screens, so an owner sends
+[requests](../../docs/policy.md); the owner of its tests does. By those rules people see the name and the address of whoever shares an org with them, and the owner of the deployment sees no account, which the module's own rule of `user` lets them.
 
 Make the tables in an empty database of PostgreSQL 18, and the triggers that keep [who changed what](../../docs/audit.md):
 
@@ -12,7 +13,7 @@ go run . ddl | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1
 go run ./z0/trail | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1
 ```
 
-Run it: `APP_KEK=<64 hex digits> DATABASE_URL=... go run . ` (the mail of a code and of an invite goes to `SMTP_URL`, from `MAIL_FROM`; with neither set, to
+Run it: `Z0_OWNER=<your address> APP_KEK=<64 hex digits> DATABASE_URL=... go run . ` (the mail of a code and of an invite goes to `SMTP_URL`, from `MAIL_FROM`; with neither set, to
 the Mailpit of the `compose.yaml` of z0, `docker compose -f ../../compose.yaml up -d mailpit`, whose inbox is http://127.0.0.1:8025; `APP_KEK` is
 the key encryption key, `z0.WithKeyEncryptionKey`, under which the mail codes and the signing keys are sealed at rest: keep it out of git). `go test ./...` needs the
 PostgreSQL of `Z0_TEST_PG`.
@@ -30,8 +31,8 @@ PostgreSQL of `Z0_TEST_PG`.
 
 | | |
 |---|---|
-| Go outside tests | 280 lines (2026-12-26): `main.go` 121 (identity, audit, mail, the invite handler), `z0/schema/saas.go` 151 (7 resources), `schemas_gen.go` 8; `z0/trail` beside them (2026-12-28) |
-| `seed.json` | 252 lines (2026-12-26): 7 tables (org, member, department, position, doc, note, user) |
+| Go outside tests | 273 lines (2026-12-29): `main.go` 114 (identity, audit, mail, the invite handler), `z0/schema/saas.go` 151 (7 resources), `schemas_gen.go` 8; `z0/trail` beside them (2026-12-28) |
+| the rules of the tests | 252 lines of JSON (2026-12-26): 7 tables (org, member, department, position, doc, note, user) |
 | tests | 1,812 lines: `scenario` 414, `isolation` 665, `channels` 401, `measure` 116, `saas_test` 216 |
 | save warnings | none on the tables; at every start three role warnings: `statement_timeout`, `idle_in_transaction_session_timeout`, `lock_timeout` are 0 on the role (`ALTER ROLE ... SET ... = '30s'`) |
 | B lists `/docs`, median of 31, three times | 7.3, 7.7, 8.1 ms before and 14.7, 14.9, 15.1 ms after 10,000 docs of A were added (an HTTP round trip in process) |

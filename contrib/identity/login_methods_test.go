@@ -15,6 +15,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn/webauthntest"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // The module declares the methods of a login it writes (z0.WithLoginMethods), so a row naming another is refused at save.
@@ -99,7 +100,7 @@ func TestIdentityDeclaresEveryMethodItWrites(t *testing.T) {
 func TestIdentitySeedsStillCheck(t *testing.T) {
 	t.Parallel()
 	grants := func(method string) z0.Option {
-		return z0.WithSeed([]byte(RigSeed(nil, map[string][]func([]Row) []Row{"oauth_grant": {Rows(`{"key":"m","when":{"field":"$request.amr","has":"`+method+`"},"then":{"effect":"allow"}}`, moduleRow)}})))
+		return platformtest.Fixture([]byte(RigSeed(nil, map[string][]func([]Row) []Row{"oauth_grant": {Rows(`{"key":"m","when":{"field":"$request.amr","has":"`+method+`"},"then":{"effect":"allow"}}`, moduleRow)}})))
 	}
 	start := func(seed z0.Option) error {
 		m, _, _ := pm(t) // a fresh database: a seed is taken at the first start only
@@ -118,7 +119,7 @@ func TestIdentitySeedsStillCheck(t *testing.T) {
 	if err := start(grants("mfa_typo")); err == nil || !strings.Contains(err.Error(), "mfa_typo") {
 		t.Errorf("a row naming a method no login writes: %v", err)
 	}
-	if err := start(z0.WithSeed([]byte(grantSeed))); err != nil { // the module's own seed of session, and the app's row for the module
+	if err := start(platformtest.Fixture([]byte(grantSeed))); err != nil { // the module's own seed of session, and the app's row for the module
 		t.Errorf("the seed of session: %v", err)
 	}
 }

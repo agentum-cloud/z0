@@ -8,7 +8,7 @@ import { exactly } from './exact'
 import { changeOf, versionsOf, warningsOf } from './rule'
 import { type Terms, plain } from './words'
 
-const TERMS: Terms = { one: 'quote', fieldsOf: () => [], many: (name) => `${name}s`, listOf: () => undefined, acts: () => false }
+const TERMS: Terms = { one: 'quote', oneOf: (name) => name.replaceAll('_', ' '), fieldsOf: () => [], many: (name) => `${name}s`, listOf: () => undefined, acts: () => false }
 const row = (key: string, value: unknown, field = 'amount') => ({ key, when: { field, gt: value }, then: { effect: 'deny' } })
 const table = (rows: readonly object[], more: object = {}) => ({ hit: 'PRIORITY', inputs: [], outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows, ...more })
 const change = (before: unknown, after: unknown, resource: string | undefined = 'quote') => changeOf(before, after, resource, TERMS)

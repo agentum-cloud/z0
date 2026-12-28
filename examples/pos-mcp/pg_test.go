@@ -27,8 +27,8 @@ import (
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// owner is the actor that init --owner makes the manager of the policy tables: the MCP client acts as it.
-const owner = "pos-owner"
+// ownerKey is the owner's own, with which a request of theirs puts in force what the MCP client drafted.
+const ownerKey = "the-owners-key"
 
 var (
 	//go:embed inputs/policies.json
@@ -110,7 +110,7 @@ type pos struct {
 	flow string
 }
 
-// newPOS does what replay.py does: the app, then the policy tables and the checkout flow through the tools open and run, acting as the owner.
+// newPOS does what replay.py does: the app, then the policy tables and the checkout flow drafted through the tools open and run, and put in force by the owner.
 func newPOS(t *testing.T) *pos {
 	t.Helper()
 	dsn := create(t)
@@ -128,7 +128,7 @@ func newPOS(t *testing.T) *pos {
 			next.ServeHTTP(w, r)
 		})
 	})
-	app, err := z0.New(schemas(), append(options(), asOwner, z0.WithPool(pool))...)
+	app, err := z0.New(schemas(), append(options(ownerKey), asOwner, z0.WithPool(pool))...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,14 +185,30 @@ func (p *pos) create(path string, body any) map[string]any {
 	return doc
 }
 
-// activate puts the version vid in force on its parent (path: "/decisions/<id>", "/flows/<id>"): the etag it needs is the one open answers
+// activate puts the version vid in force on its parent (path: "/decisions/<id>", "/flows/<id>"), by a request of the owner: the etag it needs is the one open answers
 // for the parent. A version is immutable: the parent's own activate moves the pointer.
 func (p *pos) activate(path, vid string) {
 	p.t.Helper()
-	p.tool("run", map[string]any{"href": path, "control": "activate", "input": map[string]any{"active_version_id": vid}, "version": p.tool("open", map[string]any{"href": path})["etag"]})
+	b, _ := json.Marshal(map[string]any{"active_version_id": vid})
+	req, err := http.NewRequest("POST", p.url+path+"/activate", bytes.NewReader(b))
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Pos-Owner-Key", ownerKey)
+	req.Header.Set("If-Match", fmt.Sprint(p.tool("open", map[string]any{"href": path})["etag"]))
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		p.t.Fatal(err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	if resp.StatusCode != http.StatusOK {
+		out, _ := io.ReadAll(resp.Body)
+		p.t.Fatalf("activate %s: %d %s", path, resp.StatusCode, out)
+	}
 }
 
-// install creates and activates the seven policy tables of inputs/policies.json (the flow's identity is the one id they name) and the flow.
+// install drafts and activates the seven policy tables of inputs/policies.json (the flow's identity is the one id they name) and the flow.
 func (p *pos) install() {
 	p.t.Helper()
 	p.flow, _ = p.create("/flows", map[string]any{"name": "pos-checkout"})["id"].(string) // z0 draws the id of a flow: the tables name it after

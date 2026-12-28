@@ -24,6 +24,8 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/internal/platform"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -33,7 +35,6 @@ import (
 const (
 	allowWhoMade = `{"key":"own","when":{"any":[{"field":"$request.action","eq":"create"},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
 	webClientID  = "web"
-	webClient    = `{"name":"web","resource":"oauth_client","record":{"client_id":"web","source":"static","name":"Web","redirect_uris":["https://web.example.com/cb"],"allowed_scopes":"openid notes:read","kind_ceiling":"person","signup_mode":"open"}}`
 )
 
 // ways are the callers no sign-in of these tests makes, each by a token of its name: the owner in person and by what acts for them.
@@ -63,8 +64,20 @@ func freshApp(t *testing.T, provider bool, entries []string, more ...z0.Option) 
 }
 
 // openApp is an application on pool that lists the module and the mail plugin, a line for each: no pool, no scopes and no table for either. entries are its
-// seed. A module with an issuer when provider.
+// tables. A module with an issuer and a web client when provider.
 func openApp(t *testing.T, pool *pgxpool.Pool, provider bool, entries []string, more ...z0.Option) (*tokRig, inbox) {
+	t.Helper()
+	r, mails := startApp(t, pool, provider, entries, more...)
+	if provider {
+		r.signupClient = webClientID
+		if err := r.m.PutClient(identity.ClientSpec{ID: webClientID, Name: "Web", RedirectURIs: []string{"https://web.example.com/cb"}, Scopes: []string{"openid", "notes:read"}, Ceiling: "person", Signup: "open"}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	return r, mails
+}
+
+func startApp(t *testing.T, pool *pgxpool.Pool, provider bool, entries []string, more ...z0.Option) (*tokRig, inbox) {
 	t.Helper()
 	cfg := identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: !provider}
 	if provider {
@@ -87,7 +100,7 @@ func openApp(t *testing.T, pool *pgxpool.Pool, provider bool, entries []string, 
 		}
 		return id.Verify(ctx, tok)
 	}
-	opts := []z0.Option{id.Plugin(), mailPlugin, z0.WithAuth(resource, withOwner(verify), id.Issuer()), z0.WithSeed([]byte("[" + strings.Join(entries, ",") + "]")), z0.WithPool(pool)}
+	opts := []z0.Option{id.Plugin(), mailPlugin, z0.WithAuth(resource, withOwner(verify), id.Issuer()), platformtest.Fixture([]byte("[" + strings.Join(entries, ",") + "]")), z0.WithPool(pool)}
 	app, err := identity.NewApp([]z0.Interface{Note{}}, append(opts, more...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -95,9 +108,6 @@ func openApp(t *testing.T, pool *pgxpool.Pool, provider bool, entries []string, 
 	identity.AtEnd(t, app.Close)
 	r := &tokRig{pool: pool, m: id, app: app, srv: httptest.NewServer(app)}
 	identity.AtEnd(t, r.srv.Close)
-	if provider {
-		r.signupClient = webClientID
-	}
 	return r, mails
 }
 
@@ -164,7 +174,7 @@ func TestAnApplicationWithTheModulesTablesSignsPeopleIn(t *testing.T) {
 func TestTheScopesAreTheApplicationsUnlessGiven(t *testing.T) {
 	t.Parallel()
 	_, late := z0.WithPlugin(z0.Plugin{Name: "late", Routes: []z0.Route{{Method: "GET", Path: "/late", ID: "late", Summary: "The last plugin", Handler: http.NotFoundHandler()}}})
-	seed := z0.WithSeed([]byte("[" + tableOf("note", "", allowWhoMade) + "]"))
+	seed := platformtest.Fixture([]byte("[" + tableOf("note", "", allowWhoMade) + "]"))
 	for name, c := range map[string]struct {
 		opts []identity.Option
 		want func([]string) []string
@@ -249,7 +259,7 @@ func (r *tokRig) handled(t *testing.T) {
 // the invitation, once; whoever opens it comes in, and the run of the flow, which waits, ends with it.
 func TestAnInvitationWithTheModulesTables(t *testing.T) {
 	t.Parallel()
-	r, mails := freshApp(t, true, []string{tableOf("note", "", allowWhoMade), webClient})
+	r, mails := freshApp(t, true, []string{tableOf("note", "", allowWhoMade)})
 	_, tk := r.user(t, "ann@example.com")
 	<-mails
 	ann := s(tk, "access_token")
@@ -284,7 +294,7 @@ func TestAnInvitationWithTheModulesTables(t *testing.T) {
 // or deleted before its event is not sent.
 func TestAnInvitationIsMailedOnceHoweverOftenItsEventComes(t *testing.T) {
 	t.Parallel()
-	r, mails := freshApp(t, true, []string{webClient})
+	r, mails := freshApp(t, true, nil)
 	add := func(status, deleted string) (id string) { // by SQL: the event of a create would send it
 		t.Helper()
 		if err := r.pool.QueryRow(t.Context(), `INSERT INTO invitations (id, version, created_at, updated_at, email, status, expires_at, deleted_at)
@@ -343,7 +353,7 @@ func TestALoginMeetsANewResourceAtOnce(t *testing.T) {
 	pool := identity.NewDB(t, nil, notesDDL, strings.ReplaceAll(notesDDL, "TABLE notes", "TABLE memos"))
 	before, _ := openApp(t, pool, false, entries)
 	_, tk := before.user(t, "ann@example.com")
-	_, memos := z0.WithPlugin(z0.Plugin{Name: "memos", Schemas: []z0.Interface{Memo{}}, Seed: []byte("[" + tableOf("memo", "", allowWhoMade) + "]")})
+	_, memos := z0.WithPlugin(z0.Plugin{Name: "memos", Schemas: []z0.Interface{Memo{}}, Rules: platform.Of([]byte("[" + tableOf("memo", "", allowWhoMade) + "]"))})
 	r, _ := openApp(t, pool, false, entries, memos)
 	r.call(t, "GET", "/notes", s(tk, "access_token"), "", 200, "")
 	r.call(t, "GET", "/memos", s(tk, "access_token"), "", 200, "")
@@ -355,7 +365,7 @@ func TestALoginMeetsANewResourceAtOnce(t *testing.T) {
 // a row"), the scope that makes keys among them. Its token makes no key all the same: the rows and the module want the person's own login.
 func TestAClientMadeByItselfHoldsWhatItNamedAndMakesNoKey(t *testing.T) {
 	t.Parallel()
-	r, _ := freshApp(t, true, []string{webClient, `{"name":"open-registration","resource":"oauth_client","extend":true,"table":{"rows":[` + visitorRow + `]}}`})
+	r, _ := freshApp(t, true, []string{identity.ShippedWith("oauth_client", visitorRow)})
 	r.m.SetRegistration(true, 100, 100)
 	w := httptest.NewRecorder()
 	r.app.ServeHTTP(w, httptest.NewRequest("GET", resource+"/.well-known/openid-configuration", nil))
@@ -413,8 +423,8 @@ func TestAModuleThatNoApplicationHasOpened(t *testing.T) {
 	id.Close()
 }
 
-// The sign-in and its pages are added to an application that runs, as docs/identity.md says: the client of the sign-up is a record of the seed, which only a first
-// install makes, so the owner makes the client, in person, and puts the flow in force. Then people sign up.
+// The provider is added without a client. The owner makes one in person,
+// as in docs/identity.md, and puts the flow in force. Then people sign up.
 //
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestThePagesAreAddedToAnApplicationThatRuns(t *testing.T) {
@@ -431,14 +441,13 @@ func TestThePagesAreAddedToAnApplicationThatRuns(t *testing.T) {
 
 	pool := identity.NewDB(t, nil, notesDDL)
 	seed := tableOf("note", "", allowWhoMade)
-	before, err := z0.New([]z0.Interface{Note{}}, z0.WithSeed([]byte("["+seed+"]")), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), "https://idp.example"))
+	before, err := z0.New([]z0.Interface{Note{}}, platformtest.Fixture([]byte("["+seed+"]")), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), "https://idp.example"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	before.Close()
 	t.Setenv("Z0_OWNER", "owner@example.com") //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
-	r, mails := openApp(t, pool, true, []string{seed, webClient})
-	r.signupClient = ""
+	r, mails := startApp(t, pool, true, []string{seed})
 	signup := `{"client_id":"web","email":"ann@example.com","password":"correct horse battery"}`
 	r.call(t, "POST", "/auth/signup", "", signup, 404, "")
 	ch, code := r.ask(t, mails, "owner@example.com", "reset")
@@ -642,8 +651,8 @@ func TestTheModulesTablesRefuseWhatTheExampleRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 	var old, ours *asker
-	old = newAsker(t, strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(seed)), "["), "]"), webClient)
-	ours = newAsker(t, tableOf("note", "", allowWhoMade), webClient)
+	old = newAsker(t, previousTables(t, seed))
+	ours = newAsker(t, tableOf("note", "", allowWhoMade))
 
 	ops, err := z0.Operations(append(ours.m.Resources(), mail.Mail{}))
 	if err != nil {
@@ -751,7 +760,7 @@ func TestTheModulesTablesRefuseWhatTheExampleRefused(t *testing.T) {
 // ended already, and none for somebody else. The person does all of it in person.
 func TestTheRowsThatAreNarrowerThanTheExamples(t *testing.T) {
 	t.Parallel()
-	a := newAsker(t, tableOf("note", "", allowWhoMade), webClient)
+	a := newAsker(t, tableOf("note", "", allowWhoMade))
 	login := map[string]any{"token_kind": "access", "auth_time": time.Now().Unix(), "amr": []string{"pwd"}}
 	for who, c := range map[string]struct {
 		p    z0.Principal
@@ -815,15 +824,37 @@ func TestTheRowsThatAreNarrowerThanTheExamples(t *testing.T) {
 	}
 }
 
-// The program of an application of v0.7.0 starts as it is: its tables of the module's resources take the place of the module's, and the rows it added to the
-// table of invitation stand beside the module's.
+// previousTables reads the old example for comparison with the tables of today.
+// Keep the invitation rows beside the module's own rows, and omit the client record.
+func previousTables(t *testing.T, seed []byte) string {
+	t.Helper()
+	var entries []map[string]any
+	if err := json.Unmarshal(seed, &entries); err != nil {
+		t.Fatal(err)
+	}
+	var tables []string
+	for _, e := range entries {
+		if e["record"] != nil {
+			continue
+		}
+		if e["resource"] == "invitation" {
+			rows := jsonOfAny(e["table"].(map[string]any)["rows"])
+			tables = append(tables, identity.ShippedWith("invitation", rows[1:len(rows)-1]))
+		} else {
+			tables = append(tables, jsonOfAny(e))
+		}
+	}
+	return strings.Join(tables, ",")
+}
+
+// The tables of a database of v0.7.0 still load and keep their rows.
 func TestTheSeedOfV070Starts(t *testing.T) {
 	t.Parallel()
 	seed, err := os.ReadFile("testdata/v0.7.0/seed.json")
 	if err != nil {
 		t.Fatal(err)
 	}
-	r, _ := freshApp(t, true, []string{strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(seed)), "["), "]")})
+	r, _ := freshApp(t, true, []string{previousTables(t, seed)})
 	for resource, row := range map[string]string{"user": "owners-read-users", "api_key": "own-change", "mail": "identity-creates-mail", "oauth_grant": "own-grants", "invitation": "owners-invite", "session": "issue"} {
 		if n := r.count(t, `SELECT count(*) FROM decisions d JOIN decision_versions v ON v.id = d.active_version_id WHERE d.resource = '`+resource+`' AND v."table"->'rows' @> '[{"key":"`+row+`"}]'`); n != 1 {
 			t.Errorf("the row %s of %s is not in force", row, resource)
@@ -838,7 +869,7 @@ func TestTheSeedOfV070Starts(t *testing.T) {
 func TestTheModulesAreAddedToAnApplicationThatRuns(t *testing.T) {
 	t.Parallel()
 	pool := identity.NewDB(t, nil, notesDDL)
-	seed := z0.WithSeed([]byte("[" + tableOf("note", "", allowWhoMade) + "]"))
+	seed := platformtest.Fixture([]byte("[" + tableOf("note", "", allowWhoMade) + "]"))
 	before, err := z0.New([]z0.Interface{Note{}}, seed, z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), "https://idp.example"))
 	if err != nil {
 		t.Fatal(err)

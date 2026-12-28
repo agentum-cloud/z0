@@ -1,6 +1,6 @@
 # Keep a balance right
 
-Points, money, stock: people add and take. This page keeps the points on Lan's card right ([its code](../examples/points)).
+Points, money, stock: people add and take. Here: the points on Lan's card ([code](../examples/points)).
 
 ## The mistake
 
@@ -13,7 +13,7 @@ Till A sells for 60 and writes 40.
 Till B sells for 50 and writes 50.
 ```
 
-Lan spent 110 of 100, and has 50 left. And nobody can say where a point went.
+Lan spent 110 of 100, and has 50 left. Nobody can say why.
 
 ## The way
 
@@ -57,7 +57,11 @@ func (PointMove) Edges() []z0.Edge {
 func (PointMove) Immutable() bool { return true }
 ```
 
-These are the rules of the two:
+Make the migration. That no card goes below zero is a rule, which an owner sets in the app.
+
+## The rules, for the owner
+
+An owner saves each `table` in the app and [puts it in force](by-hand.md#2-save-it-and-put-it-in-force).
 
 ```json
 [{"name": "cards", "resource": "card", "table": {
@@ -101,11 +105,9 @@ These are the rules of the two:
   ]}}]
 ```
 
-Make the migration, and save each `table`: an owner puts it in force ([how](../AGENTS.md#add-a-resource)).
-
 - **Nobody changes or deletes a move**, an owner neither, nor a card.
 - **`not-enough-points` holds for everybody**, an AI and a workflow too. A workflow that gives points needs
-  [a row that admits it](start.md#5-let-a-workflow-do-the-waiting); it spends nothing and takes nothing back.
+  [a row that admits it](by-hand.md#4-let-a-workflow-do-the-waiting); it spends nothing and takes nothing back.
 - **The shop** makes the card with the `id` its person has in `GET /users` (unchecked: if wrong, take the points back and make another), gives, spends at its till, and takes back. It is `$actor.owner`: an owner of the app, **or an AI that works for one**
   ([a person alone](policy-reference.md#the-direct-row)). For your staff, change each `$actor.owner` ([how](policy-reference.md#the-record-in-an-aggregate)).
 - **Lan** sees her card and spends from it. `shop-takes-back` and `spend-your-own` stand before the rows that count, so no answer
@@ -113,8 +115,8 @@ Make the migration, and save each `table`: an owner puts it in force ([how](../A
 
 ## Two at once
 
-Each write adds up the moves in its own transaction, and PostgreSQL does not let two count the same points: it stops one, z0 runs it
-again, and now the rule sees the other spend.
+Each write adds up the moves in its own transaction. PostgreSQL lets no two count the same points: it stops one, z0 runs it
+again, and the rule sees the other spend.
 
 ## One sale, sent twice
 
@@ -166,7 +168,7 @@ A spend in a shop of 2,000 cards, by one till, and by 20 at once, a card each:
 | 1,000,000 | 79 ms | | 2 ms | |
 
 (Apple M4, 16 GB, PostgreSQL 18.7 in a container, `BenchmarkASpend`.) **From a few hundred moves a card, in a shop where many sell at once, keep the sum on
-the card too.** The database adds each move to it, and no request can write it:
+the card too.** The database adds each move, and no request writes it:
 
 1. The edge of a move becomes `z0.To("card", Card{}).Part()`, and the card gets a balance. **It has the kind and the places of `points`**, or each move is
    rounded and the card pays too much:
@@ -193,14 +195,7 @@ DO $do$ BEGIN
 END $do$;
 ```
 
-3. The input `balance` of `points` reads one number:
-
-```json
-{"name": "balance", "value": {"sum": {"resource": "card", "field": "balance",
-  "where": {"field": "id", "eq": {"ref": "$record.card_id"}}}}}
-```
-
-Run this right after, and every night: it names each card that has another number, as one has when a move was deleted:
+Run this right after, and every night: it names each card with another number, as after a delete of a move:
 
 ```sql
 SELECT c.id, c.balance, coalesce(sum(m.points), 0) AS moves
@@ -210,6 +205,13 @@ HAVING c.balance IS DISTINCT FROM coalesce(sum(m.points), 0);
 ```
 
 Now a card shows its balance. Without it, a client adds up `GET /point_moves?card_id=<id>`.
+
+### The input `balance` of `points` then
+
+```json
+{"name": "balance", "value": {"sum": {"resource": "card", "field": "balance",
+  "where": {"field": "id", "eq": {"ref": "$record.card_id"}}}}}
+```
 
 ## What z0 does not do
 

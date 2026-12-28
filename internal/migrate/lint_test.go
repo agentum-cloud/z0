@@ -122,6 +122,31 @@ func TestLintRefusesAHandEditedFileAndAnUncleanDatabase(t *testing.T) {
 	}
 }
 
+// A file that writes a rule is a finding of lint and an error of check, by its line, and before anything is replayed: this one could not run on tables with no row.
+func TestAMigrationThatWritesARuleIsNoMigration(t *testing.T) {
+	t.Parallel()
+	_, devURL := scratch(t)
+	cfg := migrate.Config{Dir: filepath.Join(t.TempDir(), "migrations"), DevURL: devURL}
+	ctx := context.Background()
+	if _, err := migrate.Diff(ctx, cfg, fixture, "a_orders"); err != nil {
+		t.Fatal(err)
+	}
+	addFile(t, cfg.Dir, "30000101000000_rule.sql", "-- open\nUPDATE decisions SET name = 'x';\n")
+	addFile(t, cfg.Dir, "30000102000000_drop.sql", "ALTER TABLE \"orders\" DROP COLUMN \"phone\";\n")
+	ds, err := migrate.Lint(ctx, cfg, 0)
+	if err != nil || len(ds) != 1 || ds[0].File != "30000101000000_rule.sql" || ds[0].Line != 2 || !strings.Contains(ds[0].Text, "UPDATE on decisions") {
+		t.Errorf("Lint: %+v, %v", ds, err)
+	}
+	if err := migrate.Check(ctx, cfg, fixture); err == nil || !strings.Contains(err.Error(), "30000101000000_rule.sql:2 UPDATE on decisions") || !strings.HasSuffix(err.Error(), "\n"+migrate.WayOut) {
+		t.Errorf("Check: %v", err)
+	}
+	// taken out of the file, as the refusal says of one that is applied everywhere, it is in nobody's way
+	addFile(t, cfg.Dir, "30000101000000_rule.sql", "-- open\n")
+	if ds, err := migrate.Lint(ctx, cfg, 2); err != nil || !slices.Equal(codes(ds), []string{"30000102000000_drop.sql:DS103"}) {
+		t.Errorf("Lint without the statement: %+v, %v", ds, err)
+	}
+}
+
 // ddlDB is a scratch database made from DDL(fixture).
 func ddlDB(t *testing.T) (*sql.DB, string) {
 	t.Helper()

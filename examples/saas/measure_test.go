@@ -21,7 +21,7 @@ import (
 
 //testhygiene:serial its medians are measured alone
 func TestBListsBesideTenThousandDocsOfA(t *testing.T) {
-	f := newFx(t, seed)
+	f := newFx(t, rules)
 	one := func(who string) time.Duration {
 		var ds []time.Duration
 		for range 31 {
@@ -38,10 +38,9 @@ func TestBListsBesideTenThousandDocsOfA(t *testing.T) {
 		return []time.Duration{one(who), one(who), one(who)}
 	}
 	ctx := context.Background()
-	f.owner()
 	_, out := f.do("owner", "GET", "/decision_versions?limit=100", "")
 	if i := strings.Index(out, "so that branch of a list reads the table"); i >= 0 { // each branch of a scoped list needs its index (the warning of a row, not of an input)
-		t.Errorf("a seeded table warns of a branch with no index: %s", out[max(0, i-250):i+100])
+		t.Errorf("a table warns of a branch with no index: %s", out[max(0, i-250):i+100])
 	}
 	buffers := func() (n int64) { // read until two reads 1.5 s apart agree: the counts of an idle backend are in by then
 		for prev := int64(-1); n != prev; {

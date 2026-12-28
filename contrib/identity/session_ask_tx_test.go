@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -246,7 +247,7 @@ func raceApp(t *testing.T, m *Identity) (*z0.App, http.Handler) {
 	t.Helper()
 	const moduleDeletesUser = `{"key":"t-module-deletes-users","when":{"all":[{"field":"$request.handler","eq":"identity"},{"field":"$request.action","eq":"delete"}]},"then":{"effect":"allow"}}`
 	seed := RigSeed(nil, map[string][]func([]Row) []Row{"user": {After(moduleDeletesUser)}})
-	app, err := NewApp(m.Resources(), append(m.optionsWithStart(), z0.WithSeed([]byte(raceTable)), z0.WithSeed([]byte(seed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, noTokens, "https://idp.example"))...)
+	app, err := NewApp(m.Resources(), append(m.optionsWithStart(), platformtest.Fixture([]byte(raceTable)), platformtest.Fixture([]byte(seed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, noTokens, "https://idp.example"))...)
 	if err != nil {
 		t.Fatal(err)
 	}

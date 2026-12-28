@@ -165,6 +165,30 @@ func TestFromDDLLendsTheSameDatabaseReset(t *testing.T) {
 	})
 }
 
+// A migration of `migrate diff` with CREATE INDEX CONCURRENTLY, among other statements, makes what it says: the index is there, is valid and refuses, and the rows
+// that a statement before it wrote are there once.
+func TestFromDDLTakesAConcurrentIndex(t *testing.T) {
+	t.Parallel()
+	first := fmt.Sprintf("CREATE TABLE t (code text, n bigint); INSERT INTO t VALUES ('a', %d)", time.Now().UnixNano())
+	c := connect(t, pgtest.FromDDL(t, first, `-- atlas:txmode none
+
+ALTER TABLE "t" ADD COLUMN "note" text NULL;
+INSERT INTO t VALUES ('b');
+CREATE UNIQUE INDEX CONCURRENTLY "t_code_key" ON "t" ("code");
+create index
+concurrently t_note ON t (note);
+DROP INDEX CONCURRENTLY t_note;
+`))
+	var rows, indexes int
+	get(t, c, "SELECT (SELECT count(*) FROM t), (SELECT count(*) FROM pg_index WHERE indrelid = 't'::regclass AND indisvalid AND indisunique)", &rows, &indexes)
+	if rows != 2 || indexes != 1 {
+		t.Errorf("%d rows and %d valid unique indexes, want 2 and 1", rows, indexes)
+	}
+	if _, err := c.Exec(t.Context(), "INSERT INTO t VALUES ('a')"); err == nil {
+		t.Error("the unique index refuses nothing")
+	}
+}
+
 // cleanups is a testing.TB that keeps the cleanups and the Errorf messages, to run the end of a test inside another.
 type cleanups struct {
 	testing.TB

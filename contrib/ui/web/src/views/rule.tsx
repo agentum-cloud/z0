@@ -27,11 +27,10 @@ import { useIsMobile } from '../lib/use-mobile'
 import { type RuleChange, editOf } from '../logic/actions'
 import { MeContext, isOfTheApp, makersOf, throughOf } from '../logic/actors'
 import { ACTIVATE } from '../logic/approvals'
-import { useResource } from '../logic/catalogue'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
-import { FactsContext, allOf, choiceOfRule } from '../logic/facts'
-import { clip, isTold, member, spaced, textOf, words } from '../logic/fields'
+import { type Facts, FactsContext, allOf, choiceOfRule, oneOf, titleOf } from '../logic/facts'
+import { clip, isTold, member, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { nameOfTable } from '../logic/people'
 import { type Version, waitingOf, warningsOf } from '../logic/rule'
@@ -56,10 +55,27 @@ export const Loading = () => (
   </div>
 )
 
-/** What a rule or a flow is called: by the title it was given, by what it rules, or by its name. */
-export function titleOfRule(rule: Doc): string {
-  const [title, resource, name] = [textOf(rule, 'title'), textOf(rule, 'resource'), textOf(rule, 'name')]
-  return title !== '' ? title : words(resource !== '' ? resource : name.replaceAll('-', '_'))
+/** What a rule or a flow is called: by the title it was given, by what it rules, as the menu calls that, or by its name. (A flow rules nothing, so it needs no facts.) */
+export function titleOfRule(rule: Doc, facts?: Facts): string {
+  const [title, resource] = [textOf(rule, 'title'), textOf(rule, 'resource')]
+  return title !== '' ? title : facts !== undefined && resource !== '' ? titleOf(facts, resource) : nameText(rule)
+}
+
+const nameText = (rule: Doc): string => words(textOf(rule, 'name').replaceAll('-', '_'))
+
+/** The name that whoever wrote a rule gave it, beside a title that does not say it: an AI speaks of its rule by that. */
+function nameOfRule(rule: Doc): string | undefined {
+  const [resource, name] = [textOf(rule, 'resource'), textOf(rule, 'name')]
+  return resource === '' || name === '' || name.replaceAll('-', '_') === resource ? undefined : nameText(rule)
+}
+
+const Named = ({ rule }: { rule: Doc }) => {
+  const name = nameOfRule(rule)
+  return name === undefined ? null : (
+    <p>
+      <bdi>{t('rule.named', { name })}</bdi>
+    </p>
+  )
 }
 
 export const titleOfVersion = (name: string, version: Version | undefined): string => (version?.number === undefined ? t('rule.a-version', { name }) : t('rule.version', { name, number: version.number }))
@@ -126,12 +142,14 @@ const HowToChange = () => (
 
 /** The rules of one kind, by what they are called. */
 function Kind({ title, rules, mark }: { title: string; rules: readonly Doc[]; mark?: string }) {
+  const facts = use(FactsContext)
   if (rules.length === 0) return null
-  const about = (rule: Doc): string => (!isTold(rule, 'active_version_id') ? t('rule.unsure') : textOf(rule, 'active_version_id') === '' ? t(ruled(rule) === undefined ? 'rule.none-values' : 'rule.none') : clip(textOf(rule, 'description')))
+  const state = (rule: Doc): string => (!isTold(rule, 'active_version_id') ? t('rule.unsure') : textOf(rule, 'active_version_id') === '' ? t(ruled(rule) === undefined ? 'rule.none-values' : 'rule.none') : clip(textOf(rule, 'description')))
+  const about = (rule: Doc): string => [nameOfRule(rule) ?? '', state(rule)].filter((one) => one !== '').join(' · ')
   return (
     <section className="flex flex-col gap-3">
       <h2 className="text-lg font-semibold">{title}</h2>
-      <Rows label={title} rows={rules.map((rule) => ({ id: textOf(rule, 'id'), to: `/decisions/${textOf(rule, 'id')}`, title: titleOfRule(rule), ...(mark === undefined ? {} : { mark }), ...(about(rule) === '' ? {} : { about: <bdi>{about(rule)}</bdi> }) })).toSorted((a, b) => a.title.localeCompare(b.title))} />
+      <Rows label={title} rows={rules.map((rule) => ({ id: textOf(rule, 'id'), to: `/decisions/${textOf(rule, 'id')}`, title: titleOfRule(rule, facts), ...(mark === undefined ? {} : { mark }), ...(about(rule) === '' ? {} : { about: <bdi>{about(rule)}</bdi> }) })).toSorted((a, b) => a.title.localeCompare(b.title))} />
     </section>
   )
 }
@@ -152,7 +170,7 @@ function NotOpenYet({ rules, waiting }: { rules: readonly Doc[]; waiting: Readon
       <Rows
         label={title}
         rows={closed.map((own) => ({ ...own, rule: rules.find((one) => ruled(one) === own.resource && waiting.has(textOf(one, 'id'))) })).toSorted((a, b) => Number(b.rule !== undefined) - Number(a.rule !== undefined)).map(({ resource, label, rule }) => {
-          return { id: resource, to: rule === undefined ? choiceOfRule(resource) : `/decisions/${textOf(rule, 'id')}`, title: label, about: rule === undefined ? t('closed.each') : t('rule.waits') }
+          return { id: resource, to: rule === undefined ? choiceOfRule(resource) : `/decisions/${textOf(rule, 'id')}`, title: label, about: rule === undefined ? t('closed.each') : <bdi>{[nameOfRule(rule) ?? '', t('rule.waits')].filter((one) => one !== '').join(' · ')}</bdi> }
         })}
       />
     </section>
@@ -194,14 +212,13 @@ export function RulesView({ plural, title }: { plural: string; title: string }) 
   )
 }
 
-/** What a table is called that is one of the ready-made rules of this resource, by its lines made again; `isKnown` is false while nobody can say. */
+/** What a table is called that is one of the ready-made rules of this resource, by its stored choice; `isKnown` is false while nobody can say. */
 interface ReadyMade {
   readonly isKnown: boolean
   readonly nameOf: (version: Doc | undefined) => string | undefined
 }
 function useReadyMade(resource: string | undefined): ReadyMade {
-  const page = useResource(resource)
-  return useMemo(() => ({ isKnown: resource === undefined || page !== undefined, nameOf: (version) => (version === undefined || page === undefined || page === 'failed' ? undefined : nameOfTable(page.ruled, member(version, 'table')))}), [resource, page])
+  return { isKnown: true, nameOf: (version) => (resource === undefined || version === undefined ? undefined : nameOfTable(member(version, 'template'))) }
 }
 
 /** The versions of a rule, the newest first. */
@@ -303,7 +320,7 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
   const resource = ruled(known)
   const readyMade = made.nameOf(active?.doc)
   const mayChoose = read.mayWrite === true && allOf(facts).some((one) => one.resource === resource)
-  const [name, description] = [titleOfRule(known), textOf(known, 'description')]
+  const [name, description] = [titleOfRule(known, facts), textOf(known, 'description')]
   // which version is in force is chosen among them, on the page of each, and not by its name in a list
   const controls = Object.entries(known._controls ?? {}).filter(([one]) => one !== ACTIVATE)
   const target = { doc: { ...known, _controls: Object.fromEntries(controls) }, fields: known._fields ?? [], called: name }
@@ -316,16 +333,19 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
       <Page
         name={name}
         about={
-          <p>
-            {readyMade !== undefined && `${t('choice.ready-made', { name: readyMade })} · `}
-            {unread === 'unsure' ? '' : isFlow ? t('flow.about') : resource === undefined ? t('rule.about-values') : t('rule.about', { one: spaced(resource) })}
-            {active !== undefined && (
-              <>
-                {` · ${t('rule.in-force-by')} `}
-                <Written version={active.doc} made={made} />
-              </>
-            )}
-          </p>
+          <>
+            <Named rule={known} />
+            <p>
+              {readyMade !== undefined && `${t('choice.ready-made', { name: readyMade })} · `}
+              {unread === 'unsure' ? '' : isFlow ? t('flow.about') : resource === undefined ? t('rule.about-values') : t('rule.about', { one: oneOf(facts, resource) })}
+              {active !== undefined && (
+                <>
+                  {` · ${t('rule.in-force-by')} `}
+                  <Written version={active.doc} made={made} />
+                </>
+              )}
+            </p>
+          </>
         }
         buttons={
           <>
@@ -484,10 +504,11 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
   const version = useKnown(first)
   const phone = useIsMobile()
   const ids = useMemo(() => makersOf([first]), [first])
+  const facts = use(FactsContext)
   const made = useReadyMade(of === undefined || holder.resource === 'flow' ? undefined : ruled(of.rule))
   if (version === undefined) return <Gone plural={holder.list.slice(1)} title={title} />
   const id = textOf(version, 'id')
-  const name = titleOfVersion(of === undefined ? t(`${holder.resource === 'flow' ? 'flow' : 'rule'}.one`) : titleOfRule(of.rule), of?.versions?.find((one) => one.id === id))
+  const name = titleOfVersion(of === undefined ? t(`${holder.resource === 'flow' ? 'flow' : 'rule'}.one`) : titleOfRule(of.rule, facts), of?.versions?.find((one) => one.id === id))
   const reason = reasonOf(version)
   const resource = of === undefined ? undefined : ruled(of.rule)
   const active = of?.active
@@ -503,6 +524,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
         name={name}
         about={
           <>
+            {of !== undefined && <Named rule={of.rule} />}
             <p>
               {t('rule.written-by')} <Written version={version} made={made} />
             </p>

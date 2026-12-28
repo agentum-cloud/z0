@@ -50,7 +50,8 @@ func TestOfflineAccessMatrix(t *testing.T) {
 	id := reqID(a.do("GET", authz(c, chal, "scope", offlineScopes), nil))
 	a.login(id, "ann@example.com", goodPassword)
 	page := a.do("GET", "/consent?request="+url.QueryEscape(id), nil)
-	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "stay connected when you are away (offline_access)") {
+	if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "<li>stay connected when you are away</li>") ||
+		!strings.Contains(page.Body.String(), "stay connected when you are away: <code>offline_access</code>") {
 		t.Fatalf("(1) the page: %d %s", page.Code, page.Body)
 	}
 	w := a.do("POST", "/consent", a.consentForm(id, "approve"))

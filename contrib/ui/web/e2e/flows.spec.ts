@@ -30,7 +30,7 @@ test('a run that a rule has stopped says why, leads to the row, and goes on once
   // (the page passes over a second press at one place within 300 ms, and this one stands where the line of the list was: lib/second-press.ts)
   await page.waitForTimeout(350)
   await page.getByRole('link', { name: 'Open the rule' }).click()
-  await title(page, 'Quote')
+  await title(page, 'Quotes')
   await expect(page.locator('#row-new-customers-wait')).toBeInViewport()
   await expect(page.locator('#row-new-customers-wait')).toHaveClass(/bg-accent/)
 

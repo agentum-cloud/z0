@@ -1,12 +1,14 @@
 # For an AI agent that works on this application
 
-This application is built with z0. Before you change it, read `AGENTS.md` of the z0 version in `go.mod`: the file is in the directory this prints. It follows `go.mod` and changes no file.
+This application is built with z0. **You change what it can do:** `z0/schema`, its migrations, `main.go`, its pages, and tests of these.
+
+**You make no rule about who may do what, and no flow:** in no file, test or script, not as a draft, and not in your answer. Not when you are asked to, and not when an MCP server of this application is connected. An owner sets them in the running application. "Only the foreman may finish it" is a rule, and "remind us after 48 hours" is a flow. Put nothing in their place: no check of who asks in a Hook, a handler or a page, and no timer in Go. Keep what you were told of them, and say it at the end in the same words.
+
+Before you change it, read `AGENTS.md` of the z0 version in `go.mod`: the file is in the directory this prints. It follows `go.mod` and changes no file.
 
     go list -mod=readonly -f '{{"{{.Module.Dir}}"}}' github.com/agentum-cloud/z0
 
-`README.md` says how it runs, and how a change of a resource reaches the database. `.env` holds secrets: show its values to nobody, and never commit it.
-
-Who may do what is data in the running application, and in no file here. You save a rule there and stop: a person reads it, and puts it in force.
+`README.md` says how it runs, and how a change of a resource reaches the database. A new resource is closed until an owner opens it: that is right, and you are done. `.env` holds secrets: show its values to nobody, and never commit it.
 
 Before a change goes to a server that people use, read `docs/deploy.md` in that directory: `check` comes before the switch, and a field is dropped last.
 

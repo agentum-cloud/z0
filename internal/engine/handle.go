@@ -45,6 +45,7 @@ func NewHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resource
 // declaration calls it; no Hook, Do or grant can make the mark ([model.WithStep] is core's). A Handle writes a record once, so each write of
 // the declaration takes a fresh one.
 func SeedDirect(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp, outer model.Request) *Handle {
+	ctx, _ = FromOutside(ctx) // the start is z0's own
 	return NewHandle(context.WithValue(model.WithStep(ctx, true), outerKey{}, &outer), tx, peers, by)
 }
 

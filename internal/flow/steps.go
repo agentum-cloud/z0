@@ -407,3 +407,41 @@ func delayOver(ctx context.Context, req model.Request) error {
 	}
 	return nil
 }
+
+// Names lists the resources a definition calls and those it observes through a trigger or a wait.
+func (o Ops) Names(def any) ([]string, []string, error) {
+	steps, err := StepsOf(def)
+	var other []string
+	if _, on := o.triggerOn(def); on != "" {
+		other = append(other, on)
+	}
+	var out []string
+	var walk func([]Step)
+	walk = func(ss []Step) {
+		for _, s := range ss {
+			if s.Wait != nil {
+				other = append(other, s.Wait.Resource)
+			}
+			ids := []string{s.Operation}
+			if s.Undo != nil {
+				ids = append(ids, s.Undo.Operation)
+			}
+			if s.Each != nil {
+				ids = append(ids, s.Each.Operation)
+				walk(s.Each.Body)
+			}
+			for _, id := range ids {
+				if id == "" {
+					continue
+				}
+				if _, r, ok := o.Find(id); ok {
+					out = append(out, r.Name)
+				} else {
+					err = fmt.Errorf("unknown operation %q", id)
+				}
+			}
+		}
+	}
+	walk(steps)
+	return out, other, err
+}

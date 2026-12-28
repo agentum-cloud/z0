@@ -41,7 +41,7 @@ func TestADeclarationWritesTheResolvedIDsThenTheOwnersTables(t *testing.T) {
 	resolve := func(_ context.Context, key string) (string, error) {
 		return map[string]string{"a@x": "id-a", "b@x": "id-b"}[key], nil
 	}
-	_, _, err := New(nil, nil, Options{}).Declare(context.Background(), tx, []string{"b@x", "a@x"}, nil, resolve, nil)
+	_, _, err := New(nil, nil, Options{}).Declare(context.Background(), tx, []string{"b@x", "a@x"}, nil, resolve)
 	if len(tx.resolved) != 2 || tx.resolved[0] == "" || tx.resolved[1] != `["id-a","id-b"]` {
 		t.Errorf("the resolve written: %q, want the row's id and the sorted ids", tx.resolved)
 	}

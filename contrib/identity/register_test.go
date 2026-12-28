@@ -233,15 +233,15 @@ func TestAClientNameHasNoHiddenCharacter(t *testing.T) {
 	}
 }
 
-// MCP-auth-sec-19 (SHOULD): when every redirect address of a client that registered itself is on the device (a loopback address, a private-use scheme),
-// the consent page says another program on the device could pose as it. One address on the web ends the warning; an operator's client is shown as before.
+// MCP-auth-sec-19 (SHOULD): when every redirect address of a client is on the device (a loopback address, a private-use scheme),
+// the consent page says another program on the device could pose as it, and of an operator's client too. One address on the web ends the warning.
 func TestTheConsentPageWarnsWhenEveryRedirectAddressIsOnTheDevice_Spec_MCPauthsec19(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	registrationOpen(m)
 	signed(t, m, "ann@example.com", goodPassword, true)
 	warned := func(body string) bool {
-		return strings.Contains(body, `id="local_only"`) && strings.Contains(body, "another program on this device")
+		return strings.Contains(body, `id="local_only"`) && strings.Contains(body, "Another program on this device could pose as this one.") && strings.Contains(body, "Never send anybody the address you come to after Allow.")
 	}
 	for what, c := range map[string]struct {
 		redirects []string
@@ -257,9 +257,11 @@ func TestTheConsentPageWarnsWhenEveryRedirectAddressIsOnTheDevice_Spec_MCPauthse
 			t.Errorf("%s: warned %v, want %v", what, got, c.want)
 		}
 	}
-	static := newClient(t, pool, func(o *cOpts) { o.name = "Operator app" })
-	if warned(consentPage(t, m, static)) {
-		t.Error("an operator's client is warned about")
+	for redirect, want := range map[string]bool{cb: false, "http://127.0.0.1/cb": true} {
+		static := newClient(t, pool, func(o *cOpts) { o.name, o.redirects = "Operator app", []string{redirect} })
+		if warned(consentPage(t, m, static, "redirect_uri", redirect)) != want {
+			t.Errorf("an operator's client at %s: warned %t, want %t", redirect, !want, want)
+		}
 	}
 	r, _ := newDocRig(t, true)
 	r.set(metaDoc(r.id, map[string]any{"redirect_uris": []string{"http://127.0.0.1/cb"}}), 200, "")

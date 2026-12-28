@@ -3,8 +3,8 @@ package schema
 
 import "github.com/agentum-cloud/z0"
 
-// Team groups users. A signed-in actor reads teams (a reference to a team is checked by reading it as the actor); only "admin" changes them:
-// the tables team-admin of policy/seed.json say so.
+// Team groups users. A signed-in actor reads teams (a reference to a team is checked by reading it as the actor); by the rules of the tests
+// only "admin" changes them.
 type Team struct{ z0.Schema }
 
 // Fields lists the fields of a team.

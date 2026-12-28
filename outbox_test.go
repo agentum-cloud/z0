@@ -2632,7 +2632,7 @@ func TestAPolicyThatCountsTheOutboxIsRefusedAtTheStart(t *testing.T) {
 		tb := tableOf("[" + allowRow + `,{"key":"r","when":{"field":"$input.n","gt":99},"then":{"effect":"deny"}}]`)
 		tb["inputs"] = json.RawMessage(`[{"name":"n","value":{"count":{"resource":"` + resource + `"}}}]`)
 		seed, _ := json.Marshal([]map[string]any{{"name": "allow-bare", "resource": "bare", "table": tb}})
-		opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com"), WithSeed(seed)}
+		opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com"), FixtureTables(seed)}
 		schemas := []Interface{Bare{}}
 		c := newConfig(append([]Option{pgStore(t, schemas, opts...)}, opts...))
 		rs, err := c.resources(schemas) // as New: core's outbox_message is a resource of the app, so a table may name it

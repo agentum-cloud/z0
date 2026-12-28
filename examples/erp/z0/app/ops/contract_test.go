@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 )
 
 // TestCase12SignAndRenew: a contract over 50,000 is approved in person by a staff member who wrote none of it, after a legal review (a vote

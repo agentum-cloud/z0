@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package generate writes schemas_gen.go, the explicit list of the schema types of a package: `var All = []z0.Interface{A{}, B{}}`,
-// and for "dir/..." the types of every module package under dir and `Seed`, one z0.WithSeed per <module>/seed/*.json file.
+// and for "dir/..." the types of every module package under dir.
 // It reads the syntax only (go/parser, no type loading): a schema type is a package-level struct type with an embedded
 // field named Schema, selected from the import of module github.com/agentum-cloud/z0 under whatever name the file gives it.
 package generate
@@ -38,10 +38,7 @@ func split(arg string) (dir string, walk bool) {
 }
 
 // Plan returns the content of schemas_gen.go for the package in dir and the number of schema types in it. For "dir/..." the file holds
-// the exported schema types of every package under dir, qualified by package, and `Seed`, one z0.WithSeed per module seed file
-// (<package dir>/seed/*.json, in path order, each under a comment that names the file), run as z0.Run(All, Seed...). A refusal at start counts
-// from the first WithSeed of the app that holds data (app.Seed comes first), not from the first of Seed. A plain dir also
-// gets Seed when dir/seed/*.json exists.
+// the exported schema types of every package under dir, qualified by package. A seed file is refused by name.
 func Plan(arg string) (src []byte, n int, err error) {
 	dir, walk := split(arg)
 	dirs := []string{dir}
@@ -61,7 +58,7 @@ func Plan(arg string) (src []byte, n int, err error) {
 		}
 	}
 	var pkg string
-	var types, imports, seeds []string
+	var types, imports []string
 	named := map[string]string{"z0": "the z0 import"} // package name -> where it came from
 	fset := token.NewFileSet()
 	for _, d := range dirs {
@@ -73,7 +70,9 @@ func Plan(arg string) (src []byte, n int, err error) {
 		if err != nil {
 			return nil, 0, err
 		}
-		seeds = append(seeds, s...)
+		if len(s) > 0 {
+			return nil, 0, fmt.Errorf("%s: a program gives no rule and no flow. What is in force in your database stays. Delete the directory", s[0])
+		}
 		if d == dir {
 			pkg = name
 			named[name] = d
@@ -104,7 +103,6 @@ func Plan(arg string) (src []byte, n int, err error) {
 		pkg = filepath.Base(abs)
 	}
 	slices.Sort(types)
-	slices.Sort(seeds)
 	var b bytes.Buffer
 	imp := strconv.Quote(modulePath)
 	if len(imports) > 0 {
@@ -118,18 +116,6 @@ func Plan(arg string) (src []byte, n int, err error) {
 		b.WriteString(t + "{}")
 	}
 	b.WriteString("}\n")
-	if walk || len(seeds) > 0 {
-		b.WriteString("\n// Seed is one WithSeed per seed file; a refusal at start names \"WithSeed i\", the i-th below. Run z0.Run(All, Seed...).\nvar Seed = []z0.Option{")
-		for _, p := range seeds {
-			doc, err := os.ReadFile(p) // #nosec G304 -- a seed file under the directory the operator names
-			if err != nil {
-				return nil, 0, err
-			}
-			rel, _ := filepath.Rel(dir, p)
-			fmt.Fprintf(&b, "\n// %q\nz0.WithSeed([]byte(%s)),", filepath.ToSlash(rel), strconv.Quote(string(doc)))
-		}
-		b.WriteString("\n}\n")
-	}
 	src, err = format.Source(b.Bytes())
 	return src, len(types), err
 }

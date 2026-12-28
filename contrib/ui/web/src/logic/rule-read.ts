@@ -136,11 +136,11 @@ const AT_A_TIME = 50
  * The rule in force of each resource, by the resource: the whole table, or undefined where this person may not read it. The path is not asked for: it names the
  * read, for whoever keeps it (load.ts).
  */
-export async function readInForce(hm: Hypermedia, _path: string, signal: AbortSignal): Promise<Result<ReadonlyMap<string, unknown>>> {
+export async function readInForce(hm: Hypermedia, _path: string, signal: AbortSignal): Promise<Result<ReadonlyMap<string, Doc | undefined>>> {
   const rules = await hm.list(`${RULES}?limit=200`, { pages: 10, signal })
   if (!rules.ok) return rules
   const active = new Map(rules.data.items.flatMap((rule) => (textOf(rule, 'resource') === '' || textOf(rule, 'active_version_id') === '' ? [] : [[textOf(rule, 'active_version_id'), textOf(rule, 'resource')] as const])))
-  const [ids, tables] = [[...active.keys()], new Map<string, unknown>()]
+  const [ids, tables] = [[...active.keys()], new Map<string, Doc>()]
   for (let from = 0; from < ids.length; from += AT_A_TIME) {
     const query = new URLSearchParams({ id_in: ids.slice(from, from + AT_A_TIME).join(','), limit: String(AT_A_TIME) })
     // (a page is cut by its size too: each goes on until there is no more)
@@ -148,7 +148,7 @@ export async function readInForce(hm: Hypermedia, _path: string, signal: AbortSi
       if (next !== '') query.set('cursor', next)
       const read = await hm.json(`${RULE_VERSIONS}?${query.toString()}`, { signal })
       if (!read.ok) return read
-      for (const version of itemsOf(read)) tables.set(active.get(textOf(version, 'id')) ?? '', member(version, 'table'))
+      for (const version of itemsOf(read)) tables.set(active.get(textOf(version, 'id')) ?? '', version)
       next = typeof read.data === 'object' && read.data !== null && 'next' in read.data && typeof read.data.next === 'string' && read.data.next !== '' && read.data.next !== next ? read.data.next : undefined
     }
   }

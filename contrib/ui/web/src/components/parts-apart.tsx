@@ -7,29 +7,29 @@ import { Layers2 } from 'lucide-react'
 import { use, useMemo } from 'react'
 import { t } from '../i18n'
 import { namingOthers, useCatalogue, useResource, useResources } from '../logic/catalogue'
-import { FactsContext, allOf, choiceOfRule } from '../logic/facts'
-import { fieldLabel, spaced } from '../logic/fields'
+import { FactsContext, allOf, choiceOfRule, oneOf, titleOf } from '../logic/facts'
+import { member, spaced, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { partsOf } from '../logic/people'
 import { readInForce } from '../logic/rule-read'
-import { type Step, type Whole, asksParts, staysOpen } from '../logic/templates'
+import { type Step, type Whole, staysOpen, useTemplates } from '../logic/templates'
 import { joined, plain } from '../logic/words'
 import { Link } from './link'
 import { Alert, AlertDescription } from './ui/alert'
 
 /** The states in which a whole is decided, for a sentence: "approved or void". */
-export const decidedText = ({ decided }: Whole): string => plain(joined([...new Set(decided.flatMap(({ values }) => values))].map((value) => [spaced(value).toLocaleLowerCase()]), 'or'))
+export const decidedText = ({ states }: Whole): string => plain(joined(states.map((value) => [spaced(value).toLocaleLowerCase()]), 'or'))
 
 /** What can still be done with a record that nobody may change any more, and what is written with it: "It is still possible to send (with “Sent on”)." */
 export const openText = (steps: readonly Step[]): string | undefined => {
-  const items = steps.map(({ name, takes }) => [takes.length === 0 ? spaced(name) : t('choice.step-with', { step: spaced(name), fields: plain(joined(takes.map((field) => [`“${fieldLabel(field)}”`]), 'and')) })])
+  const items = steps.map(({ name, takes = [] }) => [takes.length === 0 ? spaced(name) : t('choice.step-with', { step: spaced(name), fields: plain(joined(takes.map((field) => [`“${field.label ?? words(field.name)}”`]), 'and')) })])
   return items.length === 0 ? undefined : t('choice.still', { steps: plain(joined(items, 'or')) })
 }
 
 export function PartsApart({ resource }: { resource: string }) {
   const facts = use(FactsContext)
   const page = useResource(resource)
-  const isDecided = page !== undefined && page !== 'failed' && page.ruled.steps.some(({ to, back }) => to !== undefined && !back)
+  const isDecided = page !== undefined && page !== 'failed' && page.ruled.steps.length > 0
   const catalogue = useCatalogue(isDecided)
   const names = useMemo(() => {
     const others = catalogue === undefined || catalogue === 'failed' ? undefined : namingOthers(catalogue)
@@ -39,19 +39,26 @@ export function PartsApart({ resource }: { resource: string }) {
 }
 
 function Parts({ names, resource }: { names: readonly string[]; resource: string }) {
-  const facts = use(FactsContext)
   const pages = useResources(names)
   const rules = useLoad('/decisions#in-force', readInForce)
   if (pages === undefined || rules.state === 'loading') return null
-  const parts = [...pages].flatMap(([name, { ruled }]) => ruled.wholes.filter((whole) => whole.resource === resource && asksParts(ruled, whole)).map((whole) => ({ name, ruled, whole })))
-  return parts.map(({ name, ruled, whole }) => {
-    const state = rules.state === 'failed' ? 'unsure' : rules.data.has(name) ? partsOf(ruled, whole, rules.data.get(name)) : 'closed'
+  return [...pages].filter(([, { ruled }]) => ruled.parts.includes(resource)).map(([name]) => (
+    <Part key={name} resource={resource} name={name} known={rules.state === 'ready'} active={rules.state === 'ready' && rules.data.has(name)} version={rules.state === 'ready' ? rules.data.get(name) : undefined} />
+  ))
+}
+
+function Part({ name, resource, known, active, version }: { name: string; resource: string; known: boolean; active: boolean; version: object | undefined }) {
+  const facts = use(FactsContext)
+  const view = useTemplates(name)
+  if (view.state !== 'ready') return null
+  return view.data.parts.filter((one) => one.whole === resource && one.changes_after !== undefined).map((whole) => {
+    const state = !known ? 'unsure' : active ? partsOf(whole, member(version ?? {}, 'table'), member(version ?? {}, 'template')) : 'closed'
     return (
       <Alert key={`${name} ${whole.edge}`} role="note">
         <Layers2 aria-hidden="true" />
         <AlertDescription className="text-foreground wrap-anywhere">
           <p>
-            <bdi>{[t(`parts.${state}`, { parts: allOf(facts).find((its) => its.resource === name)?.label ?? spaced(name), one: spaced(resource), state: decidedText(whole) }), ...(state === 'kept' ? [openText(staysOpen(ruled))] : [])].join(' ').trim()}</bdi>{' '}
+            <bdi>{[t(`parts.${state}`, { parts: titleOf(facts, name), one: oneOf(facts, resource), state: decidedText(whole) }), ...(state === 'kept' ? [openText(staysOpen(view.data, whole.changes_after))] : [])].join(' ').trim()}</bdi>{' '}
             <Link to={choiceOfRule(name)} className="inline-block py-0.5 underline underline-offset-4 hover:text-primary">
               {t('parts.choose')}
             </Link>

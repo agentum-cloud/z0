@@ -74,7 +74,7 @@ func (s shell) run(block string) string {
 }
 
 // theDatabaseLearns is the two commands of the page that Docker runs, here in the words of the page: TestAStrangerStartsAnApplication runs them so.
-const theDatabaseLearns = `cat z0/migrations/*_cancel*.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1
+const theDatabaseLearns = `cat z0/migrations/*_cancel*.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1 &&
 docker compose up --build --force-recreate --detach app`
 
 // blocksOf is the fenced blocks of a page: the language and the text of each.
@@ -86,8 +86,9 @@ func blocksOf(page string) [][2]string {
 	return blocks
 }
 
-// TestTheStartPageRuns: what z0 init makes becomes the app of docs/start.md by the blocks of the page alone, in their order: its Go file, the migration,
-// its rule, each command, each row where the page adds it, the flow; and each answer the page shows is the one the command before it printed. Five
+// TestTheStartPageRuns: what z0 init makes becomes the app of docs/start.md, and then that of docs/by-hand.md, which goes on from there, by the blocks of the two pages
+// alone, in their order: the Go file, the migration, the key of an agent, the rule, each command, each row where the page adds it, the flow; and each answer a page
+// shows is the one the command before it printed. The agent of the first page has that key, and no token of a person. Five
 // things differ: Docker is not asked (TestAStrangerStartsAnApplication does), what the page does on the screen is done by the API (TestTheFirstMinutesInABrowser
 // has the first choice, and TestTheRulesOfThePagesAreThoseOfTheScreen of contrib/ui holds the rule to the screen), the app has another
 // address and other people, the wait of the flow is a second in place of 20, and the agent of the page is a call of the MCP server. Beside the page it
@@ -95,16 +96,17 @@ func blocksOf(page string) [][2]string {
 func TestTheStartPageRuns(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the app has a schema of its own
-	blocks := blocksOf(text(t, "../..", "docs/start.md"))
+	hand := text(t, "../..", "docs/by-hand.md")
+	blocks := append(blocksOf(text(t, "../..", "docs/start.md")), blocksOf(hand)...)
 	m, owner, in := madeShop(t), ownerOf(t), gateInbox()
 	dsn, over := m.database(t), map[string]string{"Z0_OWNER": owner}
 	m.add(t, "Z0_DEV_DATABASE_URL="+pgtest.Scratch(t, ""))
 
 	// step 1: the owner's first sign-in and first invoice, by the sentences of the page
 	url, stop := m.start(t, m.exe(), dsn, "", over)
-	passwords := regexp.MustCompile(`\(sign_in (\S+) '([^']+)'\)`).FindAllStringSubmatch(text(t, "../..", "docs/start.md"), -1)
+	passwords := regexp.MustCompile(`\(sign_in (\S+) '([^']+)'\)`).FindAllStringSubmatch(hand, -1)
 	if len(passwords) != 2 {
-		t.Fatalf("the page signs in %d people, want Ann and Bob", len(passwords))
+		t.Fatalf("docs/by-hand.md signs in %d people, want Ann and Bob", len(passwords))
 	}
 	a := api{t, url}
 	ann := a.owner(in, owner, passwords[0][2])
@@ -119,21 +121,22 @@ func TestTheStartPageRuns(t *testing.T) {
 	stop()
 
 	sh := newShell(t, m.dir)
-	// approves: whether the agent of a person may approve an invoice
-	approves := func(who person, invoice string) bool {
+	// agent is what an agent with the token or the key gets for a run of the MCP server
+	agent := func(token, arguments string) string {
 		t.Helper()
-		out := a.want(200, who.token, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run","arguments":{"href":"`+invoice+
-			`","control":"approve","input":{},"version":"1"}}}`, "Accept", "application/json, text/event-stream")
-		if strings.Contains(out, "not offered now") {
-			return false
+		return a.want(200, token, "POST", "/mcp", `{"jsonrpc":"2.0","id":1,"method":"tools/call","params":{"name":"run","arguments":`+arguments+`}}`, "Accept", "application/json, text/event-stream")
+	}
+	approves := func(token, invoice string) bool {
+		t.Helper()
+		out := agent(token, `{"href":"`+invoice+`","control":"approve","input":{},"version":"1"}`)
+		if !strings.Contains(out, "not offered now") && !strings.Contains(out, `\"status\":200`) {
+			t.Fatalf("the agent: %s", out)
 		}
-		if !strings.Contains(out, `\"status\":200`) {
-			t.Fatalf("the agent of %s: %s", who.email, out)
-		}
-		return true
+		return !strings.Contains(out, "not offered now")
 	}
 	here := strings.NewReplacer("localhost:8080", strings.TrimPrefix(url, "http://"), "owner@example.test", owner, "bob@example.test", "bob."+owner, `"20s"`, `"1s"`,
 		"sleep 30", `until [ "$(as $ANN 'localhost:8080/invoices?customer=Bakery' | jq -r '.items[0].status')" = cancelled ]; do sleep 0.1; done`)
+	var other string
 	printed, rows, answers, saves, learnt := "", 0, 0, false, false
 	for _, b := range blocks[1:] { // the first is the three commands
 		kind, text := b[0], here.Replace(here.Replace(b[1])) // (twice: what stands for the sleep has the address too)
@@ -169,7 +172,7 @@ func TestTheStartPageRuns(t *testing.T) {
 			m.goRun(t, "build", "-o", exe, ".")
 			_, stop = m.start(t, exe, dsn, url[strings.LastIndex(url, ":")+1:], over)
 			defer stop()
-		case strings.HasPrefix(text, "claude "):
+		case strings.HasPrefix(text, "mkdir ../shop-agent\n(cd ../shop-agent; claude mcp add "): // a folder that is not that of the code
 		case strings.HasPrefix(text, `{"hit"`):
 			a.chooses(ann, "invoice", text) // on the screen
 			put(t, filepath.Join(m.dir, "rule.json"), text)
@@ -182,6 +185,9 @@ func TestTheStartPageRuns(t *testing.T) {
 			}
 			saves = saves || strings.Contains(text, "save_rule()")
 		case strings.Contains(text, `"trigger"`):
+			// Keep an invoice by Bob from before the flow. Ann can start a run
+			// on it without the trigger racing her or a writer in its chain.
+			other = "/invoices/" + member(t, a.want(201, bob.token, "POST", "/invoices", `{"customer":"A-7","issued":"2026-01-15","amount":"150.00"}`), "id")
 			put(t, filepath.Join(m.dir, "flow.json"), text)
 		case row.Key != "":
 			rows++
@@ -200,16 +206,22 @@ func TestTheStartPageRuns(t *testing.T) {
 		}
 	}
 	if rows != 2 || answers != 4 || !learnt || !saves {
-		t.Errorf("docs/start.md has %d rows and %d answers, want 2 and 4, the way to save a rule, and the commands that apply the migration: %t; does this test still read it?", rows, answers, learnt)
+		t.Errorf("docs/start.md and docs/by-hand.md have %d rows and %d answers, want 2 and 4, the way to save a rule, and the commands that apply the migration: %t; does this test still read it?", rows, answers, learnt)
 	}
 
 	if flow := sh.run("jq -c .steps[0].wait.timeout flow.json"); flow != `"72h"` {
 		t.Errorf("the flow cancels what the agent makes: it waits %s", flow)
 	}
 	last := invoice("A-4")
-	if approves(bob, last) || approves(ann, last) {
+	key := sh.run("echo $KEY")
+	his := "/invoices/" + member(t, a.want(201, bob.token, "POST", "/invoices", `{"customer":"A-6","issued":"2026-01-15","amount":"6.00"}`), "id")
+	if out := agent(key, `{"href":"/invoices","control":"search","input":{"customer":"A-6"}}`); !strings.HasPrefix(key, "z0k_") || !strings.Contains(out, strings.TrimPrefix(his, "/invoices/")) {
+		t.Errorf("the agent does not read Bob's invoice by its key %.4s: %s", key, out)
+	}
+	if approves(key, last) || approves(key, his) || approves(bob.token, last) {
 		t.Error("an agent approves, and the page says that only a person does")
 	}
+	a.want(401, key, "GET", "/invoices", "")
 	a.want(403, bob.token, "POST", last+"/cancel", `{}`, "If-Match", `"1"`)
 	a.want(403, bob.token, "DELETE", last, "", "If-Match", `"1"`)
 	if out := a.want(403, bob.token, "PATCH", last, `{"amount":"900.00","status":"approved"}`, "If-Match", `"1"`); !strings.Contains(out, `"approved-by-the-step-alone"`) {
@@ -219,4 +231,33 @@ func TestTheStartPageRuns(t *testing.T) {
 		t.Errorf("bob saves a version of the rules: %s", got)
 	}
 	a.want(200, bob.token, "POST", last+"/approve", `{}`, "If-Match", `"1"`)
+
+	// the flow may cancel, and no more: the same flow, which its owner has approve in the place of cancel, is refused that step by the row that keeps it for a person
+	put(t, filepath.Join(m.dir, "flow.json"), `{"trigger": {"type": "invoice.create"}, "steps": [{"stepId": "approval", "operationId": "approve_invoice", "parameters": {"id": "$input.id"}}]}`)
+	sh.run("use_flow")
+	// A read is allowed now. Wait for the actual refusal of the approval
+	// step before checking the invoice.
+	run := member(t, a.want(201, ann.token, "POST", "/flow_runs", `{"flow_id":"`+sh.run("echo $FLOW")+`","record_id":"`+strings.TrimPrefix(other, "/invoices/")+`"}`), "id")
+	db := connect(t, dsn)
+	defer func() { _ = db.Close(t.Context()) }()
+	for deadline := time.Now().Add(pgtest.Patience); ; time.Sleep(50 * time.Millisecond) {
+		var denied bool
+		if err := db.QueryRow(t.Context(), `SELECT EXISTS (
+            SELECT 1 FROM flow_runs r JOIN flow_steps s ON s.flow_run_id = r.id
+            WHERE r.id = $1 AND r.status = 'incident'
+            AND s.node = 'approval' AND s.status = 'failed'
+            AND s.outcome->'no'->>'status' = '403' AND s.outcome->'no'->>'row' = 'a-person-decides'
+        )`, run).Scan(&denied); err != nil {
+			t.Fatal(err)
+		}
+		if denied {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("a-person-decides did not refuse the approval of %s by run %s", other, run)
+		}
+	}
+	if out := a.want(200, ann.token, "GET", other, ""); member(t, out, "status") != "new" {
+		t.Errorf("the flow has approved: %s", out)
+	}
 }

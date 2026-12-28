@@ -269,6 +269,8 @@ The module's own tables are written through `tx.SQL()` in the same transaction.
 - **A Do that fails** (a refused or invalid write, a record that is not there, a database error) leaves no row and no private write, whatever `fn` does with the error. A Do that runs again after a serialization failure leaves the rows of its last run only.
 - Every write of it is stamped with the one instant `z0.At(tx.Context())`. A record is written once in a Do.
 - A Hook's own writes inside a Do run as the Do's authority, one level down, with `Request.Outer`. `Do` is refused inside a Hook, a `Match`, a question and another Do.
+- **A Do writes no rule and no flow**, whoever it acts as, and nor does the `api` of a handler or the Writer of a Hook: a write of `decision`, `decision_version`, `flow` or `flow_version`, a request of approval about one and a vote on that request match `ErrForbidden`, before any row.
+  Only a request of a person, or of an agent they let in, writes them ([policy-reference.md](policy-reference.md#who-writes-a-rule)). A Do reads them, and computes a decision, as ever.
 - **A module's own SQL on the table of a declared resource leaves no outbox row**: write the resource with `z0.Do` (the analyzer `wrote` of the repository reports such SQL).
 
 ### Create unless it is there
@@ -304,7 +306,8 @@ err = z0.Do(app.Context(ctx), z0.AsHandler(m), fn)
 - **The handle is the capability**: it is the Handler `WithPlugin` returned, with its registration, so code that was not given it cannot act as the handler.
   A literal or zero Handler, one of another app or one whose option was not passed is refused. A request from the network never carries the mark.
 - **The name is the handler's alone**: a second `WithPlugin` of the same name, with a Func or without, and the flow engine's name are refused at the start.
-- **The start checks that the table in force has a row for each `Need`** and names each that has none. A write the rows refuse later fails the `Do`, and is logged with the handler, the resource and the operation:
+- **The start checks that the table in force has a row for each `Need`** and names each that has none. For your plugin that is a warning, as it is in `check` and at activation.
+  For z0's own handlers a missing row stops all three. A write the rows refuse later fails the `Do`, and is logged with the handler, the resource and the operation:
 
   | The write | The error | The log |
   |---|---|---|
@@ -312,7 +315,7 @@ err = z0.Do(app.Context(ctx), z0.AsHandler(m), fn)
   | on a record the rows do not let the handler read | `ErrNotFound`, as a person's does | warning level |
 
 - `app.Context(ctx)` is `ctx` with the app in it, with no actor and no principal, for code outside a request that calls `Do` or `Allowed`.
-- `Plugin.Start` runs `f` with that context once after the store is open and the seeds are in force, before the app serves or delivers a message, after the checks of the rows. Its error stops the start.
+- `Plugin.Start` runs `f` with that context once after the store is open and the first tables are in force, before the app serves or delivers a message, after the checks of the rows. Its error stops the start.
 
 **A write that only the handler may make**, such as marking an address verified, is listed in `Handler.Only` (the same `Need` shape). The engine refuses it with `ErrForbidden`, before any row is asked, to every request that does not carry the handler's mark, so no row and no activation can open it.
 Such a request is a person's route or `Do`, `Allowed`, a control, another Hook's Writer, or a flow step.
@@ -420,7 +423,7 @@ The request must be open and of this revision, the action's question counts its 
 
 Each running process of the app (an instance) has a row in the table `z0_outbox_instances`: a fresh id, the names of the handlers it runs, and its last heartbeat, on PostgreSQL's clock.
 
-- The start writes the first heartbeat before anything that can write a row (the seed, a module's start, a request) and before the first runner, then one every 10 seconds. `Close` stops the heartbeat after the runners and deletes the row.
+- The start writes the first heartbeat before anything that can write a row (the first tables, a module's start, a request) and before the first runner, then one every 10 seconds. `Close` stops the heartbeat after the runners and deletes the row.
 - **A handler is live** while some row that names it beat within the last minute (B).
 
 So, during a rolling deploy:
@@ -525,8 +528,8 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// Task is a resource; every write of it leaves an event. Who may read and change a task is data: policy/seed.json (a signed-in actor reads and
-// changes the tasks they created; the handler's write-back acts as Bot, which has no tasks of its own, so a row lets Bot act on every task).
+// Task is a resource; every write of it leaves an event. Who may read and change a task is data, which an owner puts in force: in the tests a
+// signed-in actor reads and changes the tasks they created, and the handler's write-back acts as Bot, which has no tasks of its own, so a row lets Bot act on every task.
 type Task struct{ z0.Schema }
 
 // Fields lists the fields of a task.
@@ -589,7 +592,7 @@ func (f *Effects) Done() []string {
 
 A task is created, the handler writes back its status as `tasks-bot` and skips that write's own event; the task is then patched
 and deleted. Three events are handled once each (the order of delivery is not promised, so the example sorts); this is
-`examples/outbox` (a module of its own that runs on a PostgreSQL: who may read a task is the data of `policy/seed.json`, put in force at the first start):
+`examples/outbox` (a module of its own that runs on a PostgreSQL: who may read a task is data, which the owner of its test puts in force):
 
 ```text
 status after the create: seen

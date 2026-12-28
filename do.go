@@ -54,6 +54,11 @@ type Authority struct {
 // alone: a Principal the module builds with that actor and Via runs unchecked too, whatever its Scopes and CheckScopes. That widens nothing: the
 // module's code already chooses the Principal it acts as (a checked one could carry any scopes it invents), it is the request's own identity, and
 // the rows still judge every write. A Hook's Allowed(ctx, ..., PrincipalFrom(ctx)) inside such a Do stays checked (it fails closed).
+//
+// No Do writes a rule or a flow, whoever it acts as: a write of decision, decision_version, flow or flow_version, a request of approval about one, its
+// cancel and its delete, and a vote on such a request match [ErrForbidden] before any row is asked. Only a request of a person, or of an agent they let in,
+// makes them (docs/policy-reference.md, "Who writes a rule"); a Do of [AsHandler] and [AsHandlerFor], the api of a handler and a Hook's [Writer] make none either.
+//
 // In the audit trail what the code writes so does not count as sent by p (docs/audit.md): the row has the values that p may read, and no other.
 func As(p Principal) Authority {
 	return Authority{func(ctx context.Context) (context.Context, bool) {
@@ -108,7 +113,7 @@ func (s *doState) failed() error {
 // [RetryFor] lasts, once after 23505 and 23P01, so fn can run many times: it must not hash, sleep, send a message or keep a result outside
 // itself. [ReadOnlyTx] and [ReadCommittedTx] are refused, with nothing run. Every write of fn goes through the engine as a request of auth would: the same scope, rule, Hook (and the writes the Hook asks
 // for, as auth, with [Request].Outer), Strict check of the actions, outbox rows and writers, judged in this transaction, so the policy in force
-// in it decides, including a version the Do itself activated. The outbox rows are written in the transaction: a run again leaves the rows of
+// in it decides. It writes no rule and no flow (see [As]). The outbox rows are written in the transaction: a run again leaves the rows of
 // its last run only, and a Do that fails leaves none. Every write is stamped [At]([Tx.Context]), one instant for all of them and for every run.
 //
 // One failure ends the Do: a refused, absent or invalid write, an error of the database, and a Do inside a Do (which is refused), whatever
@@ -141,7 +146,7 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 	if o.ReadOnly || o.ReadCommitted { // the judge reads the table in force, a rule's Exists and counts: SERIALIZABLE, never lower
 		return errors.New("z0.Do: ReadOnlyTx and ReadCommittedTx cannot hold judged writes")
 	}
-	actx, ok := auth.ctx(ctx)
+	actx, ok := auth.ctx(engine.ByItself(ctx))
 	if !ok {
 		return errors.New("z0.Do: the Authority cannot act here (a Principal that is not valid: an actor or via that is not text, or no actor with a kind or scopes; or a Module handle this app did not issue)")
 	}

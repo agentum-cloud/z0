@@ -195,14 +195,12 @@ func TestGeneratedFileCompiles(t *testing.T) {
 	})
 }
 
-// A tree of modules: the generated file of app imports each package, qualifies its types and holds one WithSeed per seed file.
+// A tree of modules: the generated file of app imports each package, qualifies its types and lists them all.
 func TestGeneratedModulesCompile(t *testing.T) {
 	t.Parallel()
 	vetFixture(t, "app/...", map[string]string{
-		"app/sales/a.go":          "package sales\n\nimport \"github.com/agentum-cloud/z0\"\n\ntype Order struct{ z0.Schema }\nfunc (Order) Fields() []z0.Field { return nil }\n",
-		"app/stock/a.go":          "package stock\n\nimport \"github.com/agentum-cloud/z0\"\n\ntype Item struct{ z0.Schema }\nfunc (Item) Fields() []z0.Field { return nil }\n",
-		"app/sales/seed/one.json": "[]\n",
-		"app/stock/seed/two.json": "[]\n",
+		"app/sales/a.go": "package sales\n\nimport \"github.com/agentum-cloud/z0\"\n\ntype Order struct{ z0.Schema }\nfunc (Order) Fields() []z0.Field { return nil }\n",
+		"app/stock/a.go": "package stock\n\nimport \"github.com/agentum-cloud/z0\"\n\ntype Item struct{ z0.Schema }\nfunc (Item) Fields() []z0.Field { return nil }\n",
 	})
 }
 
@@ -251,64 +249,35 @@ func TestSingleDirStillMakesTodaysAll(t *testing.T) {
 	}
 }
 
-// One WithSeed per seed file, in path order, each under a comment that names the file: the source of a row, and of the "WithSeed i,
-// entry k" of a refusal at start.
-func TestSeedIsOneWithSeedPerFileInPathOrder(t *testing.T) {
+func TestGenerateRefusesASeed(t *testing.T) {
 	t.Parallel()
-	files := treeFiles()
-	files["app/stock/seed/c.json"] = `[{"name":"stock-rows"}]`
-	files["app/sales/seed/b.json"] = "[\"b\"]"
-	files["app/sales/seed/a.json"] = "[\"a\"]"
-	// siblings `a` and `a-b`: the walk visits `a` first, the path order puts `a-b/seed/..` before `a/seed/..` ('-' sorts before '/'),
-	// so only the sort of the paths gives this order; the mutant without slices.Sort(seeds) lists `a` first.
-	files["app/a/seed/s.json"] = "[\"s\"]"
-	files["app/a-b/seed/s.json"] = "[\"s\"]"
-	out := plan(t, files, "app/...")
-	var seen []string
-	for _, l := range strings.Split(out, "\n") {
-		if f, ok := strings.CutPrefix(strings.TrimSpace(l), "// "); ok && strings.HasSuffix(f, `.json"`) { // the name is quoted: %q
-			seen = append(seen, strings.Trim(f, `"`))
+	for _, sample := range []struct{ arg, name string }{
+		{"app/...", "app/sales/seed/people.json"},
+		{"app/sales", "app/sales/seed/one.json"},
+		{"app/...", "app/ap[p]/seed/a\"b.json"},
+		{"app/...", "app/hr/seed/x.json"},
+	} {
+		files := treeFiles()
+		files[sample.name] = "[]"
+		root := pkgDir(t, files)
+		arg := filepath.Join(root, sample.arg)
+		if changed, err := Generate(arg); changed || err == nil || !strings.Contains(err.Error(), sample.name+": a program gives no rule and no flow. What is in force in your database stays. Delete the directory") {
+			t.Errorf("%s changed=%v err=%v", sample.name, changed, err)
+		}
+		if _, err := Stale(arg); err == nil || !strings.Contains(err.Error(), sample.name) {
+			t.Errorf("stale: %v", err)
 		}
 	}
-	if got := strings.Join(seen, " "); got != "a-b/seed/s.json a/seed/s.json sales/seed/a.json sales/seed/b.json stock/seed/c.json" {
-		t.Fatalf("comments: %q\n%s", got, out)
-	}
-	if !strings.Contains(out, "var Seed = []z0.Option{") || strings.Count(out, "z0.WithSeed(") != 5 || !strings.Contains(out, "stock-rows") {
-		t.Fatalf("got:\n%s", out)
-	}
 }
 
-// A file name is a name, never text of the generated file: a quote or a line break in it stays inside one comment, and a module directory
-// named like a glob pattern still finds its seed (filepath.Glob read `ap[p]` as a class and found nothing).
-func TestSeedFileNamesAreNamesNotPatterns(t *testing.T) {
-	t.Parallel()
-	files := map[string]string{
-		"go.mod":                   "module example.com/shop\n",
-		"app/ap[p]/a.go":           "package app\n\nimport \"github.com/agentum-cloud/z0\"\n\ntype Order struct{ z0.Schema }\n",
-		"app/ap[p]/seed/a\"b.json": `["quote"]`,
-	}
-	out := plan(t, files, "app/...")
-	if strings.Count(out, "z0.WithSeed(") != 1 || !strings.Contains(out, `// "ap[p]/seed/a\"b.json"`+"\n") {
-		t.Fatalf("got:\n%s", out)
-	}
-}
-
-// A seed-only module adds its seed and no import; a tree with no seed still has Seed (empty) so that z0.Run(app.All, app.Seed...) compiles;
-// a tree with no schema type at all is still the error.
 func TestModuleWithNoSeedNoTypes(t *testing.T) {
 	t.Parallel()
-	files := treeFiles()
-	files["app/hr/seed/x.json"] = "[]"
-	out := plan(t, files, "app/...")
-	if !strings.Contains(out, `// "hr/seed/x.json"`) || strings.Contains(out, "app/hr\"") {
-		t.Fatalf("seed-only module:\n%s", out)
+	if out := plan(t, treeFiles(), "app/..."); strings.Contains(out, "Seed") {
+		t.Fatal(out)
 	}
-	if out := plan(t, treeFiles(), "app/..."); !strings.Contains(out, "var Seed = []z0.Option{}") {
-		t.Fatalf("no seed:\n%s", out)
-	}
-	_, _, err := Plan(filepath.Join(pkgDir(t, map[string]string{"go.mod": "module example.com/shop\n", "app/x/seed/a.json": "[]"}), "app") + "/...")
+	_, _, err := Plan(filepath.Join(pkgDir(t, map[string]string{"go.mod": "module example.com/shop\n", "app/x/a.go": "package x"}), "app") + "/...")
 	if err == nil || !strings.Contains(err.Error(), "no type embedding z0.Schema in") {
-		t.Fatalf("err = %v", err)
+		t.Fatal(err)
 	}
 }
 
@@ -320,24 +289,5 @@ func TestTwoPackagesOfOneNameAreRefused(t *testing.T) {
 	_, _, err := Plan(filepath.Join(pkgDir(t, files), "app") + "/...")
 	if err == nil || !strings.Contains(err.Error(), "app/stock") || !strings.Contains(err.Error(), "app/other/stock") {
 		t.Fatalf("err = %v", err)
-	}
-}
-
-func TestStaleSeesSeedChange(t *testing.T) {
-	t.Parallel()
-	files := treeFiles()
-	files["app/sales/seed/a.json"] = "[]"
-	dir := filepath.Join(pkgDir(t, files), "app")
-	if _, err := Generate(dir + "/..."); err != nil {
-		t.Fatal(err)
-	}
-	if stale, err := Stale(dir + "/..."); err != nil || stale {
-		t.Fatalf("current: stale=%v err=%v", stale, err)
-	}
-	if err := os.WriteFile(filepath.Join(dir, "sales", "seed", "a.json"), []byte(`[{"name":"x"}]`), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	if stale, err := Stale(dir + "/..."); err != nil || !stale {
-		t.Fatalf("after a seed change: stale=%v err=%v", stale, err)
 	}
 }

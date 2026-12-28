@@ -156,11 +156,10 @@ Under both stand the screens: lists, forms and approvals, on a desk and a phone.
 
 ## How much code is that?
 
-Our [example ERP](examples/erp/README.md) runs twenty business cases, from quotes to payroll, on **1,276 lines of Go, 138 of SQL and
-122 KB of rules and workflows written as JSON**. It stands on more than 50,000 lines of z0 that you neither write nor maintain.
+Our [example ERP](examples/erp/README.md) starts closed. Its tests run twenty cases, from quotes to payroll, on
+**1,276 lines of Go, 138 of SQL and 122 KB of rules and workflows written as JSON**. The owner puts them in force through the API in those tests.
 
-Its tests are not counted, its screens are [z0's](docs/ui.md), and its bank and other outside services are stand-ins. We have not built it
-in another framework to compare.
+That excludes test code and more than 50,000 lines of z0. [z0 UI](docs/ui.md) supplies the screens. Outside services are stand-ins.
 
 ## Try it
 
@@ -181,10 +180,13 @@ does not see your invoice, and cannot approve his own. You changed no file: the 
 
 Now ask your coding agent there:
 
-> Read AGENTS.md. Add payments to invoices. Everyone signed in may read invoices and record a payment, but whoever wrote an invoice may
-> not record its payment. Prove both with a test.
+> Read AGENTS.md. Add an optional reference number to invoices. Show it in the list and on the page of an invoice, let me filter by the exact
+> number, and prove that an invoice from before the migration still loads.
 
-It saves the rules and stops. Read them under Rules, and put them in force.
+It changes the app and stops. Who may use what is not its work, and your rule stays as you chose it.
+
+To change a rule, choose another one under Rules, or write one [by hand](docs/by-hand.md). Or [let an AI draft it](docs/mcp.md#an-ai-that-operates-an-application): one that is connected to the running app,
+in a task of its own. What it saves waits for your yes.
 
 [One small app](docs/start.md) goes on from here.
 

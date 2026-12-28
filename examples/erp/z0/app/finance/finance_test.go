@@ -10,14 +10,14 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/finance/banktest"
 )
 
 // The finance cases of the ERP acceptance build: 4 (bills and the weekly run, ap_test.go), 5
 // (dunning), 6 (the close and the lock, gl_test.go), the numbering without a gap and the invoice posted in its own transaction
-// (ar_test.go), and the four eyes on a flow's activation (here). Every rule is the app's seed; a test adds only the rows of
-// its test actors on core's resources, which no seed can give (README, "Measures").
+// (ar_test.go), and the four eyes on a flow's activation (here). Every rule is one that the owner of the tests puts in force (erptest); a test adds only the rows of
+// its test actors on core's resources.
 
 func TestMain(m *testing.M) { erptest.Main(m) }
 
@@ -47,7 +47,7 @@ func newBooks(t *testing.T) *books {
 }
 
 // connect points the app at the test's bank, as the owner: the address is an owner-only record (a URL the server calls), so the owner puts in
-// force the row that names them: the app's seed leaves the address closed.
+// force the row that names them: the ERP's rules leave the address closed.
 func (b *books) connect() {
 	b.T.Helper()
 	b.AddRows("bank_connection", `{"key":"world-owner-connects","when":{"all":[{"field":"$actor.id","eq":"`+b.OwnerID()+`"},{"field":"$request.action","in":["create","get","list","patch"]}]},"then":{"effect":"allow"}}`)
@@ -106,8 +106,8 @@ func (b *books) ownerStarts(resource string) {
 	b.AddRows(resource, `{"key":"world-owner-starts","when":{"all":[{"field":"$actor.id","eq":"`+b.OwnerID()+`"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"allow"}}`)
 }
 
-// staffVote are the owner's rows on core's approval resources for the test actors: they ask an approval and vote. A seed cannot give them:
-// a seed table of a resource of core replaces the owners' table, and a seed cannot name the owners (README, "Measures").
+// staffVote are the owner's rows on core's approval resources for the test actors: they ask an approval and vote. They are the tests' and
+// no rule of the ERP, beside the owners' own table.
 func (b *books) staffVote(ids ...string) {
 	b.T.Helper()
 	in := `"` + strings.Join(ids, `","`) + `"`
@@ -177,7 +177,7 @@ func (b *books) runs(flow string) string {
 
 // TestFlowActivationFourEyes: the activation of a new version of the payment run's flow needs a cited approval request with a vote
 // that is not by its author. Not cited, or with the owner's own vote only, it is the 403 needs-approval; with a second person's vote it is
-// done; the used request is refused a second time, and an unused one asked for another version is refused too. The row is the owner's, on core's table of flow (a seed cannot name the owners).
+// done; the used request is refused a second time, and an unused one asked for another version is refused too. The row is the owner's, on core's table of flow.
 func TestFlowActivationFourEyes(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)

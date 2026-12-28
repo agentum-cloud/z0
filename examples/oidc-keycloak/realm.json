@@ -213,6 +213,46 @@
       }
     },
     {
+      "name": "decisions:list",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "decisions:read",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "decisions:create",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "decisions:activate",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
+      "name": "decision_versions:create",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "true",
+        "display.on.consent.screen": "true"
+      }
+    },
+    {
       "name": "z0-api",
       "description": "what a z0 app asks of a token: its audiences and the tenant",
       "protocol": "openid-connect",
@@ -336,7 +376,12 @@
       ],
       "optionalClientScopes": [
         "orders:read",
-        "orders:write"
+        "orders:write",
+        "decisions:list",
+        "decisions:read",
+        "decisions:create",
+        "decisions:activate",
+        "decision_versions:create"
       ]
     },
     {

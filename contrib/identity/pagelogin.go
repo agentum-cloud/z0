@@ -36,7 +36,7 @@ func WithPagesPrefix(prefix string) Option { return func(o *options) { o.prefix 
 // option, there is no page to sign up at (404). Give it the client that [Identity.MailText] is given. A sign-in for an authorization request goes by the
 // client of that request.
 func WithPagesClient(clientID string) Option {
-	return func(o *options) { o.pagesClient = clientID }
+	return func(o *options) { o.pagesClient, o.ownClient = clientID, false }
 }
 
 // Session is the session of the application's pages, for the plugin that serves them (ui.WithSession; [z0.Plugin.Session]): the cookie of a sign-in at the

@@ -1,7 +1,7 @@
 # support: cases 10, 11 and 15
 
-Tickets and their SLA, leads and their score, segment, sales rep and nurture mail. Schemas are `support.go`, every rule a row or a flow of
-`seed/support.json`; no row on master's `customer`: a flow's write of a ticket keeps its customer and reads nothing of it. No hand-written route, no Hook, no SQL, no Plugin. A standing agent (agents' README) reads
+Tickets and their SLA, leads and their score, segment, sales rep and nurture mail. Schemas are `support.go`, every rule a row or a flow that
+the owners put in force; no row on master's `customer`: a flow's write of a ticket keeps its customer and reads nothing of it. No hand-written route, no Hook, no SQL, no Plugin. A standing agent (agents' README) reads
 tickets and leads only through `agent-reads`, an active profile; `agent-suspended` and `agent-unsponsored` refuse it while its profile is
 suspended or its sponsor is not staff and enabled.
 
@@ -33,8 +33,7 @@ Controls, each tried and refused in the tests:
 
 ## Gaps and findings
 
-- **A gap, value tables in a seed:** `CheckSeeds` asks a resource for every table entry (`internal/decision/decisions_seed.go`), so the SLA
-  and segment tables are `when` branches of the flows, not decisions an owner edits as data.
+- The SLA and the segments are `when` branches of the flows, not tables of values that an owner edits.
 - `email` is `z0.Email`, as identity's `user.email` is (the `own-address` count compares the two, and core's kind rule refuses a
   String against an Email). `email_domain` stays `GeneratedAs` over it: core's text functions take an Email as their text (`docs/policy-reference.md`),
   and an Email is stored in lower case, so the domain is too.
@@ -45,7 +44,7 @@ Controls, each tried and refused in the tests:
 |---|---|
 | schema Go (`support.go`) | 103 lines, 4 resources |
 | logic, integration Go, SQL | 0 |
-| seed JSON | 80 lines: 4 tables, 33 rows (ticket 14, lead 13, sales_rep 3, free_mail_domain 3), 5 flows (14 steps) |
+| rules and flows, JSON | 80 lines: 4 tables, 33 rows (ticket 14, lead 13, sales_rep 3, free_mail_domain 3), 5 flows (14 steps) |
 | tests (`support_test.go`) | 262 lines |
 | rows the tests add | none |
 

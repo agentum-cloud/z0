@@ -444,7 +444,7 @@ type Plugin struct {
 
 	Schemas []Interface
 
-	Seed []byte
+	Rules platform.Rules
 
 	Handler Handler
 
@@ -691,8 +691,6 @@ func WithRequestIDHeader() Option
 func WithResourceScopes(scopes ...string) Option
 
 func WithSearchFold(fold func(string) string) Option
-
-func WithSeed(data []byte) Option
 
 func WithoutExplorer() Option
 

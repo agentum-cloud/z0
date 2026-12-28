@@ -22,9 +22,9 @@ import (
 
 // checkCommand runs `check`: it reads the database of DATABASE_URL and says what the start of this program would break in it, one line on stdout for each
 // thing. It is 1 with one, 0 with none or for a new database, and 2 whenever it could not look, whatever the reason: a 0 is never a guess. What a migration has yet
-// to change is a note beside it and no part of the exit code: a release asks before its migration too.
+// to change is a note beside it and no part of the exit code: a release asks before its migration too. So is what no person wrote ([config.besides]).
 func checkCommand(ctx context.Context, schemas []Interface, getenv func(string) string, stdout, stderr io.Writer, c config) int {
-	found, note, isNew, err := c.look(ctx, schemas, getenv)
+	found, note, beside, isNew, err := c.look(ctx, schemas, getenv)
 	switch {
 	case err != nil:
 		_, _ = fmt.Fprintln(stderr, "z0: check: it could not look, so it says nothing of the database:", oneLine(err.Error()))
@@ -34,16 +34,20 @@ func checkCommand(ctx context.Context, schemas []Interface, getenv func(string) 
 		return 0
 	case len(found) == 0 && note == "":
 		_, _ = fmt.Fprintln(stdout, "z0: check: this program fits the tables, and every rule and flow in force")
-		return 0
 	case len(found) == 0:
 		_, _ = fmt.Fprintln(stdout, "z0: check: every rule and flow in force fits,", oneLine(note))
-		return 0
 	}
 	for _, f := range found {
 		_, _ = fmt.Fprintln(stdout, oneLine(f))
 	}
-	if note != "" {
+	if len(found) > 0 && note != "" {
 		_, _ = fmt.Fprintln(stdout, "z0: check: beside that,", oneLine(strings.TrimPrefix(note, "but ")))
+	}
+	for _, b := range beside {
+		_, _ = fmt.Fprintln(stdout, "z0: check: "+oneLine(b))
+	}
+	if len(found) == 0 {
+		return 0
 	}
 	_, _ = fmt.Fprintf(stderr, "z0: check: %d found: do not start this program on the database before each is repaired (docs/deploy.md)\n", len(found))
 	return 1
@@ -125,13 +129,35 @@ func (c *config) rights() string {
 	return "TEMPORARY on the database, and USAGE on the schemas of the plugins (" + strings.Join(schemas, ", ") + ")"
 }
 
+// besides are the notes on the versions in force that st holds: what no person wrote, and the tables of core that new owners take the place of
+// ([dec.Judge.Notes]), each list under a line of its own. A line of a list is indented.
+func (c *config) besides(st *model.StoredRules) (out []string, err error) {
+	unwritten, replaced, next, err := c.judge.Notes(st)
+	list := func(head string, of []string) {
+		if len(of) == 0 {
+			return
+		}
+		out = append(out, fmt.Sprintf(head, len(of)))
+		for _, l := range of {
+			out = append(out, "  "+l)
+		}
+	}
+	list(`in force and written by no person, as far as the rows say: %d. That is no fault, for a start or a program may put a rule there. Whoever owns the rules may look through them (docs/operating.md, "What no person wrote"):`, unwritten)
+	who := "a new set of owners in Z0_OWNER puts"
+	if next {
+		who = "the next start declares owners that are new here, and puts"
+	}
+	list(who+" the tables that come with this program in the place of these: %d (docs/operating.md, \"What no person wrote\"):", replaced)
+	return out, err
+}
+
 // look is what this program does not fit of the database, a line for each: the tables and the flows that will be in force after its first start, the versions
-// that runs still follow, and the handlers' Needs; and a note of the tables themselves ([config.tables]). It reads the rules in one transaction and writes nothing:
+// that runs still follow, and the handlers' Needs; a note of the tables themselves ([config.tables]), and the notes beside it ([config.besides]). It reads the rules in one transaction and writes nothing:
 // no store is opened, so no plugin is bound or started, no owner resolved and nothing delivered.
-func (c *config) look(ctx context.Context, schemas []Interface, getenv func(string) string) (found []string, note string, isNew bool, err error) {
+func (c *config) look(ctx context.Context, schemas []Interface, getenv func(string) string) (found []string, note string, beside []string, isNew bool, err error) {
 	defer func() { // the judge on a table that nobody foresaw: the type only, never a value of the application
 		if p := recover(); p != nil {
-			found, note, isNew, err = nil, "", false, fmt.Errorf("a table panicked the judge (%T)", p)
+			found, note, beside, isNew, err = nil, "", nil, false, fmt.Errorf("a table panicked the judge (%T)", p)
 		}
 	}()
 	rs, err := c.resources(schemas)
@@ -145,22 +171,22 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 		err = c.environment(rs, getenv)
 	}
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", nil, false, err
 	}
 	rs = c.judged(c.folded(rs))
 	ers, err := model.EnableOutbox(rs, c.outboxHandlers())
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", nil, false, err
 	}
 	owners, err := ownerSet(getenv, *c)
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", nil, false, err
 	}
 	ctx, cancel := context.WithTimeout(ctx, requestTimeout)
 	defer cancel()
 	pool, closePool, err := openPool(ctx, getenv, *c)
 	if err != nil {
-		return nil, "", false, withoutAddress(err)
+		return nil, "", nil, false, withoutAddress(err)
 	}
 	defer closePool()
 	var tables []string
@@ -169,16 +195,16 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 	}
 	st, err := postgres.ReadRules(ctx, pool, tables)
 	if err != nil || st.New {
-		return nil, "", st.New && err == nil, withoutAddress(err)
+		return nil, "", nil, st.New && err == nil, withoutAddress(err)
 	}
 	warn, err := schemaEnv(getenv)
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", nil, false, err
 	}
 	ctx = model.WithRequestID(model.WithAt(ctx), model.NewID())
 	tx, shut, found, err := c.judge.Foresee(ctx, &st, owners)
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", nil, false, err
 	}
 	ops := fl.NewOps(rs)
 	for _, v := range st.FlowVersions {
@@ -187,7 +213,7 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 			what += " in force"
 		}
 		if v.ID == "" {
-			what = fmt.Sprintf("the flow %q of the seed, with which the start is refused", v.Flow)
+			what = fmt.Sprintf("the flow %q of the platform, with which the start is refused", v.Flow)
 		}
 		if v.Runs > 0 {
 			what += fmt.Sprintf(" (unfinished runs: %d)", v.Runs)
@@ -200,18 +226,18 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 	for _, m := range c.marks {
 		a.marks[m.Name] = m
 	}
-	missing, on, err := a.unmet(a.carry(ctx), *c, nil, tx, shut, func(string) bool { return true })
-	for i, m := range missing {
+	missing, _, warnings, err := a.unmet(a.carry(ctx), *c, nil, tx, shut, func(string) bool { return true }, false)
+	for _, m := range missing {
 		line := m.Error() + "; the start is refused"
-		if cure := c.judge.Cure(on[i]); cure != "" {
-			line += ": " + cure
-		}
 		found = append(found, line)
 	}
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", nil, false, err
 	}
-	return found, c.tables(ctx, pool, rs, warn), false, nil // last, so that no trouble with the tables is in the way of the rules
+	if beside, err = c.besides(&st); err != nil {
+		return nil, "", nil, false, err
+	}
+	return found, c.tables(ctx, pool, rs, warn), append(warnings, beside...), false, nil // the tables last, so that no trouble with the tables is in the way of the rules
 }
 
 // environment is what serve refuses of its variables before it opens the database or a port, by the functions serve asks.

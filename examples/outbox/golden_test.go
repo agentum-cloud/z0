@@ -26,7 +26,7 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 			scopes = append(scopes, r+":"+a)
 		}
 	}
-	scopes = append(scopes, "decisions:read", "decisions:list", "decision_versions:read", "decision_versions:list", "decision_versions:create",
+	scopes = append(scopes, "decisions:read", "decisions:list", "decisions:create", "decision_versions:read", "decision_versions:list", "decision_versions:create",
 		"decisions:update", "decisions:patch", "decisions:activate") // an activation is the decision's own action: it moves the pointer
 	p := z0.Principal{Actor: tok, Scopes: scopes, Audience: []string{aud}}
 	switch tok {
@@ -171,22 +171,13 @@ func scenario(t *testing.T, base string) []string {
 func newApp(t *testing.T) string {
 	t.Helper()
 	database(t)
-	schemas, err := outbox.Schemas()
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := z0.New(schemas, append(outbox.Options(), z0.WithAuth(aud, verify, "https://idp.test"))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	ts := httptest.NewServer(app)
+	ts := httptest.NewServer(start(t, z0.WithAuth(aud, verify, "https://idp.test")))
 	t.Cleanup(ts.Close)
 	return ts.URL
 }
 
 // TestAnswersAreThoseOfTheGoldenFile: every kind of caller gets the answers recorded from the Go rule this app had before its policy moved
-// to policy/seed.json (a rule that scoped a signed-in caller to the records they created, let the handler's actor through, and refused the rest). Z0_GOLDEN=1 records.
+// to testdata/rules.json (a rule that scoped a signed-in caller to the records they created, let the handler's actor through, and refused the rest). Z0_GOLDEN=1 records.
 //
 //testhygiene:serial os.Setenv: the environment is the process's
 func TestAnswersAreThoseOfTheGoldenFile(t *testing.T) {

@@ -1,13 +1,13 @@
 # ui-page: a page of your own in z0 UI
 
 The app of a bicycle shop. z0 draws the list, the record and the form of a repair; the shop has written one page itself, a board of the repairs by status. A card is moved by the
-actions its record offers to whoever looks at it, so the board has no rule in it: Ann, the mechanic, sees "Finish", and Ben, at the front desk, does not. Kim, who has no rule about repairs, has
+actions its record offers to whoever looks at it, so the board has no rule in it: whoever may finish a repair sees "Finish", and nobody else does. Who may not list the repairs has
 no board in the menu and none at its address.
 
 | File | What it is |
 |---|---|
 | `main.go` | the app: `ui.Page` names the board and who has it, `ui.Bundle` gives the build |
-| `z0/schema/repair.go`, `policy/seed.json` | what a repair is and what can happen to it, and who may do it |
+| `z0/schema/repair.go` | what a repair is and what can happen to it. Who may do it is data, which an owner chooses |
 | `web/src/board.tsx` | the board, about 120 lines of React |
 | `web/src/main.tsx`, `web/vite.config.ts` | the start of the interface, and its build |
 | `dev.go` | a trial login with no password, for your own machine. In an app of your own the sign-in is [`contrib/identity`](../../docs/identity.md) |
@@ -33,7 +33,12 @@ go run . ddl | psql "$DATABASE_URL"
 go run .
 ```
 
-Open <http://localhost:8080/app> in Chrome or Firefox (Safari keeps no `Secure` cookie from `http://localhost`), choose Ben, and take a bike in with "New repair". Sign out, and be Ann.
+Open <http://localhost:8080/app> in Chrome or Firefox (Safari keeps no `Secure` cookie from `http://localhost`), and choose Ann.
+
+**It is closed**, and there is no board: nobody may use the repairs until an owner has chosen who may do what. Ann is the owner (`Z0_OWNER`). Press "Choose who may use them", pick "Everybody together", press "Next: read the rule", and then
+"Put in force…". Now "Board" is in the menu. Sign out, be Ben, and take a bike in with "New repair": he moves no card, for only an owner takes the steps. Sign out, and be Ann, who does.
+
+In the tests Ann puts another rule in force, one that somebody wrote for this shop: Ben starts a repair and hands the bike over, Ann alone finishes one, and Kim, who is in no line of it, has no board.
 
 ## Make your own, from an empty folder
 

@@ -61,7 +61,7 @@ func TestTheEraseRowsNameEveryResourceThatReachesAUser(t *testing.T) {
 		}
 	}
 
-	id, err := users("http://localhost:8080")
+	id, err := users("http://localhost:8080", "")
 	if err != nil {
 		t.Fatal(err)
 	}

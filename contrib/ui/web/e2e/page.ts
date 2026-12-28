@@ -677,7 +677,7 @@ export const SCREENS: readonly Screen[] = [
     name: 'a list of the system',
     show: async (page) => {
       await open(page, 'alice', '/decisions')
-      await expect(page.getByRole('list', { name: 'Who may do what' }).getByRole('link', { name: 'Order', exact: true })).toBeVisible()
+      await expect(page.getByRole('list', { name: 'Who may do what' }).getByRole('link', { name: 'Orders', exact: true })).toBeVisible()
     },
   },
   {

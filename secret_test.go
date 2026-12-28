@@ -308,7 +308,7 @@ func larderSeed(resource, tbl string) Option {
 		tables = append(tables, map[string]any{"name": "allow-" + r.Name, "resource": r.Name, "table": t})
 	}
 	b, _ := json.Marshal(tables)
-	return WithSeed(b)
+	return FixtureTables(b)
 }
 
 // The table of a Private resource reads the principal and the request alone: a get or a list row, a row that reads a field of the record

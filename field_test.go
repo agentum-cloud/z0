@@ -81,7 +81,7 @@ func TestACountRowOverADayHoldsAgainstTwoConcurrentWrites(t *testing.T) {
 	tb["inputs"] = json.RawMessage(recent)
 	seed, _ := json.Marshal([]map[string]any{{"name": "refunds", "resource": "refund", "table": tb}})
 	schemas := []Interface{Refund{}}
-	opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com"), WithSeed(seed)}
+	opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com"), FixtureTables(seed)}
 	var pool *pgxpool.Pool
 	a, err := newEnv(os.Getenv, schemas, append([]Option{pgStore(t, schemas, opts...), func(c *config) { pool = c.pool }}, opts...)...)
 	if err != nil {
@@ -1031,7 +1031,7 @@ func TestTheEmailDomainDenyIsNotBypassed(t *testing.T) {
 		if inputs != "" {
 			in = `"inputs":` + inputs + `,`
 		}
-		return WithSeed([]byte(`[{"name":"signins","resource":"signin","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
+		return FixtureTables([]byte(`[{"name":"signins","resource":"signin","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],` +
 			`"default":{"effect":"deny"},` + in + `"rows":[{"key":"evil","when":` + when + `,"then":{"effect":"deny"}},` + allowRow + `]}}]`))
 	}
 	onPatch := func(atom string) string {
@@ -1952,7 +1952,7 @@ func setApp(t *testing.T, sack, rib []string, inputs ...string) (context.Context
 	_, watch := plugHandler(Handler{Name: "set_watch", Resources: []string{"sack", "rib"}, Func: func(context.Context, http.Handler, Event) error { return nil }})
 	mod, modOpt := plugHandler(Handler{Name: "set_mod"})
 	schemas := []Interface{Sack{}, Rib{}}
-	opts := []Option{WithSeed([]byte(`[` + tbl("sack", sack) + `,` + tbl("rib", rib) + `]`)), watch, modOpt}
+	opts := []Option{FixtureTables([]byte(`[` + tbl("sack", sack) + `,` + tbl("rib", rib) + `]`)), watch, modOpt}
 	var out, errs syncBuffer
 	if code := run(context.Background(), []string{"ddl"}, envOf(), nil, &out, &errs, schemas, opts...); code != 0 {
 		t.Fatalf("ddl: %d %s", code, errs.String())
@@ -2373,7 +2373,7 @@ func crates(t *testing.T, mk appMaker, rows []string, recs ...[3]any) (base stri
 	t.Helper()
 	seed := []byte(`[{"name":"totes","resource":"tote","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},` +
 		`{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + strings.Join(rows, ",") + `]}}]`)
-	_, ts := mk(t, []Interface{Tote{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), WithSeed(seed), WithAnonymous())
+	_, ts := mk(t, []Interface{Tote{}}, WithAuth(authRes, kindVerifier, "https://idp.example.com"), FixtureTables(seed), WithAnonymous())
 	for _, r := range recs {
 		tag := ""
 		if r[1] != nil {

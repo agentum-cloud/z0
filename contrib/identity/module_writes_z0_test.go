@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // The module's own writes (the fixtures AddUser and AddClient, one Do of its handler): what the rows judge, and what no other principal can do
@@ -30,7 +31,7 @@ const patchesClients = `{"key":"patches-clients","when":{"all":[{"field":"$reque
 func rowsApp(t *testing.T, pool *pgxpool.Pool, userRows, clientRows []string) *z0.App {
 	t.Helper()
 	app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: handlerName}),
-		z0.WithSeed([]byte(`[`+userEntry(userRows...)+`,`+clientEntry(clientRows...)+`]`)))
+		platformtest.Fixture([]byte(`[`+userEntry(userRows...)+`,`+clientEntry(clientRows...)+`]`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestARowThatDeniesTheModulesCreateFailsAndWritesNothing(t *testing.T) {
 	}
 }
 
-// exampleClientTable is the seed entry of oauth_client of the example (examples/identity/testdata/seed.json), read from its copy
+// exampleClientTable is the seed entry of oauth_client of the example (examples/identity/testdata/provider.json), read from its copy
 // testdata/example_oauth_client.json (held to it by TestTheTestdataCopiesAreTheExamples): the rows a registrant meets.
 func exampleClientTable(t *testing.T) string {
 	t.Helper()
@@ -100,7 +101,7 @@ func TestARegistrantIsRefusedEachWideningFieldUnderTheExamplesRows(t *testing.T)
 	t.Parallel()
 	pool := newDB(t, nil)
 	app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: handlerName}),
-		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+exampleClientTable(t)+`]`)))
+		platformtest.Fixture([]byte(`[`+userEntry(moduleWritesUser)+`,`+exampleClientTable(t)+`]`)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,7 +220,7 @@ func TestAnAppWithNoRowsOnOAuthClientIsClosed(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			pool := newDB(t, nil)
-			app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: handlerName}), z0.WithSeed([]byte(seed)))
+			app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: handlerName}), platformtest.Fixture([]byte(seed)))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -246,7 +247,7 @@ func TestAPersonNamedCliCreatesNoClientUnderTheRigsRows(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	app, err := NewApp([]z0.Interface{User{}, OAuthClient{}, OAuthGrant{}}, z0.WithPool(pool), withHandler(z0.Handler{Name: handlerName}),
-		z0.WithSeed([]byte(`[`+userEntry(moduleWritesUser)+`,`+RigEntry("oauth_client")+`]`)))
+		platformtest.Fixture([]byte(`[`+userEntry(moduleWritesUser)+`,`+RigEntry("oauth_client")+`]`)))
 	if err != nil {
 		t.Fatal(err)
 	}

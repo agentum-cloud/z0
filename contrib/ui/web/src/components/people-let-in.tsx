@@ -7,7 +7,8 @@ import { CircleAlert, UsersRound } from 'lucide-react'
 import { use, useMemo } from 'react'
 import { t } from '../i18n'
 import { manyOf, useCatalogue, useResources } from '../logic/catalogue'
-import { FactsContext, allOf } from '../logic/facts'
+import { FactsContext } from '../logic/facts'
+import { member } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { type Writers, listsOf, writersOf } from '../logic/people'
 import { readInForce } from '../logic/rule-read'
@@ -23,18 +24,18 @@ export function PeopleLetIn({ table, resource }: { table: unknown; resource: str
   const inForce = loaded.state === 'ready' ? loaded.data : undefined
   const lists = useMemo(() => listsOf(table), [table])
   /** The other resources whose rule lets in the people of this one. */
-  const leaning = useMemo(() => (inForce === undefined ? NONE : [...inForce].filter(([other, its]) => other !== resource && listsOf(its).includes(resource)).map(([other]) => other)), [inForce, resource])
+  const leaning = useMemo(() => (inForce === undefined ? NONE : [...inForce].filter(([other, its]) => other !== resource && listsOf(member(its ?? {}, 'table')).includes(resource)).map(([other]) => other)), [inForce, resource])
   const names = useMemo(() => [...new Set([...lists, ...(leaning.length === 0 ? [] : [resource])])], [lists, leaning, resource])
   const pages = useResources(names)
   const catalogue = useCatalogue(names.length + leaning.length > 0)
   if (lists.length > 0 && (loaded.state === 'loading' || pages === undefined)) return <Skeleton className="h-16 w-full rounded-xl" />
 
-  const called = (name: string): string => allOf(facts).find((one) => one.resource === name)?.label ?? manyOf(catalogue, name)
+  const called = (name: string): string => facts.called.get(name)?.label ?? manyOf(catalogue, name)
   const writersIn = (name: string): Writers => {
     const page = pages?.get(name)
     if (page === undefined || inForce === undefined) return 'unsure'
     // (a rule that lets in the people of its own list is itself what says who may write it)
-    return name === resource ? writersOf(page.ruled, table) : inForce.has(name) ? writersOf(page.ruled, inForce.get(name)) : 'closed'
+    return name === resource ? writersOf(page.ruled, table) : inForce.has(name) ? writersOf(page.ruled, member(inForce.get(name) ?? {}, 'table')) : 'closed'
   }
   const page = pages?.get(resource)
   const leans = leaning.length === 0 || page === undefined ? 'owners' : writersOf(page.ruled, table)

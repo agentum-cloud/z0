@@ -3,14 +3,43 @@ package policy_test
 import (
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"fmt"
+	"net/http"
 	"os"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 )
+
+// rules is what the owner of these tests puts in force for Doc and Grant.
+//
+//go:embed testdata/rules.json
+var rules []byte
+
+const owner = "olga" // she says who may do what, and makes no record
+
+// The deploy declares the owner by Z0_OWNER, as every app does.
+func init() { _ = os.Setenv("Z0_OWNER", owner) }
+
+// opened is an app whose owner has put rules in force. Her requests carry her name, and her token where the app has a login.
+func opened(rules []byte, schemas []z0.Interface, opts ...z0.Option) (*z0.App, error) {
+	app, err := z0.New(schemas, opts...)
+	if err != nil {
+		return nil, err
+	}
+	sign := func(r *http.Request) *http.Request {
+		return ownertest.Bearer(owner)(r.WithContext(z0.WithActor(r.Context(), owner)))
+	}
+	if err := ownertest.PutInForce(app, sign, rules); err != nil {
+		app.Close()
+		return nil, err
+	}
+	return app, nil
+}
 
 // pgOption makes a database of its own with the tables of schemaFile (`ddl` of the app of the test) and returns z0.WithPool on it, and the
 // function that drops it, to defer before the app is closed. With no PostgreSQL it returns an error: the test fails.

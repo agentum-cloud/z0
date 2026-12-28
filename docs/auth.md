@@ -95,7 +95,7 @@ Every `Principal` has a `Kind`, and a row reads it as `$request.kind` (and `$act
 
 - `z0.KindUnknown`, the zero value (`""`): z0 cannot tell. **Unknown is never a person, and it never approves in z0's own checks.** Unknown are:
   - a `Verifier` that sets no kind;
-  - a request with no sign-in at all: no `WithAuth`, a visitor, `Z0_ACTOR`, the `mcp` command over stdio with neither `Z0_ACTOR` nor `WithAuth`;
+  - a request with no sign-in at all: no `WithAuth`, a visitor, the `mcp` command over stdio with neither `Z0_ACTOR` nor `WithAuth`;
   - a key made before the kind existed.
 
 No request is z0 itself: there is no `system` kind, and a row that names one (`$request.kind` `eq` `"system"`) is refused when its table is saved.
@@ -113,6 +113,7 @@ No request is z0 itself: there is no `system` kind, and a row that names one (`$
 
 - **On `/mcp`** every token is lowered to at most an agent. An AI client (claude.ai, ChatGPT) that calls `/mcp` with the user's own login is an agent there; the same token sent to the API is the user's kind, a person.
 - **The actor of `z0 mcp` over stdio** (`Z0_TOKEN`) is at most an agent, even when the token is a person's: a person who approves uses HTTP with a token.
+  Without `WithAuth` the actor is `Z0_ACTOR`, and an agent.
 - **The request that a handler of `WithPlugin` sends through its `api`** runs as the authority of `WithAuthority(ctx, a)` with no narrowing. `z0.As(p)` is `p` with its own kind.
   A flow run is a service principal already: a flow that acts later is not the person who started it. With none it is the handler's own write, with no actor and the kind unknown.
   `WithAuthority` is read only by the handler's `api`; the public `ServeHTTP` ignores it.

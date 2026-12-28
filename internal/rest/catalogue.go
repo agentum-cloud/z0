@@ -176,19 +176,24 @@ type compactResource struct {
 	Href  string `json:"href"`
 }
 
+// viewTemplates is the view of what may be chosen as the rule of a resource.
+const viewTemplates = "templates"
+
 // CataloguePage serves GET /catalogue.json: ops, the operations of rs in the order given (resourceOf names the resource of one, "" for
 // the batch), the problem codes, and the vocabulary of every resource. ?resource=<name> keeps one resource's rows and vocabulary; an
-// unknown name, a repeated parameter or another parameter is 400 invalid_query. ?view=compact (the only view) answers instead the
+// unknown name, a repeated parameter or another parameter is 400 invalid_query. ?view=compact answers instead the
 // rows compact makes of ops and, of each resource, its name and the href of its full page under base (WithBasePath): the list that
-// fits an MCP answer. It is served as /openapi.json is, beside the routes, so the same access rule meets it; the entry links the
+// fits an MCP answer. ?view=templates answers what templates says of the one resource that is named with it. It is served as /openapi.json is, beside the routes, so the same access rule meets it; the entry links the
 // compact view (WithLink).
-func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) string, compact func(T) map[string]any, base string) http.HandlerFunc {
+func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) string, compact func(T) map[string]any, templates func(resource string) any, base string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query()
 		name := q.Get("resource")
 		_, byView := q["view"]
-		if len(q["resource"]) > 1 || len(q["view"]) > 1 || len(q) != len(q["resource"])+len(q["view"]) || byView && q.Get("view") != "compact" {
-			problem(w, http.StatusBadRequest, model.CodeInvalidQuery, "the parameters of the catalogue are resource and view=compact, each once")
+		_, byName := q["resource"]
+		ofTemplates := q.Get("view") == viewTemplates
+		if len(q["resource"]) > 1 || len(q["view"]) > 1 || len(q) != len(q["resource"])+len(q["view"]) || byView && !ofTemplates && q.Get("view") != "compact" || ofTemplates && !byName {
+			problem(w, http.StatusBadRequest, model.CodeInvalidQuery, "the parameters of the catalogue are resource and view, each once: view=compact, or view=templates with a resource")
 			return
 		}
 		doc := struct {
@@ -196,13 +201,14 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			Problems   []Problem     `json:"problems"`
 			Resources  []resourceDoc `json:"resources"`
 		}{Operations: []T{}, Problems: problemTable, Resources: []resourceDoc{}}
-		if _, ok := q["resource"]; ok && !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == name }) {
+		if byName && !slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Name == name }) {
 			problem(w, http.StatusBadRequest, model.CodeInvalidQuery, "resource "+name+" is not a resource of the service")
 			return
 		}
-		_, byName := q["resource"]
 		var out any = &doc
-		if byView {
+		if ofTemplates {
+			out = templates(name)
+		} else if byView {
 			cd := compactDoc{Operations: []map[string]any{}, Resources: []compactResource{}}
 			root := strings.TrimRight(Root(base, req), "/")
 			for _, op := range ops {

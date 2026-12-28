@@ -5,6 +5,7 @@
 import { useMemo } from 'react'
 import type { FieldDoc } from '../sdk'
 import { manyOf, useCatalogue, useFieldsOf } from './catalogue'
+import { spaced } from './fields'
 import { type FlowTerms, resourcesOf } from './flow-words'
 
 const NONE: readonly FieldDoc[] = []
@@ -22,6 +23,7 @@ export function useFlowTerms(definitions: readonly unknown[]): FlowTerms | undef
     const of = (name: string) => (catalogue === 'failed' ? undefined : catalogue.resources.get(name))
     return {
       one: undefined,
+      oneOf: spaced,
       fieldsOf: (name) => fields.get(name) ?? NONE,
       many: (name) => manyOf(catalogue, name),
       listOf: (name) => of(name)?.path,

@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -71,7 +72,7 @@ func rowsInForce(t *testing.T, pool *pgxpool.Pool) {
 		t.Fatal(err)
 	}
 	verify := noTokens
-	app, err := NewApp(m.Resources(), append(m.options(), z0.WithSeed([]byte(sessionSeed)), z0.WithSeed([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...) // no start: no first key
+	app, err := NewApp(m.Resources(), append(m.options(), platformtest.Fixture([]byte(sessionSeed)), platformtest.Fixture([]byte(grantSeed)), linkOpt(), z0.WithPool(m.pool), z0.WithAuth(m.cfg.Resource, verify, "https://idp.example"))...) // no start: no first key
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -96,7 +97,7 @@ func TestTheStartMakesTheFirstKeyThroughTheEngine(t *testing.T) {
 	if n := keysWhere(t, pool, "true"); n != 0 {
 		t.Fatalf("New made %d keys: the start of the app makes the first one", n)
 	}
-	servedWith(m, z0.WithSeed([]byte(grantSeed)), keyHeard())
+	servedWith(m, platformtest.Fixture([]byte(grantSeed)), keyHeard())
 	if n := keysWhere(t, pool, "status = 'active' AND alg = 'RS256'"); n != 1 {
 		t.Fatalf("%d active keys after the start", n)
 	}
@@ -141,7 +142,7 @@ func TestTheFirstKeySignsAtOnceWithTheHostClockAhead(t *testing.T) {
 			}
 			AtEnd(t, m.Close)
 			AtEnd(t, func() { closeServed(m) })
-			servedWith(m, z0.WithSeed([]byte(grantSeed)))
+			servedWith(m, platformtest.Fixture([]byte(grantSeed)))
 			if n := keysWhere(t, pool, "status = 'active'"); n != 2 || keysWhere(t, pool, "true") != 2 {
 				t.Fatalf("%d active keys of 2 after the start with the host %s ahead: a first key waits on the host's clock", n, lead)
 			}
@@ -165,7 +166,7 @@ func TestARetiredKeysEndIsTheDatabasesClock(t *testing.T) {
 	}
 	AtEnd(t, m.Close)
 	AtEnd(t, func() { closeServed(m) })
-	servedWith(m, z0.WithSeed([]byte(grantSeed)))
+	servedWith(m, platformtest.Fixture([]byte(grantSeed)))
 	if _, err := m.addNextKey(appCtx(m), "RS256"); err != nil {
 		t.Fatal(err)
 	}
@@ -213,7 +214,7 @@ func TestTheModuleDrawsItsKeyBeforeTheTransaction(t *testing.T) {
 		}
 		AtEnd(t, m.Close)
 		AtEnd(t, func() { closeServed(m) })
-		servedWith(m, z0.WithSeed([]byte(grantSeed)))
+		servedWith(m, platformtest.Fixture([]byte(grantSeed)))
 		return m
 	}
 	m := start()
@@ -250,7 +251,7 @@ func TestARestartUnderDenyAllRowsFailsNamingThem(t *testing.T) {
 	t.Parallel()
 	pool := newDB(t, nil)
 	m := provider(t, pool, "https://id.example.com") // the rig: an active key exists
-	app, err := startApp(m, z0.WithSeed([]byte(RigSeed(nil, moduleSigns("")))), keyHeard())
+	app, err := startApp(m, platformtest.Fixture([]byte(RigSeed(nil, moduleSigns("")))), keyHeard())
 	if app != nil {
 		app.Close()
 	}
@@ -276,7 +277,7 @@ func TestARestartWithAnActiveKeyChangesNothing(t *testing.T) {
 	if err := pool.QueryRow(context.Background(), `SELECT kid FROM signing_keys`).Scan(&kid); err != nil {
 		t.Fatal(err)
 	}
-	servedWith(m, z0.WithSeed([]byte(grantSeed)), keyHeard())
+	servedWith(m, platformtest.Fixture([]byte(grantSeed)), keyHeard())
 	var again string
 	if err := pool.QueryRow(context.Background(), `SELECT kid FROM signing_keys`).Scan(&again); err != nil || again != kid || keysWhere(t, pool, "true") != 1 {
 		t.Errorf("a restart with an active key changed the keys: %q then %q, %v", kid, again, err)

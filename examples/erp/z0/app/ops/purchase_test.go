@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 )
 
 // vendorBill is a new vendor bill of the vendor v that sam writes, of amount, with one line of qty at price (finance's resource).

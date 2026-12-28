@@ -9,7 +9,7 @@ reads, the fault codes, the warnings of a save, the bounds and what a policy doe
 A table is the `table` of a `decision_version`, and its resource is that of the `decision` the version is of ([how it is saved](#changing-a-table)). The example table here is the posts table of [policy.md](policy.md#a-permission-table).
 
 - A row for the owners reads `$actor.owner` (["What a table sees of the request"](#what-a-table-sees-of-the-request)) and names no id.
-- What a module, a test or the first start can bring is under ["A seed document"](#a-seed-document), below.
+- What z0 puts in force at the start is under [The first policy](#the-first-policy).
 
 The parts of a table:
 
@@ -64,7 +64,7 @@ So `near` (whether it is there, its `row`, its `failed`) is a function of nothin
 - It is computed only for a caller who may be told, with up to two reads of the record for each told condition that reads data, and there is no cap. It is never computed for the probe of a control in a hypermedia document.
 - A deny row that fired, a step-up 401 and a visitor's 401 carry no `near`. On `/batch` and `/mcp` it is at the top level of the problem, as `row` is.
 
-A table is the one judge, and nothing in Go ranks above it.
+[What stays code](#what-stays-code-and-why) lists the checks outside the table.
 
 ### What stays a Hook
 
@@ -75,45 +75,6 @@ A module asks the table a question with `z0.Allowed` and gets yes or no. The 403
 - one that `errors.Is` `z0.ErrUndetermined` says no row decided: the rows are silent on the request, or the resource has no table in force;
 - one that is only `z0.ErrForbidden` says a deny row refused.
 
-### A seed document
-
-**The rules of an app are in no file**: its owners choose them or have them written while it runs, and they are data in its database. `z0.WithSeed(data)` puts tables in force at the first start, for these:
-
-- first records of a module, as the client that people sign in through, and [first flows](#seed-flows);
-- rows added to the table of a module (`extend`);
-- the rows that a handler's `Need` asks for before the app starts;
-- a test, which has a database of its own;
-- a ready-made package of several modules, which brings its rules with its code ([`app.Seed`](schema.md#4-the-generator), the [example ERP](../examples/erp/README.md)).
-
-`data` is a JSON list of `{"name", "resource", "table"}`. A table that does not check against the app stops the start.
-It is the first table of a resource only: a later start saves a changed one as a version that is not in force. `WithSeed` may be given more than once.
-
-**One table for a resource.** The entries are taken in the order given, and a resource or a name given twice stops the start (exit 2), naming both entries.
-
-- One table is no second one: the application's own (`WithSeed`) of a resource a plugin gives a table for (`Plugin.Seed`) takes its place.
-- Without the mark `extend` an app's entry of a resource core seeds replaces core's table whole.
-- A plugin's table of a resource that the plugin does not declare takes nobody's place. It is a draft for an owner, at the first install too.
-  Beside a table of the plugin that declares the resource it is a second one, which stops the start until the application gives a whole table ([plugins.md](plugins.md#the-first-tables-of-a-plugin)).
-- A seed document is read as a table is: a member given twice, or a name not written exactly (`Rows`), stops the start.
-- A plugin's resource that is new to an application that runs starts with its first table in force ([plugins.md](plugins.md#the-first-tables-of-a-plugin)). A table for a new resource of the application itself is a draft there.
-
-**An entry marked `"extend": true` adds rows to another's table.** Its `table` holds `inputs` and `rows` alone.
-They are appended, in the order given, to the table of its resource that another entry gives (a plugin's, a module's) or, with none, to core's own for the owners.
-Of a resource of core that is the application's own table or core's, never a plugin's. Rows added to a draft are in the draft.
-So a module adds its rows to `contrib/identity`'s `invitation`.
-
-- These stop the start (exit 2), naming both sources: a row key or an input name that table, or an extend of it before, already holds; an extend with no table to extend; an extend's table with any other member.
-- The merged table goes in force at the first install with the seed's flows. The `reason` of its version names each extending entry with its counts, never cut:
-  `rows added by the seed entries "people-invitation" (4 rows), "people-session" (1 row, 1 input)`.
-  Extends of one table whose names pass the reason's 500 characters stop the start (exit 2), naming them.
-- A later start whose merged table changed saves it as a draft. One that drops every extend of a table offers the table without them, a plugin's or core's alike ([The first policy](#the-first-policy)).
-
-**A seed may also hold first records**, `{"name", "resource", "record"}`, of a resource a plugin declares in its `Schemas` (identity's static clients).
-
-- They are made once at the first install, in the declaration's transaction, as that plugin's handler, judged by the seed's own tables, never by the live ones.
-- A record that names a Secret or Digest field, or a resource no plugin declares, stops the start (exit 2).
-- **A record added by a later release is never made**: make it through the API. Each later start logs every record of the seed as first-install data.
-
 ## Closed by default
 
 z0 does not know who may do what in your application: that is a table. A resource with **no table in force is closed**: it refuses every
@@ -122,10 +83,10 @@ every start says so with lines on stderr naming the closed resources; a test of 
 
 ```text
 z0: closed, no table: invoices, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, flow_tasks, approval_requests, approvals
-  every request to them is refused, until an owner puts a permission table in force for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` declares the owner, and opens z0's own)
+  every request to them is refused, until an owner chooses in the application who may use it, and what a module keeps for itself stays so: nothing in the code has to change (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` declares the owner, and opens z0's own)
 ```
 
-**What the 403 says.** To whoever is signed in the `detail` says that no rule is in force for the resource, and how one gets there: a draft of its table, which a person puts in force.
+**What the 403 says.** To whoever is signed in the `detail` says that no rule is in force for the resource, and that an owner chooses in the application who may use it.
 With no owner declared it says to declare one first. There is no `decision` and no `row`, which name the table and the row that refused. A visitor gets the 401 they always get.
 
 Core's own resources (the two decision resources, the seven flow resources, the two approval resources and, in an app with a handler, `outbox_message`) are named too: they are closed until a table of theirs is in force. `ddl`, `migrate` and `generate` serve
@@ -135,7 +96,7 @@ table on some resources prints the same lines for the ones with none, for exampl
 
 ```text
 z0: closed, no table: customers, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, flow_tasks, approval_requests, approvals
-  every request to them is refused, until an owner puts a permission table in force for each (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` declares the owner, and opens z0's own)
+  every request to them is refused, until an owner chooses in the application who may use it, and what a module keeps for itself stays so: nothing in the code has to change (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` declares the owner, and opens z0's own)
 ```
 
 Reachable whatever the tables, as they are documents and transports, not resources: `/`, `/openapi.json`, `/_explorer`, `/healthz` and
@@ -144,19 +105,19 @@ the MCP `initialize` and `tools/list`.
 ## The first policy
 
 A resource of yours begins closed, and an owner chooses its first rule: on the screen, where z0 UI has five ready-made ones ([ui.md](ui.md#choosing-who-may-use-a-resource)), or by [saving a version](#changing-a-table) through the API or MCP.
-Core has no template and no role. A start puts in force what z0 and the plugins bring for their own resources, and what the program gives to [`WithSeed`](#a-seed-document).
+At the first install only z0 and its own modules bring tables, for their own resources. An application's plugins start closed too.
 
 **The owners are declared by the deploy**: `Z0_OWNER` (a comma list), or `<app> init --owner OWNER` for one OWNER, after `<app> ddl` (it needs `DATABASE_URL`).
 
 - OWNER is the actor id as given unless a module turns it into one (`Plugin.OwnerKey and Plugin.OwnerResolve`): `contrib/identity` finds or makes the verified user of an email address.
 - `Z0_OWNER` on an app that wires no decision tables is refused at start (exit 2).
-- Until `init --owner` has run nobody may change a table.
+- Until an owner is declared nobody may change a table.
 - Nothing else writes the owners: the force commands (`policy force-activate`, `settings force`) are gone.
 
 **What the first tables of core let the owners do**, by a row on `$actor.owner`, and nothing else: they manage the two decision resources, the seven of the flows and the two approval resources.
 Of the flows ([flow.md](flow.md)) they author and activate, start a run by hand and read what the engine writes.
 One yes is asked: the row `a-person-confirms` on `activate` of `decision` and of `flow` ([below](#a-person-confirms-what-an-ai-puts-in-force)).
-An app's own table lets the owners do more by such a row of its own, as `examples/identity` does for its users and invitations, and a hand-over moves it with no edit.
+An app's own table lets the owners do more by such a row of its own, as the identity module does for users and invitations, and a hand-over moves it with no edit.
 
 **Tables to begin from**: what the screen saves for one of its five, which `GET /decision_versions/{id}` shows, and the examples of [policy-example.md](policy-example.md).
 
@@ -167,44 +128,36 @@ A set of owners is the ids trimmed, sorted and without duplicates. The start dec
 **A set never declared before is a hand-over.**
 
 - **Core's tables** are put in force again from code for the new owners: the two decision resources, the seven of the flows, the two approval resources and, in an app with a handler, `outbox_message`.
-  Where the app's `z0.WithSeed` gives one, that table is taken in place of core's.
+  Where another table is in force, [`check` and the start](operating.md#what-no-person-wrote) name what the hand-over will replace.
 - So what the old owners wrote of them through the API ends with their set. Their versions stay as versions; none is in force unless it is the one the new tables activate.
-- **Every other table**, from the app's `WithSeed` or written through the API, stays as it is.
+- **Every other table** stays as it is.
 
 **A set that was declared before** leaves the owners as they are. When it is not the last one declared, because an old release runs beside a new one, the start says so on stderr.
 
 **When the declaration is written.** It is the first step of a start, committed before anything else of the start runs.
-So a start refused after it keeps it: for a Need on a table that is in force and lacks its row, or for a `Plugin.Start` error.
-A first install that leaves a handler's Need unmet is refused before it, by the start and by `init --owner` alike, and nothing is written.
+Even a later error of `Plugin.Start` leaves that declaration in place. At a first install an unmet need of a handler of z0 itself
+refuses the declaration and leaves nothing, at the start and at `init --owner` alike.
 
-**A new owner whose address is new.** The check of a handler's Needs proves that a row exists, not that it admits every record.
-So the owner lookup's create of a NEW address is judged by the app's own `WithSeed` table of `user`, never by the live one that the old owners can edit.
-An app that ships none, or one that denies the create, hands over only to an existing user (who is not asked of the table), and that user repairs the live table.
+**A new owner whose address is new.** The creation of that user is judged by the table of `user` that the identity module brings.
+The old owners cannot change what that lookup may do by changing the live table.
 
 **What a hand-over is for.** It names a new owner when the old one cannot get in. A departing owner who still has access and acts against the new one is handled by the organisation, since co-owners in the app are peers.
 
-### Seed flows
+### First flows and later versions
 
-A seed document carries flows beside tables: an entry `{"name", "title", "definition"}`. The title, what a person calls the flow, may be left out. The definition is a flow's ([flow.md](flow.md)).
+A module of z0 may bring a flow that calls its own resources alone. A first install makes the flow before its tables, so a table can name it.
+The definition goes in force only when the same start puts a table in force for every resource it calls.
 
-**At the first install** the start makes the flow once, with its name and title alone, before any table, and saves each definition as a version after the tables.
-It activates it (the `activate` action of the flow, with the new version as `active_version_id`) only when every resource it calls has a table that start puts in force: the app's, a module's for its own resources, and core's for the owners.
-What it calls is a step, its `compensate`, an `each` and its body.
-A flow that calls a resource nobody seeded keeps a version that is not in force, for the owners to activate once the table is there.
+A later start offers a new or changed definition as a draft, once. This includes the first flow of a module added to an application that runs already.
+A table works the same way, with two exceptions.
 
-- A table of the same start may name a seed flow `{"flow": "<name>"}` and stores its id.
-- A flow named twice by the seed stops the start (exit 2).
+- A [new resource of a module of z0](plugins.md#the-first-tables-of-a-plugin) gets its first table in force.
+- Where any version, even a deleted one, records rows added at the start by an older application, the start offers no draft that would take them away.
 
-**A later start whose seed has changed** saves the new table or definition as a new version of the same decision or flow, not in force, once. **The version in force is never touched.**
-
-- It saves an entry of an app's or a module's document. Of core's own tables it saves only one that an entry extends, or whose version in force an entry extended, merged.
-- The one table a later start puts in force is the first one of a plugin's resource the application has not served before ([plugins.md](plugins.md#the-first-tables-of-a-plugin)).
-  It is no draft: one that does not check, or cannot be saved, refuses the start, with nothing written.
-- The start compares each entry with every live version of the decision or flow, so an entry some version already holds is not saved again.
-  The newest 500 versions are compared: a seed version past them, or one an owner deleted, is offered once more at the next start.
-- **A flow is found by its name**, which is its key, and is never made a second time. A flow an owner renamed is no longer the seed's:
-  the next start makes a flow of the seed's name again, with a version that is not in force, and leaves the renamed one as it is.
-- An entry a later start cannot save as a draft (it names a table the owners renamed or deleted) is logged and skipped: what the owners do with their data never stops a start.
+To find the same table or definition again, the start compares the newest 500 live versions. A deleted version, or one beyond those, may be offered again.
+The start looks up a flow by name. When an owner has renamed one, the start can make another under the old name with a draft alone.
+If another flow already has that name, it can receive the draft instead. A table that uses a name likewise takes the id of the live flow with that name.
+Read the table and check which flow it names before activation.
 
 ### Changing a table
 
@@ -227,6 +180,16 @@ A table is written and changed through the API like any record:
 - A permission table is never deleted: the first tables of the two resources have that deny row (`keep-the-permission-tables`).
 - One owner is enough: a person who activates in person is asked for nobody's yes.
   An activation that needs another actor is a deny row on `activate` of `decision` that counts the votes of a cited request (see "Approvals" below).
+
+### A ready-made rule
+
+`GET /catalogue.json?resource=invoice&view=templates` gives the rules that fit the resource and the questions that go with them.
+For a resource whose first table comes from a module of z0, `left_out` explains why no ready-made rule fits.
+
+A client can send its choice in the `table` of `POST /decision_versions`, with `template` as its only member.
+Each question has a closed answer, taken when the answer is missing. An unknown answer or a rule that does not fit is refused (422).
+The version has the whole table and, in `template`, the choice with all answers filled in. Only the table decides, and only after activation.
+A version written by hand or saved before this field existed has no such choice. The names and questions are Experimental.
 
 ### Trying a table: evaluate
 
@@ -300,23 +263,39 @@ What some rows must say, because the code asks them:
   The key limit is the deny row `key-limit`. The fresh login of a mint is the module's; a row `login-required` on `$request.auth_age` may only tighten it.
 - **The OAuth clients.** `trusted`, `pkce_required` false and the `person` ceiling of an `oauth_client` are judged by the rows: the `register` row states the safe values in its conditions, and an admin's row lists the `fields` a patch may change.
   - The secrets of a client are the module's alone (the Hook's field code `module_only`).
-  - The deploy gives the three in the seed record of a static client ([identity.md](identity.md), "Static clients are seed records"; the command `z0identity client add|set` is gone).
+  - The [identity module](identity.md#clients) can make the client of the application’s own pages once. It gives no client to an AI.
 - **The consent** is a create of `oauth_grants`, judged for the user of the browser session, with the kind of that session lowered to the client's ceiling, a trusted client's too.
   What a token of the grant may be is the lower of the client's ceiling and the session's kind, taken by the provider at every issue, so a row cannot widen it.
-  The rows of `examples/identity/testdata/seed.json` are an example.
+
+### Who writes a rule
+
+A rule or a flow is written by a request from outside, of a person or of an agent they let in, and by the start of z0 itself. The rows say who among them; the code of the application is refused before any row is asked:
+
+- `z0.Do` as anybody and at any time: an owner, a handler, in a route, a `Start`, a `Prune` or a timer, also with the context of a request;
+- the `api` of a handler, and a step of a flow (the save of such a flow is a 422 `module_resource`);
+- a Hook that asks its `Writer` for one below another record, whoever writes that record: the whole request is refused.
+
+It holds for `decision`, `decision_version`, `flow` and `flow_version`, for a request of approval about one, its cancel and its delete, and for a vote on such a request. The approval of any other write is code's to ask for and to give, as the rows say.
+The answer is 403 `forbidden`, whose text says that only a request writes rules and flows, and nothing of the transaction is written. In a `/batch` and over `/mcp` each write is the caller's own.
+
+- What z0 derives from such a write goes with it: the scan row of a version that is deleted, the task of a schedule that ends.
+- The hourly pass of [retention](schema.md#erasing-by-age) leaves these records where they are.
+- A decision is computed by code and by a flow as ever (`evaluate`), and `z0.Allowed` says what a request of that person would meet.
+
+What this does not stop is in the [threat model](threat-model.md).
 
 ### A person confirms what an AI puts in force
 
 The first tables of `decision` and `flow` have one more deny row, `a-person-confirms`. An `activate` by whoever is no person is refused unless the request it cites (["Approvals"](#approvals)) has a yes of a person. No person is:
 
-- an agent: whoever comes through `/mcp` with a person's login is one;
+- an agent: whoever comes through `/mcp` with a person's login is one, and so is `Z0_ACTOR` of `<app> mcp`;
 - a key, or a service;
 - a token that acts through an agent or a client (`$actor.via`);
 - a handler as itself.
 
-So an AI drafts a version and makes an `approval_request` for `activate_decision` or `activate_flow`. A person approves it, and the AI runs it with the citation.
+An AI with draft scopes stops after saving. An agent also allowed to ask for approval and activate may cite the approved request for `activate_decision` or `activate_flow`.
 The person may be the owner whose AI it is: the row counts the approving votes of persons and does not ask `by_author`. A person's own `activate` needs no yes.
-What a flow or a handler does cites nothing, so it cannot activate. The row as it stands is in `internal/decision/seeds/decisions.json`:
+A flow and a handler write no rule at all ("Who writes a rule"). The row as it stands is in `internal/decision/seeds/decisions.json`:
 
 ```json
 {"name": "confirmations", "value": {"count": {"resource": "approval", "where": {"all": [
@@ -701,7 +680,7 @@ An aggregate or a list (below) stands only in the value of an input, never in a 
 So a person who may read none of the records learns what they add up to: they ask for 30, then for 40, and see at which the row `not-enough` refuses.
 
 - Put a deny row before it that refuses who may not ask, by who they are and not by the sum. Of the deny rows that fire, the first in the table is the one that is named.
-- `spend-your-own` in [Keep a balance right](balances.md#the-way) is such a row. Test it with one text for every number.
+- `spend-your-own` in [Keep a balance right](balances.md#the-rules-for-the-owner) is such a row. Test it with one text for every number.
 - A request that no allow row could admit by the request and the actor alone is refused before a sum is asked: then there is nothing to learn.
 
 **A row on an `$input` filters a read.** So whoever it refuses gets no 403: a list is a 200 with nothing in it and a get a 404, also where the input reads no field of the record.
@@ -1402,8 +1381,6 @@ One that shuts the owners out too is replaced by declaring a set of owners that 
 - A name no flow has, or a flow the saver may not `get`, is `unknown_flow` (one answer for both). The object anywhere else is `flow_ref_misplaced`.
 - The stamps `created_by` and `updated_by` (and `$old.` and `$new.` of them) take it the same way. A run writes as its flow, so "a run of flow F wrote this record" is `{"field": "created_by", "eq": {"flow": "F"}}`.
   No other service client matches it, as `created_kind eq service` would.
-- **A `WithSeed` table** names a seed flow by its name, as an API save does, and the start judges by it resolved (the owner resolve, the seed records). A name no flow of the store has keeps that table closed there.
-  At the first install the save of the table refuses it (`unknown_flow`), so the start stops.
 
 **`$actor.via`** is the ids an actor acts through, a set: `has` and `lacks`, and the set operators of ["Sets"](#sets). `{"flow": "<name>"}` stands as a value of `has` and `lacks`, as above.
 A person acting for themselves has the empty set, a person acting through an agent has the agent's id; with no actor it is NULL.
@@ -1454,7 +1431,7 @@ A deny row says it the other way round, the `any` of the two negations. It fires
 
 ### A module's rows
 
-A module of the app may write core's resources as its handler itself (`z0.Do(ctx, z0.AsHandler(m), ...)`, [outbox.md](outbox.md) "A module's own writes"), and that handler has only the authority the rows give it.
+A module of the app writes as its handler itself (`z0.Do(ctx, z0.AsHandler(m), ...)`, [outbox.md](outbox.md) "A module's own writes"), and that handler has only the authority the rows give it. No row lets it write a rule or a flow ("Who writes a rule").
 
 **A row that admits it names the handler and never the kind.** Its request has no actor, the kind `unknown`, and `$request.handler` the name the handler was registered under.
 A row on `$request.kind eq service` does not admit it, and a table that has no row for it refuses it.
@@ -1465,14 +1442,10 @@ A row on `$request.kind eq service` does not admit it, and a table that has no r
 - the name of an action of the resource, which a row asks by that name: `Need{"invoice", "approve"}`;
 - `get`, the read of a record as the handler, which check A of a handler's write makes of the target of an edge it names: `Need{"user", z0.OpGet}`.
 
-A name that is none of them is refused at assembly. The start of the app (`New`, `Run`) asks the table in force of each Need and refuses to run, naming every one with no row, for example:
-
-```text
-the handler "ledger" has no row: no row of the table of invoice admits it to create; write one for $request.handler = "ledger"
-```
-
-**An activation asks too**, in its transaction, on the version being activated. One that would leave a registered handler's Need with no row (or with a row that denies it) is refused with a 422 that names the handler and the Need, and the table in force stays.
-So no owner can put in force a table that stops the next start. The check asks with no record, so a deny that names a field of the record is not seen ("Declaring the owners, and a hand-over").
+A name that is none of them is refused at assembly, and so is a write of a rule or a flow (`decision`, `decision_version`, `flow`, `flow_version`), which no row could let a handler make. The start, `check` and an activation name each missing row, its handler, resource and operation.
+For your plugin this is a warning. The handler's own write is refused until an owner puts the row in force.
+For a handler of z0 itself it stops the start, fails `check` and refuses an activation (422), leaving the current version in force.
+This check asks without a record. A row that refuses a particular record can still refuse the write.
 
 The row that fixes it, for a module `ledger` that creates and updates `invoice`:
 
@@ -1524,7 +1497,8 @@ A condition in the `where` of an aggregate may compare with a field of the recor
 - **A NULL on either side matches nothing**: a record with no team is read by nobody, a membership with no team grants nothing, and a seat with no limit approves nothing.
 - **A list and a get** run it as one correlated subquery in the statement of the scope, so a record the rule refuses can be neither counted, filtered nor ordered. The aggregate counts as one in the bounds.
 
-By the rule of the test in [AGENTS.md](../AGENTS.md#test) ann may record a payment of her own invoice. These two members, added to it, refuse that. Whoever may pay needs a row to read the invoice:
+Take a resource `payment` with an edge to its `invoice`, and a rule by which whoever is signed in records one. By it whoever wrote the invoice may pay it too.
+These two members, added to the table of `payment`, refuse that. Whoever may pay needs a row to read the invoice:
 
 ```json
 {"inputs": [{"name": "mine", "value": {"count": {"resource": "invoice", "where": {"all": [
@@ -1562,7 +1536,7 @@ A policy kept as data leaves no rule of who may do what in Go. What remains is m
   - The fresh login of a mint (a login older than 10 minutes gets the 401 step-up) is the module's too.
 - **The question of a settings write**: the Hook of the settings resource asks the rows about a write first (`z0.ErrAsRule`) and answers the same 403 for every key, so the answer does not tell which keys are Redacted or exist.
   Who may write which key, and who reveals a Redacted value, are rows; the scope of a write is the one core derives for the operation.
-- **The first tables and the order of an activation**: `activate` is judged by the table in force before it, never by the candidate, and the first tables are put in force by the seed at start. A table cannot say this about itself.
+- **The first tables and the order of an activation**: `activate` is judged by the table in force before it, never by the candidate, and the first tables are put in force by z0 at the start. A table cannot say this about itself.
 - **The actions of other modules** (`cancel` of an `approval_request`, for one) are ordinary actions judged by the rows of their resource, never the module's code.
   `$request.action` is the action's name, whatever the route (the edits the hook makes with it are asked as the action), and a deny row that fires on it refuses it.
   Who may cancel, how many votes count, who must be apart from whom and whether the caller is a person acting for themselves are rows.

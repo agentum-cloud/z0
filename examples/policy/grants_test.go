@@ -10,7 +10,7 @@ import (
 	"github.com/agentum-cloud/z0/examples/policy"
 )
 
-// grants is an app of the example over a database of its own, its tables those of policy.Seed.
+// grants is an app of the example over a database of its own, its tables those of testdata/rules.json.
 type grants struct {
 	t   *testing.T
 	app *z0.App
@@ -23,7 +23,7 @@ func newGrants(t *testing.T) grants {
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New([]z0.Interface{policy.Doc{}, policy.Grant{}}, pg, z0.WithSeed(policy.Seed))
+	app, err := opened(rules, []z0.Interface{policy.Doc{}, policy.Grant{}}, pg)
 	if err != nil {
 		t.Fatal(err)
 	}

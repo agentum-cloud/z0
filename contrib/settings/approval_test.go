@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/settings"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // tableHead is the permission table of a resource: the first deny or allow row wins by priority, and with no row the request is denied.
@@ -66,7 +67,7 @@ func (h hi) patchCiting(tok, id, body, r string) (int, map[string]any) {
 // none, with one nobody voted on, and with one only its requester voted on; passes with the vote of a person who is no author of it, once.
 func TestSettingChangeCitesARequest(t *testing.T) {
 	t.Parallel()
-	h := newHIWith(t, newPG(t), settings.Setting{}, []z0.Option{settings.Plugin(), z0.WithSeed([]byte(fourEyesTables))})
+	h := newHIWith(t, newPG(t), settings.Setting{}, []z0.Option{settings.Plugin(), platformtest.Fixture([]byte(fourEyesTables))})
 	id := str(h.must(201, "ann", "POST", "/settings", `{"key":"shop.api.rate","value":"20"}`), "id") // a create is no patch: the row leaves it open
 	body := `{"value":"50"}`
 	refused := func(what, tok, r string) {

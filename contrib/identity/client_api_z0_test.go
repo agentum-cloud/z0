@@ -14,7 +14,7 @@ import (
 )
 
 // MCP-auth-sec-15, MCP-auth-sec-16: a client a person creates through the resource API (the example's row lets anyone) has the source api, whatever
-// the body says about source, so it is never redirected to as the operator's; a client of the operator (a seed record) is the only static one.
+// the body says about source, so it is never redirected to as the operator's; a client of the operator is the only static one.
 func TestAClientCreatedByAPersonThroughTheAPIHasTheSourceAPI_Spec_MCPauthsec16(t *testing.T) {
 	t.Parallel()
 	r := newRegRig(t, false, 10, 100)

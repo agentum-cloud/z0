@@ -2,17 +2,36 @@
 // are open to anyone on loopback (no WithAuth), as the README says: this setup is for a local trial.
 package main
 
-import "github.com/agentum-cloud/z0"
+import (
+	"crypto/subtle"
+	"net/http"
+	"os"
 
-func main() { z0.Run(schemas(), options()...) }
+	"github.com/agentum-cloud/z0"
+)
+
+func main() { z0.Run(schemas(), options(os.Getenv("POS_OWNER_KEY"))...) }
 
 // schemas are the seven resources of the app.
 func schemas() []z0.Interface {
 	return []z0.Interface{Product{}, Customer{}, Sale{}, SaleItem{}, LoyaltyCredit{}, Receipt{}, Expense{}}
 }
 
-// options leave the policy tables and the flow to the MCP client: the app seeds none.
-func options() []z0.Option { return nil }
+// The MCP client drafts the tables and the flow. The owner puts them in force with a request bearing Pos-Owner-Key.
+// This trial on loopback has one key for one owner. An app with people has a sign-in (contrib/identity).
+func options(key string) []z0.Option {
+	return []z0.Option{z0.WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if sent := r.Header.Get("Pos-Owner-Key"); key != "" && subtle.ConstantTimeCompare([]byte(sent), []byte(key)) == 1 {
+				r = r.WithContext(z0.WithActor(r.Context(), owner))
+			}
+			next.ServeHTTP(w, r)
+		})
+	})}
+}
+
+// owner is the actor that init --owner makes the manager of the policy tables.
+const owner = "pos-owner"
 
 type Product struct{ z0.Schema }
 

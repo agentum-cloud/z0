@@ -41,7 +41,7 @@ func buildApp(t *testing.T) {
 			t.Fatal(err)
 		}
 		appDir = dir
-		out, err := exec.Command("go", "build", "-o", filepath.Join(dir, "app"), "./testdata/app").CombinedOutput()
+		out, err := exec.Command("go", "test", "-c", "-o", filepath.Join(dir, "app"), "./testdata/app").CombinedOutput()
 		if err != nil {
 			t.Fatalf("building the application: %v\n%s", err, out)
 		}

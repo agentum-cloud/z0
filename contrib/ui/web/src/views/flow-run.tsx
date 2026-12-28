@@ -658,7 +658,7 @@ function WholeRun({ read, run, again }: { read: RunRead; run: Doc; again: () => 
 }
 /** How long the page waits for the engine to go on by itself after it was told that a step was done; then whoever told it may do it. */
 const GOES_ON_MS = 15_000
-const NO_TERMS: FlowTerms = { one: undefined, fieldsOf: () => NONE, many: spaced, listOf: () => undefined, acts: () => false, operationOf: () => undefined }
+const NO_TERMS: FlowTerms = { one: undefined, oneOf: spaced, fieldsOf: () => NONE, many: spaced, listOf: () => undefined, acts: () => false, operationOf: () => undefined }
 
 /** The record that a step was about, or the list of what it would have made, when this person may open it. */
 function lookAt(call: Call | undefined, names: RecordNames, paths: ReadonlyMap<string, string>, lists: { readonly has: (path: string) => boolean }): Look {

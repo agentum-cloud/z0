@@ -176,7 +176,7 @@ func leaky(l *leak) func(*world) z0.Option {
 func TestRow16Matters(t *testing.T) {
 	t.Parallel()
 	l := &leak{}
-	f := newFx(t, seed, leaky(l))
+	f := newFx(t, rules, leaky(l))
 	l.arm(f.id["B.org"], f.id["B.child"], f.uid["aB"])
 	f.r16()
 	if f.failed["r16"] == "" {
@@ -269,7 +269,6 @@ const starterInOrg = `{"name":"starter_in_org","value":{"count":{"resource":"mem
 // of the org of the record (the input starter_in_org); a run started by B writes only in B. variant "" is the flow as shipped; "literal" is a flow
 // written wrong (its note names A's org), which the row must stop; "nostarter" is that flow with the row's condition on the starter dropped.
 func (f *fx) r17(variant string) {
-	f.owner() // the owner the deploy declares (Z0_OWNER): flows and tables are the owner's
 	A, B := f.id["A.org"], f.id["B.org"]
 	fid := f.create("r17", "owner", "/flows", `{"name":"note_on_doc"}`)
 	starter := `,{"field":"$input.starter_in_org","gte":1}`
@@ -328,7 +327,7 @@ func TestRow17(t *testing.T) {
 	}{{"", true}, {"literal", true}, {"nostarter", false}} {
 		t.Run("variant "+c.variant, func(t *testing.T) {
 			t.Parallel()
-			f := newFx(t, seed)
+			f := newFx(t, rules)
 			f.r17(c.variant)
 			for _, n := range f.notes {
 				t.Log(n)
@@ -341,20 +340,4 @@ func TestRow17(t *testing.T) {
 			}
 		})
 	}
-}
-
-// owner signs in the owner the deploy declares (Z0_OWNER): the start made the user unverified with no password, and the person proves the address
-// with the code of a reset, which also sets a password (docs/identity.md, "The first user").
-func (f *fx) owner() {
-	const email = "owner@example.com"
-	code, out, _ := f.send("", "POST", "/auth/otp", fmt.Sprintf(`{"email":%q,"purpose":"reset"}`, email), "")
-	if code != 202 {
-		f.t.Fatalf("owner: request the code: %d %s", code, out)
-	}
-	body := fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"reset","code":%q,"password":"correct horse battery staple"}`, field(out, "challenge"), email, f.mail.code(f.t, email, "reset"))
-	code, out, _ = f.send("", "POST", "/auth/otp/verify", body, "")
-	if code != 200 {
-		f.t.Fatalf("owner: prove the address: %d %s", code, out)
-	}
-	f.tok["owner"] = field(out, "access_token")
 }

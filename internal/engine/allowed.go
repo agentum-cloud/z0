@@ -84,6 +84,7 @@ func allowed(ctx context.Context, rd *reader, peers map[string]model.Resource, r
 // Law: Policy.deny_by_default
 func judge(ctx context.Context, rd *reader, peers map[string]model.Resource, req model.Request, given bool) error {
 	ctx = model.WithScopeNotes(withoutChain(ctx), nil) // the question is no part of the write it was asked in
+	ctx, _ = FromOutside(ctx)                          // it is of what a request of that actor would meet, whoever asks it
 	ctx, sink := model.Asked(ctx)                      // core's own asker (the flow driver's check before a send): this judgement's refusal as made, a question inside it none
 	r, ok := peers[req.Resource]
 	// a Private resource has no request to ask about, and a NoRestore one no restore: the answer is no whatever a row allows

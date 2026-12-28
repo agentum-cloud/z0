@@ -12,20 +12,11 @@ from it, because a grant admits only while no grant up its `path` is revoked.
 
 ```go
 // Package policy is the grants example: who may read a document is data, granted and revoked as records and judged by the rows of
-// seed.json, with no rule in Go. The owner of a doc grants it to a user; a grantee may grant it on (a child grant names its parent);
+// two tables, with no rule in Go. The owner of a doc grants it to a user; a grantee may grant it on (a child grant names its parent);
 // revoking a grant cuts every grant derived from it; a grant is revoked, never deleted.
 package policy
 
-import (
-	_ "embed"
-
-	"github.com/agentum-cloud/z0"
-)
-
-// Seed is the permission tables of Doc and Grant (seed.json), for [z0.WithSeed].
-//
-//go:embed seed.json
-var Seed []byte
+import "github.com/agentum-cloud/z0"
 
 // Doc is a document: its creator owns it; a user who holds a live grant of it, whose chain of parents holds no revoked grant, reads it.
 type Doc struct{ z0.Schema }
@@ -55,7 +46,7 @@ func (Grant) Actions() []z0.Action {
 }
 ```
 
-In `seed.json` a doc admits a grantee through four inputs: `mine`, the actor's live grants of the doc; `held`, how many; `up`, those
+The table of `Doc` admits a grantee through four inputs: `mine`, the actor's live grants of the doc; `held`, how many; `up`, those
 grants and every grant above them along `parent` (a `path` from a list); `revoked`, how many of `up` are revoked. A deny row refuses a
 delete and a restore of a grant, so no allow row can end one but by `revoke`:
 
@@ -170,17 +161,18 @@ Counted the other way round, the controllers whose `user_id` is in the list of w
 
 The first tables of the approvals let the owners alone ask and vote. Whoever is to ask and is no owner needs a row of `approval_request` too: `create`, `get` and `list`, where `operation` is `release_pay_run` and `created_by` is `$actor.id`.
 
-The group votes by rows of its own. These entries of [a seed](policy-reference.md#a-seed-document) let the group read the requests and the votes of a pay run, and vote, and nothing of another operation; an owner of an application that runs saves the same inputs and rows in a new version of each table:
+The group votes by rows of its own. These additions let the group read the requests and votes of a pay run, and vote, and nothing of another operation.
+An owner adds each set of inputs and rows to the table in force for the named resource, then saves and activates a new version of each table.
 
 ```json
-[{"name": "controllers-vote", "resource": "approval", "extend": true, "table": {
+[{"name": "controllers-vote", "resource": "approval", "table": {
   "inputs": [
    {"name": "of_a_pay_run", "value": {"count": {"resource": "approval_request", "where": {"all": [
      {"field": "id", "eq": {"ref": "$record.approval_request_id"}}, {"field": "operation", "eq": "release_pay_run"}]}}}},
    {"name": "controller", "value": {"count": {"resource": "controller", "where": {"field": "user_id", "eq": {"ref": "$actor.id"}}}}}],
   "rows": [{"key": "controllers-vote", "then": {"effect": "allow"}, "when": {"all": [
     {"field": "$request.action", "in": ["get", "list", "create", "delete"]}, {"field": "$input.controller", "gte": 1}, {"field": "$input.of_a_pay_run", "gte": 1}]}}]}},
- {"name": "controllers-read-requests", "resource": "approval_request", "extend": true, "table": {
+ {"name": "controllers-read-requests", "resource": "approval_request", "table": {
   "inputs": [{"name": "controller", "value": {"count": {"resource": "controller", "where": {"field": "user_id", "eq": {"ref": "$actor.id"}}}}}],
   "rows": [{"key": "controllers-read-pay-runs", "then": {"effect": "allow"}, "when": {"all": [
     {"field": "$request.action", "in": ["get", "list"]}, {"field": "$input.controller", "gte": 1}, {"field": "operation", "eq": "release_pay_run"}]}}]}}]

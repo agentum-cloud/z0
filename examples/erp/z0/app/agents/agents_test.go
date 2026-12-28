@@ -12,13 +12,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app/finance/banktest"
 )
 
 // The cases of agents: 18 an agent triages a ticket in its two modes, 20
-// an agent drafts and sends outreach by its mode and cap, and the suspend of a standing agent. Every rule is seed/agents.json, but the flow's
-// read of a user in the app's seed/identity.json (README).
+// an agent drafts and sends outreach by its mode and cap, and the suspend of a standing agent. Every rule is one that the owner of
+// the tests puts in force (erptest).
 
 func TestMain(m *testing.M) { erptest.Main(m) }
 
@@ -34,17 +34,16 @@ func admin(w *erptest.World, resource string, actions ...string) {
 	w.AddRows(resource, `{"key":"world-owner-`+resource+`","when":{"all":[{"field":"$actor.id","eq":"`+w.OwnerID()+`"},{"field":"$request.action","in":["`+strings.Join(actions, `","`)+`"]}]},"then":{"effect":"allow"}}`)
 }
 
-// assist widens erp-assistant's allowed scopes by the case's, as the owner, through the API: a static client is first-install data, so a
-// module added after it reaches the client as an admin's patch (README, "The assistant's scopes").
+// assist widens the allowed scopes of the assistant's client by the case's, as the owner, through the API (README, "The assistant's scopes").
 func assist(w *erptest.World, scopes string) {
 	w.T.Helper()
 	var id, had string
-	if err := w.Pool.QueryRow(context.Background(), `SELECT id::text, allowed_scopes FROM oauth_clients WHERE client_id = $1`, erptest.AssistantClient).Scan(&id, &had); err != nil {
+	if err := w.Pool.QueryRow(context.Background(), `SELECT id::text, allowed_scopes FROM oauth_clients WHERE client_id = $1`, w.Assistant).Scan(&id, &had); err != nil {
 		w.T.Fatal(err)
 	}
 	admin(w, "oauth_client", "get", "patch")
 	if c := w.Patch(w.Owner(), "/oauth_clients/"+id, `{"allowed_scopes":"`+had+" "+scopes+`"}`); c != 200 {
-		w.T.Fatalf("the owner widens erp-assistant: %d", c)
+		w.T.Fatalf("the owner widens the assistant: %d", c)
 	}
 }
 
@@ -55,7 +54,7 @@ func standing(w *erptest.World, name, sponsor, mode string, dailyCap int, scopes
 	return w.Standing(name, scopes), makeProfile(w, name, sponsor, mode, dailyCap)
 }
 
-// makeProfile is the owner's create of the profile of name's agent (a test actor's admin row: the owner sets the caps, which no seed can name).
+// makeProfile is the owner's create of the profile of name's agent (a test actor's admin row: the owner sets the caps).
 func makeProfile(w *erptest.World, name, sponsor, mode string, dailyCap int) string {
 	w.T.Helper()
 	ensure(w, "agent_profile", func() { admin(w, "agent_profile", "create", "get") })
@@ -142,7 +141,7 @@ func vipHolds(t *testing.T, w *erptest.World, run, kim, vip string) {
 	}
 }
 
-// TestCase18AssistantMode: an agent acting on ann's consent (erp-assistant, Via the client) reads the open tasks and proposes a category; a
+// TestCase18AssistantMode: an agent acting on ann's consent (Via the client) reads the open tasks and proposes a category; a
 // person who wrote none of the task accepts, and the flow agents-triage writes the category, acting for the agent. ann herself cannot accept
 // her agent's proposal, nor can sam, whose ticket opened the task (the task's writers). The VIP row holds through the flow: the run's write
 // of a VIP customer's ticket is refused, and a person categorizes it in person.
@@ -360,7 +359,7 @@ func TestCase20CapConcurrent(t *testing.T) {
 
 // TestCase19Suspend: a suspended agent reads, drafts and sends nothing (row agent-suspended: it cannot get its own draft, so its send is
 // 404); it cannot resume itself, nor can a staff member who is not its sponsor; its sponsor resumes it in person. In the shipped app (the
-// flow's row on user is in the seed), disabling the sponsor's user makes the flow agents-sponsor-gone suspend every active
+// flow's row on user is the ERP's), disabling the sponsor's user makes the flow agents-sponsor-gone suspend every active
 // agent the sponsor sponsors; before it lands, agent-unsponsored refuses the agent (TestCase20SponsorDisabled).
 func TestCase19Suspend(t *testing.T) {
 	t.Parallel()
@@ -463,7 +462,7 @@ func newLedger(t *testing.T, envelope, budget string) *ledger {
 	l.profile = w.Make(w.Owner(), "/agent_profiles", fmt.Sprintf(`{"user_id":%q,"sponsor_id":%q,"pay_envelope":%s,"pay_budget":%s}`, w.UserID("payer"), w.UserID("sam"), amount(envelope), amount(budget)))
 	admin(w, "bank_connection", "create", "get", "list") // the bank's address is the owner's alone (finance's README)
 	w.Make(w.Owner(), "/bank_connections", `{"name":"test bank","url":"`+l.bank.URL+`"}`)
-	// Core's approval tables take no seed (finance's README): the owner's rows let the test's actors ask and vote. The vote rows admit
+	// Core's approval tables have no row of the ERP's (finance's README): the owner's rows let the test's actors ask and vote. The vote rows admit
 	// the payer and sam's assistant too, so what refuses their votes is core's approve-person-only, not a missing row.
 	ids := `"` + strings.Join([]string{w.UserID("sam"), w.UserID("kim"), w.UserID("payer")}, `","`) + `"`
 	w.AddRows("approval_request", `{"key":"world-ask","when":{"all":[{"field":"$actor.id","in":[`+ids+`]},{"field":"$request.action","in":["create","get","list"]}]},"then":{"effect":"allow"}}`)
@@ -551,7 +550,7 @@ func TestCase19EnvelopeAndApproval(t *testing.T) {
 	t.Parallel()
 	l := newLedger(t, "1000.00", "2500.00")
 	assist(l.World, "approvals:create agent_profiles:read agent_profiles:patch")
-	helper := l.Consent("sam", "approvals:create agent_profiles:read agent_profiles:patch") // sam's assistant, Via erp-assistant
+	helper := l.Consent("sam", "approvals:create agent_profiles:read agent_profiles:patch") // sam's assistant, Via the client
 
 	huge := l.run("V0", "3000.00") // over the whole budget: a person's vote lifts the envelope, never the budget
 	r := l.ask(huge)

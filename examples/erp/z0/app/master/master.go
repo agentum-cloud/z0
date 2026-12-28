@@ -2,8 +2,8 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Package master is the master data of the ERP: the customers, the vendors and the products every other module points at, and the staff
-// members. Who may do what is seed/master.json: staff (a user with a staff_member) read and write it, in person or through an agent they
-// consented to, and approve a vendor in person; a customer (signed up through erp-shop, no staff_member) reads the products and nothing else of
+// members. Who may do what is the owners' to say. In the twenty cases staff (a user with a staff_member) read and write it, in person or through an agent they
+// consented to, and approve a vendor in person; a customer (signed up through the shop, no staff_member) reads the products and nothing else of
 // it; nobody deletes (a record others point at is kept).
 package master
 
@@ -12,9 +12,9 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 )
 
-// StaffMember makes a user staff: the master tables count the staff members of the actor (the input staff of seed/master.json). Staff join
+// StaffMember makes a user staff: the master tables count the staff members of the actor (their input staff). Staff join
 // by an owner's invitation through erp-web, as case 7 hires them, and the owner (or the hire's flow) makes the record; a customer signs up
-// through erp-shop and has none.
+// through the shop and has none.
 type StaffMember struct{ z0.Schema }
 
 // Fields: none; the record is the mark, its edge the user.

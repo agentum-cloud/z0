@@ -14,8 +14,11 @@ import (
 	"strconv"
 	"strings"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
+	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/platform"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -27,20 +30,17 @@ type Plugin struct {
 	// plugins is refused, by [New] and by [Run] (exit 2). It is also the first word of every key of Settings.
 	Name string
 	// Schemas are the plugin's resources. They join the app's list, after the app's own and before core's, so the app lists only its own. An
-	// app type that embeds one of them replaces it, and so does the same type in the app's list. The replacement keeps the plugin's name (the
+	// app type that embeds one of them replaces it, and so does the same type in the app's list. A type of one of z0's own modules is not
+	// replaced (exit 2, naming both types), but for the User of contrib/identity, which an app may extend: the module's Hook then runs before the app's. The replacement keeps the plugin's name (the
 	// type's name, so its resource's): the plugin's code finds the resource by that name and stays its owner. An app type of another name that
 	// embeds one is refused at the start, exit 2, naming the app's type and the plugin's. The plugin that declares a
-	// resource here is the maker of its seed records (see [WithSeed]) and the owner of its sealed Secrets: no other plugin is, whatever its
+	// resource here is the owner of its sealed Secrets: no other plugin is, whatever its
 	// Handler's Needs. A plugin lists its own types only: one that depends on another plugin's type does not list it, and a resource that two
 	// different plugins list (one plugin that lists a type twice is one owner) is refused at the start, exit 2, naming the resource and both.
 	Schemas []Interface
-	// Seed is the first permission tables of the plugin, as [WithSeed] takes them, and the first records of the plugin's own Schemas
-	// ({"name", "resource", "record"}: made once at the first install as the plugin's Handler). A table of a resource of Schemas is in force
-	// from the first start that serves the resource, also in an app that runs already; a table the app itself gives with WithSeed takes its
-	// place. A table of any other resource (the app's, core's, another plugin's that gives none of its own) is a draft, at the first
-	// install too. Where the plugin that declares the resource gives a table as well, the start is refused, until the app gives a whole one with
-	// WithSeed. An entry marked "extend" adds rows to whichever table is there. A table that changes in a later version of the plugin is a draft for the owners (docs/plugins.md, "The first tables of a plugin").
-	Seed []byte
+	// Rules is for z0's own modules, and no package outside z0 can name its type: leave it out. It holds the first tables of the module's
+	// Schemas, and flows that reach these alone; anything else in it is refused at the start, exit 2, naming the entry.
+	Rules platform.Rules
 	// Handler is the plugin's handler; its Name is Name. A plugin that needs no handler leaves it empty: the plugin is then only the
 	// authority of its Name. A Handler with a Func makes every successful write of Handler.Resources (of every resource when none is named)
 	// leave an [Event] in the outbox, in the transaction of the write, and delivers each to it from the running App (see [New], [Run]) at
@@ -134,11 +134,12 @@ type Plugin struct {
 	// and init, and [New]) but by check and rewrap, which run nothing of a plugin, and never by one that reads the declarations alone (ddl, migrate). An error refuses the start and names the
 	// plugin. Given by several plugins, in the order given.
 	Bind func(Host) error
-	// Start runs once after the store is open and the seeds are in force, and before the app serves or delivers a message.
+	// Start runs once after the store is open and the first tables are in force, and before the app serves or delivers a message.
 	// Its context is [App.Context]'s, so it may call [Do], and it carries the start's retry budget (a minute, not a request's 2 s): a module
 	// must not keep it for work after the start, which would get the minute too. Each transaction under it is the app's background work: at most
 	// ten minutes long (transaction_timeout, docs/schema.md "Operations: the timeouts of the role"), so a backfill longer than that is done in
-	// several transactions. An error stops the start: New and Run return it. Given by several plugins, in
+	// several transactions. An error stops the start: New and Run return it, with the plugin's name. It writes no rule and no flow (see [As]): the start
+	// of a plugin that asks for one is refused. Given by several plugins, in
 	// the order given. The start checks of the Needs of the handlers run first.
 	Start func(ctx context.Context) error
 	// SQL is the plugin's one SQL file: the functions and triggers its rules need where a Hook cannot hold them (a rule that its
@@ -176,8 +177,11 @@ type Host struct {
 // its resources, routes, settings and handler; the app writes z0.Run(schema.All, x.Plugin()). Give a Plugin to one app: its handle acts in
 // every app it is given to.
 func WithPlugin(p Plugin) (Handler, Option) {
+	if p.Rules.IsFixture() {
+		return Handler{}, plugSeed("", p.Rules.Doc(), false)
+	}
 	p.Handler.Name = p.Name
-	h, register := registerHandler(p.Handler, false)
+	h, register := registerHandler(p.Handler, false, p.Rules.Given())
 	return h, func(c *config) {
 		register(c)
 		c.pluginSchemas = append(c.pluginSchemas, p.Schemas...)
@@ -189,7 +193,7 @@ func WithPlugin(p Plugin) (Handler, Option) {
 				c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: the setting %q must begin with %q", p.Name, key, p.Name+"."))
 			}
 		}
-		opts := []Option{plugSeed(p.Name, p.Seed), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugRoutes(p.Name, p.Routes)}
+		opts := []Option{plugSeed(p.Name, p.Rules.Doc(), true), plugSettings(p.Settings...), plugLoginMethods(p.LoginMethods...), plugRoutes(p.Name, p.Routes)}
 		if p.Pages != nil || p.PagesPrefix != "" {
 			opts = append(opts, plugPages(p.PagesPrefix, pagesIn(p.Name, p.Pages), p.Session), func(c *config) { c.pages.code = p.Name })
 		} else if p.Session.Verify != nil || p.Session.Cookie != "" || p.Session.Login != "" {
@@ -212,7 +216,12 @@ func WithPlugin(p Plugin) (Handler, Option) {
 			c.binds = append(c.binds, pluginBind{p.Name, p.Bind})
 		}
 		if p.Start != nil {
-			opts = append(opts, plugStart(func(ctx context.Context) error { return p.Start(model.WithCode(ctx, p.Name)) }))
+			opts = append(opts, plugStart(func(ctx context.Context) error {
+				if err := p.Start(model.WithCode(ctx, p.Name)); err != nil {
+					return fmt.Errorf("the plugin %s: %w", p.Name, err)
+				}
+				return nil
+			}))
 		}
 		if p.Prune != nil {
 			opts = append(opts, plugPrune(p.Name, p.Prune))
@@ -220,20 +229,50 @@ func WithPlugin(p Plugin) (Handler, Option) {
 		if p.SQL != nil {
 			c.sqlOf = append(c.sqlOf, pluginSQL{p.Name, p.SQL})
 		}
-		for _, s := range p.Schemas { // a seed record of a resource is made as the plugin that declares it (WithSeed), and as no other
+		own := []string{}
+		for _, s := range p.Schemas {
 			if r, _, _ := resourceOf(s); r.Name != "" {
-				if c.seedMakers == nil {
-					c.seedMakers = map[string][]Handler{}
+				own = append(own, r.Name)
+				if !p.Rules.Grows(r.Name) {
+					c.fixed = append(c.fixed, s)
+				} else if p.Rules.Given() {
+					c.grown = append(c.grown, s)
 				}
-				if !slices.ContainsFunc(c.seedMakers[r.Name], func(m Handler) bool { return m.Name == h.Name }) { // plugins compare by name: one that lists a type twice is one owner
-					c.seedMakers[r.Name] = append(c.seedMakers[r.Name], h)
+				if c.declarers == nil {
+					c.declarers = map[string][]Handler{}
+				}
+				if !slices.ContainsFunc(c.declarers[r.Name], func(m Handler) bool { return m.Name == h.Name }) { // plugins compare by name: one that lists a type twice is one owner
+					c.declarers[r.Name] = append(c.declarers[r.Name], h)
 				}
 			}
+		}
+		if p.Rules.Given() {
+			c.given = append(c.given, givenRules{p.Name, p.Rules.Doc(), own})
 		}
 		for _, o := range opts {
 			o(c)
 		}
 	}
+}
+
+// givenRules are the rules that a module of z0 gives (Plugin.Rules): the module, the document and the resources it declares.
+type givenRules struct {
+	module string
+	doc    []byte
+	own    []string
+}
+
+// rulesFault is what the modules of z0 give beside whole tables of their own resources and flows that reach these alone.
+func (c config) rulesFault(rs []model.Resource) error {
+	ops := fl.NewOps(rs)
+	var errs []error
+	for _, g := range c.given {
+		errs = append(errs, dec.CheckRules(g.module, g.doc, g.own, func(definition any) ([]string, error) {
+			calls, others, err := ops.Names(definition)
+			return append(calls, others...), err
+		}))
+	}
+	return errors.Join(errs...)
 }
 
 // resources is [resources] of the app's schemas joined with those of the plugins (schemaList), then core's.
@@ -245,17 +284,44 @@ func (c config) resources(app []Interface) ([]model.Resource, error) {
 	if len(all) > 0 && len(c.handlers) > 0 { // the outbox, and the view of it, exist only with a handler (config.extra); no schema at all is still refused by resources
 		all = append(all, outboxMessage{})
 	}
-	return resources(all)
+	rs, err := resources(all)
+	for _, s := range c.grown { // the type of the application that took its place may have a Hook of its own, that calls the module's or not
+		m, _, _ := resourceOf(s)
+		i := slices.IndexFunc(rs, func(r model.Resource) bool { return r.Name == m.Name })
+		if i >= 0 && m.Hook != nil && replaces(app, s) {
+			rs[i].Hook = inTurn(m.Hook, rs[i].Hook)
+		}
+	}
+	return rs, err
+}
+
+// inTurn is the Hook that asks first, and then where that refuses nothing. An own Hook of a type that embeds another often calls the one it hides, and with none of
+// its own the two are one: first runs twice then, so the Hook of a type that may grow gives the same record again.
+func inTurn(first, then Hook) Hook {
+	return func(ctx context.Context, req Request, rec map[string]any) error {
+		if err := first(ctx, req, rec); err != nil {
+			return err
+		}
+		if then == nil {
+			return nil
+		}
+		return then(ctx, req, rec)
+	}
+}
+
+// replaces says that a type of app embeds that of s, and so takes its place.
+func replaces(app []Interface, s Interface) bool {
+	return slices.ContainsFunc(app, func(a Interface) bool { return embeds(reflect.TypeOf(a), reflect.TypeOf(s), map[reflect.Type]bool{}) })
 }
 
 // ownerFault is the fault of a resource that two different plugins list in their Schemas, whether or not it has a Secret field: a resource has
-// one owner, the code that opens its sealed Secrets and makes its seed records. It names each such resource and its plugins, in the order
-// the plugins were given. Plugins are compared by name (seedMakers keeps one entry for a plugin that lists a type twice).
+// one owner, the code that opens its sealed Secrets. It names each such resource and its plugins, in the order
+// the plugins were given. Plugins are compared by name (declarers keeps one entry for a plugin that lists a type twice).
 // Law: Sealed.one_owner
 func (c config) ownerFault() error {
 	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(c.seedMakers)) {
-		if hs := c.seedMakers[name]; len(hs) > 1 {
+	for _, name := range slices.Sorted(maps.Keys(c.declarers)) {
+		if hs := c.declarers[name]; len(hs) > 1 {
 			names := make([]string, len(hs))
 			for i, h := range hs {
 				names[i] = strconv.Quote(h.Name)
@@ -267,22 +333,32 @@ func (c config) ownerFault() error {
 }
 
 // renameFault is the fault of an app type that embeds a plugin's type (so replaces it, schemaList) under another resource name: a replacement
-// keeps the plugin type's name, so the plugin's code finds its resource by that name and the owners, kept by name (seedMakers), stay its plugin.
+// keeps the plugin type's name, so the plugin's code finds its resource by that name and the owners, kept by name (declarers), stay its plugin.
 // It names the app's type, the plugin's type (each without the * of a pointer), their resources and the plugin, once each. A type that gives no
-// resource is [resources]' to refuse.
+// resource is [resources]' to refuse. It is the fault too of an app type that embeds one of a module of z0's, under any name: that type is the module's own
+// (Plugin.Rules), for the tables of the module are written for it.
 // Law: Sealed.one_owner
 func (c config) renameFault(app []Interface) error {
 	var msgs []string
 	for _, a := range app {
 		ar, _, _ := resourceOf(a)
+		at := elem(reflect.TypeOf(a))
+		for _, s := range c.fixed {
+			if !replaces([]Interface{a}, s) {
+				continue
+			}
+			pr, _, _ := resourceOf(s)
+			msgs = append(msgs, fmt.Sprintf("the app's type %v embeds the type %v of the plugin %q, a module of z0: that type is the module's own, and no type of the application takes its place; if you added fields, first release a resource of your own linked to %s on your current version and copy the values to it. Only then remove the embedding type and upgrade. Run migrate lint -n 1 before applying the file, which can drop those columns",
+				at, elem(reflect.TypeOf(s)), c.declarers[pr.Name][0].Name, pr.Name))
+		}
 		for _, s := range c.pluginSchemas {
 			pr, _, _ := resourceOf(s)
-			at, pt := elem(reflect.TypeOf(a)), elem(reflect.TypeOf(s))
-			if pr.Name == "" || ar.Name == "" || ar.Name == pr.Name || !embeds(at, pt, map[reflect.Type]bool{}) {
+			pt := elem(reflect.TypeOf(s))
+			if pr.Name == "" || ar.Name == "" || ar.Name == pr.Name || !replaces([]Interface{a}, s) || slices.ContainsFunc(c.fixed, func(f Interface) bool { return elem(reflect.TypeOf(f)) == pt }) {
 				continue
 			}
 			msg := fmt.Sprintf("the app's type %v (resource %q) embeds the type %v (resource %q) of the plugin %q under another name: a type that replaces a plugin's keeps its name, so the plugin's code still finds the resource and owns it; name it %s",
-				at, ar.Name, pt, pr.Name, c.seedMakers[pr.Name][0].Name, pt.Name())
+				at, ar.Name, pt, pr.Name, c.declarers[pr.Name][0].Name, pt.Name())
 			if !slices.Contains(msgs, msg) { // a plugin that lists the type twice
 				msgs = append(msgs, msg)
 			}
@@ -301,9 +377,7 @@ func (c config) renameFault(app []Interface) error {
 func (c config) schemaList(app []Interface) []Interface {
 	all := slices.Clone(app)
 	for _, s := range c.pluginSchemas {
-		if !slices.ContainsFunc(app, func(a Interface) bool {
-			return reflect.TypeOf(a) == reflect.TypeOf(s) || embeds(reflect.TypeOf(a), reflect.TypeOf(s), map[reflect.Type]bool{})
-		}) {
+		if !replaces(app, s) && !slices.ContainsFunc(app, func(a Interface) bool { return reflect.TypeOf(a) == reflect.TypeOf(s) }) {
 			all = append(all, s)
 		}
 	}

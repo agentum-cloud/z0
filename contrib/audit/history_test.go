@@ -294,19 +294,34 @@ func TestARefusedWriteAndARolledBackBatchLeaveNoRow(t *testing.T) {
 	if c, b, _ := g.call("POST", "/batch", `{"operations":[{"resource":"decisions","op":"create","body":{"name":"batch"}},{"resource":"decisions","op":"create","body":{"name":"batch"}}]}`, "Idempotency-Key", "k1"); c < 400 {
 		t.Errorf("the batch with a duplicate: %d %s", c, b)
 	}
-	boom := errors.New("boom")
+	if err := z0.Do(g.app.Context(t.Context()), z0.As(ann), func(tx z0.Tx) error { // code writes no rule, whoever it acts as
+		_, err := tx.Create("decision", map[string]any{"name": "undone"})
+		return err
+	}); !errors.Is(err, z0.ErrForbidden) {
+		t.Fatalf("the Do: %v", err)
+	}
+	undo := errors.New("undo the note")
+	var note string
 	if err := z0.Do(g.app.Context(t.Context()), z0.As(ann), func(tx z0.Tx) error {
-		if _, err := tx.Create("decision", map[string]any{"name": "undone"}); err != nil {
+		rec, err := tx.Create("note", map[string]any{"title": "undone"})
+		if err != nil {
 			return err
 		}
-		return boom
-	}); !errors.Is(err, boom) {
-		t.Fatalf("the Do: %v", err)
+		note = rec["id"].(string)
+		return undo
+	}); !errors.Is(err, undo) || note == "" {
+		t.Fatalf("the Do after the create: %v", err)
+	}
+	if rows := g.history("note", note); len(rows) != 0 {
+		t.Errorf("the rolled-back note left %v", rows)
 	}
 	if after := g.rowsOfCore(); after != before {
 		t.Errorf("the trail has %d rows of decision and flow, it had %d", after, before)
 	}
 	var n int
+	if err := g.pool.QueryRow(t.Context(), `SELECT count(*) FROM notes WHERE id=$1`, note).Scan(&n); err != nil || n != 0 {
+		t.Errorf("%d notes stayed (%v)", n, err)
+	}
 	if err := g.pool.QueryRow(t.Context(), `SELECT count(*) FROM decisions WHERE name IN ('batch', 'undone')`).Scan(&n); err != nil || n != 0 {
 		t.Errorf("%d records of the rolled-back writes stayed (%v)", n, err)
 	}

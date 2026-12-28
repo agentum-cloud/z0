@@ -4,15 +4,15 @@
 // A rule as a person reads it (logic/words.ts): one sentence for each row, with what the inputs it counts are under it; and the difference between two
 // versions of it, which is what is asked before one takes the place of the other.
 import { Ban, Check, Footprints, ListChecks } from 'lucide-react'
-import { Fragment, type ReactNode, createElement, useMemo, useSyncExternalStore } from 'react'
+import { Fragment, type ReactNode, createElement, use, useMemo, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import type { RuleChange } from '../logic/actions'
 import { type Names, useNames } from '../logic/actors'
 import { manyOf, useCatalogue, useFieldsOf } from '../logic/catalogue'
+import { FactsContext, manyIn, oneOf } from '../logic/facts'
 import { changeOfFlow } from '../logic/flow-change'
 import { useFlowTerms } from '../logic/flow-read'
-import { spaced } from '../logic/fields'
 import { type TableChange, changeOf, idsOfChange, idsOfTable, notesOfChange, once, pairOf, pairOfRest } from '../logic/rule'
 import { type Pair, type Shown, isVague, shownOf } from '../logic/shown'
 import { type IdPart, type Note, type Part, type Phrase, type RowWords, type TableWords, type Terms, plain, tableWords } from '../logic/words'
@@ -78,6 +78,7 @@ const NONE: readonly never[] = []
 function useTerms(resource: string | undefined, tables: readonly unknown[]): Terms | undefined {
   const wanted = tables.length > 0
   const catalogue = useCatalogue(wanted)
+  const facts = use(FactsContext)
   // (the resources that it counts have labels too)
   const named = useMemo(() => {
     if (catalogue === undefined || catalogue === 'failed') return NONE
@@ -89,13 +90,14 @@ function useTerms(resource: string | undefined, tables: readonly unknown[]): Ter
     if (!wanted || catalogue === undefined || fields === undefined) return undefined
     const of = (name: string) => (catalogue === 'failed' ? undefined : catalogue.resources.get(name))
     return {
-      one: resource === undefined ? undefined : spaced(resource),
+      one: resource === undefined ? undefined : oneOf(facts, resource),
+      oneOf: (name) => oneOf(facts, name),
       fieldsOf: (name) => fields.get(name) ?? NONE,
-      many: (name) => manyOf(catalogue, name),
+      many: (name) => manyIn(facts, name, manyOf(catalogue, name)),
       listOf: (name) => of(name)?.path,
       acts: (name) => of(name)?.actor === true,
     }
-  }, [catalogue, fields, resource, wanted])
+  }, [catalogue, facts, fields, resource, wanted])
 }
 
 const Bars = () => (

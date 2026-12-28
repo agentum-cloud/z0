@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"unicode/utf8"
@@ -21,6 +22,35 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
+var ownClientID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
+
+// WithOwnClient is [WithPagesClient] for the application's own pages. At start the
+// provider makes their public client once, invitation only, with PKCE, the scope
+// openid and a person ceiling. It leaves a changed or soft-deleted client alone. After erasure it makes the client again.
+func WithOwnClient(clientID string) Option {
+	return func(o *options) { o.pagesClient, o.ownClient = clientID, true }
+}
+
+// makeOwnClient asks for a create only if the id has never been used. The lookup
+// includes deleted rows. A concurrent first start retries on the same snapshot
+// boundary as the insert, and sees the other replica's row on its next try.
+func (m *Identity) makeOwnClient(ctx context.Context) error {
+	return z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
+		id := m.opt.pagesClient
+		var exists bool
+		if err := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM oauth_clients WHERE client_id=$1)`, id).Scan(&exists); err != nil || exists {
+			return err
+		}
+		_, _, err := tx.CreateIfAbsentOn("oauth_client", "client_id", map[string]any{
+			"client_id": id, "source": sourceStatic, "name": m.appName(),
+			"redirect_uris": []any{m.cfg.Issuer + m.opt.prefix}, "signup_mode": signupModeInvitationOnly,
+			"allowed_scopes": "openid", "kind_ceiling": string(z0.KindPerson), "trusted": false,
+			"token_endpoint_auth_method": authNone, "pkce_required": true,
+		})
+		return err
+	})
+}
+
 // The auth methods of a client at the token endpoint.
 const (
 	authNone  = "none"
@@ -28,7 +58,7 @@ const (
 	authPost  = "client_secret_post"
 )
 
-// The sources of a client: a static one is a seed record of the deploy ({"name", "resource": "oauth_client", "record"} of z0.WithSeed, made once at the first install) and is the only one the consent page presents as
+// The sources of a client: a static one is made by the provider and is the only one the consent page presents as
 // the deploy's; an api one is created through the API by a person, an agent or a service (the Hook writes it, never the request); a dynamic one is
 // registered by the client itself (POST /register). The consent page says that every client but a static one made itself known.
 const (
@@ -41,7 +71,7 @@ const (
 const maxRedirects = 10
 
 // The sign-up modes of a client (its field signup_mode): what an outside sign-in or an invitation may do through the client. closed admits neither,
-// invitation_only admits an accepted invitation, open admits that and a sign-up. An admin (or the deploy, by the `signup_mode` of a seed record) picks one
+// invitation_only admits an accepted invitation, open admits that and a sign-up. An admin picks one
 // for each client, and one they make without it is invitation_only: whoever comes in is somebody the rows of invitation let a person invite. Nothing but
 // an admin's word is ever open. A registered (dynamic) client has none (NULL), which admits nothing.
 const (
@@ -106,7 +136,7 @@ func (o OAuthClient) Fields() []z0.Field {
 }
 
 // Edges: actor is the user a machine acts as (the column actor_id): a client with one signs in as itself (client_credentials) and has no redirect
-// address. Set by the handler's own write (a seed record) or an admin's create; a registrant's rows leave it out. It is a restrict, not a cascade: a
+// address. Set by the handler's own write or an admin's create; a registrant's rows leave it out. It is a restrict, not a cascade: a
 // delete of the user is refused 409 referenced while a live machine client acts as them (a machine does not go with a person; the client is deleted
 // first).
 func (OAuthClient) Edges() []z0.Edge {
@@ -132,7 +162,7 @@ func (o OAuthClient) Hook() z0.Hook {
 			return errors.New("a registration makes the one dynamic client it was given")
 		}
 		create := req.Op == z0.OpCreate
-		operated := req.Handler == handlerName // the handler's own write (a static client, a seed record of the first install): the values only it gives are its word
+		operated := req.Handler == handlerName // the handler's own write (a static client): the values only it gives are its word
 		if operated && (registering || create && (rec["client_id"] == nil || !same(rec["source"], sourceStatic))) {
 			return errors.New("the module makes a static client with the id it gives")
 		}
@@ -141,9 +171,9 @@ func (o OAuthClient) Hook() z0.Hook {
 		if !create && !same(req.Old["token_endpoint_auth_method"], rec["token_endpoint_auth_method"]) {
 			return errors.New("the member token_endpoint_auth_method of a client does not change")
 		}
-		if create && !registering && !operated { // POST /register chose the id and the source, the module made them for a static client (a seed record)
+		if create && !registering && !operated { // POST /register chose the id and the source, the module made them for a static client
 			rec["client_id"] = randomID(24)
-			rec["source"] = sourceAPI // whatever the body says: static is the module's alone (a seed record), dynamic is made by POST /register
+			rec["source"] = sourceAPI // whatever the body says: static is the module's alone, dynamic is made by POST /register
 		}
 		// One that an admin or the deploy makes without a mode is by invitation. That is no Default of the field: a replace that leaves the mode out would
 		// take it too, and open a closed client to invitations by a word nobody said. A replace leaves none then, and a client that registered itself has none,

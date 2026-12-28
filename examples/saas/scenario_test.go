@@ -27,6 +27,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 	"github.com/agentum-cloud/z0/examples/saas/z0/schema"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -104,8 +105,18 @@ type world struct {
 	hdr    map[string]string // headers added to every request (Accept for the hypermedia type, Idempotency-Key)
 }
 
-// newWorld starts the app on the seed; a variant adds an option made from the world (row 16 adds a handler that leaks).
-func newWorld(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *world {
+// newWorld starts the app, whose owner puts these rules in force; a variant adds an option made from the world (row 16 adds a handler that leaks).
+func newWorld(t *testing.T, rules []byte, variants ...func(*world) z0.Option) *world {
+	t.Helper()
+	w, err := opened(t, rules, variants...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return w
+}
+
+// opened is newWorld with what the requests of the owner met: the first of them that was refused.
+func opened(t *testing.T, rules []byte, variants ...func(*world) z0.Option) (*world, error) {
 	t.Helper()
 	pool := postgres(t)
 	w := &world{t: t, pool: pool, mail: &mailbox{}, tok: map[string]string{}, uid: map[string]string{}, failed: map[string]string{}}
@@ -121,12 +132,28 @@ func newWorld(t *testing.T, seed []byte, variants ...func(*world) z0.Option) *wo
 	}
 	t.Cleanup(id.Close)
 	auditPlugin := audit.Plugin(audit.Of(schema.All))
-	w.app, err = z0.New(schema.All, slices.Concat([]z0.Option{id.Plugin(), auditPlugin}, opts, []z0.Option{z0.WithPool(pool), z0.WithSeed(seed), z0.WithAuth(resource, id.Verify, id.Issuer())}, kek())...)
+	w.app, err = z0.New(schema.All, slices.Concat([]z0.Option{id.Plugin(), auditPlugin}, opts, []z0.Option{z0.WithPool(pool), z0.WithAuth(resource, id.Verify, id.Issuer())}, kek())...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(w.app.Close)
-	return w
+	w.owner()
+	return w, ownertest.PutInForce(w.app, ownertest.Bearer(w.tok["owner"]), rules)
+}
+
+// owner signs in the owner the deploy declares (Z0_OWNER), whose account the start made: flows and tables are the owner's.
+func (w *world) owner() {
+	const email = "owner@example.com"
+	code, out, _ := w.send("", "POST", "/auth/otp", fmt.Sprintf(`{"email":%q,"purpose":"reset"}`, email), "")
+	if code != 202 {
+		w.t.Fatalf("owner: request the code: %d %s", code, out)
+	}
+	body := fmt.Sprintf(`{"challenge":%q,"email":%q,"purpose":"reset","code":%q,"password":"correct horse battery staple"}`, field(out, "challenge"), email, w.mail.code(w.t, email, "reset"))
+	code, out, _ = w.send("", "POST", "/auth/otp/verify", body, "")
+	if code != 200 {
+		w.t.Fatalf("owner: prove the address: %d %s", code, out)
+	}
+	w.tok["owner"] = field(out, "access_token")
 }
 
 // send is one HTTP request as a bearer token ("" for none).
@@ -392,7 +419,7 @@ func (w *world) run() {
 
 func TestScenario(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, seed)
+	w := newWorld(t, rules)
 	w.run()
 	for _, n := range w.notes {
 		t.Log(n)
@@ -402,12 +429,12 @@ func TestScenario(t *testing.T) {
 	}
 }
 
-// without is the seed with the row of "table/row" removed.
+// without is the rules with the row of "table/row" removed.
 func without(t *testing.T, which string) []byte {
 	t.Helper()
 	table, row, _ := strings.Cut(which, "/")
 	var all []map[string]any
-	if err := json.Unmarshal(seed, &all); err != nil {
+	if err := json.Unmarshal(rules, &all); err != nil {
 		t.Fatal(err)
 	}
 	n := 0
@@ -467,12 +494,12 @@ func TestEveryRowGroupMatters(t *testing.T) {
 	}
 }
 
-// withoutAtom is the seed with one condition removed: the one on field, in the row or the input named "table/key".
+// withoutAtom is the rules with one condition removed: the one on field, in the row or the input named "table/key".
 func withoutAtom(t *testing.T, which, field string) []byte {
 	t.Helper()
 	table, key, _ := strings.Cut(which, "/")
 	var all []map[string]any
-	if err := json.Unmarshal(seed, &all); err != nil {
+	if err := json.Unmarshal(rules, &all); err != nil {
 		t.Fatal(err)
 	}
 	n := 0

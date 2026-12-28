@@ -64,10 +64,12 @@
 {{if .SelfRegistered}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
 <p id="self_registered" class="note">This application registered itself with this service: nobody has checked who made it.</p>{{else}}<p><b>{{.Client}}</b> asks to {{.Acts}}.</p>
 <p id="added_here" class="muted">Whoever runs {{app}} added this application.</p>{{end}}{{if .LocalOnly}}
-<p id="local_only" class="note">It returns only to an address on this device, so another program on this device could pose as this application.</p>{{end}}{{if .SelfRegistered}}
+<p id="local_only" class="note">Another program on this device could pose as this one. Allow it only if you expected this page now. Never send anybody the address you come to after Allow.</p>{{end}}{{if .SelfRegistered}}
 <p id="client_name">It calls itself <i>{{.Client}}</i>.</p>{{end}}
-<p>It asks for:</p><ul>{{range .Scopes}}<li>{{.}}</li>{{end}}</ul>{{if .Reaches}}
+<p>It asks for:</p><ul id="asks">{{range .Scopes}}<li>{{.}}</li>{{end}}</ul>{{with .Limit}}
+<p id="limit">{{.}}</p>{{end}}{{if .Reaches}}
 <p id="reaches">It reaches what you can reach in {{app}}, also what others made.</p>{{end}}
+<details id="exact"><summary>The exact names</summary><ul>{{range $i, $names := .Names}}<li>{{index $.Scopes $i}}: <code>{{$names}}</code></li>{{end}}</ul></details>
 <p>For: {{range .Audience}}<code>{{.}}</code> {{end}}</p>
 <p id="redirect_host">When you decide, you are sent to <code>{{.RedirectHost}}</code>.</p>
 <p id="lifetime" class="muted">{{.Lifetime}}</p>

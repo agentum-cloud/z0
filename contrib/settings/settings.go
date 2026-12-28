@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The statuses of an override. Core reads and writes active and out_of_bounds; inactive is the Default alone, which the Hook always replaces.
@@ -43,7 +44,7 @@ func (Setting) Fields() []z0.Field {
 }
 
 // firstTable is the first permission table of the resource: the owners read the settings and change them, and nobody else does either. An
-// application widens it by an entry of its seed marked "extend", or gives a table of its own.
+// owner changes it in the running application.
 //   - owners-read: a program of an owner's may look too. A Redacted value is shown to nobody until a row of the application says to whom.
 //   - owners-change: an owner in person, for a setting can open the sign-up or shorten a login; no key and no agent of theirs. The two keys that erase data
 //     for good are left out: such a change is for two people (examples/settings-approval).
@@ -56,7 +57,7 @@ const firstTable = `[{"name":"setting","resource":"setting","table":{"hit":"PRIO
 // Plugin is what an app gives z0.Run, z0.Run(schema.All, settings.Plugin()): the resource [Setting], which core reads as the store of the
 // overrides, with its first permission table. It keeps no handle: its handler writes nothing as itself.
 func Plugin() z0.Option {
-	_, o := z0.WithPlugin(z0.Plugin{Name: "settings", Schemas: []z0.Interface{Setting{}}, Seed: []byte(firstTable), SettingsResource: "settings"})
+	_, o := z0.WithPlugin(z0.Plugin{Name: "settings", Schemas: []z0.Interface{Setting{}}, Rules: platform.Of([]byte(firstTable)), SettingsResource: "settings"})
 	return o
 }
 

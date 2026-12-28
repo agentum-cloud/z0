@@ -1372,6 +1372,11 @@
             "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md.",
             "x-z0-kind": "json"
           },
+          "template": {
+            "description": "The ready-made rule the table was made from, with every answer; {} where the table was sent whole. A version from before this was kept has none. What counts is the table. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "x-z0-kind": "json"
+          },
           "updated_at": {
             "format": "date-time",
             "readOnly": true,
@@ -1452,6 +1457,11 @@
             "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md.",
             "x-z0-kind": "json"
           },
+          "template": {
+            "description": "The ready-made rule the table was made from, with every answer; {} where the table was sent whole. A version from before this was kept has none. What counts is the table. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
+            "x-z0-kind": "json"
+          },
           "updated_at": {
             "format": "date-time",
             "readOnly": true,
@@ -1501,6 +1511,11 @@
           },
           "table": {
             "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
+            "x-z0-kind": "json"
+          },
+          "template": {
+            "description": "The ready-made rule the table was made from, with every answer; {} where the table was sent whole. A version from before this was kept has none. What counts is the table. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
             "x-z0-kind": "json"
           },
           "warnings": {
@@ -1558,6 +1573,11 @@
           "table": {
             "$ref": "#/components/schemas/z0_decision_table",
             "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md.",
+            "x-z0-kind": "json"
+          },
+          "template": {
+            "description": "The ready-made rule the table was made from, with every answer; {} where the table was sent whole. A version from before this was kept has none. What counts is the table. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
+            "readOnly": true,
             "x-z0-kind": "json"
           },
           "updated_at": {
@@ -6021,6 +6041,21 @@
       },
       "z0_decision_table": {
         "additionalProperties": false,
+        "anyOf": [
+          {
+            "required": [
+              "hit",
+              "outputs",
+              "rows"
+            ]
+          },
+          {
+            "maxProperties": 1,
+            "required": [
+              "template"
+            ]
+          }
+        ],
         "description": "A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. In a permission table the when of a row nests all, any and not at most 2 deep, as {\"all\": [\u003ca\u003e, {\"any\": [\u003cb\u003e, \u003cc\u003e]}]}, and 1 where the row lists fields: what needs more is two rows. The where of an input nests at most 3 deep. docs/policy.md has the whole grammar.",
         "properties": {
           "default": {
@@ -6146,13 +6181,12 @@
               "type": "object"
             },
             "type": "array"
+          },
+          "template": {
+            "description": "of a create alone, in the place of everything else: a ready-made rule by its name and answers, of which the save writes the whole table",
+            "type": "object"
           }
         },
-        "required": [
-          "hit",
-          "outputs",
-          "rows"
-        ],
         "type": "object"
       },
       "z0_document": {

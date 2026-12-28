@@ -4,6 +4,7 @@
 // What the config of the page says of the app that a screen far from the root asks for: its name, its own resources, and those of them that
 // nobody may use yet, or not this person, which the server names to nobody but whoever may write their rules (closedFor of contrib/ui/menu.go).
 import { createContext } from 'react'
+import { spaced, words } from './fields'
 
 /** A resource of the app's own, and its list. */
 export interface Own {
@@ -26,12 +27,14 @@ export interface Facts {
   /** Those that have no rule in force, and those whose rule in force does not let this person list them: both for whoever may write a rule. */
   readonly closed: readonly Own[]
   readonly shut: readonly Own[]
+  /** What the menu calls a list and one record of it, by the resource: what this person is told of, the system's too. */
+  readonly called: ReadonlyMap<string, { readonly label: string; readonly one: string }>
 }
 
 /** Where the documents of a release are: each page as it was when that was made. */
 export const docsOf = (release = 'main'): string => `https://github.com/agentum-cloud/z0/blob/${release}/docs/`
 
-export const FactsContext = createContext<Facts>({ name: '', docs: docsOf(), unknown: false, own: [], closed: [], shut: [] })
+export const FactsContext = createContext<Facts>({ name: '', docs: docsOf(), unknown: false, own: [], closed: [], shut: [], called: new Map() })
 
 /** Every resource of the app's own that this person is told of. */
 export const allOf = ({ own, closed, shut }: Facts): readonly Own[] => [...own, ...closed, ...shut]
@@ -41,3 +44,15 @@ export const closedAt = ({ closed }: Facts, path: string): Own | undefined => cl
 
 /** The page on which the rule of a resource is chosen. */
 export const choiceOfRule = (resource: string): string => `/decisions/new?${new URLSearchParams({ resource }).toString()}`
+
+/** What the menu calls the list of a resource: the title of its rule. Its name in words, where this person is told of no such list. */
+export const titleOf = ({ called }: Facts, resource: string): string => called.get(resource)?.label ?? words(resource)
+
+/** What one record of it is called in a sentence. */
+export const oneOf = ({ called }: Facts, resource: string): string => called.get(resource)?.one ?? spaced(resource)
+
+/** What its records are called together in a sentence: `many`, the words of its name, or in quotation marks a title that the application gave in place of it. */
+export function manyIn({ called }: Facts, resource: string, many: string): string {
+  const title = called.get(resource)?.label
+  return title === undefined || title.toLocaleLowerCase() === many.toLocaleLowerCase() ? many : `“${title}”`
+}

@@ -18,7 +18,7 @@ import (
 	"github.com/agentum-cloud/z0/contrib/ui/theme"
 )
 
-// Scope is the word the shipped rows ([Seed]) test: a token that carries it may write a theme and the pointer to the one in force. A
+// Scope is the word the shipped rows ([WithThemes]) test: a token that carries it may write a theme and the pointer to the one in force. A
 // person and an agent hold it alike; the kind of the caller is recorded with each write (the outbox row, Via), and the same Hook judges both.
 const Scope = "ui:theme"
 
@@ -72,7 +72,7 @@ func author(req z0.Request) (kind, via string) {
 // Immutable: a theme is never edited; a change is a new theme and the pointer moves to it.
 func (UITheme) Immutable() bool { return true }
 
-// Scopes declares [Scope], which no operation of the theme names and the rows of [Seed] test.
+// Scopes declares [Scope], which no operation of the theme names and the rows of [WithThemes] test.
 func (UITheme) Scopes() []string { return []string{Scope} }
 
 // UIAppearance is the pointer to the theme in force: at most one live record for the application. Move it with a PATCH (the rollback is a
@@ -133,12 +133,6 @@ func (t UITheme) checkBase() (theme.Theme, error) {
 
 //go:embed seed.json
 var seed []byte
-
-// Seed returns the first permission tables of the two resources, for z0.WithSeed: a signed-in caller reads them; a person and an agent
-// that hold [Scope] create and delete a theme and write the pointer (the theme the pointer names cannot be deleted: 409); a create is
-// denied (403) while 50 live themes exist, the application's row (an immutable theme is never edited, so a loop would fill the store). An application that gives no seed
-// has both resources closed; one that wants other rows writes its own tables and does not give this one.
-func Seed() []byte { return slices.Clone(seed) }
 
 // Hook checks the tokens of a new theme and fills warnings. A delete is not judged here (the permission table does, and the edge keeps a
 // theme in force).

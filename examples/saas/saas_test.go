@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"log/slog"
 	"net/url"
 	"os"
@@ -16,11 +17,11 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
-	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 	"github.com/agentum-cloud/z0/examples/saas/z0/schema"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -90,31 +91,28 @@ func postgres(t *testing.T) *pgxpool.Pool {
 	return pool
 }
 
-// start puts the tables of seed in force at a first start, as the app does (the identity module started on the database, its handler in the
-// options), and returns what the start answered.
-func start(t *testing.T, seed []byte) error {
-	t.Helper()
-	pool := postgres(t)
-	id, err := identity.New(context.Background(), nil, identity.Config{Prefix: "/auth", Resource: "http://localhost:8080", SignupOpen: true})
-	if err != nil {
+// rules is who may do what, as the owner of these tests puts it in force: the app's own resources, and the users, whose table takes the place of identity's: here
+// people see the name and the address of whoever shares an org with them, and the owner of the deployment sees nobody.
+//
+//go:embed testdata/rules.json
+var rules []byte
+
+// TestTheAppStartsClosed: until the owner has put a rule in force, somebody who signed up makes no org and reads nothing. The save of a version and its activation
+// check every table against the schema (an unknown field, a wrong kind), so an error of them is a table the app cannot run with.
+func TestTheAppStartsClosed(t *testing.T) {
+	t.Parallel()
+	w, _ := opened(t, []byte(`[]`))
+	w.signup("ann")
+	w.refused("closed", "ann", "POST", "/orgs", `{"name":"Acme"}`, 403, "")
+	for _, path := range []string{"/orgs", "/members", "/departments", "/positions", "/docs", "/notes", "/users"} {
+		w.refused("closed", "ann", "GET", path, "", 403, "")
+	}
+	if err := ownertest.PutInForce(w.app, ownertest.Bearer(w.tok["owner"]), rules); err != nil {
 		t.Fatal(err)
 	}
-	defer id.Close()
-	auditPlugin := audit.Plugin(audit.Of(schema.All))
-	_, mailPlugin := mail.New(func(context.Context, mail.Message) error { return nil })
-	app, err := z0.New(schema.All, append([]z0.Option{id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed)}, kek()...)...)
-	if err == nil {
-		app.Close()
-	}
-	return err
-}
-
-// TestTheStartJudgesTheTables: seed.json is put in force at the first start, which checks every table against the schema (an unknown field,
-// a wrong kind, a read no index narrows): an error here is a table the app cannot run with.
-func TestTheStartJudgesTheTables(t *testing.T) {
-	t.Parallel()
-	if err := start(t, seed); err != nil {
-		t.Fatalf("the start refuses seed.json: %v", err)
+	w.create("closed", "ann", "/orgs", `{"name":"Acme"}`)
+	if w.failed["closed"] != "" {
+		t.Error(w.failed["closed"])
 	}
 }
 
@@ -140,7 +138,7 @@ func TestTheMailOfASeatIsTheAppsOwn(t *testing.T) {
 	}
 }
 
-// probe is a table of one row and one input on a resource, as the app would save it: the answer of the start is what V1 to V3 record.
+// probe is a table of one row and one input on a resource, as the app would save it: the answer of the save is what V1 to V3 record.
 func probe(resource, input, when string) []byte {
 	return []byte(`[{"name":"probe","resource":"` + resource + `","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},` +
 		`"inputs":[` + input + `],"rows":[{"key":"r","then":{"effect":"allow"},"when":` + when + `}]}}]`)
@@ -150,7 +148,7 @@ func probe(resource, input, when string) []byte {
 func TestV1V2V3(t *testing.T) {
 	t.Parallel()
 	ids := `{"name":"x","value":{"values":{"resource":"member","field":"org_id","where":{"all":[{"field":"user_id","eq":{"ref":"$actor.id"}}]}}}}`
-	for name, seed := range map[string][]byte{
+	for name, table := range map[string][]byte{
 		// V1: a values input over member whose where has user_id eq $actor.id: is the read narrowed (no unindexed_read)?
 		"V1": probe("doc", ids, `{"field":"org_id","in":{"ref":"$input.x"}}`),
 		// V1c: the control of V1: seat is no index, so the same read narrowed by seat alone must be told (to see that a warning would show)
@@ -162,7 +160,10 @@ func TestV1V2V3(t *testing.T) {
 		// V3: audit.record_id (a String) in a list of ids
 		"V3": probe("audit", ids, `{"field":"record_id","in":{"ref":"$input.x"}}`),
 	} {
-		t.Run(name, func(t *testing.T) { t.Logf("%s: %v", name, start(t, seed)) })
+		t.Run(name, func(t *testing.T) {
+			_, err := opened(t, table)
+			t.Logf("%s: %v", name, err)
+		})
 	}
 }
 
@@ -187,7 +188,7 @@ func TestTheTrailIsWhole(t *testing.T) {
 	old := slog.Default()
 	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
 	t.Cleanup(func() { slog.SetDefault(old) })
-	w := newWorld(t, seed)
+	w := newWorld(t, rules)
 	if strings.Contains(log.String(), "audit") {
 		t.Errorf("the start speaks of the trail: %s", log.String())
 	}

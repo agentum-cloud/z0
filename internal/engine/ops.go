@@ -140,7 +140,7 @@ func match(ctx context.Context, tx model.Tx, r model.Resource, h model.OutboxHan
 		or := r.Peers[o.Resource]
 		o.Old, o.New = model.Hide(or, o.Old), model.Hide(or, o.New)
 	}
-	tags = h.Match(model.WithHooked(model.WithCode(ctx, h.Name), &model.Hooked{Reader: hr}), req) // the handler's plugin's code
+	tags = h.Match(model.WithHooked(model.WithCode(ByItself(ctx), h.Name), &model.Hooked{Reader: hr}), req) // the handler's plugin's code
 	if model.CheckTags(tags) != nil {
 		slog.ErrorContext(ctx, "z0: the Match of a handler answered a tag that cannot be stored (UTF-8 text without a NUL byte)", "handler", h.Name, "resource", r.Name, "op", req.Op)
 		return nil, &MatchFailed{h.Name}
@@ -328,6 +328,9 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 		holder.Reset() // each attempt of a retried write starts with no value
 	}
 	req := request(ctx, r, model.OpCreate)
+	if err := refusedOrigin(ctx, tx, r, req); err != nil { // a rule or a flow, by the request alone and before core's Hook; ruleScope asks of the rest
+		return nil, err
+	}
 	given := givenOf(r, rec, nil) // before the Hook
 	stamped := model.StampCreate(rec, by)
 	rec, err := runHook(ctx, tx, r, req, stamped, nil)
@@ -388,6 +391,10 @@ func OpCreate(ctx context.Context, tx model.Tx, r model.Resource, rec model.Reco
 // asked of the get scope, a deleted one of the get scope with IncludeDeleted. The rule is not asked about an absent id.
 // The rule is asked through rd, which keeps the field mask of its decision.
 func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, mk func(model.Record) (model.Record, error), rd *reader) (old, rec model.Record, ok bool, err error) {
+	req := request(ctx, r, op)
+	if err := refusedOrigin(ctx, tx, r, req); err != nil { // a rule or a flow, by the request alone: the same whether the record is there or not
+		return nil, nil, false, err
+	}
 	if op == model.OpRestore || op == model.OpErase {
 		old, ok, err = tx.Get(r.Name, id)
 	} else {
@@ -396,7 +403,6 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	if err != nil || !ok || op == model.OpErase && model.IsLive(old) { // a live record is not erased: it is not there for an erase
 		return nil, nil, false, err
 	}
-	req := request(ctx, r, op)
 	req.Old = old
 	hide := func(err error) error { // the answer to a refusal of this record: the error of target, nil for a record that is not found
 		write := req

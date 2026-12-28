@@ -52,7 +52,6 @@
 //
 // Rules are data, not Go: a table of rows for each resource, read in the transaction of every request, whether it comes over the API, a batch or MCP.
 // A resource with no table in force refuses everything. An owner puts one in force and changes it, on a screen or through the API.
-// [WithSeed] gives first ones: of a test, or where a [Need] asks for a row at the start.
 // See [rules].
 //
 // # Know who is asking

@@ -1,0 +1,6 @@
+{"name": "Notes",
+ "redirect_uris": ["http://localhost:3000/callback"],
+ "post_logout_redirect_uris": ["http://localhost:3000/"],
+ "allowed_scopes": "openid offline_access notes:list notes:create",
+ "token_endpoint_auth_method": "client_secret_basic",
+ "kind_ceiling": "person", "trusted": true, "signup_mode": "closed"}

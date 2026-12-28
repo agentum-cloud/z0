@@ -429,3 +429,58 @@ func TestARecordsTextIsDataToAnAgent(t *testing.T) {
 		t.Errorf("the instructions or the tools changed with a record:\n%s\n%s", i, tl)
 	}
 }
+
+func TestAnAgentPicksATemplateAndStops(t *testing.T) {
+	t.Parallel()
+	f := ownedApp(t, apBoth)
+	d := f.make(apAlice, "/decisions", `{"name":"bare","resource":"bare"}`)
+	ts := httptest.NewServer(f.a)
+	t.Cleanup(ts.Close)
+	cs := mcpAs(t, ts.URL, apAlice)
+	text, bad := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/decision_versions"), "control": "create", "input": map[string]any{"decision_id": d, "table": map[string]any{"template": map[string]any{"name": "owners"}}}})
+	var answer struct {
+		Status   int
+		Document struct {
+			ID       string
+			Template struct{ Name, Owners string }
+			Table    struct{ Rows []json.RawMessage }
+		}
+	}
+	if err := json.Unmarshal([]byte(text), &answer); err != nil || bad || answer.Status != 201 || answer.Document.ID == "" || answer.Document.Template.Name != "owners" || answer.Document.Template.Owners != "the_owners" || len(answer.Document.Table.Rows) == 0 {
+		t.Fatalf("the draft: %s", text)
+	}
+	if text, bad = tool(t, cs, "run", map[string]any{"href": "/decisions/" + d, "control": "activate", "input": map[string]any{"active_version_id": answer.Document.ID}, "version": 1}); !bad || !strings.Contains(text, "not offered now") {
+		t.Errorf("activate: %s", text)
+	}
+	if got := f.get(apAlice, "/decisions/"+d)["active_version_id"]; got != nil {
+		t.Errorf("in force: %v", got)
+	}
+}
+
+func TestTheViewFitsAnAnswerOfMCP(t *testing.T) {
+	t.Parallel()
+	f := ownedApp(t, apBoth)
+	ts := httptest.NewServer(f.a)
+	t.Cleanup(ts.Close)
+	cs := mcpAs(t, ts.URL, apAlice)
+	text, bad := tool(t, cs, "open", map[string]any{"href": "/catalogue.json?resource=bare&view=templates"})
+	if bad || !strings.Contains(text, `"together"`) || !strings.Contains(text, `"the_owners"`) || len(text) > 40000 {
+		t.Errorf("templates: %s", text)
+	}
+}
+
+func TestATemplateThatDoesNotFitNamesThoseThatDo(t *testing.T) {
+	t.Parallel()
+	f := ownedApp(t, apBoth)
+	d := f.make(apAlice, "/decisions", `{"name":"bare","resource":"bare"}`)
+	for choice, want := range map[string]string{
+		`{"name":"unkown"}`:                "those that fit bare: owners, own, read-own, read, together",
+		`{"name":"owners","owenrs":"all"}`: "owenrs",
+		`{"name":"owners","owners":null}`:  "owners",
+	} {
+		code, b := f.do(apAlice, "POST", "/decision_versions", `{"decision_id":"`+d+`","table":{"template":`+choice+`}}`)
+		if code != 422 || !strings.Contains(b, want) {
+			t.Errorf("%s: %d %s", choice, code, b)
+		}
+	}
+}

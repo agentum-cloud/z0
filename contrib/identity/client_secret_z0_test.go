@@ -34,7 +34,7 @@ const (
 )
 
 // newSecretRig is an app whose rows let anyone create a client (clientRows, when given, are the rows of oauth_client instead) and a person
-// write the secrets; a static client is a seed record, and its secret is made through the API like any other.
+// write the secrets; a static client's secret is made through the API like any other.
 func newSecretRig(t *testing.T, clientRows ...string) *regRig {
 	t.Helper()
 	return newSecretRigOf(t, false, clientRows...)

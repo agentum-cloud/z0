@@ -6,6 +6,7 @@ package identity
 import (
 	"cmp"
 	"context"
+	"slices"
 	"strings"
 	"unicode"
 	"unicode/utf8"
@@ -13,15 +14,33 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// scopeWords says the scopes of the provider itself in words.
+// scopeWords says the scopes of the provider itself in words. They reach nothing in the application (Page.Reaches).
 var scopeWords = map[string]string{"openid": "know who you are", "email": "see your email address", "offline_access": "stay connected when you are away"}
 
-// scopeUse is what a scope of the application lets: a phrase about the records of resource.
-type scopeUse struct{ resource, phrase string }
+// The order in which a page says what is asked: who the person is, what is read, tried and saved as a draft, and last what changes something.
+const (
+	rankWho = iota
+	rankRead
+	rankTry
+	rankDraft
+	rankStay
+	rankChange
+	rankForce
+)
+
+// scopeUse is what a scope of the application lets: a phrase about the records of resource, which is "" for the rules and the flows, for every application has
+// those and their words name nothing of it.
+type scopeUse struct {
+	resource, phrase string
+	rank             int
+}
+
+// runBy are the resources that an application is run by, as a person calls them. A rule and its versions are one thing to them, and so are a flow and its versions.
+var runBy = map[string]string{"decision": "rules", "decision_version": "rules", "flow": "flows", "flow_version": "flows"}
 
 // scopeUses are the scopes of the operations of schemas in words. A resource is called by its Comment, which is the title of its list in z0 UI, where that can
 // be one, else by its plural.
-func scopeUses(schemas []z0.Interface) (map[string]scopeUse, error) {
+func scopeUses(schemas []z0.Interface, app string) (map[string]scopeUse, error) {
 	ops, err := z0.Operations(schemas)
 	if err != nil {
 		return nil, err
@@ -34,11 +53,68 @@ func scopeUses(schemas []z0.Interface) (map[string]scopeUse, error) {
 	}
 	uses := map[string]scopeUse{}
 	for _, o := range ops {
-		if plural, _, of := strings.Cut(o.Scope, ":"); of && o.Resource != "" {
-			uses[o.Scope] = scopeUse{o.Resource, scopePhrase(o.Name, "your "+cmp.Or(titleIn(comments[o.Resource]), spaced(plural)))}
+		plural, _, of := strings.Cut(o.Scope, ":")
+		switch what, core := runBy[o.Resource]; {
+		case !of || o.Resource == "":
+		case core:
+			uses[o.Scope] = runUse(o.Name, what, app)
+		default:
+			use := scopeUse{o.Resource, scopePhrase(o.Name, "your "+cmp.Or(titleIn(comments[o.Resource]), spaced(plural))), rankChange}
+			if op := z0.Op(o.Name); op == z0.OpGet || op == z0.OpList {
+				use.rank = rankRead
+			}
+			uses[o.Scope] = use
 		}
 	}
 	return uses, nil
+}
+
+// runUse is what the operation name does to the rules or the flows of app. What is made of either counts for nothing until it is put in force, which is an
+// operation of its own.
+func runUse(name, what, app string) scopeUse {
+	switch z0.Op(name) {
+	case z0.OpGet, z0.OpList:
+		return scopeUse{"", "read the " + what + " of " + app, rankRead}
+	case z0.OpCreate:
+		return scopeUse{"", "write drafts of " + what + " for " + app, rankDraft}
+	case "evaluate":
+		return scopeUse{"", "try the " + what + " of " + app, rankTry}
+	case "activate":
+		decides := map[string]string{"rules": "who may do what in " + app, "flows": "what " + app + " does by itself"}
+		return scopeUse{"", "put " + what + " in force, which decides " + decides[what], rankForce}
+	}
+	return scopeUse{"", scopePhrase(name, "the "+what+" of "+app), rankChange}
+}
+
+// draftsAlone says that scopes let a program save rules or flows and do nothing else to them: whatever it saves waits for somebody who puts it in force.
+func (m *Identity) draftsAlone(scopes []string) string {
+	var rules, flows bool
+	for _, s := range scopes {
+		use, known := m.uses[s]
+		if !known || use.resource != "" {
+			continue
+		}
+		if use.rank > rankDraft {
+			return ""
+		}
+		if use.rank == rankDraft {
+			switch s {
+			case "flows:create", "flow_versions:create":
+				flows = true
+			case "decisions:create", "decision_versions:create":
+				rules = true
+			}
+		}
+	}
+	switch {
+	case rules && flows:
+		return "a rule or a flow"
+	case flows:
+		return "a flow"
+	case rules:
+		return "a rule"
+	}
+	return ""
 }
 
 // scopePhrase is what the operation name does to records, "your invoices": an action of the application by its name, as the button of it says.
@@ -85,32 +161,40 @@ func titleIn(comment string) string {
 	return string(unicode.ToLower(r)) + comment[n:]
 }
 
-// inWords says to who what scopes let, each thing once with its scopes behind it: "read your invoices (invoices:list invoices:read)". A scope that nothing explains
-// stays as it is, and so does one of a resource that who may not list: they are told no name that the application would not show them.
+// inWords says to who what scopes let, each thing once ("read your invoices"), what changes something last, and in names the exact scopes behind each ("invoices:list
+// invoices:read"). A scope that nothing explains stays as it is, and so does one of a resource that who may not list: they are told no name that the application
+// would not show them.
 // may keeps the answer for each resource, so that a page that says many lists asks once: a new map for each page.
-func (m *Identity) inWords(ctx context.Context, who z0.Principal, may map[string]bool, scopes []string) []string {
-	names := map[string][]string{} // the scopes of each phrase
-	var said []string              // the phrases, in the order of the scopes
+func (m *Identity) inWords(ctx context.Context, who z0.Principal, may map[string]bool, scopes []string) (says, names []string) {
+	exact, rank := map[string][]string{}, map[string]int{} // of each thing that is said
 	for _, s := range scopes {
 		phrase, known := scopeWords[s]
-		if use, ours := m.uses[s]; !known && ours {
-			if _, asked := may[use.resource]; !asked {
-				may[use.resource] = m.permits(ctx, z0.Request{Resource: use.resource, Op: z0.OpList}, who, "the name of a resource")
-			}
-			phrase, known = use.phrase, may[use.resource]
+		at := rankWho
+		if s == "offline_access" {
+			at = rankStay
 		}
 		if !known {
-			said = append(said, s)
-			continue
+			use, ours := m.uses[s]
+			if phrase, known, at = use.phrase, ours, use.rank; !ours {
+				at = rankChange
+			}
+			if use.resource != "" {
+				if _, asked := may[use.resource]; !asked {
+					may[use.resource] = m.permits(ctx, z0.Request{Resource: use.resource, Op: z0.OpList}, who, "the name of a resource")
+				}
+				known = may[use.resource]
+			}
 		}
-		if names[phrase] = append(names[phrase], s); len(names[phrase]) == 1 {
-			said = append(said, phrase)
+		if !known {
+			phrase = s // (a scope holds no space, so it is no phrase)
+		}
+		if exact[phrase] = append(exact[phrase], s); len(exact[phrase]) == 1 {
+			says, rank[phrase] = append(says, phrase), at
 		}
 	}
-	for i, phrase := range said {
-		if of := names[phrase]; of != nil { // (a scope holds no space, so none is a phrase)
-			said[i] = phrase + " (" + strings.Join(of, " ") + ")"
-		}
+	slices.SortStableFunc(says, func(a, b string) int { return cmp.Compare(rank[a], rank[b]) })
+	for _, phrase := range says {
+		names = append(names, strings.Join(slices.Compact(exact[phrase]), " "))
 	}
-	return said
+	return says, names
 }

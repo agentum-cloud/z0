@@ -1844,7 +1844,7 @@ func TestTheMembersOfFieldsAndControlsArePinned(t *testing.T) {
 		wRow("edit", "allow", patchA, `["qty","price","note"]`),
 		wRow("rest", "allow", `["update","delete","restore","pay","void"]`, ""),
 	}, ",") + `]}}]`
-	_, ts := postgresApp(t, []Interface{Dossier{}, DossierOwner{}}, WithSeed([]byte(seed)))
+	_, ts := postgresApp(t, []Interface{Dossier{}, DossierOwner{}}, FixtureTables([]byte(seed)))
 	code, _, out := hdo(t, "POST", ts.URL+"/dossiers", `{"name":"A","code":"c1","price":"12.50"}`)
 	if code != 201 {
 		t.Fatalf("create: %d %s", code, out)

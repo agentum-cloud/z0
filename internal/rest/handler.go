@@ -737,6 +737,9 @@ func (h resourceHandler) logRefusal(req *http.Request, err error) {
 		slog.InfoContext(req.Context(), "z0: refused", "resource", ref.Resource, "method", req.Method, "path", req.URL.Path,
 			"request_id", model.RequestIDFrom(req.Context()), "decision", ref.Why.Table, "row", ref.Why.Row, "code", ref.Why.Code, "version_id", ref.Why.Version)
 	}
+	if ok && ref.Asker != "" { // for whoever wrote that code, or the flow: the caller may be neither
+		slog.WarnContext(req.Context(), "z0: refused a write that no request from outside asked for", "method", req.Method, "path", req.URL.Path, "error", ref)
+	}
 	if ok && ref.Cause != nil {
 		slog.ErrorContext(req.Context(), "z0: policy error",
 			"resource", ref.Resource, "method", req.Method, "path", req.URL.Path, "error", ref.Cause)

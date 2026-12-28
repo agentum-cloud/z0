@@ -170,17 +170,13 @@ An action goes the same way. [A resource, or a value of a status](operating.md#t
 
 ### A handler needs a row
 
-A version with a `Need` that no rule in force meets does not start, and the one that runs refuses a rule for a handler it does not know:
-
-1. Release the handler with no `Needs`.
-2. An owner puts the table with its row in force.
-3. Release the `Needs`. `check` is 0 when the row is there.
+Release your handler with its `Needs`. The start and `check` warn of each missing row. The handler's write will fail until an owner
+puts a table in force that admits it. An activation that takes the row away warns too. For a handler of z0 itself an unmet need still stops all three.
 
 ### A plugin is added
 
-One release: a plugin that is new, or gains a resource, brings [the first rules](plugins.md#the-first-tables-of-a-plugin) of its own resources, and `check` counts
-them. Two when z0 is upgraded [from v0.7.0 or before](operating.md#upgrades): the upgrade alone, then the plugin. A new resource of your own takes one, and is
-closed until an owner chooses who may use it.
+A plugin's own resources start closed until an owner chooses who may use them. Only z0's own modules bring [first tables](plugins.md#the-first-tables-of-a-plugin),
+which `check` takes into account. Upgrade [from v0.7.0 or before](operating.md#upgrades) in two releases, the upgrade alone, then the module.
 
 ## The way back
 

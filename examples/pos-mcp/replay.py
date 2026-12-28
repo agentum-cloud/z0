@@ -1,4 +1,4 @@
-"""Act as an MCP client to install policy and flow, then exercise REST checkout."""
+"""Act as an MCP client that drafts policy and flow, put them in force as the owner, then exercise REST checkout."""
 
 import json
 import os
@@ -47,8 +47,12 @@ def create(process, path, body):
 
 def activate(process, path, version_id):
     # A version is immutable: the decision or the flow it belongs to is what activates it.
+    # The MCP client is an agent, so the owner does it, by a request of their own.
     parent = tool(process, "open", href=path)
-    tool(process, "run", href=path, control="activate", input={"active_version_id": version_id}, version=parent["etag"])
+    headers = {"Content-Type": "application/json", "If-Match": parent["etag"], "Pos-Owner-Key": os.environ["POS_OWNER_KEY"]}
+    body = json.dumps({"active_version_id": version_id}).encode()
+    with urlopen(Request(BASE + path + "/activate", data=body, headers=headers), timeout=10):
+        pass
 
 
 def publish(binary):
@@ -70,11 +74,11 @@ def publish(binary):
             decision = create(process, "/decisions", {"name": "pos-" + resource, "resource": resource})
             version = create(process, "/decision_versions", {"decision_id": decision["id"], "table": table})
             activate(process, "/decisions/" + decision["id"], version["id"])
-            print(f"MCP activated policy: {resource}", flush=True)
+            print(f"MCP drafted, and the owner put in force, the policy of {resource}", flush=True)
         definition = json.loads((INPUTS / "checkout.json").read_text())
         version = create(process, "/flow_versions", {"flow_id": flow_id, "definition": definition})
         activate(process, "/flows/" + flow_id, version["id"])
-        print(f"MCP activated checkout flow: {flow_id}", flush=True)
+        print(f"MCP drafted, and the owner put in force, the checkout flow {flow_id}", flush=True)
         process.stdin.close()
 
 

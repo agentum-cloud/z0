@@ -4,10 +4,10 @@ A z0 app with users, through `contrib/identity` ([docs/identity.md](../../docs/i
 the module's sign-in. `main.go` is the whole app, about 120 lines; the rules of the accounts, the keys and the mail come with the modules:
 
 - `User`: the module's user with one more column (`display_name`), by embedding `identity.User` next to `z0.Schema`.
-- `Note`: a resource whose rows (`seed.json`) read the actor (you see and change your own notes only: `e2e_test.go` checks that a second user sees none).
+- `Note`: a resource that is closed until the owner has said who may use it. "Each their own" below: you see and change your own notes only (`e2e_test.go` checks that a second user sees none).
   Each operation has its own scope (`notes:read`, `notes:list`, `notes:create`, `notes:update`, `notes:patch`, `notes:delete`), and the module takes the names of all of them when the app opens; z0 holds a key or a client's token to the scope of the operation, so no row asks for it.
 - `ui.New([]z0.Interface{Note{}}, ui.WithSession(id.Session()), ui.WithLogout("/end_session"), ui.WithAccount("/account"))`: the screens, the sign-in in front of them, the sign-out and the person's own account. `Config.Issuer`
-  turns the pages of the sign-in on and makes the app an authorization server; who may sign up is then a client's mode, so a sign-up names one, `notes`, a record of `seed.json`.
+  turns the pages of the sign-in on and makes the app an authorization server; who may sign up is then a client's mode, so a sign-up names one, which the owner makes.
 - `identity.New`, with no pool and no list of scopes: the app gives it both. Then `z0.Run` with the module's `Plugin()` and `z0.WithAuth(resource, id.Verify, id.Issuer())`. `/auth/signup`, `/auth/login`,
   `/auth/otp`, `/auth/otp/verify`, `/token` and `/revoke` are the module's routes, `POST /users/{id}/change_password` and `/users/{id}/request_email_change` its overrides of two actions of `user`; a key is core's `POST /api_keys`.
 - The `mail` plugin (`contrib/mail`) with `mail.SMTP` and the module's texts, `id.MailText("notes")`. With no `SMTP_URL` it sends to a local Mailpit, so you read the codes in a web inbox with no account anywhere. A real server is `SMTP_URL=smtps://user:password@smtp.example.com` and `MAIL_FROM="Notes <noreply@example.com>"`, from your own configuration ([contrib/mail](../../contrib/mail/README.md)).
@@ -40,8 +40,17 @@ audience of the tokens.
 B=http://localhost:8080; J='Content-Type: application/json'
 j() { python3 -c 'import sys,json; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
 
-# 1. sign up: the answer is the same whether the address is new or taken. Open http://127.0.0.1:8025: the mail to ann@example.com holds the 8-digit code
-CH=$(curl -s $B/auth/signup -H "$J" -d '{"client_id":"notes","email":"ann@example.com","password":"correct horse battery"}' | j challenge)
+# 0. a new app is closed: nobody signs up, and nobody may use a note. The owner comes in first: open http://127.0.0.1:8025, the mail to owner@example.com holds the 8-digit code
+CH=$(curl -s $B/auth/otp -H "$J" -d '{"email":"owner@example.com","purpose":"reset"}' | j challenge)
+OWNER=$(curl -s $B/auth/otp/verify -H "$J" -d '{"challenge":"'$CH'","email":"owner@example.com","purpose":"reset","code":"12345678","password":"the password of the owner"}' | j access_token)
+#    within five minutes of that: the client that people sign up through, and that it is open to anybody
+CLIENT=$(curl -s $B/oauth_clients -H "Authorization: Bearer $OWNER" -H "$J" \
+  -d '{"name":"Notes","redirect_uris":["http://localhost:3000/callback"],"allowed_scopes":"openid","signup_mode":"open"}' | j client_id)
+#    and who may use a note: open http://localhost:8080/app in Chrome or Firefox, sign in as owner@example.com, and at Notes press "Choose who may use them", pick
+#    "Each their own", press "Next: read the rule", and "Put in force…"
+
+# 1. sign up: the answer is the same whether the address is new or taken. The inbox has a mail to ann@example.com with her code
+CH=$(curl -s $B/auth/signup -H "$J" -d '{"client_id":"'$CLIENT'","email":"ann@example.com","password":"correct horse battery"}' | j challenge)
 
 # 2. prove the address with that code (this answers a login too); a login before this is a 401
 curl -s $B/auth/otp/verify -H "$J" -d '{"challenge":"'$CH'","email":"ann@example.com","purpose":"verify","code":"12345678"}'
@@ -71,11 +80,11 @@ curl -s -o /dev/null -w '%{http_code}\n' $B/notes -H "Authorization: Bearer $KEY
 Now open http://localhost:8080/app in Chrome or Firefox (Safari keeps no `Secure` cookie from `http://localhost`) and sign in as ann@example.com with the last password: the
 note made in step 3 is there, and she can change it and write another. "Your account", in the menu of her name, is where she changes the password and sets up a second factor.
 
-**The owner invites the others.** The app was started with `Z0_OWNER=owner@example.com`, so the first start made that account, with no password. On the sign-in page press "Forgot your password?", type
-that address, take the code from the inbox and choose a password. Signed in, the owner has "Users" and "Invitations" in the group "System" of the menu. A new invitation sends a mail with a link; whoever opens it
+**The owner invites the others.** The app was started with `Z0_OWNER=owner@example.com`, so the first start made that account, with no password, and step 0 gave it one ("Forgot your password?" on the sign-in page does the same).
+An invitation is accepted through the client of step 0, so tell the app which that is: stop it, and start it again with `NOTES_CLIENT=<the client_id>` beside the rest. Signed in, the owner has "Users" and "Invitations" in the group "System" of the menu. A new invitation sends a mail with a link; whoever opens it
 chooses a password and signs in. What ends or opens somebody's way in wants a sign-in of the last five minutes, so the page may ask for the password again. The rows that say so are the module's ([the first tables](../../docs/identity.md#the-first-tables)).
 
-There is no page to sign up without an invitation: steps 1 and 2 are how.
+With `NOTES_CLIENT` the sign-in page has "Create an account" too, for as long as that client is open: steps 1 and 2, on a page.
 
 A login is limited to 5 attempts per 15 minutes for one email from one address, a good login too: a sixth one is a 429 with `Retry-After`.
 
@@ -85,7 +94,7 @@ Stop it with Ctrl-C and `docker compose -p z0-identity-example down -v`.
 
 `go test -tags e2e -count=1 -v .` builds the app, starts it on a database of its own (`Z0_TEST_PG`, default `postgres://z0:z0@127.0.0.1:5464/postgres`,
 needs a PostgreSQL where it may make and drop a database; the one of `compose.yaml` is `Z0_TEST_PG=postgres://z0:z0@127.0.0.1:5480/postgres`),
-applies `z0/migrations` the way the commands above do, reads the mail from Mailpit's API (`Z0_TEST_SMTP`, default `127.0.0.1:1025`, and `Z0_TEST_MAILPIT`, default `http://127.0.0.1:8025`; `docker compose -p z0-identity-example up -d mailpit`) and checks 79 steps: sign up, the code, the proof, login,
+applies `z0/migrations` the way the commands above do, reads the mail from Mailpit's API (`Z0_TEST_SMTP`, default `127.0.0.1:1025`, and `Z0_TEST_MAILPIT`, default `http://127.0.0.1:8025`; `docker compose -p z0-identity-example up -d mailpit`) and has the owner open the app as step 0 does, and checks 79 steps: sign up, the code, the proof, login,
 a protected resource, a key on the API and on `/mcp` (initialize, `tools/list`, `open`), a key that lacks a scope or the audience of `/mcp`, a key that holds `api_keys:create` and still cannot make a key, refresh rotation,
 revoke, a forgotten password (a live session, its refresh token and the key die), a change of password with a stale session and with a fresh one, a change of address, a second user who sees none of the first one's notes. `TestMail` reads what the mails of a sign up and a reset say, and checks that no code is in the app's log. Both are skipped when no Mailpit answers, and `bin/check` (which sets `Z0_REQUIRE_MAIL`) fails instead. The first step that fails stops
 the run with a non-zero exit. `bin/check` runs it too (about 3 s; it fails when no PostgreSQL answers) and fails when the module's SQL file in the migration
@@ -107,8 +116,7 @@ example wires no `contrib/settings`, so it writes no window. A deploy that keeps
 [examples/settings-approval](../settings-approval) does, with an approval row: each key is as strong as an erase) and then does two things.
 
 **The rows.** Core's hourly pass erases as the handler `z0_retention`, judged by the rows of each table. The erase of a user takes every record
-that names it, each judged by its own table, so the row below goes into the tables of `user` and `session`, by an entry of the seed marked `extend` for each (in an app that runs
-already an owner puts the new version in force). A user who had a key, a link, a passkey, a client or a consent
+that names it, each judged by its own table, so the row below goes into the tables of `user` and `session`: an owner puts a new version of each in force. A user who had a key, a link, a passkey, a client or a consent
 also needs it in the tables of `api_key`, `login_identity`, `passkey`, `oauth_grant`, `oauth_client` and
 `oauth_client_secret`, or that user stays. The module's
 own tables of `token`, `otp`, `password`, `mfa`, `recovery` and `passkey_credential` already admit it (`with-parent`).
@@ -131,10 +139,10 @@ done
 ## Production
 
 This is a demo. Before real users: `SMTP_URL` and `MAIL_FROM` of a real mail server; `Z0_RESOURCE` and `Z0_ALLOWED_HOSTS` set to your name; TLS in front (the tokens are bearer secrets);
-`Config.TrustedProxies` behind a proxy, or every client shares one address; a timer that calls `id.Prune`; the client `notes`, which lets
+`Config.TrustedProxies` behind a proxy, or every client shares one address; a timer that calls `id.Prune`; the client of step 0, which lets
 anyone sign up and returns to `http://localhost:3000/callback`: change both; the roles of the database as in
 [docs/identity.md](../../docs/identity.md), "Operations".
 
 ## The provider through the permission tables
 
-`provider_policy_test.go` starts this example's resources with its decision tables in force (`testdata/seed.json`) and walks `/authorize`, `/login`, `/consent` and `/token` against it: who may register a client and who may consent are rows, never code. The row `admin-ends-grants` of `oauth_grant` (an administrator, by id, logged in directly) is what lets a person delete a client that others hold a consent for: a client's delete ends each of its grants as a delete of `oauth_grant`, and with no such row the delete is refused (`docs/identity.md`, "A client's delete ends its secret and every live grant of it"). It needs PostgreSQL (`Z0_TEST_PG`, default `127.0.0.1:5464`) and fails when none answers.
+`provider_policy_test.go` starts this example's resources, whose owner puts tables of its own in force in the place of the module's, and walks `/authorize`, `/login`, `/consent` and `/token` against it: who may register a client and who may consent are rows, never code. The row `admin-ends-grants` of `oauth_grant` (an administrator, by id, logged in directly) is what lets a person delete a client that others hold a consent for: a client's delete ends each of its grants as a delete of `oauth_grant`, and with no such row the delete is refused (`docs/identity.md`, "A client's delete ends its secret and every live grant of it"). It needs PostgreSQL (`Z0_TEST_PG`, default `127.0.0.1:5464`) and fails when none answers.

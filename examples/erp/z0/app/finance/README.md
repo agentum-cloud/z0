@@ -2,7 +2,7 @@
 
 The money of the ERP: receivables (`ar.go`), payables and the bank (`ap.go`), the general ledger (`gl.go`), and the module's plugin
 (`finance.go`): its one SQL file `finance.sql`, which every writer obeys, and the handler `finance` that sends a released payment or payroll
-run to the bank. Who may do what, and the four flows, are `seed/finance.json`. `banktest` is the fake bank of the tests.
+run to the bank. Who may do what, and the four flows, are what the owners put in force. `banktest` is the fake bank of the tests.
 
 ## Measures (2026-12-20)
 
@@ -14,13 +14,13 @@ Wall times are one run of `go test -v ./z0/app/finance/... ./z0/app/payroll/...`
 | logic Go (the four Hooks, the journal helper of `ar.go` and `postedBy` of `gl.go`; function lines) | 110 |
 | integration Go (`finance.go`: the plugin, the bank handler) | 142 |
 | SQL (`finance.sql`) | 132 |
-| seed JSON (`seed/finance.json`) | 130 |
+| rules and flows, JSON | 130 |
 | tests (`*_test.go`) and the fake bank (`banktest`) | 1360 and 79 |
 
-`seed/finance.json`: 15 tables, 75 rows (22 deny), 4 flows. Finance's own are 56 rows (11 deny). The rest are other modules' rows appended to
-finance's entries: 11 for ops's order-to-cash and match (5 deny: `ops-po-unmatched`, `ops-receiver-approves`, `ops-po-bill-unlinked`,
+They are 15 tables, 75 rows (22 deny), 4 flows. Finance's own are 56 rows (11 deny). The rest are other modules' rows on
+finance's tables: 11 for ops's order-to-cash and match (5 deny: `ops-po-unmatched`, `ops-receiver-approves`, `ops-po-bill-unlinked`,
 `run-invoice-kept`, `run-invoice-lines-kept`; ops README), and 8 of agents on `payment_run` (6 deny, `agents-*`; agents README). No
-warning was logged at the start.
+save warned.
 
 | Case | Verdict | Flows and rows | Tests, wall time |
 |---|---|---|---|
@@ -58,7 +58,7 @@ warning was logged at the start.
   list step starts no run, so the close by a list would be a schedule plus an `each` over the periods due, with the dates it already ran
   kept apart; the `at` trigger is one run for each period at its date, kept by the engine.
 - **The bank.** Its address is the record `bank_connection{url}`, which only the owner writes and staff neither write nor read (403). The
-  seed names nobody; the owner puts in force the row that names them. The handler sends only while there is exactly one connection (two
+  ERP's rules name nobody; the owner puts in force the row that names them. The handler sends only while there is exactly one connection (two
   is no choice it makes). The transfer's idempotency key is the record's id. When the first answer is lost, the redelivery under the same
   key makes one transfer from two posts. The handler's client never follows a redirect (a 3xx is an error, the target never called),
   gives up after 30 s and reads at most 64 KiB of an answer (`TestPostRefusesRedirect`). **Payees are not modelled:** a transfer names no beneficiary account, so the vendor's bank
@@ -98,9 +98,8 @@ warning was logged at the start.
    late run's lock is refused by that row and ends `completed`. The test completes the last two tasks at one instant.
 3. **No app clock.** A scan's pass for a date flow comes at the next due date (never later than `z0.flow.wait_poll`, 5 minutes by
    default), so a case 5 test waits seconds with no setting pinned.
-4. **Rows naming the owners are not seedable.** A seed entry marked `extend` adds rows to core's tables of `flow`,
-   `approval_request` and `approval`, so a staff row (one that counts `staff_member`) could be seeded there; the staff's votes are the
-   tests' rows today. A row that names the owners' ids stays a row through the API: no seed may name the owners.
+4. **Who may ask for an approval and vote is no rule of the ERP.** Core's tables of `approval_request` and `approval` let the owners; the rows that let the
+   staff are the tests' (`AddRows`).
 5. **A row cannot tell a Hook's write from the actor's own.** The issue's Hook posts the entry and its lines as the
    person who issues, so no row of `journal_line` can refuse staff's lines on a posted entry and still admit the Hook's (`Request.Outer` is
    no atom), and an SQL rule keyed on the one instant of the request would let an item of the same `/batch` through. The

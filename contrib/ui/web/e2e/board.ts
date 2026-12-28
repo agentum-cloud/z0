@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import { type Screen, act, call, expect, onPhone } from './page'
 
-/** The people of examples/ui-page/dev.go: ann repairs and is the one who says that a repair is finished, ben is at the front desk, kim has no rule about repairs. */
+/** The people of examples/ui-page/dev.go: ann repairs and is the one who says that a repair is finished, ben is at the front desk, kim has no line in the rule of the repairs. */
 export type Who = 'ann' | 'ben' | 'kim'
 
 export async function go(page: Page, who: Who, path: string) {

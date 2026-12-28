@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -292,7 +293,7 @@ func TestAConsentRacingTheDeleteOfItsClientLeavesNoLiveGrant(t *testing.T) {
 	t.Parallel()
 	m, pool, _ := pm(t)
 	signed(t, m, "ann@example.com", goodPassword, true)
-	servedWith(m, z0.WithSeed([]byte(grantRows(personCreates, personPatches))), grantsHeard())
+	servedWith(m, platformtest.Fixture([]byte(grantRows(personCreates, personPatches))), grantsHeard())
 	c := newClient(t, pool, nil)
 	a := browse(t, m)
 	_, chal := pkce()

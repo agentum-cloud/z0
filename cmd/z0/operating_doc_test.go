@@ -692,20 +692,11 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 	}
 }
 
-// TestTheSeedInvitesTheFirstPeople: with the entries of docs/identity.md given to z0.WithSeed, where the page says, the first start of an application mails an invitation to each of them,
-// which they take as any other, and a second start invites nobody again. Beside it, what docs/policy.md says of a row on an input that reads nothing of the
-// record: who it refuses sees an empty list and no 403.
-func TestTheSeedInvitesTheFirstPeople(t *testing.T) {
+// The owner invites the first people and a restart invites nobody again.
+// A row on an input that reads nothing of the record leaves an empty list.
+func TestTheOwnerInvitesTheFirstPeople(t *testing.T) {
 	t.Parallel()
-	_, page, _ := strings.Cut(text(t, "../..", "docs/identity.md"), "\n### Several people from the first start\n")
-	blocks := blocksOf(page)
 	m, owner, in := madeShop(t), ownerOf(t), gateInbox()
-	put(t, filepath.Join(m.dir, "people.go"), strings.ReplaceAll(blocks[0][1], "@example.test", "."+owner)+"\n")
-	program, beside := text(t, m.dir, "main.go"), "z0.WithSeed(d.client())"
-	if strings.Count(program, beside) != 1 || !strings.Contains(page, "`"+beside+"`") || !strings.Contains(page, "`z0.WithSeed([]byte(people))`") {
-		t.Fatalf("docs/identity.md gives the people beside another option than main.go of z0 init has")
-	}
-	put(t, filepath.Join(m.dir, "main.go"), strings.Replace(program, beside, beside+", z0.WithSeed([]byte(people))", 1))
 	exe, dsn, over := filepath.Join(m.dir, "app"), m.database(t), map[string]string{"Z0_OWNER": owner}
 	m.goRun(t, "build", "-o", exe, ".")
 	site, stop := m.start(t, exe, dsn, "", over)
@@ -713,12 +704,7 @@ func TestTheSeedInvitesTheFirstPeople(t *testing.T) {
 	ann := a.owner(in, owner, "a horse of battery staples")
 	var bob person
 	for _, name := range []string{"cy", "bob"} {
-		link, err := url.Parse(in.find(t, name+"."+owner, aLetter))
-		if err != nil {
-			t.Fatal(err)
-		}
-		a.want(204, "", "POST", "/auth/invitations/accept", `{"token":"`+link.Query().Get("token")+`","client_id":"`+link.Query().Get("client_id")+`","password":"a horse of battery staples"}`)
-		bob = a.signIn(name+"."+owner, "a horse of battery staples")
+		bob = a.joins(in, ann, name+"."+owner, "a horse of battery staples")
 	}
 	a.want(403, bob.token, "GET", "/invitations", "")
 	stop()

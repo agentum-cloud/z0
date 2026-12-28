@@ -6,6 +6,7 @@ package main
 import (
 	"bytes"
 	"context"
+	_ "embed"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -21,8 +22,14 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
+
+// rules is what the owner of these tests says of the notes: they are of whoever made them.
+//
+//go:embed testdata/rules.json
+var rules []byte
 
 // ownerMail is the owner of this app in every test. The first start makes the account, with no password and an address nobody has proved.
 const ownerMail = "owner@example.com"
@@ -30,6 +37,30 @@ const ownerMail = "owner@example.com"
 // The deploy declares the owners of the app by Z0_OWNER, as every app does.
 func init() {
 	_ = os.Setenv("Z0_OWNER", ownerMail) // the environment of the deploy, set once before any test runs
+}
+
+// ownerPuts gives the owner of app a proved address and the password of these tests, signs them in at the API, and has them put each of these lists of rules in force.
+func ownerPuts(t *testing.T, app http.Handler, pool *pgxpool.Pool, lists ...[]byte) {
+	t.Helper()
+	if _, err := pool.Exec(t.Context(), `WITH o AS (UPDATE users SET email_verified_at = now() WHERE email = $1 RETURNING id)
+		INSERT INTO password (user_id, hash, changed_at) SELECT id, $2, now() FROM o`, ownerMail, userHash); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest(http.MethodPost, "http://localhost/auth/login", strings.NewReader(`{"email":"`+ownerMail+`","password":"`+userSecret+`"}`))
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, r)
+	var login struct {
+		Token string `json:"access_token"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &login); err != nil || w.Code != http.StatusOK {
+		t.Fatalf("the owner signs in: %d %s", w.Code, w.Body)
+	}
+	for _, list := range lists {
+		if err := ownertest.PutInForce(app, ownertest.Bearer(login.Token), list); err != nil {
+			t.Fatal(err)
+		}
+	}
 }
 
 // migrated is a pool on a database of its own, which the migrations of this example made.
@@ -59,7 +90,7 @@ func TestOnlyTheOwnerInPersonChangesAnAccount(t *testing.T) {
 	t.Parallel()
 	pool := migrated(t)
 	const base = "http://localhost:8080"
-	id, err := users(base)
+	id, err := users(base, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -94,7 +125,7 @@ func TestOnlyTheOwnerInPersonChangesAnAccount(t *testing.T) {
 	})
 	// an app that wants its AI to invite people adds this row (docs/identity.md, "The owner does it in person")
 	assistant := []byte(`[{"name": "assistant", "resource": "invitation", "extend": true, "table": {"rows": [{"key": "assistant-invites", "when": {"all": [{"field": "$actor.owner", "eq": true}, {"field": "$request.action", "eq": "create"}, {"field": "$request.kind", "eq": "agent"}, {"field": "$actor.via", "has": "hr-assistant"}]}, "then": {"effect": "allow"}}]}}]`)
-	app, err := z0.New(types, id.Plugin(), mailPlugin, z0.WithSeed(seed), z0.WithSeed(assistant), z0.WithPool(pool), z0.WithAuth(base, verify, id.Issuer()),
+	app, err := z0.New(types, id.Plugin(), mailPlugin, z0.WithPool(pool), z0.WithAuth(base, verify, id.Issuer()),
 		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)))
 	if err != nil {
 		t.Fatal(err)
@@ -131,6 +162,9 @@ func TestOnlyTheOwnerInPersonChangesAnAccount(t *testing.T) {
 		t.Fatalf("the owner chooses a password: %d %v", c, out)
 	}
 	if err := pool.QueryRow(t.Context(), `SELECT id::text FROM users WHERE email = $1 AND email_verified_at IS NOT NULL`, ownerMail).Scan(&owner); err != nil {
+		t.Fatal(err)
+	}
+	if err := ownertest.PutInForce(app, ownertest.Bearer("in-person"), assistant); err != nil {
 		t.Fatal(err)
 	}
 	disabled := func(on bool) {

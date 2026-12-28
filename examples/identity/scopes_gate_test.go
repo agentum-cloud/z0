@@ -19,7 +19,7 @@ import (
 // resources and those of its modules, no more and no fewer. The three OpenID names are the provider's own.
 func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
 	t.Parallel()
-	opts, err := options("http://localhost:8080")
+	opts, err := options("http://localhost:8080", "")
 	if err != nil {
 		t.Fatal(err)
 	}

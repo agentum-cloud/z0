@@ -309,9 +309,8 @@ func TestAMaskedReadInAHandlersWriteIsNotTheHandlers(t *testing.T) {
 	}
 }
 
-// z0's own question, end to end: the create question of a version, asked through the real path (the judge's own Asker, as a
-// Hook asks it), carries the Authority of the write it predicts, so the question and the write agree under each authority. The table of
-// decision_version has a row for $request.handler = app_mod; an AsHandler write has no actor id, and its question must not become a visitor's.
+// A row admits the owner and the handler. An outside request from the owner may create a version.
+// Code cannot, even with that row, the owner's identity and the handler's mark together.
 //
 //testhygiene:serial writes modSeen, package state other tests share
 func TestMayCreateAndTheWriteAgreeUnderEachAuthority(t *testing.T) {
@@ -334,19 +333,24 @@ func TestMayCreateAndTheWriteAgreeUnderEachAuthority(t *testing.T) {
 	activate(t, a, "", decisionVersion{}, `[{"key":"owners","when":{"all":[{"field":"$request.action","in":["get","list","create","delete"]},`+
 		`{"field":"$actor.id","in":["`+tableOwner+`"]}]},"then":{"effect":"allow"}},`+
 		`{"key":"mod","when":{"field":"$request.handler","eq":"app_mod"},"then":{"effect":"allow"}}]`)
-	for name, c := range map[string]struct {
-		auth Authority
-		yes  bool
-	}{
-		"AsHandler":    {AsHandler(m), true},
-		"AsHandlerFor": {AsHandlerFor(m, owner), true},
-		"an owner":     {As(owner), true},
-		"a person":     {As(ann), false},
-		"a visitor":    {As(Principal{}), false},
+	body := map[string]any{"decision_id": did, "table": tableOf("[]")}
+	for name, auth := range map[string]Authority{
+		"AsHandler":    AsHandler(m),
+		"AsHandlerFor": AsHandlerFor(m, owner),
+		"an owner":     As(owner),
+		"a person":     As(ann),
+		"a visitor":    As(Principal{}),
 	} {
-		err := Do(ctx, c.auth, create("decision_version", map[string]any{"decision_id": did, "table": tableOf("[]")}))
-		if c.yes && err != nil || !c.yes && !errors.Is(err, ErrForbidden) {
-			t.Errorf("%s: the write of a version answered %v, want yes %v (the question and the write must agree)", name, err, c.yes)
+		err := Do(ctx, auth, create("decision_version", body))
+		if !errors.Is(err, ErrForbidden) {
+			t.Errorf("%s: the write of a version answered %v, want forbidden", name, err)
+		}
+	}
+	for _, who := range []Principal{owner, ann, {}} {
+		ask := via(model.WithActor(t.Context(), model.Actor{ID: who.Actor, Kind: who.Kind}), a)
+		code, answer := ask("POST", "/decision_versions", body)
+		if who.Actor == owner.Actor && code != 201 || who.Actor != owner.Actor && code != 403 {
+			t.Errorf("outside request of %q: %d %s", who.Actor, code, answer)
 		}
 	}
 }
@@ -1312,7 +1316,7 @@ func TestUnreadableFlowIsUnknownFlow(t *testing.T) {
 		noOwnerGets := func(c *config) {
 			ts := []map[string]any{{"name": "allow-flow", "resource": "flow", "table": tableOf(`[` + allowRow + `,{"key":"no-owner-gets","when":{"all":[{"field":"$actor.id","eq":"` + tableOwner + `"},{"field":"$request.action","eq":"get"}]},"then":{"effect":"deny"}}]`)}}
 			b, _ := json.Marshal(ts)
-			WithSeed(b)(c)
+			FixtureTables(b)(c)
 		}
 		w := worldOf(t, mk, []Interface{Chargeback{}, Remittance{}}, owned, withOpenFlowRules("flow_version", "flow_run", "flow_step", "flow_wait"), noOwnerGets, asTestActor)
 		fid := w.make("/flows", `{"name":"refunds"}`)
@@ -1336,7 +1340,7 @@ func TestUnreadableFlowIsUnknownFlow(t *testing.T) {
 func TestSeedNamesNoFlow(t *testing.T) {
 	t.Parallel()
 	b, _ := json.Marshal([]map[string]any{{"name": "chargebacks", "resource": "chargeback", "table": tableOf(`[{"key":"flow","when":{"field":"$actor.id","eq":{"flow":"refunds"}},"then":{"effect":"allow"}}]`)}})
-	_, err := pgNew(t, []Interface{Chargeback{}}, WithSeed(b))
+	_, err := pgNew(t, []Interface{Chargeback{}}, FixtureTables(b))
 	if err == nil || !strings.Contains(err.Error(), "the seed table of chargeback") || !strings.Contains(err.Error(), "unknown_flow") {
 		t.Errorf("a seed that names a flow: %v", err)
 	}
@@ -2122,7 +2126,7 @@ func flowEntry(name, resource string) string {
 }
 
 func seedOf(entries ...string) Option {
-	return WithSeed([]byte("[" + strings.Join(entries, ",") + "]"))
+	return FixtureTables([]byte("[" + strings.Join(entries, ",") + "]"))
 }
 
 // startSeeded starts the app of seedFlowSchemas over the database u with the owners given and the options; the error says what the start wrote.
@@ -2465,11 +2469,11 @@ func TestASeedFlowNameGivenTwice(t *testing.T) {
 	t.Parallel()
 	a, b := seedOf(flowEntry("same", "alpha")), seedOf(flowEntry("same", "lobby"))
 	_, err := pgNew(t, seedFlowSchemas, a, b)
-	if err == nil || !strings.Contains(err.Error(), `"same"`) || !strings.Contains(err.Error(), "WithSeed 1") || !strings.Contains(err.Error(), "WithSeed 2") {
+	if err == nil || !strings.Contains(err.Error(), `"same"`) || !strings.Contains(err.Error(), "Rules 1") || !strings.Contains(err.Error(), "Rules 2") {
 		t.Fatalf("the start: %v", err)
 	}
 	var o, e syncBuffer
-	if code := run(t.Context(), []string{"serve"}, pgEnv(t, seedFlowSchemas), nil, &o, &e, seedFlowSchemas, a, b); code != 2 || !strings.Contains(e.String(), "WithSeed") {
+	if code := run(t.Context(), []string{"serve"}, pgEnv(t, seedFlowSchemas), nil, &o, &e, seedFlowSchemas, a, b); code != 2 || !strings.Contains(e.String(), "Rules") {
 		t.Errorf("exit %d, %q", code, e.String())
 	}
 	if _, err := pgNew(t, seedFlowSchemas, seedOf(flowEntry("alphas", "alpha")), seedOf(alphaTableEntry())); err != nil {

@@ -1,6 +1,6 @@
 # POS configured over MCP
 
-[The Go app](main.go) declares seven resources, their relations and two sale actions, then calls `z0.Run`. The app has no Go hooks, seed policy or flow installer. PostgreSQL stores the policy and flow versions created by an MCP client.
+[The Go app](main.go) declares seven resources, their relations and two sale actions, then calls `z0.Run`. The app has no Go hooks, seed policy or flow installer. PostgreSQL stores the policy and flow versions that an MCP client drafts and the owner puts in force.
 
 ## Run it
 
@@ -10,20 +10,21 @@ From the z0 root, build the app and create a fresh PostgreSQL database. Use the 
 (cd examples/pos-mcp && go build -o /tmp/z0-pos-mcp .)
 createdb pos_mcp
 export DATABASE_URL=postgres://localhost/pos_mcp
+export POS_OWNER_KEY=$(openssl rand -hex 16)
 /tmp/z0-pos-mcp ddl | psql "$DATABASE_URL" -v ON_ERROR_STOP=1
 /tmp/z0-pos-mcp init --owner pos-owner
 Z0_LISTEN=127.0.0.1:8091 /tmp/z0-pos-mcp
 ```
 
-In a second terminal with `DATABASE_URL` set to the same fresh database, run the example client once:
+In a second terminal with the same `DATABASE_URL` and `POS_OWNER_KEY`, run the example client once:
 
 ```sh
 python3 examples/pos-mcp/replay.py /tmp/z0-pos-mcp
 ```
 
-The client opens the app's built-in MCP server over stdio with `Z0_ACTOR=pos-owner`. It uses `open` and `run` to create and activate the app's [policy tables](inputs/policies.json), then uses the same tools to create and activate the [checkout flow](inputs/checkout.json). z0 draws the id of a flow, so the client creates the flow first, and the policies grant that identity before the flow is activated. The input files describe MCP payloads. The running app reads its active versions from PostgreSQL.
+The client opens the app's built-in MCP server over stdio with `Z0_ACTOR=pos-owner`. It uses `open` and `run` to draft the app's [policy tables](inputs/policies.json) and the [checkout flow](inputs/checkout.json). A client over stdio is an agent, so it puts nothing in force: the owner does, by a request with the header `Pos-Owner-Key` ([main.go](main.go)), which the script sends in their place. z0 draws the id of a flow, so the client creates the flow first, and the policies grant that identity before the flow is activated. The input files describe MCP payloads. The running app reads its active versions from PostgreSQL.
 
-The REST test uses the loopback demo policies for an unauthenticated cashier. The owner identity is available to the stdio client from the local operating system account. This setup is for a local trial: it says of no caller whether it is a person. In an app with a sign-in, what an AI puts in force waits for a person's yes ([docs/policy-reference.md](../../docs/policy-reference.md#a-person-confirms-what-an-ai-puts-in-force)).
+The REST test uses the loopback demo policies for an unauthenticated cashier. The stdio client names the owner by the local operating system account. This setup is for a local trial: whoever has the key is the owner. In an app with a sign-in, what an AI puts in force waits for a person's yes ([docs/policy-reference.md](../../docs/policy-reference.md#a-person-confirms-what-an-ai-puts-in-force)).
 
 ## How checkout works
 
@@ -33,4 +34,4 @@ The REST test uses the loopback demo policies for an unauthenticated cashier. Th
 
 The sale policy checks a demonstration tax of 8% with half-up cent rounding and one loyalty point per whole dollar paid. The `method` field records the payment method confirmed by the cashier. A real gateway would be an additional integration step.
 
-The test ([pg_test.go](pg_test.go), `cd examples/pos-mcp && go test ./...`, PostgreSQL as in the z0 gate) does what `replay.py` does, in process: it installs the policies and the flow through `open` and `run`, then covers a two-line checkout with tax and loyalty, insufficient stock rolling back the whole batch, and refusal of a forged tax amount.
+The test ([pg_test.go](pg_test.go), `cd examples/pos-mcp && go test ./...`, PostgreSQL as in the z0 gate) does what `replay.py` does, in process: it drafts the policies and the flow through `open` and `run`, puts them in force as the owner, then covers a two-line checkout with tax and loyalty, insufficient stock rolling back the whole batch, and refusal of a forged tax amount.

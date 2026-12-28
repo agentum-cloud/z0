@@ -14,8 +14,8 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// Kinds D10: under the shipped key the rules judge a seeded resource by its seed table and close one the app
-// seeds no table for, with no look at a table in force (the reader is nil: a read of one would panic); with no key, nothing changes.
+// Kinds D10: under the shipped key the rules judge by the platform's tables and close every other resource,
+// with no look at a table in force (the reader is nil: a read of one would panic); with no key, nothing changes.
 func TestShippedModeJudgesBySeedAndClosesTheRest(t *testing.T) {
 	t.Parallel()
 	item := func(name string) model.Resource {
@@ -45,7 +45,7 @@ func TestShippedModeJudgesBySeedAndClosesTheRest(t *testing.T) {
 		t.Error("a seeded resource whose seed table denies: allowed")
 	}
 	if ask("other") {
-		t.Error("a resource the app seeds no table for: allowed (it must be closed, with no fallback to the live table)")
+		t.Error("a resource with no platform table: allowed (it must be closed, with no fallback to the live table)")
 	}
 }
 

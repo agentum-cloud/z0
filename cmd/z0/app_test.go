@@ -84,6 +84,44 @@ func (m made) goRun(t *testing.T, args ...string) string {
 	return string(out)
 }
 
+// commandsOf is what the README.md of the application says to run for a change of a resource that is called name: what writes the two files, and what gives them
+// to the database and starts the new program. Each stops at the first that fails.
+func (m made) commandsOf(t *testing.T, name string) (write, apply string) {
+	t.Helper()
+	_, section, _ := strings.Cut(text(t, m.dir, "README.md"), "\n## When a resource changes\n")
+	blocks := blocksOf(section)
+	if len(blocks) != 2 || !strings.HasPrefix(blocks[0][1], "go generate ./... &&\n") || !strings.HasPrefix(blocks[1][1], "cat z0/migrations/*_more*.sql | docker compose exec -T trial-db psql ") {
+		t.Fatalf("the commands of README.md for a change: %q", blocks)
+	}
+	return strings.ReplaceAll(blocks[0][1], "more", name), strings.ReplaceAll(blocks[1][1], "more", name)
+}
+
+// writesOrNot runs the first of the commandsOf, and gives the files of that name, whatever came of it.
+func (m made) writesOrNot(t *testing.T, name string) (files []string, code int) {
+	t.Helper()
+	write, _ := m.commandsOf(t, name)
+	c := exec.Command("sh", "-c", write)
+	c.Dir, c.Env = m.dir, append(os.Environ(), "GOFLAGS=", "GOPROXY=off")
+	out, code := said(c)
+	t.Logf("%s\n%s", write, out)
+	files, err := filepath.Glob(filepath.Join(m.dir, "z0", "migrations", "*_"+name+"*.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return files, code
+}
+
+// writes is the two migrations of a change of a resource that is called name, by the README.md of the application.
+func (m made) writes(t *testing.T, name string) []string {
+	t.Helper()
+	files, code := m.writesOrNot(t, name)
+	if code != 0 || len(files) != 2 {
+		t.Fatalf("the commands of README.md: exit %d, %q", code, files)
+	}
+	aSecondApart(t, files)
+	return files
+}
+
 func text(t *testing.T, dir, file string) string {
 	t.Helper()
 	b, err := os.ReadFile(filepath.Join(dir, file))

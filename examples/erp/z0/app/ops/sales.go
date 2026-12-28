@@ -12,7 +12,7 @@ import (
 // while it is a draft; submit freezes it, revise takes it back to a draft (and moves its version, so an approval asked before is spent).
 type Quote struct{ z0.Schema }
 
-// Fields of a quote. discount_pct is the percent off the lines; the approval levels of seed/ops.json read it.
+// Fields of a quote. discount_pct is the percent off the lines; the approval levels (case 1) read it.
 func (Quote) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("subject").MaxLen(200).Optional().Title().Comment("What is offered, in a few words: the quote is called by it."),
@@ -50,7 +50,7 @@ func (QuoteLine) Edges() []z0.Edge {
 	return []z0.Edge{z0.To("quote", Quote{}).Part().Immutable(), z0.To("product", master.Product{})}
 }
 
-// ShopAccount ties a shop login (a user signed up through erp-shop) to the customer it buys for. Staff write it; the shopper's orders are
+// ShopAccount ties a shop login (a user signed up through the shop) to the customer it buys for. Staff write it; the shopper's orders are
 // for that customer only.
 type ShopAccount struct{ z0.Schema }
 

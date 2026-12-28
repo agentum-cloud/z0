@@ -328,6 +328,9 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 			detail += textNoOwner
 		}
 	}
+	if refused && ref.Asker != "" {
+		detail = textAsker
+	}
 	if refused && ref.Why != nil {
 		if ref.Why.Code == model.CodeUndetermined {
 			code = model.CodeUndetermined

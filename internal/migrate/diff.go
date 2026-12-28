@@ -82,9 +82,24 @@ func Hash(dir string) error {
 }
 
 // Check fails when atlas.sum does not match the files (one was edited by hand),
-// when a file does not replay, or when the directory does not yet reach rs;
-// the error then lists what is missing.
+// when a file writes a rule, a flow or an owner ([controlWrites]), when one does not
+// replay, or when the directory does not yet reach rs; the error then lists what is missing.
 func Check(ctx context.Context, cfg Config, rs []model.Resource, extra ...model.Table) error {
+	dir, err := openDir(cfg.Dir)
+	if err != nil {
+		return err
+	}
+	files, err := dir.Files()
+	if err != nil {
+		return err
+	}
+	if ds := writesControl(files); len(ds) > 0 {
+		var b strings.Builder
+		for _, d := range ds {
+			fmt.Fprintf(&b, "\n  %s:%d %s", d.File, d.Line, d.Text)
+		}
+		return fmt.Errorf("the migrations write what only a request may:%s\n%s", b.String(), WayOut)
+	}
 	p, _, err := plan(ctx, cfg, rs, "check", extra)
 	if err != nil || p == nil {
 		return err

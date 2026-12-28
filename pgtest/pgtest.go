@@ -148,6 +148,10 @@ func buildThenCreate(t testing.TB, tpl string, ddl []string) (string, error) {
 	return create(t, "TEMPLATE "+tpl)
 }
 
+// concurrently finds the word of CREATE INDEX CONCURRENTLY, which no transaction takes, as `migrate diff` writes it for a table in use. Nobody else is in the
+// database of a template, and the index is the same one without it.
+var concurrently = regexp.MustCompile(`(?i)\b(INDEX)\s+CONCURRENTLY\b`)
+
 // build runs ddl into a database of a temporary name, then renames it tpl, so that no test ever copies half a template. Another
 // process that renamed its own first wins: this one drops its copy and uses that one.
 func build(tpl string, ddl []string) error {
@@ -177,7 +181,12 @@ func build(tpl string, ddl []string) error {
 		return err
 	}
 	for _, s := range ddl {
-		if _, err := c.Exec(ctx, s); err != nil {
+		_, err := c.Exec(ctx, s)
+		var pe *pgconn.PgError
+		if errors.As(err, &pe) && pe.Code == "25001" { // active_sql_transaction: several statements sent as one are a transaction, and nothing of it is left
+			_, err = c.Exec(ctx, concurrently.ReplaceAllString(s, "$1"))
+		}
+		if err != nil {
 			_ = c.Close(ctx)
 			return err
 		}

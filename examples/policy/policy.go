@@ -1,18 +1,9 @@
 // Package policy is the grants example: who may read a document is data, granted and revoked as records and judged by the rows of
-// seed.json, with no rule in Go. The owner of a doc grants it to a user; a grantee may grant it on (a child grant names its parent);
+// two tables, with no rule in Go. The owner of a doc grants it to a user; a grantee may grant it on (a child grant names its parent);
 // revoking a grant cuts every grant derived from it; a grant is revoked, never deleted.
 package policy
 
-import (
-	_ "embed"
-
-	"github.com/agentum-cloud/z0"
-)
-
-// Seed is the permission tables of Doc and Grant (seed.json), for [z0.WithSeed].
-//
-//go:embed seed.json
-var Seed []byte
+import "github.com/agentum-cloud/z0"
 
 // Doc is a document: its creator owns it; a user who holds a live grant of it, whose chain of parents holds no revoked grant, reads it.
 type Doc struct{ z0.Schema }

@@ -14,6 +14,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // An agent acting for a person, on issued tokens (z0-laws Delegation.lean). David keeps the books, Anna is HR. A is one
@@ -69,7 +70,7 @@ func newDelegation(t *testing.T) *delegation {
 		edit:    func(c *identity.Config) { c.Issuer = "http://localhost" },
 		schemas: []z0.Interface{Ledger{}, Payslip{}},
 		ddl:     `CREATE TABLE ledgers (` + systemCols + `, name text NOT NULL); CREATE TABLE payslips (` + systemCols + `, employee text NOT NULL)`,
-		app:     []z0.Option{z0.WithSeed([]byte("[" + tableOf("ledger", "") + "," + tableOf("payslip", "") + "]"))},
+		app:     []z0.Option{platformtest.Fixture([]byte("[" + tableOf("ledger", "") + "," + tableOf("payslip", "") + "]"))},
 		opts:    []identity.Option{identity.WithScopes(ledgerRead, "ledgers:list", payslipRead, "payslips:list")},
 	})
 	d := &delegation{r: r, grants: map[string]string{}}

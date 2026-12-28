@@ -155,11 +155,17 @@ runnamed() {
 	[ "$label" = preflight ] || grep -E '^(--- PASS|ok )' "$log"
 	rm -f "$log"
 }
+# Include tests added locally and leave out files removed from the work tree.
+testfiles() {
+	git ls-files -co --exclude-standard -- "$@" | while read -r file; do
+		if [ -f "$file" ]; then echo "$file"; fi
+	done
+}
 # docs: the tests that read a document, by the code of the tests: a function that names a .md file outside a comment, and each test of its package that
 # calls such a function when it is no test itself. It does not see a page that is named in a variable of the package, through two functions, or by its
 # directory alone: no test does that. internal/repo is run whole, for nearly all of it reads the tree.
 docs() {
-	named=$(git ls-files -- '*_test.go' ':!internal/repo' | awk '{d=$0; if (!sub(/\/[^\/]*$/, "", d)) d="."; print d}' | sort -u | while read -r dir; do
+	named=$(testfiles '*_test.go' ':!internal/repo' | awk '{d=$0; if (!sub(/\/[^\/]*$/, "", d)) d="."; print d}' | sort -u | while read -r dir; do
 		# shellcheck disable=SC2046
 		awk -v dir="$dir" '
 			/^func / { fn=$0; sub(/^func (\([^)]*\) )?/, "", fn); sub(/[^A-Za-z0-9_].*/, "", fn) }
@@ -168,7 +174,7 @@ docs() {
 			END {
 				for (f in reads) if (f ~ /^Test/) want[f]=1; else if (f != "") for (t in body) if (body[t] ~ ("(^|[^A-Za-z0-9_])" f "\\(")) want[t]=1
 				for (t in want) print dir, t
-			}' $(git ls-files -- "$([ "$dir" = . ] && echo ':(glob)*_test.go' || echo ":(glob)$dir/*_test.go")")
+			}' $(testfiles "$([ "$dir" = . ] && echo ':(glob)*_test.go' || echo ":(glob)$dir/*_test.go")")
 	done)
 	[ -n "$named" ] || { echo "bin/check --docs: no test names a document"; exit 1; }
 	limit=$Z0_TEST_TIMEOUT

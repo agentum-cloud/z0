@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -50,7 +51,7 @@ func newPG(t *testing.T) *pgxpool.Pool {
 func appFilesInTheBucket(t *testing.T) {
 	s, name, c := newStorage(t)
 	pool := newPG(t)
-	app, err := z0.New([]z0.Interface{Doc{}}, z0.WithPool(pool), s.Plugin(), z0.WithSeed(docSeed))
+	app, err := z0.New([]z0.Interface{Doc{}}, z0.WithPool(pool), s.Plugin(), platformtest.Fixture(docSeed))
 	if err != nil {
 		t.Fatal(err)
 	}

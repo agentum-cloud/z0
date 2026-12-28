@@ -32,6 +32,9 @@ type Diagnostic struct {
 // and constraint-drop analyzers of PostgreSQL, on the development database. A
 // finding is no error: the caller decides what to do with it.
 //
+// A file that writes a rule, a flow or an owner ([controlWrites]) is said first and alone, before anything is replayed: on a database with no rows such a statement
+// may not run.
+//
 // ponytail: no SQL parser is given to the analyzers, so a NOT NULL column added
 // after an UPDATE that fills it is still reported; the caller reads the text.
 func Lint(ctx context.Context, cfg Config, n int) ([]Diagnostic, error) {
@@ -44,6 +47,13 @@ func Lint(ctx context.Context, cfg Config, n int) ([]Diagnostic, error) {
 	files, err := dir.Files()
 	if err != nil {
 		return nil, err
+	}
+	var first int // the files before it only build the state
+	if n > 0 {
+		first = max(len(files)-n, 0)
+	}
+	if ds := writesControl(files[first:]); len(ds) > 0 {
+		return ds, nil
 	}
 	restore, err := drv.Snapshot(ctx)
 	if _, ok := errors.AsType[*migrate.NotCleanError](err); ok {
@@ -58,13 +68,9 @@ func Lint(ctx context.Context, cfg Config, n int) ([]Diagnostic, error) {
 		return nil, err
 	}
 	var (
-		out   []Diagnostic
-		dev   = &sqlclient.Client{Name: postgres.DriverName, DB: db, Driver: drv}
-		first int // the files before it only build the state
+		out []Diagnostic
+		dev = &sqlclient.Client{Name: postgres.DriverName, DB: db, Driver: drv}
 	)
-	if n > 0 {
-		first = max(len(files)-n, 0)
-	}
 	cur, err := inspect(ctx, drv)
 	if err != nil {
 		return nil, err

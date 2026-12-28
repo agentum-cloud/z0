@@ -18,6 +18,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/ui"
 	"github.com/agentum-cloud/z0/examples/orders/z0/schema"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -49,8 +50,8 @@ func (claim) Fields() []z0.Field {
 
 func (claim) Edges() []z0.Edge { return []z0.Edge{z0.To("product", schema.Product{}).Optional()} }
 
-// claimSeed lets whoever made a claim do anything with it.
-const claimSeed = `[{"name":"claims","resource":"claim","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},
+// claimRules lets whoever made a claim do anything with it.
+const claimRules = `[{"name":"claims","resource":"claim","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},
 	"rows":[{"key":"own","then":{"effect":"allow"},"when":{"field":"created_by","eq":{"ref":"$actor.id"}}}]}}]`
 
 // ownSchemas are the resources a person works with here, the first part of the menu.
@@ -102,7 +103,7 @@ func webApp(t *testing.T) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	pages, err := screens(ownSchemas, z0.Session{Cookie: cookie, Verify: webVerify, Login: "/login"})
+	pages, err := screens(ownSchemas, z0.Session{Cookie: cookie, Verify: webVerify, Login: "/login"}, ui.WithThemes())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,12 +111,16 @@ func webApp(t *testing.T) string {
 	for id := range testers {
 		who = append(who, person{ID: id})
 	}
-	app, err := z0.New(webSchemas, pages, loginRoutes(who, nil), z0.WithPool(pool), z0.WithSeed(uiSeed(t)), z0.WithSeed([]byte(claimSeed)), z0.WithSeed(ui.Seed()),
-		z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)), z0.WithAuth(aud, webVerify, "https://idp.test"))
+	app, err := z0.New(ownSchemas, pages, loginRoutes(who), z0.WithPool(pool), z0.WithKeyEncryptionKey(bytes.Repeat([]byte{7}, 32)), z0.WithAuth(aud, webVerify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	for _, rules := range [][]byte{uiRules(t), []byte(claimRules)} {
+		if err := ownertest.PutInForce(app, ownertest.Bearer("alice"), rules); err != nil {
+			t.Fatal(err)
+		}
+	}
 	fill(t, app)
 	srv := httptest.NewTLSServer(app)
 	t.Cleanup(srv.Close)
@@ -188,22 +193,32 @@ func fill(t *testing.T, app http.Handler) {
 // others, or WebKit with Z0_WEB_BROWSER=webkit. Z0_UI_PICTURES=<folder> takes the pictures of the screens into that folder instead.
 func TestTheAppInABrowser(t *testing.T) {
 	t.Parallel()
-	inABrowser(t, webApp, "pictures", "webkit", "chromium", "theme")
+	inABrowser(t, func(t *testing.T) []string { return []string{"Z0_E2E_URL=" + webApp(t)} }, "pictures", "webkit", "chromium", "theme")
 }
 
-// TestTheExampleInABrowser uses the example as README.md starts it, with nothing beside it (contrib/ui/web/e2e/orders.spec.ts): Alice, Bob and Alice's AI
-// come in by the login page, and Bob rejects what the AI asks for. It is run as TestTheAppInABrowser is; the pictures it takes are those of the README of z0.
+// TestTheExampleInABrowser uses the example (contrib/ui/web/e2e/orders.spec.ts) as README.md starts it, closed, where Alice chooses who may do what by the steps of
+// the README; and once Alice has put the rules of these tests in force: she, Bob and her AI come in by the login page, and Bob rejects what the AI asks for. It is run as TestTheAppInABrowser is; the pictures it takes are those of the README of z0.
 func TestTheExampleInABrowser(t *testing.T) {
 	t.Parallel()
-	inABrowser(t, func(t *testing.T) string {
-		srv := httptest.NewTLSServer(newTrial(t, "1").app)
-		t.Cleanup(srv.Close)
-		return srv.URL
+	inABrowser(t, func(t *testing.T) []string {
+		closed, err := trialApp(database(t), "1")
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(closed.Close)
+		var env []string
+		for name, app := range map[string]*z0.App{"Z0_E2E_URL": newTrial(t, "1").app, "Z0_E2E_CLOSED_URL": closed} {
+			srv := httptest.NewTLSServer(app)
+			t.Cleanup(srv.Close)
+			env = append(env, name+"="+srv.URL)
+		}
+		return env
 	}, "readme-pictures", "orders-webkit", "orders")
 }
 
-// inABrowser runs one of the Playwright projects pictures, webkit and chromium, the last of which may be several, on the address app gives.
-func inABrowser(t *testing.T, app func(*testing.T) string, pictures, webkit string, chromium ...string) {
+// inABrowser runs one of the Playwright projects pictures, webkit and chromium, the last of which may be several, on the addresses app gives as
+// variables of the environment.
+func inABrowser(t *testing.T, app func(*testing.T) []string, pictures, webkit string, chromium ...string) {
 	t.Helper()
 	if os.Getenv("Z0_WEB_E2E") == "" {
 		t.Skip("the browser tests run under bin/check --web-e2e")
@@ -224,7 +239,7 @@ func inABrowser(t *testing.T, app func(*testing.T) string, pictures, webkit stri
 	}
 	cmd := exec.CommandContext(t.Context(), "pnpm", args...)
 	cmd.Dir = webDir
-	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+app(t))
+	cmd.Env = append(os.Environ(), app(t)...)
 	cmd.Stdout, cmd.Stderr = io.Writer(os.Stdout), os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("the browser tests: %v", err)

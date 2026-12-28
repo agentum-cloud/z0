@@ -329,6 +329,11 @@ func (m *Identity) start(ctx context.Context) error {
 	if !m.provider() {
 		return nil
 	}
+	if m.opt.ownClient {
+		if err := m.makeOwnClient(ctx); err != nil {
+			return fmt.Errorf("identity: the client of the application %q: %w", m.opt.pagesClient, err)
+		}
+	}
 	if err := m.openKeys(ctx); err != nil {
 		return err
 	}

@@ -1,9 +1,6 @@
 # Your own front end
 
-For a developer whose front end lives in a repository of its own.
-
-An app on z0 may have no user interface, z0's, your own, or two: a shop for customers and a back office for staff. All meet the
-same rules, because the rules are in the API, not in a screen.
+An application can serve z0 UI, your own pages, both or neither. The API applies the same rules to each.
 
 [`contrib/ui`](ui.md) is a module: it draws every list, record and form. `/_explorer` is for developers: `z0.WithoutExplorer()` leaves it out.
 
@@ -31,10 +28,10 @@ handlers, and the API is called in the code that runs on the server. We have not
 
 ### 1. Tell the app about the client
 
-A record of the app's first seed declares it:
+An owner makes it, signed in at the app, with `POST /oauth_clients`:
 
 ```json
-{"client_id": "web", "source": "static", "name": "Notes",
+{"name": "Notes",
  "redirect_uris": ["http://localhost:3000/callback"],
  "post_logout_redirect_uris": ["http://localhost:3000/"],
  "allowed_scopes": "openid offline_access notes:list notes:create",
@@ -42,9 +39,16 @@ A record of the app's first seed declares it:
  "kind_ceiling": "person", "trusted": true, "signup_mode": "closed"}
 ```
 
-`trusted` skips the consent page, so keep it for a front end of your own. The seed is for a new database: in a running app, create
-the client through the API; `CLIENT_ID` is then the `client_id` of the answer. Then a person whose rows allow it makes the secret, once: `POST /oauth_client_secrets` with
-`{"oauth_client_id": "<the id of the record>"}`. Keep it where the front end's server reads its secrets.
+The answer has the `client_id`, for `CLIENT_ID` below, and the record's `id`. `POST /oauth_client_secrets` with `{"oauth_client_id": "<the id>"}` makes the secret, shown once. Keep it where the front end's server reads its secrets.
+
+`trusted` skips the consent page, so keep it for a front end of your own. z0's first rules let nobody make such a client, or a secret. So the owner first puts new versions of the rules of `oauth_client` and
+`oauth_client_secret` in force, each with one row more. This is the first; the second names `create`, `activate` and `regenerate`:
+
+```json
+{"key": "owners-keep-clients", "then": {"effect": "allow"}, "when": {"all": [
+  {"field": "$request.action", "in": ["get", "list", "create", "patch"]}, {"field": "$request.kind", "eq": "person"},
+  {"field": "$actor.owner", "eq": true}]}}
+```
 
 ### 2. Sign in
 

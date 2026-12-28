@@ -39,8 +39,9 @@ var contribMayUse = map[string]string{
 }
 
 // contribImports reports, in a package of a module of contrib/ (and in its tests), an import of a package of the root module other than the
-// root package, storagetest, pgtest from a test file, and the module's own: a module of contrib/ builds on the public face
-// only (Go's internal rule goes by the path, so such a module may import internal/ and build; only this notices).
+// root package, storagetest, internal/platform, pgtest and internal/platform/platformtest from a test file, and the module's own: a module of contrib/
+// builds on the public face and on the one door by which it gives the first rules of its own resources (Go's internal rule goes by the path, so such a
+// module may import the rest of internal/ and build; only this notices).
 func contribImports(pass *analysis.Pass, path string) {
 	own := module + "/" + strings.Join(strings.SplitN(strings.TrimPrefix(path, module+"/"), "/", 3)[:2], "/") // module/contrib/<name>
 	if pass.Module != nil && pass.Module.Path != "" {
@@ -54,9 +55,9 @@ func contribImports(pass *analysis.Pass, path string) {
 			if used, ok := contribMayUse[strings.TrimPrefix(own, module+"/contrib/")]; ok {
 				sibling = sibling || p == module+"/contrib/"+used
 			}
-			scratch := test && p == module+"/pgtest" // a test makes its scratch database
-			if strings.HasPrefix(p, module+"/") && p != module+"/storagetest" && p != own && !strings.HasPrefix(p, own+"/") && !sibling && !scratch {
-				pass.Reportf(spec.Pos(), "%s: a module of contrib/ imports only the root package and %s/storagetest of z0 (its public face), and %s/pgtest from a test", p, module, module)
+			scratch := test && (p == module+"/pgtest" || p == module+"/internal/platform/platformtest") // a test makes its scratch database, and its rules
+			if strings.HasPrefix(p, module+"/") && p != module+"/storagetest" && p != module+"/internal/platform" && p != own && !strings.HasPrefix(p, own+"/") && !sibling && !scratch {
+				pass.Reportf(spec.Pos(), "%s: a module of contrib/ imports only the root package, %s/storagetest and %[2]s/internal/platform of z0, and %[2]s/pgtest and %[2]s/internal/platform/platformtest from a test", p, module)
 			}
 		}
 	}

@@ -10,11 +10,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 )
 
 // The cases of support: 10 the SLA of a ticket, 11 the score and nurture of a lead, 15 the segment
-// of a sign-up. Every rule is seed/support.json.
+// of a sign-up. Every rule is one that the owner of the tests puts in force (erptest).
 
 func TestMain(m *testing.M) { erptest.Main(m) }
 

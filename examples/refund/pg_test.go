@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/rand"
+	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -21,17 +22,19 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/examples/refund"
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
+
+// rules is what the owner of these tests, admin, puts in force: who files a request and who approves one.
+//
+//go:embed testdata/rules.json
+var rules []byte
 
 // TestMain lets the test binary print the DDL of the app: the database of a test is made from it, as a team makes theirs.
 func TestMain(m *testing.M) {
 	if os.Getenv("REFUND_DDL") != "" {
-		opts, err := refund.Options()
-		if err != nil {
-			panic(err)
-		}
-		z0.Run(refund.Schemas(), opts...) // exits
+		z0.Run(refund.Schemas()) // exits
 	}
 	os.Exit(m.Run())
 }
@@ -116,7 +119,7 @@ func verify(_ context.Context, tok string) (z0.Principal, error) {
 	return z0.Principal{}, z0.ErrInvalidToken
 }
 
-// world is the example's app on a database of its own, served over HTTP.
+// world is the example's app on a database of its own, served over HTTP, with the rules in force.
 type world struct {
 	t   *testing.T
 	url string
@@ -125,16 +128,15 @@ type world struct {
 func newWorld(t *testing.T) *world {
 	t.Helper()
 	database(t)
-	opts, err := refund.Options()
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, err := z0.New(refund.Schemas(), append(opts, z0.WithAuth(aud, verify, "https://idp.test"))...)
+	app, err := z0.New(refund.Schemas(), z0.WithAuth(aud, verify, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
 	ts := httptest.NewServer(app)
 	t.Cleanup(func() { ts.Close(); app.Close() })
+	if err := ownertest.PutInForce(app, ownertest.Bearer("admin"), rules); err != nil {
+		t.Fatal(err)
+	}
 	return &world{t: t, url: ts.URL}
 }
 

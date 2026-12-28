@@ -37,6 +37,7 @@ const FIELDS = {
 }
 const terms = (resource: string | undefined): Terms => ({
   one: resource === undefined ? undefined : spaced(resource),
+  oneOf: spaced,
   fieldsOf: (name) => (name === 'quote' ? FIELDS.quote : name === 'invoice' ? FIELDS.invoice : []),
   many: (name) => `${spaced(name)}s`,
   listOf: (name) => `/${name}s`,

@@ -57,6 +57,8 @@ export interface LinkConfig {
   submenuIcon?: string
   /** Of a resource alone: it is of the module that signs people in, so an edge of it to a person makes it no list of people. */
   signIn?: boolean
+  /** Of a list of the system alone: the resource it is of. */
+  resource?: string
 }
 
 export interface MenuConfig {
@@ -227,7 +229,7 @@ function creation(value: unknown, at: string): CreateConfig {
 
 function link(value: unknown, at: string): LinkConfig {
   const o = object(value, at)
-  const more = (['icon', 'submenu', 'submenuIcon'] as const).flatMap((name) => (o[name] === undefined ? [] : [[name, text(o[name], `${at}.${name}`)] as const]))
+  const more = (['icon', 'submenu', 'submenuIcon', 'resource'] as const).flatMap((name) => (o[name] === undefined ? [] : [[name, text(o[name], `${at}.${name}`)] as const]))
   return { path: text(o['path'], `${at}.path`), label: text(o['label'], `${at}.label`), one: text(o['one'], `${at}.one`), ...Object.fromEntries(more), ...(o['signIn'] === undefined ? {} : { signIn: flag(o['signIn'], `${at}.signIn`) }) }
 }
 

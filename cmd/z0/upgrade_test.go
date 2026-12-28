@@ -4,24 +4,22 @@
 package main
 
 import (
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
-// TestAnApplicationOfV080KeepsItsRules: what z0 init of v0.8.0 made has its rules in a file, policy/seed.json. It is made and started by the program of the
-// tag, used, and brought to this checkout by the commands of its own README. The rules in force are the ones that were, to the version, and so are the answers:
-// with the file as it is, with a file that somebody has changed, which is offered and not in force, and with none, as a new application has. The start says
-// nowhere that something is closed that was open.
-func TestAnApplicationOfV080KeepsItsRules(t *testing.T) {
-	t.Parallel()
-	const tag = "v0.8.0"
+// oldShop builds the tagged starter, the application it writes and a helper for its upgrade.
+func oldShop(t *testing.T, tag string) (made, string, string, func(string, string, ...string) string) {
+	t.Helper()
 	old, here := t.TempDir(), t.TempDir()
 	if out, err := exec.Command("git", "-C", "../..", "rev-parse", "--verify", "--quiet", tag+"^{commit}").CombinedOutput(); err != nil {
 		t.Skipf("no git history with the tag %s (a shallow clone or an export): %v %s", tag, err, out)
@@ -43,7 +41,15 @@ func TestAnApplicationOfV080KeepsItsRules(t *testing.T) {
 	sh(root, `git archive `+tag+` | tar -x -C "$OLD"`, "OLD="+old)
 	sh(old, `go test -c -o init.test ./cmd/z0`)
 	sh(here, `"$OLD/init.test" shop`, "OLD="+old, "Z0_TEST_INIT="+old) // as TestMain has it, then and now
-	m := made{filepath.Join(here, "shop")}
+	return made{filepath.Join(here, "shop")}, old, root, sh
+}
+
+// The old file is no longer linked. Even a changed file brings no draft and
+// removing it changes no rule in force or answer of the running application.
+func TestAnApplicationOfV080KeepsItsRules(t *testing.T) {
+	t.Parallel()
+	const tag = "v0.8.0"
+	m, old, root, sh := oldShop(t, tag)
 	exe := filepath.Join(m.dir, "app")
 	sh(m.dir, `go build -o app .`)
 
@@ -94,6 +100,12 @@ func TestAnApplicationOfV080KeepsItsRules(t *testing.T) {
 	m.add(t, "Z0_DEV_DATABASE_URL="+pgtest.Scratch(t, ""))
 	mod := strings.ReplaceAll(text(t, m.dir, "go.mod"), old, root)
 	put(t, filepath.Join(m.dir, "go.mod"), mod)
+	program, seed := text(t, m.dir, "main.go"), text(t, m.dir, "policy/seed.json")
+	without := strings.NewReplacer("\t_ \"embed\"\n", "", "//go:embed policy/seed.json\nvar seed []byte\n", "", ", z0.WithSeed(seed), z0.WithSeed(d.client())", "").Replace(program)
+	if strings.Contains(without, "WithSeed") || strings.Contains(without, "embed") {
+		t.Fatalf("the program without its file:\n%s", without)
+	}
+	put(t, filepath.Join(m.dir, "main.go"), without)
 	sh(m.dir, `go mod tidy`)
 	_, commands, _ := strings.Cut(text(t, m.dir, "README.md"), "\ngo generate ./...\n")
 	commands, docker, found := strings.Cut(commands, "\ncat ")
@@ -116,20 +128,14 @@ func TestAnApplicationOfV080KeepsItsRules(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	program, seed := text(t, m.dir, "main.go"), text(t, m.dir, "policy/seed.json")
-	without := strings.NewReplacer("\t_ \"embed\"\n", "", "//go:embed policy/seed.json\nvar seed []byte\n", "", "z0.WithSeed(seed), ", "").Replace(program)
-	if strings.Contains(without, "seed)") || strings.Contains(without, "embed") {
-		t.Fatalf("the program without its file:\n%s", without)
-	}
 	for _, c := range []struct {
-		when, program, seed string
-		drafts              int
+		when, seed string
+		drafts     int
 	}{
-		{"after the upgrade", program, seed, 0},
-		{"with the file changed", program, strings.Replace(seed, `"your-own"`, `"their-own"`, 1), 1},
-		{"with no file", without, "", 1},
+		{"after the upgrade", seed, 0},
+		{"with the file changed", strings.Replace(seed, `"your-own"`, `"their-own"`, 1), 0},
+		{"with no file", "", 0},
 	} {
-		put(t, filepath.Join(m.dir, "main.go"), c.program)
 		if put(t, filepath.Join(m.dir, "policy", "seed.json"), c.seed); c.seed == "" {
 			if err := os.RemoveAll(filepath.Join(m.dir, "policy")); err != nil {
 				t.Fatal(err)
@@ -143,6 +149,148 @@ func TestAnApplicationOfV080KeepsItsRules(t *testing.T) {
 		}
 		if log := stop(); strings.Contains(log, "nobody may use") || strings.Contains(log, "no table: invoices") {
 			t.Errorf("%s the start says that the invoices are closed:\n%s", c.when, log)
+		}
+	}
+}
+
+// The tagged starter runs with its own migration and a pending invitation.
+// The first declaration after the upgrade must not change even a draft or
+// queue an event. The same wait then ends once, when the person accepts.
+func TestAnApplicationOfV0100KeepsItsRules(t *testing.T) {
+	t.Parallel()
+	m, old, root, sh := oldShop(t, "v0.10.0")
+	pgtest.Own(t)
+	exe := filepath.Join(m.dir, "app")
+	sh(m.dir, `go build -o app .`)
+	dsn, owner, in := m.database(t), ownerOf(t), gateInbox()
+	over := map[string]string{"Z0_OWNER": owner}
+	site, stop := m.start(t, exe, dsn, "", over)
+	a := api{t, site}
+	const password = "a horse of battery staples"
+	ann := a.owner(in, owner, password)
+	a.chooses(ann, "invoice", eachTheirOwn(t))
+	invoice := "/invoices/" + member(t, a.want(201, ann.token, "POST", "/invoices", anInvoice), "id")
+	email := "cy." + owner
+	invitation := member(t, a.want(201, ann.token, "POST", "/invitations", `{"email":"`+email+`"}`), "id")
+	link, err := url.Parse(in.find(t, email, aLetter))
+	if err != nil {
+		t.Fatal(err)
+	}
+	db := connect(t, dsn)
+	defer func() { _ = db.Close(t.Context()) }()
+	wait := func(status string) string {
+		t.Helper()
+		var id, got string
+		for deadline := time.Now().Add(pgtest.Patience); ; time.Sleep(50 * time.Millisecond) {
+			if err := db.QueryRow(t.Context(), `SELECT coalesce(string_agg(w.id::text, ','), ''), coalesce(string_agg(w.status || '/' || r.status, ','), '')
+                FROM flow_waits w JOIN flow_runs r ON r.id = w.flow_run_id WHERE w.record_id = $1`, invitation).Scan(&id, &got); err != nil {
+				t.Fatal(err)
+			}
+			if strings.HasPrefix(got, status) && !strings.Contains(got, ",") {
+				return id
+			}
+			if time.Now().After(deadline) {
+				t.Fatalf("the invitation has waits %q in %q, want %q", id, got, status)
+			}
+		}
+	}
+	waiting := wait("waiting/")
+	stop()
+
+	m.add(t, "Z0_DEV_DATABASE_URL="+pgtest.Scratch(t, ""))
+	upgradeShop(t, m, old, root, sh)
+	sh(m.dir, "set -a; . ./.env; go run . migrate diff sealed && go run . migrate lint -n 1 && go run . migrate check")
+	files, err := filepath.Glob(filepath.Join(m.dir, "z0/migrations/*_sealed.sql"))
+	if err != nil || len(files) != 1 {
+		t.Fatalf("sealed migration: %v %v", files, err)
+	}
+	for _, f := range files {
+		if _, err := db.Exec(t.Context(), text(t, "", f)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sh(m.dir, `go build -o app .`)
+	rows := func(table string) string {
+		t.Helper()
+		var contents string
+		if err := db.QueryRow(t.Context(), `SELECT jsonb_agg(to_jsonb(r) ORDER BY to_jsonb(r))::text FROM `+table+` r`).Scan(&contents); err != nil {
+			t.Fatalf("%s: %v", table, err)
+		}
+		return contents
+	}
+	was := map[string]string{}
+	for _, table := range []string{"decisions", "decision_versions", "flows", "flow_versions", "flow_runs", "flow_waits", "z0_owner", "oauth_clients", "z0_outbox"} {
+		was[table] = rows(table)
+	}
+	init := exec.CommandContext(t.Context(), exe, "init", "--owner", owner)
+	init.Dir, init.Env = m.dir, m.environment(t, dsn, map[string]string{"PUBLIC_URL": site, "Z0_OWNER": owner})
+	if out, err := init.CombinedOutput(); err != nil {
+		t.Fatalf("declare the same owner: %v: %s", err, out)
+	}
+	for table, before := range was {
+		if rows(table) != before {
+			t.Errorf("the upgrade changed %s", table)
+		}
+	}
+	_, stop = m.start(t, exe, dsn, site[strings.LastIndex(site, ":")+1:], over)
+	defer stop()
+	a.want(200, ann.token, "GET", invoice, "")
+	a.want(204, "", "POST", "/auth/invitations/accept", `{"token":"`+link.Query().Get("token")+`","client_id":"`+link.Query().Get("client_id")+`","password":"`+password+`"}`)
+	if ended := wait("matched/completed"); ended != waiting {
+		t.Fatalf("the wait %q ended as %q", waiting, ended)
+	}
+	a.want(404, a.signIn(email, password).token, "GET", invoice, "")
+}
+
+func withoutClientSeed(main string) string {
+	return strings.NewReplacer("WithPagesClient", "WithOwnClient", ", z0.WithSeed(d.client())", "").Replace(main)
+}
+
+// Follow the changes in the changelog in the files the application already has.
+func upgradeShop(t *testing.T, m made, old, root string, sh func(string, string, ...string) string) {
+	t.Helper()
+	put(t, filepath.Join(m.dir, "go.mod"), strings.ReplaceAll(text(t, m.dir, "go.mod"), old, root))
+	main := withoutClientSeed(text(t, m.dir, "main.go"))
+	put(t, filepath.Join(m.dir, "main.go"), main)
+	deploy, client, _ := strings.Cut(text(t, m.dir, "deploy.go"), "// client is ")
+	_, tail, ok := strings.Cut(client, "func must")
+	if !ok {
+		t.Fatal("cannot find the client's seed")
+	}
+	put(t, filepath.Join(m.dir, "deploy.go"), strings.Replace(deploy, `"encoding/json"`, "", 1)+"func must"+tail)
+	sh(m.dir, "go mod tidy && go generate ./...")
+}
+
+func TestAnAddedColumnMustBeCopiedBeforeTheUpgrade(t *testing.T) {
+	t.Parallel()
+	m, old, root, sh := oldShop(t, "v0.10.0")
+	m.add(t, "Z0_DEV_DATABASE_URL="+pgtest.Scratch(t, ""))
+	file := filepath.Join(m.dir, "main.go")
+	main := text(t, m.dir, "main.go")
+	put(t, file, strings.Replace(main, "z0.Run(schema.All,", "z0.Run(append(schema.All, OAuthClient{}),", 1)+`
+type OAuthClient struct{ identity.OAuthClient }
+func (c OAuthClient) Fields() []z0.Field {
+	return append(c.OAuthClient.Fields(), z0.String("contact").Optional())
+}
+`)
+	const env = "set -a; . ./.env; "
+	sh(m.dir, env+"go run . migrate diff contact")
+	upgradeShop(t, m, old, root, sh)
+	for _, cmd := range []string{"check", "ddl"} {
+		out := sh(m.dir, env+"if go run . "+cmd+" 2>&1; then exit 1; fi")
+		for _, word := range []string{"OAuthClient", "copy", "current version", "migrate lint -n 1"} {
+			if !strings.Contains(out, word) {
+				t.Errorf("%s: missing %q in %s", cmd, word, out)
+			}
+		}
+	}
+	// Without the embedding type the next file drops contact. Never apply it.
+	put(t, file, withoutClientSeed(main))
+	sh(m.dir, env+"go run . migrate diff sealed")
+	out := sh(m.dir, env+"if go run . migrate lint -n 1 2>&1; then exit 1; fi")
+	for _, word := range []string{"sealed.sql", "DS103", "contact"} {
+		if !strings.Contains(out, word) {
+			t.Errorf("lint: missing %q in %s", word, out)
 		}
 	}
 }

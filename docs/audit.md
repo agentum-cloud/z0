@@ -59,7 +59,7 @@ A warning is no proof that nothing was lost: a write that was made while a trigg
 | `action` | the name of the declared action, when the write was one |
 | `handler` | the handler the write was made as (`z0.AsHandler`, a delivery, a Hook's write inside it), when one |
 | `request_id` | the request the write was part of: a Do's writes, a Hook's writes and a delivery's writes share the id of the request that made them; a Do of its own has an id of its own |
-| `created_by`, `created_kind`, `created_via` | who wrote, as which kind, and through which agent: the settings `z0.actor`, `z0.kind` and `z0.via` ([schema.md](schema.md), "The actor in the database"); none for a handler's write that has no actor |
+| `created_by`, `created_kind`, `created_via` | who wrote, as which kind, and through which agent: the settings `z0.actor`, `z0.kind` and `z0.via` ([schema.md](schema.md#the-actor-in-the-database)); none for a handler's write that has no actor |
 | `created_at` | the instant the write stamped on the record (`updated_at`, and `deleted_at` for a delete, which leaves `updated_at` as it was), so a row of the trail and its event carry the instant of the request; a write core did not announce has no stamp and takes the `now()` of the transaction, raised to one microsecond above the record's own `updated_at` (never more than one second past `now()`, for `updated_at` is a column a raw writer can set) so that its row never sorts before the row that stamped the record. The rows of one record are ordered by `record_version`, then `created_at` |
 | `changes` | a create: each field with its value; an update, patch or action: each field that changed, as `[old, new]`; a delete and a restore: `{}` |
 
@@ -70,7 +70,7 @@ An activation leaves a row with `action` `activate` and `changes` `{"active_vers
 
 **A `Decimal` is a number here** (`150.00`), as PostgreSQL writes it into JSON, and a text in the API (`"150.00"`). A program that compares the two makes both the same first.
 
-The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md)).
+The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md#what-an-event-holds)).
 
 ## Hidden fields
 
@@ -147,12 +147,7 @@ In [z0 UI](ui.md#what-happened-to-a-record) whoever may read the trail finds on 
 **An application that had the module before that row** keeps the table it has in force. The start saves the new one [as a draft](plugins.md#the-first-tables-of-a-plugin), and an owner reads it under Rules and puts it in force, or leaves it.
 
 **What the owners read there is what everybody wrote**, also of a record that your rules keep from them. The values of [a field that a rule hides](#hidden-fields) are not in it. To keep the trail from the owners, or one resource out of it,
-put a table in force that refuses it. An entry of your seed that extends the table opens it to more people:
-
-```json
-{"name":"trail","resource":"audit","extend":true,"table":{"rows":[
-  {"key":"accountants-read","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","in":["<the id of a user>"]}]},"then":{"effect":"allow"}}]}}
-```
+put a table in force that refuses it. To let more people read it an owner saves a new version under Rules and puts it in force.
 
 **No row lets a request create, delete or erase a row**, and no code of the app touches the trail. `audit.Plugin()` registers the resource `Audit` and the handler `audit`, whose `Only` claims the create, the delete and the erase, so the engine refuses them before any row is asked.
 The rows are never edited: the resource is Immutable. `audit.SQL` takes the list it is given: add `audit.Audit{}` to it.

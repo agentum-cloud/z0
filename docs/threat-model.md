@@ -22,6 +22,20 @@ modules. The Secret rule (stability §5 "Secret, the method of FieldBuilder") an
 ([policy-reference.md](policy-reference.md), "What stays code and why") keep a correct module from reading another's Secret or passing
 by the tables by mistake.
 
+**z0 gives the code of an application no way to write a rule or a flow.** Only a request from outside or a start of z0 itself writes a
+`decision`, `decision_version`, `flow` or `flow_version`, or asks for approval or votes on such a write. Even `z0.As` an owner, a handler, a route, a `Start`, a Hook
+below another record and a step of a flow get a 403 (TestNoCodeOfTheProgramWritesAPolicy, TestAFlowWritesNoRule).
+
+This gives no isolation. The code runs in the process that holds the database and keys. It can write by SQL or a migration, or send a request as an owner, with a login it made
+or with the actor it set in front of the App. A middleware, a verifier and a page or script of the application in the owner's browser can act as the owner too.
+
+- Go's `internal` keeps a module outside z0 from naming the type of `Plugin.Rules` (TestAModuleOutsideZ0CannotNameTheDoor). Code that takes a module path under z0 can name it.
+- The deploy trusts the owner's lookup (`OwnerKey` and `OwnerResolve`), the verifier, sign-up settings and the names under which it lists handlers.
+  A handler under another's name can use its rows.
+- Code can still decide what a name in a rule means, change data the rule reads, or change how a search folds text. A Hook can refuse a write.
+  A handler's `Only` can reserve one and `Confirms` can admit a fact before the rows. Go in `Start`, `Prune` or a handler can run by the clock.
+  Review that code as well as the rules.
+
 ## What z0 does
 
 - **Closed by default.** A resource no table in force names is refused on every road ([policy-reference.md](policy-reference.md),

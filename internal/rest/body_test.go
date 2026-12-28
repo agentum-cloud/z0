@@ -45,11 +45,11 @@ func TestABodyItsCheckRefusesIsAnInvalidRecord(t *testing.T) {
 	}
 }
 
-// The catalogue takes resource and view=compact, each once; anything else is a 400 that says so.
+// The catalogue takes resource and view, each once, and view=templates with a resource alone; anything else is a 400 that says so.
 func TestTheCataloguePageRefusesAnotherParameter(t *testing.T) {
 	t.Parallel()
-	page := CataloguePage(nil, []string{}, func(string) string { return "" }, func(string) map[string]any { return nil }, "")
-	for _, q := range []string{"?x=1", "?view=full", "?view=compact&view=compact"} {
+	page := CataloguePage(nil, []string{}, func(string) string { return "" }, func(string) map[string]any { return nil }, func(string) any { return nil }, "")
+	for _, q := range []string{"?x=1", "?view=full", "?view=compact&view=compact", "?view=templates", "?view=templates&view=templates&resource=x"} {
 		w := httptest.NewRecorder()
 		page(w, httptest.NewRequest("GET", "/catalogue.json"+q, nil))
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"invalid_query"`) {

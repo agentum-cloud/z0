@@ -7,6 +7,9 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -16,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/ownertest"
 	"github.com/agentum-cloud/z0/pgtest"
 	"github.com/jackc/pgx/v5"
 )
@@ -36,7 +40,8 @@ func psql() error {
 
 // TestTheReadmeRuns runs the commands of README.md as they are written, in an empty database: the first block starts the app, the others are typed in a
 // second terminal. Three programs stand for what this machine may not have or may have in use: `createdb` does nothing, `psql` is the one above, and `go run .`
-// is this test binary, which is the app (TestMain), on a free port in place of 8080.
+// is this test binary, which is the app (TestMain), on a free port in place of 8080. What the README has Alice choose on the screen between the two is
+// put in force as testdata/chosen.json, which the browser test holds to what the screen saves (orders.spec.ts).
 func TestTheReadmeRuns(t *testing.T) {
 	t.Parallel()
 	readme, err := os.ReadFile("README.md")
@@ -59,7 +64,8 @@ func TestTheReadmeRuns(t *testing.T) {
 	}
 	stubs := t.TempDir()
 	const written = "postgres://localhost/orders" // the database of the README, for which the test has one of its own
-	in := fmt.Sprintf("#!/bin/sh\n[ \"$DATABASE_URL\" = "+written+" ] || { echo \"DATABASE_URL is '$DATABASE_URL'\" >&2; exit 1; }\nexport DATABASE_URL='%s' Z0_LISTEN=%s\n", pgtest.Scratch(t, ""), at)
+	dsn := pgtest.Scratch(t, "")
+	in := fmt.Sprintf("#!/bin/sh\n[ \"$DATABASE_URL\" = "+written+" ] || { echo \"DATABASE_URL is '$DATABASE_URL'\" >&2; exit 1; }\nexport DATABASE_URL='%s' Z0_LISTEN=%s\n", dsn, at)
 	for name, body := range map[string]string{
 		"createdb": "#!/bin/sh\n[ \"$*\" = orders ]\n",
 		"psql":     in + "[ \"$1\" = " + written + " ] || exit 1\nORDERS_DDL=psql exec '" + self + "'\n",
@@ -121,6 +127,42 @@ func TestTheReadmeRuns(t *testing.T) {
 		t.Errorf("/app as alice: %d", code)
 	}
 
+	to, err := url.Parse("http://" + at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	served := &httputil.ReverseProxy{Rewrite: func(r *httputil.ProxyRequest) { r.SetURL(to) }}
+	list := httptest.NewRequest("GET", "http://localhost/orders", nil)
+	w := httptest.NewRecorder()
+	if served.ServeHTTP(w, ownertest.Bearer("alice")(list)); w.Code != http.StatusForbidden {
+		t.Errorf("before anybody has chosen, alice lists the orders: %d %s", w.Code, w.Body)
+	}
+	chosen, err := os.ReadFile("testdata/chosen.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	const answers = `[{"name":"Customer","resource":"customer","table":{"template":{"name":"together"}}},
+		{"name":"Order","resource":"order","table":{"template":{"name":"together","steps":{"pay":{"by":"somebody_else"}}}}}]`
+	if err := ownertest.PutInForce(served, ownertest.Bearer("alice"), []byte(answers)); err != nil {
+		t.Fatal(err)
+	}
+	db, err := pgx.Connect(t.Context(), dsn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close(t.Context()) }()
+	var actual string
+	var same bool
+	if err := db.QueryRow(t.Context(), `SELECT saved::text, saved = $1::jsonb FROM (
+		SELECT jsonb_agg(jsonb_build_object('name', d.name, 'resource', d.resource, 'table', v."table") ORDER BY d.resource) saved
+		FROM decisions d JOIN decision_versions v ON v.id = d.active_version_id WHERE d.resource IN ('customer','order')
+	) x`, string(chosen)).Scan(&actual, &same); err != nil {
+		t.Fatal(err)
+	}
+	if !same {
+		t.Errorf("the service saved %s", actual)
+	}
+
 	// the README shows each answer by itself; here they come one after the other
 	typed := sh(strings.ReplaceAll(blocks[1][1]+blocks[2][1]+blocks[3][1], "localhost:8080", at) +
 		"as bob -X POST " + at + "/orders/$ORDER/pay -H 'If-Match: \"1\"' | jq -r .status\n" + // "Give the command `bob`"
@@ -130,7 +172,7 @@ func TestTheReadmeRuns(t *testing.T) {
 		t.Fatalf("the commands: %v\n%s", err, out)
 	}
 	rest := string(out)
-	for _, want := range []string{`"row": "not-by-who-wrote-it"`, `"approvable": true`, `"row": "a-person-confirms"`, `"open"`, "paid", "1\n"} {
+	for _, want := range []string{`"row": "not-your-own"`, `"approvable": true`, `"row": "a-person-confirms"`, `"open"`, "paid", "1\n"} {
 		var found bool
 		if _, rest, found = strings.Cut(rest, want); !found {
 			t.Fatalf("the answers have no %s in its place:\n%s", want, out)

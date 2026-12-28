@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 )
@@ -103,7 +104,9 @@ func (d routeDecl) served() http.Handler {
 	if h == nil {
 		return nil
 	}
-	h = codeHandler(d.plugin, h) // the route is its plugin's code: a Do of As in it opens that plugin's Secrets
+	h = codeHandler(d.plugin, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		d.Handler.ServeHTTP(w, r.WithContext(engine.ByItself(r.Context())))
+	}))
 	if d.Form {
 		inner := h
 		h = http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) { inner.ServeHTTP(w, rest.AsForm(req)) })

@@ -12,8 +12,8 @@ import (
 	"github.com/agentum-cloud/z0"
 )
 
-// Task is a resource; every write of it leaves an event. Who may read and change a task is data: policy/seed.json (a signed-in actor reads and
-// changes the tasks they created; the handler's write-back acts as Bot, which has no tasks of its own, so a row lets Bot act on every task).
+// Task is a resource; every write of it leaves an event. Who may read and change a task is data, which an owner puts in force: in the tests a
+// signed-in actor reads and changes the tasks they created, and the handler's write-back acts as Bot, which has no tasks of its own, so a row lets Bot act on every task.
 type Task struct{ z0.Schema }
 
 // Fields lists the fields of a task.

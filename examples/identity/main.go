@@ -5,7 +5,6 @@ package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/hex"
 	"log"
 	"os"
@@ -39,26 +38,24 @@ func (Note) Fields() []z0.Field { return []z0.Field{z0.String("text").MaxLen(100
 // types are the app's own resources; each module brings its own.
 var types = []z0.Interface{User{}, Note{}}
 
-// seed is who may do what with a note (your own only) and the client "notes", through which anybody may sign up. The rules of the accounts, the keys and the rest come with the modules (docs/identity.md, "The first tables").
-//
-//go:embed seed.json
-var seed []byte
-
+// main is an app with no rule for a note and no client: nobody may use the notes, or sign up, before the owner has said so (README.md). The rules of the accounts, the
+// keys and the rest come with the modules (docs/identity.md, "The first tables").
 func main() {
-	opts, err := options(env("Z0_RESOURCE", "http://localhost:8080")) // the address clients use: the audience of the tokens
+	opts, err := options(env("Z0_RESOURCE", "http://localhost:8080"), os.Getenv("NOTES_CLIENT")) // the address clients use, which is the audience of the tokens
 	if err != nil {
 		log.Fatal(err)
 	}
 	z0.Run(types, opts...)
 }
 
-// options is the whole app beside its types, for every command.
-func options(address string) ([]z0.Option, error) {
-	id, err := users(address)
+// options is the whole app beside its types, for every command. client is the client_id of the client that people join through at its own pages and by an invitation:
+// the owner makes it in the running app, and it is "" before that.
+func options(address, client string) ([]z0.Option, error) {
+	id, err := users(address, client)
 	if err != nil {
 		return nil, err
 	}
-	mails, err := mails(id)
+	mails, err := mails(id, client)
 	if err != nil {
 		return nil, err
 	}
@@ -66,17 +63,17 @@ func options(address string) ([]z0.Option, error) {
 	if err != nil {
 		return nil, err
 	}
-	return append(kek(), id.Plugin(), mails, pages, z0.WithAuth(address, id.Verify, id.Issuer()), z0.WithSeed(seed)), nil
+	return append(kek(), id.Plugin(), mails, pages, z0.WithAuth(address, id.Verify, id.Issuer())), nil
 }
 
 // users is the sign-in. Issuer turns its pages on (the sign-in at /login, the account at /account) and makes the app an authorization server for other
-// clients; who may sign up is then a client's sign-up mode, "open" for the client notes of seed.json.
-func users(address string) (*identity.Identity, error) {
+// clients; who may sign up is then a client's sign-up mode.
+func users(address, client string) (*identity.Identity, error) {
 	return identity.New(context.Background(), nil, identity.Config{
 		Prefix:   "/auth", // /auth/signup, /auth/login, /auth/otp, /auth/otp/verify ...
 		Resource: address,
 		Issuer:   address, // /login, /account, /authorize, /token, /revoke ...
-	}, identity.WithAppName(appName), identity.WithPagesClient("notes")) // whose mode says who may make an account at the sign-in page
+	}, identity.WithAppName(appName), identity.WithPagesClient(client)) // whose mode says who may make an account at the sign-in page: nobody with none
 }
 
 // screens is z0 UI at /app: the notes of whoever is signed in, with the session of the sign-in, its sign-out and the page of the account. The owner
@@ -104,9 +101,9 @@ func kek() []z0.Option {
 
 // mails is the mail plugin: it sends what the module writes, in the module's words, through the SMTP server at SMTP_URL and from the address MAIL_FROM. With
 // neither set it is the Mailpit of compose.yaml, whose inbox is http://127.0.0.1:8025. A real server is smtps://user:password@smtp.example.com, from your own
-// configuration, never from a file of the repository. notes is the client of seed.json an invitation is accepted through.
-func mails(id *identity.Identity) (z0.Option, error) {
-	send, err := mail.SMTP(env("SMTP_URL", "smtp://127.0.0.1:1025"), env("MAIL_FROM", appName+" <noreply@example.test>"), id.MailText("notes"))
+// configuration, never from a file of the repository. An invitation is accepted through client.
+func mails(id *identity.Identity, client string) (z0.Option, error) {
+	send, err := mail.SMTP(env("SMTP_URL", "smtp://127.0.0.1:1025"), env("MAIL_FROM", appName+" <noreply@example.test>"), id.MailText(client))
 	if err != nil {
 		return nil, err
 	}

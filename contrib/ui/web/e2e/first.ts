@@ -3,6 +3,7 @@
 
 // What `z0 init` makes, on its first day: the steps that the tests of it (first.spec.ts) and its pictures (first-pictures.spec.ts) share, over http://localhost as
 // docker compose serves it.
+import { createHash, randomUUID } from 'node:crypto'
 import type { Page } from '@playwright/test'
 import { choice, heading, main, putInForce, readIt } from './choose'
 import { call, expect, field, send } from './page'
@@ -124,4 +125,14 @@ export async function smallOnes(page: Page): Promise<{ readonly rule: string; re
   const made = await call(page, 'POST', '/decision_versions', { decision_id: rule.id, table: { ...table, rows }, reason: 'Bob approves what is not over a hundred' })
   expect(made.status).toBe(201)
   return { rule: rule.id, version: String(made.body['id']) }
+}
+
+/** What the client of an AI may ask for, including the optional try of a rule. */
+export const DRAFTS =
+  'decisions:list decisions:read decisions:create decisions:evaluate decision_versions:list decision_versions:read decision_versions:create flows:list flows:read flows:create flow_versions:list flow_versions:read flow_versions:create offline_access'
+
+/** The address that an AI on this machine opens in the browser of the person. */
+export function asks(client: string): string {
+  const challenge = createHash('sha256').update(randomUUID()).digest('base64url')
+  return `/authorize?${new URLSearchParams({ response_type: 'code', client_id: client, redirect_uri: 'http://localhost:51234/callback', state: 's', code_challenge: challenge, code_challenge_method: 'S256' }).toString()}`
 }

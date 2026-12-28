@@ -13,18 +13,18 @@ import (
 	"testing"
 	"time"
 
-	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/internal/erptest"
 )
 
 // The cases of people: 7 hire, 8 leave, 13 access that expires, 14 the trial of a sign-up, 16 the
-// group that signs in with a second factor. Every rule is seed/people.json (its rows on identity's invitation and session are entries marked
-// extend) or the app's seed/identity.json for user (README): the cases run as the shipped app does, with no row a test puts in force but the
+// group that signs in with a second factor. Every rule is one that the owner of the tests puts in force
+// (erptest), those on identity's invitation, session and user too (README): a test adds no row but the
 // owner's admin row.
 
 func TestMain(m *testing.M) { erptest.Main(m) }
 
 // world is a world whose owner may add people to teams: a test actor's admin row, the first HR and IT people being the owner's to name. The
-// module's rows on user (its flows' reads and the offboard's disable) are in the app's seed/identity.json.
+// module's rows on user (its flows' reads and the offboard's disable) are among the ERP's.
 func world(t *testing.T) *erptest.World {
 	t.Helper()
 	w := erptest.New(t)
@@ -376,7 +376,7 @@ func TestCase08OwnerInvitedIsNotOffboarded(t *testing.T) {
 
 // TestCase08OwnerLinksAnOlderAccount: Leo was staff before HR used the hire flow (the owner's way, erptest.Person), so the hire's
 // join would never link him: his user is older than the invitation. HR cannot link him (the action link has no HR row); the owner can, by a
-// row of their own on employee, which no seed may name (README), and its control is high impact. At leaves_at the offboard disables
+// row of their own on employee, which names the owner (README), and its control is high impact. At leaves_at the offboard disables
 // him by that link (people_hired), ends his staff and his groups, and revokes the invitation still pending, which ends the hire run.
 func TestCase08OwnerLinksAnOlderAccount(t *testing.T) {
 	t.Parallel()
@@ -604,7 +604,7 @@ func TestCase14OnboardingAfterVerify(t *testing.T) {
 	// the welcome is a sign-up's: its own proof cuts no credential. The owner's first proof at start, and the accept of an invitation by Pat, who
 	// signed up and had not proved the address yet, prove it with a cut (credentials_changed_at), so neither starts a run; Sam, invited with no
 	// account before, is made verified and proves nothing
-	if c, out, _ := w.Do("", "POST", "/auth/signup", `{"email":"pat@example.com","password":"`+erptest.Password+`","client_id":"`+erptest.ShopClient+`"}`); c != 202 {
+	if c, out, _ := w.Do("", "POST", "/auth/signup", `{"email":"pat@example.com","password":"`+erptest.Password+`","client_id":"`+w.Shop+`"}`); c != 202 {
 		t.Fatalf("Pat signs up: %d %v", c, out)
 	}
 	seen = w.Mail.Seen("pat@example.com", "invite")
@@ -720,7 +720,7 @@ func TestCase16MfaGroup(t *testing.T) {
 	}
 
 	// hr and it are the owner's alone, and IT changes the groups of staff only (row it-adds-and-removes: team not_in hr, it, and
-	// $input.target_staff gte 1): an account IT controls, such as an open erp-shop sign-up, gets no group from IT
+	// $input.target_staff gte 1): an account IT controls, such as an open sign-up of the shop, gets no group from IT
 	w.Customer("cat")
 	for who, teams := range map[string][]string{"cat": {"hr", "it", "mfa-required"}, "cid": {"hr", "it"}} {
 		for _, team := range teams {

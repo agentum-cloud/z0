@@ -3,12 +3,11 @@
 
 // Command saas is a multi-org SaaS on z0: people sign up (contrib/identity), make an org and become its admin, invite others by address,
 // and an org is an Immutable edge on every record, so an org sees its own and nothing else. There is no tenancy in core: who may do what
-// is seed.json, put in force at the first start, and what each module brings for its own resources. The isolation matrix is isolation_test.go.
+// is data, which an owner puts in force, and what each module brings for its own resources. Until then the app is closed. The isolation matrix is isolation_test.go.
 package main
 
 import (
 	"context"
-	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -27,12 +26,6 @@ import (
 
 //go:generate go run github.com/agentum-cloud/z0/cmd/z0 generate ./z0/schema
 
-// seed is who may do what, as permission tables (seed.json): the app's own resources, and the users, whose table takes the place of identity's: here people
-// see the name and the address of whoever shares an org with them, and the owner of the deployment sees nobody.
-//
-//go:embed seed.json
-var seed []byte
-
 func main() {
 	resource := env("Z0_RESOURCE", "http://localhost:8080") // the address clients use: the audience of the tokens
 	id, err := identity.New(context.Background(), nil, identity.Config{Prefix: "/auth", Resource: resource, SignupOpen: true})
@@ -44,7 +37,7 @@ func main() {
 		log.Fatal(err)
 	}
 	_, mailPlugin := mail.New(send)
-	z0.Run(schema.All, append(kek(), id.Plugin(), audit.Plugin(audit.Of(schema.All)), mailPlugin, inviteMail(seatMail(send)), z0.WithAuth(resource, id.Verify, id.Issuer()), z0.WithSeed(seed))...)
+	z0.Run(schema.All, append(kek(), id.Plugin(), audit.Plugin(audit.Of(schema.All)), mailPlugin, inviteMail(seatMail(send)), z0.WithAuth(resource, id.Verify, id.Issuer()))...)
 }
 
 // kek is the key encryption key of the app, 64 hex digits in APP_KEK: the private signing keys and the codes of the mail plugin are Secret fields,

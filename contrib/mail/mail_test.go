@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/mail"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -107,7 +108,7 @@ func build(t *testing.T, policy []byte) (*rig, error) {
 		}
 		return z0.Principal{Actor: tok, Scopes: scopes, Audience: []string{"https://api.test", "https://api.test/mcp"}}, nil
 	}
-	g.app, err = z0.New(nil, plug, wplug, z0.WithPool(pool), kek, z0.WithSeed(policy), z0.WithAuth("https://api.test", verify, "https://idp.test"))
+	g.app, err = z0.New(nil, plug, wplug, z0.WithPool(pool), kek, platformtest.Fixture(policy), z0.WithAuth("https://api.test", verify, "https://idp.test"))
 	if err != nil {
 		return nil, err
 	}
@@ -214,7 +215,7 @@ func TestTheSettingsReachTheSendSites(t *testing.T) {
 	_, popt := z0.WithPlugin(probe)
 	h, mopt := mail.New(g.sink.send)
 	_ = h
-	app, err := z0.New(nil, mopt, popt, z0.WithPool(g.pool), kek, z0.WithSeed(seed(rowMail)))
+	app, err := z0.New(nil, mopt, popt, z0.WithPool(g.pool), kek, platformtest.Fixture(seed(rowMail)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,7 +601,7 @@ func TestAnAppThatRunsAddsThePlugin(t *testing.T) {
 		var wplug z0.Option
 		g.writer, wplug = z0.WithPlugin(z0.Plugin{Name: "writer"})
 		verify := func(context.Context, string) (z0.Principal, error) { return z0.Principal{Actor: "alice"}, nil }
-		a, err := z0.New([]z0.Interface{Parcel{}}, append(opts, wplug, z0.WithPool(pool), kek, z0.WithSeed(own), z0.WithAuth("https://api.test", verify, "https://idp.test"))...)
+		a, err := z0.New([]z0.Interface{Parcel{}}, append(opts, wplug, z0.WithPool(pool), kek, platformtest.Fixture(own), z0.WithAuth("https://api.test", verify, "https://idp.test"))...)
 		if err == nil {
 			t.Cleanup(a.Close)
 		}
@@ -618,7 +619,7 @@ func TestAnAppThatRunsAddsThePlugin(t *testing.T) {
 	}
 	before := names()
 	_, plug := mail.New(g.sink.send)
-	if _, err := start(plug, z0.WithSeed(seed(rowWriter))); err == nil || !strings.Contains(err.Error(), `the handler "mail" has no row`) || !strings.Contains(err.Error(), "nothing of it is written") {
+	if _, err := start(plug, platformtest.Fixture(seed(rowWriter))); err == nil || !strings.Contains(err.Error(), `the handler "mail" has no row`) || !strings.Contains(err.Error(), "nothing of it is written") {
 		t.Fatalf("the plugin on a table without its row: %v, want it refused", err)
 	}
 	if n := names(); n != before {
