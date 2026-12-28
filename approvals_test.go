@@ -3039,6 +3039,80 @@ func TestTheSampleOfAListByWhoAsks(t *testing.T) {
 	mustHave(t, "a pay run with none of who asks", code, b, 200)
 }
 
+// The sample of the page by which one vote of a group is asked: nobody else votes on a pay run, an owner neither; the yes of an AI that works for one of the group is
+// kept in their name and does not count, their own does; and a count of the votes by a list of people is refused, as the page says.
+func TestTheSampleOfOneVoteOfAGroup(t *testing.T) {
+	t.Parallel()
+	blocks := blocksUnder(t, "#### One vote of a group", "**The first tables**")
+	if len(blocks) != 2 {
+		t.Fatalf("%d blocks, want the entries of the votes and the table of the pay run", len(blocks))
+	}
+	var entries []json.RawMessage
+	var run struct{ Inputs, Rows json.RawMessage }
+	if err := errors.Join(json.Unmarshal([]byte(blocks[0]), &entries), json.Unmarshal([]byte(blocks[1]), &run)); err != nil || len(entries) != 2 {
+		t.Fatalf("the blocks: %v", err)
+	}
+	row := strings.TrimSuffix(strings.TrimPrefix(strings.TrimSpace(string(run.Rows)), "["), "]")
+	app := func(more ...string) (f *apFix, people map[string]string) {
+		f = payRuns(t, []Interface{PayRun{}, Colleague{}, Controller{}}, append([]string{firstTable("colleague", "all", ""), firstTable("controller", "all", ""),
+			payRunTable(string(run.Inputs), row), string(entries[0]), string(entries[1])}, more...)...)
+		people = map[string]string{}
+		for _, name := range []string{"cora", "carl", "dan"} {
+			people[name] = f.make(apAlice, "/colleagues", `{"name":"`+name+`"}`)
+		}
+		for _, name := range []string{"cora", "carl"} {
+			f.make(apAlice, "/controllers", `{"user_id":"`+people[name]+`"}`)
+		}
+		return f, people
+	}
+	asked := func(f *apFix) (path, request string) {
+		path = "/pay_runs/" + f.make(apAlice, "/pay_runs", `{}`)
+		return path, f.make(apAlice, "/approval_requests", `{"operation":"release_pay_run","record_id":"`+strings.TrimPrefix(path, "/pay_runs/")+`","input":{},"expires_at":"`+inAnHour()+`"}`)
+	}
+	release := func(f *apFix, path, request string) (int, string) {
+		return f.do(apAlice, "POST", path+"/release", "{}", "If-Match", `"1.z0"`, "Approval-Request", request)
+	}
+
+	f, people := app()
+	path, request := asked(f)
+	code, b := f.vote("n-alice.person", request)
+	mustHave(t, "the vote of an owner who is not in the group", code, b, 403, "nobody-else-votes-on-pay-runs")
+	if code, b = f.vote(people["dan"]+".person", request); code/100 != 4 {
+		t.Errorf("the vote of somebody else: %d %s", code, b)
+	}
+	code, b = f.vote(people["cora"]+".agent.n-x", request)
+	mustHave(t, "the vote of an AI, by the first table of the votes", code, b, 403, "approve-person-only")
+	code, b = release(f, path, request)
+	mustHave(t, "a release with no vote", code, b, 403, "needs-a-controller")
+	if code, b = f.vote(people["cora"]+".person", request); code != 201 {
+		t.Fatalf("the vote of the group: %d %s", code, b)
+	}
+	code, b = release(f, path, request)
+	mustHave(t, "a release with the vote of the group", code, b, 200)
+
+	// a table of the votes that lets an AI vote
+	f, people = app(firstTable("approval", "all", ""))
+	path, request = asked(f)
+	code, b = f.vote(people["cora"]+".agent.n-x", request)
+	mustHave(t, "the vote of an AI", code, b, 201, `"created_by":"`+people["cora"]+`"`, `"created_kind":"agent"`)
+	code, b = release(f, path, request)
+	mustHave(t, "a release with the vote of an AI", code, b, 403, "needs-a-controller")
+	if code, b = f.vote(people["carl"]+".person", request); code != 201 {
+		t.Fatalf("the vote of the other one of the group: %d %s", code, b)
+	}
+	code, b = release(f, path, request)
+	mustHave(t, "a release with the vote of a person", code, b, 200)
+
+	var rules struct{ Items []struct{ ID string } }
+	if _, b := f.do(apAlice, "GET", "/decisions?resource=pay_run", ""); json.Unmarshal([]byte(b), &rules) != nil || len(rules.Items) != 1 {
+		t.Fatalf("the rule of the pay run: %s", b)
+	}
+	code, b = f.do(apAlice, "POST", "/decision_versions", `{"decision_id":"`+rules.Items[0].ID+`","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"inputs":[`+
+		`{"name":"group","value":{"values":{"resource":"controller","field":"user_id","where":{"field":"user_id","ne":null}}}},`+
+		`{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"created_by","in":{"ref":"$input.group"}}]}}}}],"rows":[`+allowRow+`]}}`)
+	mustHave(t, "a count of the votes by a list of people", code, b, 422, "kind_mismatch", "created_by")
+}
+
 // Who wrote a record beside its first and its last hand is in no answer, so a count that asks it is told to nobody.
 // Law: Controls.masked_field_tells
 func TestACountOfWhatSomebodyWroteIsNotTold(t *testing.T) {

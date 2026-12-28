@@ -1140,6 +1140,42 @@ Where "a person confirms" is the policy, use a deny row limited to the runs of a
   {"field": "verdict", "eq": "approve"}, {"field": "created_kind", "eq": "person"}]}}}}
 ```
 
+#### One vote of a group
+
+"A pay run goes out with the yes of somebody in the control group": a rule cannot count the votes whose `created_by` is in a list of people yet, for a list read from records is one of references and `created_by` is a text, so the save refuses it (`kind_mismatch`).
+The table of the votes can say it. It lets that group alone vote on such a request, and then every vote there is one of the group. Here a `controller` is a record of yours that names a `user_id`, and `release` is an action of the pay run:
+
+```json
+[{"name": "controllers-vote", "resource": "approval", "extend": true, "table": {
+  "inputs": [
+   {"name": "of_a_pay_run", "value": {"count": {"resource": "approval_request", "where": {"all": [
+     {"field": "id", "eq": {"ref": "$record.approval_request_id"}}, {"field": "operation", "eq": "release_pay_run"}]}}}},
+   {"name": "controller", "value": {"count": {"resource": "controller", "where": {"field": "user_id", "eq": {"ref": "$actor.id"}}}}}],
+  "rows": [
+   {"key": "controllers-vote-on-pay-runs", "then": {"effect": "allow"}, "when": {"all": [
+     {"field": "$request.action", "in": ["get", "list", "create", "delete"]}, {"field": "$input.controller", "gte": 1}, {"field": "$input.of_a_pay_run", "gte": 1}]}},
+   {"key": "nobody-else-votes-on-pay-runs", "then": {"effect": "deny"}, "when": {"all": [
+     {"field": "$request.action", "eq": "create"}, {"field": "$input.controller", "eq": 0}, {"field": "$input.of_a_pay_run", "gte": 1}]}}]}},
+ {"name": "controllers-read-requests", "resource": "approval_request", "extend": true, "table": {
+  "inputs": [{"name": "controller", "value": {"count": {"resource": "controller", "where": {"field": "user_id", "eq": {"ref": "$actor.id"}}}}}],
+  "rows": [{"key": "controllers-read-pay-runs", "then": {"effect": "allow"}, "when": {"all": [
+    {"field": "$request.action", "in": ["get", "list"]}, {"field": "$input.controller", "gte": 1}, {"field": "operation", "eq": "release_pay_run"}]}}]}}]
+```
+
+These are entries of [a seed](#a-seed-document); an owner of an application that runs saves the same inputs and rows in a new version of each table. The pay run itself then asks for one vote, and need not say whose:
+
+```json
+{"inputs": [{"name": "votes", "value": {"count": {"resource": "approval", "where": {"all": [
+   {"field": "approval_request_id", "eq": {"ref": "$request.approval_request"}}, {"field": "verdict", "eq": "approve"},
+   {"field": "by_author", "eq": false}, {"field": "created_kind", "eq": "person"}]}}}}],
+ "rows": [{"key": "needs-a-controller", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "eq": "release"},
+   {"any": [{"field": "$request.approval_request", "eq": null}, {"field": "$input.votes", "lt": 1}]}]}}]}
+```
+
+- **`created_kind` keeps it a person's own yes.** The vote of an AI that works for a controller has the controller in `created_by`, as everything it writes, and `agent` in `created_kind`. The first table of the votes refuses it (`approve-person-only`); a table without that row does not.
+- **Whoever may write the list lets people vote**, themselves first: its own rule has to keep that for an owner.
+- A vote counts what the group was when it was given. Whoever leaves the group later has voted.
+
 **The first tables** of `approval_request` and `approval` (`approval-requests-access`, `approvals-access`) let the owners read, create, cancel, vote and withdraw. They refuse a vote by a caller that is not a person (`approve-person-only`) and a withdrawal of another's vote (`withdraw-own-only`).
 An app may remove or change the rows. A hand-over cancels every open request.
 
