@@ -150,19 +150,27 @@ func keepsKey(req z0.Request, rec map[string]any, free ...string) error {
 	return nil
 }
 
+// rowsAllowCreate asks the rows, in the Hook of a create, before the Hook says what it knows of other records: whom they refuse gets their answer
+// (z0.ErrAsRule), and learns nothing else.
+func rowsAllowCreate(ctx context.Context, req z0.Request, rec map[string]any) error {
+	p, ok := z0.PrincipalFrom(ctx)
+	if !ok { // an app without WithAuth
+		p = z0.Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via}
+	}
+	err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: z0.OpCreate, New: rec, At: req.At}, p)
+	if errors.Is(err, z0.ErrForbidden) {
+		return z0.ErrAsRule
+	}
+	return err
+}
+
 // addNext is the create: the body is {"alg"} alone; the key, its public JWK, its sealed private key and not_before are the module's.
 // The rows are asked first: a caller they refuse gets their answer (z0.ErrAsRule) before any work, and draws no key. The module's own create
 // (Module.addNextKey) is no caller of that kind (it has no actor and no kind): the Do that carries it judges it by the rows of the module, after
 // this Hook.
 func (s SigningKey) addNext(ctx context.Context, req z0.Request, rec map[string]any) error {
 	if req.Handler != handlerName {
-		p, ok := z0.PrincipalFrom(ctx)
-		if !ok { // an app without WithAuth
-			p = z0.Principal{Actor: req.Actor, Kind: req.Kind, Via: req.Via}
-		}
-		if err := z0.Allowed(ctx, z0.Request{Resource: req.Resource, Op: z0.OpCreate, New: rec, At: req.At}, p); errors.Is(err, z0.ErrForbidden) {
-			return z0.ErrAsRule
-		} else if err != nil {
+		if err := rowsAllowCreate(ctx, req, rec); err != nil {
 			return err
 		}
 	}

@@ -54,6 +54,7 @@ type Identity struct {
 	cimdSlots chan struct{}                                  // the fetches in flight
 	cimdNew   atomic.Int64                                   // of them, the fetches of a document that is not cached: at most cap(cimdSlots) minus the reserved ones
 	spy       atomic.Pointer[func(z0.Request, z0.Principal)] // a test's double (export_test.go) told of each question the module puts to the rows; nil in an app
+	invites   sync.Map                                       // the client_ids MailText was given: through one of them whoever is invited joins ([Identity.nobodyJoins])
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
 	paged     atomic.Bool                                    // the application's pages have the module's session (Session): the login takes a return address
 	tmpl      *template.Template                             // the module's pages, with its words (templates)
@@ -141,7 +142,7 @@ func (m *Identity) Close() {
 // Resources are the schema types the module declares. [Identity.Plugin] brings them to the app (z0.Plugin.Schemas), so the app need not list them; one
 // it lists, or declares as its own User that embeds [User], is the app's and replaces the module's.
 func (m *Identity) Resources() []z0.Interface {
-	own := []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL}, LoginIdentity{}, Passkey{}}
+	own := []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL, barred: m.nobodyJoins}, LoginIdentity{}, Passkey{}}
 	if m.provider() {
 		n := m.scopeLen()
 		own = append(own, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes, scopeLen: n, algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{scopeLen: n}, ClientMetadata{scopeLen: n})

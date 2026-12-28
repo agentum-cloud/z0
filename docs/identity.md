@@ -1299,7 +1299,7 @@ A first sign-in never makes an account by itself: a token of another provider th
 
 - That is of a create, through the API and by a seed record. **A `PUT` that leaves the member out leaves the client with no mode**, whatever it had, and nobody joins through it any more: use `PATCH` to change something else of a client.
 - A machine client has one too: say `closed` in its record.
-- Clearing the mode (`null`) leaves a client that admits nothing.
+- Clearing the mode (`null`, "Not given" on the screen) leaves a client that admits nothing, as `closed` does.
 - **A registered client** (RFC 7591) has none, whatever its body says (the member is not read), and so has a client known by a metadata document (it has no row). Both doors refuse them.
   An admin's patch to `invitation_only` or `open` is the only way to admit a registered client.
 
@@ -1410,6 +1410,9 @@ The inviter makes `POST /invitations {"email": ...}`, or in z0 UI a record of th
 - **The life** is `identity.invitation.ttl` (above), taken at the create; `expires_at` cannot be written by the client.
 - **To invite again** is to revoke (`POST /invitations/{id}/revoke`, which clears the digest) and create: a new record and a new token. A delete does not revoke, and a record that was deleted is not restored.
 - The create is `422` when no mail plugin is listed. Its answer does not depend on whether the address has a user.
+- **While nobody can join, nobody is invited**: the create is `422 hook_refused`, with `nobody_may_join` in its `errors`, where the client given to `id.MailText` is `closed`, or has no mode, and it says to choose who may join first ([the modes](#sign-up-modes-of-a-client)).
+  An invitation of before stays `pending`. Its link says that nobody can join at the moment and that it is not used up, and it works again, until its end, as soon as the mode admits it. What the seed of a deploy invites is made all the same, and its mail waits for the mode.
+  Whoever may not invite gets the 403 of your rows, whatever the mode is.
 
 **The mail says who invites**: the name of the one who made the invitation (a field `name` of your `User`), or their address. Whoever is invited is nobody yet, so the module asks your rows for the inviter's record as the invitation itself:
 an actor whose id is that of the invitation, of the kind `unknown` and with no token, which no request ever is.

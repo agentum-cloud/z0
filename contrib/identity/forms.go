@@ -521,16 +521,22 @@ func (m *Identity) signupSubmit(w http.ResponseWriter, r *http.Request) {
 
 const deadInvitation = "this invitation has been used, or it has ended. If you have accepted it, sign in. If not, ask the person who invited you for a new one."
 
-// invitedAddress is the address of the live invitation of a token, through a client that admits one, "" for none. It writes nothing.
-func (m *Identity) invitedAddress(ctx context.Context, token, clientID string) (email string, err error) {
-	if open, e := admitted(ctx, m.pool, clientID, signupModeInvitationOnly, signupModeOpen); e != nil || !open {
-		return "", e
-	}
+// shutInvitation is said of a live one while its client admits nobody: it is neither used nor over.
+const shutInvitation = "nobody can join here at the moment, so your invitation cannot be accepted now. It is not used up: until the day the mail says, its link works again as soon as people may join. Ask the person who invited you."
+
+// invitedAddress is the address of the live invitation of a token, "" for none, and whether its client admits nobody at the moment. It writes nothing.
+func (m *Identity) invitedAddress(ctx context.Context, token, clientID string) (email string, shut bool, err error) {
 	var id string
 	if err = m.pool.QueryRow(ctx, inviteSQL, inviteDigest(token), z0.At(ctx)).Scan(&id, &email); errors.Is(err, pgx.ErrNoRows) {
-		return "", nil
+		return "", false, nil
+	} else if err != nil {
+		return "", false, err
 	}
-	return email, err
+	c, found, err := readClient(ctx, m.pool, clientID)
+	if err != nil || !found { // a link that somebody has changed
+		return "", false, err
+	}
+	return email, c.signupMode != signupModeInvitationOnly && c.signupMode != signupModeOpen, nil
 }
 
 // invitationPage is GET /invitation?token=&client_id=, the link in the mail of an invitation. Opening it does nothing, however often and whoever opens it
@@ -546,11 +552,13 @@ func (m *Identity) invitationPage(w http.ResponseWriter, r *http.Request) {
 	m.invitation(w, r, token, client, http.StatusOK, func(*formView) {})
 }
 
-// invitation shows the page of a live invitation, as say has changed it, and says of any other that it is over.
+// invitation shows the page of a live invitation, as say has changed it, and says of any other that it is over, or that nobody can join at the moment.
 func (m *Identity) invitation(w http.ResponseWriter, r *http.Request, token, clientID string, status int, say func(v *formView)) {
-	switch email, err := m.invitedAddress(r.Context(), token, clientID); {
+	switch email, shut, err := m.invitedAddress(r.Context(), token, clientID); {
 	case err != nil:
 		m.busyPage(w, err)
+	case shut:
+		m.errorPage(w, http.StatusForbidden, shutInvitation)
 	case email == "":
 		m.errorPage(w, http.StatusUnauthorized, deadInvitation)
 	default:
@@ -568,9 +576,13 @@ func (m *Identity) invitationSubmit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in := acceptIn{Token: r.PostFormValue("token"), ClientID: r.PostFormValue("client_id"), Password: r.PostFormValue("password")}
-	email, err := m.invitedAddress(r.Context(), in.Token, in.ClientID) // for the sign-in: once accepted the token names nobody
-	if err != nil {
+	email, shut, err := m.invitedAddress(r.Context(), in.Token, in.ClientID) // for the sign-in: once accepted the token names nobody
+	switch {
+	case err != nil:
 		m.busyPage(w, err)
+		return
+	case shut:
+		m.errorPage(w, http.StatusForbidden, shutInvitation)
 		return
 	}
 	s := hear(func(w http.ResponseWriter) {

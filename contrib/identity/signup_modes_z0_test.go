@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -317,5 +318,104 @@ func TestAnInvitationIsMailedOnlyThroughAClientThatAdmits(t *testing.T) {
 	}
 	if _, err := r.m.MailText("m-mail-closed")(t.Context(), msg); err != nil {
 		t.Errorf("after the repair: %v", err)
+	}
+}
+
+// While nobody can join, whoever invites is told so and nothing is made: no invitation and no mail. The link of before says that it is not used up, on the page and
+// after its form, and works again once people may join; one that is over says so, whatever the mode is.
+func TestNobodyIsInvitedWhileNobodyCanJoin(t *testing.T) {
+	t.Parallel()
+	p, r := newFormsRig(t)
+	setTable(t, r.srv.URL, "oauth_client", rowsTable("", allowAllRow, visitorRow))
+	r.m.MailText("web") // as the program of an application gives it to mail.SMTP
+	id, token := r.invite(t, "ann@example.com")
+	revoked, dead := r.invite(t, "cy@example.com")
+	if c := r.act(t, revoked, "revoke"); c != 200 {
+		t.Fatalf("revoke: %d", c)
+	}
+	b := p.tab()
+	link := func(token string) string { return "/invitation?client_id=web&token=" + url.QueryEscape(token) }
+	b.open(t, link(token)) // the cookie of the form
+	form := url.Values{"token": {token}, "client_id": {"web"}, "password": {"a password of my own"}}
+	eveID, eve := r.user(t, "eve@example.com") // who may not invite
+	setTable(t, r.srv.URL, "invitation", rowsTable("", inviteFlowRows, inviteAdminRow, `{"key":"not-eve","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$actor.id","eq":"`+eveID+`"}]},"then":{"effect":"deny"}}`))
+	refused := func() string {
+		t.Helper()
+		c, out, _ := r.do(t, "POST", "/invitations", s(eve, "access_token"), `{"email":"bob@example.com"}`)
+		if c != 403 || s(out, "row") != "not-eve" {
+			t.Errorf("an invitation by somebody who may not: %d %v", c, out)
+		}
+		delete(out, "instance")
+		return fmt.Sprint(out)
+	}
+	open := refused()
+	for _, mode := range []string{`"closed"`, `null`} {
+		if c, ans := r.patchClient(t, "web", `{"signup_mode":`+mode+`}`); c != 200 {
+			t.Fatalf("the mode %s: %d %v", mode, c, ans)
+		}
+		c, out, _ := r.do(t, "POST", "/invitations", r.admin, `{"email":"bob@example.com"}`)
+		if says := fmt.Sprint(out); c != 422 || s(out, "code") != "hook_refused" || !strings.Contains(fmt.Sprint(out["errors"]), "nobody_may_join") || !strings.Contains(says, "“Who may join” is closed") {
+			t.Errorf("an invitation while the mode is %s: %d %v", mode, c, out)
+		}
+		if got := refused(); got != open {
+			t.Errorf("who may not invite learns the mode %s: %s, and %s when people may join", mode, got, open)
+		}
+		for what, a := range map[string]answer{"the link": b.open(t, link(token)), "its form": b.form(t, "/invitation", form)} {
+			if a.code != 403 || !strings.Contains(a.body, "It is not used up") || strings.Contains(a.body, "has been used") {
+				t.Errorf("%s while the mode is %s: %d %s", what, mode, a.code, a.body)
+			}
+		}
+		if a := b.open(t, link(dead)); a.code != 401 || !strings.Contains(a.body, "has been used, or it has ended") {
+			t.Errorf("a link that is over, while the mode is %s: %d %s", mode, a.code, a.body)
+		}
+	}
+	// (a mail is a row before it goes out, so nothing waits for one that does not come; the inbox may still get the code of eve's sign-up)
+	if n, m := r.count(t, `SELECT count(*) FROM invitations WHERE email = 'bob@example.com'`), r.count(t, `SELECT count(*) FROM mails WHERE "to" = 'bob@example.com'`); n != 0 || m != 0 {
+		t.Errorf("%d invitations and %d mails of a refused one", n, m)
+	}
+	if st, _ := r.state(t, id); st != "pending" {
+		t.Errorf("the invitation of before is %s", st)
+	}
+	if c, ans := r.patchClient(t, "web", `{"signup_mode":"invitation_only"}`); c != 200 {
+		t.Fatalf("the mode: %d %v", c, ans)
+	}
+	r.invite(t, "bob@example.com")
+	if a := b.open(t, link(token)); a.code != 200 {
+		t.Errorf("the link once people may join: %d %s", a.code, a.body)
+	}
+	if a := b.form(t, "/invitation", form); a.code != 303 {
+		t.Errorf("its form: %d %s", a.code, a.body)
+	}
+}
+
+// The seed of a first install invites also while nobody can join, for a refusal there would stop the start. Another handler, of the application, is refused.
+func TestTheSeedInvitesWhateverTheModeIs(t *testing.T) {
+	t.Parallel()
+	id, err := identity.New(t.Context(), nil, identity.Config{Prefix: "/auth", Resource: resource, Issuer: resource})
+	if err != nil {
+		t.Fatal(err)
+	}
+	identity.AtEnd(t, id.Close)
+	id.MailText(webClientID)
+	inviter, invites := z0.WithPlugin(z0.Plugin{Name: "inviter"})
+	pool := identity.NewDB(t, nil, notesDDL)
+	_, mailPlugin := mail.New(make(inbox, 5).send)
+	seed := "[" + strings.Replace(webClient, `"open"`, `"closed"`, 1) + `,{"name":"the-deploy-invites","resource":"invitation","extend":true,"table":{"rows":[{"key":"the-deploy-invites","then":{"effect":"allow"},"when":{"all":[
+		{"field":"$request.handler","in":["identity","inviter"]},{"field":"$request.action","eq":"create"}]}}]}},{"name":"invite-bob","resource":"invitation","record":{"email":"bob@example.com"}}]`
+	app, err := identity.NewApp([]z0.Interface{Note{}}, id.Plugin(), mailPlugin, invites, z0.WithAuth(resource, withOwner(id.Verify), id.Issuer()), z0.WithSeed([]byte(seed)), z0.WithPool(pool))
+	if err != nil {
+		t.Fatalf("the first start: %v", err)
+	}
+	identity.AtEnd(t, app.Close)
+	var n int
+	if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM invitations WHERE email = 'bob@example.com'`).Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d invitations of the seed, %v", n, err)
+	}
+	err = z0.Do(app.Context(t.Context()), z0.AsHandler(inviter), func(tx z0.Tx) error {
+		_, err := tx.Create("invitation", map[string]any{"email": "cy@example.com"})
+		return err
+	})
+	if err == nil || !strings.Contains(err.Error(), "Nobody can join at the moment") {
+		t.Errorf("an invitation by a handler of the application: %v", err)
 	}
 }

@@ -35,10 +35,14 @@ const cutToo = " Your API keys, connected apps and linked sign-ins ended with it
 //
 // client is the client_id an invitation is accepted through, one whose sign-up mode is invitation_only or open: it is in the link of the mail, to the
 // module's page at Config.Issuer. Without Config.Issuer or a client there is no such link, and an invitation has no text ([mail.ErrPermanent]): the app
-// has to be set up otherwise. A client that is not there, or whose mode admits nobody, is an error that is tried again until somebody repairs it.
+// has to be set up otherwise. A client that is not there, or whose mode admits nobody, is an error that is tried again until somebody repairs it. Whoever invites
+// while the mode of the client admits nobody is refused, and told so: no such mail is queued then.
 //
 // To change the words of one purpose, or the language by m.Locale, give the Transport a function of your own that calls this one for the rest.
 func (m *Identity) MailText(client string) func(context.Context, mail.Message) (mail.Text, error) {
+	if m.provider() && client != "" {
+		m.invites.Store(client, true)
+	}
 	return func(ctx context.Context, msg mail.Message) (mail.Text, error) {
 		app := strings.Join(strings.Fields(m.appName()), " ")
 		account := "your account on " + app

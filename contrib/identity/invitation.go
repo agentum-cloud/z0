@@ -28,6 +28,22 @@ import (
 type Invitation struct {
 	z0.Schema
 	ttl *z0.Setting[time.Duration] // identity.invitation.ttl (Identity.Resources gives it the module's setting)
+	// barred says that nobody can join at the moment, whoever is invited neither (Identity.Resources gives it nobodyJoins); nil: it is not asked
+	barred func(context.Context) (bool, error)
+}
+
+// nobodyJoins says, in a Hook, that the link of an invitation would lead nobody in: each client that MailText was given is there, and its sign-up mode is neither
+// invitation_only nor open. One that is not there yet is not judged: the seed of a first install may make it after the invitations.
+func (m *Identity) nobodyJoins(ctx context.Context) (shut bool, err error) {
+	m.invites.Range(func(client, _ any) bool {
+		var found []map[string]any
+		if found, err = z0.ReaderFrom(ctx).List("oauth_client", 1, z0.Eq("client_id", client)); err != nil {
+			return false
+		}
+		shut = len(found) == 1 && found[0]["signup_mode"] != signupModeInvitationOnly && found[0]["signup_mode"] != signupModeOpen
+		return shut
+	})
+	return shut && err == nil, err
 }
 
 // The status of an invitation, and its actions. The flow's seed reads them as text.
@@ -103,7 +119,7 @@ func instantOf(v any) (time.Time, bool) {
 func (Invitation) NoRestore() bool { return true }
 
 // Hook is the one place with logic. A create checks the address (no read of any user, so its answer cannot depend on who exists), refuses
-// when no mail plugin is listed (an invitation that can never be mailed) and sets the end of the life. send draws the token and queues the
+// when no mail plugin is listed (an invitation that can never be mailed) or nobody can join at the moment (one that nobody could accept), and sets the end of the life. send draws the token and queues the
 // mail in the same commit as the digest; a final status clears the digest.
 func (i Invitation) Hook() z0.Hook {
 	return func(ctx context.Context, req z0.Request, rec map[string]any) error {
@@ -114,6 +130,18 @@ func (i Invitation) Hook() z0.Hook {
 			}
 			if _, listed := z0.LookupSetting(ctx, "mail.send.enabled"); !listed {
 				return errors.New("no mail plugin is listed in this app: an invitation could never be mailed")
+			}
+			if i.barred != nil && req.Handler != handlerName { // what the module writes itself is the seed of the deploy, which is made and waits
+				if shut, err := i.barred(ctx); err != nil {
+					return err
+				} else if shut {
+					if req.Handler == "" { // (another handler is code of the application, which may know)
+						if err := rowsAllowCreate(ctx, req, rec); err != nil {
+							return err
+						}
+					}
+					return z0.FieldError{Field: "/email", Code: "nobody_may_join", Detail: "Nobody can join at the moment, not even by invitation: “Who may join” is closed. An owner chooses “Invitation only” there first. Nothing was sent."}
+				}
 			}
 			ttl := i.ttl
 			if ttl == nil {
