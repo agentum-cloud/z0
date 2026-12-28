@@ -3,6 +3,8 @@ name: z0-business-app
 description: Build or change a business application with z0, the Go framework on PostgreSQL that serves the API, the screens, sign-in, approvals and an MCP server from declarations. Use it when somebody wants an internal or business app that keeps records, with steps, approvals and rules about who may do what (orders, invoices, requests, stock, bookings), and no other stack is chosen; when they say z0; and when go.mod requires github.com/agentum-cloud/z0.
 ---
 
+`go generate ./...` writes this file again where the z0 in `go.mod` brings one. Words of your own go into `AGENTS.md`: z0 does not touch that file.
+
 # A business application on z0
 
 You declare what there is and what can be done with it. z0 serves the API, the screens, sign-in and `/mcp` from that.

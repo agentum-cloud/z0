@@ -145,6 +145,9 @@ func (s starter) create(ctx context.Context) (err error) {
 			return err
 		}
 	}
+	if err := writeSkill(dir); err != nil {
+		return err
+	}
 	schema := filepath.Join(dir, "z0", "schema")
 	if _, err := generate.Generate(schema); err != nil {
 		return err
@@ -245,6 +248,10 @@ func (s starter) claim(dir string) (undo func() error, err error) {
 			return nil, refusal(top + " already exists in " + dir + ": nothing written")
 		}
 	}
+	undoSkill, err := claimSkill(dir)
+	if err != nil {
+		return nil, err
+	}
 	was := map[string][]byte{} // go.mod and go.sum may be there: `go mod init` and `go get -tool` came before
 	for _, name := range []string{"go.mod", "go.sum"} {
 		b, err := os.ReadFile(filepath.Join(dir, name)) // #nosec G304 -- the project the operator runs z0 in
@@ -254,7 +261,8 @@ func (s starter) claim(dir string) (undo func() error, err error) {
 			return nil, err
 		}
 	}
-	return func() (err error) {
+	return func() error {
+		err := undoSkill()
 		for top := range tops {
 			err = errors.Join(err, os.RemoveAll(filepath.Join(dir, top)))
 		}

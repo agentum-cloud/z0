@@ -19,6 +19,7 @@
 //   - z0/migrations holds the SQL of the tables, which PostgreSQL reads when it is new.
 //   - compose.yaml runs it on your own machine with a database and an inbox; the Dockerfile is for a server too.
 //   - .env holds the keys of this machine, made for it. README.md says how it runs, and AGENTS.md tells a coding agent where the guide of z0 is.
+//   - .agents/skills/z0-business-app/SKILL.md and .claude/skills/z0-business-app/SKILL.md, the same file twice, are the skill of a coding agent.
 //
 // --module is the path of the Go module (example.com/name by default). --owner is the address of the person who owns the rules: owner@example.test by
 // default, whose mail only the inbox gets. With no name the application is made in the current directory, which may have a go.mod.
@@ -37,7 +38,11 @@
 //
 //	func main() { z0.Run(app.All, app.Seed...) }
 //
-// With -check it writes nothing and exits with 1 when the file is out of date. Run it in CI: a resource that is not in the list is not served.
+// It also brings each of the two files of the skill that lies beside the go.mod of that package to its own version, and says so. It makes none that is not
+// there: delete the skill, and it stays away. Words of your own go into AGENTS.md, which z0 does not write again.
+//
+// With -check it looks at schemas_gen.go alone, writes nothing and exits with 1 when the file is out of date. Run it in CI: a resource that is not
+// in the list is not served.
 //
 // # Exit codes
 //
@@ -58,6 +63,7 @@ import (
 	"io"
 	"os"
 	"os/signal"
+	"runtime/debug"
 	"syscall"
 
 	"github.com/agentum-cloud/z0/internal/generate"
@@ -112,18 +118,22 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 	_, n, err := generate.Plan(dir)
+	changed := false
 	if err == nil {
-		var changed bool
-		if changed, err = generate.Generate(dir); err == nil && !changed {
-			say(stdout, "schemas_gen.go: up to date")
-			return 0
-		}
+		changed, err = generate.Generate(dir)
 	}
 	if err != nil {
 		say(stderr, "z0:", err)
 		return 1
 	}
-	say(stdout, "schemas_gen.go:", n, "schemas")
+	if changed {
+		say(stdout, "schemas_gen.go:", n, "schemas")
+	} else {
+		say(stdout, "schemas_gen.go: up to date")
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		keepSkill(dir, info.Main.Version, stdout, stderr)
+	}
 	return 0
 }
 

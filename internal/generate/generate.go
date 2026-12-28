@@ -185,19 +185,35 @@ func scanDir(fset *token.FileSet, dir string) (pkg string, types []string, err e
 	return pkg, types, nil
 }
 
-// importPath is the import path of dir: the module of the nearest go.mod above it, then the way down.
+// importPath is the import path of dir: its module, then the way down.
 func importPath(dir string) (string, error) {
+	root, mod, err := Module(dir)
+	if err != nil {
+		return "", err
+	}
 	abs, err := filepath.Abs(dir)
 	if err != nil {
 		return "", err
 	}
-	for d := abs; ; d = filepath.Dir(d) {
-		if mod, err := ModulePath(filepath.Join(d, "go.mod")); err == nil {
-			rel, _ := filepath.Rel(d, abs)
-			return path.Join(mod, filepath.ToSlash(rel)), nil
+	rel, err := filepath.Rel(root, abs)
+	return path.Join(mod, filepath.ToSlash(rel)), err
+}
+
+// Module is the directory and the path of the module that arg, a directory or "dir/...", is in: of the nearest go.mod above it, whatever lies above that.
+func Module(arg string) (dir, module string, err error) {
+	start, _ := split(arg)
+	start, err = filepath.Abs(start)
+	if err != nil {
+		return "", "", err
+	}
+	for d := start; ; d = filepath.Dir(d) {
+		file := filepath.Join(d, "go.mod")
+		if _, err := os.Stat(file); err == nil {
+			module, err := ModulePath(file)
+			return d, module, err
 		}
 		if filepath.Dir(d) == d {
-			return "", fmt.Errorf("%s: no go.mod above it, so no import path", dir)
+			return "", "", fmt.Errorf("%s: no go.mod above it, so no import path", arg)
 		}
 	}
 }

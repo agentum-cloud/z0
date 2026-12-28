@@ -8,6 +8,7 @@ import (
 	"context"
 	"go/format"
 	"io/fs"
+	"maps"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -21,6 +22,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0/pgtest"
+	"github.com/agentum-cloud/z0/skills"
 )
 
 // TestMain is `z0 init` itself when Z0_TEST_INIT names a checkout of z0: a process of its own, in the directory and with the environment that a test
@@ -111,6 +113,7 @@ func TestInitExitCodes(t *testing.T) {
 		"here, with resources":     {map[string]string{"go.mod": gomod, "z0/x": ""}, nil, "z0 already exists"},
 		"here, with secrets":       {map[string]string{"go.mod": gomod, ".env": "A=1"}, nil, ".env already exists"},
 		"here, as another module":  {map[string]string{"go.mod": gomod}, []string{"--module", "example.com/other"}, "go.mod says example.com/mine"},
+		"here, with the skill":     {map[string]string{"go.mod": gomod, skillPaths[1]: "mine"}, nil, skillPaths[1] + " already exists"},
 		"here, by a dot":           {map[string]string{"go.mod": gomod, "deploy.go/x": ""}, []string{"."}, "deploy.go already exists"},
 		"in no directory there is": {nil, []string{"none/shop"}, "none"},
 	} {
@@ -153,7 +156,7 @@ func put(t *testing.T, file, text string) {
 }
 
 // TestInitLeavesNothingHalfMade: with no network init says what it needed it for, and one that is stopped ends; neither leaves a file. An empty directory
-// that was there stays, and so does the go.mod of a module that was there.
+// that was there stays, and so do the go.mod of a module that was there and what its owner has in .claude and .agents.
 func TestInitLeavesNothingHalfMade(t *testing.T) {
 	t.Parallel()
 	offline := []string{"GOPROXY=off", "GOFLAGS=-modcacherw", "GOMODCACHE=" + t.TempDir()}
@@ -163,11 +166,11 @@ func TestInitLeavesNothingHalfMade(t *testing.T) {
 		t.Errorf("with no network: exit %d, left %q\n%s", code, inside(t, dir), out)
 	}
 	put(t, filepath.Join(dir, "shop", "go.mod"), "module example.com/mine\n\ngo 1.27.5\n")
-	if out, code := said(initIn(t, filepath.Join(dir, "shop"), offline)); code != 1 || !slices.Equal(inside(t, dir), []string{"shop", "shop/go.mod"}) {
-		t.Errorf("in a module, with no network: exit %d, left %q\n%s", code, inside(t, dir), out)
-	}
-	if b, _ := os.ReadFile(filepath.Join(dir, "shop", "go.mod")); string(b) != "module example.com/mine\n\ngo 1.27.5\n" {
-		t.Errorf("go.mod is changed: %s", b)
+	put(t, filepath.Join(dir, "shop", ".claude", "settings.json"), "mine")
+	put(t, filepath.Join(dir, "shop", ".agents", "skills", "z0-business-app", "notes.md"), "mine")
+	before := held(t, dir)
+	if out, code := said(initIn(t, filepath.Join(dir, "shop"), offline)); code != 1 || !strings.Contains(out, "needs the network once") || !maps.Equal(held(t, dir), before) {
+		t.Errorf("in a module, with no network: exit %d, left %q\n%s", code, held(t, dir), out)
 	}
 
 	dir = t.TempDir()
@@ -265,8 +268,10 @@ func TestWhatInitWrites(t *testing.T) {
 	if files := strings.Fields(string(list)); err != nil || slices.Contains(files, ".env") || !slices.Contains(files, ".env.example") || !slices.Contains(files, "main.go") {
 		t.Errorf("what git would take (%v): %q", err, files)
 	}
-	if !slices.Contains(strings.Fields(text(t, dir, ".dockerignore")), ".env") {
-		t.Error(".dockerignore does not hold .env")
+	for _, name := range []string{".env", ".agents", ".claude"} {
+		if !slices.Contains(strings.Fields(text(t, dir, ".dockerignore")), name) {
+			t.Errorf(".dockerignore does not hold %s", name)
+		}
 	}
 	ports := regexp.MustCompile(`(?m)^ *ports: \["([^"]*)"\]$`).FindAllStringSubmatch(text(t, dir, "compose.yaml"), -1)
 	if len(ports) != 3 || strings.Count(text(t, dir, "compose.yaml"), "ports:") != len(ports) {
@@ -286,12 +291,14 @@ func TestInitHere(t *testing.T) {
 	dir := filepath.Join(t.TempDir(), "my-shop")
 	put(t, filepath.Join(dir, "go.mod"), "module example.com/a/v2 // ours\n\ngo 1.27.5\n")
 	put(t, filepath.Join(dir, "notes.txt"), "mine")
+	put(t, filepath.Join(dir, ".claude", "settings.json"), "mine")
 	if out, code := said(initIn(t, dir, nil, "--owner", "lan@example.com")); code != 0 || strings.Contains(out, "cd ") {
 		t.Fatalf("exit %d\n%s", code, out)
 	}
 	for file, want := range map[string]string{
 		"main.go": `"example.com/a/v2/z0/schema"`, "deploy.go": "https://my-shop.example.com", "compose.yaml": "# my-shop on your own machine", ".env": "\nZ0_OWNER=lan@example.com\n",
 		".env.example": "\nCOMPOSE_PROJECT_NAME=my-shop\n", "README.md": "# My shop\n", "go.mod": "module example.com/a/v2 // ours\n", "notes.txt": "mine",
+		".claude/settings.json": "mine", skillPaths[0]: string(skills.BusinessApp), skillPaths[1]: string(skills.BusinessApp),
 	} {
 		if !strings.Contains(text(t, dir, file), want) {
 			t.Errorf("%s does not say %q:\n%s", file, want, text(t, dir, file))
