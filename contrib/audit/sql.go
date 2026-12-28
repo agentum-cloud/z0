@@ -96,20 +96,45 @@ var coreAudited = []string{"decision", "flow"}
 // table z0 keeps itself is none of them), so a column a trigger of yours adds is not in the trail.
 // Law: Audit.audit_row_of_commit
 func SQL(rs []z0.Interface, off ...string) (string, error) {
-	system, err := z0.Columns(bare{})
+	ts, err := triggersOf(rs, off)
 	if err != nil {
 		return "", err
+	}
+	var b strings.Builder
+	b.WriteString(function)
+	for _, t := range ts {
+		fmt.Fprintf(&b, "\nCREATE OR REPLACE TRIGGER %q AFTER INSERT OR UPDATE OR DELETE ON %q FOR EACH ROW EXECUTE FUNCTION z0_audit('%s', '%s');\n",
+			t.name(), t.table, t.resource, strings.ReplaceAll(t.list(), "'", "''"))
+	}
+	return b.String(), nil
+}
+
+// trigger is the trigger of one resource: the two arguments of its call are the resource and the JSON list of its user fields. sealed are the fields that it
+// leaves out, a Secret or a Digest.
+type trigger struct {
+	resource, table string
+	fields, sealed  []string
+}
+
+func (t trigger) name() string { return t.table + "_audit" }
+
+func (t trigger) list() string {
+	j, _ := json.Marshal(t.fields) // a list of strings always marshals
+	return string(j)
+}
+
+// triggersOf are the triggers that SQL prints for rs and off, in its order. The start compares the database with the same list.
+func triggersOf(rs []z0.Interface, off []string) (ts []trigger, err error) {
+	system, err := z0.Columns(bare{})
+	if err != nil {
+		return nil, err
 	}
 	isSystem := func(name string) bool {
 		return slices.ContainsFunc(system, func(g z0.FieldInfo) bool { return g.Name == name })
 	}
-	var b strings.Builder
-	b.WriteString(function)
-	trigger := func(name, table string, user []string) {
+	add := func(name, table string, user, sealed []string) {
 		slices.Sort(user)
-		j, _ := json.Marshal(user) // a list of strings always marshals
-		fmt.Fprintf(&b, "\nCREATE OR REPLACE TRIGGER %q AFTER INSERT OR UPDATE OR DELETE ON %q FOR EACH ROW EXECUTE FUNCTION z0_audit('%s', '%s');\n",
-			table+"_audit", table, name, strings.ReplaceAll(string(j), "'", "''"))
+		ts = append(ts, trigger{name, table, user, sealed})
 	}
 	for _, s := range rs {
 		// one resource at a time: the target of an edge may be a module's (identity.User), which the list of an application does not have
@@ -119,25 +144,29 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 		}
 		fs, err := z0.Columns(s)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
-		user := []string{} // never null: the trigger walks the array
+		user, sealed := []string{}, []string(nil) // user is never null: the trigger walks the array
 		for _, f := range fs {
-			if !isSystem(f.Name) && !f.Secret { // Law: Sealed.rewrap_same_plain
+			switch {
+			case isSystem(f.Name):
+			case f.Secret: // Law: Sealed.rewrap_same_plain
+				sealed = append(sealed, f.Name)
+			default:
 				user = append(user, f.Name)
 			}
 		}
-		trigger(name, table, user)
+		add(name, table, user, sealed)
 	}
 	// no schema of core's is public: its user fields are the properties its get answers, less those a resource of one field answers too
 	// (the columns z0 keeps), and core keeps no Secret
 	ops, err := z0.Operations([]z0.Interface{bare{}})
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	kept, err := answered(ops, "bare")
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	for _, name := range coreAudited {
 		if slices.Contains(off, name) {
@@ -145,7 +174,7 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 		}
 		props, err := answered(ops, name)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		user := []string{}
 		for k := range props {
@@ -153,9 +182,9 @@ func SQL(rs []z0.Interface, off ...string) (string, error) {
 				user = append(user, k)
 			}
 		}
-		trigger(name, name+"s", user)
+		add(name, name+"s", user, nil)
 	}
-	return b.String(), nil
+	return ts, nil
 }
 
 // answered is the properties of the JSON Schema that the get of the resource name answers.

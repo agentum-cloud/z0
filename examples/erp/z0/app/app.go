@@ -31,9 +31,9 @@ func Identity(ctx context.Context, resource string) (*identity.Identity, error) 
 // Schemas are the resources of the app and identity's, for the screens and a test that names one: z0.Run takes All, and identity's come with its plugin.
 func Schemas(id *identity.Identity) []z0.Interface { return slices.Concat(All, id.Resources()) }
 
-// Plugins are the plugins of the app: identity, the audit trail, the settings an owner changes, the mail, handed to send, and each module's that ships SQL or a handler. An app runs z0.Run(All, Seed...,
+// Plugins are the plugins of the app: identity, the audit trail, whose triggers z0/trail prints, the settings an owner changes, the mail, handed to send, and each module's that ships SQL or a handler. An app runs z0.Run(All, Seed...,
 // Plugins(id, send)...): Seed first, so a refusal at start counts its WithSeed from there.
 func Plugins(id *identity.Identity, send mail.Transport) []z0.Option {
 	_, mailPlugin := mail.New(send)
-	return []z0.Option{id.Plugin(), audit.Plugin(), settings.Plugin(), mailPlugin, finance.Plugin(), ops.Plugin()}
+	return []z0.Option{id.Plugin(), audit.Plugin(audit.Of(All)), settings.Plugin(), mailPlugin, finance.Plugin(), ops.Plugin()}
 }

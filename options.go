@@ -66,6 +66,7 @@ type config struct {
 	pluginErrs    error         // WithPlugin: a setting key that is not under the plugin's name
 	sqlOf         []pluginSQL   // Plugin.SQL, in the order given
 	sql           []migrate.Raw // the files of sqlOf, made of the app's schemas by bindSQL: migrate diff writes them, ddl prints them, the start checks them
+	served        []Interface   // the schemas the app serves, its own and the plugins' (schemaList), kept by bindSQL for the Host of a Bind
 
 	searchFold func(string) string // WithSearchFold; nil is Unicode's
 	idleTx     time.Duration       // WithIdleInTransactionTimeout; 0 is postgres.DefaultIdleInTransaction

@@ -1188,6 +1188,15 @@ func TestAPluginIsBoundOnceBeforeAnythingIsWritten(t *testing.T) {
 			if got := early.hosts[0].Scopes; !slices.Equal(got, slices.Compact(want)) || !slices.Contains(got, "sailors:create") || !slices.Contains(got, "routes:late") {
 				t.Errorf("the scopes of the host:\n%v\nwant\n%v", got, want)
 			}
+			for _, h := range []Host{early.hosts[0], late.hosts[0]} { // the app's own, then those of the plugins, whatever the order these are listed in
+				var names []string
+				for _, s := range h.Schemas {
+					names = append(names, ResourceName(s))
+				}
+				if !slices.Equal(names, []string{"harbour", "lookout", "sailor"}) {
+					t.Errorf("the schemas of the host: %q", names)
+				}
+			}
 			early.hosts[0].Scopes[0] = "changed"
 			if late.hosts[0].Scopes[0] == "changed" {
 				t.Error("two plugins share one list of scopes")

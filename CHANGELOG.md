@@ -10,6 +10,13 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   A path of your own that takes a `GET` alone answers 405 now, and nobody is signed out by the menu: let it take a `POST`. It has to end at a page of the application, since the policy of the page may stop a form that is led on to another origin.
   An application with a build of its own (`ui.Bundle`) has the menu in that build: take `@agentum-cloud/z0-ui` of this release, build again, and deploy the build and the path that takes the `POST` together. The old build still sends a link: `/end_session` then asks first, as before, and a path that takes a `POST` alone answers it 405 and signs nobody out.
 
+### Added
+
+- `contrib/audit` says at each start when the trail is not whole (Experimental, [docs/audit.md](docs/audit.md#what-the-start-says)): a resource whose trigger is missing, off or lacks a field, and a missing or older `z0_audit()`. An application that lists `audit.Plugin()` and never applied what `audit.SQL` prints
+  served, wrote and kept an empty trail, and nothing said so. `audit.Of(schema.All, "note")` says which resources the trail is of, and `audit.Required()` refuses the start in place of the warning.
+  - An application of `z0 init` that was made before is warned of the resources of its modules, which its trail never had. Write `audit.Plugin(audit.Of(schema.All))` in `main.go` to leave them out, as what `z0 init` makes does now.
+- `z0.Host.Schemas` are the resources the app serves, for the `Bind` of a plugin (Experimental).
+
 ### Changed
 
 - Signing out of z0 UI is one press (Experimental, [docs/identity.md](docs/identity.md#logout-openid-connect-rp-initiated-logout-10)). `POST /end_session` of `contrib/identity` ends the session at once when the browser says that a page of the application itself sent it (`Sec-Fetch-Site: same-origin`, or, where it does not send that, an `Origin`). An `Origin` that is there has to be `Config.Issuer`, so at another address of the application the question stays.

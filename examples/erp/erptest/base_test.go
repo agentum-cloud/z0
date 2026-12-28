@@ -7,14 +7,19 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/examples/erp/erptest"
+	"github.com/agentum-cloud/z0/examples/erp/z0/app"
 )
 
 // The base of the ERP acceptance build: the three kinds of token, and the probes P1 to P6, each a test
@@ -422,4 +427,58 @@ func TestProbeP6SeedTableNamesAnotherModulesFlow(t *testing.T) {
 			}
 		})
 	}
+}
+
+// What the README has a team apply is the whole trail: the start says nothing of it, and one write leaves one row, which says who and what.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestTheTrailIsWhole(t *testing.T) {
+	want, err := audit.SQL(app.All)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "run", "./z0/trail")
+	cmd.Dir = ".."
+	if got, err := cmd.Output(); err != nil || string(got) != want {
+		t.Errorf("go run ./z0/trail prints %d bytes, want the %d of audit.SQL: %v", len(got), len(want), err)
+	}
+	readme, err := os.ReadFile("../README.md")
+	if err != nil || !strings.Contains(string(readme), "\ngo run ./z0/trail | psql ") {
+		t.Errorf("the README does not apply it: %v", err)
+	}
+	var log locked
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	w := erptest.New(t)
+	if strings.Contains(log.String(), "audit") {
+		t.Errorf("the start speaks of the trail: %s", log.String())
+	}
+	ann := w.Person("ann")
+	w.Put("customer", `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[{"key":"all","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}]}`)
+	id := w.Make(ann, "/customers", `{"code":"C-1","name":"Bakery"}`)
+	if n := w.Count(`SELECT count(*) FROM audits WHERE resource = 'customer' AND record_id = $1`, id); n != 1 {
+		t.Errorf("%d rows of the trail for one write", n)
+	}
+	if n := w.Count(`SELECT count(*) FROM audits WHERE record_id = $1 AND op = 'create' AND created_by = $2 AND changes ->> 'name' = 'Bakery'`, id, w.UserID("ann")); n != 1 {
+		t.Error("the row does not say who made what")
+	}
+}
+
+// locked is a log that several goroutines write.
+type locked struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *locked) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *locked) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

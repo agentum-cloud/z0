@@ -34,6 +34,7 @@ An ERP on z0, built to measure z0 as shipped: twenty cases of an ERP, every rule
   `z0 generate ./z0/app/...`, which writes `z0/app/schemas_gen.go`: `app.All` and `app.Seed`, one `WithSeed` per seed file. Never edit it by hand.
 - `z0/app/app.go`: the assembly `main.go` and the tests share: the identity module as the authorization server (`app.Identity`), the
   resources (`app.Schemas`) and the plugins (identity, audit, settings, mail: `app.Plugins`).
+- `z0/trail/`: the command that prints the triggers of the [audit trail](../../docs/audit.md), one for each resource of the modules.
 - `z0/app/screens.go`: z0 UI at `/app` (`app.Screens`): the sections of the menu and their icons, the columns of the lists, the colours of a status and the sections of the records.
 - `z0/app/seed/identity.json`: the rows the ERP adds to the tables that come with identity and mail (what its flows and its staff do to an account, the names of the
   clients, an agent's consent) and the three static clients: `erp-web` (the staff, mode `invitation_only`), `erp-shop` (the customers, mode `open`) and
@@ -61,6 +62,7 @@ One permission table per resource across every seed: a module's rows on another 
 ```
 export DATABASE_URL=postgres://...                           # an empty database of PostgreSQL 18
 go run . ddl | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1    # the DDL of the app, identity's tables and SQL file in it
+go run ./z0/trail | psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 # the triggers that keep who changed what
 docker compose -f ../../compose.yaml up -d mailpit            # the inbox of its mail, http://127.0.0.1:8025; SMTP_URL and MAIL_FROM name another server
 export APP_KEK=$(openssl rand -hex 32)                       # keep it: the app does not start on this database with another one
 Z0_OWNER=you@example.com,partner@example.com go run . serve

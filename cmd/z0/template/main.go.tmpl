@@ -38,10 +38,10 @@ func main() {
 				"allowed_scopes", "kind_ceiling", "client_id", "token_endpoint_auth_method", "pkce_required", "trusted", "source", "resource", "actor_id",
 				"id_token_alg", "post_logout_redirect_uris", "backchannel_logout_uri", "backchannel_logout_session_required")))))
 	z0.Run(schema.All,
-		id.Plugin(),       // people, their sign-in and their keys
-		mails,             // the mails of the sign-in
-		audit.Plugin(),    // who changed what
-		settings.Plugin(), // what an owner may set while it runs
-		screens.Plugin(),  // z0 UI, at /app
+		id.Plugin(),                        // people, their sign-in and their keys
+		mails,                              // the mails of the sign-in
+		audit.Plugin(audit.Of(schema.All)), // who changed what; z0/trail prints its triggers
+		settings.Plugin(),                  // what an owner may set while it runs
+		screens.Plugin(),                   // z0 UI, at /app
 		z0.WithAuth(d.url, id.Verify, id.Issuer()), z0.WithKeyEncryptionKey(d.key, d.previous...), z0.WithSeed(d.client()))
 }

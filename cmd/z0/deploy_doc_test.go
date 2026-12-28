@@ -266,6 +266,11 @@ func TestTheDeployPageRuns(t *testing.T) {
 			sells(2)
 		}
 	}
+	for _, version := range []string{"1", "2", "3"} { // (the third serves before its migration, whose trigger then knows a field more)
+		if log := text(t, stub, "shop-"+version+".log"); strings.Contains(log, "the audit trail") {
+			t.Errorf("the trail of version %s is not whole:\n%s", version, log)
+		}
+	}
 	if applied != 3 || backups != 2 || checks["shop:2"] != 3 || checks["shop:3"] != 2 {
 		t.Errorf("the page has %d migrations, %d backups and the checks %v; does this test still read it?", applied, backups, checks)
 	}

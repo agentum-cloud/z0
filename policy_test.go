@@ -4738,6 +4738,9 @@ func port(t *testing.T, u, owners string, schemas []Interface, opts ...Option) (
 	t.Helper()
 	c := newConfig(opts)
 	rs, err := c.resources(schemas)
+	if err == nil {
+		err = c.bindSQL(schemas) // as New
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

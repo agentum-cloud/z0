@@ -336,6 +336,8 @@ type Host struct {
 	Pool *pgxpool.Pool
 
 	Scopes []string
+
+	Schemas []Interface
 }
 
 func IP(name string) *FieldBuilder

@@ -167,6 +167,8 @@ type Host struct {
 	// Scopes are the names of all scopes of the app, sorted: those [Scopes] gives for its schemas and its options, so the resources and the routes of
 	// every plugin are in it, whatever the order the plugins are listed in.
 	Scopes []string
+	// Schemas are the resources the app serves, as [Plugin].SQL is given them: its own, then those of the plugins.
+	Schemas []Interface
 }
 
 // WithPlugin adds a plugin to the app. It registers the plugin's Handler under its Name as [Plugin].Handler says and returns it
@@ -314,10 +316,10 @@ type pluginBind struct {
 	f    func(Host) error
 }
 
-// bind calls the Bind of each plugin, in the order given, with the pool and the scope names of the app, whose resources are rs.
+// bind calls the Bind of each plugin, in the order given, with the pool, the scope names and the schemas of the app, whose resources are rs.
 func (c config) bind(pool *pgxpool.Pool, rs []model.Resource) error {
 	for _, b := range c.binds {
-		if err := b.f(Host{Pool: pool, Scopes: c.scopeNames(rs)}); err != nil {
+		if err := b.f(Host{Pool: pool, Scopes: c.scopeNames(rs), Schemas: slices.Clone(c.served)}); err != nil {
 			return fmt.Errorf("the plugin %s: %w", b.name, err)
 		}
 	}
@@ -331,12 +333,12 @@ type pluginSQL struct {
 }
 
 // bindSQL makes the SQL file of each plugin of the app (Plugin.SQL) of its schema list and keeps it in c.sql, for migrate, ddl and the start: a
-// file that fails, or that ParseSQL refuses, is the plugin's fault and refuses the app.
+// file that fails, or that ParseSQL refuses, is the plugin's fault and refuses the app. The list it keeps too, in c.served, for the Host of a Bind.
 func (c *config) bindSQL(app []Interface) error {
-	list := c.schemaList(app)
+	c.served = c.schemaList(app)
 	c.sql = nil
 	for _, p := range c.sqlOf {
-		text, err := p.of(list)
+		text, err := p.of(slices.Clone(c.served))
 		if err == nil {
 			_, err = migrate.ParseSQL(text)
 		}

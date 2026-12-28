@@ -46,8 +46,16 @@ const firstTable = `[{"name":"audit","resource":"audit","table":{"hit":"PRIORITY
 // erases one (an erased trail), whatever the rows of the policy say. It keeps no handle: no code of the app touches the trail. Core's pass z0_retention deletes the rows older than
 // keep_for@audit and erases the deleted ones older than erase_after@audit (both 0, never, by default), as the handler audit: the rows of the policy
 // that admit $request.handler = audit decide whether it may. The rows of a record are masked to names by its own erase, by the trigger (SQL).
-func Plugin() z0.Option {
-	_, o := z0.WithPlugin(z0.Plugin{Name: "audit", Schemas: []z0.Interface{Audit{}}, Seed: []byte(firstTable), Handler: z0.Handler{Only: []z0.Need{
+//
+// Each start compares the database with what SQL prints for the resources the application serves, and warns of each whose trigger is missing, is off or was made
+// for other fields, and of a missing or older z0_audit(): without them the application serves, and the trail stays empty. [Of] says that the trail is of some
+// resources alone, and [Required] refuses the start in place of the warning.
+func Plugin(opts ...Option) z0.Option {
+	var t trail
+	for _, o := range opts {
+		o(&t)
+	}
+	_, o := z0.WithPlugin(z0.Plugin{Name: "audit", Bind: t.check, Schemas: []z0.Interface{Audit{}}, Seed: []byte(firstTable), Handler: z0.Handler{Only: []z0.Need{
 		{Resource: "audit", Op: z0.OpCreate}, {Resource: "audit", Op: z0.OpDelete}}}})
 	return o
 }

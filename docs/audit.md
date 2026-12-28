@@ -5,7 +5,7 @@
 It is Experimental, a module of its own ([stability.md](stability.md), section 9). It holds no Hook and runs no code at a write: a trigger it prints writes the row, and core tells the trigger who wrote and what the write was.
 
 ```go
-z0.Run(schema.All, append([]z0.Option{audit.Plugin()}, myOptions...)...)
+z0.Run(schema.All, append([]z0.Option{audit.Plugin(audit.Of(schema.All))}, myOptions...)...)
 ```
 
 `audit.SQL(schema.All, off...)` prints the migration file:
@@ -19,8 +19,35 @@ z0.Run(schema.All, append([]z0.Option{audit.Plugin()}, myOptions...)...)
 The statements are idempotent: print it again when a resource is added, and keep the new file.
 `audit.Audit` is the resource `audit`, whose table is `audits`: the declaration (`z0 ddl`) makes it.
 
-**The start does not compare these triggers with the database**, so it does not check the trail yet.
-A module whose SQL file is fixed hands it to `Plugin.SQL`, and the start compares it (functions, triggers, their enabled state). This file depends on the list the app gives `audit.SQL`, so it stays a printed file the team keeps.
+### What the start says
+
+Without the triggers the application serves and writes, and its trail is empty. So each start compares the database with what `audit.SQL` prints for the resources the app serves, those of the modules too, and warns in the log:
+
+- of each resource whose trigger is missing, is off, calls another function, does not run at every write, or was made for other fields: it lacks one that the resource has, or keeps one that is a `Secret` or a `Digest` now.
+  A field more is no fault: it is of a version of the application beside this one;
+- of a function `z0_audit()` that is missing, is another than this release prints, or is set to write into the `audits` of another schema than the application reads.
+
+More than three resources with one fault are one line, which names them all. The repair is the same for each: print `audit.SQL` again, with the resources that are named, and apply it as a migration.
+In what `z0 init` makes `go run ./z0/trail` prints those of `z0/schema`, and the lines after it in the `README.md` of the application apply it.
+
+**A trail that is of some resources alone** is said where the plugin is listed, with the arguments of `audit.SQL`: the same list, and the same names left out on purpose. The start is then silent of every other resource. An application that
+`z0 init` made with v0.9.0 or before has a trail of its own resources and none of the modules': it is warned of these until its `main.go` says so.
+
+```go
+audit.Plugin(audit.Of(schema.All, "note")) // the trail is of these resources, and notes are left out
+```
+
+**To refuse the start in place of the warning**, add `audit.Required()`: the application then never starts without its whole trail.
+
+- It looks at the start alone. A trigger that somebody takes away later is found by the next start.
+- What `audit.Of` leaves out is no part of the trail, so it is silent of that.
+- A version that adds a field starts only after its migration of the trail. Apply that before the switch, as [Deploy](deploy.md#every-version-after-it) says.
+- A role with `session_replication_role = replica` runs no trigger of the application, and the start does not see it.
+
+**Where the start cannot look**, it says so and why: "cannot tell whether the trail is whole". The role of the application needs `SELECT` on `pg_catalog.pg_trigger` and `pg_catalog.pg_proc`, which every role has until somebody takes it away.
+That is one warning, and the application starts. With `audit.Required()` it refuses the start, whatever the reason is.
+
+A warning is no proof that nothing was lost: a write that was made while a trigger was away has no row, and none is made later.
 
 ## What a row holds
 

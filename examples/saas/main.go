@@ -44,7 +44,7 @@ func main() {
 		log.Fatal(err)
 	}
 	_, mailPlugin := mail.New(send)
-	z0.Run(schema.All, append(kek(), id.Plugin(), audit.Plugin(), mailPlugin, inviteMail(seatMail(send)), z0.WithAuth(resource, id.Verify, id.Issuer()), z0.WithSeed(seed))...)
+	z0.Run(schema.All, append(kek(), id.Plugin(), audit.Plugin(audit.Of(schema.All)), mailPlugin, inviteMail(seatMail(send)), z0.WithAuth(resource, id.Verify, id.Issuer()), z0.WithSeed(seed))...)
 }
 
 // kek is the key encryption key of the app, 64 hex digits in APP_KEK: the private signing keys and the codes of the mail plugin are Secret fields,

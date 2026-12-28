@@ -5,10 +5,12 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"net/url"
 	"os"
 	"os/exec"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
@@ -39,7 +41,7 @@ func init() {
 }
 
 // postgres makes a database of its own on the PostgreSQL of Z0_TEST_PG from the DDL the app prints (the identity module's tables and SQL file
-// in it), and returns a pool on it. The test fails when no PostgreSQL answers.
+// in it) and the triggers of its trail, and returns a pool on it. The test fails when no PostgreSQL answers.
 func postgres(t *testing.T) *pgxpool.Pool {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "ddl")
@@ -48,7 +50,11 @@ func postgres(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatalf("ddl: %v", err)
 	}
-	sqls := []string{string(ddl)}
+	trail, err := audit.SQL(schema.All) // as z0/trail prints it
+	if err != nil {
+		t.Fatal(err)
+	}
+	sqls := []string{string(ddl), trail}
 	if os.Getenv("SAAS_AUTOEXPLAIN") != "" {
 		pgtest.Own(t) // the settings below are the database's: a copy of the test's own
 	}
@@ -94,7 +100,7 @@ func start(t *testing.T, seed []byte) error {
 		t.Fatal(err)
 	}
 	defer id.Close()
-	auditPlugin := audit.Plugin()
+	auditPlugin := audit.Plugin(audit.Of(schema.All))
 	_, mailPlugin := mail.New(func(context.Context, mail.Message) error { return nil })
 	app, err := z0.New(schema.All, append([]z0.Option{id.Plugin(), auditPlugin, mailPlugin, z0.WithPool(pool), z0.WithSeed(seed)}, kek()...)...)
 	if err == nil {
@@ -158,4 +164,58 @@ func TestV1V2V3(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) { t.Logf("%s: %v", name, start(t, seed)) })
 	}
+}
+
+// What the README has a team apply is the whole trail: the start says nothing of it, and one write leaves one row, which says who and what.
+//
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestTheTrailIsWhole(t *testing.T) {
+	want, err := audit.SQL(schema.All)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("go", "run", "./z0/trail")
+	cmd.Dir = "."
+	if got, err := cmd.Output(); err != nil || string(got) != want {
+		t.Errorf("go run ./z0/trail prints %d bytes, want the %d of audit.SQL: %v", len(got), len(want), err)
+	}
+	readme, err := os.ReadFile("./README.md")
+	if err != nil || !strings.Contains(string(readme), "\ngo run ./z0/trail | psql ") {
+		t.Errorf("the README does not apply it: %v", err)
+	}
+	var log locked
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	w := newWorld(t, seed)
+	if strings.Contains(log.String(), "audit") {
+		t.Errorf("the start speaks of the trail: %s", log.String())
+	}
+	w.signup("ann")
+	id := w.create("org", "ann", "/orgs", `{"name":"Acme"}`)
+	var n int
+	if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM audits WHERE resource = 'org' AND record_id = $1`, id).Scan(&n); err != nil || n != 1 {
+		t.Errorf("%d rows of the trail for one write: %v", n, err)
+	}
+	if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM audits WHERE record_id = $1 AND op = 'create' AND created_by = $2 AND changes ->> 'name' = 'Acme'`, id, w.uid["ann"]).Scan(&n); err != nil || n != 1 {
+		t.Errorf("the row does not say who made what: %v", err)
+	}
+}
+
+// locked is a log that several goroutines write.
+type locked struct {
+	mu sync.Mutex
+	b  strings.Builder
+}
+
+func (l *locked) Write(p []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.Write(p)
+}
+
+func (l *locked) String() string {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.b.String()
 }

@@ -38,6 +38,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
 	"github.com/agentum-cloud/z0/examples/erp/z0/app"
@@ -269,11 +270,16 @@ func moduleRoot() (string, error) {
 	return "", err
 }
 
+// ddl is the tables of the app and the triggers of its trail, as README.md has a team make them.
 var ddl = sync.OnceValues(func() (string, error) {
+	trail, err := audit.SQL(app.All)
+	if err != nil {
+		return "", err
+	}
 	cmd := exec.Command(os.Args[0], "ddl") // #nosec G204 -- the test binary runs itself, with a fixed argument
 	cmd.Env = append(os.Environ(), ddlEnv+"=1")
 	out, err := cmd.Output()
-	return string(out), err
+	return string(out) + trail, err
 })
 
 // Option changes the world a test starts.
