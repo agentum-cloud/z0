@@ -1888,7 +1888,7 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version: number;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            /** @description What the save says of the table it kept, as {code, field, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         decision_version_create: {
@@ -1919,7 +1919,7 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            /** @description What the save says of the table it kept, as {code, field, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         decision_version_patch: {
@@ -1932,7 +1932,7 @@ export interface components {
             reason?: string | null;
             /** @description The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) */
             table?: unknown;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            /** @description What the save says of the table it kept, as {code, field, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         decision_version_replace: {
@@ -1960,7 +1960,7 @@ export interface components {
             readonly updated_by?: string;
             /** Format: int64 */
             readonly version?: number;
-            /** @description What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
+            /** @description What the save says of the table it kept, as {code, field, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client. */
             readonly warnings?: unknown;
         };
         flow: {

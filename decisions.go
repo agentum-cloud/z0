@@ -60,7 +60,7 @@ func (decisionVersion) Fields() []Field {
 	return []Field{
 		JSON("table").grammar(dec.TableGrammar).Comment("The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md."),
 		String("reason").MaxLen(500).Optional().Comment("Why this change."),
-		JSON("warnings").Optional().HookSet().Comment("What the save says of the table it kept, as {code, pointer, detail}; written by the save, never by a client."),
+		JSON("warnings").Optional().HookSet().Comment("What the save says of the table it kept, as {code, field, detail}, field a JSON Pointer; written by the save, never by a client."),
 	}
 }
 
