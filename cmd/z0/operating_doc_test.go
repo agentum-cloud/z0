@@ -46,7 +46,7 @@ var sqlRunElsewhere = map[[2]string]string{
 	{"outbox.md", "ADD COLUMN handler text"}:            "for the tables of v0.3.0: internal/postgres runs it on them",
 	{"schema.md", "CREATE TABLE identity.password"}:     "the example of a module's own schema: internal/migrate runs it",
 	{"schema.md", "CREATE SCHEMA ledger"}:               "the example of a trigger: internal/migrate runs it, and a test of package z0",
-	{"schema.md", "aside.invoices_note"}:               "one after the other, on old text: TestASecretThatHoldsPlainTextIsMadeWhole of package z0 runs them",
+	{"schema.md", "aside.invoices_note"}:                "one after the other, on old text: TestASecretThatHoldsPlainTextIsMadeWhole of package z0 runs them",
 	{"operating.md", "ALTER COLUMN due DROP NOT NULL"}:  "for the tables of a newer version: TestTheTablesOfANewerVersionAreMadeToFit of package z0 runs it on them",
 	{"operating.md", "CREATE DATABASE shop OWNER shop"}: "it runs in no transaction: TestARunningApplicationIsTakenOver runs it",
 }
@@ -351,14 +351,7 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 		t.Fatal(err)
 	}
 	known.invitation = letter.Query().Get("token")
-	stop()
-
-	// its last hour, in which its mail server answered nobody: an invitation, a code and a notice wait
 	db := connect(t, before)
-	_, stop = m.start(t, m.exe(), before, port, map[string]string{"Z0_OWNER": owner, "SMTP_URL": "smtp://127.0.0.1:1?tls=off"})
-	a.want(201, ann.token, "POST", "/invitations", `{"email":"`+late+`"}`)
-	a.want(202, "", "POST", "/auth/otp", `{"email":"`+people["dora"].email+`","purpose":"reset"}`)
-	a.want(204, people["eve"].token, "POST", "/users/"+a.idOf(ann, people["eve"].email)+"/change_password", `{"current":"`+password+`","new":"`+password+`, twice"}`)
 	mails := func(db *pgx.Conn, status string) (n int) {
 		t.Helper()
 		if err := db.QueryRow(t.Context(), `SELECT count(*) FROM mails WHERE status = $1`, status).Scan(&n); err != nil {
@@ -366,6 +359,18 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 		}
 		return n
 	}
+	for deadline := time.Now().Add(pgtest.Patience); mails(db, "queued") > 0; time.Sleep(50 * time.Millisecond) { // a mail is in the inbox before its row says so
+		if time.Now().After(deadline) {
+			t.Fatalf("%d mails wait, want none", mails(db, "queued"))
+		}
+	}
+	stop()
+
+	// its last hour, in which its mail server answered nobody: an invitation, a code and a notice wait
+	_, stop = m.start(t, m.exe(), before, port, map[string]string{"Z0_OWNER": owner, "SMTP_URL": "smtp://127.0.0.1:1?tls=off"})
+	a.want(201, ann.token, "POST", "/invitations", `{"email":"`+late+`"}`)
+	a.want(202, "", "POST", "/auth/otp", `{"email":"`+people["dora"].email+`","purpose":"reset"}`)
+	a.want(204, people["eve"].token, "POST", "/users/"+a.idOf(ann, people["eve"].email)+"/change_password", `{"current":"`+password+`","new":"`+password+`, twice"}`)
 	for deadline := time.Now().Add(pgtest.Patience); mails(db, "queued") < 3; time.Sleep(50 * time.Millisecond) {
 		if time.Now().After(deadline) {
 			t.Fatalf("%d mails wait, want 3", mails(db, "queued"))
