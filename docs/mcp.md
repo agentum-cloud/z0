@@ -30,16 +30,25 @@ The server's `instructions` (what an agent reads first) are the constant `Instru
 - **to ask the person before it runs one**, or before it sends that operation in a batch. The `batch` control itself carries no mark; in the OpenAPI document its high-impact variants have `x-z0-high-impact`.
 - **where every operation is listed**: the entry's `catalogue` link (operationId, method, the names of its input and search fields, no schema; about 200 bytes a row).
   Each resource's href in it opens the full rows of that resource: the whole `/catalogue.json` is over the answer limit (40,000 characters) for an app of any size.
-  An app of over about 200 operations reaches the limit in the compact list too: its client reads the rows of one resource by `/catalogue.json?view=compact&resource=<name>`.
+  An app of over about 200 operations reaches the limit in the compact list too: the refusal then has the href of each resource, in `resources`.
 
 ### `open` (read-only, not open-world)
 
 `href`: an `href` a document gave; empty for the entry. Returns `{status, etag, location, url, document, cut}` as compact
 JSON, the document as the service sent it, except that a string over 2,000 characters is cut and its place is named in
-`cut` (as `title` or `_items[0].title`); an `href` is never cut. A page of the service is never cut: a result over 40,000
-characters is not returned, and the answer says so and asks for a smaller `limit` in a `search`. A write whose answer is over
+`cut` (as `title` or `_items[0].title`); an `href` is never cut. A page of records is never cut. A write whose answer is over
 40,000 characters returns only `{status, etag, location}`: it was done. It follows `next` like any `href`. `/mcp` keeps no
 session, so a GET of it answers 405.
+
+A read whose result is over 40,000 characters, or whose document is over 4 MiB, is not returned. The answer says so, and what to open in its place:
+
+| Of | What it says |
+|---|---|
+| a list | a `search` with a smaller `limit` |
+| `/openapi.json`, `/catalogue.json` | `/catalogue.json?resource=<name>`, and the `href` of each where the document has them |
+| `/catalogue.json?resource=<name>` | `/catalogue.json?view=compact&resource=<name>` |
+
+The rows of one resource are first tried without the schemas of the answers and the table of the problems, and `cut` names both. What an operation takes stays: for a rule and a flow, the whole grammar.
 
 ### `run` (destructive, not idempotent, not open-world)
 

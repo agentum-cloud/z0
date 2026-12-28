@@ -106,7 +106,7 @@ func (s *stub) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		doc(200, `"2.z0"`, record)
 	case r.URL.Path == "/svc/redirect":
 		http.Redirect(w, r, s.other.URL+"/x", http.StatusTemporaryRedirect)
-	case r.URL.Path == "/svc/huge":
+	case r.URL.Path == "/svc/huge" || r.URL.Path == "/svc/openapi.json":
 		w.Header().Set("Content-Type", hyper)
 		_, _ = w.Write(bytes.Repeat([]byte("x"), maxBody+10))
 	case r.URL.Path == "/svc/big":
@@ -239,6 +239,10 @@ func TestAnAnswerOverTheLimitIsRefused(t *testing.T) {
 	cs, _ := start(t)
 	if text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/huge"}); !isErr || !strings.Contains(text, "larger than") {
 		t.Errorf("%v %.100s", isErr, text)
+	}
+	// of a document that has a shorter form the way there is known without reading it
+	if text, isErr := call(t, cs, "open", map[string]any{"href": "/svc/openapi.json"}); !isErr || !strings.Contains(text, "larger than") || !strings.Contains(text, "open /svc/catalogue.json?resource=<name>") {
+		t.Errorf("%v %.300s", isErr, text)
 	}
 }
 
@@ -644,5 +648,31 @@ func TestAScopeRefusalIsTheErrorOfTheDocs(t *testing.T) {
 	var e *jsonrpc.Error
 	if _, err := call(ctx, "tools/call", nil); !errors.As(err, &e) || e.Code != -32010 || held.Challenge() == "" {
 		t.Errorf("the call: %v, the challenge %q", err, held.Challenge())
+	}
+}
+
+// What is too long says what to do only where that is done: a list is asked for with a smaller limit, and a document with no search is not.
+func TestWhatIsTooLongSaysASmallerLimitOnlyOfAList(t *testing.T) {
+	t.Parallel()
+	long := slices.Repeat([]any{strings.Repeat("x", 1000)}, 50)
+	list := reply{Status: 200, URL: "/svc/things", Document: map[string]any{"_items": long, "_controls": map[string]any{"search": map[string]any{}}}}
+	one := reply{Status: 200, URL: "/svc/things/1", Document: map[string]any{"rows": long}}
+	for name, c := range map[string]struct {
+		of   reply
+		says bool
+	}{"a list": {list, true}, "a record": {one, false}} {
+		text := result(c.of, false).Content[0].(*mcp.TextContent).Text
+		if !strings.Contains(text, "too long") || strings.Contains(text, "smaller limit") != c.says {
+			t.Errorf("%s: %s", name, text)
+		}
+	}
+}
+
+// An answer is written as the service sent it: an address in it, and what stands between angles, is read and copied as it is.
+func TestAnAnswerIsWrittenWithNoEscapesOfHTML(t *testing.T) {
+	t.Parallel()
+	of := reply{Status: 200, URL: "/svc/things?a=1&b=2", Document: map[string]any{"description": `{"id": "<id>"}`}}
+	if text := result(of, false).Content[0].(*mcp.TextContent).Text; !strings.Contains(text, "/svc/things?a=1&b=2") || !strings.Contains(text, "<id>") || strings.HasSuffix(text, "\n") {
+		t.Errorf("%q", text)
 	}
 }

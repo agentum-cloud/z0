@@ -8,6 +8,7 @@ package mcp
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -41,6 +42,7 @@ const Instructions = `This server drives one z0 service by its own documents. Ca
 	`Every document lists _controls (what you may do now) and _links (where you may go). ` +
 	`Never build an address: use only an href a document gave, copied exactly. ` +
 	`The entry's catalogue link lists every operation (operationId, method, input names); open a resource's href in it for the full rows. ` +
+	`An answer that is too long to return says what to open in its place. ` +
 	`To change data, call run with the href of the record or collection that shows the control, and the control's name. ` +
 	`A control with high_impact: true has a large effect, which its description says where it has one: ask the person before you run it, or before you send its operation in a batch. ` +
 	`A write to a record needs version: the etag of your last open or run of it. ` +
@@ -140,18 +142,74 @@ func result(r reply, write bool) *mcp.CallToolResult {
 		sort.Strings(paths)
 		r.Cut = paths
 	}
-	b, _ := json.Marshal(r)
+	b := written(r)
+	if len(b) > maxResult && !write && lighter(&r) {
+		b = written(r)
+	}
 	if len(b) > maxResult {
 		if !write || r.Status >= 400 {
-			return fail(fmt.Sprintf("the answer is %d characters, too long to return: use a search control with a smaller limit", len(b)), nil)
+			way, more := shorter(r)
+			return fail(fmt.Sprintf("the answer is %d characters, too long to return: %s", len(b), way), more)
 		}
-		b, _ = json.Marshal(struct {
+		b = written(struct {
 			Status   int    `json:"status"`
 			ETag     string `json:"etag,omitempty"`
 			Location string `json:"location,omitempty"`
 		}{r.Status, r.ETag, r.Location})
 	}
-	return &mcp.CallToolResult{IsError: r.Status >= 400, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
+	return &mcp.CallToolResult{IsError: r.Status >= 400, Content: []mcp.Content{&mcp.TextContent{Text: b}}}
+}
+
+// lighter leaves out of the full rows of one resource, in the catalogue, what their reader needs least, and names it in cut: the schemas of the answers and the table
+// of the problems. What an operation takes stays: for a rule and for a flow it is the whole grammar, which an agent reads nowhere else.
+func lighter(r *reply) bool {
+	path, query, _ := strings.Cut(r.URL, "?")
+	doc, _ := r.Document.(map[string]any)
+	rows, _ := doc["operations"].([]any)
+	if asked, _ := url.ParseQuery(query); !strings.HasSuffix(path, "/catalogue.json") || asked.Get("resource") == "" || doc["problems"] == nil {
+		return false
+	}
+	delete(doc, "problems")
+	for _, row := range rows {
+		if row, ok := row.(map[string]any); ok {
+			delete(row, "output_schema")
+		}
+	}
+	r.Cut = append(r.Cut, "operations[].output_schema", "problems")
+	return true
+}
+
+// shorter says what to open in place of the document of r, which is too long to return, and gives the hrefs of it when r has them: the catalogue and the OpenAPI
+// document have the rows of one resource, and of those a short form; a list has a limit; no other document has a shorter form.
+func shorter(r reply) (way string, more map[string]any) {
+	path, query, _ := strings.Cut(r.URL, "?")
+	doc, _ := r.Document.(map[string]any)
+	root, isCatalogue := strings.CutSuffix(path, "/catalogue.json")
+	if !isCatalogue {
+		var isOpenAPI bool
+		if root, isOpenAPI = strings.CutSuffix(path, "/openapi.json"); !isOpenAPI {
+			if controls, _ := doc["_controls"].(map[string]any); controls["search"] != nil {
+				return "use the search control with a smaller limit", nil
+			}
+			return "this document has no shorter form", nil
+		}
+	}
+	page := root + "/catalogue.json?"
+	asked, _ := url.ParseQuery(query)
+	if one := asked.Get("resource"); one != "" {
+		return "open " + page + "view=compact&resource=" + url.QueryEscape(one) + ", the same operations with the names of what they take and no schema", nil
+	}
+	resources, _ := doc["resources"].([]any)
+	hrefs := make([]string, 0, len(resources))
+	for _, one := range resources {
+		if one, _ := one.(map[string]any); one["name"] != nil {
+			hrefs = append(hrefs, page+"resource="+url.QueryEscape(fmt.Sprint(one["name"])))
+		}
+	}
+	if len(hrefs) > 0 {
+		more = map[string]any{"resources": hrefs}
+	}
+	return "open " + page + "resource=<name>, which has the operations of one resource and the schemas of what they take and answer; <name> is a resource by its name in the entry", more
 }
 
 // cut shortens the strings of v over maxString characters, an href never, and adds where it did to paths.
@@ -203,9 +261,20 @@ func number(x float64) string { return strconv.FormatFloat(x, 'f', -1, 64) }
 func fail(msg string, extra map[string]any) *mcp.CallToolResult {
 	m := map[string]any{"error": msg}
 	maps.Copy(m, extra)
-	b, _ := json.Marshal(m)
-	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: string(b)}}}
+	return &mcp.CallToolResult{IsError: true, Content: []mcp.Content{&mcp.TextContent{Text: written(m)}}}
 }
+
+// written is the JSON of v with no escapes of HTML: an address in it is copied as it stands, its & too.
+func written(v any) string {
+	var b strings.Builder
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	_ = enc.Encode(v)
+	return strings.TrimSuffix(b.String(), "\n")
+}
+
+// errTooLarge is the error of an answer that is not read to its end.
+var errTooLarge = fmt.Errorf("the answer is larger than %d bytes", maxBody)
 
 // do sends one request and reads its answer. It follows no redirect.
 func (s *Server) do(ctx context.Context, method string, u *url.URL, header http.Header, body []byte) (reply, error) {
@@ -234,7 +303,7 @@ func (s *Server) do(ctx context.Context, method string, u *url.URL, header http.
 		return reply{}, err
 	}
 	if len(raw) > maxBody {
-		return reply{}, fmt.Errorf("the answer is larger than %d bytes", maxBody)
+		return reply{}, errTooLarge
 	}
 	r := reply{Status: res.StatusCode, ETag: res.Header.Get("ETag"), Location: res.Header.Get("Location"), URL: u.RequestURI()}
 	if len(raw) > 0 {
@@ -264,6 +333,11 @@ func (s *Server) open(ctx context.Context, _ *mcp.CallToolRequest, in OpenIn) (*
 		return fail("refused: "+err.Error(), map[string]any{"href": in.Href}), nil, nil
 	}
 	r, err := s.do(ctx, http.MethodGet, u, hyperHeader(), nil)
+	if errors.Is(err, errTooLarge) {
+		if way, _ := shorter(reply{URL: u.RequestURI()}); strings.HasPrefix(way, "open ") { // known by its address
+			return fail(err.Error()+": "+way, nil), nil, nil
+		}
+	}
 	if err != nil {
 		return fail(err.Error(), nil), nil, nil
 	}

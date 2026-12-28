@@ -2010,3 +2010,51 @@ func TestVaryAcceptIsOnTheAnswersThatDependOnAccept(t *testing.T) {
 		}
 	}
 }
+
+// TestWhatIsTooLongForMCPNamesWhatFits: what open does not return for its length says what to open in its place, and that fits: of the catalogue, whole or compact, of
+// the OpenAPI document and of the full rows of one resource.
+func TestWhatIsTooLongForMCPNamesWhatFits(t *testing.T) {
+	t.Parallel()
+	schemas := []Interface{Order{}, Purchase{}, Docket{}}
+	ts := httptest.NewServer(handlerFor(t, schemas))
+	after(t, ts.Close)
+	cs := mcpSession(t, ts.URL+"/mcp")
+	open := func(href string) (string, bool) {
+		t.Helper()
+		return tool(t, cs, "open", map[string]any{"href": href})
+	}
+	for _, long := range []string{"/openapi.json", "/catalogue.json"} {
+		text, isErr := open(long)
+		if !isErr || !strings.Contains(text, "too long") || !strings.Contains(text, "/catalogue.json?resource=<name>") || strings.Contains(text, "limit") {
+			t.Errorf("%s: %v %.300s", long, isErr, text)
+		}
+		if text, isErr = open("/catalogue.json?resource=docket"); isErr || !strings.Contains(text, `"input_schema"`) {
+			t.Errorf("what the refusal of %s names: %v %.300s", long, isErr, text)
+		}
+	}
+	// the catalogue has the names at hand, so its refusal gives each href
+	var refused struct{ Resources []string }
+	text, _ := open("/catalogue.json")
+	if err := json.Unmarshal([]byte(text), &refused); err != nil || !slices.Contains(refused.Resources, "/catalogue.json?resource=docket") {
+		t.Errorf("the hrefs of the resources: %v %.300s", err, text)
+	}
+	// how a rule and a flow are written is read there whole, whatever else had to be left out
+	for resource, grammar := range map[string]string{"decision_version": `"z0_decision_table"`, "flow_version": `"z0_flow_definition"`} {
+		if text, isErr := open("/catalogue.json?resource=" + resource); isErr || !strings.Contains(text, grammar) || !strings.Contains(text, `"cut":["operations[].output_schema","problems"]`) {
+			t.Errorf("the grammar of %s: %v %.300s", resource, isErr, text)
+		}
+	}
+	for _, href := range refused.Resources {
+		text, isErr := open(href)
+		if !isErr {
+			continue
+		}
+		short := strings.Replace(href, "?", "?view=compact&", 1)
+		if !strings.Contains(text, short) {
+			t.Errorf("%s: %.300s, want it to name %s", href, text, short)
+		}
+		if text, isErr = open(short); isErr {
+			t.Errorf("%s: %.300s", short, text)
+		}
+	}
+}

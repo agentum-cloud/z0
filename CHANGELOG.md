@@ -44,6 +44,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
   The link of an invitation of before says that it is not used up and works again once people may join; it said that it was used or over.
 - `contrib/identity`: the words of `signup_mode` say what "Not given" does: nobody new joins, as with `closed`.
 - A save that refuses a rule for `unindexed_read` advises no index on a field that has one, as `id` has. It says that the comparison, an `in` for example, does not narrow the read, which other field would with an index, and how to write it ([docs/policy-reference.md](docs/policy-reference.md#a-list-by-who-asks-then-the-count)). What is refused is the same.
+- `open` of `/mcp` says what to open in place of an answer that is too long, and what it says fits ([docs/mcp.md](docs/mcp.md#2-two-tools)): of `/openapi.json` and of the catalogue the rows of one resource, `/catalogue.json?resource=<name>`, with the href of each where it has them. It advised a smaller limit of every document.
+  Of the rows of one resource it leaves out the schemas of the answers and the table of the problems where they are too long, and names both in `cut`. So an agent reads there how a rule and a flow are written, which no answer gave it. No answer has escapes of HTML in it any more (`\u0026` for `&`).
 
 ### Database
 
