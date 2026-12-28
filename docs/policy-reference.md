@@ -235,9 +235,26 @@ A table is written and changed through the API like any record:
 | The body | What is computed |
 |---|---|
 | no `version_id`: `{"record_id", "action"}` for a permission table, `{"inputs"}` for a value table | the version in force |
-| a `version_id` | that version, on what the body gives (`action`, `record`, `old`, `new`, `inputs`); it reads no data |
+| a `version_id` | that version, on what the body gives (`action`, `record`, `old`, `new`, `inputs`, `facts`); it reads no data |
 
-The answer is `{"effect", "version_id", "row"}`, or `{"outputs", ...}` for a value table. `row` is the key that decided, or `default`. A table that cannot be computed is 422 `undetermined`. `$request.writers` is not read.
+The answer is `{"effect", "version_id", "row"}`, or `{"outputs", ...}` for a value table. `row` is the key that decided, or `default`. A table that cannot be computed is 422 `undetermined`. The writers of a stored record are not read: `$request.writers` is empty for the version in force.
+
+Without `facts` whoever sends it is whoever asks. To try a version for somebody else, say who asks by the names the table has: Bob, who is no owner, approves an invoice of 80:
+
+```json
+{"version_id": "<id>", "action": "approve", "record": {"amount": 80, "status": "approved"}, "old": {"amount": 80, "status": "new"},
+ "facts": {"$actor.id": "<the id of Bob>", "$actor.owner": false, "$request.kind": "person"}}
+```
+
+- `record` is the record as the action leaves it, and `old` as it was. A decimal is a number or a text: 80 or `"80.00"`. `inputs` has a value for each input of the table, a computed one too: `{"approvals": 1}`.
+- `facts` takes `$actor.id` (`null` for nobody), `$actor.owner`, `$actor.via`, `$request.kind`, `$request.token`, `$request.scopes`, `$request.amr`, `$request.auth_age` (seconds), `$request.anonymous`, `$request.handler`, `$request.approval_request` and `$request.writers`.
+  Nobody is a visitor, whom only a row marked `anonymous` lets in; with a `$request.handler` it is that module as itself.
+  In an app with no sign-in nobody is no visitor: say `"$request.anonymous": false`.
+  `$actor.id` and each that a row reads have to be there: a 400 `invalid_body` names the one that is missing, and shows all of them. So no answer is of Bob with the rights of whoever tries it.
+- **Whoever may not read a rule may not try it.** With a `version_id` the caller's read of that version has to show its `table` ([the fields a read shows](#the-fields-a-read-shows)): else a 403, and a 404 for a version they may not get at all.
+  With core's own tables whoever gets a version gets its table.
+- The version in force takes no `facts`: it reads stored data, and answers for whoever asks.
+- The control `evaluate` of a decision has both bodies in its `description`, a refusal says the one that fits, and a 422 of a version names what the row reads that the body has not.
 
 **Grant `evaluate` only to who may learn the outputs**: the computed inputs read data as the real request does, and an answer can tell something of records the caller cannot get.
 

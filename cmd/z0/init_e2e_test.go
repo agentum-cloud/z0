@@ -444,6 +444,9 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 		a.want(403, ann.token, "GET", "/payments", "")
 	}
 	closed("before there is a rule")
+	if out := mcp("open", map[string]any{"href": "/decisions"}); !strings.Contains(out, `"_items":[{`) || !strings.Contains(out, `"evaluate":{`) { // where an agent looks for a rule first
+		t.Errorf("the agent opens the rules: %.300s", out)
+	}
 	if out := mcp("open", map[string]any{"href": "/decisions?resource=payment"}); !strings.Contains(out, `"_items":[]`) {
 		t.Errorf("the payment has a rule before the agent makes one: %s", out)
 	}

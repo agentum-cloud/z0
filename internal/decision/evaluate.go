@@ -14,8 +14,10 @@ import (
 	"log/slog"
 	"maps"
 	"net/http"
+	"reflect"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -29,7 +31,7 @@ var evaluateDocs []byte
 
 // POST /decisions/{id}/evaluate computes a table and writes nothing. Without version_id it is the version in force, on stored data: a
 // permission table takes record_id and action, a value table inputs. With version_id it is that version on what the body gives (action,
-// record, old, new, every input): no data is read.
+// record, old, new, every input): no data is read. Facts are then who asks, in place of the caller ([Evaluator.given]).
 type EvaluateBody struct {
 	RecordID  string         `json:"record_id"`
 	Action    string         `json:"action"`
@@ -38,7 +40,17 @@ type EvaluateBody struct {
 	Old       map[string]any `json:"old"`
 	New       map[string]any `json:"new"`
 	Inputs    map[string]any `json:"inputs"`
+	Facts     map[string]any `json:"facts"`
 }
+
+// The bodies of an evaluate, as a refusal says them to a caller who has read nothing else.
+const (
+	bodyInForce = `{"record_id": "<id>", "action": "<action>"}`
+	bodyVersion = `{"version_id": "<id>", "action": "<action>", "record": {"<field>": "<value>"}, "old": {"<field>": "<value>"}, "inputs": {"<input>": "<value>"}, ` +
+		`"facts": {"$actor.id": "<id>", "$actor.owner": false, "$request.kind": "person"}}`
+	bodyHow = "the version in force is asked for you, on a stored record: " + bodyInForce + "; any other version on what you give, with no data read: " + bodyVersion +
+		"; a table of values takes inputs, and a version_id for a version not in force"
+)
 
 // An Evaluation is one evaluate of a decision, found and computed in one snapshot.
 type Evaluation struct {
@@ -58,23 +70,38 @@ type Evaluation struct {
 // then the body is read, the version a version_id names and a stored record are asked as gets, and the table is computed, all in one
 // snapshot.
 func (j *Judge) Read() model.ReadOp {
-	var docs struct{ Body, Answer, Schemas map[string]any }
+	var docs struct {
+		Comment               string
+		Body, Answer, Schemas map[string]any
+	}
 	if err := json.Unmarshal(evaluateDocs, &docs); err != nil {
 		panic(err) // embedded
 	}
-	return model.ReadOp{Name: "evaluate", Summary: "Compute a decision table and write nothing", Body: docs.Body, Answer: docs.Answer, Schemas: docs.Schemas,
+	return model.ReadOp{Name: "evaluate", Summary: "Compute a decision table and write nothing", Comment: docs.Comment, Body: docs.Body, Answer: docs.Answer, Schemas: docs.Schemas,
 		Run: j.evaluate}
 }
 
 // evaluate is the Run of [Judge.Read].
-func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request, allowed func(model.Request) error, dec, raw model.Record) (model.Record, error) {
+func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request, ask model.Asks, dec, raw model.Record) (model.Record, error) {
 	ev := &Evaluation{id: versionlife.Str(dec, "id")}
 	b, err := json.Marshal(raw)
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()
 	d.DisallowUnknownFields()
-	if err != nil || d.Decode(&ev.body) != nil {
-		return nil, &model.Answer{Status: http.StatusBadRequest, Code: model.CodeInvalidBody, Detail: "the body is one JSON object with the members of an evaluation"}
+	if err == nil {
+		err = d.Decode(&ev.body)
+	}
+	if err != nil {
+		wrong := "the body is one JSON object with the members of an evaluation"
+		if name, unknown := strings.CutPrefix(err.Error(), "json: unknown field "); unknown {
+			wrong = name + " is no member of an evaluation"
+		} else if typed, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && typed.Field != "" {
+			wrong = fmt.Sprintf("%q is %s, and %s was sent", typed.Field, map[bool]string{true: "a text", false: "an object"}[typed.Type.Kind() == reflect.String], sentAs(typed.Value))
+		}
+		return nil, &model.Answer{Status: http.StatusBadRequest, Code: model.CodeInvalidBody, Detail: wrong + ": " + bodyHow}
+	}
+	if v, sent := raw["facts"]; sent && v == nil {
+		return nil, &model.Answer{Status: http.StatusBadRequest, Code: model.CodeInvalidBody, Detail: "facts is null: an object is required, or leave it out to ask as yourself"}
 	}
 	if err := j.find(rd, ev); err != nil {
 		return nil, err
@@ -83,7 +110,7 @@ func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request
 		return nil, model.ErrNotFound
 	}
 	hidden := func(asked model.Request) (bool, error) {
-		err := allowed(asked)
+		err := ask.Allowed(asked)
 		if errors.Is(err, model.ErrForbidden) {
 			return true, nil
 		}
@@ -93,6 +120,13 @@ func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request
 		if no, err := hidden(model.Request{Resource: model.ResDecisionVersion, Op: model.OpGet, Old: ev.version}); err != nil || no {
 			noVersion(ev)
 			return nil, cmp.Or(err, ev.problem())
+		}
+		masked, err := ask.Hidden(model.ResDecisionVersion, ev.version)
+		if err != nil {
+			return nil, err
+		}
+		if masked["table"] { // a rule is tried by whoever may read it
+			return nil, &model.Answer{Status: http.StatusForbidden, Code: model.CodeForbidden, Detail: "a version is tried by whoever may read its table"}
 		}
 	}
 	if ev.record != nil {
@@ -146,11 +180,12 @@ func (ev *Evaluation) bad(format string, args ...any) {
 	ev.refuse(http.StatusBadRequest, model.CodeInvalidBody, format, args...)
 }
 
-func (ev *Evaluation) undetermined(row, version string) {
+// undetermined answers that the row cannot be computed; why, when it is known, is what the body lacks.
+func (ev *Evaluation) undetermined(row, version, why string) {
 	name := versionlife.Str(ev.decision, "name")
 	slog.Warn("evaluate: undetermined", "decision", name, "row", row, "version_id", version)
 	ev.status = http.StatusUnprocessableEntity
-	ev.answer = problemBody(ev.status, model.CodeUndetermined, "the table cannot be computed",
+	ev.answer = problemBody(ev.status, model.CodeUndetermined, "the table cannot be computed"+why,
 		map[string]any{"decision": name, "row": row, "version_id": version})
 }
 
@@ -165,12 +200,12 @@ func (j *Judge) find(rd model.Reader, ev *Evaluation) error {
 	resource, vid := versionlife.Str(dec, "resource"), b.VersionID
 	inForce := vid == ""
 	switch {
-	case resource != "" && inForce && (b.RecordID == "" || b.Action == "" || b.Record != nil || b.Old != nil || b.New != nil || b.Inputs != nil):
-		ev.bad("the version in force of a permission table is evaluated with record_id and action")
+	case resource != "" && inForce && (b.RecordID == "" || b.Action == "" || b.Record != nil || b.Old != nil || b.New != nil || b.Inputs != nil || b.Facts != nil):
+		ev.bad("the version in force of a permission table is evaluated with record_id and action, for whoever asks: %s", bodyHow)
 	case resource != "" && !inForce && (b.RecordID != "" || b.Action == ""):
-		ev.bad("a version_id is evaluated with action, record, old, new and inputs: no record is read")
-	case resource == "" && (b.RecordID != "" || b.Action != "" || b.Record != nil || b.Old != nil || b.New != nil):
-		ev.bad("a value table is evaluated with inputs")
+		ev.bad("a version_id is evaluated with action, record, old, new, inputs and facts: no record is read: %s", bodyVersion)
+	case resource == "" && (inForce && b.Facts != nil || b.RecordID != "" || b.Action != "" || b.Record != nil || b.Old != nil || b.New != nil):
+		ev.bad("a value table is evaluated with inputs, and with a version_id and facts for one that is not in force")
 	}
 	if ev.status != 0 {
 		return nil
@@ -213,7 +248,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	b, v := ev.body, ev.judged
 	resource, vid, inForce := versionlife.Str(ev.decision, "resource"), versionlife.Str(v, "id"), b.VersionID == ""
 	if v == nil {
-		ev.undetermined(rowDefault, "")
+		ev.undetermined(rowDefault, "", ": no version is in force")
 		return nil
 	}
 	raw, err := json.Marshal(v["table"])
@@ -224,10 +259,11 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	t, err := checkSavedTable(cat, resource, raw) // its bytes were measured at save: Marshal may write more of them
 	if err != nil {
 		slog.Warn("evaluate: the table is not valid", "decision", versionlife.Str(ev.decision, "name"), "version_id", vid, "error", err)
-		ev.undetermined(rowDefault, vid)
+		ev.undetermined(rowDefault, vid, "")
 		return nil
 	}
-	cr, err := credentialFor(ctx, rd, q.Actor, readsOwner(t.Table)) // who asks is a fact of the request, for a version_id too
+	// who asks is a fact of the request, for a version_id too, but where the body says it
+	cr, err := credentialFor(ctx, rd, q.Actor, b.Facts == nil && readsOwner(t.Table))
 	if err != nil {
 		return err
 	}
@@ -235,7 +271,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	if resource != "" {
 		e.res, e.anchor = cat.Resources[resource], resource
 	}
-	if !e.asks(ev, resource, inForce) {
+	if !e.asks(ev, resource, inForce) || !e.given(ev) {
 		return nil
 	}
 	var records []map[string]any // the records the rows are judged on, in the order core judges them
@@ -253,8 +289,8 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 		if !e.known(ev) || !e.supplied(ev, vid) {
 			return nil
 		}
-		e.req.Old, e.req.New = b.Old, b.New
-		records = []map[string]any{b.Record}
+		e.req.Old, e.req.New = e.decimals(b.Old), e.decimals(b.New)
+		records = []map[string]any{e.decimals(b.Record)}
 	}
 
 	var verdict map[string]any
@@ -267,11 +303,15 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	}
 	switch {
 	case err != nil && !inForce: // what the body gave does not fit the table; nothing was read
+		if wrong := e.wrong(ev); wrong != "" {
+			ev.bad("%s", wrong)
+			return nil
+		}
 		ev.bad("%v", err)
 	case err != nil:
 		return err
 	case !determined:
-		ev.undetermined(row, vid)
+		ev.undetermined(row, vid, e.lacks(ev, row))
 	default:
 		maps.Copy(verdict, map[string]any{"version_id": vid, "row": row})
 		ev.status, ev.answer = http.StatusOK, verdict
@@ -293,7 +333,8 @@ func (e *Evaluator) asks(ev *Evaluation, resource string, inForce bool) bool {
 		return true
 	}
 	if !evaluable(e.res, action, inForce) {
-		ev.bad("action: not an action that can be evaluated here")
+		all := slices.DeleteFunc(actions(e.res), func(a string) bool { return !evaluable(e.res, a, inForce) })
+		ev.bad("action: not an action that can be evaluated here: one of %s", strings.Join(all, ", "))
 		return false
 	}
 	switch op := model.Op(action); op {
@@ -331,6 +372,56 @@ func (j *Judge) stored(e *Evaluator, ev *Evaluation, resource string) []map[stri
 	return []map[string]any{left, rec}
 }
 
+// decimals is a record of the body with each number that stands for a decimal as the text a record holds it by: a condition takes a number for one too.
+func (e *Evaluator) decimals(rec map[string]any) map[string]any {
+	out := maps.Clone(rec)
+	for name, v := range rec {
+		if n, isNumber := v.(json.Number); isNumber {
+			if f, _ := e.res.Field(name); f.Type == model.Decimal {
+				if text, ok := model.ParamValue(model.Decimal, n.String()); ok {
+					out[name] = text
+				}
+			}
+		}
+	}
+	return out
+}
+
+// wrong names the first value of the records of the body that is none of its field, and the form that is, "" when each is one.
+func (e *Evaluator) wrong(ev *Evaluation) string {
+	for _, of := range []struct {
+		name string
+		rec  map[string]any
+	}{{"record", ev.body.Record}, {"old", ev.body.Old}, {"new", ev.body.New}} {
+		rec := e.decimals(of.rec)
+		for _, name := range slices.Sorted(maps.Keys(rec)) {
+			f, declared := e.res.Field(name)
+			v := rec[name]
+			ok := !declared || v == nil || model.Types[f.Type].Check(v)
+			if text, isText := v.(string); isText && !ok && f.Type != model.Int && f.Type != model.Bool {
+				_, ok = model.ParamValue(f.Type, text) // (one that a write would bring into the form)
+			}
+			if !ok {
+				return fmt.Sprintf("%s/%s is not %s", of.name, name, model.Types[f.Type].Form)
+			}
+		}
+	}
+	return ""
+}
+
+// sentAs is what a JSON value is called by its kind, as the decoder names it.
+func sentAs(kind string) string {
+	switch kind {
+	case "string":
+		return "a text"
+	case "array":
+		return "a list"
+	case "bool":
+		return "true or false"
+	}
+	return "a " + kind
+}
+
 // known says the records of the body have no member the resource has not (a typo would be read as empty).
 func (e *Evaluator) known(ev *Evaluation) bool {
 	for _, rec := range []map[string]any{ev.body.Record, ev.body.Old, ev.body.New} {
@@ -342,6 +433,203 @@ func (e *Evaluator) known(ev *Evaluation) bool {
 		}
 	}
 	return true
+}
+
+func inputNames(list []condition.Input) (names []string) {
+	for _, in := range list {
+		names = append(names, in.Name)
+	}
+	return names
+}
+
+// A fact is one that a body may give of who asks: its example, for a refusal that asks for it, what it takes, and how it is put in the request the rows are
+// judged on. put is false for a value that is none of them.
+type fact struct {
+	name, example, takes string
+	put                  func(q *model.Request, cr *Credential, v any) bool
+}
+
+// text puts a string, orNull a string or, for a null, nothing (there is none), and texts a list of strings.
+func orNull(put func(*model.Request, *Credential, any) bool) func(*model.Request, *Credential, any) bool {
+	return func(q *model.Request, cr *Credential, v any) bool { return v == nil || put(q, cr, v) }
+}
+func text(in func(q *model.Request, cr *Credential, s string), among ...string) func(*model.Request, *Credential, any) bool {
+	return func(q *model.Request, cr *Credential, v any) bool {
+		s, ok := v.(string)
+		if ok = ok && (len(among) == 0 || slices.Contains(among, s)); ok {
+			in(q, cr, s)
+		}
+		return ok
+	}
+}
+func texts(in func(q *model.Request, cr *Credential, l []string)) func(*model.Request, *Credential, any) bool {
+	return func(q *model.Request, cr *Credential, v any) bool {
+		all, ok := v.([]any)
+		out := make([]string, 0, len(all))
+		for _, one := range all {
+			if s, isText := one.(string); isText {
+				out = append(out, s)
+			}
+		}
+		if !ok || len(out) != len(all) {
+			return false
+		}
+		in(q, cr, out)
+		return true
+	}
+}
+
+// facts are those of [Facts], but the action and the instant, which the body and the moment say.
+var facts = []fact{
+	{"$actor.id", `"<id>"`, "the id of whoever asks, or null for nobody, a visitor,", orNull(text(func(q *model.Request, _ *Credential, s string) { q.Actor = s }))},
+	{"$actor.owner", "false", "true or false, or null when nobody knows", func(_ *model.Request, cr *Credential, v any) bool {
+		is, ok := v.(bool)
+		if ok {
+			cr.Owner = &is
+		}
+		return ok || v == nil
+	}},
+	{"$actor.via", "[]", "a list of the ids of the agents and the apps between, empty for none", texts(func(q *model.Request, _ *Credential, l []string) { q.Via = model.Chain(l...) })},
+	{"$request.kind", `"person"`, "one of " + strings.Join(Kinds, ", "), text(func(q *model.Request, _ *Credential, s string) { q.Kind = model.Kind(s) }, Kinds...)},
+	{"$request.token", `"access"`, "one of " + strings.Join(TokenKinds, ", ") + ", or null for none", orNull(text(func(_ *model.Request, cr *Credential, s string) { cr.Kind, cr.Held = s, true }, TokenKinds...))},
+	{"$request.scopes", "[]", "a list of scopes", texts(func(_ *model.Request, cr *Credential, l []string) { cr.Scopes, cr.Held = l, true })},
+	{"$request.amr", "[]", "a list of the methods of the sign-in", texts(func(_ *model.Request, cr *Credential, l []string) { cr.AMR = l })},
+	{"$request.auth_age", "60", "the seconds since the sign-in, or null for none", func(q *model.Request, cr *Credential, v any) bool {
+		n, ok := v.(json.Number)
+		age, err := n.Int64()
+		if ok && err == nil && age >= 0 && age <= 1<<31 {
+			cr.AuthTime = q.At.Add(-time.Duration(age) * time.Second)
+			return true
+		}
+		return v == nil
+	}},
+	{"$request.anonymous", "false", "true for a visitor, whose $actor.id is null, or false", func(q *model.Request, _ *Credential, v any) (ok bool) {
+		q.Anonymous, ok = v.(bool)
+		return ok
+	}},
+	{"$request.handler", `""`, `the name of a module, or "" for none`, text(func(q *model.Request, _ *Credential, s string) { q.Handler = s })},
+	{"$request.approval_request", "null", "the id of an approval_request, or null for none", orNull(text(func(q *model.Request, _ *Credential, s string) { q.Approval = s }))},
+	{"$request.writers", "[]", "a list of the ids of whoever wrote the record", texts(func(q *model.Request, _ *Credential, l []string) {
+		for _, id := range l {
+			q.Writers = append(q.Writers, model.Author{Actor: id})
+		}
+	})},
+}
+
+// factsRead are the facts that the rows of the table read: a row of its own asks what an input that is given does not. $actor.present is whether there is an id.
+func (e *Evaluator) factsRead() (out []fact) {
+	read := map[string]bool{"$actor.id": true} // (with nobody there is no owner: who it is is always said)
+	for _, r := range e.t.Rows {
+		if r.When != nil {
+			n, _ := condition.ParseNode(r.When) // checked
+			eachName(n, true, func(name string, _ bool) { read[name] = true })
+		}
+	}
+	for _, f := range facts {
+		if read[f.name] {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// example is the facts that the table reads, as a body gives them.
+func (e *Evaluator) example() string {
+	var members []string
+	for _, f := range e.factsRead() {
+		members = append(members, fmt.Sprintf("%q: %s", f.name, f.example))
+	}
+	return "{" + strings.Join(members, ", ") + "}"
+}
+
+// given puts who asks, as the facts of the body say it, in the place of the caller: nothing of the caller is left, and each fact that the rows read is given, so that
+// no answer is of one person with the rights of another. Without facts the caller asks.
+// Law: Sources.sources_exact
+func (e *Evaluator) given(ev *Evaluation) bool {
+	said := ev.body.Facts
+	if said == nil {
+		return true
+	}
+	for _, name := range slices.Sorted(maps.Keys(said)) {
+		if !slices.ContainsFunc(facts, func(f fact) bool { return f.name == name }) {
+			ev.bad("facts/%s: no fact of who asks (the action is a member of its own, action, and the instant is now): this table reads %s", name, e.example())
+			return false
+		}
+	}
+	for _, f := range e.factsRead() {
+		if _, ok := said[f.name]; !ok {
+			ev.bad(`facts/%s: %s is required: this table reads {"facts": %s}`, f.name, f.takes, e.example())
+			return false
+		}
+	}
+	q, cr := model.Request{Resource: e.req.Resource, Op: e.req.Op, Action: e.req.Action, At: e.req.At, ID: e.req.ID}, Credential{}
+	for _, f := range facts {
+		if v, ok := said[f.name]; ok && !f.put(&q, &cr, v) {
+			ev.bad("facts/%s: %s is required", f.name, f.takes)
+			return false
+		}
+	}
+	if q.Anonymous && q.Actor != "" {
+		ev.bad("facts/$request.anonymous: it is true of a visitor, whose $actor.id is null, and of nobody else")
+		return false
+	}
+	// nobody is a visitor, whom only a row marked for them lets in, but a module that writes as itself, or where the body says that they are none (an app with no sign-in)
+	if _, ok := said["$request.anonymous"]; !ok {
+		q.Anonymous = q.Actor == "" && q.Handler == ""
+	}
+	e.req, e.cr = q, cr
+	return true
+}
+
+// lacks says what the row key of a version reads that the body gives no value for, "" when it is another reason, or a stored record that has none.
+func (e *Evaluator) lacks(ev *Evaluation, key string) string {
+	b := ev.body
+	if b.VersionID == "" {
+		return ""
+	}
+	var names []string
+	for _, r := range e.t.Rows {
+		if r.Key != key || r.When == nil {
+			continue
+		}
+		n, _ := condition.ParseNode(r.When) // checked
+		eachName(n, true, func(name string, top bool) {
+			slot, field, isSlot := strings.Cut(strings.TrimPrefix(name, "$"), ".")
+			if !isSlot { // a bare name is of the record, but in the where of a read
+				if !top {
+					return
+				}
+				slot, field = condition.RecordSlot, name
+			}
+			var has map[string]any
+			switch slot {
+			case condition.RecordSlot:
+				has = b.Record
+			case "old":
+				has = b.Old
+			case "new":
+				has = b.New
+			case condition.InputSlot:
+				slot, has = "inputs", b.Inputs
+			default:
+				if field, has = name, FactsOf(e.res, e.req, e.cr).env(e.res).Slots[slot].Rec; has[strings.TrimPrefix(name, "$"+slot+".")] != nil {
+					return
+				}
+				slot, has = "facts", nil
+			}
+			at := slot + "/" + field
+			if _, null := b.Facts[field]; null && slot == "facts" {
+				at += " (it is null)"
+			}
+			if has[field] == nil && !slices.Contains(names, at) {
+				names = append(names, at)
+			}
+		})
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	return ": the body gives no value for " + strings.Join(names, ", ")
 }
 
 // An Evaluator judges the rows of one table for one request.
@@ -473,7 +761,11 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 	list := e.declared()
 	for name := range ev.body.Inputs {
 		if !slices.ContainsFunc(list, func(in condition.Input) bool { return in.Name == name }) {
-			ev.bad("inputs/%s: not an input of the table", name)
+			if strings.HasPrefix(name, "$actor.") || strings.HasPrefix(name, "$request.") {
+				ev.bad(`inputs/%s: not an input of the table: who asks is in facts, beside inputs: {"facts": %s}`, name, e.example())
+				return false
+			}
+			ev.bad("inputs/%s: not an input of the table: %s", name, cmp.Or(strings.Join(inputNames(list), ", "), "it has none"))
 			return false
 		}
 	}
@@ -497,7 +789,7 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 			ev.bad("inputs/%s: %s is required", name, article(typ))
 			return false
 		case !given:
-			ev.undetermined(e.readerOf(name), vid)
+			ev.undetermined(e.readerOf(name), vid, fmt.Sprintf(": inputs/%s, %s, is not given", name, cmp.Or(strings.Replace(typ, "[]", "a list of ", 1), "a value")))
 			return false
 		}
 		val, err := inputValue(kindOf(typ), v)

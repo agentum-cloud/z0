@@ -139,7 +139,7 @@ func TestAReadRowIsOneMoreRow(t *testing.T) {
 		}
 		return []operation{attach(model.Operation{Name: "peek", ID: "peek_note", Method: http.MethodPost, Path: "/{id}/peek", Summary: "Peek note",
 			On: model.OnRecord, Needs: model.StateLive, Body: model.BodyRead, Result: model.ResultRecord, Success: 200, Read: &model.ReadOp{Name: "peek",
-				Run: func(_ context.Context, _ model.Reader, _ model.Request, _ func(model.Request) error, rec, body model.Record) (model.Record, error) {
+				Run: func(_ context.Context, _ model.Reader, _ model.Request, _ model.Asks, rec, body model.Record) (model.Record, error) {
 					return model.Record{"title": rec["title"], "asked": body["q"]}, nil
 				}}})}
 	})

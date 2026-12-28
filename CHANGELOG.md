@@ -9,6 +9,9 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - z0 UI signs out by a `POST` (Experimental, [docs/ui.md](docs/ui.md#signing-in-again-and-signing-out)): "Sign out" in the menu sends a form to the path of `ui.WithLogout`, where it was a link. With `/end_session` of `contrib/identity` and the pages z0 UI brings there is nothing to do.
   A path of your own that takes a `GET` alone answers 405 now, and nobody is signed out by the menu: let it take a `POST`. It has to end at a page of the application, since the policy of the page may stop a form that is led on to another origin.
   An application with a build of its own (`ui.Bundle`) has the menu in that build: take `@agentum-cloud/z0-ui` of this release, build again, and deploy the build and the path that takes the `POST` together. The old build still sends a link: `/end_session` then asks first, as before, and a path that takes a `POST` alone answers it 405 and signs nobody out.
+- Whoever may not read a rule may not try it ([docs/policy-reference.md](docs/policy-reference.md#trying-a-table-evaluate)): `POST /decisions/{id}/evaluate` with a `version_id` is a 403 for a caller whose read of that version does not show its `table`. Without a `version_id` it answers as before.
+  **Who is touched:** an application whose own table of `decision_version` lets somebody read a version by a list of `fields` that leaves `table` out, and whose table of `decision` lets the same person `evaluate`. With core's own tables nobody is.
+  **What to do:** give whoever has to try a version the field `table` too.
 
 ### Added
 
@@ -18,6 +21,9 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `z0.Host.Schemas` are the resources the app serves, for the `Bind` of a plugin (Experimental).
 - A rule compares who wrote a record with a list of people ([docs/policy-reference.md](docs/policy-reference.md#who-wrote-a-record-beside-a-list-of-people)): `created_by` or `updated_by`, `in` or `not_in` a list input of ids, and an edge or `id` in a list of `created_by`. It was refused, `kind_mismatch`.
   So "at least one yes of the control group" stands where the action is, a count of the votes whose `created_by` is in the group ([docs/policy-example.md](docs/policy-example.md#a-yes-of-the-control-group)). What was taken before answers as it did, and `eq` between the two is refused still, and says what to write.
+- A version that is not in force is tried for somebody else (Experimental, [docs/policy-reference.md](docs/policy-reference.md#trying-a-table-evaluate)): `POST /decisions/{id}/evaluate` with a `version_id` takes `facts`, who asks by the names the table has, `{"$actor.id": "<id>", "$actor.owner": false, "$request.kind": "person"}`.
+  They are whole: one that a row reads and the body leaves out is a 400 that names it. Without `facts` the caller asks, as before, and the version in force takes none.
+  An AI finds the body by the words alone: the control `evaluate` of a decision's own document has a `description` with both, a refusal says the one that fits, and a 422 `undetermined` of a version names what the row reads that the body has not. A number is taken for a decimal, and a value of another form is refused with its place and the form.
 
 ### Changed
 

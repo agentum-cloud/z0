@@ -185,7 +185,7 @@ In a query string a value is its JSON form as text, as above.
 
 ## 6. Controls
 
-`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (what a search or an action takes), `description` (what an action will do) and:
+`_controls` maps a name to a control. A control has `method`, `href`, `type` (the body's media type), `headers` (§2.3), `fields` (what a search or an action takes), `description` (what an action will do, or, not in a list, how a read is asked) and:
 
 - `high_impact`: `true` where a client asks its person first
 - `idempotent`: `false` on a write that takes no `Idempotency-Key`: sent twice, it is done twice

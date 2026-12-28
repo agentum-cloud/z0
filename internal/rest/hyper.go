@@ -99,6 +99,9 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 			continue
 		}
 		c := control(op, collection+strings.ReplaceAll(op.Path, "{id}", id))
+		if op.Read != nil && !withFields { // how a read is asked is said once, by the record's own document, and not on each of a list
+			delete(c, "description")
+		}
 		if op.Action != nil && op.Body == model.BodyAction {
 			c["fields"] = h.fields(req, h.actionDocs[op.Action.Name])
 		}
@@ -173,7 +176,7 @@ func fileOffered(op operation, rec model.Record) bool {
 
 // control is the members every control has: how it is sent, and that its route takes no Idempotency-Key when the row says so (the one source of the
 // catalogue too), so that no client takes a second try for a safe one. A read says nothing of it, one by POST neither: sent again, nothing is done twice.
-// An action with a Comment has it as its description: what will happen, for the person who is asked.
+// An action with a Comment has it as its description: what will happen, for the person who is asked. So has a read of a record with a body: how it is asked (recordDoc leaves it out of a list).
 func control(op operation, href string) map[string]any {
 	c := map[string]any{"method": op.Method, "href": href}
 	if t := bodyType(op.Body); t != "" {
@@ -184,6 +187,9 @@ func control(op operation, href string) map[string]any {
 	}
 	if op.Action != nil && op.Action.Comment != "" {
 		c["description"] = op.Action.Comment
+	}
+	if op.Read != nil && op.Read.Comment != "" {
+		c["description"] = op.Read.Comment
 	}
 	return c
 }

@@ -261,8 +261,13 @@ func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, 
 	if err != nil {
 		return nil, false, err
 	}
-	allowed := func(asked model.Request) error { return AllowedIn(ctx, tx, r.Peers, asked) }
-	rec, err := q.Run(ctx, rd, req, allowed, old, body)
+	ask := model.Asks{
+		Allowed: func(asked model.Request) error { return AllowedIn(ctx, tx, r.Peers, asked) },
+		Hidden: func(resource string, rec model.Record) (map[string]bool, error) {
+			return hiddenOn(ctx, tx, r.Peers[resource], rec)
+		},
+	}
+	rec, err := q.Run(ctx, rd, req, ask, old, body)
 	return rec, err == nil, err
 }
 

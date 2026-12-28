@@ -55,11 +55,19 @@ const (
 // of /batch and a path of OpenAPI.
 type ReadOp struct {
 	Name, Summary string
+	// Comment says how it is asked: the description of its control, for a client that reads the document of the record and no other.
+	Comment string
 	// Body and Answer are the OpenAPI schemas of the object read and of the answer; Schemas the components they name.
 	Body, Answer, Schemas map[string]any
-	// Run is the answer for rec: rd reads the snapshot, req is the request of the caller (actor, kind, instant, id), allowed asks a rule
-	// in the same snapshot as z0.Allowed does. An *Answer is answered as it is; any other error as a write's.
-	Run func(ctx context.Context, rd Reader, req Request, allowed func(Request) error, rec, body Record) (Record, error)
+	// Run is the answer for rec: rd reads the snapshot, req is the request of the caller (actor, kind, instant, id), ask asks the rules
+	// in the same snapshot. An *Answer is answered as it is; any other error as a write's.
+	Run func(ctx context.Context, rd Reader, req Request, ask Asks, rec, body Record) (Record, error)
+}
+
+// Asks is what a ReadOp may ask of the rules for its caller.
+type Asks struct {
+	Allowed func(Request) error                                        // as z0.Allowed does
+	Hidden  func(resource string, rec Record) (map[string]bool, error) // the fields that a get of the stored record rec leaves out for them
 }
 
 // An Answer is an answer of a ReadOp that is not its success: the status, the code, the detail and the members beside them.
