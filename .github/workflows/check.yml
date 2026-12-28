@@ -30,7 +30,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [--static, --tests root, --tests contrib/identity, --tests examples/erp, --tests examples/saas, --tests rest, --web-e2e chromium, --web-e2e webkit]
+        part: [--static, --tests root:1, --tests root:2, --tests contrib/identity:1, --tests contrib/identity:2, --tests examples/erp, --tests examples/saas, --tests rest, --web-e2e chromium, --web-e2e webkit 1, --web-e2e webkit 2]
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     steps:
@@ -65,7 +65,7 @@ jobs:
         run: pnpm install --frozen-lockfile
         working-directory: contrib/ui/web
       - if: startsWith(matrix.part, '--web-e2e')
-        run: pnpm exec playwright install --with-deps ${{ matrix.part == '--web-e2e webkit' && 'webkit' || 'chromium' }}
+        run: pnpm exec playwright install --with-deps ${{ startsWith(matrix.part, '--web-e2e webkit') && 'webkit' || 'chromium' }}
         working-directory: contrib/ui/web
       - run: bin/check ${{ matrix.part }}
         env:

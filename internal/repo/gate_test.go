@@ -184,8 +184,8 @@ exit 0
 func TestFullGateRunsEveryStep(t *testing.T) {
 	t.Parallel()
 	parts := partsOfCI(t)
-	t.Run("one run", func(t *testing.T) { t.Parallel(); fullGateRunsEveryStep(t, [][]string{nil}) })
-	t.Run("the parts of CI", func(t *testing.T) { t.Parallel(); fullGateRunsEveryStep(t, parts) })
+	t.Run("one run", func(t *testing.T) { t.Parallel(); fullGateRunsEveryStep(t, [][]string{nil}, nil) })
+	t.Run("the parts of CI", func(t *testing.T) { t.Parallel(); fullGateRunsEveryStep(t, parts, []string{".", "contrib/identity"}) })
 }
 
 // partsOfCI is the arguments of bin/check on each machine of CI: the matrix of .github/workflows/check.yml.
@@ -205,8 +205,9 @@ func partsOfCI(t *testing.T) (parts [][]string) {
 	return parts
 }
 
-// fullGateRunsEveryStep runs bin/check once with each list of arguments and wants every call of the full gate once in all the runs together.
-func fullGateRunsEveryStep(t *testing.T, runs [][]string) {
+// fullGateRunsEveryStep runs bin/check once with each list of arguments and wants every call of the full gate once in all the runs together; the tests of
+// the modules halved in two calls, one with -run and one with -skip of the same pattern, which leave no test out.
+func fullGateRunsEveryStep(t *testing.T, runs [][]string, halved []string) {
 	if _, err := exec.LookPath("sh"); err != nil {
 		t.Skip("no sh")
 	}
@@ -267,6 +268,11 @@ func fullGateRunsEveryStep(t *testing.T, runs [][]string) {
 			want = append(want, "go "+m+" test -race -count=1 -timeout 40m ./...")
 		}
 	}
+	for _, m := range halved {
+		i := slices.Index(want, "go "+m+" test -race -count=1 -timeout 40m ./...")
+		want = append(want, want[i]+" -skip ^TestA")
+		want[i] += " -run ^TestA"
+	}
 	log, _ := os.ReadFile(filepath.Join(dir, "log.calls"))
 	got := map[string]int{}
 	for _, l := range strings.Split(strings.TrimSpace(string(log)), "\n") {
@@ -285,9 +291,45 @@ func fullGateRunsEveryStep(t *testing.T, runs [][]string) {
 	}
 }
 
+// TestTheDocsPartRunsWhatReadsADocument runs the real bin/check --docs over this tree with a go that only logs its call: a test that names a page is asked
+// for, one that reads it by a function of its package too, and one that reads none is not. internal/repo is run whole.
+func TestTheDocsPartRunsWhatReadsADocument(t *testing.T) {
+	t.Parallel()
+	for _, tool := range []string{"sh", "git"} {
+		if _, err := exec.LookPath(tool); err != nil {
+			t.Skip("no " + tool)
+		}
+	}
+	stubs := t.TempDir()
+	if err := os.WriteFile(filepath.Join(stubs, "go"), []byte("#!/bin/sh\n[ \"$1\" != env ] || { echo \"$STUBS\"; exit 0; }\necho \"$*\" >>\"$STUBS/log\"\n"+stubPasses+"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	cmd := exec.Command("sh", "bin/check", "--docs")
+	cmd.Dir = "../.."
+	cmd.Env = []string{"PATH=" + stubs + ":/usr/bin:/bin", "STUBS=" + stubs}
+	if out, err := cmd.CombinedOutput(); err != nil {
+		t.Fatalf("bin/check --docs failed:\n%s", out)
+	}
+	log, _ := os.ReadFile(filepath.Join(stubs, "log"))
+	names := regexp.MustCompile(`\w+`).FindAllString(string(log), -1)
+	for name, want := range map[string]bool{
+		"TestTheSQLOfThePagesRuns": true, "TestAStrangerStartsAnApplication": true, "TestTheReadmeRuns": true, "TestThePageNamesTheTokenRoutesWhereTheyAre": true, // of four modules
+		"TestTheFirstMinutesInABrowser": false, "TestTheDepartmentsOfThePolicyPage": true,
+		"TestTheControlGroupOfThePolicyPage": true, // by a function
+		"TestOpenAPI":                        false,
+	} {
+		if slices.Contains(names, name) != want {
+			t.Errorf("bin/check --docs asks for %s: %v, want %v", name, !want, want)
+		}
+	}
+	if !strings.Contains(string(log), "./internal/repo") {
+		t.Error("bin/check --docs does not run internal/repo")
+	}
+}
+
 // TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app, the example of the README, the sign-in, the rules, a page of an app's own and a rule that is chosen are tested in
 // Chromium and in WebKit, and what only Chromium can do in it; with one, in that one, and only it has to be installed. Each go test has the time limit of the other tests, said, and not
-// the ten minutes of go. The parts CI runs on machines of their own (check.yml) are, together, both browsers, once each.
+// the ten minutes of go. The parts CI runs on machines of their own (check.yml) are, together, every test in both browsers, once each.
 func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 	t.Parallel()
 	if _, err := exec.LookPath("sh"); err != nil {
@@ -313,6 +355,9 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 	// what z0 init makes is served over http://localhost, from which WebKit keeps no Secure cookie; and WebKit has no authenticator for the passkeys after a move
 	chromium := append(slices.Insert(calls("chromium"), 5, "chromium 7m examples/identity ^(TestThePasskeysAfterAMoveInABrowser)$"), "chromium 7m cmd/z0 ^(TestTheFirstMinutesInABrowser)$")
 	both := append(append([]string{"node chromium webkit", built}, chromium[2:]...), calls("webkit")[2:]...)
+	// WebKit is the slower, so CI has it on two machines: the application of examples/orders, and everything else
+	webkit := calls("webkit")
+	halves := [][]string{{webkit[0], webkit[2], webkit[3]}, append([]string{webkit[0], built}, webkit[4:]...)}
 	for _, c := range []struct {
 		name string
 		runs [][]string
@@ -321,7 +366,7 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 		{"both", [][]string{{"--web-e2e"}}, both},
 		{"chromium", [][]string{{"--web-e2e", "chromium"}}, chromium},
 		{"webkit", [][]string{{"--web-e2e", "webkit"}}, calls("webkit")},
-		{"CI", ci, append(slices.Clone(chromium), calls("webkit")...)},
+		{"CI", ci, append(append(slices.Clone(chromium), halves[0]...), halves[1]...)},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir, stubs := t.TempDir(), t.TempDir()

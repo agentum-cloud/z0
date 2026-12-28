@@ -10,11 +10,12 @@ How to propose a change is [CONTRIBUTING.md](../CONTRIBUTING.md). This page says
 | `bin/check --pkg <dir>` | one package (gofmt, vet, golangci-lint, the race test) in the module that holds it: run it before asking for the gate |
 | `bin/check --preflight` | the cheap tests alone |
 | `bin/check --static` | the gate without its tests |
-| `bin/check --tests <job>...` | the tests of the jobs named: `root`, a module, or `rest` |
+| `bin/check --tests <job>...` | the tests of the jobs named: `root`, a module, or `rest`; `root:1` and `root:2` are the halves of one |
+| `bin/check --docs` | what a change of documents alone can break |
 | `bin/check --web` | the browser package alone |
 | `bin/check --web-e2e` | a real app in a browser |
 
-CI runs the gate in the parts `--static` and `--tests`, each on a machine of its own.
+CI runs the gate in the parts `--static`, `--tests` and `--web-e2e`, each on a machine of its own.
 The tests of the root and of each module run two at a time (`Z0_FAST_JOBS=n` sets n, `Z0_FAST_JOBS=1` runs them one after the other).
 
 ## The preflight

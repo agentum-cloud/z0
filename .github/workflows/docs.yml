@@ -1,0 +1,23 @@
+# For a commit that differs from a checked one in documents alone: bin/check --docs, asked for by hand. A pull request and main get the whole gate (check.yml).
+name: docs
+on: workflow_dispatch
+permissions:
+  contents: read
+jobs:
+  docs:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0 # the stability test reads docs/stability.md at each release tag
+          persist-credentials: false
+      - run: sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+          cache: false
+      - run: docker compose up -d
+      - run: bin/check --docs
+        env:
+          Z0_TEST_TIMEOUT: 30m
