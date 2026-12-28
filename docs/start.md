@@ -319,7 +319,7 @@ An agent can also write the app with you. `z0 init` left an `AGENTS.md` that lea
 2. **Rules.** `everybody` now opens every invoice to every account that can sign in. Say who works with invoices: [the people in a list](ui.md#choosing-who-may-use-a-resource).
    Nobody gets an account without an [invitation](identity.md#invitations), until you say so.
 3. **Migrations.** What you did in step 2 is the whole way: `migrate diff NAME` writes a file, you read it, and the tool of your team applies it, with the
-   triggers, before the new app starts ([in which order](deploy.md)). Nobody may use a new resource until Ann has chosen who may. `go run . migrate lint` says what it does to the data. The [guide](../AGENTS.md#add-a-resource) has the rest.
+   triggers, before the new app starts ([in which order](deploy.md)). Nobody may use a new resource until Ann has chosen who may. `(set -a; . ./.env; go run . migrate lint)` says what it does to the data. The [guide](../AGENTS.md#add-a-resource) has the rest.
 4. **Tests.** Test the refusals too. The [guide](../AGENTS.md) has a whole test to copy, and `.env` the database it runs on:
    `(set -a; . ./.env; go test ./...)`.
 5. **The server.** The first version on a server, each one after it, and the way back: [Deploy](deploy.md). TLS, host names and time limits: [operating an app](operating.md).

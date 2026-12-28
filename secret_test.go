@@ -18,6 +18,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -2099,6 +2100,208 @@ func sealNotes(ctx context.Context, app *App, as Principal) error {
 		}
 	}
 	return nil
+}
+
+// sealAside seals what the migration put aside, a hundred to a transaction, and takes it away there.
+func sealAside(ctx context.Context, app *App, as Principal) error {
+	for left := true; left; {
+		err := Do(app.Context(ctx), As(as), func(tx Tx) error {
+			rows, err := tx.SQL().Query(tx.Context(), `DELETE FROM aside.lockets_note a USING (
+				SELECT id, i.note IS NULL AS free FROM lockets i JOIN aside.lockets_note USING (id)
+				WHERE i.deleted_at IS NULL LIMIT 100) i WHERE a.id = i.id RETURNING a.id::text, a.note, i.free`)
+			if err != nil {
+				return err
+			}
+			notes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+				ID, Text string
+				Free     bool
+			}])
+			if err != nil {
+				return err
+			}
+			for _, n := range notes {
+				if !n.Free { // somebody has written a newer one since
+					continue
+				}
+				if _, err := tx.Patch("locket", n.ID, map[string]any{"note": n.Text}); err != nil {
+					return err
+				}
+			}
+			left = len(notes) > 0
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// A database of the release before the checks, where a field with values became a Secret: old text, and beside it what was sealed since. By the way that
+// docs/schema.md gives, word for word, each opens as it was written, what was sealed is not sealed twice, and at no moment does an answer have the old text.
+func TestASecretThatHoldsPlainTextIsMadeWhole(t *testing.T) {
+	t.Parallel()
+	pgtest.Own(t)
+	const plain, page, at = "PLAIN-NOTE-0461", "docs/schema.md", "\n#### A Secret that holds plain text\n"
+	dir, dev, u := filepath.Join(t.TempDir(), "migrations"), envOf("Z0_DEV_DATABASE_URL", scratch(t)), scratch(t)
+	schemas := []Interface{Locket{release: "the mistake"}}
+	opts := append(allowTables(schemas[0]), withTuning(tuneOf(t)), asAnn)
+	migrate := func(args ...string) string {
+		t.Helper()
+		code, out, errs := do(t, dev, schemas, append([]string{"migrate", args[0], "-dir", dir}, args[1:]...)...)
+		if code != 0 {
+			t.Fatalf("migrate %v: %d %s", args, code, errs)
+		}
+		return strings.TrimSpace(out)
+	}
+	read := func(file string) string {
+		t.Helper()
+		b, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	write := func(file, text string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(text), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		migrate("hash")
+	}
+
+	// the tables as the release before made them, with no check of a seal, and its program
+	first := migrate("diff", "a_first")
+	older := regexp.MustCompile(`,\n  CONSTRAINT "\w+_sealed" CHECK [^\n]*?::text\)`).ReplaceAllString(read(first), "")
+	if strings.Contains(older, "_sealed") || older == read(first) {
+		t.Fatalf("the tables of the release before:\n%s", older)
+	}
+	write(first, older)
+	exec(t, u, older)
+	c := newConfig(opts)
+	rs, err := c.resources(schemas)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var said syncBuffer
+	before, err := newApp(t.Context(), rs, envOf("DATABASE_URL", u, "Z0_OWNER", "ann", "Z0_SCHEMA_CHECK", "warn"), &said, c)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after(t, before.Close)
+	url := serveApp(t, before)
+	send := func(url, method, id, body string) (int, string) {
+		t.Helper()
+		_, h, _ := hdo(t, "GET", url+"/lockets/"+id, "")
+		c, _, b := hdo(t, method, url+"/lockets/"+id, body, "If-Match", h.Get("ETag"), "Content-Type", "application/merge-patch+json")
+		return c, b
+	}
+	ids := map[string]string{}
+	for _, name := range []string{"sealed", "plain", "late", "deleted", "bare"} {
+		ids[name] = mkRec(t, url, "lockets", `{"name":"`+name+`"}`)
+	}
+	if c, b := send(url, "PATCH", ids["sealed"], `{"note":"SEALED-SINCE"}`); c != 200 {
+		t.Fatalf("a note that is sealed: %d %s", c, b)
+	}
+	if c, b := send(url, "DELETE", ids["deleted"], ""); c/100 != 2 {
+		t.Fatalf("the delete: %d %s", c, b)
+	}
+	exec(t, u, `UPDATE lockets SET note = '`+plain+`' WHERE name IN ('plain', 'late', 'deleted')`)
+	silent := func(when, url string) {
+		t.Helper()
+		for _, path := range []string{"", "?include_deleted=true", "/" + ids["plain"], "/" + ids["late"]} {
+			for _, accept := range []string{"application/json", "application/vnd.z0+json"} {
+				if c, _, b := hdo(t, "GET", url+"/lockets"+path, "", "Accept", accept); c != 200 || strings.Contains(b, plain) || strings.Contains(b, `"note":"`) {
+					t.Errorf("%s, GET %q: %d %s", when, path, c, b)
+				}
+			}
+		}
+	}
+	silent("before", url)
+	if c, _ := send(url, "PATCH", ids["plain"], `{"name":"x"}`); c != 500 {
+		t.Errorf("a change of a record with old text is %d, want the 500 that the page speaks of", c)
+	}
+
+	// the migration that is refused, and the same with the SQL of the page at its head
+	file := migrate("diff", "b_sealed")
+	conn, err := pgx.Connect(t.Context(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close(context.Background()) }()
+	if _, err := conn.Exec(t.Context(), read(file)); err == nil || !strings.Contains(err.Error(), "violated by some row") {
+		t.Fatalf("the migration over old text: %v", err)
+	}
+	seal := `SELECT note FROM lockets WHERE id = '` + ids["sealed"] + `'`
+	was := oneText(t, u, seal)
+	write(file, docBlock(t, page, at, "sql", "invoices", "lockets")+read(file))
+	exec(t, u, read(file))
+	migrate("check")
+	if now := oneText(t, u, seal); now != was {
+		t.Errorf("what was sealed is touched: %s, was %s", now, was)
+	}
+	if n := countOf(t, u, `SELECT count(*) FROM aside.lockets_note WHERE note = '`+plain+`'`); n != 3 || countOf(t, u, `SELECT count(*) FROM lockets WHERE note = '`+plain+`'`) != 0 {
+		t.Errorf("%d notes are put aside, want 3 and none left", n)
+	}
+	silent("after the migration, the version before", url)
+	if c, b := send(url, "PATCH", ids["late"], `{"note":"WRITTEN-LATER"}`); c != 200 {
+		t.Errorf("the version before changes such a record: %d %s", c, b)
+	}
+	next, err := port(t, u, "ann", schemas, opts...)
+	if err != nil {
+		t.Fatalf("the new version: %v", err)
+	}
+	url = serveApp(t, next)
+	silent("the new version", url)
+
+	// the program of the page
+	program := docBlock(t, page, "\n**2. Seal it,** right after the new version has started", "", "z0.", "", "invoice", "locket")
+	if n := strings.Count(strings.ReplaceAll(read("secret_test.go"), "\t", ""), strings.ReplaceAll(program, "\t", "")); n != 1 {
+		t.Errorf("the program of the page is not what this test runs (%d times):\n%s", n, program)
+	}
+	ann := Principal{Actor: "ann", Kind: KindPerson}
+	holds := func(want map[string]any) {
+		t.Helper()
+		for name, note := range want {
+			if rec, err := opened(t, next, "locket", ids[name]); err != nil || rec["note"] != note {
+				t.Errorf("the note of %q is %v, want %v (%v)", name, rec["note"], note, err)
+			}
+		}
+	}
+	for range 2 { // it can be run again
+		if err := sealAside(t.Context(), next, ann); err != nil {
+			t.Fatal(err)
+		}
+		holds(map[string]any{"sealed": "SEALED-SINCE", "plain": plain, "late": "WRITTEN-LATER", "deleted": nil, "bare": nil})
+	}
+	silent("sealed", url)
+	left := `SELECT count(*) FROM aside.lockets_note`
+	if n := countOf(t, u, left); n != 1 {
+		t.Errorf("%d notes are left, want that of the deleted one", n)
+	}
+	if err := Do(next.Context(t.Context()), As(ann), func(tx Tx) error { _, err := tx.Restore("locket", ids["deleted"]); return err }); err != nil {
+		t.Fatal(err)
+	}
+	if err := sealAside(t.Context(), next, ann); err != nil || countOf(t, u, left) != 0 {
+		t.Errorf("after the restore: %d are left (%v)", countOf(t, u, left), err)
+	}
+	holds(map[string]any{"deleted": plain})
+	if s := oneText(t, u, `SELECT string_agg(s::text, ' ') FROM lockets s`); strings.Contains(s, plain) {
+		t.Errorf("the table still has the old text: %s", s)
+	}
+	const drop = "DROP SCHEMA aside CASCADE;"
+	if !strings.Contains(read(page), "`"+drop+"`") {
+		t.Error("the page does not give the last statement")
+	}
+	write(filepath.Join(dir, "99990101000000_drop.sql"), drop+"\n")
+	exec(t, u, drop)
+	migrate("check")
+	if out := migrate("diff", "again"); out != "no changes" {
+		t.Errorf("a diff after it writes %s", out)
+	}
+	if c, b := send(url, "PATCH", ids["plain"], `{"name":"new"}`); c != 200 || strings.Contains(b, plain) {
+		t.Errorf("a change of the record: %d %s", c, b)
+	}
 }
 
 // Whoever writes Secret() on a field that has values is stopped by the migration, which leaves the database as it was, and the check and the start of the

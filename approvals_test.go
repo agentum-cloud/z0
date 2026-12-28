@@ -2198,10 +2198,41 @@ func (Suitcase) Hook() Hook {
 	}
 }
 
+const notWeighed = `[` + allowRow + `,{"key":"not-weighed","when":{"all":[{"field":"$request.action","eq":"send"},{"field":"$new.weighed","eq":false}]},"then":{"effect":"deny"}}]`
+
+// A step that a module claims, or serves too, is the module's to speak of, also where the rows refuse it: the document says nothing of it. The 403 names the row
+// where the route asks the rows, and none where the claim refuses.
+func TestAStepThatAModuleClaimsOrServesIsNotSaid(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		routes []Route
+		row    bool
+	}{
+		"claimed": {nil, false},
+		"served": {[]Route{{Method: "POST", Path: "/suitcases/{id}/send", ID: "send_suitcase", AsksRows: true,
+			Handler: http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusTeapot) })}}, true},
+	} {
+		_, post := WithPlugin(Plugin{Name: "post", Handler: Handler{Only: []Need{{"suitcase", "send"}}}, Routes: c.routes})
+		a, err := pgNew(t, []Interface{Suitcase{}}, append(seedTables(table{Suitcase{}, notWeighed}), asAnn, post)...)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after(t, a.Close)
+		url := serveApp(t, a)
+		id := mkRec(t, url, "suitcases", `{}`)
+		if c, _, doc := hdo(t, "GET", url+"/suitcases/"+id, "", "Accept", "application/vnd.z0+json"); c != 200 || !strings.Contains(doc, `"patch"`) || strings.Contains(doc, `"send"`) {
+			t.Errorf("%s: the document: %d %s, want no word of the send", name, c, doc)
+		}
+		if code, _, b := hdo(t, "POST", url+"/suitcases/"+id+"/send", "", "If-Match", `"1"`); code != 403 || strings.Contains(b, `"row":"not-weighed"`) != c.row {
+			t.Errorf("%s: the send: %d %s, want a 403 that names the row: %t", name, code, b, c.row)
+		}
+	}
+}
+
 // The Hook of the resource is not run for what the document says: it names the row on the record as it is, and the step itself may pass.
 func TestAStepIsSaidWithoutTheHook(t *testing.T) {
 	t.Parallel()
-	a, err := pgNew(t, []Interface{Suitcase{}}, append(seedTables(table{Suitcase{}, `[` + allowRow + `,{"key":"not-weighed","when":{"all":[{"field":"$request.action","eq":"send"},{"field":"$new.weighed","eq":false}]},"then":{"effect":"deny"}}]`}), asAnn)...)
+	a, err := pgNew(t, []Interface{Suitcase{}}, append(seedTables(table{Suitcase{}, notWeighed}), asAnn)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -3362,6 +3393,9 @@ func TestTheDocumentSaysWhatWaitsAndHowItRuns(t *testing.T) {
 	fields, _ := got["settle"]["fields"].([]any)
 	if len(got) != 4 || got["approve"]["operation"] != "approve_waiver" || got["approve"]["fields"] != nil || got["delete"]["operation"] != "delete_waiver" || len(fields) != 1 || got["patch"] == nil {
 		t.Errorf("the document says %v waits; want approve, delete, patch and settle, which takes an amount (reopen has no way from here)", doc.Waits)
+	}
+	if strings.Contains(b, "_refused") { // what waits is said once
+		t.Errorf("the document says of a step that waits that it is somebody else's: %s", b)
 	}
 	if code, b := f.do(apBob, "GET", "/waivers", "", "Accept", "application/vnd.z0+json"); code != 200 || strings.Contains(b, "_approvable") {
 		t.Errorf("a list: %d %s, want no word of what waits", code, b)

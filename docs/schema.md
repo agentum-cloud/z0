@@ -392,6 +392,7 @@ ERROR: check constraint "invoices_note_sealed" of relation "invoices" is violate
 
 The file runs in one transaction, so nothing of it is left. (Not one that begins with `-- atlas:txmode none`, as where the same diff adds an index: write the Secret in a migration of its own.) `check` and the start name the missing check too.
 To go back, take `.Secret()` off, delete that file and run `migrate hash`.
+**Did a version that ran have `.Secret()` on the field already?** Leave it there, and take [the other way](#a-secret-that-holds-plain-text): the column holds what was sealed since beside the old text.
 
 **1. A second field, in one release.** Here the `note` of an invoice, which the pages, the Hooks and the rules of this version no longer write.
 A field that is required becomes `Optional()` in the same release, for its value moves out of it:
@@ -463,6 +464,70 @@ z0 says the name of the check and no value, but **PostgreSQL's own log quotes th
 - **The check knows a seal by its form and not by a key.** A text that is itself base64 of 40 characters or more and begins as a seal does, as a few kinds of token do, passes it and then opens nowhere: write no such field by SQL.
 - **The table is locked while PostgreSQL reads it**, for reads too: about 2.6 seconds for a million values of 68 characters (measured on one laptop; 13 seconds for 10 million rows of which half had a value).
   For a large table end the statement with `NOT VALID`, which reads nothing, and put `ALTER TABLE invoices VALIDATE CONSTRAINT invoices_note_sealed;` in a file of its own, applied after it. That one lets everybody read and write. Then `migrate hash`. Until it has run, the start is refused.
+
+#### A Secret that holds plain text
+
+Up to v0.10.0 `.Secret()` on a field with values passed. What was written before stands in the column as text, what came since is sealed, and the check of the next migration is refused.
+**Do not take `.Secret()` off:** whoever may read an invoice would see the old text, and `sealNotes` would seal once more what is sealed. The field stays as it is, and one release is enough.
+
+**1. Put the old text aside,** in a table that z0 does not know: no answer has it, nor the audit trail. This goes to the head of the migration that brings the check (here of the `note` of an invoice), then `migrate hash`:
+
+```sql
+CREATE SCHEMA aside;
+CREATE TABLE aside.invoices_note (id uuid PRIMARY KEY, note text NOT NULL);
+WITH moved AS (
+  UPDATE invoices SET note = NULL
+  WHERE note COLLATE "C" !~ '^A[Q-Za-f][A-Za-z0-9+/]{2}([A-Za-z0-9+/]{4}){8,}([A-Za-z0-9+/]{4}|[A-Za-z0-9+/]{3}=|[A-Za-z0-9+/]{2}==)$'
+  RETURNING old.id, old.note)
+INSERT INTO aside.invoices_note SELECT id, note FROM moved;
+```
+
+The pattern is that of the check. All of it happens or nothing, and what is sealed is not touched. The version that runs goes on, and those invoices can be changed again; until step 2 a Hook finds their note empty.
+The role of the application has to read and delete in that table. Is the field required? Make it `Optional()` first, in a release of its own on the z0 you have.
+
+**2. Seal it,** right after the new version has started, with a program like that of `sealNotes`, for somebody who may patch every invoice:
+
+```
+// sealAside seals what the migration put aside, a hundred to a transaction, and takes it away there.
+func sealAside(ctx context.Context, app *z0.App, as z0.Principal) error {
+	for left := true; left; {
+		err := z0.Do(app.Context(ctx), z0.As(as), func(tx z0.Tx) error {
+			rows, err := tx.SQL().Query(tx.Context(), `DELETE FROM aside.invoices_note a USING (
+				SELECT id, i.note IS NULL AS free FROM invoices i JOIN aside.invoices_note USING (id)
+				WHERE i.deleted_at IS NULL LIMIT 100) i WHERE a.id = i.id RETURNING a.id::text, a.note, i.free`)
+			if err != nil {
+				return err
+			}
+			notes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+				ID, Text string
+				Free     bool
+			}])
+			if err != nil {
+				return err
+			}
+			for _, n := range notes {
+				if !n.Free { // somebody has written a newer one since
+					continue
+				}
+				if _, err := tx.Patch("invoice", n.ID, map[string]any{"note": n.Text}); err != nil {
+					return err
+				}
+			}
+			left = len(notes) > 0
+			return nil
+		})
+		if err != nil {
+			return err
+		}
+	}
+	return nil
+}
+```
+
+It can be stopped and run again. A field of another type than text needs its value made from the text there. A note that somebody emptied after step 1 comes back, for nothing tells it from one that was put aside.
+
+**3. Look, then drop it.** `SELECT count(*) FROM aside.invoices_note` counts what is left, the notes of deleted invoices: restore those you need and run step 2 again. Then `DROP SCHEMA aside CASCADE;` in a migration of your own.
+The old text [is still readable](#a-field-that-has-values-becomes-a-secret) where the page says so above, in the backups for one.
 
 #### Sealed at rest
 
@@ -1475,10 +1540,11 @@ When `serve` or `mcp` starts on `DATABASE_URL`, it reads the tables of the decla
 
 **These only print a warning:** an undeclared column that allows null or has a default, an undeclared index or check, a missing plain index, and a nullable column of a required field with no null in it.
 
-`Z0_SCHEMA_CHECK=warn` turns the first group into warnings too, except two:
+`Z0_SCHEMA_CHECK=warn` turns the first group into warnings too, except three:
 
 - a missing unique index: without it two records may share a value the API promises is unique;
-- a table that the `search_path` does not reach.
+- a table that the `search_path` does not reach;
+- a function or a trigger of a plugin that is missing or is not the plugin's.
 
 ### Going back
 

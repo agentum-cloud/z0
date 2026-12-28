@@ -6,10 +6,17 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Breaking
 
-- **Every application needs a migration before this release starts.** Raise every module of z0 in your `go.mod` together, run `go run . migrate diff NAME`, and apply the file **before** the new version starts: without it the start is refused, and names what is missing.
-  The migration touches no value and the version before runs on the new tables, so it goes on serving meanwhile. `<app> check` of the new version says the same beforehand. What the file does, and what to do when it fails, is under Database, below.
+- **Every application needs a migration before this release starts.** Raise every module of z0 in your `go.mod` together, write the migration, and apply its file **before** the new version starts: without it the start is refused, and names what is missing. In an application of `z0 init`:
+
+  ```sh
+  (set -a; . ./.env; go run . migrate diff sealed)
+  ```
+
+  In any other, with its own variables set: `go run . migrate diff sealed`. [Deploy](docs/deploy.md#every-version-after-it) has the steps, on a server too.
+  The migration touches no value and the version before runs on the new tables, so it goes on serving meanwhile. What the file does, and what to do when it fails, is under Database, below.
+  - **No pipeline stops for it at `<app> check`.** The new version's `check` names the missing migration beforehand, as a note: its exit code stays 0, for a release asks before its migration too.
   - Why: the column of every [`Secret()`](docs/schema.md#sealed-at-rest) has a check now that takes nothing but `NULL` and what z0 has encrypted. Each application has at least one such column, in z0's own `approval_requests`.
-  - `Z0_SCHEMA_CHECK=warn` starts without it, as with any other table that is behind.
+  - `Z0_SCHEMA_CHECK=warn` starts without these checks. It never starts without a unique index, or a function or a trigger of a plugin.
 - SQL of your own that writes plain text into the column of a `Secret()`, a script or a trigger for example, is refused by that check (`23514`). z0 could never read such a value, and each change of its record was a 500. Write it through z0.
 
 ### Added
@@ -48,9 +55,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - **One migration for every application**: `migrate diff` adds a check to `approval_requests`, to `signing_keys` and `mfa` of `contrib/identity`, to `mails` of `contrib/mail`, and to each table of yours with a `Secret()`. It touches no value, and takes everything that z0 has encrypted.
   Each table is locked while PostgreSQL reads it, about 2.6 seconds for a million values. [The page](docs/schema.md#a-field-that-has-values-becomes-a-secret) says how a large one is done without that.
-- **If it fails with `violated by some row`**, the column named holds plain text: a field of yours that had values when it became a Secret, or a value written by SQL. Nothing was changed, and the version that runs goes on. Those records answer 500 today to each change of theirs.
-  Deploy no new version yet: take `.Secret()` off that field in the version that runs, and go [the way of the page](docs/schema.md#a-field-that-has-values-becomes-a-secret).
-- The version before warns at its start of checks that it does not declare. On the way back to it they may stay, but for the check of a field that is a `Secret()` in the new version alone: [drop that one](docs/operating.md#the-tables-of-a-newer-version).
+- **If it fails with `violated by some row`**, the column named holds plain text: a field of yours that had values when it became a `Secret()`, or a value written by SQL. Nothing was changed, and the version that runs goes on. Those records answer 500 today to each change of theirs.
+  Deploy no new version yet, and **leave `.Secret()` on the field**: without it everybody who may read the record would see the old text. A few lines of SQL at the head of the same migration put that text aside, and a short program seals it once the new version runs. [The page](docs/schema.md#a-secret-that-holds-plain-text) has both.
+  Do you write `.Secret()` on a field with this upgrade, and no version that ran had it? Then take it off again and go [the way in two releases](docs/schema.md#a-field-that-has-values-becomes-a-secret).
+- The version before does not know the checks, and says so at each start: v0.10.0 writes `table "mails" differs: *schema.DropCheck`. That is no fault. On the way back to it they may stay, but for the check of a field that is a `Secret()` in the new version alone: [drop that one](docs/operating.md#the-tables-of-a-newer-version).
 
 ## v0.10.0 - 2026-12-28
 

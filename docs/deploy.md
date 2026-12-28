@@ -196,7 +196,7 @@ docker run --rm --env-file .env.server shop:2 check
     `../before-the-drop.dump` into a new, empty database, and start the old version there;
   - a column **is not declared**, or **a function or a trigger of a plugin**: the newer version brought it. Nothing is lost: [make them fit](operating.md#the-tables-of-a-newer-version).
 - **Any other line:** while the newer version still runs, an owner puts a version in force that does not name what the old one lacks.
-- **Nothing else:** switch to the old image as in step 7. What people wrote stays. Is a field a `Secret()` now? [Drop its check](operating.md#the-tables-of-a-newer-version). Is a resource gone? Give
+- **Nothing else:** switch to the old image as in step 7. What people wrote stays. Did a field become `Secret()`? [Drop its check](operating.md#the-tables-of-a-newer-version). Is a resource gone? Give
   its rules [back first](operating.md#taking-away-a-resource-or-a-value-of-a-status), or it stays closed, and `check` does not say so.
 
 Some things [do not go back](operating.md#what-does-not-go-back).

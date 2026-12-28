@@ -940,7 +940,7 @@ func TestADatabaseThatIsNotUTF8IsRefusedUnlessTheCheckIsWarn(t *testing.T) {
 	t.Parallel()
 	u := scratchWith(t, "WITH ENCODING 'LATIN1' TEMPLATE template0 LC_COLLATE 'C' LC_CTYPE 'C'")
 	code, _, errs := do(t, envOf("DATABASE_URL", u), []Interface{Order{}})
-	if code != 1 || !strings.Contains(errs, "the database encoding is LATIN1, z0 needs UTF8") {
+	if code != 1 || !strings.Contains(errs, "the database encoding is LATIN1, z0 needs UTF8") || strings.Contains(errs, "z0: warning: the database encoding") {
 		t.Fatalf("%d %s", code, errs)
 	}
 	// the tables are missing too, so the start still fails later; what matters is that the encoding is a warning
