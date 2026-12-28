@@ -191,7 +191,7 @@ func TestEvaluateActiveIsRequest(t *testing.T) {
 	} {
 		id := refund(c.amount, c.approvals)
 		status, got := a.evaluated("ann", refunds, `{"record_id":"`+id+`","action":"patch"}`)
-		if status != 200 || got["effect"] != c.effect || got["row"] != c.row || got["version_id"] == "" || len(got) != 3 {
+		if status != 200 || got["effect"] != c.effect || got["row"] != c.row || got["version_id"] != a.versionOf(refunds) || len(got) != 3 {
 			t.Errorf("%s with %d: %d %v, want %s %s", c.amount, c.approvals, status, got, c.effect, c.row)
 		}
 		a.same(t, "PATCH", "/refunds/"+id, c.effect, c.row)

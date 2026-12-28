@@ -3407,7 +3407,7 @@ func badgeCodes(t *testing.T, u string) []string {
 }
 
 // Go test 1: the record is made at the first install, as the plugin (the table of the seed admits $request.handler = badger), and a later start does not
-// make it again: a change made since stands, and a record deleted since stays deleted.
+// make it again, nor one that declares new owners: a change made since stands, and a record deleted since stays deleted.
 func TestASeedRecordIsMadeAtTheFirstInstallOnly(t *testing.T) {
 	t.Parallel()
 	schemas := []Interface{Mailing{}}
@@ -3441,6 +3441,12 @@ func TestASeedRecordIsMadeAtTheFirstInstallOnly(t *testing.T) {
 	}
 	if got := badgeCodes(t, u); len(got) != 0 {
 		t.Errorf("a deleted seed record came back at a later start: %v", got)
+	}
+	if _, err := port(t, u, "ann", schemas, opts...); err != nil {
+		t.Fatal(err)
+	}
+	if got := badgeCodes(t, u); len(got) != 0 {
+		t.Errorf("a deleted seed record came back with new owners: %v", got)
 	}
 }
 
