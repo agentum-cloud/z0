@@ -75,7 +75,11 @@ func send(ctx context.Context, h z0.Handler, e z0.Event) error {
 		}
 		t = Transfer{Key: e.RecordID, Lines: 1}
 		if e.Resource == "payroll_run" { // ponytail: one batch per run, summed by the module's own read; a file of lines when a bank asks for one
-			err = tx.SQL().QueryRow(tx.Context(), `SELECT count(*), coalesce(sum(net), 0)::text FROM payslips WHERE payroll_run_id = $1 AND deleted_at IS NULL`, e.RecordID).Scan(&t.Lines, &t.Amount)
+			run := z0.Eq("payroll_run_id", e.RecordID)
+			t.Lines, err = tx.Count("payslip", run)
+			if err == nil {
+				t.Amount, err = tx.Sum("payslip", "net", run)
+			}
 		} else {
 			t.Amount, _ = rec["amount"].(string)
 		}

@@ -2,6 +2,75 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased
+
+### Breaking
+
+- Replace `Host.Pool`, `Tx.SQL()` and `Serializable` with declared resources and `Do`, a Hook's `Writer` or a handler after commit.
+  Replace `AllowedIn` with `Allowed(tx.Context(), req, p)` inside a Do. A client that needs the same version sends `If-Match`.
+  Embeddings using `WithPool` or `WithPools` give `//z0:database <reason>` in each affected file. One reason covers the file.
+  The scan misses an address name stored in a constant. Regenerate and run `check`.
+- `Private()`, `Tx.Seal`, `Tx.Open`, `ReadOnlyTx` and `ReadCommittedTx` are internal to z0.
+  Remove `Private() bool` from an application's own type and migrate it as an ordinary closed resource.
+  Review the generated indexes and defaults, write through the engine and leave access to the owner.
+- Readers implemented in application code need `Count` and `Sum`. Like List they read without caller masks or rules.
+  A Do as a person records the code in `audit.handler` and `Event.InternalBy`. The authority seen by rules stays the same.
+  A handler that skips events with an `InternalBy` now skips a route's Do as a person, too. Rename any plugin named `application`.
+- Application code cannot write flow tasks on either login setup.
+- On protected databases `/batch` returns 400 `invalid_batch` for a mix of control and business operations, including dry runs.
+- Protected installations refuse custom `OwnerResolve`. The resolver supplied by identity is supported.
+- Even on one login the trail refuses a `SECURITY DEFINER` function `z0_audit`.
+
+### Added
+
+- `migrate platform` installs and upgrades the platform. `ddl --platform` supplies its tables for tests.
+  `WithPools` accepts the runtime pair. `audit.BusinessSQL` prints the application triggers.
+- Account setup for Claude Code and Codex, personal grants and keys, and the scope of a shared disconnect.
+- Review a rule replacement and check a saved flow with `flow_versions:requirements`. The facts of an evaluate are now Promised.
+
+### Changed
+
+#### Older guides and copied skills
+
+Compare project AGENTS.md, CLAUDE.md and copied skills such as z0-go and z0-app-skill with the guide and skill of your installed version.
+Keep local instructions. Replace advice to change folders or start another conversation. Building still makes no rule, flow or draft.
+Switch only on request. Name the running app and connect personally through `/mcp`. Ask separately for a draft.
+Stop on refusal. After deployment open the entry again. Check both clients before retiring old copies.
+Existing installations get drafts for the flow version check and for staff to find approved assistant commands. Review each separately.
+
+### Fixed
+
+- z0 UI shows a deleted API key as revoked or, if it was still pending, as never usable. The delete question explains when access ends.
+  For other records it mentions Restore only when the resource supports it.
+- The API keys list and the address for a new key explain how to request one through the API and link to the installed version of the guide.
+- Approvals uses the same title and version as Rules, including for a rule with a generated name or a title of its own.
+
+### Database
+
+- The account page checks callbacks when it builds commands. No migration is needed.
+- Migration lint reports data changes and dropped or disabled triggers. It refuses writes on installed module tables.
+  An update of application fields alone gets a note.
+- New applications use separate business and control logins. Install the platform before applying migrations as migrator.
+  A v0.11 application still starts on one login with a warning. See [Deploy](docs/deploy.md) for two logins.
+  Back up as installer. A protected installation requires a compatible binary and both logins.
+
+Startup and `check` warn about missing trail triggers for people, clients and settings even with `audit.Required()`. Requests and votes keep their own authors.
+
+If you write your own trail generator, import `slices`, `github.com/agentum-cloud/z0` and its `contrib/identity` and `contrib/settings` packages in `z0/trail/main.go`.
+Include only the modules you use. Skip a type already in `schema.All`, such as an extended user.
+
+```go
+records := slices.Clone(schema.All)
+for _, s := range []z0.Interface{identity.User{}, identity.OAuthClient{}, settings.Setting{}} {
+    if !slices.ContainsFunc(records, func(r z0.Interface) bool { return z0.ResourceName(r) == z0.ResourceName(s) }) {
+        records = append(records, s)
+    }
+}
+sql, err := audit.SQL(records)
+```
+
+Use `audit.BusinessSQL(records)` on separate logins. Run `go run ./z0/trail` and apply the output as a new migration.
+
 ## v0.11.0 - 2026-12-29
 
 ### Breaking

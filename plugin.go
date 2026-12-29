@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"reflect"
@@ -126,6 +127,7 @@ type Plugin struct {
 	// an owner is the actor id as given (the sub of an IdP's token). Given by two plugins is refused (exit 2).
 	OwnerKey     func(owner string) (string, error)
 	OwnerResolve func(tx Tx, key string) (id string, err error)
+	OwnerCheck   platform.OwnerCheck
 	// Storage keeps the bytes of the files in it instead of the default.
 	Storage Storage
 	// Bind is called once, with the app's own [Host], when the app has opened its database and checked its tables, and before
@@ -163,8 +165,7 @@ type Plugin struct {
 
 // Host is what the app gives a plugin when it opens ([Plugin].Bind). Fields may be added.
 type Host struct {
-	// Pool is the app's own pool: the one of [WithPool], else the one z0 made of DATABASE_URL, which [App.Close] closes.
-	Pool *pgxpool.Pool
+	pool *pgxpool.Pool
 	// Scopes are the names of all scopes of the app, sorted: those [Scopes] gives for its schemas and its options, so the resources and the routes of
 	// every plugin are in it, whatever the order the plugins are listed in.
 	Scopes []string
@@ -207,6 +208,9 @@ func WithPlugin(p Plugin) (Handler, Option) {
 				c.pluginErrs = errors.Join(c.pluginErrs, fmt.Errorf("WithPlugin %q: OwnerKey and OwnerResolve are given together or not at all", p.Name))
 			} else {
 				opts = append(opts, plugOwnerLookup(h, p.OwnerKey, p.OwnerResolve))
+				if p.Rules.Given() {
+					opts = append(opts, func(c *config) { c.ownerLookup.check = p.OwnerCheck })
+				}
 			}
 		}
 		if p.Storage != nil {
@@ -390,10 +394,31 @@ type pluginBind struct {
 	f    func(Host) error
 }
 
+func init() {
+	platform.Trail = func(plugin Option, check func(Host, []Interface) ([]string, error)) Option {
+		return func(c *config) { plugin(c); c.trail = check }
+	}
+}
+
+// Only the trail inspects the database at check. No plugin is bound.
+func (c config) checkTrail(pool *pgxpool.Pool) ([]string, error) {
+	if c.trail == nil {
+		return nil, nil
+	}
+	return c.trail(Host{pool: pool, Schemas: slices.Clone(c.served)}, slices.Concat(c.fixed, c.grown))
+}
+
 // bind calls the Bind of each plugin, in the order given, with the pool, the scope names and the schemas of the app, whose resources are rs.
 func (c config) bind(pool *pgxpool.Pool, rs []model.Resource) error {
+	notes, err := c.checkTrail(pool)
+	if err != nil {
+		return fmt.Errorf("the plugin audit: %w", err)
+	}
+	for _, n := range notes {
+		slog.Warn(n)
+	}
 	for _, b := range c.binds {
-		if err := b.f(Host{Pool: pool, Scopes: c.scopeNames(rs), Schemas: slices.Clone(c.served)}); err != nil {
+		if err := b.f(Host{pool: pool, Scopes: c.scopeNames(rs), Schemas: slices.Clone(c.served)}); err != nil {
 			return fmt.Errorf("the plugin %s: %w", b.name, err)
 		}
 	}

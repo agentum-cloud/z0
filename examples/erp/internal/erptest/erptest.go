@@ -35,10 +35,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5"         //z0:database shared test fixture on a scratch database
+	"github.com/jackc/pgx/v5/pgxpool" //z0:database shared test fixture on a scratch database
 
-	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0" //z0:database shared test fixture on a scratch database
 	"github.com/agentum-cloud/z0/contrib/audit"
 	"github.com/agentum-cloud/z0/contrib/identity"
 	"github.com/agentum-cloud/z0/contrib/mail"
@@ -276,7 +276,7 @@ func moduleRoot() (string, error) {
 
 // ddl is the tables of the app and the triggers of its trail, as README.md has a team make them.
 var ddl = sync.OnceValues(func() (string, error) {
-	trail, err := audit.SQL(app.All)
+	trail, err := audit.SQL(app.Audited())
 	if err != nil {
 		return "", err
 	}
@@ -328,6 +328,9 @@ type World struct {
 // New starts the app on a database of its own, on which its owner has put the rules and the flows of the twenty cases in force (ownersWork) but with Closed.
 func New(t *testing.T, opts ...Option) *World {
 	t.Helper()
+	if !testing.Testing() {
+		panic("erptest.New needs a test")
+	}
 	var c config
 	for _, o := range opts {
 		o(&c)

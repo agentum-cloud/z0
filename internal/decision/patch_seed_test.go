@@ -151,3 +151,14 @@ func TestAStartNamesTheFlowItFoundByName(t *testing.T) {
 		}
 	}
 }
+
+func TestExistingFlowVersionTableIsReviewedForRequirements(t *testing.T) {
+	t.Parallel()
+	tx := &seeding{}
+	j := New(nil, nil, Options{})
+	peers := map[string]model.Resource{model.ResFlowVersion: {Reads: []model.ReadOp{{Name: "requirements"}}}}
+	j.patchTables(t.Context(), tx, peers, model.Stamp{})
+	if !slices.Equal(tx.calls, []string{"decision:flow_version"}) {
+		t.Errorf("no comparison with the installed table: %v", tx.calls)
+	}
+}

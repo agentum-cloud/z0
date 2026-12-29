@@ -9,6 +9,10 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/model"
+
+	"ariga.io/atlas/sql/migrate"
 )
 
 // What writes a control table is found by its verb, its table and its line, however it is written; what only looks like one is let through.
@@ -39,6 +43,8 @@ func TestLintRefusesAMigrationThatWritesARule(t *testing.T) {
 		"SELECT $$ ' $$, $a$ $$ $a$, a$b FROM x;\nDELETE FROM flows":                                      "2:DELETE flows",
 		"/* a /* b */ c */ DELETE FROM flows":                                                             "1:DELETE flows",
 
+		"DROP TRIGGER IF EXISTS t ON decisions":                                "1:DROP TRIGGER decisions",
+		"CREATE RULE r AS ON UPDATE TO orders DO UPDATE z0_owner SET ids=NULL": "1:UPDATE z0_owner",
 		// a comment and a string that look like one
 		"-- UPDATE decisions SET a = 1\nSELECT 1":                                            "",
 		"/* UPDATE decisions SET a = 1; /* */ DELETE FROM flows */ SELECT 1":                 "",
@@ -61,7 +67,7 @@ func TestLintRefusesAMigrationThatWritesARule(t *testing.T) {
 		"SELECT * FROM decisions FOR UPDATE; SELECT 1 FROM flows f FOR NO KEY UPDATE OF f":                                                                "",
 		"ALTER TABLE decisions ADD COLUMN a text; CREATE INDEX i ON flows (a); LOCK TABLE flows":                                                          "",
 		"GRANT SELECT, INSERT, UPDATE, DELETE, TRUNCATE ON decisions TO app; GRANT UPDATE (flows) ON orders TO app":                                       "",
-		"INSERT INTO orders VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1; DROP TRIGGER t ON decisions":                                                 "",
+		"INSERT INTO orders VALUES (1) ON CONFLICT (id) DO UPDATE SET a = 1":                                                                              "",
 		// the two that the pages name: nobody reads them here
 		"DO $$ BEGIN DELETE FROM decisions; END $$":                                                     "",
 		"CREATE FUNCTION f() RETURNS void LANGUAGE plpgsql AS $f$ BEGIN DELETE FROM decisions; END $f$": "",
@@ -101,13 +107,104 @@ func TestTheMigrationsOfZ0PassTheLint(t *testing.T) {
 		}
 		files = append(files, found...)
 	}
+	ddl, err := os.ReadFile("../../contrib/identity/testdata/schema.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Modules: map[string][]model.Column{}}
+	identity, err := os.ReadFile("../../contrib/identity/identity.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.SQL = []Raw{{Name: "identity", Text: string(identity)}}
+	module, _, _ := strings.Cut(string(ddl), "CREATE TABLE \"decisions\"")
+	for _, table := range strings.Split(module, "CREATE TABLE \"")[1:] {
+		name, body, _ := strings.Cut(table, "\" (")
+		body, _, _ = strings.Cut(body, "\n)")
+		for _, line := range strings.Split(body, "\n  \"")[1:] {
+			col, _, _ := strings.Cut(line, "\"")
+			cfg.Modules[name] = append(cfg.Modules[name], model.Column{Name: col})
+		}
+	}
 	for _, f := range files {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)
 		}
+		for _, d := range dataWrites([]migrate.File{migrate.NewLocalFile(f, b)}, cfg) {
+			if d.Code == PrivateWrite {
+				t.Errorf("%s:%d: %s", f, d.Line, d.Text)
+			}
+		}
 		if ws := controlWrites(string(b)); len(ws) > 0 {
 			t.Errorf("%s:%d: %s", f, ws[0].line, ws[0])
+		}
+	}
+}
+
+func TestLintDataMatrix(t *testing.T) {
+	t.Parallel()
+	for _, stmt := range []string{"CREATE RULE r AS ON UPDATE TO shop DO UPDATE z0_owner SET n=2", "DROP TRIGGER trail ON z0_owner"} {
+		if ws := controlWrites(stmt); len(ws) != 1 || ws[0].table != "z0_owner" {
+			t.Error(stmt, ws)
+		}
+	}
+	identity, err := os.ReadFile("../../contrib/identity/identity.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg := Config{Modules: map[string][]model.Column{}, SQL: []Raw{{Name: "identity", Text: string(identity)}}}
+	for _, table := range []string{"invoices", `"public"."users"`, "settings", "z0_files", "z0_file_chunks", "token", "password", "api_keys", "passkey_credential", "oauth_clients"} {
+		if table != "invoices" {
+			cfg.Modules[strings.Trim(strings.TrimPrefix(table, `"public".`), "\"")] = []model.Column{{Name: "n"}}
+		}
+
+		for _, stmt := range []string{"DROP TRIGGER IF EXISTS trail ON %s", "CREATE RULE r AS ON UPDATE TO shop DO UPDATE %s SET n=2", "INSERT INTO %s DEFAULT VALUES", "UPDATE ONLY %s SET n=2", "DELETE FROM %s", "MERGE INTO %s USING changes ON true WHEN MATCHED THEN DELETE", "COPY %s (a) FROM STDIN", "TRUNCATE TABLE %s", "ALTER TABLE IF EXISTS ONLY %s DISABLE TRIGGER ALL"} {
+			verb := strings.Fields(stmt)[0]
+			if verb == "CREATE" {
+				verb = "UPDATE"
+			}
+			if verb == "ALTER" {
+				verb = "DISABLE TRIGGER"
+			}
+			sql := "-- comment\n" + fmt.Sprintf(stmt, table)
+			ds := dataWrites([]migrate.File{migrate.NewLocalFile("001.sql", []byte(sql))}, cfg)
+			if len(ds) != 1 || ds[0].Line != 2 || !strings.Contains(ds[0].Text, verb) || (ds[0].Code == DataNote) != (table == "invoices") {
+				t.Error(sql, ds)
+			}
+		}
+	}
+	for sql, want := range map[string]string{
+		"UPDATE identity.client_marks SET consents_after=now()":         PrivateWrite,
+		"UPDATE identity.client_marks SET n=2":                          DataNote,
+		"UPDATE users SET department=a IS DISTINCT FROM b, n=3":         PrivateWrite,
+		"UPDATE users SET department=concat(a,b)":                       DataNote,
+		"UPDATE users SET department=concat(a,b), n=3":                  PrivateWrite,
+		"UPDATE ONLY (public.users) AS u SET (department, \"n\")=(1,2)": PrivateWrite,
+		"UPDATE sessions SET n=3":                                       DataNote,
+		"CREATE TRIGGER x AFTER UPDATE ON users EXECUTE FUNCTION f()":   DataNote,
+		"SET LOCAL session_replication_role = replica":                  DataNote,
+	} {
+		ds := dataWrites([]migrate.File{migrate.NewLocalFile("001.sql", []byte(sql))}, cfg)
+		if len(ds) != 1 || ds[0].Code != want {
+			t.Error(sql, ds)
+		}
+	}
+	for sql, n := range map[string]int{
+		"CREATE TABLE t(update text, truncate text); CREATE RULE r AS ON UPDATE TO orders DO NOTHING": 0,
+		"INSERT INTO invoices VALUES(1) ON CONFLICT DO UPDATE SET n=2":                                1,
+		"UPDATE orders SET session_replication_role=1":                                                1,
+		"DROP TRIGGER IF EXISTS token_session_settle ON public.token;":                                1,
+		string(identity):                         0,
+		"SET session_replication_role = replica": 1,
+		"CREATE TRIGGER users_audit AFTER UPDATE ON users EXECUTE FUNCTION z0_audit()":                                       0,
+		"WITH a AS (DELETE FROM orders RETURNING *) INSERT INTO items SELECT * FROM a ON CONFLICT DO UPDATE SET n=3":         2,
+		"TRUNCATE orders, ONLY items; ALTER TABLE orders DISABLE TRIGGER a, DISABLE TRIGGER b":                               4,
+		"SELECT 1 FOR UPDATE; CREATE TRIGGER tr AFTER UPDATE OF n ON t EXECUTE FUNCTION x(); -- DELETE FROM users":           0,
+		"DO $$ BEGIN UPDATE users SET id=1; END $$; CREATE FUNCTION f() RETURNS void LANGUAGE sql AS 'DELETE FROM settings'": 0,
+	} {
+		if ds := dataWrites([]migrate.File{migrate.NewLocalFile("001.sql", []byte(sql))}, cfg); len(ds) != n {
+			t.Error(sql, ds)
 		}
 	}
 }

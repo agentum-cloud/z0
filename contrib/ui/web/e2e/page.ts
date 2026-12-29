@@ -81,7 +81,7 @@ export interface Made {
 export async function call(page: Page, method: string, path: string, data?: object, version?: number): Promise<{ readonly status: number; readonly body: Record<string, unknown> }> {
   const answer = await page.request.fetch(`/app/api${path}`, {
     method,
-    headers: { 'sec-fetch-site': 'same-origin', ...(version === undefined ? {} : { 'If-Match': `"${String(version)}"` }) },
+    headers: { 'sec-fetch-site': 'same-origin', ...(method === 'PATCH' ? { 'content-type': 'application/merge-patch+json' } : {}), ...(version === undefined ? {} : { 'If-Match': `"${String(version)}"` }) },
     ...(data === undefined ? {} : { data }),
   })
   const text = await answer.text()

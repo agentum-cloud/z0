@@ -54,6 +54,7 @@ func TestWhoMayAskForAWriteOfARule(t *testing.T) {
 		"code: below a rule, an ordinary record":              {t.Context(), nil, of("order", nil, decision), false},
 		"code: a rule":                                        {t.Context(), nil, decision, true},
 		"code: a version of a flow":                           {t.Context(), nil, of("flow_version", nil, nil), true},
+		"code: a flow task":                                   {t.Context(), nil, of("flow_task", nil, nil), true},
 		"code: a run of a flow":                               {t.Context(), nil, of("flow_run", nil, nil), false},
 		"code: a rule below a rule":                           {t.Context(), nil, of("decision_version", nil, decision), true},
 		"code: a request about a rule":                        {t.Context(), nil, of("approval_request", model.Record{"resource": "decision"}, nil), true},

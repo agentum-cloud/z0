@@ -30,7 +30,8 @@ type config struct {
 	noExplorer     bool
 	requestID      bool // WithRequestIDHeader
 	noMCP          bool
-	pool           *pgxpool.Pool
+	pool, control  *pgxpool.Pool
+	pair           bool
 	mw             []func(http.Handler) http.Handler // WithMiddleware, first given first; a nil one is refused by openStore
 	handlers       []Handler                         // Plugin.Handler, in the order given; checked by openStore
 	auth           *authConfig                       // WithAuth; checked by openStore
@@ -53,9 +54,10 @@ type config struct {
 	decisionsErr   error                         // a login method Plugin.LoginMethods refuses
 	marks          []*handlerMark                // Plugin.Handler, in the order given: the name and the needs of each; checked by config.check
 	starts         []func(context.Context) error // Plugin.Start, in the order given
-	binds          []pluginBind                  // Plugin.Bind, in the order given; called by openStore
-	prunes         []pruneJob                    // Plugin.Prune, in the order given
-	declarers      map[string][]Handler          // the Handlers of the plugins that declare each resource in their Schemas, by name
+	trail          func(Host, []Interface) ([]string, error)
+	binds          []pluginBind         // Plugin.Bind, in the order given; called by openStore
+	prunes         []pruneJob           // Plugin.Prune, in the order given
+	declarers      map[string][]Handler // the Handlers of the plugins that declare each resource in their Schemas, by name
 
 	// ownerLookup is what Plugin.OwnerKey and Plugin.OwnerResolve give the declaration (nil: an owner is an actor id as given), and ownerLookups how many were
 	// given (a second is refused)

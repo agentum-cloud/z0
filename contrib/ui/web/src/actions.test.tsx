@@ -40,11 +40,18 @@ const isWrite = ({ init }: Asked) => init.method !== 'GET'
 const headers = ({ init }: Asked) => new Headers(init.headers)
 
 /** Opens the record, or another address, in an app whose writes are answered by `write`; the record reads as `read()` says. */
-function open(write: (asked: Asked, n: number) => Answer | Promise<Answer>, { read = () => order, path = `/orders/${id}` }: { read?: () => unknown; path?: string } = {}) {
+function open(write: (asked: Asked, n: number) => Answer | Promise<Answer>, { read = () => order, path = `/orders/${id}`, restore = true }: { read?: () => unknown; path?: string; restore?: boolean | 'unknown' } = {}) {
   window.history.replaceState(null, '', `/app${path}`)
   let n = 0
   const { transport, asked } = serve((a) => {
     if (isWrite(a)) return write(a, n++)
+    if (a.path === '/catalogue.json') {
+      if (restore === 'unknown') return { status: 503, body: {} }
+      const operations = ['order', 'customer'].flatMap((resource) => (restore || resource === 'customer' ? ['list', 'delete', 'restore'] : ['list', 'delete']).map((name) => ({
+        id: `${name}_${resource}`, resource, name, path: `/${resource}s${name === 'list' ? '' : '/{id}'}${name === 'restore' ? '/restore' : ''}`,
+      })))
+      return { body: { resources: [{ name: 'order' }, { name: 'customer' }], operations } }
+    }
     if (a.path === '/orders') return { body: rows }
     if (a.path.startsWith('/orders/')) return { body: read() }
     return collectionOf(a.path, [{ name: 'name', type: 'string', title: true }], [])
@@ -263,7 +270,7 @@ describe('an action that asks first', () => {
     expect(within(await dialog()).getAllByRole('button').map((b) => b.textContent)).toEqual(['Cancel', 'Delete SO-1'])
     expect(document.activeElement?.textContent).toBe('Cancel')
     const text = await said()
-    expect(text).toContain('you are offered “Restore” afterwards')
+    await waitFor(() => { expect(screen.getByRole('alertdialog').textContent).toContain('“Restore” can bring it back') })
     expect(text).not.toContain('belong to it') // no record names an order
     await agree('Delete SO-1')
     const told = await toastOf('SO-1 is deleted')
@@ -281,7 +288,7 @@ describe('an action that asks first', () => {
   it('says of a delete that what belongs to the record may go too and does not come back, where the document names a list of the record', async () => {
     open(() => ({ body: deleted }), { read: () => about(exchanges['customer-created'].response.body) })
     await choose('More actions', 'Delete…')
-    expect(await said()).toContain('What belongs to it may be deleted with it, and a restore does not bring that back.')
+    await waitFor(() => { expect(screen.getByRole('alertdialog').textContent).toContain('What belongs to it may be deleted with it, and a restore does not bring that back.') })
   })
 
   it('says of an erase that it is for good, and the page of the record then says that it is gone', async () => {
@@ -756,5 +763,72 @@ describe('the rows of a list', () => {
     back = true
     fireEvent.click(within(screen.getByRole('navigation', { name: 'Where you are' })).getByRole('link', { name: 'Orders' }))
     expect(within(row(1)).getByText('Paid')).toBeTruthy()
+  })
+})
+
+describe('the restore declaration', () => {
+  it.each([false, 'unknown'] as const)('makes no promise of Restore when it is %s', async (restore) => {
+    const { asked } = open(() => ({ body: deleted }), { restore })
+    await choose('More actions', 'Delete…')
+    expect(await said()).not.toMatch(/restore/i)
+    expect(asked.some((call) => call.path === '/catalogue.json')).toBe(true)
+  })
+})
+
+describe('key management', () => {
+  const path = `/api_keys/${id}`
+  const fields = [{ name: 'name', type: 'string', title: true }, { name: 'status', type: 'string', options: ['active', 'pending'] }]
+  const show = (at: string, values: object = {}) => {
+    window.history.replaceState(null, '', `/app${at}`)
+    const key = { id, version: 1, name: 'Reader', _links: { self: { href: path }, uses: { href: `/uses?key_id=${id}` } }, ...values }
+    const { transport, asked } = serve((a) => {
+      if (a.path === '/api_keys') return collectionOf(a.path, fields, [key])
+      if (a.path === path) return { body: { ...key, _fields: fields, _controls: { delete: { method: 'DELETE', href: path } } } }
+      return collectionOf(a.path, [], [])
+    })
+    const keys = { path: '/api_keys', label: 'Credentials', one: 'credential', resource: 'api_key' }
+    render(<App config={{ ...config, release: 'v0.11.0', menus: [{ group: '', icon: '', system: true, links: [keys] }] }} transport={transport} />)
+    return asked
+  }
+  const removed = { deleted_at: '2026-12-01T12:00:00Z' }
+
+  it.each([
+    ['active', 'Revoked. This key can no longer be used.'],
+    ['pending', 'This key was never usable.'],
+  ])('explains a deleted %s key without showing its stored status as current', async (status, message) => {
+    show(path, { ...removed, status })
+    expect((await screen.findByRole('note')).textContent).toContain(message)
+    expect(document.querySelector('dl')?.textContent).not.toMatch(/Active|Pending/)
+  })
+
+  it('does not infer whether a masked key was activated', async () => {
+    show(path, removed)
+    expect((await screen.findByRole('note')).textContent).not.toMatch(/Revoked|never usable/)
+    expect(screen.queryByText('Status')).toBeNull()
+  })
+
+  it.each([['active', 'Revoked'], ['pending', 'Never usable']])('shows the deletion in a retained %s row', async (status, label) => {
+    show('/api_keys', { ...removed, status })
+    const row = (await screen.findByRole('link', { name: 'Reader' })).closest('tr')
+    expect(row?.textContent).toContain(label)
+    expect(row?.textContent).not.toMatch(/Active|Pending/)
+  })
+
+  it('says when access ends, keeps the related warning and offers no recovery', async () => {
+    show(path, { status: 'active' })
+    await choose('More actions', 'Delete…')
+    const text = await said()
+    expect(text).toContain('Anyone using this key will lose access through it on their next request. You cannot restore it.')
+    expect(text).toContain('What belongs to it may be deleted with it.')
+    expect(text).not.toContain('“Restore”')
+  })
+
+  it.each(['/api_keys', '/api_keys/new'])('links %s to the installed guide and makes no key', async (at) => {
+    const asked = show(at)
+    const link = await screen.findByRole('link', { name: 'Making a key' })
+    expect(link.getAttribute('href')).toBe('https://github.com/agentum-cloud/z0/blob/v0.11.0/docs/identity.md#making-a-key')
+    expect(document.body.textContent).toContain('You can manage existing keys here. To create a key, use the API with a direct sign-in from the last 10 minutes. Permissions still apply.')
+    expect(screen.queryByRole('textbox')).toBeNull()
+    expect(asked.filter(isWrite)).toEqual([])
   })
 })

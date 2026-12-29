@@ -72,6 +72,8 @@ export interface StoredFile {
 }
 
 export interface Hypermedia {
+  /** Read a saved flow version's requirements. The report is JSON, with no record envelope or write key. */
+  requirements: (control: Control<WriteMethod>, options?: CallOptions) => Promise<Result<{ readonly requirements: readonly unknown[]; readonly next?: string }>>
   /** GET a document: the entry, a record or a collection page. `href` is a path the service gave. */
   get: <R extends object = object>(href: string, options?: GetOptions) => Promise<Result<Doc<R>>>
   /** GET a page of plain JSON that a document links to (the `catalogue` of the entry), which is no document of this type: what it is is the caller's to check. */
@@ -239,6 +241,12 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
 
   return {
     get: async <R extends object>(href: string, call?: GetOptions) => seen(await get<R>(href, call)),
+    requirements: async (control, call = {}) => {
+      if (control.method !== 'POST' || control.high_impact === true || !/\/flow_versions\/[^/?#]+\/requirements$/.test(control.href)) throw new UnsupportedMethodError(control.method)
+      const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' })
+      const { response, text } = await send('POST', resolveHref(transport.baseUrl, control.href), headers, '{}', call)
+      return seen(settle(response, text, (value): value is { requirements: unknown[]; next?: string } => isRecord(value) && Array.isArray(value.requirements) && (value.next === undefined || typeof value.next === 'string')))
+    },
     json: async (href: string, call?: CallOptions) => seen(await json(href, call)),
     list: async <R extends object>(href: string, call?: ListOptions) => seen(await list<R>(href, call)),
     run: async <R extends object>(control: Control<WriteMethod>, body: unknown, draft: Draft, call?: RunOptions) => seen(await run<R>(control, body, draft, call)),

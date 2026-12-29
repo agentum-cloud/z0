@@ -6,6 +6,7 @@ package identity_test
 import (
 	"context"
 	"errors"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"testing"
 
 	"github.com/agentum-cloud/z0/contrib/identity"
@@ -81,7 +82,7 @@ func TestAKeyMadeAfterALoweringWaitsForTheAnswersStillCached(t *testing.T) {
 	if _, _, h := r.do(t, "GET", "/.well-known/jwks.json", "", ""); h.Get("Cache-Control") != "public, max-age=10" {
 		t.Errorf("the JWKS announces %q, want the stored 10 s", h.Get("Cache-Control"))
 	}
-	if _, err := r.pool.Exec(ctx, `UPDATE signing_horizon SET horizon = now() - interval '1 second'; ALTER TABLE signing_keys DISABLE TRIGGER USER; DELETE FROM signing_keys WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`); err != nil {
+	if _, err := platformtest.Migrator(t, r.pool).Exec(ctx, `UPDATE signing_horizon SET horizon = now() - interval '1 second'; ALTER TABLE signing_keys DISABLE TRIGGER USER; DELETE FROM signing_keys WHERE status = 'next'; ALTER TABLE signing_keys ENABLE TRIGGER USER`); err != nil {
 		t.Fatal(err)
 	}
 	create()

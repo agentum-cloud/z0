@@ -115,7 +115,7 @@ type Event struct {
 	At         time.Time // when the write committed (created_at)
 	Action     string    // the name of the declared action the write was, "" for none; stored in the column action
 	RequestID  string    // the id of the request that made the write ("" when none was set)
-	InternalBy string    // the Name of the handler whose api made the write (Request.Handler), "" for any other write; stored in the column internal_by
+	InternalBy string    // the handler or code that made the write ("application" for the app), "" for a direct write; stored in the column internal_by
 	Kind       Kind      // the kind of the principal that wrote ("" when unknown); stored in the column kind
 	Via        string    // the agent that acted for the actor, the chain of accounts when there are several, "" for none; stored in the column via
 	Tags       []string  // what the handler's Match said of the write when it was made, in order, duplicates kept; nil when none or no Match

@@ -5,7 +5,10 @@
 // pages of contrib/identity in examples/identity. (How each page looks, and what axe finds, is sign-in.spec.ts: it goes over PAGES.)
 import type { Page } from '@playwright/test'
 import { expect, test } from './page'
-import { ANOTHER, OWNER, PASSWORD, accept, address, arrange, authenticator, byOwner, change, code, codeBefore, codes, fill, forgot, heading, invite, mailed, makePasskey, noCeremony, notes, older, password, person, reset, secondFactor, sendTwice, signIn, signOut, signUp } from './people'
+import { ANOTHER, OWNER, PASSWORD, accept, address, application, arrange, authenticator, byOwner, change, code, codeBefore, codes, fill, forgot, heading, invite, mailed, makePasskey, noCeremony, notes, older, password, person, reset, secondFactor, sendTwice, signIn, signOut, signUp } from './people'
+
+const accountURL = process.env['Z0_ACCOUNT_URL']
+if (accountURL !== undefined) test.use({ baseURL: accountURL })
 
 const said = (page: Page) => page.getByRole('status')
 const field = (page: Page, label: string) => page.getByLabel(label, { exact: true })
@@ -19,6 +22,39 @@ async function elsewhere(page: Page): Promise<Page> {
 }
 
 for (const [where, viewport] of [['at a desk', { width: 1280, height: 720 }], ['on a phone', { width: 390, height: 844 }]] as const) {
+  test(`a person reviews shared access and disconnects by keyboard, ${where}`, async ({ page }) => {
+    await page.setViewportSize(viewport)
+    await signIn(page, await person(page))
+    // Routing sees the first request of a redirect chain. Follow the real consent
+    // response as a new navigation so the loopback route gets both callbacks.
+    await page.route(/^http:\/\/localhost:3000\/callback\?/, (route) => route.fulfill({ body: 'Done', contentType: 'text/plain' }))
+    await page.route('**/consent', async (route) => {
+      const response = await route.fetch({ maxRedirects: 0, headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+      expect(response.status()).toBe(303)
+      const to = response.headers()['location'] ?? ''
+      expect(to).toMatch(/^http:\/\/localhost:3000\/callback\?/)
+      await route.fulfill({ contentType: 'text/html', body: `<meta http-equiv="refresh" content="0; url=${to.replaceAll('&', '&amp;')}">` })
+    })
+    await page.goto(application('ai', 'decisions:list'))
+    await page.getByRole('button', { name: 'Allow' }).press('Enter')
+    await expect(page).toHaveURL(/localhost:3000\/callback/)
+    expect(new URL(page.url()).searchParams.get('code')).toBeTruthy()
+    await page.goto(application('ai', 'decisions:read'))
+    await expect(page.getByText(/Already granted/)).toBeVisible()
+    await expect(page.getByText(/Declining keeps/)).toBeVisible()
+    await page.getByRole('button', { name: 'Deny' }).press('Enter')
+    await expect(page).toHaveURL(/access_denied/)
+    await page.goto('/account')
+    const apps = page.locator('#apps')
+    await expect(apps).toContainText('decisions:list')
+    await expect(apps).not.toContainText('decisions:read')
+    await expect(apps).toContainText('all sessions')
+    await expect(page.getByText(/Each key is separate/)).toBeVisible()
+    await apps.getByRole('button', { name: /^Disconnect / }).press('Enter')
+    await expect(page.locator('#no_apps')).toBeVisible()
+    await expect(page.getByRole('heading', { name: 'What stays' })).toBeVisible()
+  })
+
   test(`an owner invites a person, who opens the link, chooses a password, signs in and is in the application, ${where}`, async ({ page }) => {
     await page.setViewportSize(viewport)
     const email = address()

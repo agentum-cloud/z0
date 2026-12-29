@@ -93,7 +93,7 @@ func Down(ctx context.Context, cfg Config, name string, n int, allow bool) (stri
 		return "", nil, err
 	}
 	defer func() { _ = restore(context.WithoutCancel(ctx)) }()
-	cur, err := inspect(ctx, drv)
+	cur, err := beforeHistory(ctx, drv, cfg.Platform)
 	if err != nil {
 		return "", nil, err
 	}
@@ -285,4 +285,16 @@ func typeChanges(sf *sqlcheck.File, f migrate.File) []Diagnostic {
 		}
 	}
 	return out
+}
+
+// The installer is outside the numbered files, even when undoing all of them.
+func beforeHistory(ctx context.Context, drv migrate.Driver, platform string) (*schema.Realm, error) {
+	cur, err := inspect(ctx, drv)
+	if err != nil {
+		return nil, err
+	}
+	if platform != "" {
+		_, cur, err = replay(ctx, drv, cur, migrate.NewLocalFile(platformFirst, []byte(platform)), false)
+	}
+	return cur, err
 }

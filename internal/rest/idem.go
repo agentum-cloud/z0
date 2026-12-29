@@ -41,7 +41,7 @@ const KeyTTL = 24 * time.Hour
 // first request may have been done, and its answer cannot be read.
 var errKeptLater = errors.New("z0: the answer kept under the Idempotency-Key was written by a newer version")
 
-var errKeyReused = errors.New("z0: the Idempotency-Key was used with a different request")
+var errKeyReused = model.ErrKeyReused
 
 // maxKey is the longest Idempotency-Key; the text of the 400 and the OpenAPI document read it.
 const maxKey = 255

@@ -26,6 +26,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/platform"
+
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -1197,13 +1199,13 @@ type privChecked struct{ Schema }
 func (privChecked) Fields() []Field {
 	return []Field{String("code").Pattern("[a-z]+").Check(`{"field":"code","ne":"x"}`)}
 }
-func (privChecked) Private() bool { return true }
+func (privChecked) Private() platform.Private { return true }
 
 // A Check on a field of a Private resource with neither has no clash.
 type privFree struct{ Schema }
 
-func (privFree) Fields() []Field { return []Field{String("code").Check(`{"field":"code","ne":"x"}`)} }
-func (privFree) Private() bool   { return true }
+func (privFree) Fields() []Field           { return []Field{String("code").Check(`{"field":"code","ne":"x"}`)} }
+func (privFree) Private() platform.Private { return true }
 
 func TestACheckOnAPrivatePatternFieldIsRefused(t *testing.T) {
 	t.Parallel()

@@ -271,7 +271,9 @@ func shownTo(entries []menuEntry, may func(need) bool, closed map[string]linkCon
 // what the application names ([InEveryMenu]).
 func (u *UI) forMenu(shown []menuEntry, may func(need) bool) (menu []menuEntry, others []linkConfig) {
 	for _, e := range shown {
-		if e.system && e.resource != "approval_request" && !slices.Contains(u.said.everybody, e.resource) && !may(need{"decision", z0.OpList}) {
+		// The account page lists assistant callbacks. That does not make
+		// the administration of sign-in clients a personal menu entry.
+		if (e.system || e.resource == "oauth_client") && e.resource != "approval_request" && !slices.Contains(u.said.everybody, e.resource) && !may(need{"decision", z0.OpList}) {
 			others = append(others, e.link)
 			continue
 		}

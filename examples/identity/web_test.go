@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -27,7 +28,7 @@ import (
 
 // webRules is the rows the browser tests need beside the example's and the modules': a note opens, and is made, after a sign-in of the last ten minutes only, the list
 // of a person's consents after one with a second factor, and every person may do to an account and to a stopped run what an administrator does.
-func webRules() []byte {
+func webRules(but ...string) []byte {
 	// the allow row beside each: a read is answered with the challenge when the request alone decides it, not a field of the record
 	var out []string
 	for resource, rows := range map[string]string{
@@ -42,6 +43,9 @@ func webRules() []byte {
 		"flow_run": `[{"key":"persons-run-flows","when":{"all":[
 			{"field":"$request.action","in":["get","list","retry","compensate","terminate","settle","patch"]},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 	} {
+		if slices.Contains(but, resource) {
+			continue
+		}
 		out = append(out, `{"name":"test-`+resource+`","resource":"`+resource+`","extend":true,"table":{"rows":`+rows+`}}`)
 	}
 	return []byte("[" + strings.Join(out, ",") + "]")
@@ -49,7 +53,7 @@ func webRules() []byte {
 
 // webApp serves this app as main wires it over TLS on https://localhost, on a database of its own, with one route of the tests', and gives its address. With moved
 // the address of the app is another, https://lanshop.test, and its passkeys are of the one it had before, https://lan-shop.test.
-func webApp(t *testing.T, moved bool) string {
+func webApp(t *testing.T, moved bool, but ...string) string {
 	t.Helper()
 	pool := migrated(t)
 	srv := httptest.NewUnstartedServer(nil)
@@ -89,7 +93,7 @@ func webApp(t *testing.T, moved bool) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	ownerPuts(t, app, pool, rules, webRules())
+	ownerPuts(t, app, pool, rules, webRules(but...))
 	// the client that people join through, and applications that ask for more than who the person is, for the page of the consent: all are the deploy's own,
 	// which no request makes
 	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_clients (id, version, created_at, updated_at, client_id, source, name, redirect_uris, allowed_scopes, kind_ceiling, signup_mode,
@@ -237,6 +241,11 @@ func inBrowser(t *testing.T, address string, project ...string) {
 	cmd := exec.CommandContext(t.Context(), "pnpm", args...)
 	cmd.Dir = "../../contrib/ui/web" // the browser tests of the web package
 	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+address)
+	// the tests of the sign-in ask for a second factor before anybody lists a consent, and count on none: those of the account have an application
+	// of their own, with the rows of the module for them
+	if project[0] == "--project=sign-in" || project[0] == "--project=sign-in-webkit" || project[0] == "--project=sign-in-firefox" {
+		cmd.Env = append(cmd.Env, "Z0_ACCOUNT_URL="+webApp(t, false, "oauth_grant"))
+	}
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatalf("the browser tests: %v", err)

@@ -130,6 +130,34 @@ func TestAnActionWithNoInputDocumentsNoBodyAnswers(t *testing.T) {
 	}
 }
 
+func TestReplacementIsDocumentedOnlyOnReads(t *testing.T) {
+	t.Parallel()
+	doc, err := OpenAPI([]model.Resource{{Name: model.ResDecisionVersion, Plural: "decision_versions"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var answer struct {
+		Components struct {
+			Schemas map[string]struct{ Properties map[string]json.RawMessage }
+		}
+	}
+	if err := json.Unmarshal(doc, &answer); err != nil {
+		t.Fatal(err)
+	}
+	for _, suffix := range []string{"", "_create", "_patch", "_replace"} {
+		prop := answer.Components.Schemas["decision_version"+suffix].Properties["_replacement"]
+		if bytes.Contains(prop, []byte(`"visible"`)) != (suffix == "") {
+			t.Errorf("replacement on %q: %s", suffix, prop)
+		}
+		if suffix == "" {
+			var replacement struct{ ReadOnly bool }
+			if err := json.Unmarshal(prop, &replacement); err != nil || !replacement.ReadOnly {
+				t.Errorf("_replacement must be read only: %s (%v)", prop, err)
+			}
+		}
+	}
+}
+
 func TestOpenAPIRejects(t *testing.T) {
 	t.Parallel()
 	other := model.Resource{Name: "invoice", Plural: "orders"} // plural collides with order

@@ -26,7 +26,7 @@ import (
 // lowers a count by half or more, lower its bound. Measured, the same on four
 // runs: login 16, refresh 13, user delete 27 (the cascade into the Private children reads their rows).
 //
-// The refresh's bound rose by five, once, on purpose: its question is read in the refresh's own SERIALIZABLE transaction (z0.AllowedIn,
+// The refresh's bound rose by five, once, on purpose: its question is read in the refresh's own SERIALIZABLE transaction (allowedIn,
 // SessionAsk.lean), so the reads of the judge (the decisions list, the version, the rows' counts) leave SIRead locks, which they did not when they
 // ran in a snapshot of a second connection (13 then 17). Those locks are what make the writer that takes the allowance away conflict with the
 // issue; without them the question is read stale. A login's question was in its Do's transaction before, so its count is as it was.

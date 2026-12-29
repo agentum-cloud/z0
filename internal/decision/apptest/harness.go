@@ -72,6 +72,13 @@ func assembleOwned(owners string, around func(string, model.JudgeFunc) model.Jud
 	return app, j, err
 }
 
+// scopesOf is z0.Scopes behind the lock of assembleOwned: it assembles a judge too, which decision.Assembled would hand to the world that is being built.
+func scopesOf(schemas []z0.Interface) ([]string, error) {
+	assembling.Lock()
+	defer assembling.Unlock()
+	return z0.Scopes(schemas)
+}
+
 // testKEK is the key encryption key of every app the harness makes.
 var testKEK = []byte("0123456789abcdef0123456789abcdef")
 

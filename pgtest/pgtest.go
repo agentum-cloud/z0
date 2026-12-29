@@ -33,6 +33,9 @@ const Patience = time.Minute
 
 // DSN is the PostgreSQL the tests run on: Z0_TEST_PG, or the one of the gate.
 func DSN() string {
+	if !testing.Testing() {
+		panic("pgtest.DSN is for tests alone")
+	}
 	if dsn := os.Getenv("Z0_TEST_PG"); dsn != "" {
 		return dsn
 	}

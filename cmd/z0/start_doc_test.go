@@ -74,7 +74,7 @@ func (s shell) run(block string) string {
 }
 
 // theDatabaseLearns is the two commands of the page that Docker runs, here in the words of the page: TestAStrangerStartsAnApplication runs them so.
-const theDatabaseLearns = `cat z0/migrations/*_cancel*.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1 &&
+const theDatabaseLearns = `cat z0/migrations/*_cancel*.sql | docker compose exec -T trial-db psql -U migrator -d app -v ON_ERROR_STOP=1 -1 &&
 docker compose up --build --force-recreate --detach app`
 
 // blocksOf is the fenced blocks of a page: the language and the text of each.
@@ -154,7 +154,8 @@ func TestTheStartPageRuns(t *testing.T) {
 				t.Fatalf("the page wrote the migrations %q (%v) and said %q", files, err, printed)
 			}
 			aSecondApart(t, files)
-			db, err := pgx.Connect(t.Context(), dsn)
+			login, _ := runtimeLogins.Load(dsn)
+			db, err := pgx.Connect(t.Context(), login.(func(string) string)("Z0_MIGRATOR_DATABASE_URL"))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -172,7 +173,6 @@ func TestTheStartPageRuns(t *testing.T) {
 			m.goRun(t, "build", "-o", exe, ".")
 			_, stop = m.start(t, exe, dsn, url[strings.LastIndex(url, ":")+1:], over)
 			defer stop()
-		case strings.HasPrefix(text, "mkdir ../shop-agent\n(cd ../shop-agent; claude mcp add "): // a folder that is not that of the code
 		case strings.HasPrefix(text, `{"hit"`):
 			a.chooses(ann, "invoice", text) // on the screen
 			put(t, filepath.Join(m.dir, "rule.json"), text)
@@ -213,7 +213,8 @@ func TestTheStartPageRuns(t *testing.T) {
 		t.Errorf("the flow cancels what the agent makes: it waits %s", flow)
 	}
 	last := invoice("A-4")
-	key := sh.run("echo $KEY")
+	// The browser setup in the guide is personal. Exercise its independent key alternative without putting a credential in a command.
+	key := member(t, a.want(201, ann.token, "POST", "/api_keys", `{"name":"My agent","kind":"agent","audience":"`+url+`/mcp","scopes":"invoices:list invoices:read invoices:approve"}`), "digest")
 	his := "/invoices/" + member(t, a.want(201, bob.token, "POST", "/invoices", `{"customer":"A-6","issued":"2026-01-15","amount":"6.00"}`), "id")
 	if out := agent(key, `{"href":"/invoices","control":"search","input":{"customer":"A-6"}}`); !strings.HasPrefix(key, "z0k_") || !strings.Contains(out, strings.TrimPrefix(his, "/invoices/")) {
 		t.Errorf("the agent does not read Bob's invoice by its key %.4s: %s", key, out)

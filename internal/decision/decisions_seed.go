@@ -54,6 +54,13 @@ func OwnerSet(ids []string) []string {
 // The caller asks the Needs of [Judge.Asks] before it commits.
 // Law: FirstRules.others_write_none
 func (j *Judge) Declare(ctx context.Context, tx model.Tx, owners []string, peers map[string]model.Resource, resolve func(ctx context.Context, key string) (string, error)) (inserted, last bool, err error) {
+	if db, ok := tx.(registry); ok && db.Protected() {
+		slots, e := db.PlatformFlows()
+		if e != nil {
+			return false, false, e
+		}
+		j.bound = j.BoundFlows(slots)
+	}
 	j.waiting = nil // a transaction that runs again finds them anew
 	if j.met, err = j.meet(tx); err != nil {
 		return false, false, err
@@ -107,7 +114,9 @@ func (j *Judge) declare(ctx context.Context, tx model.Tx, owners []string, peers
 			return false, false, err
 		}
 	} else { // a hand-over: a seed flow the owners renamed, or a release added, is there again before a table or the resolve reads its name
-		j.patchFlows(ctx, tx, peers, by)
+		if err := j.patchFlows(ctx, tx, peers, by); err != nil {
+			return false, false, err
+		}
 	}
 	if err := j.putTables(ctx, tx, peers, own, by, reason); err != nil {
 		return false, false, err
@@ -225,6 +234,7 @@ func seedHandle(ctx context.Context, tx model.Tx, peers map[string]model.Resourc
 
 // seedTable is one whole table or one flow of the platform.
 type seedTable struct {
+	module     string
 	Name       string          `json:"name"`
 	Title      string          `json:"title"` // of a flow: what a person calls it
 	Resource   string          `json:"resource"`
@@ -237,29 +247,65 @@ func (t seedTable) isTable() bool { return t.Definition == nil }
 // The reason of an older version names the extra rows that a start added to the module's table.
 const addedBy = "; rows added by the seed "
 
+// A new resource of an installed module does not make the module new.
+func (j *Judge) newModule(module string) bool {
+	seen := false
+	for resource, owner := range j.declares {
+		if owner == module {
+			if !j.isNew(resource) {
+				return false
+			}
+			seen = true
+		}
+	}
+	return seen
+}
+
 // mintFlows makes each flow of the modules' documents, with its name and its title alone, before any table: a table of the same start may name it, and
-// the id made here is the flow's for good (a later seed finds it by name, never makes a second). It runs at the first install only.
+// a protected start fills each slot without a live binding.
 func (j *Judge) mintFlows(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) (map[string]string, error) {
 	ids := map[string]string{}
 	for _, t := range j.seed {
 		if t.Definition == nil {
 			continue
 		}
-		f, err := seedHandle(ctx, tx, peers, by).Create(model.ResFlow, flowOf(t))
+		if j.bound[t.Name] != "" {
+			continue
+		}
+		fields := flowOf(t)
+		if !j.met.install {
+			if j.bound == nil && !j.newModule(t.module) {
+				continue // patchFlow offers the draft by name
+			}
+			// A namesake is never evidence of a binding. Leave its name alone.
+			rows, err := tx.List(model.ResFlow, eqQuery("name", t.Name))
+			if err != nil {
+				return nil, err
+			}
+			if len(rows) > 0 {
+				if j.bound == nil {
+					continue
+				}
+				fields["name"] = "platform_" + strings.ReplaceAll(model.NewID(), "-", "")
+			}
+		}
+		f, err := seedHandle(ctx, tx, peers, by).Create(model.ResFlow, fields)
 		if err != nil {
 			return nil, fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 		}
 		ids[t.Name] = versionlife.Str(f, "id")
+		if err := j.bind(tx, t, ids[t.Name]); err != nil {
+			return nil, err
+		}
 	}
 	return ids, nil
 }
 
-// putFlows saves the definition of each flow of the seed documents as a draft version of the flow minted for it (ids), then puts it in force
-// when every resource it calls has a table in have, the tables this start puts in force; else it stays a draft, for the owner to activate. Its check is
-// the flow Hook's, after the tables, so the names it holds exist.
+// putFlows saves a draft for each flow in ids. Only a new module can put it in force,
+// and only if this start put every table it calls in force.
 func (j *Judge) putFlows(ctx context.Context, tx model.Tx, peers map[string]model.Resource, ids map[string]string, have map[string]seedTable, by model.Stamp) error {
 	for _, t := range j.seed {
-		if t.Definition == nil {
+		if ids[t.Name] == "" || t.Definition == nil {
 			continue
 		}
 		var def any
@@ -271,12 +317,12 @@ func (j *Judge) putFlows(ctx context.Context, tx model.Tx, peers map[string]mode
 			return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 		}
 		_, called, err := j.checkFlow(ctx, tx, peers, by, def)
-		ready := err == nil
+		ready := err == nil && (j.met.install || j.newModule(t.module))
 		for _, r := range called {
 			_, ok := have[r]
 			ready = ready && ok
 		}
-		if !ready { // a draft: what it calls has no table of this start
+		if !ready { // a later slot or a missing table
 			none, err := tableless(tx, called)
 			if err != nil {
 				return err
@@ -312,14 +358,25 @@ func (j *Judge) checkFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 
 // patchSeed offers each later table and flow of the platform as a draft if it changed. The version in force is never touched,
 // a table that carries extra rows is not offered without them,
-// and a version the owner deleted is gone: it is saved again only when the seed changes. A flow is found by its name, and made
-// again, with a draft, when none has it (the owner renamed it). The flows go first: a table may name one. An entry whose check or save is
+// and a deleted draft can be offered again at the next start. A flow is found by its binding on two logins
+// and by name on one. The flows go first: a table may name one. An entry whose check or save is
 // refused (a table it names that the owners renamed or deleted) is logged and skipped: the owners' data never stops a later start. The one
 // error it has is of a first table ([Judge.openNew]), which goes in force between the two.
 func (j *Judge) patchSeed(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
-	j.patchFlows(ctx, tx, peers, by)
+	if err := j.patchFlows(ctx, tx, peers, by); err != nil {
+		return err
+	}
 	if err := j.openNew(ctx, tx, peers, by); err != nil {
 		return err
+	}
+	if len(j.met.minted) > 0 {
+		have := map[string]seedTable{}
+		for _, o := range j.met.opened {
+			have[o.resource] = seedTable{}
+		}
+		if err := j.putFlows(ctx, tx, peers, j.met.minted, have, by); err != nil {
+			return err
+		}
 	}
 	j.patchTables(ctx, tx, peers, by) // it finds the versions openNew put in force, and writes nothing of them
 	return nil
@@ -338,20 +395,40 @@ func flowOf(t seedTable) map[string]any {
 // made again, with a draft. A hand-over runs it before the tables and the resolve, so a seed table that names the flow finds it and the owners'
 // renames never block the declaration; its patchSeed at the end runs it again, which finds each flow and its version and writes nothing.
 // Law: Kinds.handover_ignores_edits
-func (j *Judge) patchFlows(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) {
+func (j *Judge) patchFlows(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) error {
+	if j.met.minted == nil {
+		var err error
+		if j.met.minted, err = j.mintFlows(ctx, tx, peers, by); err != nil {
+			return err
+		}
+	}
 	for _, t := range j.seed {
 		if t.Definition == nil {
+			continue
+		}
+		if j.met.minted[t.Name] != "" {
 			continue
 		}
 		if err := j.patchFlow(ctx, tx, peers, by, t); err != nil { // the owners' data never stops a later start: the entry is skipped and said
 			slog.Warn("policy: a later seed entry is not offered", "entry", t.Name, "error", err)
 		}
 	}
+	return nil
 }
 
 // patchTables is the second pass of patchSeed, after the flows.
 func (j *Judge) patchTables(ctx context.Context, tx model.Tx, peers map[string]model.Resource, by model.Stamp) {
-	for _, t := range j.seed {
+	tables := j.seed
+	// A later platform table is offered like a module update. A fixture
+	// replacing the table still takes precedence. Never install it here.
+	const res = model.ResFlowVersion
+	if _, replaced := resourcesOf(tables)[res]; !replaced && slices.ContainsFunc(peers[res].Reads, func(q model.ReadOp) bool { return q.Name == "requirements" }) {
+		core, err := parseSeed(seedTables)
+		if err == nil {
+			tables = append(slices.Clone(tables), resourcesOf(core)[res])
+		}
+	}
+	for _, t := range tables {
 		if !t.isTable() {
 			continue
 		}
@@ -366,13 +443,19 @@ func (j *Judge) patchFlow(ctx context.Context, tx model.Tx, peers map[string]mod
 	if err := wirejson.Unmarshal(t.Definition, &def); err != nil {
 		return err
 	}
-	rows, err := tx.List(model.ResFlow, eqQuery("name", t.Name))
+	q := eqQuery("name", t.Name)
+	if j.bound != nil {
+		q = eqQuery("id", j.bound[t.Name])
+	}
+	rows, err := tx.List(model.ResFlow, q)
 	if err != nil {
 		return err
 	}
 	var f model.Record
 	if len(rows) == 1 {
 		f = rows[0]
+	} else if j.bound != nil {
+		return fmt.Errorf("bound flow %s is missing", t.Name)
 	} else if f, err = seedHandle(ctx, tx, peers, by).Create(model.ResFlow, flowOf(t)); err != nil {
 		return fmt.Errorf("policy: the seed flow %s: %w", t.Name, err)
 	}
@@ -490,6 +573,9 @@ func (j *Judge) patchTable(ctx context.Context, tx model.Tx, peers map[string]mo
 	ds, err := tx.List(model.ResDecision, eqQuery("resource", t.Resource))
 	if err != nil {
 		return err
+	}
+	if t.Resource == model.ResFlowVersion && len(ds) == 0 {
+		return nil // no existing platform table to update
 	}
 	var d model.Record // the decision of the resource, nil when it has none
 	if len(ds) == 1 {
@@ -624,6 +710,7 @@ func seedOf(docs []SeedDoc) ([]seedTable, error) {
 					return nil, fmt.Errorf("the flow %q is given twice, by %s and by %s", t.Name, first.at, e.at)
 				}
 				byFlow[t.Name] = e
+				t.module = doc.Module
 				all = append(all, t)
 				continue
 			}
@@ -738,3 +825,12 @@ func saveVersion(ctx context.Context, tx model.Tx, peers map[string]model.Resour
 	}
 	return seedHandle(ctx, tx, peers, by).Create(model.ResDecisionVersion, map[string]any{"table": doc, "reason": reason, "decision_id": versionlife.Str(d, "id")})
 }
+
+// Shipped judges the identity handler by the tables supplied with the program.
+// Law: Duties.closed_judgment
+func (j *Judge) Shipped(ctx context.Context) context.Context {
+	return context.WithValue(ctx, activatingKey{}, shipped(resourcesOf(j.seed)))
+}
+
+// OwnerKey is the same key DeclareOwners inserts.
+func OwnerKey(owners []string) string { _, key := ownersKey(owners); return key }

@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"maps"
 	"slices"
+	"strconv"
 
 	"github.com/agentum-cloud/z0/internal/model"
 )
@@ -461,8 +462,9 @@ type reader struct {
 	// code says the reader is the raw read of a Hook, a Match or a Do, made by the code of the plugins by (none: the app's): a sealed Secret of a
 	// resource that code does not own is left out of what it reads (model.Resource.OpenedBy). Any other reader (a rule's, the engine's) reads
 	// every value as the store gives it.
-	code bool
-	by   []string
+	code  bool
+	match bool
+	by    []string
 }
 
 // cut is rec, a record of r read through rd, as rd's code may see it: without the sealed Secrets of a resource it does not own.
@@ -551,10 +553,20 @@ func (rd *reader) peer(name string) (model.Resource, error) {
 	if !ok {
 		return r, fmt.Errorf("the rule reads %q, which is not a resource of the app", name)
 	}
+	// Law: Duties.builder_read
+	if rd.controlOnly() && !slices.Contains(model.ClosedResources(), name) {
+		return r, fmt.Errorf("the control transaction cannot read %q", name)
+	}
 	if r.Private { // read by its module's SQL alone: no Reader, Hook, Match or Do reads it
 		return r, fmt.Errorf("the read names %q, which is Private: its module reads it with its own SQL", name)
 	}
 	return r, nil
+}
+
+// Law: Duties.listed_dependency
+func (rd *reader) controlOnly() bool {
+	p, ok := rd.tx.(interface{ ControlReader() bool })
+	return rd.match && ok && p.ControlReader()
 }
 
 func (rd *reader) Get(resource, id string) (map[string]any, bool, error) {
@@ -570,6 +582,12 @@ func (rd *reader) Get(resource, id string) (map[string]any, bool, error) {
 	if err != nil {
 		rd.fail(err)
 		return nil, false, err
+	}
+	if ok && rd.controlOnly() {
+		held, err := Control(rd.tx, resource, rec)
+		if err != nil || !held {
+			return nil, false, err
+		}
 	}
 	rd.memo.putGet(resource, id, getAnswer{maps.Clone(rec), ok})
 	return rd.cut(r, maps.Clone(rec)), ok, nil
@@ -595,7 +613,7 @@ func (rd *reader) List(resource string, limit int, conds ...model.Cond) ([]map[s
 	if out, hit := rd.memo.list(key); hit {
 		return rd.cutAll(r, out), nil
 	}
-	recs, err := rd.tx.List(resource, model.Query{Filters: fs, SortField: "created_at", SortType: model.Time, Limit: limit})
+	recs, err := rd.tx.List(resource, model.Query{ControlOnly: rd.controlOnly(), Filters: fs, SortField: "created_at", SortType: model.Time, Limit: limit})
 	if err != nil {
 		rd.fail(err)
 		return nil, err
@@ -795,4 +813,51 @@ func whyOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record,
 		return said.Why, nil
 	}
 	return nil, rd.dbErr
+}
+
+// Totals use the same live records and filters as List. Aggregate has no
+// ControlOnly switch, so never use it for a Match on the control login.
+func (rd *reader) total(resource, field string, op model.Agg, conds []model.Cond) (string, error) {
+	r, err := rd.peer(resource)
+	if err != nil {
+		return "", err
+	}
+	if rd.controlOnly() || r.OnOutbox() {
+		return "", fmt.Errorf("cannot total %q in this transaction", resource)
+	}
+	var f model.Field
+	if op == model.AggSum {
+		f, _ = r.Field(field)
+		if f.Secret || !model.Numeric(f.Type) {
+			return "", fmt.Errorf("cannot sum %s.%s: choose a non-secret number", resource, field)
+		}
+	}
+	fs, err := r.Scope(conds)
+	if err != nil {
+		return "", err
+	}
+	v, ok, err := rd.tx.Aggregate(resource, op, field, fs)
+	if err != nil {
+		rd.fail(err)
+		return "", err
+	}
+	if !ok {
+		return "", fmt.Errorf("cannot compute %s on %s: a value is missing", op, resource)
+	}
+	if f.Type == model.Decimal {
+		v = model.Types[f.Type].Fit(f, v)
+	}
+	return v, nil
+}
+
+func (rd *reader) Count(resource string, conds ...model.Cond) (int, error) {
+	v, err := rd.total(resource, "", model.AggCount, conds)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(v)
+}
+
+func (rd *reader) Sum(resource, field string, conds ...model.Cond) (string, error) {
+	return rd.total(resource, field, model.AggSum, conds)
 }

@@ -3,6 +3,8 @@
 For a person at a terminal, once the app runs: a rule that no page offers, and a workflow, with `curl` and `jq`. Most apps need neither, for the ready-made rules are
 [on the screen](ui.md#choosing-who-may-use-a-resource). An AI may write both for you, in the running app and [as a task of its own](mcp.md#an-ai-that-operates-an-application).
 
+A wish about who may do what inside a request to build is handed over to the owner. It is no request for a draft.
+You can switch tasks in the same conversation. Name the app, ask for an inactive draft and review it yourself before activation.
 Neither is a part of the code. Whoever writes that, an AI too, leaves both to you: they are data in the app, and in none of its files.
 
 You need the app of [the first steps](start.md) as it is after step 3: Ann owns it, Bob has joined, and the rule of the invoices is "Everybody together", where somebody who did

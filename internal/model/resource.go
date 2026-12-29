@@ -86,7 +86,8 @@ type Resource struct {
 	// Actions are the named steps of the Enum fields of the resource (see Move).
 	Actions []Action
 	// Queries are the read-only operations of the resource on one live record (core's evaluate of decision): each is a row of the catalogue.
-	Reads []ReadOp
+	Reads  []ReadOp
+	Review Review // optional comparison on a single masked version
 	// Writers says the table keeps the distinct actors that wrote the record, or a Part child of it, in the column WritersField.
 	Writers bool
 	// Unstored says the resource has no table, no route, no OpenAPI path and so no /mcp reach: only a question (z0.Allowed) and the
@@ -197,6 +198,7 @@ func Link(rs []Resource) []Resource {
 // and says its tags; none, and the write leaves no row for this handler. Its context carries the Reader of the write's transaction
 // (ReaderFrom), read-only and valid until the Match returns.
 type OutboxHandler struct {
+	Engine    bool // internal delivery also checks the waits for a write
 	Name      string
 	Resources []string
 	Match     func(context.Context, Request) []string

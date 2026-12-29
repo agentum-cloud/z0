@@ -122,7 +122,7 @@ function open(path: string, { rule: aRule, versions = [], quote: aQuote, request
       case '/quotes':
         return collectionOf('/quotes', QUOTE_FIELDS, aQuote === undefined ? [] : [{ id: QUOTE, number: aQuote['number'] }])
       case '/decisions':
-        return collectionOf('/decisions', [{ name: 'name', type: 'string', title: true }], aRule === undefined ? [] : [{ id: RULE, name: aRule['name'] }])
+        return collectionOf('/decisions', [{ name: 'name', type: 'string', title: true }], aRule === undefined ? [] : [aRule])
       case '/decision_versions':
         return collectionOf('/decision_versions', [], versions)
       case '/approvals': {
@@ -395,6 +395,25 @@ describe('a version', () => {
     expect((await screen.findByRole('alertdialog')).textContent).toContain('Delete Quote, version 3?')
     await agree(/^Delete/)
     await waitFor(() => { expect(screen.getByRole('alertdialog').textContent).toContain('Not done: Delete Quote, version 3') })
+  })
+
+  it('asks for another review if the replacement changed during confirmation', async () => {
+    const path = `/decision_versions/${THIRD}`
+    let revision = 'original'
+    const { writes } = open(path, {
+      rule: rule({ _controls: { activate } }), versions: VERSIONS,
+      answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { lost_rows: [revision] } } } : undefined,
+    })
+    await screen.findByText(/Rows removed or replaced · original/)
+    fireEvent.click(await screen.findByRole('button', { name: 'Put in force…' }))
+    await screen.findByRole('alertdialog')
+    revision = 'changed'
+    await agree('Put in force')
+    const review = await screen.findByRole('alertdialog')
+    expect(review.textContent).toContain('The review changed')
+    fireEvent.click(within(review).getByRole('button', { name: 'Review again' }))
+    await screen.findByText(/Rows removed or replaced · changed/)
+    expect(writes()).toEqual([])
   })
 
   it('is put in force after the difference was shown, with the version of the rule that was read', async () => {
@@ -964,11 +983,12 @@ describe('what this person is not told is not nothing', () => {
     const answers = (a: Asked) => (a.path === '/catalogue.json' ? { body: { ...CATALOGUE, operations: [...CATALOGUE.operations, ...more] } } : undefined)
     open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ operation: 'pay_quote' })], answers })
     expect(await screen.findByText('Sends the money to the bank now.')).toBeTruthy()
-    const belongs = 'What belongs to it may be deleted with it, and a restore does not bring that back.'
+    const belongs = 'What belongs to it may be deleted with it.'
     for (const [links, there] of [[{ quote_lines: { href: `/quote_lines?quote_id=${QUOTE}` } }, true], [{}, false]] as const) {
       cleanup()
       open(`/approval_requests/${REQUEST}`, { quote: quote({ _links: { self: { href: `/quotes/${QUOTE}` }, ...links } }), requests: [request({ operation: 'delete_quote' })], answers })
       expect(await screen.findByText(/^It goes out of every list/)).toBeTruthy()
+      expect(main()).not.toMatch(/restore/i) // the catalogue declares no restore for quotes
       expect([screen.queryByText(belongs) !== null, screen.queryByText('delete a quote')]).toEqual([there, null])
     }
   })
@@ -1232,4 +1252,56 @@ describe('a hostile text', () => {
     await heading(/evil/)
     nothingRuns()
   })
+})
+
+describe('the same approval title as on the version page', () => {
+  it.each([
+    [{ name: 'who-may-use-quotes' }, 'Requests'],
+    [{ title: 'my-title' }, 'my-title'],
+    [{ resource: undefined, name: 'price-list' }, 'Price list'],
+  ])('uses the parent fields %j and the requested version', async (fields, title) => {
+    const service = { rule: rule(fields), versions: VERSIONS, requests: [ofRule({ input: { active_version_id: FIRST } })] }
+    open('/approval_requests', service, false, CALLED)
+    const question = `Put “${title}, version 1” in force?`
+    await screen.findByRole('link', { name: question })
+    cleanup()
+    open(`/approval_requests/${REQUEST}`, service, false, CALLED)
+    await heading(question)
+    cleanup()
+    open(`/decision_versions/${FIRST}`, service, false, CALLED)
+    await heading(`${title}, version 1`)
+  })
+
+  it('keeps the generic question for a hidden parent even when the version is visible', async () => {
+    open('/approval_requests', { versions: VERSIONS, requests: [ofRule()] })
+    const group = await screen.findByRole('list', { name: 'Others asked, and you cannot approve it' })
+    expect(group.textContent).toContain('Put a version of a rule in force?')
+    expect(group.textContent).not.toContain('Small discounts')
+  })
+
+  it('names the visible parent without guessing the missing version', async () => {
+    const parent = rule({ name: 'who-may-use-quotes' })
+    const service = { rule: parent, requests: [ofRule()], versions: VERSIONS.slice(1) }
+    open('/approval_requests', service, false, CALLED)
+    const question = 'Put a version of “Requests” in force?'
+    await screen.findByRole('link', { name: question })
+    cleanup()
+    open(`/approval_requests/${REQUEST}`, service, false, CALLED)
+    await heading(question)
+  })
+})
+
+it.each([
+  ['masked', { id: RULE, version: 7 }],
+  ['deleted', rule({ deleted_at: NOW })],
+])('keeps a %s parent out of approval titles', async (_, parent) => {
+  const service = { rule: parent, requests: [ofRule()], versions: VERSIONS }
+  const question = 'Put a version of a rule in force?'
+  open('/approval_requests', service, false, CALLED)
+  await screen.findByRole('list', { name: 'Others asked, and you cannot approve it' })
+  expect(main()).toContain(question)
+  expect(main()).not.toContain('Small discounts')
+  cleanup()
+  open(`/approval_requests/${REQUEST}`, service, false, CALLED)
+  await heading(question)
 })

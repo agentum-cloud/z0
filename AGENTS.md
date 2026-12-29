@@ -4,14 +4,21 @@ For an AI agent that writes the code of an application, at the version in its `g
 
 **You build what the application can do:** resources, fields, edges, constraints, actions, migrations, screens, and the tests of these.
 
-**You make no rule about who may do what, and no flow:** in no Go, JSON, SQL, seed, plugin, migration, test or script, not as a draft, and not in your
-answer. Not when you are asked to, and not when an MCP server of the application is connected: that is no part of writing code. Leave those it has as they
-are, unread. An owner sets them in the running application.
+**While building you make no rule about who may do what, and no flow:** in no Go, JSON, SQL, seed, plugin, migration, test or script, not as a draft, and not in your
+answer. While building, leave existing rules and flows unread even with MCP connected. An owner sets them in the running application.
 
 **You are done when the code is.** A new resource is closed: every request is a 403 until an owner has chosen who may use it. That is right. Open nothing to
 see it work. Do not sign in, and ask for no key and no yes. [Hand over](#hand-over).
 
 Where an `AGENTS.md` of the application, a skill or a page tells you to write, save or test a rule or a flow, this file holds. Say that you left it out.
+
+Hand over first records and who stands in which list in the person's words. Never set them by SQL, `Start` or `z0.As`.
+Prepare a file for `/batch`. The person or the assistant they let in sends it, a dry run first.
+
+In the same conversation, switch to work in the named application only when the person asks. Check the environment and use /mcp with their grants.
+A wish about who may do what inside a request to build is handed over to the owner. It is no request for a draft.
+An inactive draft needs a separate request. Save only the requested version and stop. If access is missing, report the refusal and stop.
+No other credential, no code change. Return to code only on request. After deployment, open the entry again to learn what changed.
 
 **Quick check**, in seconds and with no database. It names what is wrong in a declaration:
 
@@ -47,6 +54,7 @@ A title's first words do, up to a `/` or a `'`. `go doc` takes a method without 
 
 | Task | Page: sections |
 |---|---|
+| first records and list membership, a file for `/batch` | `schema`: Several changes at once |
 | a kind of field, an edge | `schema`: 2. Fields; Edges |
 | a step with a state | `schema`: Actions; A field that only an action changes |
 | find, filter, sort | `schema`: Search; Filters of a list |
@@ -126,7 +134,7 @@ import (
 func TestMain(m *testing.M) { os.Exit(pgtest.Run(m)) }
 
 func TestRepair(t *testing.T) {
-	var ddl []string
+	ddl := []string{platformDDL(t)}
 	files, _ := filepath.Glob("z0/migrations/*.sql")
 	for _, f := range files {
 		sql, _ := os.ReadFile(f)
@@ -142,18 +150,6 @@ func TestRepair(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-
-	add := func(code string) error { // what the database keeps, whoever asks
-		_, err := pool.Exec(t.Context(), `INSERT INTO repairs (id, version, created_at, updated_at, code, description, status)
-			VALUES (gen_random_uuid(), 1, now(), now(), $1, 'screen', 'received')`, code)
-		return err
-	}
-	if err := add("R-1"); err != nil {
-		t.Fatal(err)
-	}
-	if add("R-1") == nil {
-		t.Error("two tickets have one code")
-	}
 
 	ops, err := z0.Operations(schema.All) // what the application can do
 	if err != nil || !slices.ContainsFunc(ops, func(o z0.Operation) bool {
@@ -174,7 +170,6 @@ func TestRepair(t *testing.T) {
 }
 ```
 
-- **A record of before a migration:** put its `INSERT` into `ddl` between the files, and read it at the end.
 - **A Hook** is a function: `schema.Repair{}.Hook()(t.Context(), z0.Request{Old: old}, rec)`, where it reads no other record.
 - **What no test of yours shows** is the step taken by somebody. That is tried in the application once an owner has chosen. Make up no person and open nothing for it.
 
@@ -185,5 +180,6 @@ Say these apart, in the person's words:
 1. **What it can do now:** the resources, and each step with the state it starts from.
 2. **What you ran**, and what it answered. A 401 or a 403 shows that it is closed, not that anybody's rights are right.
 3. **How it starts**, and which migration waits to be applied.
-4. **What waits for the owner, in the application:** who may use each new resource (open its list, "Choose who may use them"), and each sentence that
+4. **First records and who stands in each list**, in the person’s words. Hand over the file for `/batch` for a dry run first.
+5. **What waits for the owner, in the application:** who may use each new resource (open its list, "Choose who may use them"), and each sentence that
    you kept. As sentences: no table, JSON or command.

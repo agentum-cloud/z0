@@ -3,8 +3,11 @@
 
 // What can be done to a record. The `_controls` of its document are the one source, each known by its name and by nothing else.
 import { t } from '../i18n'
-import { type Control, type Doc, type FieldDoc, type WriteMethod, isWrite } from '../sdk'
+import { type Control, type Doc, type FieldDoc, type Hypermedia, type WriteMethod, isWrite, link } from '../sdk'
+import { useCatalogue } from './catalogue'
+import { useHypermedia } from './client'
 import { fieldLabel, formatValue, hasMember, isEnum, member, systemField, words } from './fields'
+import { displayValue, isKeyList, listIn } from './names'
 import { relatedOf } from './related'
 
 export interface Action {
@@ -26,6 +29,9 @@ export interface Action {
   readonly makes?: Makes
   /** What the screen does once it was done. */
   readonly then?: () => void
+  /** Recheck the visible dependencies before sending a reviewed activation. */
+  readonly current?: (() => Promise<boolean>) | undefined
+  readonly onFailure?: () => void
   /** It was asked beside what the screen shows: when the record has changed since, the screen is read again and nothing is pressed over what was not seen. */
   readonly ofScreen?: true
 }
@@ -115,8 +121,8 @@ export function editOf(doc: Doc): Control<WriteMethod> | undefined {
 export const isDeleted = (doc: Doc): boolean => hasMember(doc, 'deleted_at')
 
 /** A value as a person reads it in a sentence. */
-export function valueText(field: FieldDoc, doc: Doc): string {
-  const text = formatValue(field, member(doc, field.name))
+export function valueText(hm: Hypermedia, field: FieldDoc, doc: Doc): string {
+  const text = formatValue(field, displayValue(hm, doc, field))
   return isEnum(field) ? words(text) : text
 }
 
@@ -125,14 +131,21 @@ export function valueText(field: FieldDoc, doc: Doc): string {
  * the document says that an action is high impact and which field it changes, and not to what; and which records name this one (its lists), and not
  * whether they go with it (`Cascade()`) or keep it.
  */
-export function consequences({ name, control, says }: Pick<Action, 'name' | 'says'> & { readonly control: Pick<Control, 'description' | 'high_impact' | 'sets'> }, fields: readonly FieldDoc[], doc: Doc): readonly string[] {
+export function useConsequences({ name, control, says }: Pick<Action, 'name' | 'says'> & { readonly control: Pick<Control, 'description' | 'high_impact' | 'sets'> }, fields: readonly FieldDoc[], doc: Doc): readonly string[] {
+  const hm = useHypermedia()
+  const path = listIn(link(doc, 'collection') ?? link(doc, 'self') ?? '')
+  const key = name === 'delete' && isKeyList(hm, path)
+  // A live record has no Restore control. The catalogue declares the operation independently of this person's controls.
+  const catalogue = useCatalogue(name === 'delete' && !key && says?.lines === undefined)
+  const restore = catalogue !== undefined && catalogue !== 'failed' && [...catalogue.operations.values()].some((op) => op.name === 'restore' && catalogue.resources.get(op.resource)?.path === path)
   if (says?.lines !== undefined) return says.lines
   const field = fields.find((one) => one.name === control.sets)
   return [
-    ...(REMOVES.has(name) ? [t(`action.what-${name}`)] : []),
-    ...(name === 'delete' && relatedOf(doc).length > 0 ? [t('action.what-belongs')] : []),
+    ...(name === 'erase' ? [t('action.what-erase')] : []),
+    ...(name === 'delete' ? [t(key ? 'action.what-delete-key' : restore ? 'action.what-delete-restore' : 'action.what-delete')] : []),
+    ...(name === 'delete' && relatedOf(doc).length > 0 ? [t(restore ? 'action.what-belongs-restore' : 'action.what-belongs')] : []),
     ...(control.description !== undefined ? [control.description] : control.high_impact === true && !REMOVES.has(name) ? [t('action.what-high-impact')] : []),
-    ...(field !== undefined && hasMember(doc, field.name) ? [t('action.what-sets', { field: fieldLabel(field), value: valueText(field, doc) })] : []),
+    ...(field !== undefined && hasMember(doc, field.name) ? [t('action.what-sets', { field: fieldLabel(field), value: valueText(hm, field, doc) })] : []),
   ]
 }
 

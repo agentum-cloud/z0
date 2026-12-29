@@ -287,7 +287,8 @@ describe('the choice of a rule', () => {
     for (const [with_, at] of [[owner, 'v0.9.0'], [{ ...owner, release: undefined }, 'main']] as const) {
       open('/decisions/new?resource=invoice', { with: with_ as UIConfig })
       fireEvent.click(await radio(/^None fits/))
-      expect(main()).toContain('give it to an AI that is connected to this app, in an empty folder of its own and never in that of the code')
+      expect(main()).toContain('give it to an AI that is connected to this app, as a separate request, even in the same conversation')
+      expect(main()).not.toContain('empty folder')
       expect(main()).toContain('no part of writing its code. You work through its MCP server, http://localhost:3000/mcp, as an AI and never as me.')
       expect(main()).toContain('Then say so and stop: take no other way, and never ask for my password.')
       expect(main()).not.toMatch(/decisions:|a key/)

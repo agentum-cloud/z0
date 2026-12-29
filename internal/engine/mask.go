@@ -95,7 +95,7 @@ func notedOf(ctx context.Context, rd *reader, r model.Resource, old, rec model.R
 		return n, nil
 	}
 	given := rd.given
-	if code, _ := ctx.Value(byCodeKey{}).(bool); code {
+	if model.WrittenBy(ctx) != "" {
 		given = nil
 	}
 	for _, name := range n.Hidden {
@@ -120,14 +120,6 @@ func notedOf(ctx context.Context, rd *reader, r model.Resource, old, rec model.R
 func ownWrite(ctx context.Context) bool {
 	return model.ActorFrom(ctx).ID != "" && model.InternalFrom(ctx) == "" && outerFrom(ctx) == nil
 }
-
-type byCodeKey struct{}
-
-// ByCode is ctx, whose actor the code of a module acts as (z0.As): what it writes is the actor's act, and its body is the code's, which reads raw. So no
-// value of it is one the actor gave (notedOf), or their own row of the trail would tell them what the code read; a side they may see stays. Only z0.As sets
-// it: a request of the person, the pages' included, and a step of a flow carry none.
-// Law: MaskWrite.own_row_tells_nothing
-func ByCode(ctx context.Context) context.Context { return context.WithValue(ctx, byCodeKey{}, true) }
 
 // givenOf is what the client gives of the fields of r in body, a body the engine was handed, in its canonical form (reader.given): the members that
 // names names, never of a Generated field, whose value the database makes after the comparison. A create's names is nil: its body holds the Defaults of

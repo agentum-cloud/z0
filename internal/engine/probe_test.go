@@ -29,3 +29,15 @@ func TestTheProbeLeavesOutEveryControlOfAClosedResource(t *testing.T) {
 		}
 	}
 }
+
+func TestProbeOmitsRefusedRead(t *testing.T) {
+	t.Parallel()
+	a := newApp(t, true)
+	a.doc.Reads = []model.ReadOp{{Name: "preview", Required: []string{"title"}}}
+	a.deny[model.OpPatch] = true
+	id := a.id["da"]
+	d, err := engine.Probe(as(t, "alice"), a.store, a.doc, id, func(string, model.Record) []model.Op { return []model.Op{"preview"} })
+	if err != nil || !d.Has("doc", id, "preview") {
+		t.Errorf("preview: denied %t, error %v", d.Has("doc", id, "preview"), err)
+	}
+}

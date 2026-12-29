@@ -280,7 +280,7 @@ export async function signOut(page: Page): Promise<void> {
 }
 
 /** Makes an API key of the person's, as a program of theirs does, and gives its id. */
-async function keyOf(page: Page, who: Person): Promise<string> {
+export async function keyOf(page: Page, who: Person): Promise<string> {
   const login = await page.request.post('/auth/login', { data: { email: who.email, password: PASSWORD } })
   const { access_token: token } = (await login.json()) as { readonly access_token: string }
   const made = await page.request.post('/api_keys', {
@@ -364,7 +364,7 @@ export const RECORDS: readonly Screen[] = [
 ]
 
 /** The address of an application that asks to act for the person: the client of the application itself, or another one, which asks for more (examples/identity/web_test.go adds both). */
-function application(client = 'notes', scope = 'openid'): string {
+export function application(client = 'notes', scope = 'openid'): string {
   const challenge = createHash('sha256').update(randomUUID()).digest('base64url')
   const asked = { response_type: 'code', client_id: client, redirect_uri: 'http://localhost:3000/callback', scope, state: 's', code_challenge: challenge, code_challenge_method: 'S256' }
   return `/authorize?${new URLSearchParams(asked).toString()}`

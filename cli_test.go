@@ -225,10 +225,10 @@ func TestWithIdleInTransactionTimeoutReachesEveryTransaction(t *testing.T) {
 			ctx := app.carry(context.Background())
 			const q = `SELECT extract(epoch FROM current_setting('idle_in_transaction_session_timeout')::interval)::float8`
 			var inSerializable, inDo float64
-			if err := Serializable(ctx, pool, func(tx pgx.Tx) error { return tx.QueryRow(ctx, q).Scan(&inSerializable) }); err != nil {
+			if err := serializable(ctx, pool, func(tx pgx.Tx) error { return tx.QueryRow(ctx, q).Scan(&inSerializable) }); err != nil {
 				t.Fatal(err)
 			}
-			if err := Do(ctx, As(Principal{Actor: "ann", Kind: KindPerson}), func(tx Tx) error { return tx.SQL().QueryRow(ctx, q).Scan(&inDo) }); err != nil {
+			if err := Do(ctx, As(Principal{Actor: "ann", Kind: KindPerson}), func(tx Tx) error { return tx.raw.QueryRow(ctx, q).Scan(&inDo) }); err != nil {
 				t.Fatal(err)
 			}
 			if inSerializable != c.want || inDo != c.want {
@@ -1006,7 +1006,7 @@ func TestMigrateDiffThenCheckThenLint(t *testing.T) {
 	if code, out, _ := do(t, g, both, "migrate", "diff", "-dir", dir, "again"); code != 0 || strings.TrimSpace(out) != "no changes" {
 		t.Errorf("diff again: %d %q", code, out)
 	}
-	if code, out, _ := do(t, g, both, "migrate", "lint", "-dir", dir); code != 0 || out != "" {
+	if code, out, _ := do(t, g, both, "migrate", "lint", "-dir", dir); code != 0 || out != "z0: lint does not read a DO block or a function body.\n" {
 		t.Errorf("lint of the first file: %d %q", code, out)
 	}
 	// the declarations lose a resource: check fails, and the migration that drops its table is destructive
@@ -1821,12 +1821,12 @@ func TestStartProbeSkipsAnAppWithAuthBecauseNoUserNeverReachesARule(t *testing.T
 func TestStartProbeIsNotRunByNewNorByStdioMCP(t *testing.T) {
 	t.Parallel()
 	var ne syncBuffer
-	a, err := newApp(context.Background(), resourcesOf(t, ProbeOpen{}), envOf(), &ne, newConfig(append(allowAllSeed([]Interface{ProbeOpen{}}), pgStore(t, []Interface{ProbeOpen{}}, allowAllSeed([]Interface{ProbeOpen{}})...))))
+	a, err := newApp(context.Background(), resourcesOf(t, ProbeOpen{}), envOf(), &ne, newConfig(append(allowAllSeed([]Interface{ProbeOpen{}}), startNoteStore(t, []Interface{ProbeOpen{}}, allowAllSeed([]Interface{ProbeOpen{}})...))))
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer a.Close()
-	if ne.String() != coreNote {
+	if ne.String() != expectedCoreNote() {
 		t.Errorf("New printed more than core's closed note: %q", ne.String())
 	}
 	for env, want := range map[string]int{"": 1, "alice": 0} {
@@ -1952,5 +1952,32 @@ func TestStartProbeSeesARowOnTheRecordAsAScope(t *testing.T) {
 	code, out, errs := serveOf(t, pgEnv(t, schemas, "Z0_LISTEN", off), schemas)
 	if code != 2 || out != "" || !strings.Contains(errs, "(rule of probe_record: create)") {
 		t.Errorf("a table that allows a create by the record: %d %q %q", code, out, errs)
+	}
+}
+
+func TestLintNotesApplicationDataAndRefusesSignInData(t *testing.T) {
+	t.Parallel()
+	dir, g := t.TempDir(), envOf("Z0_DEV_DATABASE_URL", scratch(t))
+	for _, c := range []struct {
+		sql, says string
+		exit      int
+	}{
+		{"CREATE TABLE widgets(n int);\nUPDATE widgets SET n=1;", "Z0102 UPDATE on widgets", 0},
+		{"CREATE TABLE widgets(n int);\nUPDATE widgets SET n=1; DELETE FROM z0_files;", "Z0103 DELETE on z0_files", 1},
+		{"CREATE TABLE users(department text); UPDATE users SET department='x';", "Z0102 UPDATE on users", 0},
+		{"CREATE TABLE sailors(department text, version int, updated_at timestamp, updated_by text); UPDATE sailors SET department='x', version=version+1, updated_at=now(), updated_by='a';", "Z0102 UPDATE on sailors", 0},
+		{"CREATE TABLE sailors(n text); UPDATE sailors SET n='x';", "Z0103 UPDATE on sailors", 1},
+		{"DO $$BEGIN NULL; END$$;", "does not read a DO block or a function body", 0},
+	} {
+		if err := os.WriteFile(filepath.Join(dir, "001_data.sql"), []byte(c.sql), 0600); err != nil {
+			t.Fatal(err)
+		}
+		if code, _, errs := do(t, g, []Interface{Order{}}, "migrate", "hash", "-dir", dir); code != 0 {
+			t.Fatal(errs)
+		}
+		code, out, errs := do2(t, g, []Interface{Claim{}}, []Option{crew(nil)}, "migrate", "lint", "-dir", dir)
+		if code != c.exit || !strings.Contains(out, c.says) || strings.Contains(c.sql, "UPDATE widgets") && !strings.Contains(out, "001_data.sql:2 Z0102 UPDATE on widgets") {
+			t.Errorf("%s: %d %s %s", c.sql, code, out, errs)
+		}
 	}
 }

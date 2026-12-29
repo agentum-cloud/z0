@@ -33,5 +33,10 @@ func Schemas(id *identity.Identity) []z0.Interface { return slices.Concat(All, i
 // Plugins(id, send)...).
 func Plugins(id *identity.Identity, send mail.Transport) []z0.Option {
 	_, mailPlugin := mail.New(send)
-	return []z0.Option{id.Plugin(), audit.Plugin(audit.Of(All)), settings.Plugin(), mailPlugin, finance.Plugin(), ops.Plugin()}
+	return []z0.Option{id.Plugin(), audit.Plugin(audit.Of(Audited())), settings.Plugin(), mailPlugin, finance.Plugin(), ops.Plugin()}
+}
+
+// Audited lists the ERP records and the people, clients and settings that affect access.
+func Audited() []z0.Interface {
+	return append(slices.Clone(All), identity.User{}, identity.OAuthClient{}, settings.Setting{})
 }

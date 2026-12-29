@@ -21,6 +21,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // Passkeys. A passkey is a credential and a factor: a person registers one with their own fresh
@@ -242,7 +243,7 @@ func (m *Identity) optionsFor(w http.ResponseWriter, r *http.Request, p z0.Princ
 	var email string
 	var exclude []map[string]any
 	if done, _ := m.callerTx(w, r, c, true, passkeyWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
-		tx := dtx.SQL()
+		tx := platform.SQL(dtx)
 		email, exclude = "", nil
 		if e := lockUser(ctx, tx, c.id); e != nil {
 			return nil, e
@@ -382,7 +383,7 @@ func (m *Identity) registerPasskey(w http.ResponseWriter, r *http.Request, p z0.
 	var id string
 	var codes []string
 	done, refused := m.callerTell(w, r, c, true, passkeyWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow, tell func(Message) error) (*factorNo, error) {
-		tx := dtx.SQL()
+		tx := platform.SQL(dtx)
 		id = ""
 		if e := lockUser(ctx, tx, c.id); e != nil {
 			return nil, e
@@ -552,7 +553,7 @@ func decodeAssertion(in assertionIn) (a assertion, ok bool) {
 //
 // Law: Passkey.asserts_own_user
 func (m *Identity) passkeyFactor(ctx context.Context, dtx z0.Tx, a assertion, bound, user string) (who string, ok bool, err error) {
-	tx := dtx.SQL()
+	tx := platform.SQL(dtx)
 	var rp string
 	var live bool
 	// Law: Passkey.challenge_once_pruned
@@ -742,7 +743,7 @@ func (m *Identity) passkeySubmit(second bool) http.HandlerFunc {
 func (m *Identity) passkeyRemoved(ctx context.Context, e z0.Event) error {
 	return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		var email string
-		switch err := dtx.SQL().QueryRow(ctx, `SELECT u.email FROM passkeys p JOIN users u ON u.id = p.user_id WHERE p.id = $1 AND p.deleted_at IS NOT NULL AND u.deleted_at IS NULL`,
+		switch err := platform.SQL(dtx).QueryRow(ctx, `SELECT u.email FROM passkeys p JOIN users u ON u.id = p.user_id WHERE p.id = $1 AND p.deleted_at IS NOT NULL AND u.deleted_at IS NULL`,
 			e.RecordID).Scan(&email); {
 		case errors.Is(err, pgx.ErrNoRows):
 			return nil

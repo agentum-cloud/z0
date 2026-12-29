@@ -648,7 +648,12 @@ func purgeKeys(ctx context.Context, s model.Store, rs []model.Resource, period t
 			if f := tune.of().purgeStore.Load(); f != nil {
 				purge = *f
 			}
-			if _, err := purge(ctx, s, time.Now().Add(-rest.KeyTTL)); err != nil && ctx.Err() == nil {
+			before := time.Now().Add(-rest.KeyTTL)
+			_, err := purge(ctx, s, before)
+			if st, ok := s.(*postgres.Store); ok && st.Protected() && err == nil {
+				_, err = purge(ctx, st.Control(), before)
+			}
+			if err != nil && ctx.Err() == nil {
 				_, _ = fmt.Fprintln(stderr, "z0: purging the Idempotency-Keys:", err)
 			}
 			if _, err := engine.PurgePending(ctx, s, rs, time.Now()); err != nil && ctx.Err() == nil { // the pending keys whose 24 hours passed
@@ -734,7 +739,14 @@ func checkedStore(ctx context.Context, rs []model.Resource, getenv func(string) 
 	}
 	cctx, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
-	if err := checkSchema(cctx, pool, rs, c.extra(rs), c.sql, warn, stderr); err != nil {
+	ctl, closeCtl, err := databasePair(cctx, pool, getenv, c)
+	if err != nil {
+		closePool()
+		return nil, nil, nil, err
+	}
+	closeBusiness := closePool
+	closePool = func() { closeCtl(); closeBusiness() }
+	if err := checkSchema(cctx, pool, rs, c.extra(rs), c.sql, warn, stderr, ctl != nil); err != nil {
 		closePool()
 		return nil, nil, nil, err
 	}
@@ -744,6 +756,10 @@ func checkedStore(ctx context.Context, rs []model.Resource, getenv func(string) 
 		closePool()
 		return nil, nil, nil, err
 	}
+	if ctl == nil {
+		_, _ = fmt.Fprintln(stderr, "z0: warning: "+singleLogin)
+	}
+	s.Protect(ctl)
 	s.Keys = c.keys
 	return s, pool, closePool, nil
 }
@@ -824,12 +840,15 @@ func leave(s *postgres.Store, stderr io.Writer) {
 
 // checkSchema reads the database and compares it to the declarations and to the plugins' SQL files (sqls). What would make a request fail is an
 // error, unless warn says to go on; the rest is a line on stderr.
-func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra []model.Table, sqls []migrate.Raw, warn bool, stderr io.Writer) error {
+func checkSchema(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, extra []model.Table, sqls []migrate.Raw, warn bool, stderr io.Writer, protected bool) error {
 	blocking, others, err := schemaDrift(ctx, pool, rs, extra, sqls, warn)
 	if err != nil {
 		return err
 	}
 	for _, d := range others {
+		if protected && d.Kind == migrate.ColumnExtra && d.Name == "control" && (d.Table == "approval_requests" || d.Table == "z0_idempotency") {
+			continue
+		}
 		_, _ = fmt.Fprintln(stderr, "z0: warning:", d.Text)
 	}
 	if anyUnsealed(others) {

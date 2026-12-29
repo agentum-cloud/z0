@@ -6,6 +6,7 @@ package audit_test
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
@@ -119,7 +121,7 @@ func TestRewrapLeavesNoAuditRow(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rotated, err := z0.New(own, audit.Plugin(), z0.WithPool(g.pool), platformtest.Fixture(seed), z0.WithKeyEncryptionKey(kekB, kekA), z0.WithAuth(aud, verify(all), "https://idp.test"))
+	rotated, err := z0.New(own, audit.Plugin(), platformtest.Pools(g.pool), platformtest.Fixture(seed), z0.WithKeyEncryptionKey(kekB, kekA), z0.WithAuth(aud, verify(all), "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -192,25 +194,38 @@ func newRigOf(t *testing.T, of []z0.Interface, tables string, seed []byte, off [
 	if err != nil {
 		t.Fatal(err)
 	}
-	trail, err := audit.SQL(schemas, off...)
+	sql := audit.SQL
+	if platformtest.Protected() {
+		sql = audit.BusinessSQL
+	}
+	trail, err := sql(schemas, off...)
 	if err != nil {
 		t.Fatal(err)
 	}
 	// A copy of a template built once per DDL list, under a name of its own: the copy's statistics start at zero (they are kept per
 	// database), so the index builds of the DDL count no scan of audits here, and parallel rigs never pick one name.
-	pool, err := pgxpool.New(ctx, pgtest.FromDDL(t, string(ddl)+tables+trail))
-	if err != nil {
-		t.Fatal(err)
+	var pool *pgxpool.Pool
+	if platformtest.Protected() {
+		core, err := audit.SQL(nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		pool, _ = platformtest.Split(t, string(ddl)+"\n-- z0:platform\n"+core+"\n-- z0:business\n"+tables+trail, nil)
+	} else {
+		pool, err = pgxpool.New(ctx, pgtest.FromDDL(t, string(ddl)+tables+trail))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(pool.Close)
 	}
-	t.Cleanup(pool.Close)
-	if _, err := pool.Exec(ctx, `SELECT pg_stat_reset_single_table_counters('audits'::regclass)`); err != nil {
+	if _, err := platformtest.FixtureDB(t, pool).Exec(ctx, `SELECT pg_stat_reset_single_table_counters('audits'::regclass)`); err != nil {
 		t.Fatal(err)
 	}
 	all, err := z0.Scopes(schemas)
 	if err != nil {
 		t.Fatal(err)
 	}
-	app, err := z0.New(of, append(append([]z0.Option{audit.Plugin()}, z0.WithPool(pool), platformtest.Fixture(seed), z0.WithKeyEncryptionKey(kekA),
+	app, err := z0.New(of, append(append([]z0.Option{audit.Plugin()}, platformtest.Pools(pool), platformtest.Fixture(seed), z0.WithKeyEncryptionKey(kekA),
 		z0.WithAuth(aud, verify(append(all, "routes:copy_note")), "https://idp.test")), more...)...) // the scope of the route of sight_test.go
 	if err != nil {
 		t.Fatal(err)
@@ -378,14 +393,18 @@ func TestAStaleSecretFlagKeepsNoValue(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test replaces a trigger
 	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
-	trail, err := audit.SQL(schemas)
+	makeTrail := audit.SQL
+	if platformtest.Protected() {
+		makeTrail = audit.BusinessSQL
+	}
+	trail, err := makeTrail(schemas)
 	if err != nil {
 		t.Fatal(err)
 	}
 	if strings.Contains(trail, `"pin"`) || !strings.Contains(trail, `"memo"`) {
 		t.Fatal(`the trail lists pin, or has no "memo" to make it stale beside`)
 	}
-	if _, err := g.pool.Exec(t.Context(), strings.ReplaceAll(trail, `"memo"`, `"memo","pin"`)); err != nil {
+	if _, err := platformtest.Migrator(t, g.pool).Exec(t.Context(), strings.ReplaceAll(trail, `"memo"`, `"memo","pin"`)); err != nil {
 		t.Fatal(err)
 	}
 	id := g.create("/notes", `{"title":"a","pin":"1234"}`)
@@ -646,7 +665,7 @@ func TestTheRowOfTheOwnersIsADraftWhereTheModuleWasBefore(t *testing.T) {
 		p.Kind, p.Claims = z0.KindPerson, map[string]any{"token_kind": "access"}
 		return p, err
 	}
-	now, err := z0.New(own, audit.Plugin(), z0.WithPool(g.pool), z0.WithKeyEncryptionKey(kekA), z0.WithAuth(aud, person, "https://idp.test"))
+	now, err := z0.New(own, audit.Plugin(), platformtest.Pools(g.pool), z0.WithKeyEncryptionKey(kekA), z0.WithAuth(aud, person, "https://idp.test"))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -669,6 +688,102 @@ func TestTheRowOfTheOwnersIsADraftWhereTheModuleWasBefore(t *testing.T) {
 	for who, want := range map[string]int{"olga": 200, "bob": 403} {
 		if c, b := g.askAs(who, "GET", "/audits", ""); c != want {
 			t.Errorf("%s lists the trail then: %d %s, want %d", who, c, b, want)
+		}
+	}
+}
+
+// Law: Duties.closed_trail
+func TestProtectedTrailIsInvoker(t *testing.T) {
+	if !platformtest.Protected() {
+		t.Skip("requires separate database logins")
+	}
+	t.Parallel()
+	g := newRig(t, coreOpen())
+	d := g.made("/decisions", `{"name":"gone"}`)
+	if code, body := g.send("DELETE", "/decisions/"+d.ID, `"1"`); code != 204 {
+		t.Fatalf("delete rule: %d %s", code, body)
+	}
+	if code, body := g.send("POST", "/decisions/"+d.ID+"/erase", `"2"`); code != 204 {
+		t.Fatalf("erase rule: %d %s", code, body)
+	}
+	rows := resourceRows(t, g, "decision", d.ID)
+	if len(rows) != 3 || rows[2].Op != "erase" || strings.Contains(strings.Join(allChanges(rows), " "), "gone") {
+		t.Fatalf("rule after erase: %+v", rows)
+	}
+	// Law: Duties.migrator_closed_entry
+	if _, err := platformtest.Migrator(t, g.pool).Exec(t.Context(), `UPDATE public.audits SET changes='{"forged":true}'`); err != nil {
+		t.Fatal(err)
+	}
+	if got := resourceRows(t, g, "decision", d.ID); len(got) != len(rows) || !slices.Equal(allChanges(got), allChanges(rows)) {
+		t.Fatal("migration changed a closed entry", got)
+	}
+	// A migrator may attach the function to its own table and forge the arguments.
+	// Law: Duties.invoker
+	ctx := t.Context()
+	if _, err := platformtest.Migrator(t, g.pool).Exec(ctx, `CREATE TABLE public.impostor(id uuid, version bigint);
+ CREATE TRIGGER forged AFTER INSERT ON public.impostor FOR EACH ROW EXECUTE FUNCTION public.z0_audit('decision','[]')`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`INSERT INTO public.impostor VALUES(gen_random_uuid(),1)`,
+		`INSERT INTO public.audits(id,version,created_at,updated_at,resource,record_id,record_version,op,changes) VALUES(gen_random_uuid(),1,now(),now(),'decision','x',1,'create','{}')`,
+		`UPDATE public.audits SET resource='note'`, `DELETE FROM public.audits`,
+	} {
+		_, err := g.pool.Exec(ctx, q)
+		if e, ok := errors.AsType[*pgconn.PgError](err); !ok || e.Code != "42501" {
+			t.Errorf("expected permission denial for %s: %v", q, err)
+		}
+	}
+	if tag, err := g.pool.Exec(ctx, `UPDATE public.audits SET changes='{}' WHERE resource='decision'`); err != nil || tag.RowsAffected() != 0 {
+		t.Fatal(tag, err)
+	}
+	if _, err := platformtest.FixtureDB(t, g.pool).Exec(t.Context(), `ALTER FUNCTION public.z0_audit() SECURITY DEFINER`); err != nil {
+		t.Fatal(err)
+	}
+	a, err := z0.New(own, audit.Plugin(), platformtest.Pools(g.pool), z0.WithKeyEncryptionKey(kekA), z0.WithAuth(aud, verify(nil), "https://idp.test"))
+	if err == nil {
+		a.Close()
+		t.Error("accepted a definer trigger")
+	} else if !strings.Contains(err.Error(), "z0_audit") {
+		t.Fatal(err)
+	}
+}
+
+// A migration keeps the same masked entry as unannounced business SQL.
+// Law: Duties.migration_trail
+func TestMigrationKeepsTheBusinessTrail(t *testing.T) {
+	t.Parallel()
+	if !platformtest.Protected() {
+		t.Skip("requires separate database logins")
+	}
+	g := newRig(t, seedOf(table("note", allowAll), table("audit", allowAll)))
+	id := g.create("/notes", `{"title":"before"}`)
+	ctx := t.Context()
+	m := platformtest.Migrator(t, g.pool)
+	if _, err := m.Exec(ctx, "UPDATE public.notes SET body='migration' WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+	rs := g.trail("note")
+	if len(rs) != 2 || rs[1].Op != "update" || !changed(rs[1].Changes["body"]) {
+		t.Fatalf("missing migration entry: %+v", rs)
+	}
+	// No SELECT is needed to mask all the business entries.
+	if tag, err := m.Exec(ctx, `UPDATE public.audits SET changes='{}'`); err != nil || tag.RowsAffected() != 2 {
+		t.Fatal(tag, err)
+	}
+	// Law: Duties.migrator_closed_entry
+	for _, sql := range []string{
+		"SELECT * FROM public.audits",
+		"DELETE FROM public.audits",
+		"UPDATE public.audits SET resource='note'",
+		`INSERT INTO public.audits(id,version,created_at,updated_at,resource,record_id,record_version,op,changes) VALUES(gen_random_uuid(),1,now(),now(),'decision','x',1,'create','{}')`,
+		`CREATE TABLE public.forge(id uuid,version bigint);
+ CREATE TRIGGER forged AFTER INSERT ON public.forge FOR EACH ROW EXECUTE FUNCTION public.z0_audit('decision','[]');
+ INSERT INTO public.forge VALUES(gen_random_uuid(),1)`,
+	} {
+		_, err := m.Exec(ctx, sql)
+		if e, ok := errors.AsType[*pgconn.PgError](err); !ok || e.Code != "42501" {
+			t.Errorf("%s: %v, want permission denied", sql, err)
 		}
 	}
 }

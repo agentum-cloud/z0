@@ -8,6 +8,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"log/slog"
 	"net/http"
 	"strings"
@@ -451,7 +452,7 @@ func TestGO2AnAppHookThatSkipsTheModulesKeepsTheLastOwner(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.pool.Exec(ctx, `INSERT INTO z0_owner (id, owners, owners_key, at, ids) VALUES (gen_random_uuid(), 'ann', 'go2-app-hook', clock_timestamp(), $1)`, `["`+ann.ID+`"]`); err != nil {
+	if _, err := platformtest.FixtureDB(t, r.pool).Exec(ctx, `INSERT INTO z0_owner (id, owners, owners_key, at, ids) VALUES (gen_random_uuid(), 'ann', 'go2-app-hook', clock_timestamp(), $1)`, `["`+ann.ID+`"]`); err != nil {
 		t.Fatal(err) // the set in force is ann
 	}
 	tok := "p-" + bob.ID
@@ -487,7 +488,7 @@ func TestD2TheLastOwnerIsNeverMadeANonPerson(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := r.pool.Exec(ctx, `INSERT INTO z0_owner (id, owners, owners_key, at, ids) VALUES (gen_random_uuid(), 'ann', 'd2-kind', clock_timestamp(), $1)`, `["`+ann.ID+`"]`); err != nil {
+	if _, err := platformtest.FixtureDB(t, r.pool).Exec(ctx, `INSERT INTO z0_owner (id, owners, owners_key, at, ids) VALUES (gen_random_uuid(), 'ann', 'd2-kind', clock_timestamp(), $1)`, `["`+ann.ID+`"]`); err != nil {
 		t.Fatal(err)
 	}
 	_, err = r.pool.Exec(ctx, `UPDATE users SET person = false WHERE id = $1`, ann.ID)
@@ -534,7 +535,8 @@ func TestGO3RacesOfTheLastOwnersCommitOne(t *testing.T) {
 		verifiedLogin(t, d, d.tokRig, email)
 		heir := liveID(t, d.pool, email)
 		t.Setenv("Z0_OWNER", email) //testhygiene:ok the owners come from Z0_OWNER alone, by design (the deploy declares them, no option)
-		hold, err := d.pool.Begin(ctx)
+		monitor := platformtest.FixtureDB(t, d.pool)
+		hold, err := monitor.Begin(ctx)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -545,9 +547,21 @@ func TestGO3RacesOfTheLastOwnersCommitOne(t *testing.T) {
 		var started error
 		var wg sync.WaitGroup
 		wg.Go(func() { _, started = d.launch(t) })
-		identity.WaitForLocks(t, d.pool, 1) // the declaration waits inside its transaction
+		identity.WaitForLocks(t, monitor, 1) // the declaration waits inside its transaction
+		if d.control != nil {
+			// The protected start has already locked this person. The disable must wait for it.
+			var status int
+			wg.Go(func() { status, _ = userAct(t, d.tokRig, carolTok, heir, "disable") })
+			identity.WaitForLocks(t, monitor, 2)
+			_ = hold.Rollback(ctx)
+			wg.Wait()
+			if started != nil || status != 409 {
+				t.Fatalf("declaration %v, disable %d", started, status)
+			}
+			continue
+		}
 		disabled, out := userAct(t, d.tokRig, carolTok, heir, "disable")
-		identity.WaitForLocks(t, d.pool, 1) // the clash: the disable committed while the declaration's transaction was open
+		identity.WaitForLocks(t, monitor, 1) // the clash: the disable committed while the declaration's transaction was open
 		_ = hold.Rollback(ctx)
 		wg.Wait()
 		if disabled != 200 || started == nil {

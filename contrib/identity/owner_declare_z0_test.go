@@ -70,12 +70,16 @@ func (d *deployRig) start(t *testing.T, owners string) (*tokRig, error) {
 
 // launch starts an app on the database of d with the Z0_OWNER now set; safe to call from several goroutines.
 func (d *deployRig) launch(t *testing.T) (*tokRig, error) {
-	app, err := identity.NewApp(append(d.m.Resources(), Note{}), append(append([]z0.Option{d.m.Plugin()}, z0.WithPool(d.pool), z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
+	pools := z0.WithPool(d.pool)
+	if d.control != nil {
+		pools = z0.WithPools(d.pool, d.control)
+	}
+	app, err := identity.NewApp(append(d.m.Resources(), Note{}), append(append([]z0.Option{d.m.Plugin()}, pools, z0.WithAuth(resource, withOwner(d.m.Verify), d.m.Issuer())), d.options()...)...)
 	if err != nil {
 		return nil, err
 	}
 	identity.AtEnd(t, app.Close)
-	r := &tokRig{pool: d.pool, m: d.m, app: app, srv: httptest.NewServer(app)}
+	r := &tokRig{pool: d.pool, control: d.control, m: d.m, app: app, srv: httptest.NewServer(app)}
 	identity.AtEnd(t, r.srv.Close)
 	return r, nil
 }
@@ -463,6 +467,9 @@ func TestInitOwnerIsTheDeclaration(t *testing.T) {
 	d := newDeploy(t, "")
 	child := exec.Command(os.Args[0], "-test.run=^TestInitOwnerIsTheDeclaration$")
 	child.Env = append(os.Environ(), "Z0_TEST_INIT_DB="+d.pool.Config().ConnConfig.Database, "Z0_TEST_INIT_URL="+d.pool.Config().ConnString())
+	if d.control != nil {
+		child.Env = append(child.Env, "Z0_CONTROL_DATABASE_URL="+d.control.Config().ConnString())
+	}
 	out, err := child.CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "ann@example.com declared") {
 		t.Fatalf("init --owner: %v %s", err, out)

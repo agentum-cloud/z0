@@ -21,6 +21,7 @@ import (
 	"golang.org/x/net/idna"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 const (
@@ -657,7 +658,7 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 	who.Kind = consentKind(c, bs.kind)
 	op := z0.OpCreate
 	err := z0.Do(ctx, z0.AsHandlerFor(m.self, who), func(tx z0.Tx) error {
-		live, ok, err := browserLive(tx.Context(), tx.SQL(), bs.digest, m.idle(tx.Context()))
+		live, ok, err := browserLive(tx.Context(), platform.SQL(tx), bs.digest, m.idle(tx.Context()))
 		switch {
 		case err != nil:
 			return err
@@ -669,7 +670,7 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 		// SERIALIZABLE (it reads the target, the drop reads the grants) and runs again, finding the client gone: never a grant without its client
 		// Law: Reference.step_preserves
 		// The control, the same pair below SERIALIZABLE: Reference.write_skew_breaks_inv.
-		cl, found, err := m.client(tx.Context(), tx.SQL(), clientID)
+		cl, found, err := m.client(tx.Context(), platform.SQL(tx), clientID)
 		switch {
 		case err != nil:
 			return err
@@ -689,7 +690,7 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 		}
 		if c.shown != nil { // the yes is to the page that was shown, with the addresses and the scopes the client had then
 			var mark string
-			if err := tx.SQL().QueryRow(tx.Context(), shownMark, clientID).Scan(&mark); err != nil {
+			if err := platform.SQL(tx).QueryRow(tx.Context(), shownMark, clientID).Scan(&mark); err != nil {
 				return err
 			}
 			if mark != *c.shown {
@@ -697,7 +698,7 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 			}
 		}
 		var at bool // a create or a widen at or below the client's mark: refused, as at the cut
-		if err := tx.SQL().QueryRow(tx.Context(), consentAtMark, z0.At(tx.Context()), clientID).Scan(&at); err != nil {
+		if err := platform.SQL(tx).QueryRow(tx.Context(), consentAtMark, z0.At(tx.Context()), clientID).Scan(&at); err != nil {
 			return err
 		}
 		if at {
@@ -706,7 +707,7 @@ func (m *Identity) writeGrant(ctx context.Context, bs bsession, c client, scopes
 		var gid, gs string
 		var stale bool
 		// the live grant, never a deleted one: a cut deleted every grant of before, so a consent after it makes a new row
-		switch err := tx.SQL().QueryRow(tx.Context(), liveOrStale, actor, clientID, audience).Scan(&gid, &gs, &stale); {
+		switch err := platform.SQL(tx).QueryRow(tx.Context(), liveOrStale, actor, clientID, audience).Scan(&gid, &gs, &stale); {
 		case errors.Is(err, pgx.ErrNoRows):
 			gid, gs = "", ""
 		case err != nil:
@@ -774,15 +775,22 @@ func (m *Identity) recordScopes(c client, stored, asked []string) []string {
 // askedScopes is what the consent page names: the scopes of the request, and, when the kind a token would have now rises above the kind the
 // live grant of the resource was consented at, the scopes of the grant too (the ones the client may still have): the higher kind is given to
 // all of them or to none, never to scopes the user only consented to at the lower kind.
-func (m *Identity) askedScopes(ctx context.Context, bs bsession, c client, scopes, aud []string) ([]string, error) {
+func (m *Identity) askedScopes(ctx context.Context, bs bsession, c client, scopes, aud []string) (asked, held []string, err error) {
 	g, found, err := liveGrant(ctx, m.pool, bs.actor, c.id, byAudience, strings.Join(aud, " "))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	if kind := consentKind(c, bs.kind); !found || z0.NarrowKind(kind, z0.ParseKind(g.kind)) == kind {
-		return m.keptScopes(c, scopes), nil // only what a code could carry: a client narrowed since the request is not asked for what it lost
+	asked = m.keptScopes(c, scopes)
+	if found {
+		previous := m.keptScopes(c, strings.Fields(g.scopes))
+		if kind := consentKind(c, bs.kind); z0.NarrowKind(kind, z0.ParseKind(g.kind)) != kind {
+			asked = m.recordScopes(c, previous, scopes)
+		}
+		if m.allowed(ctx, z0.Request{RequireFields: []string{"scopes", "audience", "client_id"}, Resource: "oauth_grant", Op: z0.OpGet, Old: map[string]any{"id": g.id}}, m.who(bs)) == nil {
+			held = previous
+		}
 	}
-	return m.recordScopes(c, strings.Fields(g.scopes), scopes), nil
+	return asked, held, nil
 }
 
 // RevokeGrant withdraws the grants of a user for a client, the one of each resource, and revokes every family hung on them (the code, the access and the refresh tokens
@@ -949,7 +957,7 @@ func (m *Identity) showConsent(w http.ResponseWriter, r *http.Request, id string
 		m.errorPage(w, http.StatusBadRequest, "this request has expired or is not valid: start again from the application")
 		return
 	}
-	scopes, err := m.askedScopes(r.Context(), bs, c, a.scopes, a.audience) // a raised kind asks about the scopes consented to before too
+	scopes, held, err := m.askedScopes(r.Context(), bs, c, a.scopes, a.audience) // a raised kind asks about the scopes consented to before too
 	if err != nil {
 		m.busyPage(w, err)
 		return
@@ -962,8 +970,15 @@ func (m *Identity) showConsent(w http.ResponseWriter, r *http.Request, id string
 	default:
 		acts = "use your account in " + m.appName()
 	}
-	says, names := m.inWords(r.Context(), m.who(bs), map[string]bool{}, scopes)
-	m.page(w, r, Page{Name: "consent", Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: acts, Scopes: says, Names: names, Limit: m.limitWords(r.Context(), bs, scopes), Reaches: slices.ContainsFunc(scopes, func(s string) bool { return scopeWords[s] == "" }), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)), Mark: mark,
+	may := map[string]bool{}
+	says, names := m.inWords(r.Context(), m.who(bs), may, scopes)
+	var before, adding string
+	if len(held) > 0 {
+		before = m.namedScopes(r.Context(), m.who(bs), may, held)
+		added := slices.DeleteFunc(slices.Clone(scopes), func(s string) bool { return slices.Contains(held, s) })
+		adding = m.namedScopes(r.Context(), m.who(bs), may, added)
+	}
+	m.page(w, r, Page{Name: "consent", Held: before, Adding: adding, Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: acts, Scopes: says, Names: names, Limit: m.limitWords(r.Context(), bs, scopes), Reaches: slices.ContainsFunc(scopes, func(s string) bool { return scopeWords[s] == "" }), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)), Mark: mark,
 		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: !added, LocalOnly: localOnly(c.redirects)})
 }
 

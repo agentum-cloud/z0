@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // maxBody is the largest body of a form, a page post, and of login, signup and invitations/accept (readCapped); another JSON route's body is
@@ -142,7 +143,7 @@ func (m *Identity) signUp(w http.ResponseWriter, r *http.Request, s signupIn) {
 			if e := spendProof(tx, pr); e != nil {
 				return e
 			}
-			if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM login_identities WHERE issuer = $1 AND subject = $2 AND deleted_at IS NULL)`, pr.iss, pr.sub).Scan(&linked); e != nil {
+			if e := platform.SQL(tx).QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM login_identities WHERE issuer = $1 AND subject = $2 AND deleted_at IS NULL)`, pr.iss, pr.sub).Scan(&linked); e != nil {
 				return e
 			}
 		}
@@ -161,7 +162,7 @@ func (m *Identity) signUp(w http.ResponseWriter, r *http.Request, s signupIn) {
 		if made && pr.sub != "" {
 			issuer, subject = &pr.iss, &pr.sub
 		}
-		e := tx.SQL().QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds(), z0.At(tx.Context()), issuer, subject).Scan(&to)
+		e := platform.SQL(tx).QueryRow(tx.Context(), signupSQL, id, hash, made, ch.id, ch.digest, key, ch.ttl.Seconds(), z0.At(tx.Context()), issuer, subject).Scan(&to)
 		if errors.Is(e, pgx.ErrNoRows) { // a linked pair made no user: the challenge is dead and nothing is mailed
 			return nil
 		}

@@ -1481,6 +1481,7 @@ func TestWithHandlerNameIsRefused(t *testing.T) {
 	t.Parallel()
 	nop := func(context.Context, http.Handler, Event) error { return nil }
 	for name, hs := range map[string][]Handler{
+		"app":       {{Name: "application", Func: nop}},
 		"empty":     {{Func: nop}},
 		"upper":     {{Name: "Charge", Func: nop}},
 		"digit":     {{Name: "1a", Func: nop}},
@@ -2104,7 +2105,7 @@ func TestAnActionOfAClosedOutboxIsNotFound(t *testing.T) {
 	t.Parallel()
 	f := obApp(t, apVerify, allowAll())
 	dead := f.row("ghost", "dead")
-	if _, err := f.db.Exec(t.Context(), `UPDATE decisions SET active_version_id = NULL WHERE resource = 'outbox_message'`); err != nil {
+	if _, err := testdb.Fixture(t, f.db).Exec(t.Context(), `UPDATE decisions SET active_version_id = NULL WHERE resource = 'outbox_message'`); err != nil {
 		t.Fatal(err)
 	}
 	code, b := f.do(apAlice, "POST", "/outbox_messages/"+dead+"/retry", "")
@@ -2368,13 +2369,22 @@ func hearAll() Option {
 // answers the app, its config, the pool and what the app wrote on stderr. tune is the test seams of the app (its heartbeat).
 func regApp(t *testing.T, tune *tuning) (*App, config, *pgxpool.Pool, *syncBuffer) {
 	t.Helper()
+
 	pgtest.Own(t) // the test adds a trigger
 	opts := append([]Option{WithAuth(authRes, apVerify, "https://idp.example.com"), hearAll(), withTuning(tune)}, seedTables(append(openTables(), table{outboxMessage{}, allowAll()})...)...)
 	schemas := []Interface{Bare{}}
 	c := newConfig(append([]Option{pgStore(t, schemas, opts...)}, opts...))
-	if _, err := c.pool.Exec(t.Context(), `CREATE FUNCTION no_instance() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+	probe := `CREATE FUNCTION no_instance() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 		IF NOT EXISTS (SELECT 1 FROM z0_outbox_instances) THEN RAISE EXCEPTION 'an outbox row before the first heartbeat'; END IF; RETURN NEW; END $$;
-		CREATE TRIGGER no_instance BEFORE INSERT ON z0_outbox FOR EACH ROW EXECUTE FUNCTION no_instance()`); err != nil {
+		CREATE TRIGGER no_instance BEFORE INSERT ON z0_outbox FOR EACH ROW EXECUTE FUNCTION no_instance()`
+	if testdb.Protected() {
+		// Check the same order from the first heartbeat. A trigger on the closed
+		// outbox would make control run the migrator's code.
+		probe = `CREATE FUNCTION no_message() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
+ IF NOT EXISTS (SELECT FROM z0_outbox_instances) AND EXISTS(SELECT FROM z0_outbox) THEN RAISE EXCEPTION 'an outbox row before the first heartbeat'; END IF; RETURN NEW; END $$;
+ CREATE TRIGGER no_message BEFORE INSERT ON z0_outbox_instances FOR EACH ROW EXECUTE FUNCTION no_message()`
+	}
+	if _, err := testdb.Migrator(t, c.pool).Exec(t.Context(), probe); err != nil {
 		t.Fatal(err)
 	}
 	rs, err := c.resources(schemas)
@@ -2479,13 +2489,14 @@ func TestCloseLeavesTheRegistry(t *testing.T) {
 // the heartbeat and leaves the registry as Close does, so a process that never served leaves no entry that keeps its handlers' rows for B.
 func TestAStartThatFailsAfterItsFirstHeartbeatLeaves(t *testing.T) {
 	t.Parallel()
+
 	pgtest.Own(t) // the test adds a trigger
 	tune := tuneOf(t)
 	tune.instanceBeat.Set(5 * time.Millisecond)
 	schemas := []Interface{Mug{}}
 	opts := append([]Option{hearAll(), withTuning(tune)}, allowAllSeed(schemas)...)
 	c := newConfig(append([]Option{pgStore(t, schemas, opts...)}, opts...))
-	if _, err := c.pool.Exec(t.Context(), `INSERT INTO mugs (id, version, created_at, updated_at, name, rank) VALUES (gen_random_uuid(), 1, now(), now(), 'old', 1);
+	if _, err := testdb.Migrator(t, c.pool).Exec(t.Context(), `INSERT INTO mugs (id, version, created_at, updated_at, name, rank) VALUES (gen_random_uuid(), 1, now(), now(), 'old', 1);
 		CREATE FUNCTION no_fold() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no fold'; END $$;
 		CREATE TRIGGER no_fold BEFORE UPDATE ON mugs FOR EACH ROW EXECUTE FUNCTION no_fold()`); err != nil {
 		t.Fatal(err)
@@ -2521,7 +2532,7 @@ func TestEveryHeartbeatRunsWithTheAppsIdleTimeout(t *testing.T) {
 	schemas := []Interface{Bare{}}
 	opts := append([]Option{hearAll(), withTuning(tune), WithIdleInTransactionTimeout(7 * time.Second)}, allowAllSeed(schemas)...)
 	c := newConfig(append([]Option{pgStore(t, schemas, opts...)}, opts...))
-	if _, err := c.pool.Exec(t.Context(), `CREATE TABLE beat_idles (n bigserial PRIMARY KEY, idle text NOT NULL);
+	if _, err := testdb.Migrator(t, c.pool).Exec(t.Context(), `CREATE TABLE beat_idles (n bigserial PRIMARY KEY, idle text NOT NULL);
 		CREATE FUNCTION idle_of_beat() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN
 		INSERT INTO beat_idles (idle) VALUES (current_setting('idle_in_transaction_session_timeout')); RETURN NEW; END $$;
 		CREATE TRIGGER idle_of_beat BEFORE INSERT ON z0_outbox_instances FOR EACH ROW EXECUTE FUNCTION idle_of_beat()`); err != nil {

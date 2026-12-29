@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/platform"
+
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/audit"
 )
@@ -14,9 +16,9 @@ import (
 // OrderKey is a Private child of an Order: its module writes it with its own SQL.
 type OrderKey struct{ z0.Schema }
 
-func (OrderKey) Private() bool      { return true }
-func (OrderKey) Fields() []z0.Field { return []z0.Field{z0.String("label").MaxLen(50)} }
-func (OrderKey) Edges() []z0.Edge   { return []z0.Edge{z0.To("order", Order{}).Cascade()} }
+func (OrderKey) Private() platform.Private { return true }
+func (OrderKey) Fields() []z0.Field        { return []z0.Field{z0.String("label").MaxLen(50)} }
+func (OrderKey) Edges() []z0.Edge          { return []z0.Edge{z0.To("order", Order{}).Cascade()} }
 
 // The trail has no trigger on a Private resource's table: neither its module's raw writes nor its parent's cascade leave a row in audits.
 // Law: SetWrite.const_set_once
@@ -34,8 +36,8 @@ func TestTheTrailSkipsAPrivateResource(t *testing.T) {
 // Vault is Private by a method of the pointer.
 type Vault struct{ z0.Schema }
 
-func (*Vault) Private() bool     { return true }
-func (Vault) Fields() []z0.Field { return []z0.Field{z0.String("combination").MaxLen(50)} }
+func (*Vault) Private() platform.Private { return true }
+func (Vault) Fields() []z0.Field         { return []z0.Field{z0.String("combination").MaxLen(50)} }
 
 // A resource is Private however its method is declared and however it is listed, as core takes it: no trigger writes what it holds into the trail.
 func TestTheTrailSkipsAResourceThatIsPrivateByItsPointer(t *testing.T) {

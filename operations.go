@@ -223,6 +223,7 @@ func compactOperation(o Operation) map[string]any {
 	set("from", o.From)
 	if o.Resource != "" {
 		row["resource"] = o.Resource
+		row["scope"] = o.Scope
 	}
 	if o.To != "" {
 		row["to"] = o.To

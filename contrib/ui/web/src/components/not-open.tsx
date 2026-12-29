@@ -5,6 +5,7 @@
 import { Lock } from 'lucide-react'
 import { use } from 'react'
 import { t } from '../i18n'
+import { MeContext } from '../logic/actors'
 import { FactsContext, choiceOfRule } from '../logic/facts'
 import { clip } from '../logic/fields'
 import type { Problem } from '../sdk'
@@ -27,6 +28,7 @@ export function useNotOpen({ status, code, decision }: Problem, list: ListOf | u
 /** `byRule` says that a rule refused, and not the want of one. */
 export function NotOpen({ list: { path, title }, byRule, level = 1 }: { list: ListOf; byRule: boolean; level?: 1 | 2 }) {
   const facts = use(FactsContext)
+  const { lists } = use(MeContext)
   const isHere = (one: { readonly path: string }) => one.path === path
   /** It has a rule in force. Where no rule refused all the same, the app cannot judge by it. Only whoever may write rules is told that there is one. */
   const shut = facts.shut.find(isHere)
@@ -39,9 +41,13 @@ export function NotOpen({ list: { path, title }, byRule, level = 1 }: { list: Li
       level={level}
       action={
         mine === undefined ? undefined : (
-          <Button asChild>
-            <Link to={choiceOfRule(mine.resource)}>{t('closed.choose')}</Link>
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Button asChild>
+              <Link to={choiceOfRule(mine.resource)}>{t('closed.choose')}</Link>
+            </Button>
+            {lists.has('/decisions') && <Button asChild variant="outline"><Link to="/decisions">{t('review.rules')}</Link></Button>}
+            {lists.has('/flows') && <Button asChild variant="outline"><Link to="/flows">{t('review.flows')}</Link></Button>}
+          </div>
         )
       }
     >

@@ -1,10 +1,24 @@
 # Threat model
 
+**Whoever writes sign-in data can act as an owner.** A writer can give an owner a new credential or create a session as that owner.
+Setting `email_verified_at` claims control of an address without proving it. A program can set `Z0_OWNER` before startup and choose who is declared an owner.
+Protect the lists rules read too. Whoever can add a name to a team or change a delegation can change a decision without editing the rule.
+
+Four eyes depend on independent people, their credentials, the owner declaration, the writers recorded on each record and the lists used to check them.
+Two distinct actor IDs alone cannot establish that two people took part. Code can supply a principal to `As`.
+Reads in `Do` and Hooks, including counts and sums, bypass read rules and field masks. Keep those results out of responses and errors unless the caller may see them.
+
+The source check in `z0 generate` is a railing. It catches common ways to open PostgreSQL by mistake.
+A program in the process can compute an address, use a dependency, skip generation or simply lie about a reason. Review the program and the exceptions printed by `check`.
+
 Who can reach a z0 app, what z0 does about each, and what it does not. Every claim names the test that fails if it stops being
 true, or the row of [stability.md](stability.md) that names it. The words actor, kind, agent and key are those of
 [who-is-who.md](who-is-who.md).
 
 ## Who controls what
+
+A developer who replaces the running program or its review page can subvert review. For independent control, separate deployment and review.
+Treat record text as data. An assistant should verify the environment, work only as requested and stop on refusal.
 
 | Who | Controls | Does not control |
 |---|---|---|
@@ -26,8 +40,17 @@ by the tables by mistake.
 `decision`, `decision_version`, `flow` or `flow_version`, or asks for approval or votes on such a write. Even `z0.As` an owner, a handler, a route, a `Start`, a Hook
 below another record and a step of a flow get a 403 (TestNoCodeOfTheProgramWritesAPolicy, TestAFlowWritesNoRule).
 
-This gives no isolation. The code runs in the process that holds the database and keys. It can write by SQL or a migration, or send a request as an owner, with a login it made
-or with the actor it set in front of the App. A middleware, a verifier and a page or script of the application in the owner's browser can act as the owner too.
+On one login SQL and migrations can still write these tables. On a [protected database](deploy.md) the installer owns them, the migrator owns the
+application tables and neither runtime login owns either. The control transaction never reads a table the migrator owns. A foreign key cannot cross.
+A stored answer belongs to one login. An event proves nothing.
+
+The process can read the control address. Trust the Go code, whoever deploys, the verifier and the pages and scripts an owner opens.
+Business SQL and the migrator can create an owner's session and change a rule through a request.
+Identity remains trusted. Both logins can write a business entry of the trail and change its recorded changes.
+Business SQL can delay, drop or forge an event, void a request, skip or repeat scheduled work and lock a shared table.
+
+At startup the business connection holds the people while control declares owners. If it dies **after** the final check and **before** control commits,
+a credential added in that interval goes unseen. A new owner set fires application UPDATE triggers on the affected `users` rows even when their ids stay the same.
 
 - Go's `internal` keeps a module outside z0 from naming the type of `Plugin.Rules` (TestAModuleOutsideZ0CannotNameTheDoor). Code that takes a module path under z0 can name it.
 - The deploy trusts the owner's lookup (`OwnerKey` and `OwnerResolve`), the verifier, sign-up settings and the names under which it lists handlers.

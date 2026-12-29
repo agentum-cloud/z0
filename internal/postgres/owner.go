@@ -21,17 +21,17 @@ func (tx *pgTx) DeclareOwners(r model.OwnerRow) (inserted, last bool, err error)
 	if !tx.write {
 		return false, false, model.ErrReadOnly
 	}
-	tag, err := tx.q.Exec(tx.ctx, declareOwnersIns, r.ID, r.Owners, r.OwnersKey, nullable(r.RequestID))
+	tag, err := tx.q.Exec(tx.ctx, tx.platformSQL(declareOwnersIns), r.ID, r.Owners, r.OwnersKey, nullable(r.RequestID))
 	if err != nil || tag.RowsAffected() == 1 {
 		return err == nil, err == nil, err
 	}
-	err = tx.q.QueryRow(tx.ctx, newestOwnersIs, r.OwnersKey).Scan(&last)
+	err = tx.q.QueryRow(tx.ctx, tx.platformSQL(newestOwnersIs), r.OwnersKey).Scan(&last)
 	return false, last, err
 }
 
 func (tx *pgTx) OwnerIDs() (string, error) {
 	var ids string
-	err := tx.q.QueryRow(tx.ctx, `SELECT ids FROM "z0_owner" ORDER BY "at" DESC, "id" DESC LIMIT 1`).Scan(&ids)
+	err := tx.q.QueryRow(tx.ctx, tx.platformSQL(`SELECT ids FROM "z0_owner" ORDER BY "at" DESC, "id" DESC LIMIT 1`)).Scan(&ids)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return "", nil
 	}
@@ -42,12 +42,12 @@ func (tx *pgTx) ResolveOwners(id, ids string) error {
 	if !tx.write {
 		return model.ErrReadOnly
 	}
-	_, err := tx.q.Exec(tx.ctx, `UPDATE "z0_owner" SET ids = $2 WHERE id = $1`, id, ids)
+	_, err := tx.q.Exec(tx.ctx, tx.platformSQL(`UPDATE "z0_owner" SET ids = $2 WHERE id = $1`), id, ids)
 	return err
 }
 
 func (tx *pgTx) Known() ([]string, error) {
-	rows, err := tx.q.Query(tx.ctx, `SELECT "resource" FROM "z0_known"`)
+	rows, err := tx.q.Query(tx.ctx, tx.platformSQL(`SELECT "resource" FROM "z0_known"`))
 	if err != nil { //mutant:equivalent drop-cond tx.q is a pgx transaction, whose Rows carry the error of Query, which CollectRows answers
 		return nil, err
 	}
@@ -61,6 +61,6 @@ func (tx *pgTx) Know(resources []string) error {
 	if len(resources) == 0 { // a start that serves nothing new writes nothing, so two of them never meet
 		return nil
 	}
-	_, err := tx.q.Exec(tx.ctx, `INSERT INTO "z0_known" ("resource") SELECT unnest($1::text[]) ON CONFLICT DO NOTHING`, resources)
+	_, err := tx.q.Exec(tx.ctx, tx.platformSQL(`INSERT INTO "z0_known" ("resource") SELECT unnest($1::text[]) ON CONFLICT DO NOTHING`), resources)
 	return err
 }

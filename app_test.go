@@ -1380,7 +1380,7 @@ const coreNote = "z0: closed, no table: " + coreClosed + "\n  every request to t
 	"chooses in the application who may use it, and what a module keeps for itself stays so: nothing in the code has to change (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` declares the owner, and opens z0's own)\n"
 
 // serveNote is coreNote of a served app: serve runs the flow engine, a handler, so core's outbox_message resource is listed first of core's.
-const serveNote = "z0: closed, no table: outbox_messages, " + coreClosed + "\n  every request to them is refused, until an owner " +
+const serveNote = "z0: warning: " + singleLogin + "\nz0: closed, no table: outbox_messages, " + coreClosed + "\n  every request to them is refused, until an owner " +
 	"chooses in the application who may use it, and what a module keeps for itself stays so: nothing in the code has to change (docs/policy.md, \"Closed by default\"; `<app> init --owner OWNER` declares the owner, and opens z0's own)\n"
 
 // TestAnAppWithNoRuleStartsClosedAndSaysHowToOpenIt: it starts (serve and mcp too), says on stderr which resources are closed and how
@@ -1595,6 +1595,23 @@ func TestTheStartNamesTheClosedResources(t *testing.T) {
 	}
 }
 
+// Give tests of the startup messages bounded sessions in both modes.
+func startNoteStore(t *testing.T, schemas []Interface, opts ...Option) Option {
+	t.Helper()
+	return pgStoreWith(t, func(cfg *pgxpool.Config) {
+		for _, key := range []string{"statement_timeout", "idle_in_transaction_session_timeout", "lock_timeout"} {
+			cfg.ConnConfig.RuntimeParams[key] = "30s"
+		}
+	}, schemas, opts...)
+}
+
+func expectedCoreNote() string {
+	if testdb.Protected() {
+		return coreNote
+	}
+	return "z0: warning: " + singleLogin + "\n" + coreNote
+}
+
 // TestThePolicyPageQuotesTheStartTexts: the texts docs/policy-reference.md shows are the ones the start prints (the resource is the
 // page's example), so a change of the text fails here until the page follows.
 func TestThePolicyPageQuotesTheStartTexts(t *testing.T) {
@@ -1606,7 +1623,7 @@ func TestThePolicyPageQuotesTheStartTexts(t *testing.T) {
 	stderr := func(schemas []Interface, opts ...Option) string {
 		t.Helper()
 		var e syncBuffer
-		a, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), &e, newConfig(append(append([]Option(nil), opts...), pgStore(t, schemas, opts...))))
+		a, err := newApp(context.Background(), resourcesOf(t, schemas...), envOf(), &e, newConfig(append(append([]Option(nil), opts...), startNoteStore(t, schemas, opts...))))
 		if err != nil {
 			return "z0: " + err.Error()
 		}

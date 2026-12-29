@@ -54,7 +54,7 @@ func TestWithStorageKeepsTheBytesInTheStorageGiven(t *testing.T) {
 		return Principal{Actor: "ann", Audience: restAud}, nil
 	}
 	var pool *pgxpool.Pool
-	_, look := WithPlugin(Plugin{Name: "look", Bind: func(h Host) error { pool = h.Pool; return nil }})
+	_, look := WithPlugin(Plugin{Name: "look", Bind: func(h Host) error { pool = h.pool; return nil }})
 	f := newAuth(t, v, []Interface{Claim{}}, plugStorage(spy), look)
 	req := httptest.NewRequest("POST", "/claims/receipt/upload", strings.NewReader("\x89PNG\r\n\x1a\n"))
 	req.Host = "localhost"

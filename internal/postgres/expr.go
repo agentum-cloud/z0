@@ -542,6 +542,13 @@ func (s *Store) records(t *table, ws []model.Where, root *table, arg func(any) s
 		return "", "", "", err
 	}
 	live := " FROM " + t.name + " AS " + a + " WHERE " + a + "." + model.LiveSQL
+	// A list read for a control decision cannot depend on business votes.
+	// Law: Duties.vote_dependency
+	if s.privileged {
+		if guard := controlRows(t.r.Name, a+"."); guard != "" {
+			live += " AND " + guard
+		}
+	}
 	from, guard = live, "TRUE"
 	if len(parts) > 0 {
 		w := strings.Join(parts, " AND ") // written twice, with the same parameters

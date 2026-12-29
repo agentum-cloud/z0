@@ -282,7 +282,7 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 **Where none fits**, "have an AI write it" gives the words to copy, whose links are to the documents of the release that runs:
 
 - the resource, and where it is written how a rule is saved;
-- that it is a task of its own in the running app, for an AI that is [connected to it](mcp.md#an-ai-that-operates-an-application) in an empty folder of its own, and no part of writing the code;
+- that it is a task of its own in the running app, for an AI that is [connected to it](mcp.md#an-ai-that-operates-an-application) even in the same conversation, only when asked separately;
 - that it says so and stops where it is not connected or may not, and never asks for your password;
 - that it stops before the rule is in force.
 
@@ -290,7 +290,7 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 
 A rule stands under the title of the list it is of, as the menu has it, and the page says the name that whoever wrote it gave it: an AI speaks of its rule by that.
 
-"Choose another rule" on its page, as above; "Name and description" changes that name. For anything else ask an AI that is [connected to this app](mcp.md#an-ai-that-operates-an-application): "Bob may approve invoices up to 100". It saves a new version, and you read it here.
+"Choose another rule" on its page, as above; "Name and description" changes that name. For another change choose New version or ask an AI that is [connected to this app](mcp.md#an-ai-that-operates-an-application): "Bob may approve invoices up to 100". It saves a new version, and you read it here.
 Or write one [by hand](by-hand.md#3-change-a-rule-while-the-app-runs): [policy.md](policy.md) says what a rule is made of.
 A module whose release changes the rule of its own resource saves one too, at the next start.
 
@@ -350,6 +350,9 @@ A record is called by its `Title()` field, or by its first text; a number and a 
 The page says that an action waits only where the service does ([policy-reference.md](policy-reference.md#approvals), "What waits for the approval of others"). An edit that waits is not said, because no form can ask for it yet.
 
 ## Flows and their runs
+
+Use New flow to name a flow. On its page choose New version to enter the definition. Check the parent, timing and steps.
+Use Check again after a rule changes. Review and activate one version at a time. If activation fails, reopen both parents and check which versions are active. Review an older version to roll back.
 
 **A flow is read step by step.** "Flows", in the group "System", says of each what starts it. Its page has the steps in their order, each with what it does, when, with which values, what it keeps and what undoes it. A member that has no words stands as it is written.
 

@@ -10,10 +10,17 @@ description: Build or change the code of a business application with z0, the Go 
 **You build what the application can do:** what it keeps, the steps, what the database refuses, the screens, the migrations, and tests of these. z0 serves the
 API, the screens, sign-in and `/mcp` from your declarations.
 
-**You make no rule about who may do what, and no flow:** in no file, test, seed or script, not as a draft, and not in your answer. Not when you are asked to,
-and not when an MCP server of the application is connected: do not call it. Leave those it has as they are, unread. An owner sets them in the running application.
+**While building you make no rule about who may do what, and no flow:** in no file, test, seed or script, not as a draft, and not in your answer. While building, leave existing rules and flows unread even with MCP connected. An owner sets them in the running application.
 
 **You are done when the code is.** A new resource is closed until an owner has chosen who may use it, and that is right. Open nothing to see it work.
+
+Hand over first records and who stands in which list in the person's words. Never set them by SQL, `Start` or `z0.As`.
+Prepare a file for `/batch`. The person or the assistant they let in sends it, a dry run first.
+
+In the same conversation, switch to work in the named application only when the person asks. Check the environment and use /mcp with their grants.
+A wish about who may do what inside a request to build is handed over to the owner. It is no request for a draft.
+An inactive draft needs a separate request. Save only the requested version and stop. If access is missing, report the refusal and stop.
+No other credential, no code change. Return to code only on request. After deployment, open the entry again to learn what changed.
 
 ## 1. What is yours
 

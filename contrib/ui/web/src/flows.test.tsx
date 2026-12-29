@@ -74,7 +74,7 @@ interface Service {
   readonly waits?: readonly Json[]
   /** Paths that this person may not read. */
   readonly hidden?: readonly string[]
-  readonly answers?: (asked: Asked) => Answer | undefined
+  readonly answers?: (asked: Asked) => Answer | Promise<Answer> | undefined
   readonly quote?: string
   readonly flow?: string
   readonly config?: UIConfig
@@ -557,6 +557,57 @@ describe('a request to put a version of a flow in force', () => {
     await says(instead)
     expect(button('Approve')).toBeNull()
     expect(main()).not.toMatch(/taken away|There is no such step|new/i)
+  })
+})
+
+describe('what a version of a flow needs', () => {
+  const path = `/flow_versions/${NEXT}`
+  const href = `${path}/requirements`
+  const activate = `/flows/${FLOW}/activate`
+  const review = (reply?: () => Answer | Promise<Answer>) => open(path, {
+    answers: ({ path: here }) => {
+      const doc = (body: object) => ({ body: { _links: { self: { href: here } }, _fields: [], ...body } })
+      if (here === path) return doc({ id: NEXT, version: 1, flow_id: FLOW, definition: flowOf(approve, pay), created_at: NOW, _controls: reply === undefined ? {} : { requirements: { method: 'POST', href } } })
+      if (here === `/flows/${FLOW}`) return doc({ id: FLOW, version: 2, title: 'Small quotes', active_version_id: VERSION, _controls: { activate: { method: 'POST', href: activate, headers: { 'If-Match': '"2"' } } } })
+      if (here === href) return reply?.()
+      return undefined
+    },
+  })
+
+  it('explains the phase, each verdict, an unfamiliar answer and the next time', async () => {
+    review(() => ({ body: { next: LATER, requirements: ['allowed', 'denied', 'unknown', 'perhaps'].map((verdict) => ({ phase: 'before', operation: 'get', resource: 'quote', fields: [verdict], verdict, reason: 'Check the record.' })) } }))
+    await says(/Next time if activated now at/)
+    expect(main()).toMatch(/Allowed by the current rule.*Before the run.*allowed/)
+    expect(main()).toMatch(/Denied by the current rule.*denied/)
+    expect(main()).toMatch(/Needs review.*unknown.*Needs review.*perhaps/)
+    expect(main()).not.toContain(VERSION)
+  })
+
+  it.each([true, false])('says when the report is unavailable, control offered %s', async (offered) => {
+    const { asked } = review(offered ? () => problemOf(403, 'Forbidden', 'no') : undefined)
+    await says('Needs review')
+    expect(asked.filter((a) => a.path === href)).toHaveLength(offered ? 1 : 0)
+    expect(main()).not.toContain('Allowed by the current rule')
+  })
+
+  it('keeps the question open for a fresh review when a late read returns a different rule', async () => {
+    let checks = 0
+    let resolve: () => void = () => undefined
+    const promise = new Promise<void>((done) => { resolve = done })
+    const { writes } = review(() => {
+      const answer = { body: { requirements: [{ phase: 'step', operation: 'create', resource: 'payout', verdict: ++checks === 1 ? 'allowed' : 'denied', fields: [], reason: 'Check the record.' }] } }
+      return checks === 2 ? promise.then(() => answer) : answer
+    })
+    await says('Allowed by the current rule')
+    fireEvent.click(await screen.findByRole('button', { name: 'Put in force…' }))
+    await agree('Put in force')
+    expect(screen.getByRole('alertdialog')).toBeTruthy()
+    await act(async () => { resolve(); await promise })
+    await waitFor(() => { expect(screen.getByRole('alertdialog').textContent).toContain('The review changed') })
+    expect(within(screen.getByRole('alertdialog')).queryByRole('button', { name: 'Put in force' })).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Review again' }))
+    await says('Denied by the current rule')
+    expect(writes().some((a) => a.path === activate)).toBe(false)
   })
 })
 

@@ -7,6 +7,7 @@ import (
 	"net/http"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // maxSessions is how many sessions the account page lists.
@@ -28,7 +29,7 @@ func (m *Identity) endOtherSessions(w http.ResponseWriter, r *http.Request) {
 	ended := 0
 	if done, _ := m.callerTx(w, r, caller{id: p.Actor, tokenID: tokenID}, true, "the sessions could not be ended", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
 		var err error
-		if ended, err = revokeOthers(ctx, dtx.SQL(), p.Actor, t.family, m.idle(ctx)); err != nil {
+		if ended, err = revokeOthers(ctx, platform.SQL(dtx), p.Actor, t.family, m.idle(ctx)); err != nil {
 			return nil, err
 		}
 		return nil, actUser(dtx, p.Actor, userActionEndOtherSessions, nil)

@@ -82,6 +82,7 @@ request (403 `forbidden`), over REST, the batch, MCP and the named actions alike
 every start says so with lines on stderr naming the closed resources; a test of z0 produces them:
 
 ```text
+z0: warning: single database login. Application SQL can change rules and flows. See docs/deploy.md for two logins.
 z0: closed, no table: invoices, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, flow_tasks, approval_requests, approvals
   every request to them is refused, until an owner chooses in the application who may use it, and what a module keeps for itself stays so: nothing in the code has to change (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` declares the owner, and opens z0's own)
 ```
@@ -95,6 +96,7 @@ closed, not open. There is no switch that opens a resource with no table. An app
 table on some resources prints the same lines for the ones with none, for example:
 
 ```text
+z0: warning: single database login. Application SQL can change rules and flows. See docs/deploy.md for two logins.
 z0: closed, no table: customers, decisions, decision_versions, flows, flow_versions, flow_runs, flow_steps, flow_waits, flow_scans, flow_tasks, approval_requests, approvals
   every request to them is refused, until an owner chooses in the application who may use it, and what a module keeps for itself stays so: nothing in the code has to change (docs/policy.md, "Closed by default"; `<app> init --owner OWNER` declares the owner, and opens z0's own)
 ```
@@ -145,17 +147,20 @@ The old owners cannot change what that lookup may do by changing the live table.
 
 ### First flows and later versions
 
-A module of z0 may bring a flow that calls its own resources alone. A first install makes the flow before its tables, so a table can name it.
-The definition goes in force only when the same start puts a table in force for every resource it calls.
+A module of z0 may bring a flow that calls its own resources alone. The start makes the flow before its tables, so a table can name it.
+Only a module new to this installation can put a flow in force at the start, and only if the same start puts every table it calls in force.
 
-A later start offers a new or changed definition as a draft, once. This includes the first flow of a module added to an application that runs already.
+For an installed module, a new or changed flow and a replacement for one an owner deleted wait as drafts.
+The start says "NOT in force" until an owner activates the version.
 A table works the same way, with two exceptions.
 
 - A [new resource of a module of z0](plugins.md#the-first-tables-of-a-plugin) gets its first table in force.
 - Where any version, even a deleted one, records rows added at the start by an older application, the start offers no draft that would take them away.
 
 To find the same table or definition again, the start compares the newest 500 live versions. A deleted version, or one beyond those, may be offered again.
-The start looks up a flow by name. When an owner has renamed one, the start can make another under the old name with a draft alone.
+
+On two logins the start finds a flow by its binding, even after a rename. It creates and binds a replacement in one transaction.
+On one login it looks up a flow by name. After a rename it can make another under the old name with a draft alone.
 If another flow already has that name, it can receive the draft instead. A table that uses a name likewise takes the id of the live flow with that name.
 Read the table and check which flow it names before activation.
 
@@ -180,6 +185,10 @@ A table is written and changed through the API like any record:
 - A permission table is never deleted: the first tables of the two resources have that deny row (`keep-the-permission-tables`).
 - One owner is enough: a person who activates in person is asked for nobody's yes.
   An activation that needs another actor is a deny row on `activate` of `decision` that counts the votes of a cited request (see "Approvals" below).
+
+When reading a different version, check `_replacement` on its document. It compares the current table with the saved one.
+Review missing or changed rows, field masks and input lists. Check affected handlers and flows, including old versions still running.
+Its `scope` is always `visible`. A failed scan gives `flows: null`. A short list gives no assurance about hidden work. A ready-made rule also replaces the whole table.
 
 ### A ready-made rule
 
@@ -268,6 +277,10 @@ What some rows must say, because the code asks them:
   What a token of the grant may be is the lower of the client's ceiling and the session's kind, taken by the provider at every issue, so a row cannot widen it.
 
 ### Who writes a rule
+
+On a protected database a rule about rules, flows, their versions, scheduled tasks or their approvals names people directly.
+It can list only those definitions and requests and votes about them. Business records, runs, steps, waits and scans are writable by business SQL.
+A save names the offending list.
 
 A rule or a flow is written by a request from outside, of a person or of an agent they let in, and by the start of z0 itself. The rows say who among them; the code of the application is refused before any row is asked:
 
@@ -1147,6 +1160,8 @@ In the film Lan lets Bob read the rules, which a new application does not.
 The answer of a write says what the read of the same record says: its controls, `writable` and `_refused`.
 
 #### Four eyes, and a person who confirms
+
+One person using two assistants still counts as one person. Different users through one client can also overlap. For independent votes, sign in directly. Reconnecting the same client can still match an earlier request. Review it afresh.
 
 The four-eyes row is data (the example table `internal/decision/apptest/testdata/examples/decisions-four-eyes.json`): an `activate` of a `decision` is refused unless a cited request has an approving vote that is not by an author.
 

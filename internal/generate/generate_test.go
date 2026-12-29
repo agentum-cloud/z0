@@ -291,3 +291,102 @@ func TestTwoPackagesOfOneNameAreRefused(t *testing.T) {
 		t.Fatalf("err = %v", err)
 	}
 }
+
+func TestDatabaseInTheApplication(t *testing.T) {
+	t.Parallel()
+	for _, program := range []string{
+		`import "redis"
+var _ = redis.WithPool(3)`,
+		`import "github.com/agentum-cloud/z0"
+type client struct{}
+func (client) WithPool() {}
+var _ = client{}.WithPool`,
+		`import "errors"
+var _ = errors.New("DATABASE_URL")`,
+	} {
+		files := treeFiles()
+		files["other.go"] = "package main\n" + program
+		if _, err := Generate(filepath.Join(pkgDir(t, files), "app") + "/..."); err != nil {
+			t.Error(program, err)
+		}
+	}
+	for _, program := range []string{
+		"import _ \"database/sql\"",
+		"import _ \"github.com/uptrace/bun/driver/pgdriver\"",
+		"import _ \"github.com/lib/pq\"",
+		"import _ \"github.com/jackc/pgx/v5/pgxpool\"",
+		"import _ \"github.com/jackc/pgx/v5\"",
+		"import env \"os\"\nvar _ = env.Getenv(\"DATABASE_URL\")",
+		"import . \"os\"\nvar _,_ = LookupEnv(\"Z0_CONTROL_DATABASE_URL\")",
+		"import db \"github.com/agentum-cloud/z0\"\nvar _ = db.WithPool",
+		"import . \"github.com/agentum-cloud/z0\"\nvar _ = WithPools(nil,nil)",
+	} {
+		for _, note := range []string{"", " //z0:database", " //z0:database shared pool"} {
+			files := treeFiles()
+			imp, rest, _ := strings.Cut(program, "\n")
+			files["internal/helper/open.go"] = "package helper\n" + imp + note + "\n" + rest
+			dir := filepath.Join(pkgDir(t, files), "app") + "/..."
+			_, err := Generate(dir)
+			stale, check := Stale(dir)
+			if strings.HasSuffix(note, "shared pool") {
+				if err != nil || check != nil || stale {
+					t.Error(program, err, check, stale)
+				}
+				src, _ := os.ReadFile(filepath.Join(strings.TrimSuffix(dir, "/..."), File))
+				if !bytes.Contains(src, []byte("shared pool")) {
+					t.Error("check will miss the reason", program)
+				}
+			} else {
+				for _, e := range []error{err, check} {
+					if e == nil || !strings.Contains(e.Error(), "open.go:") || !strings.Contains(e.Error(), "If-Match") {
+						t.Error(program, note, e)
+					}
+				}
+			}
+		}
+	}
+	files := treeFiles()
+	files["main.go"] = "package main\nimport \"os\"\nvar _=os.Getenv(\"PORT\")\nvar _=\"DATABASE_URL\"\n// WithPool"
+	files["format.go"] = "package main\nimport _ \"github.com/jackc/pgx/v5/pgtype\""
+	files["embed.go"] = "package main\n//z0:database the host supplies its pool\nimport _ \"github.com/jackc/pgx/v5/pgxpool\""
+	files["template.go"] = "package {{.Name}}"
+	files["ignored.go"] = "//go:build ignore\n\npackage main\nimport _ \"database/sql\""
+	files["testmod/go.mod"] = "module example.com/test"
+	for _, name := range []string{"main_test.go", "vendor/db/main.go", "testmod/main.go", "testdata/file.go", "web/node_modules/x.go", "_tmp/x.go", ".hidden/x.go"} {
+		files[name] = "package main\nimport _ \"database/sql\""
+	}
+	plan(t, files, "app/...")
+	root := pkgDir(t, files)
+	if err := os.Symlink("missing", filepath.Join(root, "link.go")); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "app") + "/..."
+	if _, err := Generate(dir); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "embed.go"), []byte("// comment\n"+files["embed.go"]), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if stale, err := Stale(dir); stale || err != nil {
+		t.Fatal("a moved import changed the generated file", err)
+	}
+}
+
+func TestDatabaseInExamples(t *testing.T) {
+	t.Parallel()
+	modules, err := filepath.Glob("../../examples/*/go.mod")
+	if err != nil || len(modules) == 0 {
+		t.Fatal(modules, err)
+	}
+	for _, mod := range modules {
+		uses, err := databaseUses(filepath.Dir(mod))
+		if err != nil {
+			t.Error(mod, err)
+		}
+		for _, use := range uses {
+			if !strings.Contains(mod, "/erp/") || !strings.HasPrefix(use, "internal/erptest/erptest.go:") {
+				t.Error(mod, use)
+			}
+		}
+	}
+}

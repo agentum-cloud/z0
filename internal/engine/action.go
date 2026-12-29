@@ -242,6 +242,17 @@ func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, 
 	if err != nil || !ok {
 		return nil, false, err
 	}
+	if len(q.Required) > 0 {
+		shown, found, e := getAs(ctx, &reader{tx: tx, peers: r.Peers}, r.Name, id)
+		if e != nil || !found {
+			return nil, false, e
+		}
+		for _, field := range q.Required {
+			if _, ok := shown[field]; !ok {
+				return nil, false, nil
+			}
+		}
+	}
 	rd := &reader{tx: tx, peers: r.Peers}
 	req := request(ctx, r, model.OpPatch)
 	req.Action = q.Name
@@ -261,14 +272,17 @@ func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, 
 	if err != nil {
 		return nil, false, err
 	}
-	ask := model.Asks{
+	rec, err := q.Run(ctx, rd, req, questions(ctx, tx, r), old, body)
+	return rec, err == nil, err
+}
+
+func questions(ctx context.Context, tx model.Tx, r model.Resource) model.Asks {
+	return model.Asks{
 		Allowed: func(asked model.Request) error { return AllowedIn(ctx, tx, r.Peers, asked) },
 		Hidden: func(resource string, rec model.Record) (map[string]bool, error) {
 			return hiddenOn(ctx, tx, r.Peers[resource], rec)
 		},
 	}
-	rec, err := q.Run(ctx, rd, req, ask, old, body)
-	return rec, err == nil, err
 }
 
 // OpAction makes the action m of r on the live record id: the Input fields of body and the value m ends in, as one patch that must be

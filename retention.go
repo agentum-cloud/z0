@@ -13,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/postgres"
 )
 
 // retentionHandler is core's handler of the pass below: an authority only (no Func, no outbox). Where the Only of a plugin claims the delete or
@@ -110,7 +111,7 @@ func (a *App) owner(resource, op string) string {
 // that holds nothing else is passed over. The cursor advances past the last row read.
 // Law: Origin.pass_leaves_control
 func takeable(tx model.Tx, resource string, q *model.Query) (ids []string, err error) {
-	if model.IsControl(resource) {
+	if model.IsDefinition(resource) {
 		return nil, nil
 	}
 	q.SortType, q.Limit = model.Time, retentionBatch
@@ -174,7 +175,7 @@ pages:
 		}
 		q = page
 		for _, id := range ids {
-			err := Do(ctx, auth, func(tx Tx) error { _, err := tx.d.Delete(resource, id); return err }) // (the line of the pass says a refusal: no log line for each)
+			err := a.retainWrite(ctx, resource, auth, func(tx Tx) error { _, err := tx.d.Delete(resource, id); return err }) // (the line of the pass says a refusal: no log line for each)
 			switch {
 			case err == nil:
 				remaining--
@@ -296,7 +297,7 @@ func (a *App) erase(ctx context.Context, g []string, win map[string]time.Duratio
 			return err
 		}
 		var erased, left []engine.Member
-		err = Do(ctx, auth, func(tx Tx) (err error) {
+		err = a.retainWrite(ctx, g[0], auth, func(tx Tx) (err error) {
 			erased, left, err = tx.d.EraseDue(seeds, func(res string) string { return a.owner(res, "erase") }, due, eraseSetMax.Get(ctx))
 			return err
 		})
@@ -310,4 +311,19 @@ func (a *App) erase(ctx context.Context, g []string, win map[string]time.Duratio
 		}
 	}
 	return nil
+}
+
+// The trail has no edges. Its retention transaction is engine-only.
+// Law: Duties.closed_trail
+func (a *App) retainWrite(ctx context.Context, res string, auth Authority, fn func(Tx) error) error {
+	s, ok := a.store.(*postgres.Store)
+	if !ok || !s.Protected() || res != "audit" {
+		return Do(ctx, auth, fn)
+	}
+	actx, ok := auth.ctx(engine.ByItself(ctx))
+	if !ok {
+		return ErrForbidden
+	}
+	actx = model.WithRequestID(model.WithAt(actx), model.NewID())
+	return s.ControlWrite(actx, func(tx model.Tx) error { return inTx(actx, a.peers, nil, tx, nil, fn) })
 }

@@ -53,7 +53,7 @@ func namingInput(it inputTable, t *table, ids []string) (string, []any) {
 
 // maskInputs replaces the input of every approval request and flow run that names a record of ids of t by the names of its members, each
 // value {"changed":true}, in the transaction of the erase. It is sent on tx.q and not on the writer: the announcement of the erase waits for
-// the DELETE. The ids of the masked approval requests are left in the setting z0.masked (local to the transaction), for a trail that keeps
+// the DELETE. On one login the ids of the masked approval requests are left in the setting z0.masked (local to the transaction), for a trail that keeps
 // the input of a request in its own rows (contrib/audit).
 func (tx *pgTx) maskInputs(t *table, ids []string) error {
 	for _, it := range inputTables {
@@ -65,13 +65,15 @@ func (tx *pgTx) maskInputs(t *table, ids []string) error {
 		if err := tooMany(args); err != nil {
 			return err
 		}
-		sql := `WITH hit AS (UPDATE ` + at.name + ` SET input = CASE WHEN jsonb_typeof(input) = 'object'
-			THEN (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(input) k) ELSE '{}'::jsonb END
-			WHERE input IS NOT NULL AND (` + where + `) RETURNING id) `
-		if it.keyed {
-			sql += `SELECT set_config('z0.masked', (COALESCE(NULLIF(current_setting('z0.masked', true), ''), '[]')::jsonb || COALESCE(jsonb_agg(id), '[]'))::text, true) FROM hit`
-		} else {
-			sql += `SELECT count(*) FROM hit`
+		sql := `UPDATE ` + at.name + ` SET input = CASE WHEN jsonb_typeof(input) = 'object'
+ THEN (SELECT COALESCE(jsonb_object_agg(k, '{"changed":true}'::jsonb), '{}') FROM jsonb_object_keys(input) k) ELSE '{}'::jsonb END
+ WHERE input IS NOT NULL AND (` + where + `)`
+		switch {
+		case it.keyed && tx.Protected():
+			// Law: Duties.bookkeeping
+			sql = `SELECT "public"."z0_mask"(ARRAY(SELECT id FROM "public"."approval_requests" WHERE input IS NOT NULL AND (` + where + `)))`
+		case it.keyed:
+			sql = `WITH hit AS (` + sql + ` RETURNING id) SELECT set_config('z0.masked', (COALESCE(NULLIF(current_setting('z0.masked', true), ''), '[]')::jsonb || COALESCE(jsonb_agg(id), '[]'))::text, true) FROM hit`
 		}
 		if _, err := tx.q.Exec(tx.ctx, sql, args...); err != nil {
 			return err

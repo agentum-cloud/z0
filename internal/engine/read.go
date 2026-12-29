@@ -6,6 +6,7 @@ package engine
 import (
 	"context"
 	"errors"
+	"maps"
 	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -36,6 +37,13 @@ func GetExpand(ctx context.Context, s model.Store, r model.Resource, id string, 
 			return err
 		}
 		rec = one[0]
+		if r.Review != nil && model.IsLive(rec) {
+			rd := &reader{tx: tx, peers: r.Peers}
+			if review := r.Review(ctx, rd, request(ctx, r, model.OpGet), questions(ctx, tx, r), rec); review != nil {
+				rec = maps.Clone(rec)
+				rec["_replacement"] = review
+			}
+		}
 		p := newProber(tx, offers)
 		if err = p.record(ctx, r, rec); err != nil {
 			return err

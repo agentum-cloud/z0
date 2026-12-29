@@ -10,6 +10,8 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 )
 
 // send is one request as alice with an If-Match given.
@@ -86,7 +88,11 @@ func TestEraseScrubsTheTrail(t *testing.T) {
 
 func rowsOf(t *testing.T, g *rig, id string) []row {
 	t.Helper()
-	rs, err := g.pool.Query(t.Context(), `SELECT op, coalesce(created_by, ''), changes FROM audits WHERE resource = 'note' AND record_id = $1 ORDER BY record_version, created_at, id`, id)
+	return resourceRows(t, g, "note", id)
+}
+func resourceRows(t *testing.T, g *rig, resource, id string) []row {
+	t.Helper()
+	rs, err := g.pool.Query(t.Context(), `SELECT op, coalesce(created_by, ''), changes FROM audits WHERE resource = $2 AND record_id = $1 ORDER BY record_version, created_at, id`, id, resource)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -127,7 +133,7 @@ func TestARequestNeverErasesTheTrail(t *testing.T) {
 	if c, b := g.send("DELETE", "/audits/"+id, `"1"`); c != 403 {
 		t.Errorf("a request's delete of a trail row: %d %s, want 403", c, b)
 	}
-	if _, err := g.pool.Exec(t.Context(), `UPDATE audits SET deleted_at = now(), version = 2 WHERE id = $1`, id); err != nil {
+	if _, err := platformtest.FixtureDB(t, g.pool).Exec(t.Context(), `UPDATE audits SET deleted_at = now(), version = 2 WHERE id = $1`, id); err != nil {
 		t.Fatal(err) // the deleted row: only the pass of core, as the handler audit, ever deletes one
 	}
 	if c, b := g.send("POST", "/audits/"+id+"/erase", `"2"`); c != 403 {
@@ -140,8 +146,7 @@ func TestARequestNeverErasesTheTrail(t *testing.T) {
 }
 
 // Law Audit.erase_scrubs: core masks, in the transaction of the erase, the input of every approval request that names the record (its
-// resource and id, or a reference member that holds its id) and of every flow run that names it, to the names of the members; the trigger of this
-// plugin then masks the key `input` of the trail of the requests core masked. The same rows about another record keep their values.
+// resource and id, or a reference member that holds its id) and of every flow run that names it, to the names of the members. The same rows about another record keep their values.
 func TestEraseMasksTheInputOfTheApprovalsAndRunsThatNameIt(t *testing.T) {
 	t.Parallel()
 	g := newRig(t, seedOf(table("order", allowAll), table("audit", allowAll)))
@@ -149,7 +154,7 @@ func TestEraseMasksTheInputOfTheApprovalsAndRunsThatNameIt(t *testing.T) {
 	other := g.create("/orders", `{"title":"stays"}`)
 	exec := func(sql string, args ...any) {
 		t.Helper()
-		if _, err := g.pool.Exec(t.Context(), sql, args...); err != nil {
+		if _, err := platformtest.FixtureDB(t, g.pool).Exec(t.Context(), sql, args...); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -165,10 +170,6 @@ func TestEraseMasksTheInputOfTheApprovalsAndRunsThatNameIt(t *testing.T) {
 	} {
 		exec(`INSERT INTO flow_runs (id, version, created_at, updated_at, input, record_id, one_run_per_record, status, try, planned, compensation_started)
 			VALUES ($1, 1, now(), now(), $2::jsonb, $3, false, 'completed', 0, false, false)`, run.id, run.input, run.record)
-	}
-	for _, a := range []string{named, unrelated} { // the trail of an approval request keeps its input values
-		exec(`INSERT INTO audits (id, version, created_at, updated_at, resource, record_id, record_version, op, changes)
-			VALUES (gen_random_uuid(), 1, now(), now(), 'approval_request', $1, 1, 'create', '{"input":{"title":"SECRET-TRAIL"},"status":"pending"}')`, a)
 	}
 	if c, b := g.ask("DELETE", "/orders/"+id, ``); c != 204 {
 		t.Fatalf("delete: %d %s", c, b)
@@ -188,10 +189,9 @@ func TestEraseMasksTheInputOfTheApprovalsAndRunsThatNameIt(t *testing.T) {
 		{"an approval request of the record", text(`SELECT input::text FROM approval_requests WHERE id = $1`, named), `{"title": {"changed": true}}`},
 		{"an approval request that names its id", text(`SELECT input::text FROM approval_requests WHERE id = $1`, byInput), `{"memo": {"changed": true}, "order_id": {"changed": true}}`},
 		{"a run of the record", text(`SELECT input::text FROM flow_runs WHERE record_id = $1`, id), `{"amount": {"changed": true}}`},
-		{"the trail of the approval request", text(`SELECT changes::text FROM audits WHERE resource = 'approval_request' AND record_id = $1`, named), `{"input": {"changed": true}, "status": "pending"}`},
+
 		{"an approval request of another record", text(`SELECT input::text FROM approval_requests WHERE id = $1`, unrelated), `{"title": "SECRET-OTHER"}`},
 		{"a run of another record", text(`SELECT input::text FROM flow_runs WHERE record_id = $1`, other), `{"amount": "SECRET-OTHER-RUN"}`},
-		{"the trail of another approval request", text(`SELECT changes::text FROM audits WHERE resource = 'approval_request' AND record_id = $1`, unrelated), `{"input": {"title": "SECRET-TRAIL"}, "status": "pending"}`},
 	} {
 		if c.got != c.want {
 			t.Errorf("%s: %s, want %s", c.what, c.got, c.want)

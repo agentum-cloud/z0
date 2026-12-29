@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 var ownClientID = regexp.MustCompile(`^[a-zA-Z0-9_-]{1,64}$`)
@@ -38,7 +39,7 @@ func (m *Identity) makeOwnClient(ctx context.Context) error {
 	return z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		id := m.opt.pagesClient
 		var exists bool
-		if err := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM oauth_clients WHERE client_id=$1)`, id).Scan(&exists); err != nil || exists {
+		if err := platform.SQL(tx).QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM oauth_clients WHERE client_id=$1)`, id).Scan(&exists); err != nil || exists {
 			return err
 		}
 		_, _, err := tx.CreateIfAbsentOn("oauth_client", "client_id", map[string]any{
@@ -89,7 +90,7 @@ var errDoorClosed = errors.New("identity: the client's sign-up mode does not adm
 //
 // Law: Accounts.account_through_admitted_door
 func admits(tx z0.Tx, clientID string, modes ...string) (bool, error) {
-	return admitted(tx.Context(), tx.SQL(), clientID, modes...)
+	return admitted(tx.Context(), platform.SQL(tx), clientID, modes...)
 }
 
 // admitted is admits for any reader: a door looks at it from the pool before it spends a hash or a call to a verifier (the Do's read is the one that

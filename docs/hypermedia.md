@@ -236,13 +236,16 @@ The client builds the query string from its values as `application/x-www-form-ur
 
 ### 6.2 Batch
 
-The entry's `batch` takes `{"operations": [...]}`, one to 100 operations, plain JSON. An operation has `resource` (the plural, as the entry lists it: `/orders` is `orders`), `op` (`create`, `update`, `patch`, `delete`, `restore` or `erase`),
-`body` (all but `delete`, `restore` and `erase`) and, for all but `create`, the `id` of the record and `if_match`, its version.
+The entry's `batch` takes plain JSON `{"operations": [...]}` with 1 to 100 operations. Each names a plural `resource` (`orders`) and
+an `op` (`create`, `update`, `patch`, `delete`, `restore` or `erase`). The first three take a `body`. All except `create` require `id` and
+`if_match` (version). A create may supply its `id` (§4). The batch accepts an `Idempotency-Key` (§2.3).
 
-Each does what the control of the same name does, in order, so one may name a record an earlier one made (the other way round is `unknown_reference`). A create may carry its `id` (§4) here too. The batch takes an `Idempotency-Key` as a create does (§2.3).
+Operations run in order like their individual controls. References to earlier creates work. Forward references give `unknown_reference`.
+On protected databases keep rules, flows, versions, tasks and their requests and votes separate from business writes.
+Mixed batches fail before execution with 400 `invalid_batch`, even in a dry run.
 
-The answer is `{"results": [{"op", "status", "record"}]}`, one per operation, with the status it would answer with alone.
-**All the operations are done or none**: a fault is one problem with the status of the first operation at fault and, in `errors`, one item for each, with its `index`.
+**All operations succeed or none.** `{"results": [{"op", "status", "record"}]}` gives each operation's own status.
+Failure returns one problem with the first failure's status and each failure's `index` in `errors`.
 
 ## 7. Errors
 

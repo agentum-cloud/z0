@@ -227,6 +227,21 @@ func TestAnApplicationOfV0100KeepsItsRules(t *testing.T) {
 	if out, err := init.CombinedOutput(); err != nil {
 		t.Fatalf("declare the same owner: %v: %s", err, out)
 	}
+	// Each new platform row is offered once, without touching the versions or pointers already there.
+	var unchanged string
+	var flows, clients int
+	if err := db.QueryRow(t.Context(), `SELECT
+		jsonb_agg(to_jsonb(v) ORDER BY to_jsonb(v)) FILTER (WHERE offer IS NULL)::text,
+		count(*) FILTER (WHERE offer='flow_version'), count(*) FILTER (WHERE offer='oauth_client')
+		FROM decision_versions v CROSS JOIN LATERAL (SELECT (
+			SELECT d.resource FROM decisions d WHERE d.id=v.decision_id AND d.active_version_id<>v.id
+			AND v.reason='offered by the start: the table of z0' AND v.deleted_at IS NULL
+			AND ((d.resource='flow_version' AND v."table"::text LIKE '%"requirements"%')
+				OR (d.resource='oauth_client' AND v."table"->'rows' @> '[{"key":"people-find-assistants"}]'::jsonb))
+			AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements($1::jsonb) x WHERE x->>'id'=v.id::text)) AS offer) q`, was["decision_versions"]).Scan(&unchanged, &flows, &clients); err != nil || flows != 1 || clients != 1 || unchanged != was["decision_versions"] {
+		t.Errorf("upgrade: %d flow offers, %d client offers, previous versions unchanged %t: %v", flows, clients, unchanged == was["decision_versions"], err)
+	}
+	was["decision_versions"] = rows("decision_versions")
 	for table, before := range was {
 		if rows(table) != before {
 			t.Errorf("the upgrade changed %s", table)

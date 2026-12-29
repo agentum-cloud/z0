@@ -161,6 +161,21 @@ func judge(ctx context.Context, rd *reader, peers map[string]model.Resource, req
 		}
 		return out
 	}
+	if err == nil && in && len(req.RequireFields) > 0 {
+		if !found || req.Op != model.OpGet {
+			return &model.Refusal{Resource: r.Name}
+		}
+		hidden, e := failing(rd.tx, r, rd.mask, old)
+		if e != nil {
+			return e
+		}
+		for _, field := range req.RequireFields {
+			f, declared := r.Field(field)
+			if hidden[field] || f.Secret || !declared && (!model.IsSystem(field) || field == model.WritersField) {
+				return &model.Refusal{Resource: r.Name}
+			}
+		}
+	}
 	if err == nil && !in {
 		err = &model.Refusal{Resource: r.Name}
 	}

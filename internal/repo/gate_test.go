@@ -230,7 +230,7 @@ func fullGateRunsEveryStep(t *testing.T, runs [][]string, halved []string) {
 		}
 	}
 	put(dir, "bin/check", string(script))
-	for _, tool := range []string{"licenses", "scan"} {
+	for _, tool := range []string{"licenses", "scan", "protected"} {
 		put(dir, "bin/"+tool, stubLog)
 	}
 	for _, m := range strings.Fields(gateModules) {
@@ -252,7 +252,7 @@ func fullGateRunsEveryStep(t *testing.T, runs [][]string, halved []string) {
 		"licenses . -check", "licenses . -check contrib/storage-s3",
 		"go examples/orders run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/schema",
 		"go examples/erp run github.com/agentum-cloud/z0/cmd/z0 generate -check ./z0/app/...",
-		"scan . --test", "go . test -race -count=1 -timeout 40m ./...", "scan .", buildVetCall,
+		"protected .", "scan . --test", "go . test -race -count=1 -timeout 40m ./...", "scan .", buildVetCall,
 	}
 	want = append(want, vetCalls(".")...) // the preflight runs it over the root and, below, over every module of the tree
 	for _, m := range strings.Fields(gateModules) {
@@ -437,6 +437,7 @@ func TestFullGateFailsWhenTheTestOfAModuleFails(t *testing.T) {
 			put(dir, "bin/check", string(script), 0o755)
 			put(dir, "bin/licenses", "#!/bin/sh\n", 0o755)
 			put(dir, "bin/scan", "#!/bin/sh\n", 0o755)
+			put(dir, "bin/protected", "#!/bin/sh\n", 0o755)
 			for _, m := range strings.Fields(gateModules) {
 				put(dir, m+"/go.mod", "module m\n", 0o644)
 			}

@@ -347,7 +347,7 @@ func TestTheDirectRowsOfTheModuleAllow(t *testing.T) {
 		}
 	}
 	slices.Sort(sites)
-	want := []string{"api_key login-changes-own", "api_key person-activates", "api_key person-mints", "invitation owner-invites", "oauth_client owners-change-addresses", "oauth_client owners-change-clients", "oauth_client owners-make-clients",
+	want := []string{"api_key login-changes-own", "api_key person-activates", "api_key person-mints", "invitation owner-invites", "oauth_client owners-change-addresses", "oauth_client owners-change-clients", "oauth_client owners-make-clients", "oauth_client people-find-assistants",
 		"oauth_grant identity-writes-agent-grant", "oauth_grant own-grants-end", "user owners-enable", "user owners-offboard"}
 	if !slices.Equal(sites, want) {
 		t.Errorf("the rows that ask for a direct sign-in: %v, want %v", sites, want)

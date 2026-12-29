@@ -332,6 +332,10 @@ func TestWhatTheCodeOfAModuleWritesAsAPersonIsNotWhatTheySent(t *testing.T) {
 		if c, b := g.askAs(who, "POST", "/copy", ""); c != 200 {
 			t.Fatalf("the route as %s: %d %s", who, c, b)
 		}
+		var handler string
+		if err := g.pool.QueryRow(t.Context(), `SELECT coalesce(handler,'') FROM audits WHERE record_id=$1 AND created_by=$2 ORDER BY record_version DESC LIMIT 1`, id, who).Scan(&handler); err != nil || handler != "clerk" {
+			t.Error(handler, err)
+		}
 		says(t, "the route as "+who, g.last(id), want)
 	}
 

@@ -12,7 +12,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-// This file is the one place that says who may have asked for a write of a rule or a flow (model.IsControl), or of a request of approval or a vote
+// This file is the one place that says who may have asked for a write of a rule or a flow (model.IsDefinition), or of a request of approval or a vote
 // about one: a request from outside, and a start of z0 itself. The code of the program, a step of a flow and the pass of retention ask for none.
 
 type originKey struct{}
@@ -48,7 +48,7 @@ func refusedOrigin(ctx context.Context, tx model.Tx, r model.Resource, req model
 	case model.OpGet, model.OpList:
 		return nil
 	}
-	if !model.IsControl(r.Name) && r.Name != model.ResApprovalRequest && r.Name != model.ResApproval {
+	if !model.IsDefinition(r.Name) && r.Name != model.ResApprovalRequest && r.Name != model.ResApproval {
 		return nil
 	}
 	from := outside(ctx)
@@ -88,7 +88,7 @@ func either(req model.Request) model.Record {
 // Law: Origin.vote_from_outside
 func Control(tx model.Tx, resource string, rec model.Record) (bool, error) {
 	switch {
-	case model.IsControl(resource):
+	case model.IsDefinition(resource):
 		return true, nil
 	case rec == nil:
 	case resource == model.ResApprovalRequest:
@@ -104,8 +104,23 @@ func Control(tx model.Tx, resource string, rec model.Record) (bool, error) {
 	return false, nil
 }
 
+// ApprovalControl classifies a stored request or vote without exposing its contents.
+// A missing record cannot select the business login.
+// Law: Duties.cited_request
+func ApprovalControl(tx model.Tx, resource, id string) (control, found bool, err error) {
+	if resource != model.ResApprovalRequest && resource != model.ResApproval {
+		return true, false, model.ErrApprovalRefused
+	}
+	rec, ok, err := tx.Get(resource, id)
+	if err != nil || !ok {
+		return true, false, err
+	}
+	control, err = Control(tx, resource, rec)
+	return control, true, err
+}
+
 // about says the request of approval req names a write of a control object: its resource is core's own stamp, from the operation.
 func about(req model.Record) bool {
 	res, _ := req["resource"].(string)
-	return res == "" || model.IsControl(res) || res == model.ResApprovalRequest || res == model.ResApproval
+	return res == "" || model.IsDefinition(res) || res == model.ResApprovalRequest || res == model.ResApproval
 }

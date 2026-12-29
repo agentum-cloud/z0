@@ -119,6 +119,8 @@ func TestAStrangerStartsAnApplication(t *testing.T) {
 	}
 	one.up()
 	two := m.make("two")
+	put(t, filepath.Join(two.dir, ".env.app"), "BUILDER_FLAG=example\n")
+	put(t, filepath.Join(two.dir, "z0/migrations/29990101000000_filter.sql"), "-- atlas:txmode none\nCREATE INDEX CONCURRENTLY by_customer ON invoices(customer);\n")
 	two.up()
 	one.serves()
 	ann, bob, invoice := firstMinutes(t, one.api, one.inbox, one.owner)
@@ -131,6 +133,14 @@ func TestAStrangerStartsAnApplication(t *testing.T) {
 	if list := two.api.want(200, lan.token, "GET", "/invoices", ""); strings.Contains(list, "A-1") {
 		t.Errorf("the second application of the name has the records of the first: %s", list)
 	}
+	env := two.docker(`docker inspect --format '{{range .Config.Env}}{{println .}}{{end}}' "$(docker compose ps -q app)"`)
+	if !strings.Contains(env, "BUILDER_FLAG=example") || regexp.MustCompile(`(?m)^(DB_PASSWORD|MIGRATOR_PASSWORD|Z0_(INSTALLER_DATABASE_URL|MIGRATOR_DATABASE_URL|TEST_PG|DEV_DATABASE_URL))=`).MatchString(env) {
+		t.Error("wrong environment in the app container")
+	}
+	two.docker(`set -e
+docker compose exec -T trial-db psql -U migrator -d app -c 'ALTER TABLE invoices RENAME TO bills'
+docker compose run --rm --no-deps migrate
+docker compose exec -T trial-db psql -U migrator -d app -c 'ALTER TABLE bills RENAME TO invoices'`)
 	two.stop()
 	two.docker("docker compose down --volumes") // which begins again, for the second alone
 	if left, err := exec.Command("docker", "volume", "ls", "--quiet", "--filter", "label=com.docker.compose.project="+two.project).Output(); err != nil || len(left) != 0 {
@@ -297,9 +307,10 @@ func theServer(t *testing.T, a *trial) {
 	is := variables(t, a.dir)
 	server := map[string]string{"PUBLIC_URL": "https://" + name, "TRUSTED_PROXIES": "10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16", // (how Docker's bridge shows this machine)
 		"Z0_OWNER": "lan@example.com", "APP_KEK": randomHex(32), "SMTP_URL": "smtps://shop:none@smtp.example.com", "MAIL_FROM": "Shop <noreply@example.com>",
-		"DATABASE_URL": "postgres://app:" + is["DB_PASSWORD"] + "@trial-db:5432/server"}
+		"DATABASE_URL":            "postgres://server_business:" + is["BUSINESS_PASSWORD"] + "@trial-db:5432/server",
+		"Z0_CONTROL_DATABASE_URL": "postgres://server_control:" + is["CONTROL_PASSWORD"] + "@trial-db:5432/server"}
 	_, listed, _ := strings.Cut(text(t, a.dir, ".env.example"), "a server sets these, and DATABASE_URL")
-	set := []string{"DATABASE_URL"}
+	set := []string{"DATABASE_URL", "Z0_CONTROL_DATABASE_URL"}
 	for _, m := range regexp.MustCompile(`(?m)^(\w+)=`).FindAllStringSubmatch(listed, -1) {
 		set = append(set, m[1])
 	}
@@ -307,7 +318,7 @@ func theServer(t *testing.T, a *trial) {
 	if ours := slices.Sorted(maps.Keys(server)); !slices.Equal(set, ours) {
 		t.Fatalf(".env.example says that a server sets %q, and this one has %q", set, ours)
 	}
-	a.docker("docker compose exec -T trial-db createdb -U app server && cat z0/migrations/*.sql | docker compose exec -T trial-db psql -q -U app -d server -v ON_ERROR_STOP=1 -1")
+	a.docker("docker compose exec -T trial-db createdb -U app server && docker compose run --rm --no-deps -e DATABASE_URL=" + server["DATABASE_URL"] + " -e Z0_CONTROL_DATABASE_URL=" + server["Z0_CONTROL_DATABASE_URL"] + " -e Z0_INSTALLER_DATABASE_URL=postgres://app:" + is["DB_PASSWORD"] + "@trial-db:5432/server -e Z0_MIGRATOR_DATABASE_URL=postgres://server_migrator:" + is["MIGRATOR_PASSWORD"] + "@trial-db:5432/server platform && cat z0/migrations/*.sql | docker compose exec -T trial-db psql -q -U server_migrator -d server -v ON_ERROR_STOP=1 -1")
 	container := a.project + "-server"
 	args := []string{"run", "--detach", "--name", container, "--network", a.project + "_default", "--publish", "127.0.0.1::8080"}
 	for k, v := range server {

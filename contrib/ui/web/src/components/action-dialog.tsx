@@ -6,7 +6,7 @@
 import { use, useEffect, useEffectEvent, useId, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { giveBack } from '../lib/focus'
-import { type Action, actionsOf, consequences } from '../logic/actions'
+import { type Action, actionsOf, useConsequences } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOfAction, dropDraft, formOf } from '../logic/drafts'
 import { clip, words } from '../logic/fields'
@@ -84,10 +84,11 @@ function LeftOpen() {
 
 function ActionDialog({ job }: { job: Job }) {
   const runner = runnerOf(useHypermedia())
+  const lines = useConsequences(job.action, job.target.fields, job.target.doc)
   const difference = useDifference(job.action.says?.change)
   return (
     <Question
-      saying={job.trouble === undefined ? asking(job, runner.go, difference) : telling(job, job.trouble, runner)}
+      saying={job.trouble === undefined ? asking(job, runner.go, difference, lines) : telling(job, job.trouble, runner)}
       onAway={() => {
         runner.dismiss(job)
       }}
@@ -102,6 +103,7 @@ function ActionDialog({ job }: { job: Job }) {
 function ActionFormDialog({ job }: { job: Job }) {
   const runner = runnerOf(useHypermedia())
   const { action, name, target } = job
+  const lines = useConsequences(action, target.fields, target.doc)
   const dismiss = t('action.dismiss')
   return (
     <Dialog
@@ -146,7 +148,7 @@ function ActionFormDialog({ job }: { job: Job }) {
             runner.dismiss(job)
           }}
         >
-          {consequences(action, target.fields, target.doc).map((line) => (
+          {lines.map((line) => (
             <p key={line} className="text-sm wrap-anywhere text-muted-foreground">
               {line}
             </p>
@@ -201,14 +203,15 @@ function ShownOnce() {
 
 const verb = (action: Action, name: string): string => action.says?.yes ?? t('action.verb', { action: action.label, name: clip(name, ON_BUTTON) })
 
-function asking(job: Job, go: (job: Job) => void, difference: Difference | undefined): Saying {
-  const { action, name, target } = job
+function asking(job: Job, go: (job: Job) => void, difference: Difference | undefined, lines: readonly string[]): Saying {
+  const { action, name } = job
+  if (job.review === 'changed') return { title: t('review.changed'), body: <p>{t('review.look')}</p>, away: t('review.again') }
   const dismiss = t('action.dismiss')
   return {
     title: action.says?.title ?? t('action.ask', { action: action.label, name: clip(name, IN_TITLE) }),
     body: (
       <>
-        {consequences(action, target.fields, target.doc).map((line) => (
+        {lines.map((line) => (
           <p key={line}>{line}</p>
         ))}
         {action.says?.change !== undefined && <RuleDifference of={difference} />}
@@ -219,7 +222,7 @@ function asking(job: Job, go: (job: Job) => void, difference: Difference | undef
     next: {
       label: verb(action, name),
       removes: action.removes,
-      waits: action.says?.change !== undefined && (difference === undefined || difference.shown.state === 'pending'),
+      waits: job.review === 'checking' || (action.says?.change !== undefined && (difference === undefined || difference.shown.state === 'pending')),
       run: () => {
         go(job)
       },

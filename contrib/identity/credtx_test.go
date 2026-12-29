@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -57,7 +58,7 @@ func resetTo(m *Identity, uid, password string) error {
 		if e := m.endCredentialsOf(tx, uid, userActionVerifyEmail, nil, false); e != nil {
 			return e
 		}
-		return wrote(tx.SQL().Exec(tx.Context(), setPassword, uid, hash))
+		return wrote(platform.SQL(tx).Exec(tx.Context(), setPassword, uid, hash))
 	})
 }
 

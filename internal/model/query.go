@@ -138,9 +138,10 @@ type Position struct {
 // (SortField, id), both ascending or both descending, so it is total and a page
 // can continue after a Position even when the record there changed or was deleted.
 type Query struct {
-	Filters   []Where
-	SortField string // created_at, updated_at, or a field with Sort
-	SortType  Type
+	ControlOnly bool // restrict requests and votes read by a Match inside a control write
+	Filters     []Where
+	SortField   string // created_at, updated_at, or a field with Sort
+	SortType    Type
 	// SortMask, when not nil, is where the sort field is shown (draft §6): the sort value of a record it does not hold TRUE on is NULL,
 	// which sorts last ascending and first descending (PostgreSQL's default), and a Position may hold it.
 	SortMask []Where

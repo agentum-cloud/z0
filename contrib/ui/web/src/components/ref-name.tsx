@@ -20,7 +20,7 @@ export function RefName({ label, to }: { label: Label; to?: string | undefined }
       return to === undefined ? (
         <Cut text={label.text} one />
       ) : (
-        <Link to={to} className="inline-block py-0.5 underline underline-offset-4 hover:text-primary">
+        <Link to={to} className="inline-block min-h-7 py-1 underline underline-offset-4 hover:text-primary">
           <bdi>{label.text}</bdi>
         </Link>
       )

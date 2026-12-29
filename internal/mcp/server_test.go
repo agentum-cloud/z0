@@ -695,3 +695,10 @@ func TestTheRowsOfOneResourceAreMadeLighter(t *testing.T) {
 		}
 	}
 }
+
+func TestInstructionsFitBeforeTheHostCutsThem(t *testing.T) {
+	t.Parallel()
+	if len(Instructions) >= 2000 || !strings.HasPrefix(Instructions, "While building, make no rule, flow or draft.") {
+		t.Fatalf("%d bytes: %.80s", len(Instructions), Instructions)
+	}
+}

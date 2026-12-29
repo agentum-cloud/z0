@@ -1155,7 +1155,7 @@ type bound struct {
 func boundTo(name string, b *bound, fail error, schemas ...Interface) Option {
 	_, o := WithPlugin(Plugin{Name: name, Schemas: schemas, Bind: func(h Host) error {
 		var n int
-		err := h.Pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM decisions) + (SELECT count(*) FROM z0_owner) + (SELECT count(*) FROM z0_known)`).Scan(&n)
+		err := h.pool.QueryRow(context.Background(), `SELECT (SELECT count(*) FROM decisions) + (SELECT count(*) FROM z0_owner) + (SELECT count(*) FROM z0_known)`).Scan(&n)
 		b.hosts, b.rows = append(b.hosts, h), append(b.rows, n)
 		return errors.Join(err, fail)
 	}, Start: func(context.Context) error {
@@ -1234,11 +1234,11 @@ func TestAPluginIsGivenThePoolOfTheAppOnceItsTablesFit(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if len(b.hosts) != 1 || (b.hosts[0].Pool == given) != (opts != nil) {
+		if len(b.hosts) != 1 || (b.hosts[0].pool == given) != (opts != nil) {
 			t.Fatalf("%s: bound %d times, or to a pool of another", name, len(b.hosts))
 		}
 		a.Close()
-		if err := b.hosts[0].Pool.Ping(t.Context()); (err == nil) != (opts != nil) {
+		if err := b.hosts[0].pool.Ping(t.Context()); (err == nil) != (opts != nil) {
 			t.Errorf("%s: the pool of the host after the app closed: %v", name, err)
 		}
 	}
@@ -2476,5 +2476,35 @@ func TestANonTestCannotUseFixtures(t *testing.T) {
 	cmd.Env = append(os.Environ(), "GOWORK=off")
 	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "platform.Fixture is for tests alone") {
 		t.Errorf("%v: %s", err, out)
+	}
+	if err := os.WriteFile(file, []byte(`package main
+ import "github.com/agentum-cloud/z0/pgtest"
+ func main(){ _ = pgtest.DSN() }`), 0600); err != nil {
+		t.Fatal(err)
+	}
+	cmd = osexec.CommandContext(t.Context(), "go", "run", "-mod=mod", ".")
+	cmd.Dir = dir
+	cmd.Env = append(os.Environ(), "GOWORK=off")
+	if out, err := cmd.CombinedOutput(); err == nil || !strings.Contains(string(out), "pgtest.DSN is for tests alone") {
+		t.Errorf("%v: %s", err, out)
+	}
+
+}
+
+func TestApplicationGetsNoConnection(t *testing.T) {
+	t.Parallel()
+	for _, typ := range []reflect.Type{reflect.TypeFor[Tx](), reflect.TypeFor[Host]()} {
+		for _, f := range reflect.VisibleFields(typ) {
+			if f.IsExported() && (f.Name == "Pool" || strings.Contains(f.Type.String(), "pgx")) {
+				t.Error(typ, f.Name)
+			}
+		}
+		ptr := reflect.PointerTo(typ)
+		for i := 0; i < ptr.NumMethod(); i++ {
+			m := ptr.Method(i)
+			if m.Name == "SQL" || strings.Contains(m.Type.String(), "pgx") {
+				t.Error(typ, m.Name)
+			}
+		}
 	}
 }

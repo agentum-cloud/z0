@@ -237,7 +237,7 @@ func TestWhatInitWrites(t *testing.T) {
 	if err != nil || info.Mode().Perm() != 0o600 {
 		t.Errorf(".env: %v, %v", info.Mode(), err)
 	}
-	for _, name := range []string{"APP_KEK", "DB_PASSWORD"} {
+	for _, name := range []string{"APP_KEK", "DB_PASSWORD", "BUSINESS_PASSWORD", "CONTROL_PASSWORD", "MIGRATOR_PASSWORD"} {
 		secret := env[name]
 		if !regexp.MustCompile(`^([0-9a-f]{32}){1,2}$`).MatchString(secret) || strings.Contains(shop.said, secret) {
 			t.Errorf("%s is no fresh key, or init prints it: %s", name, shop.said)
@@ -433,7 +433,7 @@ func TestWhatInitWritesLinksToItsRelease(t *testing.T) {
 	} {
 		dir, links := t.TempDir(), 0
 		values := map[string]string{"Docs": docsOf(m)}
-		for _, name := range []string{"Name", "Title", "Module", "Owner", "Key", "Password", "Suffix", "Golang", "Postgres", "Mailpit"} {
+		for _, name := range []string{"Name", "Title", "Module", "Owner", "Key", "Password", "Business", "Control", "Migrator", "Suffix", "Golang", "Postgres", "Mailpit"} {
 			values[name] = "x"
 		}
 		for _, f := range written {
@@ -474,7 +474,7 @@ func TestTheImagesArePinned(t *testing.T) {
 			t.Errorf("the image %s floats", m[1])
 		}
 	}
-	if len(images) != 4 {
-		t.Errorf("%d images, want 4: %q", len(images), images)
+	if len(images) != 5 {
+		t.Errorf("%d images, want 5: %q", len(images), images)
 	}
 }

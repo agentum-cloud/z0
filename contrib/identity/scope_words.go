@@ -77,6 +77,8 @@ func runUse(name, what, app string) scopeUse {
 		return scopeUse{"", "read the " + what + " of " + app, rankRead}
 	case z0.OpCreate:
 		return scopeUse{"", "write drafts of " + what + " for " + app, rankDraft}
+	case "requirements":
+		return scopeUse{"", "check what flows need in " + app, rankTry}
 	case "evaluate":
 		return scopeUse{"", "try the " + what + " of " + app, rankTry}
 	case "activate":

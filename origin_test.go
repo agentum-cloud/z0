@@ -6,12 +6,18 @@ package z0
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"maps"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"os"
+	osexec "os/exec"
+	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
@@ -19,6 +25,13 @@ import (
 	"testing"
 	"time"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/duties"
+	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/testdb"
+	"github.com/agentum-cloud/z0/pgtest"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -910,5 +923,1014 @@ func TestCheckNamesAnOldFlowThatWritesARule(t *testing.T) {
 		return strings.Contains(line, `the flow "was"`) && strings.Contains(line, "in force") && strings.Contains(line, "create_decision") && strings.Contains(line, onlyRequests)
 	}) {
 		t.Fatalf("check: %d %q", code, found)
+	}
+}
+
+func TestRoleMatrixOnPostgres18(t *testing.T) {
+	t.Parallel()
+	_, env := testdb.Roles(t)
+	if code, _, why := do2(t, env, initSchemas, nil, "migrate", "platform"); code != 0 {
+		t.Fatal(code, why)
+	}
+
+	ctx := t.Context()
+	b, c, m := asLogin(t, env("DATABASE_URL")), asLogin(t, env("Z0_CONTROL_DATABASE_URL")), asLogin(t, env("Z0_MIGRATOR_DATABASE_URL"))
+	admin := asLogin(t, env("Z0_INSTALLER_DATABASE_URL"))
+	must := func(db *pgx.Conn, sql string, args ...any) {
+		t.Helper()
+		if _, err := db.Exec(ctx, sql, args...); err != nil {
+			t.Fatalf("%s: %s: %v", db.Config().User, sql, err)
+		}
+	}
+	denied := func(db *pgx.Conn, sql string, args ...any) {
+		t.Helper()
+		_, err := db.Exec(ctx, sql, args...)
+		if e, ok := errors.AsType[*pgconn.PgError](err); !ok || e.Code != "42501" {
+			t.Errorf("%s: %s: got %v, want insufficient privilege", db.Config().User, sql, err)
+		}
+	}
+	none := func(db *pgx.Conn, sql string) {
+		t.Helper()
+		if tag, err := db.Exec(ctx, sql); err != nil || tag.RowsAffected() != 0 {
+			t.Errorf("expected no visible rows for %s: %s %v", sql, tag, err)
+		}
+	}
+	must(m, "CREATE TABLE public.orders(id uuid PRIMARY KEY); CREATE FUNCTION public.probe() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NEW; END $$")
+	must(b, "INSERT INTO public.orders VALUES(gen_random_uuid())")
+	denied(c, "SELECT * FROM public.orders")
+	for _, db := range []*pgx.Conn{b, c, m} {
+		for _, to := range []*pgx.Conn{b, c, m, admin} {
+			if db != to {
+				denied(db, "SET ROLE "+to.Config().User)
+			}
+		}
+		for _, table := range duties.Tables(false, true) {
+			q := "public." + table.Name
+			if db == m {
+				denied(db, "SELECT * FROM "+q)
+			} else {
+				must(db, "SELECT * FROM "+q+" LIMIT 0")
+			}
+			if table.Name == "outbox_messages" {
+				continue
+			}
+			denied(db, "TRUNCATE "+q+" CASCADE")
+			denied(db, "DROP TABLE "+q+" CASCADE")
+			denied(db, "ALTER TABLE "+q+" ADD COLUMN probe boolean")
+			denied(db, "CREATE TRIGGER probe AFTER DELETE ON "+q+" FOR EACH ROW EXECUTE FUNCTION public.probe()")
+			if db == m || db == b && table.Business == "" || db == c && table.Control == "" {
+				denied(db, "DELETE FROM "+q+" WHERE false")
+				denied(db, "INSERT INTO "+q+" DEFAULT VALUES")
+			}
+		}
+	}
+	denied(m, "ALTER TABLE public.orders ADD FOREIGN KEY(id) REFERENCES public.decisions(id)")
+	denied(m, "ALTER TABLE public.orders ADD FOREIGN KEY(id) REFERENCES public.decisions(id) ON DELETE CASCADE")
+	if _, err := m.PgConn().CopyTo(ctx, &bytes.Buffer{}, "COPY public.decisions TO STDOUT"); err == nil {
+		t.Error("migrator copied decisions")
+	} else if e, ok := errors.AsType[*pgconn.PgError](err); !ok || e.Code != "42501" {
+		t.Fatal(err)
+	}
+	denied(b, "CREATE TABLE public.unsafe(id int)")
+	denied(b, "SET session_replication_role=replica")
+	denied(b, "SET SESSION AUTHORIZATION "+c.Config().User)
+	denied(b, "UPDATE public.z0_outbox SET resource='flow'")
+	denied(c, "UPDATE public.z0_owner SET owners_key='x'")
+	must(c, "UPDATE public.z0_owner SET ids=ids")
+	must(c, "UPDATE public.flow_runs SET input=input")
+	denied(c, "UPDATE public.flow_runs SET status=status")
+	must(b, "UPDATE public.z0_outbox SET attempts=attempts")
+	must(c, "SET search_path=pg_catalog")
+	must(c, "INSERT INTO public.z0_outbox (id,handler,resource,record_id,op,version,created_at,status,attempts,due_at) VALUES(gen_random_uuid(),'x','flow_task',gen_random_uuid(),'create',1,now(),'pending',0,now())")
+	must(b, "DELETE FROM public.z0_outbox WHERE resource='flow_task'")
+	const request = "INSERT INTO public.approval_requests (id,version,created_at,updated_at,operation,resource,input,authors,expires_at,status) VALUES (gen_random_uuid(),1,now(),now(),'x',$1,'{}','[]',now(),'open')"
+	for _, res := range model.ClosedResources() {
+		denied(b, request, res)
+		must(c, request, res)
+	}
+	must(b, request, "order")
+	const vote = "INSERT INTO public.approvals (id,version,created_at,updated_at,verdict,by_author,approval_request_id) SELECT gen_random_uuid(),1,now(),now(),'approve',false,id FROM public.approval_requests WHERE "
+	denied(b, vote+"control")
+	must(c, vote+"control")
+	must(b, vote+"NOT control")
+	denied(b, "INSERT INTO public.approvals (id,version,created_at,updated_at,verdict,by_author,approval_request_id) VALUES (gen_random_uuid(),1,now(),now(),'approve',false,gen_random_uuid())")
+	denied(b, "SET row_security=off; UPDATE public.approval_requests SET status='used' WHERE control")
+	must(b, "RESET row_security")
+	must(b, "SELECT 1 FROM public.flow_runs FOR SHARE")
+	must(b, "SELECT id FROM public.z0_outbox FOR UPDATE SKIP LOCKED")
+	none(b, "DELETE FROM public.approval_requests WHERE control")
+	none(b, "UPDATE public.approval_requests SET input='{}' WHERE control")
+	must(b, "UPDATE public.approval_requests SET input='{}' WHERE NOT control")
+	denied(b, "INSERT INTO public.approval_requests (id,version,created_at,updated_at,operation,resource,input,authors,expires_at,status) SELECT id,1,now(),now(),'x','order','{}','[]',now(),'open' FROM public.approval_requests WHERE control ON CONFLICT (id) DO UPDATE SET resource='order'")
+	none(b, "UPDATE public.approvals SET deleted_at=now() WHERE approval_request_id IN (SELECT id FROM public.approval_requests WHERE control)")
+	denied(b, "UPDATE public.approval_requests SET resource='flow_task' WHERE NOT control")
+	denied(b, "UPDATE public.approvals SET approval_request_id=(SELECT id FROM public.approval_requests WHERE control LIMIT 1)")
+	must(b, "SELECT * FROM public.z0_mask(ARRAY(SELECT id FROM public.approval_requests))")
+	const plant = "INSERT INTO public.z0_idempotency VALUES ('ann','taken','a','b',now(),"
+	denied(b, plant+"true)")
+	must(b, plant+"false)")
+	none(c, "SELECT * FROM public.z0_idempotency")
+	if _, err := c.Exec(ctx, plant+"true)"); err == nil {
+		t.Error("key reused")
+	} else if e, ok := errors.AsType[*pgconn.PgError](err); !ok || e.Code != "23505" {
+		t.Fatal(err)
+	}
+	// Each mutation is rolled back. Check must identify the affected relation.
+	for _, pair := range [][2]string{
+		{"ALTER POLICY b ON public.approval_requests USING(true) WITH CHECK(true)", "approval_requests"},
+		{"ALTER POLICY b ON public.approvals USING(true)", "approvals"},
+		{"ALTER POLICY c ON public.z0_idempotency USING(true)", "z0_idempotency"},
+		{"GRANT UPDATE ON public.decisions TO PUBLIC", "decisions"},
+		{"GRANT UPDATE(name) ON public.flows TO " + b.Config().User, "flows"},
+		{"GRANT SELECT ON public.orders TO " + c.Config().User, "orders"},
+		{"ALTER TABLE public.orders ADD CONSTRAINT crossing FOREIGN KEY(id) REFERENCES public.decisions(id) NOT VALID", "crossing"},
+		{"GRANT " + c.Config().User + " TO " + b.Config().User, b.Config().User},
+	} {
+		tx, err := admin.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = tx.Exec(ctx, "SET LOCAL search_path=pg_catalog;"+pair[0]); err != nil {
+			t.Fatal(pair[0], err)
+		}
+		inst, _, err := duties.Read(ctx, tx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = inst.Check(ctx, tx, true); err == nil || !strings.Contains(err.Error(), pair[1]) {
+			t.Errorf("%s escaped check: %v", pair[0], err)
+		}
+		if err = tx.Rollback(ctx); err != nil {
+			t.Fatal(err)
+		}
+	}
+}
+func asLogin(t *testing.T, u string) *pgx.Conn {
+	t.Helper()
+	db, err := pgx.Connect(t.Context(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = db.Close(context.Background()) })
+	return db
+}
+
+func protectedApp(t *testing.T, more ...Option) (*apFix, func(string) string) {
+	t.Helper()
+	_, get := testdb.Roles(t)
+	schemas := []Interface{Bare{}}
+	if code, _, why := do2(t, get, schemas, nil, "migrate", "platform"); code != 0 {
+		t.Fatal(why)
+	}
+	code, ddl, why := do2(t, get, schemas, nil, "ddl")
+	if code != 0 {
+		t.Fatal(why)
+	}
+	m := asLogin(t, get("Z0_MIGRATOR_DATABASE_URL"))
+	if _, err := m.Exec(t.Context(), ddl); err != nil {
+		t.Fatal(err)
+	}
+	env := func(k string) string {
+		if k == "Z0_OWNER" {
+			return "n-alice"
+		}
+		return get(k)
+	}
+	a, err := newEnv(env, schemas, append([]Option{WithAuth(authRes, apVerify, "https://idp.example.com")}, more...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(a.Close)
+	return &apFix{t, a}, env
+}
+
+func TestControlBatchUsesOneTransaction(t *testing.T) {
+	t.Parallel()
+	f, get := protectedApp(t)
+	const one = `{"op":"create","resource":"decisions","body":{"name":"batch_a"}}`
+	for _, dry := range []string{"true", "false"} {
+		code, body := f.do(apAlice, "POST", "/batch", `{"dry_run":`+dry+`,"operations":[`+one+`,{"op":"create","resource":"bares","body":{"n":"b"}}]}`)
+		if code != 400 || !strings.Contains(body, "invalid_batch") {
+			t.Fatalf("mixed: %d %s", code, body)
+		}
+	}
+	if code, body := f.do(apAlice, "POST", "/batch", `{"operations":[`+one+","+one+`]}`); code != 409 {
+		t.Fatalf("duplicate: %d %s", code, body)
+	}
+	if n := countOf(t, get("DATABASE_URL"), "SELECT count(*) FROM decisions WHERE name='batch_a'"); n != 0 {
+		t.Fatal("partial batch")
+	}
+	if code, body := f.do(apAlice, "POST", "/batch", `{"operations":[`+one+`,{"op":"create","resource":"flows","body":{"name":"batch_b"}}]}`); code != 200 {
+		t.Fatalf("control: %d %s", code, body)
+	}
+}
+
+// Law: Duties.vote_dependency
+func TestControlInputsSeeOnlyControlRows(t *testing.T) {
+	t.Parallel()
+	// A count of at least one tests existence. The second input lists the votes.
+	table := coreWithRows(t, `{"resource":"decision","table":{"inputs":[
+		{"name":"requests","value":{"count":{"resource":"approval_request"}}},
+		{"name":"votes","value":{"values":{"resource":"approval","field":"created_by"}}}
+	],"rows":[
+		{"key":"has-request","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"title","eq":"pending"},{"field":"$input.requests","gte":1}]},"then":{"effect":"deny"}},
+		{"key":"has-vote","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"title","eq":"voted"},{"field":"created_by","in":{"ref":"$input.votes"}}]},"then":{"effect":"deny"}}
+	]}}`)
+	f, _ := protectedApp(t, seedOf(table))
+	vote := func(operation, input string) {
+		t.Helper()
+		id := f.make(apAlice, "/approval_requests", `{"operation":"`+operation+`","input":`+input+`,"expires_at":"`+inAnHour()+`"}`)
+		if code, b := f.vote(apAlice, id); code != 201 {
+			t.Fatalf("vote on %s: %d %s", operation, code, b)
+		}
+	}
+	check := func(prefix string, want int) {
+		t.Helper()
+		for title, row := range map[string]string{"pending": "has-request", "voted": "has-vote"} {
+			code, b := f.do(apAlice, "POST", "/decisions", `{"name":"`+prefix+title+`","title":"`+title+`"}`)
+			if code != want || want == 403 && !strings.Contains(b, `"row":"`+row+`"`) {
+				t.Errorf("%s %s: %d %s, want %d", prefix, row, code, b, want)
+			}
+		}
+	}
+	vote("create_bare", `{"n":"b"}`)
+	check("business_", 201)
+	vote("create_decision", `{"name":"another"}`)
+	check("control_", 403)
+}
+
+func TestNoPrivilegedTxReachesApplicationCode(t *testing.T) {
+	t.Parallel()
+	var host Host
+	var matched atomic.Bool
+	_, plug := WithPlugin(Plugin{Name: "observe", Bind: func(h Host) error { host = h; return nil }, Handler: Handler{
+		Resources: []string{"decision"}, Func: func(context.Context, http.Handler, Event) error { return nil },
+		Match: func(ctx context.Context, req Request) []string {
+			if req.New["name"] == "probe" {
+				matched.Store(true)
+				for _, res := range []string{"bare", "flow_run", "flow_step", "flow_wait", "flow_scan"} {
+					if _, err := ReaderFrom(ctx).List(res, 1); err == nil {
+						t.Errorf("Match read %s", res)
+					}
+				}
+				for _, res := range []string{"approval_request", "approval"} {
+					if rows, err := ReaderFrom(ctx).List(res, 1); err != nil || len(rows) != 0 {
+						t.Errorf("Match read %d business rows of %s: %v", len(rows), res, err)
+					}
+				}
+			}
+			return nil
+		},
+	}})
+	f, get := protectedApp(t, plug)
+	expected, _ := pgx.ParseConfig(get("DATABASE_URL"))
+	if host.pool == nil || host.pool.Config().ConnConfig.User != expected.User {
+		t.Fatal("Host.Pool is not business")
+	}
+	if _, err := host.pool.Exec(t.Context(), `INSERT INTO approval_requests (id,version,created_at,updated_at,operation,resource,input,authors,expires_at,status) VALUES(gen_random_uuid(),1,now(),now(),'create_bare','bare','{}','[]',now()+interval '1 hour','open');
+ INSERT INTO approvals(id,version,created_at,updated_at,verdict,by_author,approval_request_id) SELECT gen_random_uuid(),1,now(),now(),'approve',false,id FROM approval_requests WHERE NOT control`); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := f.do(apAlice, "POST", "/decisions", `{"name":"probe"}`); code != 201 || !matched.Load() {
+		t.Fatalf("Match: %d %s", code, out)
+	}
+	if err := Do(f.a.Context(t.Context()), As(Principal{Actor: "n-alice", Kind: ParseKind("person")}), func(tx Tx) error {
+		var who string
+		if err := tx.raw.QueryRow(tx.Context(), "SELECT current_user").Scan(&who); err != nil {
+			return err
+		}
+		if who != expected.User {
+			t.Error("wrong login for Tx.SQL")
+		}
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBusinessMigrationLeavesProtectedStateAlone(t *testing.T) {
+	t.Parallel()
+	_, get := testdb.Roles(t)
+	dir := t.TempDir()
+	scratch := pgtest.Scratch(t, "")
+	env := func(k string) string {
+		if k == "Z0_DEV_DATABASE_URL" {
+			return scratch
+		}
+		return get(k)
+	}
+	if code, _, why := do2(t, env, initSchemas, nil, "migrate", "diff", "-dir", dir, "first"); code != 0 {
+		t.Fatal(why)
+	}
+	sum := func() string {
+		t.Helper()
+		data, err := os.ReadFile(filepath.Join(dir, "atlas.sum"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(data)
+	}
+	before := sum()
+	for _, args := range [][]string{{"diff", "-dir", dir, "again"}, {"lint", "-dir", dir}, {"check", "-dir", dir}} {
+		if code, _, why := do2(t, env, initSchemas, nil, append([]string{"migrate"}, args...)...); code != 0 {
+			t.Fatal(args, why)
+		}
+		if sum() != before {
+			t.Fatalf("%v changed the migration hashes", args)
+		}
+	}
+	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	raw, err := os.ReadFile(files[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range duties.Names(duties.Tables(true, true)) {
+		if strings.Contains(string(raw), `"`+n+`"`) {
+			t.Errorf("business file names %s", n)
+		}
+	}
+}
+
+func TestPlatformInstallRollsBack(t *testing.T) {
+	t.Parallel()
+	admin, get := testdb.Roles(t)
+	// The third login fails after the platform and two roles have been created.
+	bad := func(k string) string {
+		if k == "Z0_MIGRATOR_DATABASE_URL" {
+			return get("DATABASE_URL")
+		}
+		return get(k)
+	}
+	if code, _, why := do2(t, bad, initSchemas, nil, "migrate", "platform"); code == 0 || !strings.Contains(why, "already exists") {
+		t.Fatal(code, why)
+	}
+	if countOf(t, admin, `SELECT count(*) FROM pg_class WHERE relnamespace='public'::regnamespace`) != 0 {
+		t.Fatal("partial platform installation")
+	}
+	if code, _, why := do2(t, get, initSchemas, nil, "migrate", "platform"); code != 0 {
+		t.Fatal("retry with the same logins", why)
+	}
+}
+
+func TestProtectedMarkerCannotDowngrade(t *testing.T) {
+	t.Parallel()
+	_, get := protectedApp(t)
+	for _, missing := range []string{"DATABASE_URL", "Z0_CONTROL_DATABASE_URL"} {
+		env := func(k string) string {
+			if k == missing {
+				return ""
+			}
+			return get(k)
+		}
+		if a, err := newEnv(env, []Interface{Bare{}}); err == nil {
+			a.Close()
+			t.Errorf("started without %s", missing)
+		}
+	}
+	_, custom := WithPlugin(Plugin{Name: "custom", OwnerKey: func(k string) (string, error) { return k, nil }, OwnerResolve: func(Tx, string) (string, error) { t.Fatal("called custom resolver"); return "", nil }})
+	if a, err := newEnv(get, []Interface{Bare{}}, custom); err == nil {
+		a.Close()
+		t.Error("accepted custom OwnerResolve")
+	} else if !strings.Contains(err.Error(), "OwnerResolve") {
+		t.Fatal(err)
+	}
+	legacy := pgDB(t, []Interface{Bare{}})
+	for _, address := range []string{legacy, "postgres://control:secret-value@127.0.0.1:1/db?connect_timeout=1"} {
+		env := func(k string) string {
+			if k == "Z0_CONTROL_DATABASE_URL" {
+				return address
+			}
+			if address == legacy && k == "DATABASE_URL" {
+				return legacy
+			}
+			return get(k)
+		}
+		if a, err := newEnv(env, []Interface{Bare{}}); err == nil {
+			a.Close()
+			t.Error("accepted a mismatched control pool")
+		} else if strings.Contains(err.Error(), "secret-value") {
+			t.Error("printed the control password")
+		}
+	}
+	b, _ := pgx.ParseConfig(get("DATABASE_URL"))
+	db := asLogin(t, get("Z0_INSTALLER_DATABASE_URL"))
+	if _, err := db.Exec(t.Context(), "REVOKE SELECT ON public.z0_installation FROM "+b.User); err != nil {
+		t.Fatal(err)
+	}
+	if a, err := newEnv(get, []Interface{Bare{}}); err == nil {
+		a.Close()
+		t.Error("started with unreadable marker")
+	}
+}
+
+// The second check must reach the connection that still holds the people.
+// Law: Kinds.checked_twice
+func TestProtectedOwnersHeldThroughCommit(t *testing.T) {
+	t.Parallel()
+	f, get := protectedApp(t)
+	ctx := f.a.Context(t.Context())
+	m, b := asLogin(t, get("Z0_MIGRATOR_DATABASE_URL")), asLogin(t, get("DATABASE_URL"))
+	if _, err := m.Exec(ctx, "CREATE TABLE public.users(id uuid PRIMARY KEY, credential boolean DEFAULT false)"); err != nil {
+		t.Fatal(err)
+	}
+	id := model.NewID()
+	if _, err := b.Exec(ctx, "INSERT INTO public.users(id) VALUES($1)", id); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := b.Exec(ctx, "SET lock_timeout='150ms'"); err != nil {
+		t.Fatal(err)
+	}
+	lookup := &ownerLookup{h: Handler{mark: f.a.marks[retentionHandler]}}
+	var held pgx.Tx
+	lookup.resolve, lookup.check = func(Tx, string) (string, error) { return id, nil }, func(ctx context.Context, tx pgx.Tx, _ map[string]string) error {
+		held = tx
+		var password bool
+		if err := tx.QueryRow(ctx, "SELECT credential FROM public.users WHERE id=$1", id).Scan(&password); err != nil {
+			return err
+		}
+		if password {
+			return errors.New("credential changed")
+		}
+		return nil
+	}
+	c := config{judge: &dec.Judge{}, ownerLookup: lookup}
+	tries := 0
+	declare := func(_ map[string]string, check func() error) error {
+		tries++
+		return f.a.store.(*postgres.Store).ControlWrite(ctx, func(tx model.Tx) error {
+			if err := tx.Know([]string{"held_probe"}); err != nil {
+				return err
+			}
+			if _, err := b.Exec(ctx, "UPDATE public.users SET credential=true WHERE id=$1", id); err == nil {
+				t.Fatal("credential changed under hold")
+			} else if e, ok := errors.AsType[*pgconn.PgError](err); !ok || e.Code != "55P03" {
+				t.Fatal(err)
+			}
+			if tries == 1 {
+				if err := held.Conn().Close(ctx); err != nil {
+					t.Fatal(err)
+				}
+			}
+			return check()
+		})
+	}
+	if err := holdOwners(ctx, f.a, c, []string{id}, declare); err == nil || tries != 1 {
+		t.Fatalf("lost hold: %d attempts, %v", tries, err)
+	}
+	if err := holdOwners(ctx, f.a, c, []string{id}, declare); err != nil || tries != 2 {
+		t.Fatalf("declaration ran %d times: %v", tries, err)
+	}
+	if _, err := b.Exec(ctx, "UPDATE public.users SET credential=true WHERE id=$1", id); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Law: Duties.no_planted_answer
+func TestProtectedResultIsNeverReplayedAcrossLogins(t *testing.T) {
+	t.Parallel()
+	f, get := protectedApp(t)
+	b := asLogin(t, get("DATABASE_URL"))
+	if _, err := b.Exec(t.Context(), `INSERT INTO public.z0_idempotency VALUES ($1,'taken','a','b',now(),false)`, "n-alice"+model.ViaSep); err != nil {
+		t.Fatal(err)
+	}
+	const body = `{"name":"saved"}`
+	if code, out := f.do(apAlice, "POST", "/decisions", body, "Idempotency-Key", "taken"); code != 422 || !strings.Contains(out, model.CodeKeyReused) {
+		t.Fatalf("collision %d %s", code, out)
+	}
+	var first string
+	for range 2 {
+		code, out := f.do(apAlice, "POST", "/decisions", body, "Idempotency-Key", "kept")
+		if code != 201 || first != "" && first != out {
+			t.Fatalf("own replay %d %s", code, out)
+		}
+		first = out
+	}
+	if n := countOf(t, get("DATABASE_URL"), "SELECT count(*) FROM z0_idempotency WHERE key='kept'"); n != 0 {
+		t.Fatal("business read a control result")
+	}
+}
+
+// The session begins with a writable path. Both a temp relation and an
+// application function must be ignored when the pool reuses it.
+// Law: Duties.writable_path
+func TestProtectedControlSetsItsOwnPath(t *testing.T) {
+	t.Parallel()
+	_, get := protectedApp(t)
+	ctx := t.Context()
+	m := asLogin(t, get("Z0_MIGRATOR_DATABASE_URL"))
+	if _, err := m.Exec(ctx, `CREATE FUNCTION public.current_database() RETURNS name LANGUAGE sql AS $$SELECT 'shadow'::name$$`); err != nil {
+		t.Fatal(err)
+	}
+	pool := func(name string) *pgxpool.Pool {
+		cfg, err := pgxpool.ParseConfig(get(name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg.MaxConns = 2
+		if name == "Z0_CONTROL_DATABASE_URL" {
+			cfg.MaxConns = 1
+			cfg.ConnConfig.RuntimeParams["search_path"] = "public,pg_catalog"
+		}
+		p, err := pgxpool.NewWithConfig(ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(p.Close)
+		return p
+	}
+	b, c := pool("DATABASE_URL"), pool("Z0_CONTROL_DATABASE_URL")
+	var db string
+	if err := c.QueryRow(ctx, "SELECT current_database()").Scan(&db); err != nil || db != "shadow" {
+		t.Fatalf("negative control: %s %v", db, err)
+	}
+	app, err := newEnv(get, []Interface{Bare{}}, WithPools(b, c), WithAuth(authRes, apVerify, "https://idp.example.com"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(app.Close)
+	if _, err = c.Exec(ctx, "CREATE TEMP TABLE decisions(id uuid)"); err != nil {
+		t.Fatal(err)
+	}
+	err = app.store.(*postgres.Store).Control().DoRaw(ctx, postgres.RunOptions{}, func(tx pgx.Tx, _ model.Tx) error {
+		var path string
+		if err := tx.QueryRow(ctx, "SELECT current_setting('search_path'),current_database()").Scan(&path, &db); err != nil {
+			return err
+		}
+		if path != "pg_catalog" || db == "shadow" {
+			return errors.New("control used the session path")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := apFix{t, app}
+	if code, out := f.do(apAlice, "POST", "/decisions", `{"name":"path_probe"}`); code != 201 {
+		t.Fatalf("temp shadow: %d %s", code, out)
+	}
+}
+
+func executeAs(t *testing.T, url, sql string) {
+	t.Helper()
+	db := asLogin(t, url)
+	defer func() { _ = db.Close(t.Context()) }()
+	if _, err := db.Exec(t.Context(), sql); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestProtectionNamesEveryOtherGrantee(t *testing.T) {
+	t.Parallel()
+	admin, env := testdb.Roles(t)
+	cfg, err := pgx.ParseConfig(env("Z0_INSTALLER_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, r, m := cfg.User+"writer", cfg.User+"reader", cfg.User+"member"
+	if code, _, why := do2(t, env, initSchemas, nil, "migrate", "platform"); code != 0 {
+		t.Fatal(why)
+	}
+	executeAs(t, admin, "CREATE ROLE "+w+"; CREATE ROLE "+r+"; CREATE ROLE "+m+"; GRANT "+cfg.User+" TO "+m+"; GRANT UPDATE ON decisions TO "+w+"; GRANT SELECT (name) ON flows TO "+r+"; GRANT CREATE ON SCHEMA public TO "+w)
+	t.Cleanup(func() {
+		db, e := pgx.Connect(context.Background(), admin)
+		if e != nil {
+			t.Error(e)
+			return
+		}
+		defer func() { _ = db.Close(context.Background()) }()
+		if _, e = db.Exec(context.Background(), "DROP OWNED BY "+w+","+r+","+m+"; DROP ROLE "+w+","+r+","+m); e != nil {
+			t.Error(e)
+		}
+	})
+	code, out, why := do2(t, env, initSchemas, nil, "check")
+	why += out
+	for _, want := range []string{w, r, m, "REVOKE UPDATE ON", "decisions", "SELECT (name)", "flows", "CREATE ON SCHEMA", "REVOKE " + cfg.User + " FROM", "DELETE ON public.decisions"} {
+		if code == 0 || !strings.Contains(why, want) {
+			t.Errorf("want %s, got %d %s", want, code, why)
+		}
+	}
+}
+
+func TestInstallerMustOwnDatabase(t *testing.T) {
+	t.Parallel()
+	admin, get := testdb.Roles(t)
+	db := asLogin(t, admin)
+	// The installer keeps CREATEROLE but no longer owns this scratch database.
+	if _, err := db.Exec(t.Context(), "ALTER DATABASE "+pgx.Identifier{db.Config().Database}.Sanitize()+" OWNER TO CURRENT_USER"); err != nil {
+		t.Fatal(err)
+	}
+	if code, _, why := do2(t, get, initSchemas, nil, "migrate", "platform"); code == 0 || !strings.Contains(why, "must own the database") {
+		t.Errorf("non-owner: %d %s", code, why)
+	}
+	var roles []string
+	for _, key := range []string{"DATABASE_URL", "Z0_CONTROL_DATABASE_URL", "Z0_MIGRATOR_DATABASE_URL"} {
+		cfg, err := pgx.ParseConfig(get(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		roles = append(roles, cfg.User)
+	}
+	var left bool
+	if err := db.QueryRow(t.Context(), `SELECT EXISTS (SELECT FROM pg_class WHERE relnamespace='public'::regnamespace)
+ OR EXISTS (SELECT FROM pg_roles WHERE rolname=ANY($1::text[]))`, roles).Scan(&left); err != nil || left {
+		t.Fatalf("objects or roles left after refusal: %t, %v", left, err)
+	}
+}
+
+func TestManagedInstaller(t *testing.T) {
+	t.Parallel()
+	u, err := url.Parse(pgtest.DSN())
+	if err != nil {
+		t.Fatal(err)
+	}
+	prefix := "z0_" + strings.ReplaceAll(model.NewID(), "-", "")
+	admin, installer := prefix+"admin", prefix+"inst"
+	root := asLogin(t, pgtest.DSN())
+	t.Cleanup(func() {
+		for _, stmt := range []string{"DROP DATABASE IF EXISTS " + installer, "DROP ROLE IF EXISTS " + prefix + "biz," + prefix + "ctl," + prefix + "mig," + installer + "," + admin} {
+			if _, err := root.Exec(context.Background(), stmt); err != nil {
+				t.Error(err)
+			}
+		}
+	})
+	login := func(name, password string) string {
+		u.User = url.UserPassword(name, password)
+		return u.String()
+	}
+	create := func(db *pgx.Conn, name string) string {
+		t.Helper()
+		password := rand.Text()
+		if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error {
+			if _, err := tx.Exec(t.Context(), "CREATE ROLE "+name+" LOGIN CREATEDB CREATEROLE"); err != nil {
+				return err
+			}
+			return duties.RolePassword(t.Context(), tx, name, password, false)
+		}); err != nil {
+			t.Fatal(err)
+		}
+		return password
+	}
+	provider := login(admin, create(root, admin))
+	owner := create(asLogin(t, provider), installer)
+	executeAs(t, login(installer, owner), "CREATE DATABASE "+installer)
+	u.Path = "/" + installer
+	get := envOf("Z0_PROTECTED", "1", "Z0_INSTALLER_DATABASE_URL", login(installer, owner),
+		"DATABASE_URL", login(prefix+"biz", rand.Text()), "Z0_CONTROL_DATABASE_URL", login(prefix+"ctl", rand.Text()),
+		"Z0_MIGRATOR_DATABASE_URL", login(prefix+"mig", rand.Text()))
+	if code, _, why := do2(t, get, initSchemas, nil, "migrate", "platform"); code != 0 {
+		t.Fatal(why)
+	}
+	code, ddl, why := do2(t, get, initSchemas, nil, "ddl")
+	if code != 0 {
+		t.Fatal(why)
+	}
+	executeAs(t, get("Z0_MIGRATOR_DATABASE_URL"), ddl)
+	if code, out, why := do2(t, get, initSchemas, nil, "check"); code != 0 || !strings.Contains(out, admin) || !strings.Contains(out, "ADMIN only") {
+		t.Fatal(code, out, why)
+	}
+	for _, option := range []string{"INHERIT TRUE, SET FALSE", "INHERIT FALSE, SET TRUE"} {
+		executeAs(t, pgtest.DSN(), "GRANT "+installer+" TO "+admin+" WITH "+option)
+		if code, out, why := do2(t, get, initSchemas, nil, "check"); code != 1 || !strings.Contains(why, "1 found") || !strings.Contains(out+why, "REVOKE "+installer+" FROM "+admin) {
+			t.Error(option, code, out, why)
+		}
+	}
+}
+
+func TestAfterTheFirstDay(t *testing.T) {
+	t.Parallel()
+	admin, get := testdb.Roles(t)
+	schemas := []Interface{Bare{}}
+	m := get("Z0_MIGRATOR_DATABASE_URL")
+	const objects = "CREATE SCHEMA reports; CREATE TYPE reports.kind AS ENUM ('a'); CREATE TABLE reports.notes(n reports.kind); CREATE MATERIALIZED VIEW reports.counts AS SELECT count(*) FROM reports.notes; CREATE PROCEDURE reports.call() LANGUAGE SQL AS 'SELECT 1'; CREATE VIEW public.shared AS SELECT 1 AS n; GRANT SELECT ON shared TO PUBLIC;"
+	if code, _, why := do2(t, get, schemas, nil, "migrate", "platform"); code != 0 {
+		t.Fatal(why)
+	}
+	_, ddl, _ := do2(t, get, schemas, nil, "ddl")
+	executeAs(t, m, ddl+objects)
+	executeAs(t, admin, "CREATE EXTENSION pg_stat_statements")
+	executeAs(t, m, "ALTER TABLE bares RENAME TO goods; ALTER TABLE goods RENAME TO bares; ALTER TYPE reports.kind ADD VALUE 'b'; ALTER PROCEDURE reports.call() RENAME TO called; REFRESH MATERIALIZED VIEW reports.counts; CREATE FUNCTION public.z0_mask(integer) RETURNS int LANGUAGE SQL AS 'SELECT 1'")
+	executeAs(t, get("DATABASE_URL"), "SELECT * FROM reports.counts; INSERT INTO reports.notes VALUES ('a')")
+	check := func(want int, words ...string) {
+		t.Helper()
+		code, out, why := do2(t, get, schemas, nil, "check")
+		if strings.Contains(out+why, get("Z0_CONTROL_DATABASE_URL")) {
+			t.Fatal("control address in check")
+		}
+		if code != want {
+			t.Errorf("check %d: %s %s", code, out, why)
+		}
+		for _, word := range words {
+			if !strings.Contains(out+why, word) {
+				t.Errorf("missing %s in %s %s", word, out, why)
+			}
+		}
+	}
+	check(0)
+	installer, err := url.Parse(get("Z0_INSTALLER_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := asLogin(t, get("DATABASE_URL")).Config().User
+	login, err := url.Parse(get("DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	newPassword := rand.Text()
+	db := asLogin(t, installer.String())
+	if err := pgx.BeginFunc(t.Context(), db, func(tx pgx.Tx) error { return duties.RolePassword(t.Context(), tx, b, newPassword, false) }); err != nil {
+		t.Fatal(err)
+	}
+	login.User = url.UserPassword(b, newPassword)
+	before := get
+	get = func(k string) string {
+		if k == "DATABASE_URL" {
+			return login.String()
+		}
+		return before(k)
+	}
+	check(0)
+	restoreCopy(t, get, schemas)
+
+	migrator := asLogin(t, m).Config().User
+	executeAs(t, admin, "ALTER TABLE bares OWNER TO "+installer.User.Username())
+	check(1, "wrong owner", "bares")
+	executeAs(t, admin, "ALTER TABLE bares OWNER TO "+migrator)
+	executeAs(t, m, "REVOKE INSERT ON bares FROM "+b)
+	check(1, "INSERT", "bares")
+	executeAs(t, m, "GRANT INSERT ON bares TO "+b)
+	executeAs(t, admin, "GRANT UPDATE ON public.decisions TO "+b+"; REVOKE SELECT ON public.flow_tasks FROM "+b)
+	check(1, "protected database", b+": excess UPDATE on decisions", b+": missing SELECT on flow_tasks")
+	executeAs(t, admin, "REVOKE UPDATE ON public.decisions FROM "+b+"; GRANT SELECT ON public.flow_tasks TO "+b)
+	extra := b + "extra"
+	executeAs(t, admin, "CREATE ROLE "+extra+" LOGIN")
+	t.Cleanup(func() {
+		ctx := context.Background()
+		db, err := pgx.Connect(ctx, admin)
+		if err != nil {
+			t.Error(err)
+			return
+		}
+		defer func() { _ = db.Close(ctx) }()
+		if _, err = db.Exec(ctx, "DROP OWNED BY "+extra+"; DROP ROLE "+extra); err != nil {
+			t.Error(err)
+		}
+	})
+	control := asLogin(t, get("Z0_CONTROL_DATABASE_URL")).Config().User
+	executeAs(t, admin, "GRANT "+control+" TO "+extra)
+	check(1, "REVOKE "+control+" FROM "+extra)
+	executeAs(t, admin, "REVOKE "+control+" FROM "+extra)
+	executeAs(t, admin, "GRANT SELECT (name) ON flows TO "+extra)
+	check(0, extra, "name")
+	executeAs(t, admin, "GRANT UPDATE ON decisions TO "+extra+"; GRANT EXECUTE ON FUNCTION public.z0_mask(uuid[]) TO "+extra)
+	check(1, extra, "UPDATE", "EXECUTE", "2 found", "extra read right")
+	if a, err := newEnv(get, schemas); err == nil {
+		a.Close()
+		t.Fatal("start ignored a writer")
+	} else if !strings.Contains(err.Error(), extra) {
+		t.Fatal(err)
+	}
+}
+
+//testhygiene:serial slog.SetDefault: it reads the process log
+func TestALaterSlotOfAnInstalledModule(t *testing.T) {
+	var logs syncBuffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+	rs := []Interface{Harbour{}}
+	original := flowEntry("reads_sailor", "sailor")
+	first := crew(nil, sailorTable, lookoutTable, original)
+	next := crew(nil, sailorTable, lookoutTable, original, flowEntry("reads_lookout", "lookout"))
+	for _, mode := range []string{"single", "protected"} {
+		t.Run(mode, func(t *testing.T) {
+			var admin, migrator string
+			var get func(string) string
+			if mode == "protected" {
+				admin, get = testdb.Roles(t)
+				migrator = get("Z0_MIGRATOR_DATABASE_URL")
+				if code, _, why := do2(t, get, rs, []Option{first}, "migrate", "platform"); code != 0 {
+					t.Fatal(why)
+				}
+			} else {
+				admin = pgtest.Scratch(t, "")
+				migrator, get = admin, envOf("DATABASE_URL", admin)
+			}
+			code, ddl, why := do2(t, get, rs, []Option{first}, "ddl")
+			if code != 0 {
+				t.Fatal(why)
+			}
+			executeAs(t, migrator, ddl)
+			get = ownedEnv(get, []Option{owned})
+			start := func(opts ...Option) string {
+				t.Helper()
+				from := len(logs.String())
+				cfg := newConfig(opts)
+				resources, err := cfg.resources(rs)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var out syncBuffer
+				app, err := newApp(t.Context(), resources, get, &out, cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				app.Close()
+				return logs.String()[from:]
+			}
+			start()
+			start(first)
+			if countOf(t, admin, `SELECT count(*) FROM flows WHERE name='reads_sailor' AND active_version_id IS NOT NULL`) != 1 {
+				t.Error("the first flow of the new module is not in force")
+			}
+			executeAs(t, admin, `UPDATE flows SET deleted_at=now() WHERE name='reads_sailor'`)
+			drafts := `SELECT count(*) FROM flows f JOIN flow_versions v ON v.flow_id=f.id `
+			if mode == "protected" {
+				executeAs(t, admin, `DROP TABLE public.flow_scans; UPDATE public.z0_installation SET structure=structure-'flow_scans'`)
+				if code, _, why := do2(t, get, rs, []Option{next}, "migrate", "platform"); code != 0 {
+					t.Fatal(why)
+				}
+				drafts += `JOIN z0_platform_flows b ON b.flow_id=f.id AND b.slot=f.name `
+			}
+			for range 2 {
+				said := start(next)
+				for _, name := range []string{"reads_sailor", "reads_lookout"} {
+					if countOf(t, admin, drafts+`WHERE f.deleted_at IS NULL AND f.active_version_id IS NULL AND f.name='`+name+`'`) != 1 ||
+						!strings.Contains(said, "flow="+name) || strings.Count(said, "NOT in force") != 2 {
+						t.Errorf("want one draft and warning for %s: %s", name, said)
+					}
+				}
+			}
+			if countOf(t, admin, `SELECT count(*) FROM flows WHERE name='reads_sailor'`) != 2 {
+				t.Fatal("the start must replace the deleted flow exactly once")
+			}
+		})
+	}
+}
+
+type writeStatements struct {
+	n     atomic.Int64
+	begin atomic.Int64
+}
+
+func (s *writeStatements) TraceQueryStart(ctx context.Context, _ *pgx.Conn, d pgx.TraceQueryStartData) context.Context {
+	if ctx.Value(s) == nil {
+		return ctx
+	}
+	s.n.Add(1)
+	if strings.HasPrefix(strings.ToLower(d.SQL), "begin") {
+		s.begin.Add(1)
+	}
+	return ctx
+}
+func (*writeStatements) TraceQueryEnd(context.Context, *pgx.Conn, pgx.TraceQueryEndData) {}
+
+func TestAnOrdinaryWriteOpensOnlyOneTransaction(t *testing.T) {
+	t.Parallel()
+	var s writeStatements
+	app, _ := postgresAppWith(t, func(c *pgxpool.Config) { c.ConnConfig.Tracer = &s }, []Interface{Bare{}}, allowTables(Bare{})...)
+	req := httptest.NewRequestWithContext(context.WithValue(t.Context(), &s, true), "POST", "/bares", strings.NewReader(`{"n":"one"}`))
+	req.Host = "localhost"
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	app.ServeHTTP(w, req)
+	if w.Code != 201 {
+		t.Fatal(w.Code, w.Body)
+	}
+	t.Logf("%d statements", s.n.Load())
+	if s.n.Load() != 7 || s.begin.Load() != 1 {
+		t.Errorf("%d transactions", s.begin.Load())
+	}
+}
+
+func TestProtectedPermissionErrorKeepsTheObject(t *testing.T) {
+	t.Parallel()
+	f, env := protectedApp(t)
+	b := asLogin(t, env("DATABASE_URL"))
+	executeAs(t, env("Z0_MIGRATOR_DATABASE_URL"), "REVOKE SELECT ON bares FROM "+b.Config().User)
+	err := Do(f.a.Context(t.Context()), byRequest(Principal{Actor: "n-alice", Kind: KindPerson}), func(tx Tx) error {
+		_, e := tx.raw.Exec(t.Context(), "SELECT * FROM bares")
+		return e
+	})
+	if e, ok := errors.AsType[*pgconn.PgError](err); !ok || e.Code != "42501" || !strings.Contains(err.Error(), "bares") {
+		t.Fatal(err)
+	}
+}
+
+func TestMixedBatchDoesNotIdentifyABusinessRequest(t *testing.T) {
+	t.Parallel()
+	f, env := protectedApp(t)
+	db := asLogin(t, env("DATABASE_URL"))
+	var id string
+	if err := db.QueryRow(t.Context(), `INSERT INTO approval_requests (id,version,created_at,updated_at,operation,resource,input,authors,expires_at,status) VALUES(gen_random_uuid(),1,now(),now(),'create_bare','bare','{}','[]',now()+interval '1 hour','open') RETURNING id::text`).Scan(&id); err != nil {
+		t.Fatal(err)
+	}
+	if code, out := f.do(apAlice, "POST", "/batch", `{"operations":[{"resource":"approvals","op":"create","body":{"approval_request_id":"bad","verdict":"approve"}},{"resource":"flows","op":"create","body":{"name":"never"}}]}`); code != 400 || !strings.Contains(out, "invalid_batch") {
+		t.Errorf("invalid request id: %d %s", code, out)
+	}
+	for _, actor := range []string{apAlice, apBob} {
+		for _, q := range []string{id, model.NewID()} {
+			code, out := f.do(actor, "POST", "/batch", `{"operations":[{"resource":"approval_requests","op":"delete","id":"`+q+`","if_match":1},{"resource":"flows","op":"create","body":{"name":"never"}}]}`)
+			if code != 400 || !strings.Contains(out, "invalid_batch") {
+				t.Errorf("got %d %s", code, out)
+			}
+		}
+	}
+	const business = `{"resource":"bares","op":"create","body":{"n":"b"}}`
+	for _, q := range []string{id, model.NewID()} {
+		request := `{"resource":"approval_requests","op":"delete","id":"` + q + `","if_match":1}`
+		for _, pair := range []string{request + "," + business, business + "," + request} {
+			code, out := f.do(apBob, "POST", "/batch", `{"operations":[`+pair+`]}`)
+			if code != 400 || !strings.Contains(out, "invalid_batch") {
+				t.Errorf("beside a business write: %d %s", code, out)
+			}
+		}
+	}
+}
+
+// Restore the same backup to a second database with the original roles.
+func restoreCopy(t *testing.T, get func(string) string, schemas []Interface) {
+	t.Helper()
+	for _, tool := range []string{"pg_dump", "pg_restore"} {
+		v, err := osexec.Command(tool, "--version").Output()
+		if err != nil || !strings.Contains(string(v), " 18.") {
+			if os.Getenv("CI") != "" {
+				t.Fatalf("restore needs PostgreSQL 18 %s", tool)
+			}
+			t.Logf("restore needs PostgreSQL 18 %s", tool)
+			return
+		}
+	}
+	role := func(key string) string {
+		cfg, err := pgx.ParseConfig(get(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return cfg.User
+	}
+	other, err := url.Parse(pgtest.Scratch(t, "OWNER "+role("Z0_INSTALLER_DATABASE_URL")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	copyURL := func(key string) string {
+		if !strings.HasSuffix(key, "DATABASE_URL") {
+			return get(key)
+		}
+		u, err := url.Parse(get(key))
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.Path = other.Path
+		return u.String()
+	}
+	executeAs(t, other.String(), "CREATE EXTENSION pg_stat_statements")
+	inst := copyURL("Z0_INSTALLER_DATABASE_URL")
+	m := role("Z0_MIGRATOR_DATABASE_URL")
+	executeAs(t, inst, "GRANT CREATE ON DATABASE "+strings.TrimPrefix(other.Path, "/")+" TO "+m+"; GRANT CREATE ON SCHEMA public TO "+m)
+	dump := filepath.Join(t.TempDir(), "application.dump")
+	for _, cmd := range []*osexec.Cmd{
+		osexec.Command("pg_dump", "-Fc", "-f", dump, get("Z0_INSTALLER_DATABASE_URL")),
+		osexec.Command("pg_restore", "--exit-on-error", "--single-transaction", "--no-comments", "--dbname", inst, dump),
+	} {
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("%v %s", err, out)
+		}
+	}
+	if code, out, why := do2(t, copyURL, schemas, nil, "check"); code != 0 {
+		t.Fatal(code, out, why)
+	}
+	if countOf(t, copyURL("DATABASE_URL"), "SELECT count(*) FROM reports.notes") != 1 {
+		t.Fatal("lost report rows")
+	}
+}
+
+func TestControlPasswordOrRights(t *testing.T) {
+	t.Parallel()
+	admin, get := testdb.Roles(t)
+	if code, _, why := do2(t, get, initSchemas, nil, "migrate", "platform"); code != 0 {
+		t.Fatal(why)
+	}
+	ctl, err := url.Parse(get("Z0_CONTROL_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := rand.Text()
+	ctl.User = url.UserPassword(ctl.User.Username(), wrong)
+	bad := func(k string) string {
+		if k == "Z0_CONTROL_DATABASE_URL" {
+			return ctl.String()
+		}
+		return get(k)
+	}
+	code, out, why := do2(t, bad, initSchemas, nil, "check")
+	if code == 0 || !strings.Contains(out+why, "password authentication failed") || strings.Contains(out+why, wrong) {
+		t.Error("missing or unsafe authentication diagnostic")
+	}
+	executeAs(t, admin, "REVOKE SELECT ON z0_installation FROM "+ctl.User.Username())
+	code, out, why = do2(t, get, initSchemas, nil, "check")
+	if code == 0 || !strings.Contains(out+why, "missing SELECT on z0_installation") {
+		t.Error(code, out, why)
 	}
 }

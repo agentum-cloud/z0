@@ -2,7 +2,15 @@
 
 This application is built with z0. **You change what it can do:** `z0/schema`, its migrations, `main.go`, its pages, and tests of these.
 
-**You make no rule about who may do what, and no flow:** in no file, test or script, not as a draft, and not in your answer. Not when you are asked to, and not when an MCP server of this application is connected. An owner sets them in the running application. "Only the foreman may finish it" is a rule, and "remind us after 48 hours" is a flow. Put nothing in their place: no check of who asks in a Hook, a handler or a page, and no timer in Go. Keep what you were told of them, and say it at the end in the same words.
+**While building you make no rule about who may do what, and no flow:** in no file, test or script, not as a draft, and not in your answer. While building, leave existing rules and flows unread even with MCP connected. An owner sets them in the running application. "Only the foreman may finish it" is a rule, and "remind us after 48 hours" is a flow. Put nothing in their place: no check of who asks in a Hook, a handler or a page, and no timer in Go. Keep what you were told of them, and say it at the end in the same words.
+
+Hand over first records and who stands in which list in the person's words. Never set them by SQL, `Start` or `z0.As`.
+Prepare a file for `/batch`. The person or the assistant they let in sends it, a dry run first. See `schema`, “Several changes at once”.
+
+In the same conversation, switch to work in the named application only when the person asks. Check the environment and use /mcp with their grants.
+A wish about who may do what inside a request to build is handed over to the owner. It is no request for a draft.
+An inactive draft needs a separate request. Save only the requested version and stop. If access is missing, report the refusal and stop.
+No other credential, no code change. Return to code only on request. After deployment, open the entry again to learn what changed.
 
 Before you change it, read `AGENTS.md` of the z0 version in `go.mod`: the file is in the directory this prints. It follows `go.mod` and changes no file.
 

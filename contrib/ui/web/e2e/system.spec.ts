@@ -5,7 +5,7 @@
 // offered there works, what cannot be taken back is asked first, and what belongs to a page of the sign-in is not offered.
 import type { Page } from '@playwright/test'
 import { expect, geometry, pressEveryControl, test } from './page'
-import { RECORDS, ask, showAccount, showStoppedRun } from './people'
+import { RECORDS, ask, keyOf, person, showAccount, showStoppedRun, signIn } from './people'
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name })
 const toast = (page: Page, text: string) => page.getByRole('listitem').filter({ hasText: text })
@@ -112,5 +112,55 @@ for (const screen of RECORDS) {
         await expect(on.getByRole('menu')).toBeVisible()
       },
     })
+  })
+}
+
+for (const width of [390, 1280]) {
+  test(`a key is made through the API and revoked from its page at ${String(width)}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const who = await person(page)
+    await signIn(page, who, '/app/api_keys')
+    const sent = writes(page)
+    const main = page.getByRole('main')
+    for (const path of ['/app/api_keys', '/app/api_keys/new']) {
+      if (path.endsWith('/new')) await page.goto(path)
+      await expect(main).toContainText('use the API with a direct sign-in from the last 10 minutes. Permissions still apply.')
+      const guide = main.getByRole('link', { name: 'Making a key' })
+      const config = JSON.parse(await page.locator('#z0-ui').textContent() ?? '{}') as { release?: string }
+      await expect(guide).toHaveAttribute('href', `https://github.com/agentum-cloud/z0/blob/${config.release ?? 'main'}/docs/identity.md#making-a-key`)
+      await guide.focus()
+      await expect(guide).toBeFocused()
+      await expect(main.getByRole('link', { name: /^New / })).toHaveCount(0)
+      if (path.endsWith('/new')) await expect(main.getByRole('textbox')).toHaveCount(0)
+    }
+    expect(sent).toEqual([])
+    const path = `/api_keys/${await keyOf(page, who)}`
+    await page.goto(`/app${path}`)
+    await expect(main.locator('dd').getByText('Active')).toBeVisible()
+    await button(page, 'More actions').press('Enter')
+    await page.getByRole('menuitem', { name: 'Delete…' }).press('Enter')
+    const dialog = page.getByRole('alertdialog')
+    await expect(dialog).toContainText('Anyone using this key will lose access through it on their next request. You cannot restore it.')
+    await expect(dialog).not.toContainText('“Restore”')
+    await expect(dialog.getByRole('button', { name: 'Cancel' })).toBeFocused()
+    await expect(dialog.locator('[aria-disabled="true"]')).toHaveCount(0)
+    await page.keyboard.press('Tab')
+    await expect(dialog.getByRole('button', { name: /^Delete / })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(main.getByText('Revoked. This key can no longer be used.')).toBeVisible()
+    await expect(main.getByText('Active', { exact: true })).toHaveCount(0)
+    await expect(button(page, 'Restore')).toHaveCount(0)
+    await expect.poll(() => geometry(page)).toEqual([])
+
+    // The same record shape when deletion came before activation. No key is issued for this case.
+    await page.route(`**/app/api${path}`, async (route) => {
+      const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+      const doc = await response.json() as Record<string, unknown>
+      await route.fulfill({ response, json: { ...doc, status: 'pending' } })
+    })
+    await page.reload()
+    await expect(main.getByText('This key was never usable.')).toBeVisible()
+    await expect(main.getByText('Pending', { exact: true })).toHaveCount(0)
+    await expect.poll(() => geometry(page)).toEqual([])
   })
 }

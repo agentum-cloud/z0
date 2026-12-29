@@ -277,3 +277,15 @@ describe('the known codes', () => {
     expect([...KNOWN_FIELD_CODES].sort()).toEqual([...schema.errors.items.properties.code.enum].sort())
   })
 })
+
+it('reads the offered requirements at the deployment prefix without a write or a key', async () => {
+  const href = '/app/api/flow_versions/one/requirements'
+  const hm = createHypermedia(createTransport({ baseUrl: BASE, fetch: (input, init) => {
+    expect(input instanceof Request ? input.url : input.toString()).toBe('http://app.test' + href)
+    expect(init?.method).toBe('POST')
+    expect(new Headers(init?.headers).has('Idempotency-Key')).toBe(false)
+    expect(init?.body).toBe('{}')
+    return Promise.resolve(Response.json({ requirements: [] }))
+  } }))
+  expect((await hm.requirements({ href, method: 'POST' })).ok).toBe(true)
+})

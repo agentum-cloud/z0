@@ -19,6 +19,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/agentum-cloud/z0/internal/platform"
+
 	"github.com/google/jsonschema-go/jsonschema"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
@@ -54,7 +56,8 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 		"create_purchase": `{"status":"new","note":"n"}`, "update_purchase": `{"status":"new","note":"m"}`, "patch_purchase": `{"note":"p"}`,
 		"cancel_purchase": `{"cancel_reason":"late"}`, "reopen_purchase": `{"status":"paid"}`,
 		"create_docket": `{"state":"open","title":"t"}`, "update_docket": `{"state":"open","title":"u"}`, "patch_docket": `{"title":"p"}`,
-		"patch_decision": `{"title":"p"}`, "patch_flow": `{"title":"p"}`,
+		"requirements_flow_version": `{}`,
+		"patch_decision":            `{"title":"p"}`, "patch_flow": `{"title":"p"}`,
 	}
 	// the runs, steps, waits, scans and tasks are written by the flow engine alone: no client makes the record an operation starts from
 	engineWritten := []string{"flow_run", "flow_step", "flow_wait", "flow_scan", "flow_task"}
@@ -150,6 +153,8 @@ func answersItsOutputSchema(t *testing.T, schema Interface, batch string) {
 					body = creating(op.Resource)
 				case "update_decision", "update_decision_version", "update_flow", "update_flow_version": // a PUT of what it was made with
 					body = setup
+				case "requirements_flow_version":
+					body = "{}"
 				case "evaluate_decision": // a version of the decision, on what the body gives
 					body = `{"version_id":"` + post("/decision_versions", `{"decision_id":"`+id+`","table":`+table+`}`) + `"}`
 				case "activate_decision": // the parent's action names a version of it
@@ -610,7 +615,7 @@ func TestCatalogueIsTheOneSourceOfScopes(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	rs = dec.New(rs, nil, dec.Options{}).Hooks(rs) // with core's Reads, as Scopes and the app have them
+	rs = new(config).judged(rs) // include all the read operations the app serves
 	var union, stored []string
 	for _, r := range rs {
 		var column []string // the Scope column, then what the schema declares
@@ -1033,8 +1038,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 		t.Fatal(err)
 	}
 	batch := mustOp(t, ops, "batch")
-	if len(ops) != 12+13+50+12+12 || batch.Scope != "" || batch.Effect != EffectWrite || !batch.Idempotent { // with core's 13 of the decisions, 50 of the flows and 12 of the approvals, and an erase of each of the twelve resources
-		t.Fatalf("want batch among 12+13+50+12+12 operations, got %d: %+v", len(ops), batch)
+	if len(ops) != 12+13+51+12+12 || batch.Scope != "" || batch.Effect != EffectWrite || !batch.Idempotent { // with core's 13 of the decisions, 51 of the flows and 12 of the approvals, and an erase of each of the twelve resources
+		t.Fatalf("want batch among 12+13+51+12+12 operations, got %d: %+v", len(ops), batch)
 	}
 	if !slices.IsSortedFunc(ops, func(a, b Operation) int { return strings.Compare(a.Path+" "+a.Method, b.Path+" "+b.Method) }) {
 		t.Errorf("the operations are not in the order of the OpenAPI paths")
@@ -1183,7 +1188,7 @@ func TestTheRowSaysItsOpAndResult(t *testing.T) {
 		name, plural string
 		moves        []string
 	}{
-		{"flow", "flows", []string{"activate"}}, {"flow_version", "flow_versions", nil},
+		{"flow", "flows", []string{"activate"}}, {"flow_version", "flow_versions", []string{"requirements"}},
 		{"flow_run", "flow_runs", []string{"retry", "pause", "resume", "compensate", "terminate", "settle"}}, {"flow_step", "flow_steps", nil}, {"flow_wait", "flow_waits", nil},
 		{"flow_scan", "flow_scans", nil}, {"flow_task", "flow_tasks", nil},
 	} {
@@ -1261,8 +1266,8 @@ type (
 	HiddenDrawer struct{ Schema }
 )
 
-func (HiddenDrawer) Fields() []Field { return []Field{String("label")} }
-func (*HiddenDrawer) Private() bool  { return true }
+func (HiddenDrawer) Fields() []Field            { return []Field{String("label")} }
+func (*HiddenDrawer) Private() platform.Private { return true }
 
 func (HighShelf) Fields() []Field { return []Field{String("label")} }
 func (HighShelf) Edges() []Edge   { return []Edge{To("customer", Customer{})} }

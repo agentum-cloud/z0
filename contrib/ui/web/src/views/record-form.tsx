@@ -20,9 +20,10 @@ import { cn } from '../lib/cn'
 import { editOf } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, draftOf, typedIn } from '../logic/drafts'
+import { FactsContext } from '../logic/facts'
 import { clip, idOf, textOfName } from '../logic/fields'
 import { type Loaded, useLoad } from '../logic/load'
-import { nameOfRecord, saidOf } from '../logic/names'
+import { isKeyList, nameOfRecord, saidOf } from '../logic/names'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
 import { PrefixContext, goBack, leave, navigate, toHref } from '../router'
@@ -91,7 +92,7 @@ function Waiting({ loaded, draft, level, list }: { loaded: Exclude<Loaded<unknow
 }
 
 /** The person may open the page and not do what it is for: the document offers no control for it. */
-function NotOffered({ title, hint, to, back, draft, fields, level }: { title: string; hint: string; to: string; back: string; draft: string; fields: readonly FieldDoc[]; level: 1 | 2 }) {
+function NotOffered({ title, hint, to, back, draft, fields, level }: { title: string; hint: ReactNode; to: string; back: string; draft: string; fields: readonly FieldDoc[]; level: 1 | 2 }) {
   return (
     <>
       <Notice
@@ -111,6 +112,18 @@ function NotOffered({ title, hint, to, back, draft, fields, level }: { title: st
   )
 }
 
+export function KeyHelp() {
+  if (!isKeyList(useHypermedia(), '/api_keys')) return null
+  return (
+    <span className="text-sm text-muted-foreground">
+      {t('key.help')}{' '}
+      <a href={`${use(FactsContext).docs}identity.md#making-a-key`} target="_blank" rel="noreferrer" className="underline underline-offset-4 hover:text-primary">
+        {t('key.guide')}
+      </a>
+    </span>
+  )
+}
+
 /** A new record. `title` is what the menu calls its list, and `one` a record of it. */
 export function New({ plural, title, one, within }: { plural: string; title: string; one: string; within?: Within }) {
   const draft = draftName(within, `/${plural}/new`)
@@ -124,7 +137,7 @@ export function New({ plural, title, one, within }: { plural: string; title: str
   /** What the application calls the making of one. */
   const words = saidOf(hm).get(`/${plural}`)?.create
   const create = controls['create']
-  if (create === undefined || !isWrite(create)) return <NotOffered level={levelOf(within)} draft={draft} fields={fields} title={t('form.no-new')} hint={t('form.no-new-hint')} to={`/${plural}`} back={t('record.gone-list', { plural: title })} />
+  if (create === undefined || !isWrite(create)) return <NotOffered level={levelOf(within)} draft={draft} fields={fields} title={t('form.no-new')} hint={isKeyList(hm, `/${plural}`) ? <KeyHelp /> : t('form.no-new-hint')} to={`/${plural}`} back={t('record.gone-list', { plural: title })} />
 
   const pathOf = (doc: Doc | undefined) => {
     const id = doc === undefined ? undefined : idOf(doc)

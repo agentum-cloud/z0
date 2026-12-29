@@ -84,6 +84,7 @@ type Options struct {
 // judge is core's judge of every resource: the version in force of the permission table of a resource, read in the transaction of the
 // request, decides; with none the resource is closed.
 type Judge struct {
+	bound map[string]string // module slots of this protected installation, by slot
 	// Around, when not nil, wraps the rule the judge gives each resource. It is a seam of the tests above the root (set from the callback of
 	// [Assembled], before the root asks for the rules): a test asks the reference evaluator inside the transaction of a request, or lets
 	// requests through while it sets a state up. Production leaves it nil.

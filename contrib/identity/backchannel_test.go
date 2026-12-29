@@ -29,6 +29,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -1109,10 +1110,10 @@ func TestAPasswordChangeFromAnotherSessionTellsEachListedClientOnce(t *testing.T
 	}
 	ctx := appCtx(w.m)
 	if err := z0.Do(ctx, z0.AsHandler(w.m.self), func(dtx z0.Tx) error {
-		if _, err := revokeOthers(ctx, dtx.SQL(), w.ann, family, w.m.idle(ctx)); err != nil {
+		if _, err := revokeOthers(ctx, platform.SQL(dtx), w.ann, family, w.m.idle(ctx)); err != nil {
 			return err
 		}
-		return revokeClientTokens(ctx, dtx.SQL(), w.ann)
+		return revokeClientTokens(ctx, platform.SQL(dtx), w.ann)
 	}); err != nil {
 		t.Fatal(err)
 	}

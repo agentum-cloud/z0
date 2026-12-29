@@ -256,6 +256,7 @@ type Page struct {
 	Secret, URI      string   // mfa_enrol: the new authenticator's secret in letters (base32), and its otpauth address
 	Locked           bool     // mfa: ask for a recovery code
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
+	Held, Adding     string   // consent at this audience, and the additional scopes
 	Scopes, Audience []string // consent: what the scopes let, in words, and the addresses the token is for
 	Names            []string // consent: the exact scopes behind each of Scopes, in the same order. The module's page has them folded away
 	Limit            string   // consent: that what it saves waits for a person who puts it in force, in words; "" where that is not so

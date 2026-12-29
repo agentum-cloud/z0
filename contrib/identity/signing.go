@@ -23,6 +23,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // SigningKey is the resource of the keys the module signs with (the table signing_keys). The API reads its public side: kid, alg,
@@ -393,11 +394,11 @@ func (m *Identity) firstKey(ctx context.Context, alg string) error {
 	lock := func(tx z0.Tx) error {
 		// The writers of this key queue on the transaction-scoped advisory lock of its constraint, taken before any other lock, so they cannot form a
 		// deadlock cycle on the unique index; the later ones find the key on their one run again.
-		_, err := tx.SQL().Exec(tx.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "identity.signing_keys.active:"+alg)
+		_, err := platform.SQL(tx).Exec(tx.Context(), `SELECT pg_advisory_xact_lock(hashtextextended($1, 0))`, "identity.signing_keys.active:"+alg)
 		return err
 	}
 	live := func(tx z0.Tx, status string) (id string, err error) { // the id of the key of that status ("" none)
-		err = tx.SQL().QueryRow(tx.Context(), `SELECT id::text FROM signing_keys WHERE alg = $1 AND status = $2 AND deleted_at IS NULL`, alg, status).Scan(&id)
+		err = platform.SQL(tx).QueryRow(tx.Context(), `SELECT id::text FROM signing_keys WHERE alg = $1 AND status = $2 AND deleted_at IS NULL`, alg, status).Scan(&id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return "", nil
 		}
@@ -518,13 +519,13 @@ func (m *Identity) addNextKey(ctx context.Context, alg string) (kid string, err 
 		return "", err
 	}
 	err = z0.Do(dctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
-		if err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the sight of the max-age comes before the key: the trigger reads it
+		if err := m.horizon(tx.Context(), platform.SQL(tx), age); err != nil { // the sight of the max-age comes before the key: the trigger reads it
 			return err
 		}
 		if _, err := tx.Create("signing_key", map[string]any{"alg": alg}); err != nil {
 			return err
 		}
-		return tx.SQL().QueryRow(tx.Context(), `SELECT kid FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg).Scan(&kid)
+		return platform.SQL(tx).QueryRow(tx.Context(), `SELECT kid FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg).Scan(&kid)
 	})
 	if conflict(err) {
 		return "", ErrNextKeyExists
@@ -553,11 +554,11 @@ func (m *Identity) rotateKey(ctx context.Context, alg string) (kid string, err e
 		return "", err
 	}
 	err = z0.Do(m.signing(ctx), z0.AsHandler(m.self), func(tx z0.Tx) error {
-		if err := m.horizon(tx.Context(), tx.SQL(), age); err != nil { // the trigger holds the move until the later of not_before and the horizon
+		if err := m.horizon(tx.Context(), platform.SQL(tx), age); err != nil { // the trigger holds the move until the later of not_before and the horizon
 			return err
 		}
 		var id string
-		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, kid FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg).Scan(&id, &kid); {
+		switch err := platform.SQL(tx).QueryRow(tx.Context(), `SELECT id::text, kid FROM signing_keys WHERE alg = $1 AND status = 'next' AND deleted_at IS NULL`, alg).Scan(&id, &kid); {
 		case errors.Is(err, pgx.ErrNoRows):
 			return ErrNoNextKey
 		case err != nil:

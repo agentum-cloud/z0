@@ -472,3 +472,18 @@ test.describe('with a finger', () => {
     await expect(toast(page, `Done: Cancel ${order.name}`)).toBeVisible()
   })
 })
+
+for (const width of [390, 1280]) {
+  test(`the delete question uses the catalogue at ${String(width)}px`, async ({ page }) => {
+    await page.setViewportSize({ width, height: 844 })
+    const order = await showOrder(page)
+    await button(page, 'More actions').press('Enter')
+    await page.getByRole('menuitem', { name: 'Delete…' }).press('Enter')
+    await expect(question(page)).toContainText('“Restore” can bring it back if you have permission.')
+    await expect(button(page, 'Cancel')).toBeFocused()
+    await page.keyboard.press('Escape')
+    await expect(question(page)).toHaveCount(0)
+    await expect(button(page, 'More actions')).toBeFocused()
+    expect((await truth(page, order))?.deleted).toBe(false)
+  })
+}

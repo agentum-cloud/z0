@@ -285,3 +285,21 @@ func fieldRefusal(ctx context.Context, r model.Resource, req model.Request, rec 
 	}
 	return &HookRefusal{Msg: msg, Errs: shown}
 }
+
+func (h *hookReader) Count(resource string, conds ...model.Cond) (int, error) {
+	if h.done.Load() {
+		return 0, errReaderClosed
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.rd.Count(resource, conds...)
+}
+
+func (h *hookReader) Sum(resource, field string, conds ...model.Cond) (string, error) {
+	if h.done.Load() {
+		return "", errReaderClosed
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	return h.rd.Sum(resource, field, conds...)
+}

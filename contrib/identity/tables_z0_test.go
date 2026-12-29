@@ -424,7 +424,7 @@ func TestAModuleThatNoApplicationHasOpened(t *testing.T) {
 }
 
 // The provider is added without a client. The owner makes one in person,
-// as in docs/identity.md, and puts the flow in force. Then people sign up.
+// as in docs/identity.md. The new module puts its first flow in force.
 //
 //testhygiene:serial t.Setenv of Z0_OWNER: the environment is the process's
 func TestThePagesAreAddedToAnApplicationThatRuns(t *testing.T) {
@@ -477,13 +477,8 @@ func TestThePagesAreAddedToAnApplicationThatRuns(t *testing.T) {
 	r.call(t, "POST", "/oauth_clients", ann, client, 403, "")
 
 	flow := r.call(t, "GET", "/flows?name=identity_invitation", owner, "", 200, "")["items"].([]any)[0].(map[string]any)
-	if flow["active_version_id"] != nil {
-		t.Fatalf("the flow is in force: %v", flow)
-	}
-	path := "/flows/" + s(flow, "id")
-	version := r.call(t, "GET", "/flow_versions?flow_id="+s(flow, "id"), owner, "", 200, "")["items"].([]any)[0].(map[string]any)
-	if c, out, _ := r.do(t, "POST", path+"/activate", owner, `{"active_version_id":"`+s(version, "id")+`"}`, "If-Match", r.etagOf(t, path, owner)); c != 200 {
-		t.Fatalf("the owner puts the flow in force: %d %v", c, out)
+	if s(flow, "active_version_id") == "" {
+		t.Fatalf("the first flow of the new module is not in force: %v", flow)
 	}
 	r.call(t, "POST", "/invitations", owner, `{"email":"new@example.com"}`, 201, "")
 	for m = mails.next(t); m.Purpose != identity.PurposeInvite; {
@@ -728,7 +723,11 @@ func TestTheModulesTablesRefuseWhatTheExampleRefused(t *testing.T) {
 			fresh, _ := p.Claims["auth_time"].(int64)
 			clients := q.resource == "oauth_client" && p.Actor == ownerID &&
 				(q.op == z0.OpGet || q.op == z0.OpList || (q.op == z0.OpCreate || q.op == z0.OpPatch) && p.Kind == z0.KindPerson && p.Via == "" && time.Since(time.Unix(fresh, 0)) < 5*time.Minute)
-			work <- func() { both(q, fmt.Sprintf("%+v", p), clients, func(a *asker) string { return a.asked(q, p) }) }
+			// A staff list may open, but the confidential client in this test stays unreadable.
+			assistants := q.resource == "oauth_client" && q.op == z0.OpList && p.Kind == z0.KindPerson && p.Via == ""
+			work <- func() {
+				both(q, fmt.Sprintf("%+v", p), clients || assistants, func(a *asker) string { return a.asked(q, p) })
+			}
 		}
 		if q.op == z0.OpGet || q.op == z0.OpList { // the reads of a module's own Do are no question to the rows
 			continue

@@ -13,6 +13,7 @@ import (
 	"strings"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // collectedActions are the actions of an administrator the module's handler collects after: enable ends nothing, so it has no garbage.
@@ -50,7 +51,7 @@ func (m *Identity) collect(ctx context.Context, _ http.Handler, e z0.Event) erro
 		return m.deliverLogout(ctx, e)
 	}
 	return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
-		_, err := dtx.SQL().Exec(ctx, `DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= identity.cut('S', $1::uuid)`, e.RecordID)
+		_, err := platform.SQL(dtx).Exec(ctx, `DELETE FROM otp WHERE user_id = $1 AND used_at IS NULL AND created_at <= identity.cut('S', $1::uuid)`, e.RecordID)
 		return err
 	})
 }
@@ -146,13 +147,13 @@ func versionFault(r *http.Request, rec map[string]any) int {
 // The passkeys go with the keys, the grants and the links (cutRows), each below the cut by its floor.
 // Law: Offboard.cut_is_set_delete
 func (m *Identity) resetFactorsOf(dtx z0.Tx, id string) (had bool, err error) {
-	if err = dtx.SQL().QueryRow(dtx.Context(), `SELECT identity.factor_on($1) OR EXISTS (SELECT 1 FROM mfa WHERE user_id = $1)`, id).Scan(&had); err != nil {
+	if err = platform.SQL(dtx).QueryRow(dtx.Context(), `SELECT identity.factor_on($1) OR EXISTS (SELECT 1 FROM mfa WHERE user_id = $1)`, id).Scan(&had); err != nil {
 		return false, err
 	}
 	if err = actUser(dtx, id, userActionResetFactors, nil); err != nil {
 		return false, err
 	}
-	if _, err = dtx.SQL().Exec(dtx.Context(), `DELETE FROM mfa WHERE user_id = $1`, id); err != nil {
+	if _, err = platform.SQL(dtx).Exec(dtx.Context(), `DELETE FROM mfa WHERE user_id = $1`, id); err != nil {
 		return false, err
 	}
 	// Law: Offboard.cut_all_or_nothing

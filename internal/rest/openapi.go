@@ -80,7 +80,16 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 		if !r.Routed() { // no path and no record schema
 			continue
 		}
-		schemas[r.Name] = model.Schema(r)
+		schema := model.Schema(r)
+		if r.Name == model.ResDecisionVersion {
+			text := obj{"type": "string"}
+			names := obj{"type": "array", "items": text}
+			dependency := obj{"type": "array", "items": obj{"type": "object", "properties": obj{"name": text, "operation": text, "before": text, "after": text, "phase": text, "id": text, "version_id": text, "older": obj{"type": "boolean"}}}}
+			schema["properties"].(obj)["_replacement"] = obj{"type": "object", "readOnly": true, "description": "On a single version read. Only visible dependencies are compared.", "required": []string{"scope"}, "properties": obj{
+				"scope": obj{"const": "visible", "type": "string"}, "verdict": text, "active_version_id": text, "lost_rows": names, "lost_inputs": names, "changed_masks": names, "handlers": obj{"type": "array", "items": obj{"type": "object", "properties": obj{"name": text, "operation": text, "before": text, "after": text}}}, "flows": obj{"anyOf": []obj{dependency, {"type": "null"}}},
+			}}
+		}
+		schemas[r.Name] = schema
 		schemas[r.Name+"_replace"] = model.ReplaceSchema(r)
 		schemas[r.Name+"_patch"] = model.PatchSchema(r)
 		schemas[r.Name+"_create"] = model.CreateSchema(r)

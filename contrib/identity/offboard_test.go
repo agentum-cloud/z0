@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // Offboard L-c (z0-laws Offboard.lean): an issue that races a disable aborts, is refused, or its row is revoked. The issue runs in a transaction whose
@@ -91,7 +92,7 @@ var issuePaths = map[string]func(t *testing.T, m *Identity, pool *pgxpool.Pool, 
 				if runs++; runs > 1 {
 					return errAborted
 				}
-				if _, e := dtx.SQL().Exec(dtx.Context(), `SELECT 1`); e != nil { // the snapshot
+				if _, e := platform.SQL(dtx).Exec(dtx.Context(), `SELECT 1`); e != nil { // the snapshot
 					return e
 				}
 				between(ctx)

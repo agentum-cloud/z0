@@ -15,6 +15,7 @@ import (
 	"golang.org/x/net/idna"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // User is the resource of the people who log in: the table public.users. Its create and its actions verify_email, confirm_email_change,
@@ -173,9 +174,9 @@ func (m *Identity) credentialsStamp(ctx context.Context, db queryer, userID stri
 // one ([selCredential]). None is spared: nothing tells the person's own from one that somebody else has added.
 // Law: ResetFactors.facs_change
 func (m *Identity) passwordStamp(dtx z0.Tx, userID string) (string, error) {
-	stamp, err := m.credentialsStamp(dtx.Context(), dtx.SQL(), userID)
+	stamp, err := m.credentialsStamp(dtx.Context(), platform.SQL(dtx), userID)
 	if err == nil {
-		_, err = dtx.SQL().Exec(dtx.Context(), keepPasskeys, userID, stamp)
+		_, err = platform.SQL(dtx).Exec(dtx.Context(), keepPasskeys, userID, stamp)
 	}
 	return stamp, err
 }
@@ -190,7 +191,7 @@ func (m *Identity) endCredentialsOf(dtx z0.Tx, userID, action string, set map[st
 	var stamp string
 	var err error
 	if proof {
-		stamp, err = m.credentialsStamp(dtx.Context(), dtx.SQL(), userID)
+		stamp, err = m.credentialsStamp(dtx.Context(), platform.SQL(dtx), userID)
 	} else {
 		stamp, err = m.passwordStamp(dtx, userID)
 	}
@@ -204,7 +205,7 @@ func (m *Identity) endCredentialsOf(dtx z0.Tx, userID, action string, set map[st
 	if err = actUser(dtx, userID, action, set); err != nil {
 		return err
 	}
-	if _, err = dtx.SQL().Exec(dtx.Context(), `SELECT identity.end_credentials($1::uuid, $2)`, userID, proof); err != nil {
+	if _, err = platform.SQL(dtx).Exec(dtx.Context(), `SELECT identity.end_credentials($1::uuid, $2)`, userID, proof); err != nil {
 		return err
 	}
 	return m.cutRows(dtx, userID, proof)
@@ -249,7 +250,7 @@ var errAtCut = fmt.Errorf("identity: the issue is at or below its user's cut: %w
 // Law: Offboard.cut_inv
 func refuseAtCut(dtx z0.Tx, userID string) error {
 	var dead bool
-	if err := dtx.SQL().QueryRow(dtx.Context(), linkDead, z0.At(dtx.Context()), userID).Scan(&dead); err != nil {
+	if err := platform.SQL(dtx).QueryRow(dtx.Context(), linkDead, z0.At(dtx.Context()), userID).Scan(&dead); err != nil {
 		return err
 	}
 	if dead {
@@ -493,7 +494,7 @@ func (m *Identity) account(ctx context.Context, key string) (a Account, hash str
 	return a, hash, ok, err
 }
 
-// conflict says a unique or an exclusion constraint refused the write, still there after the one run again that z0.Serializable makes.
+// conflict says a unique or an exclusion constraint refused the write, still there after the one run again that runTransaction makes.
 func conflict(err error) bool {
 	var pg *pgconn.PgError
 	return errors.As(err, &pg) && (pg.Code == "23505" || pg.Code == "23P01")

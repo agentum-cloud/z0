@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -2075,7 +2076,7 @@ func TestPollRefusedSettleIsIncident(t *testing.T) {
 		w := newFlowWorld(t, mk)
 		_, run := waiting(t, w, "1h")
 		def := `{"trigger":{"type":"refund.patch"},"steps":[{"stepId":"approval","delay":"1h"},` + mkStep + `]}`
-		if _, err := w.pool.Exec(t.Context(), `UPDATE flow_versions SET definition = $2::jsonb WHERE id = $1`, w.run(run)["flow_version_id"], def); err != nil { // past its Hook
+		if _, err := testdb.Fixture(t, w.pool).Exec(t.Context(), `UPDATE flow_versions SET definition = $2::jsonb WHERE id = $1`, w.run(run)["flow_version_id"], def); err != nil { // past its Hook
 			t.Fatal(err)
 		}
 		id := w.waits(run)[0]["id"].(string)

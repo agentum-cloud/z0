@@ -3,6 +3,8 @@
 
 package model
 
+import "slices"
+
 // The codes of a problem: which failure an answer is, in words that do not change (internal/rest keeps the table of them, with the status and
 // what a client does about each). A code of one field's fault is in field.go; the codes a write is refused with below the REST layer are beside
 // what refuses it (CodeActionRefused, CodeApprovalRefused, CodeLastOwner, CodeUnknownReference, CodeContention).
@@ -58,13 +60,16 @@ const (
 	ResOutboxMessage   = "outbox_message"
 )
 
-// IsControl says the records of resource are rules or flows, or the versions of one: what decides over the others.
-func IsControl(resource string) bool {
-	switch resource {
-	case ResDecision, ResDecisionVersion, ResFlow, ResFlowVersion:
-		return true
-	}
-	return false
+// ClosedResources supplies the generated request label, routing and retention.
+// Law: Duties.targets
+func ClosedResources() []string {
+	return []string{ResDecision, ResDecisionVersion, ResFlow, ResFlowVersion, ResFlowTask, ResApprovalRequest, ResApproval, ""}
+}
+
+// IsDefinition covers the same resources on one login and on two.
+// Law: Duties.targets
+func IsDefinition(r string) bool {
+	return r != "" && r != ResApprovalRequest && r != ResApproval && slices.Contains(ClosedResources(), r)
 }
 
 // The actions of core's resources that more than one package names; the actions of a flow run are internal/flow's.

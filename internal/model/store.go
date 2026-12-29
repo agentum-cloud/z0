@@ -18,6 +18,8 @@ import (
 // that has been stored is never changed in place; a caller that edits one copies it.
 type Record map[string]any
 
+var ErrKeyReused = errors.New("z0: the Idempotency-Key was used with a different request")
+
 // ErrConflict matches the error of a write that would give two live records the
 // same value in a Unique field; the error itself is a *ConflictError.
 var ErrConflict = errors.New("z0: unique field conflict")

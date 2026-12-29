@@ -370,7 +370,7 @@ func (h resourceHandler) run(op operation) http.HandlerFunc {
 		if _, digest := h.r.DigestField(); digest && (op.Op == model.OpCreate || engine.IsCoreMove(h.r, op.Name)) { // the one row that may show the value of a Digest field, once
 			req = req.WithContext(model.WithHolder(req.Context(), new(model.Holder)))
 		}
-		h.write(w, req, op, shown, func(ctx context.Context, tx model.Tx) (model.Record, bool, error) {
+		h.write(w, req, op, shown, []batchOp{{r: h.r, row: op, id: h.id(req), body: body, cites: model.CitationFrom(req.Context())}}, func(ctx context.Context, tx model.Tx) (model.Record, bool, error) {
 			return op.run(ctx, tx, h.r, h.id(req), body, named, by, cond)
 		})
 	}
@@ -457,7 +457,7 @@ func (h resourceHandler) citing(op operation, serve http.HandlerFunc) http.Handl
 // With an Idempotency-Key, the key and the answer are read and kept in the same
 // transaction as the change (see idem.go): a request whose key has an answer gets
 // that answer and changes nothing.
-func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op operation, shown any, do func(ctx context.Context, tx model.Tx) (model.Record, bool, error)) {
+func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op operation, shown any, ops []batchOp, do func(ctx context.Context, tx model.Tx) (model.Record, bool, error)) {
 	key, ok := idemKey(w, req, op.Idempotent)
 	if !ok {
 		return
@@ -468,7 +468,7 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 	fp := fingerprint(req, shown)
 	var res response
 	var found, replayed bool
-	err := h.store.Do(req.Context(), func(tx model.Tx) error {
+	err := h.routed(req.Context(), ops, func(tx model.Tx) error {
 		found, replayed = false, false
 		var names []string // the scopes the write asks of the rule, kept with its answer; each attempt of a retried write starts empty
 		ctx := model.WithScopeNotes(req.Context(), &names)
@@ -509,6 +509,14 @@ func (h resourceHandler) write(w http.ResponseWriter, req *http.Request, op oper
 		}
 		return nil
 	})
+	if errors.Is(err, errMixed) {
+		problem(w, http.StatusBadRequest, model.CodeInvalidBatch, err.Error())
+		return
+	}
+	if errors.Is(err, errChangedTarget) {
+		problem(w, http.StatusConflict, model.CodeContention, err.Error())
+		return
+	}
 	var dry *dryRun
 	if errors.As(err, &dry) { // a dry run: the answer was made inside the transaction, which was rolled back; nothing after it reads the database
 		h.send(w, req, response{code: http.StatusOK, rec: dry.answer, requestID: model.RequestIDFrom(req.Context())}, false)

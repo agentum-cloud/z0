@@ -426,7 +426,7 @@ func (h resourceHandler) shows(req *http.Request, op operation, denied engine.De
 // probed only when its handler asks the rows itself (z0.Route.AsksRows); of any other the scope alone decides (offered).
 func controlOps(ops []operation) (out [3][]model.Op) {
 	for _, op := range ops {
-		if !op.Writes || op.override != nil && !op.Action.Served.AsksRows {
+		if (!op.Writes && (op.Read == nil || len(op.Read.Required) == 0)) || op.override != nil && !op.Action.Served.AsksRows {
 			continue
 		}
 		a := model.Op(op.Name)

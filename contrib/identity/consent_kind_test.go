@@ -17,7 +17,7 @@ var (
 	markField = regexp.MustCompile(`name="mark" value="([^"]*)"`)
 )
 
-// The consent page names the earlier scopes of the grant only when the kind rises at the render. If the operator raises the client's
+// The consent page distinguishes scopes already held from the ones requested. If the operator raises the client's
 // ceiling between the page and the submit, the submit would write the merged record at the higher kind with scopes the person was never shown
 // at it. The form carries the kind the page showed; when the kind at the submit is another one, the page is shown again and nothing is written.
 func TestARaisedCeilingBetweenThePageAndTheSubmitShowsThePageAgain(t *testing.T) {
@@ -39,8 +39,10 @@ func TestARaisedCeilingBetweenThePageAndTheSubmitShowsThePageAgain(t *testing.T)
 	}
 	page := a.do("GET", w.Header().Get("Location"), nil)
 	shown := kindField.FindStringSubmatch(page.Body.String())
-	if shown == nil || shown[1] != "service" || strings.Contains(page.Body.String(), "notes:read") {
-		t.Fatalf("the page names no kind, or the earlier scope: %v %s", shown, page.Body.String())
+	_, asks, ok := strings.Cut(page.Body.String(), `id="asks"`)
+	if !ok || shown == nil || shown[1] != "service" || !strings.Contains(page.Body.String(), "Already granted for this address <strong>notes:read</strong>") ||
+		!strings.Contains(page.Body.String(), "Adding <strong>notes:write</strong>") || strings.Contains(asks, "notes:read") {
+		t.Fatalf("wrong kind or scope breakdown: %v %s", shown, page.Body.String())
 	}
 	exec(t, pool, `UPDATE oauth_clients SET kind_ceiling = 'agent' WHERE client_id = $1`, c.id) // the operator raises the ceiling
 	form := url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"approve"}, "kind": {shown[1]}, "mark": {a.mark}}

@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The browser session: a cookie holding an opaque id, kept as a row of token of kind browser by its digest (never the id). The
@@ -120,7 +121,7 @@ func (m *Identity) newBrowser(r *http.Request) (write func(dtx z0.Tx, actor stri
 	old, _ := r.Cookie(cookieSession)
 	write = func(dtx z0.Tx, actor string, amr []string) error {
 		// the Do's context asks the rows in the Do's transaction
-		ctx, tx := dtx.Context(), dtx.SQL()
+		ctx, tx := dtx.Context(), platform.SQL(dtx)
 		if e := m.askSession(ctx, tx, personAsk(actor, amr)); e != nil { // the rows of session, in the transaction that issues the session
 			return e
 		}

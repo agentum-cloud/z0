@@ -5,6 +5,8 @@ import { FileQuestion, LayoutList, Lock, type LucideIcon } from 'lucide-react'
 import { type ComponentType, use, useEffect } from 'react'
 import { Guarded } from '../components/guarded'
 import { Link } from '../components/link'
+import { Heading } from '../components/heading'
+import { NotOpen } from '../components/not-open'
 import { Notice } from '../components/notice'
 import { ReloadButton } from '../components/reload-button'
 import { Button } from '../components/ui/button'
@@ -40,6 +42,13 @@ export function RoutePage({ route, config, pages, menus, own, listTitle, oneOf }
     case 'home':
       return <Home config={config} menus={menus} />
     case 'list': {
+      const closed = Object.values(config.closed ?? {}).find(({ path }) => path === `/${route.plural}`)
+      if (closed !== undefined) return (
+        <section data-list className="flex min-w-0 flex-1 flex-col gap-4">
+          <Heading title={closed.label} level={1} />
+          <NotOpen list={{ path: closed.path, title: closed.label }} byRule={false} level={2} />
+        </section>
+      )
       const { list: Own } = viewsOf(route.plural, own)
       if (Own !== undefined) return <Own plural={route.plural} title={listTitle(route.plural)} />
       const Over = Object.hasOwn(OVER, route.plural) ? OVER[route.plural] : undefined

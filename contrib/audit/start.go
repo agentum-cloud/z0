@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log/slog"
 	"slices"
 	"strings"
 	"time"
@@ -18,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // Option says what the start asks of the trail (see [Plugin]).
@@ -30,48 +30,64 @@ type trail struct {
 }
 
 // Of says of which resources the trail is, as they are given to [SQL]: the same list, and the same names left out on purpose. The start then asks for the
-// triggers of these, and of core's decision and flow, and is silent of every other resource, a module's say. Without it the trail is of all the application serves.
+// triggers of these, and of decisions and flows. Missing coverage of people, clients and settings is always reported. Without it the trail is of all the application serves.
 func Of(rs []z0.Interface, off ...string) Option {
 	return func(t *trail) { t.of, t.off = append([]z0.Interface{}, rs...), off }
 }
 
-// Required refuses the start where it warns without this option: a trail that is not whole stops the application, and so does one of which the database does not
-// tell whether it is.
+// Required refuses a missing or broken trail and a database that cannot report its state.
+// Missing triggers for a module's people, OAuth clients and settings remain warnings.
 func Required() Option { return func(t *trail) { t.required = true } }
 
-// check is the Bind of the plugin: what the database lacks of the trail is a warning for each resource, at every start until it is there, or with [Required] the
-// error that refuses the start. So with what the database does not answer, which is one warning.
-func (t trail) check(h z0.Host) error {
+// Missing triggers on module resources are advisory even with Required.
+func (t trail) check(h z0.Host, modules []z0.Interface) (notes []string, err error) {
 	way := cure
 	if t.of == nil {
 		t.of, way = h.Schemas, cure+ownAlone
 	}
+	var advisory []string
+	for _, s := range modules {
+		name := z0.ResourceName(s)
+		if name != "user" && name != "oauth_client" && name != "setting" {
+			continue
+		}
+		if slices.Contains(t.off, name) {
+			notes = append(notes, "audit: the trail leaves out "+name)
+			continue
+		}
+		advisory = append(advisory, name)
+		same := func(x z0.Interface) bool { return z0.ResourceName(x) == name }
+		if !slices.ContainsFunc(t.of, same) {
+			if i := slices.IndexFunc(h.Schemas, same); i >= 0 {
+				t.of = append(slices.Clone(t.of), h.Schemas[i])
+			}
+		}
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	faults, err := t.faults(ctx, h.Pool)
+	faults, err := t.faults(ctx, platform.Pool(h), advisory, &notes)
 	if err != nil {
 		err = fmt.Errorf("cannot tell whether the trail is whole: %w", err)
 		if e, ok := errors.AsType[*pgconn.PgError](err); ok && e.Code == "42501" { // insufficient_privilege
 			err = fmt.Errorf("%w (the role of the application needs SELECT on pg_catalog.pg_trigger and pg_catalog.pg_proc)", err)
 		}
 		if t.required {
-			return err
+			return notes, err
 		}
-		slog.Warn("audit: " + err.Error())
-		return nil
+		return append(notes, "audit: "+err.Error()), nil
 	}
 	if len(faults) > 0 && t.required {
-		return errors.New(strings.Join(faults, "\n") + "\n" + way)
+		return notes, errors.New(strings.Join(faults, "\n") + "\n" + way)
 	}
 	for _, f := range faults {
-		slog.Warn("audit: " + f + ". " + way)
+		notes = append(notes, "audit: "+f+". "+way)
 	}
-	return nil
+	return notes, nil
 }
 
 // cure ends each warning, and the refusal once; ownAlone follows it where nothing says yet of which resources the trail is.
 const (
-	cure = "To repair it, print audit.SQL again with these resources and apply it as a migration (`go run ./z0/trail`, where `z0 init` made the application, prints those of z0/schema): " +
+	cure = "To repair it, print audit.BusinessSQL on two logins or audit.SQL on one with these resources and apply it as a migration (`go run ./z0/trail`, where `z0 init` made the application, prints those of z0/schema): " +
 		"docs/audit.md, \"What the start says\""
 	ownAlone = ". To keep a trail of your own resources alone, write `audit.Plugin(audit.Of(schema.All))` in main.go"
 )
@@ -89,7 +105,7 @@ const (
 // as [SQL] makes it. A function of the same text that is set otherwise writes into the audits of another schema.
 const (
 	audits   = `(SELECT n.nspname FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace WHERE c.oid = to_regclass('audits'))`
-	theirSQL = `coalesce(p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = ` + audits + `), false), coalesce(p.proconfig = ARRAY[format('search_path=pg_catalog, %I, pg_temp', ` + audits + `)], false)`
+	theirSQL = `coalesce(p.pronamespace = (SELECT oid FROM pg_namespace WHERE nspname = ` + audits + `), false), coalesce(NOT p.prosecdef AND p.proconfig = CASE WHEN to_regclass('public.z0_installation') IS NOT NULL THEN ARRAY['search_path=pg_catalog, pg_temp'] ELSE ARRAY[format('search_path=pg_catalog, %I, pg_temp', ` + audits + `)] END, false)`
 )
 
 // triggerSQL reads the trigger $2[i] of the table $1[i], in the order given: how it is enabled ("" for no trigger), whether it runs after each insert, update and
@@ -112,7 +128,7 @@ func (t trigger) keeps(args []byte) bool {
 
 // faults says how the database differs from what [SQL] prints for the resources of t: one line for the function and one for each resource, or one for all that
 // have the same fault where they are many.
-func (t trail) faults(ctx context.Context, pool *pgxpool.Pool) (out []string, err error) {
+func (t trail) faults(ctx context.Context, pool *pgxpool.Pool, advisory []string, notes *[]string) (out []string, err error) {
 	ts, err := triggersOf(t.of, t.off)
 	if err != nil {
 		return nil, err
@@ -121,7 +137,15 @@ func (t trail) faults(ctx context.Context, pool *pgxpool.Pool) (out []string, er
 	for i, one := range ts {
 		tables[i], names[i] = one.table, one.name()
 	}
-	_, body, _ := strings.Cut(function, "AS $$")
+	sql := function
+	var protected bool
+	if err := pool.QueryRow(ctx, `SELECT to_regclass('public.z0_installation') IS NOT NULL`).Scan(&protected); err != nil {
+		return nil, err
+	}
+	if protected {
+		sql = platform.AuditSQL()
+	}
+	_, body, _ := strings.Cut(sql, "AS $$")
 	body, _, _ = strings.Cut(body, "$$")
 
 	with, called, older := map[string][]string{}, false, false
@@ -138,6 +162,10 @@ func (t trail) faults(ctx context.Context, pool *pgxpool.Pool) (out []string, er
 		i++
 		switch {
 		case enabled == "":
+			if slices.Contains(advisory, one.resource) {
+				*notes = append(*notes, "audit: "+one.resource+" has no trigger. Add the module resources to z0/trail/main.go before running go run ./z0/trail and applying the migration (docs/audit.md, What the start says)")
+				return nil
+			}
 			what = missing
 		case enabled != "O" && enabled != "A": // D is off, and R runs in a replica alone
 			what = off

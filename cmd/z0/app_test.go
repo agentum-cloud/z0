@@ -23,7 +23,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/agentum-cloud/z0/pgtest"
+	"github.com/jackc/pgx/v5"
 )
 
 // shop is the application that `z0 init shop` makes of this checkout, once for all the tests, and built.
@@ -158,14 +160,44 @@ func (m made) database(t *testing.T) string {
 	for _, f := range files {
 		sql = append(sql, text(t, filepath.Dir(f), filepath.Base(f)))
 	}
-	return pgtest.FromDDL(t, sql...)
+	if variables(t, m.dir)["Z0_PROTECTED"] != "1" {
+		return pgtest.FromDDL(t, sql...)
+	}
+	admin, get := testdb.Roles(t)
+	command := exec.Command(m.exe(), "migrate", "platform")
+	command.Dir = m.dir
+	command.Env = m.environment(t, get("DATABASE_URL"), map[string]string{
+		"Z0_INSTALLER_DATABASE_URL": get("Z0_INSTALLER_DATABASE_URL"), "Z0_CONTROL_DATABASE_URL": get("Z0_CONTROL_DATABASE_URL"), "Z0_MIGRATOR_DATABASE_URL": get("Z0_MIGRATOR_DATABASE_URL")})
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("platform: %v %s", err, out)
+	}
+	db, err := pgx.Connect(t.Context(), get("Z0_MIGRATOR_DATABASE_URL"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = db.Close(t.Context()) }()
+	for _, file := range sql {
+		if _, err = db.Exec(t.Context(), file); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtimeLogins.Store(admin, get)
+	t.Cleanup(func() { runtimeLogins.Delete(admin) })
+	return admin
 }
+
+var runtimeLogins sync.Map
 
 // environment is .env as it is, but the database, the inbox and the owner of a test.
 func (m made) environment(t *testing.T, dsn string, over map[string]string) []string {
 	t.Helper()
 	env := variables(t, m.dir)
 	env["DATABASE_URL"] = dsn
+	if v, ok := runtimeLogins.Load(dsn); ok {
+		get := v.(func(string) string)
+		env["DATABASE_URL"] = get("DATABASE_URL")
+		env["Z0_CONTROL_DATABASE_URL"] = get("Z0_CONTROL_DATABASE_URL")
+	}
 	env["SMTP_URL"] = "smtp://" + cmp.Or(os.Getenv("Z0_TEST_SMTP"), "127.0.0.1:1025") + "?tls=off"
 	maps.Copy(env, over)
 	out := os.Environ()
@@ -488,4 +520,194 @@ func (a api) browses(p person, path string) (page string, cookies map[string]str
 	form.Set("username", p.email)
 	form.Set("password", p.password)
 	return send("POST", "/login", form), cookies
+}
+
+func TestNewAppUsesRestrictedRoles(t *testing.T) {
+	t.Parallel()
+	m := madeShop(t)
+	compose := text(t, m.dir, "compose.yaml")
+	runtime, _, _ := strings.Cut(compose, "services:")
+	_, app, _ := strings.Cut(compose, "\n  app:")
+	app, _, _ = strings.Cut(app, "\n  trial-db:")
+	for _, bad := range []string{"DB_PASSWORD", "INSTALLER", "MIGRATOR", "Z0_DEV_DATABASE_URL", "Z0_TEST_PG"} {
+		if strings.Contains(runtime+app, bad) {
+			t.Errorf("application receives %s", bad)
+		}
+	}
+	if strings.Count(app, "env_file:") != 1 || !strings.Contains(app, "path: .env.app\n        required: false") || strings.Contains(compose, "public.invoices") || !strings.Contains(compose, "atlas:txmode none") {
+		t.Error("the application needs its own variables and a replay independent of the example table")
+	}
+	if !strings.Contains(app, "*runtime") || !strings.Contains(runtime, "Z0_CONTROL_DATABASE_URL: postgres://control:") || !strings.Contains(runtime, "DATABASE_URL: postgres://business:") {
+		t.Error("missing runtime login")
+	}
+	m.singleDatabase(t)
+	dsn := m.database(t)
+	command := exec.Command(m.exe(), "check")
+	command.Dir = m.dir
+	command.Env = m.environment(t, dsn, nil)
+	if out, err := command.CombinedOutput(); err != nil || !strings.Contains(string(out), "protected database") {
+		t.Fatalf("check: %v %s", err, out)
+	}
+	db := connect(t, dsn)
+	defer func() { _ = db.Close(t.Context()) }()
+	// Law: FirstRules.installed
+	start := func() string {
+		t.Helper()
+		cmd := exec.Command(m.exe(), "init", "--owner", "owner@example.test")
+		cmd.Dir, cmd.Env = m.dir, m.environment(t, dsn, nil)
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("start: %v %s", err, out)
+		}
+		var id string
+		if err := db.QueryRow(t.Context(), `SELECT b.flow_id::text FROM public.z0_platform_flows b JOIN public.flows f ON f.id=b.flow_id WHERE b.slot='identity_invitation' AND f.deleted_at IS NULL`).Scan(&id); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	id := start()
+	// The live namesake must not take the place of a missing binding.
+	if _, err := db.Exec(t.Context(), `DELETE FROM public.z0_platform_flows WHERE flow_id=$1`, id); err != nil {
+		t.Fatal(err)
+	}
+	if next := start(); next == id || start() != next {
+		t.Fatal("the start must fill a missing slot exactly once without taking over a namesake")
+	}
+	command = exec.Command(m.exe(), "check")
+	command.Dir, command.Env = m.dir, m.environment(t, dsn, nil)
+	if out, err := command.CombinedOutput(); err != nil {
+		t.Fatalf("check after restart: %v %s", err, out)
+	}
+}
+
+// singleDatabase replays an init project on one login, as a builder's test does.
+func (m made) singleDatabase(t *testing.T) string {
+	t.Helper()
+	// The test database of a builder replays the same files with the platform first.
+	platform := exec.Command(m.exe(), "ddl", "--platform")
+	platform.Dir = m.dir
+	platform.Env = m.environment(t, "", nil)
+	head, err := platform.CombinedOutput()
+	if err != nil {
+		t.Fatalf("ddl --platform: %v %s", err, head)
+	}
+	ddl := []string{string(head)}
+	files, err := filepath.Glob(filepath.Join(m.dir, "z0", "migrations", "*.sql"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, file := range files {
+		ddl = append(ddl, text(t, filepath.Dir(file), filepath.Base(file)))
+	}
+	return pgtest.FromDDL(t, ddl...)
+
+}
+
+// A later release adds the trail and identity. Start twice, remove the
+// modules and bring them back. Neither direction forgets an installed slot.
+func TestAddIdentityAndTrailAfterTheFirstStart(t *testing.T) {
+	t.Parallel()
+	m := madeShop(t)
+	old := filepath.Join(m.dir, "old")
+	put(t, filepath.Join(m.dir, "before", "main.go"), `package main
+import (
+ "github.com/agentum-cloud/z0"
+ "example.com/shop/z0/schema"
+)
+func main(){z0.Run(schema.All)}
+`)
+	m.goRun(t, "build", "-o", old, "./before")
+	admin, get := testdb.Roles(t)
+	installer := get("Z0_INSTALLER_DATABASE_URL")
+	env := map[string]string{"Z0_INSTALLER_DATABASE_URL": installer, "Z0_CONTROL_DATABASE_URL": get("Z0_CONTROL_DATABASE_URL"), "Z0_MIGRATOR_DATABASE_URL": get("Z0_MIGRATOR_DATABASE_URL"), "Z0_OWNER": ""}
+	run := func(exe string, args ...string) string {
+		t.Helper()
+		cmd := exec.Command(exe, args...)
+		cmd.Dir = m.dir
+		cmd.Env = m.environment(t, get("DATABASE_URL"), env)
+		out, err := cmd.CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v %s", args, err, out)
+		}
+		return string(out)
+	}
+	dir := t.TempDir()
+	env["Z0_DEV_DATABASE_URL"] = pgtest.Scratch(t, "")
+	run(old, "migrate", "platform")
+	db := connect(t, env["Z0_MIGRATOR_DATABASE_URL"])
+	defer func() { _ = db.Close(t.Context()) }()
+	run(old, "migrate", "diff", "-dir", dir, "first")
+	files, err := filepath.Glob(filepath.Join(dir, "*.sql"))
+	if err != nil || len(files) != 1 {
+		t.Fatal(files, err)
+	}
+	if _, err = db.Exec(t.Context(), text(t, "", files[0])); err != nil {
+		t.Fatal(err)
+	}
+	run(old, "init", "--owner", "first")
+	run(m.exe(), "migrate", "platform")
+	run(m.exe(), "migrate", "diff", "-dir", dir, "accounts")
+	files, err = filepath.Glob(filepath.Join(dir, "*_accounts*.sql"))
+	if err != nil || len(files) == 0 {
+		t.Fatal(files, err)
+	}
+	for _, file := range files {
+		if _, err = db.Exec(t.Context(), text(t, "", file)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	trail := m.goRun(t, "run", "./z0/trail")
+	put(t, filepath.Join(dir, "29990101000000_trail.sql"), trail)
+	run(m.exe(), "migrate", "hash", "-dir", dir)
+	run(m.exe(), "migrate", "check", "-dir", dir)
+	if _, err = db.Exec(t.Context(), trail); err != nil {
+		t.Fatal(err)
+	}
+	put(t, filepath.Join(dir, "29990101000001_extra.sql"), "ALTER TABLE invoices ADD COLUMN extra text;\n")
+	run(m.exe(), "migrate", "hash", "-dir", dir)
+	for _, mode := range []string{"", "1"} {
+		env["Z0_PROTECTED"] = mode
+		run(m.exe(), "migrate", "down", "-dir", dir, "-allow-destructive", "undo"+mode)
+		files, err := filepath.Glob(filepath.Join(dir, "down", "*_undo"+mode+".down.sql"))
+		if err != nil || len(files) != 1 {
+			t.Fatal(files, err)
+		}
+		if sql := text(t, "", files[0]); !strings.Contains(sql, "extra") || strings.Contains(sql, "audits") {
+			t.Fatal(sql)
+		}
+	}
+	if out := run(m.exe(), "check"); strings.Contains(out, "has no trigger") {
+		t.Fatal(out)
+	}
+	// Even a required trail reports missing module triggers.
+	required := filepath.Join(m.dir, "required")
+	put(t, filepath.Join(m.dir, "main.go"), strings.Replace(text(t, m.dir, "main.go"), "audit.Of(schema.All)", "audit.Of(schema.All), audit.Required()", 1))
+	m.goRun(t, "build", "-o", required, ".")
+	if _, err = db.Exec(t.Context(), "DROP TRIGGER users_audit ON users"); err != nil {
+		t.Fatal(err)
+	}
+	for _, args := range [][]string{{"check"}, {"init", "--owner", "first"}} {
+		if out := run(required, args...); !strings.Contains(out, "user has no trigger") || !strings.Contains(out, "z0/trail/main.go") {
+			t.Errorf("%v: %s", args, out)
+		}
+	}
+	if _, err = db.Exec(t.Context(), trail); err != nil {
+		t.Fatal(err)
+	}
+	owner := "later@example.test"
+	run(m.exe(), "init", "--owner", owner)
+	run(old, "migrate", "platform")
+	before := exec.Command(old, "check")
+	before.Dir, before.Env = m.dir, m.environment(t, get("DATABASE_URL"), env)
+	if out, err := before.CombinedOutput(); err == nil || !strings.Contains(string(out), `no resource "invitation"`) {
+		t.Fatalf("removing identity did not name the affected resource: %v %s", err, out)
+	}
+	run(m.exe(), "migrate", "platform")
+	run(m.exe(), "init", "--owner", owner)
+	run(m.exe(), "check")
+	q := connect(t, admin)
+	defer func() { _ = q.Close(t.Context()) }()
+	var n int
+	if err = q.QueryRow(t.Context(), `SELECT count(*) FROM z0_platform_flows b JOIN flows f ON f.id=b.flow_id CROSS JOIN z0_installation i WHERE b.slot='identity_invitation' AND f.active_version_id IS NOT NULL AND i.structure ? 'audits' AND (SELECT relrowsecurity FROM pg_class WHERE oid='audits'::regclass)`).Scan(&n); err != nil || n != 1 {
+		t.Fatal("missing active slot or trail", n, err)
+	}
 }

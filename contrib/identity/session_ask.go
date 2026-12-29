@@ -146,7 +146,7 @@ type sessionAsk struct {
 
 // askSession puts the question of an issue to the table of session, inside tx, the transaction that issues: it must be called from the
 // callback of [Identity.serializable], so every run asks again and the table is read after the BEGIN. The reads of the question (the active
-// version, its rows, the record, each Exists and $input count) are statements of tx itself ([z0.AllowedIn]): on its one connection, in its
+// version, its rows, the record, each Exists and $input count) are statements of tx itself ([allowedIn]): on its one connection, in its
 // SERIALIZABLE snapshot with its SIRead locks, so a writer that takes the allowance away and ends the user's families (a sweep) conflicts
 // with this issue, and no second connection is taken while tx is open. The instant of the question is the transaction's now(): the token
 // rows of a login store it as their auth_time and count their expires_at from it, while their created_at (and the session record's auth_time) is
@@ -200,7 +200,7 @@ const (
 // askCode puts the question of a code of client c made from the browser session bs, in a transaction of its own: the verdict that
 // routes the user before the consent page. It is the one asker that is not an issue: its transaction is
 // REPEATABLE READ READ ONLY and writes nothing, so no family is issued on its answer, and the authoritative question is asked again by
-// issueCode, in the SERIALIZABLE transaction that issues. It still asks through its own transaction ([z0.AllowedIn]): one connection. A refusal
+// issueCode, in the SERIALIZABLE transaction that issues. It still asks through its own transaction ([allowedIn]): one connection. A refusal
 // is lifted by a second step only when the rows refused (never when none decided), the
 // session was a password login (a mail code never makes mfa) and the same question with the methods `pwd otp mfa` at age 0 is allowed.
 // Law: StepUp.undetermined_never_challenges

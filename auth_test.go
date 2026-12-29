@@ -539,13 +539,13 @@ func TestAuthWithAPolicyWarnsNothing(t *testing.T) {
 	var e syncBuffer
 	ok := func(context.Context, string) (Principal, error) { return Principal{}, nil }
 	a, err := newApp(context.Background(), resourcesOf(t, Memo{}), envOf(), &e,
-		newConfig(append([]Option{WithAuth(authRes, ok, "https://idp.example.com"), pgStore(t, []Interface{Memo{}}, append([]Option{WithAuth(authRes, ok, "https://idp.example.com")}, allowAllSeed([]Interface{Memo{}})...)...)}, allowAllSeed([]Interface{Memo{}})...)))
+		newConfig(append([]Option{WithAuth(authRes, ok, "https://idp.example.com"), startNoteStore(t, []Interface{Memo{}}, append([]Option{WithAuth(authRes, ok, "https://idp.example.com")}, allowAllSeed([]Interface{Memo{}})...)...)}, allowAllSeed([]Interface{Memo{}})...)))
 
 	if err != nil {
 		t.Fatal(err)
 	}
 	a.Close()
-	if e.String() != coreNote {
+	if e.String() != expectedCoreNote() {
 		t.Errorf("a warning with a policy, beyond core's closed note: %q", e.String())
 	}
 }

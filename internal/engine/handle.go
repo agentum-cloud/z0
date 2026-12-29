@@ -81,7 +81,7 @@ func (h *Handle) Cite(c model.Citation) (off func()) {
 // The Do is the code its context carries (model.CodeFrom: the handler it acts as, else the code of the plugin that started it through As, none for
 // the app's own), so a sealed Secret opens only for a resource that code owns (model.Resource.OpenedBy).
 // Law: Sealed.as_code_decides
-func (h *Handle) Reader() model.Reader { return codeOf(h.tx, h.peers, model.CodeFrom(h.ctx)) }
+func (h *Handle) Reader() model.CodeReader { return codeOf(h.tx, h.peers, model.CodeFrom(h.ctx)) }
 
 // Allowed is the question of z0.Allowed asked in this transaction: the rules in force in it, with its own writes. A Do's only.
 func (h *Handle) Allowed(ctx context.Context, req model.Request) error {

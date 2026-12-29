@@ -77,7 +77,7 @@ func (j *Judge) spec() versionlife.Spec {
 			var bindings []flowBinding
 			table, fs, changed := resolveFlowRefs(sent, func(n string) (string, bool) {
 				id, ok := j.flowID(ctx, n, model.IsStep(req))
-				if ok && model.IsStep(req) && !j.met.install {
+				if ok && model.IsStep(req) && !j.met.install && j.bound == nil {
 					b := flowBinding{versionlife.Str(parent, "resource"), n, id}
 					if !slices.Contains(bindings, b) {
 						bindings = append(bindings, b)
@@ -87,6 +87,15 @@ func (j *Judge) spec() versionlife.Spec {
 			})
 			if fs.err() != nil {
 				return nil, fs.err()
+			}
+			if j.bound != nil {
+				raw, err := json.Marshal(table)
+				if err != nil {
+					return nil, err
+				}
+				if err := ClosedLists(versionlife.Str(parent, "resource"), raw); err != nil {
+					return nil, err
+				}
 			}
 			t, err := checkVersionTable(j.cat, parent, map[string]any{"table": table})
 			if err != nil {

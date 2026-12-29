@@ -102,6 +102,10 @@ func (r *flowRefs) place(v any, ptr string, list bool) any {
 // is not there (the same question as a flow's step naming a table: flow.catalogue.decision). own is core's declaration of the seed, which has no
 // actor for a rule to judge: it reads the flows it made itself.
 func (j *Judge) flowID(ctx context.Context, name string, own bool) (string, bool) {
+	if own && j.bound != nil {
+		id := j.bound[name]
+		return id, id != ""
+	}
 	rows, err := model.ReaderFrom(ctx).List(model.ResFlow, 1, model.CondEq("name", name))
 	if err != nil || len(rows) != 1 {
 		return "", false

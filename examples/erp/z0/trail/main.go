@@ -14,7 +14,7 @@ import (
 )
 
 func main() {
-	sql, err := audit.SQL(app.All)
+	sql, err := audit.SQL(app.Audited())
 	if err != nil {
 		log.Fatal(err)
 	}

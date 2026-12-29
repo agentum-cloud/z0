@@ -13,16 +13,23 @@ each thing a module brings is a field of `Plugin`, so an app cannot wire half of
   one of another name is refused at the start, exit 2, naming both types. **The types of z0's own modules cannot be replaced**, even under the same name.
   You may extend `identity.User`. Its Hook runs before yours.
 - `Routes`: the routes the plugin serves itself, the one way to mount an `http.Handler`. See ["Routes"](#routes), below.
-- `Bind`: called once with the app's own `z0.Host`, when the app has opened its database and before the owners, the first tables and any `Start`. `Host.Pool` is the
-  app's pool, `Host.Scopes` the names of all its scopes, those of a plugin that is listed later among them, and `Host.Schemas` the resources of the app and of its plugins. A plugin that needs one takes it here, so
+- `Bind`: called once with the app's own `z0.Host`, when the app has opened its database and before the owners, the first tables and any `Start`.
+  `Host.Scopes` lists the names of all its scopes, those of a plugin that is listed later among them, and `Host.Schemas` the resources of the app and of its plugins. A plugin that needs one takes it here, so
   whoever lists it hands it none. `ddl` and `migrate` read the declarations alone, `check` and `rewrap` run nothing of a plugin, and none of them calls `Bind`: what a declaration needs is known before. An error
   refuses the start and names the plugin.
 - `Handler`, `Settings`, `SettingsResource`, `LoginMethods`, `Pages` with `PagesPrefix` and `Session`, `OwnerKey` with `OwnerResolve`, `Storage`, `Start` and `Prune`: what each brings is said at the field, in the Go documentation of `z0.Plugin`.
-  No code of a plugin writes a rule or a flow, `Start`, `Prune` and `OwnerResolve` among it ([policy-reference.md](policy-reference.md#who-writes-a-rule)): a `Start` that asks for one stops the start, with the name of the plugin.
+- A protected installation refuses a custom `OwnerResolve`. Identity supplies its own lookup and checks the people again under lock.
+  During a control write a handler's `Match` cannot read application tables.
+- No code of a plugin writes a rule or a flow, `Start`, `Prune` and `OwnerResolve` among it ([policy-reference.md](policy-reference.md#who-writes-a-rule)): a `Start` that asks for one stops the start, with the name of the plugin.
   `Prune` is the plugin's hourly job: the app's loop that purges the Idempotency-Keys calls it every hour on every instance, with the context of the app. An error is one line on stderr, and the next hour tries again.
 
 `WithPlugin` returns the plugin's `Handler` and the `Option`. The `Handler` is the handle of `z0.AsHandler`: the capability to write as the
 plugin, so only the code that holds it can.
+
+Declare records as resources. Use `Do` for a transaction, a Hook's `Writer` for a related change or a handler for work after commit.
+When a client must change precisely the version it read, send its ETag in `If-Match`.
+For first records, prepare a file for `/batch` and have the person or an assistant they let in send a dry run first.
+An embedding that supplies its own pools follows [the operating guide](operating.md#the-address-of-the-database).
 
 ## Routes
 
@@ -129,7 +136,7 @@ func New(...) (*Identity, error) {
 }
 
 func (m *Identity) bind(h z0.Host) error {
-	m.pool, m.scopes = h.Pool, h.Scopes
+	m.scopes = h.Scopes
 	return nil
 }
 
@@ -152,6 +159,8 @@ func Plugin() z0.Option {
 Keep the handle in the value `New` returns, never in a package variable: two apps in one process (or two parallel tests) must not share it.
 
 ## The first tables of a plugin
+
+Review a replacement against the operations in each handler’s `Needs`. The comparison on a rule version can warn about visible dependencies. A handler still meets the current rule on each operation.
 
 The resources your plugin brings in `Schemas` start closed, just as the application's do. An owner chooses who may use each one in the running application.
 Your plugin supplies no rule, flow or first record. Leave `Plugin.Rules` to z0's own modules.

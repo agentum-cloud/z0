@@ -13,6 +13,8 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/pgtest"
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Password and email are overrides of the actions change_password and request_email_change of the user (POST /users/{id}/change_password and
@@ -123,22 +125,32 @@ func TestThePasswordsOfAChangeAreInNoTrace(t *testing.T) {
 }
 
 // argon2id runs once for a change whatever the transaction does: it is made before the Do, so the run that the 40001 sends back writes the
-// hash of the first. A trigger on the password row records (in a sequence, which a rollback does not undo) the fingerprint of the hash of each run
+// hash of the first. A trigger on the password row records (in notices, which a rollback does not undo) the fingerprint of the hash of each run
 // and aborts the first with 40001: two runs wrote the same hash.
 func TestThePasswordIsHashedOnceUnderA40001(t *testing.T) {
 	t.Parallel()
 	pgtest.Own(t) // the test adds a trigger
-	r := newTokRig(t)
+	var mu sync.Mutex
+	var stamps []int64
+	r := buildRig(t, rigSpec{tune: func(cfg *pgxpool.Config) {
+		cfg.ConnConfig.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) {
+			var f int64
+			if _, err := fmt.Sscanf(n.Message, "po_hit %d", &f); err == nil {
+				mu.Lock()
+				stamps = append(stamps, f)
+				mu.Unlock()
+			}
+		}
+	}})
 	id, tk := r.user(t, "ann@example.com")
 	r.sql(t, `DELETE FROM attempt`)
 	r.sql(t, `CREATE SEQUENCE po_hits`)
-	r.sql(t, `CREATE SEQUENCE po_first`)
-	r.sql(t, `CREATE SEQUENCE po_last`)
+
 	r.sql(t, `CREATE FUNCTION po_force_40001() RETURNS trigger LANGUAGE plpgsql AS $$
 		DECLARE f bigint := greatest(('x' || substr(md5(NEW.hash), 1, 12))::bit(48)::bigint, 1);
 		BEGIN
-		  PERFORM setval('po_last', f);
-		  IF nextval('po_hits') = 1 THEN PERFORM setval('po_first', f); RAISE EXCEPTION 'forced' USING ERRCODE = '40001'; END IF;
+		  RAISE NOTICE 'po_hit %', f;
+		  IF nextval('po_hits') = 1 THEN RAISE EXCEPTION 'forced' USING ERRCODE = '40001'; END IF;
 		  RETURN NEW;
 		END $$`)
 	r.sql(t, `CREATE TRIGGER po_force_40001 BEFORE INSERT ON password FOR EACH ROW EXECUTE FUNCTION po_force_40001()`)
@@ -146,12 +158,16 @@ func TestThePasswordIsHashedOnceUnderA40001(t *testing.T) {
 	if c, out, _ := r.do(t, "POST", poPath(id, "change_password"), s(tk, "access_token"), `{"new":"a brand new password"}`); c != 204 {
 		t.Fatalf("the change under a 40001: %d %v", c, out)
 	}
-	var hits, first, last int64
-	for q, into := range map[string]*int64{`SELECT last_value FROM po_hits`: &hits, `SELECT last_value FROM po_first`: &first, `SELECT last_value FROM po_last`: &last} {
-		if err := r.pool.QueryRow(context.Background(), q).Scan(into); err != nil {
-			t.Fatal(err)
-		}
+	var hits int64
+	if err := r.pool.QueryRow(t.Context(), "SELECT last_value FROM po_hits").Scan(&hits); err != nil {
+		t.Fatal(err)
 	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(stamps) != 2 {
+		t.Fatalf("got %d fingerprints, want two", len(stamps))
+	}
+	first, last := stamps[0], stamps[1]
 	if hits != 2 {
 		t.Errorf("the transaction ran %d times, want 2 (the forced 40001 and its retry)", hits)
 	}

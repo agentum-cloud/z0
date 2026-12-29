@@ -21,6 +21,7 @@ sql, err := audit.SQL(schema.All, "note") // the one function and a trigger per 
 - The writes that skip core's `commit` are not announced: a decision table put in force, the redaction stamp, the purge. Their rows name the fields only.
 
 - Each start warns of a resource whose trigger is missing, off or not as `audit.SQL` prints it. `audit.Plugin(audit.Of(schema.All, "note"))` says which resources the trail is of, and `audit.Required()` refuses the start instead.
+  Missing module triggers for people, clients and settings remain warnings at startup and in `check`.
 
 ## Tests
 

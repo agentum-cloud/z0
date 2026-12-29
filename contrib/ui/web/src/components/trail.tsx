@@ -55,6 +55,7 @@ function Entries({ path, doc, fields }: TrailProps) {
                   <span className="text-muted-foreground">
                     {' · '}
                     <Maker of={entry} start />
+                    {textOf(entry, 'created_by') !== '' && textOf(entry, 'handler') !== '' && <>, {t('trail.application')}</>}
                     {', '}
                     <When at={madeAt(entry)} />
                   </span>

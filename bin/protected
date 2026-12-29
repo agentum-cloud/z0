@@ -1,0 +1,51 @@
+#!/bin/sh
+# Copyright 2026 Agentum Cloud, LLC
+# SPDX-License-Identifier: Apache-2.0
+
+# The root job already runs the role matrix, installation and fault injection
+# with real logins. Switch the tests that exercise how a request gets one.
+set -eu
+export Z0_TEST_PROTECTED=1
+rc=0
+run() {
+    # Fail on a stale selection. go test alone accepts an empty match.
+    for name in "$@"; do
+        grep -q "^func Test${name}(" ./*_test.go || { echo "missing Test$name" >&2; return 1; }
+    done
+    names=$(IFS='|'; echo "$*")
+    go test -count=1 -parallel 5 -timeout "$Z0_TEST_TIMEOUT" -run "^Test($names)$" .
+}
+
+# Code and requests, both sides of an approval, a vote's parent, mixed
+# batches, outbox revisions and handler writes. A restart, scan and wait
+# cross the boundary from a stored definition to business work. Retention
+# and rotation must still reach every table they maintain.
+run NoCodeOfTheProgramWritesAPolicy AFlowWritesNoRule AnOwnersOwnRequestStillWrites \
+    CodeAsksForTheApprovalOfAnOrdinaryWrite WhatIsOfferedOfARuleIsWhatIsTaken \
+    AWriteRacingAnActivationIsJudgedByTheTableItReads ExpiredRequest \
+    AScannedVersionIsDeletedWithItsRow AnEndedScheduleLeavesItsTask EraseUnderALiveRunIs409InUse \
+    ApprovalRequestLife VoteLife FourEyesActivation HandOverCancelsRequests \
+    ACitedOutboxRetryBindsItsRevision TheOutboxRowOfAnInternalWriteNamesTheHandler \
+    ARetryAndADiscardAreLogged ASeedActivationEmitsTheAPIEvents \
+    ScheduleTwoRunnersOneRun AtRowAndScanOneRun AVoteStartsTheFlowOfApprovalCreate \
+    RestartAndNewVersion WaitSurvivesRestart ReplacementNamesAffectedFlowsAndHandlers \
+    RetentionLeavesTheRulesAndGoesOn RetentionNeverReadsAControlTable \
+    EraseMasksTheInputsThatNameItWithoutAudit RewrapAfterARotation \
+    EmbeddedHostReopensTheBusinessPool OwnerResolveIsItsPluginsCode \
+    StartProbeIsNotRunByNewNorByStdioMCP TheControlGroupOfThePolicyPage \
+    TheRewrapCommandSealsAndDoesNothingElse || rc=1
+
+# Invoker triggers under each writer, attribution, masking and a backfill.
+(cd contrib/audit && run ProtectedTrailIsInvoker MigrationKeepsTheBusinessTrail \
+    EveryOperationLeavesOneRow AnActivationLeavesItsRowWithTheVersionOfTheRecord \
+    ADoAHookAndADeliveryLeaveTheRowsTheDesignSays EraseScrubsTheTrail \
+    EraseMasksTheInputOfTheApprovalsAndRunsThatNameIt) || rc=1
+
+# The identity rig switches pools. Pin owner lookup and handover across
+# starts, invitation delivery, account discovery and a consent with a vote.
+(cd contrib/identity && run ADeployNamesTheOwnerAndStarts ReplicasStartingTogetherWriteOnce \
+    ARedeployHandsOverToTheNewOwner EveryCredentialOfAnUnverifiedOwnerRefusesTheStart \
+    GO3RacesOfTheLastOwnersCommitOne InviteFlowExpiresAnUnansweredInvitation \
+    StaffFindAssistantCommands AccountUsesConfiguredPrefixAndVisibleClients \
+    AnOwnerSaysWhoMayJoin NewConsentCanCiteAnEarlierApproval) || rc=1
+exit "$rc"

@@ -5,6 +5,7 @@ package postgres
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"slices"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // rewrapBatch is how many rows one transaction of Rewrap reads and seals again.
@@ -39,12 +41,16 @@ func (s *Store) Rewrap(ctx context.Context) (resealed int, unopened []string, er
 		for _, c := range t.sealed {
 			cols = append(cols, `"`+c.f.Name+`"`)
 		}
+		pool, options := s.pool, RunOptions{}
+		if s.Protected() && name == model.ResApprovalRequest {
+			pool, options.control = s.control, true
+		}
 		read := "SELECT " + strings.Join(cols, ", ") + " FROM " + t.name + ` WHERE "id" > $1 ORDER BY "id" LIMIT $2`
 		for after, more := [16]byte{}, true; more; {
 			var n, seen int
 			var bad []string
 			var last [16]byte
-			err := Run(ctx, s.pool, RunOptions{}, func(tx pgx.Tx) error {
+			err := Run(ctx, pool, options, func(tx pgx.Tx) error {
 				n, seen, bad = 0, 0, nil
 				rows, err := tx.Query(ctx, read, after, rewrapBatch)
 				if err != nil {
@@ -98,6 +104,9 @@ func (s *Store) Rewrap(ctx context.Context) (resealed int, unopened []string, er
 				return nil
 			})
 			if err != nil {
+				if _, ok := errors.AsType[*pgconn.ConnectError](err); ok && options.control {
+					return resealed, unopened, errors.New("rewrap: control connection failed")
+				}
 				return resealed, unopened, fmt.Errorf("postgres: rewrap of %s: %w", t.r.Name, err)
 			}
 			resealed, unopened = resealed+n, append(unopened, bad...)

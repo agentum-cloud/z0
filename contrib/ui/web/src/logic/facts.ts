@@ -4,7 +4,8 @@
 // What the config of the page says of the app that a screen far from the root asks for: its name, its own resources, and those of them that
 // nobody may use yet, or not this person, which the server names to nobody but whoever may write their rules (closedFor of contrib/ui/menu.go).
 import { createContext } from 'react'
-import { spaced, words } from './fields'
+import type { Doc } from '../sdk'
+import { spaced, textOf, words } from './fields'
 
 /** A resource of the app's own, and its list. */
 export interface Own {
@@ -34,7 +35,8 @@ export interface Facts {
 /** Where the documents of a release are: each page as it was when that was made. */
 export const docsOf = (release = 'main'): string => `https://github.com/agentum-cloud/z0/blob/${release}/docs/`
 
-export const FactsContext = createContext<Facts>({ name: '', docs: docsOf(), unknown: false, own: [], closed: [], shut: [], called: new Map() })
+export const EMPTY_FACTS: Facts = { name: '', docs: docsOf(), unknown: false, own: [], closed: [], shut: [], called: new Map() }
+export const FactsContext = createContext(EMPTY_FACTS)
 
 /** Every resource of the app's own that this person is told of. */
 export const allOf = ({ own, closed, shut }: Facts): readonly Own[] => [...own, ...closed, ...shut]
@@ -47,6 +49,14 @@ export const choiceOfRule = (resource: string): string => `/decisions/new?${new 
 
 /** What the menu calls the list of a resource: the title of its rule. Its name in words, where this person is told of no such list. */
 export const titleOf = ({ called }: Facts, resource: string): string => called.get(resource)?.label ?? words(resource)
+
+/** What a rule or a flow is called: by the title it was given, by what it rules, as the menu calls that, or by its name. (A flow rules nothing, so it needs no facts.) */
+export function titleOfRule(rule: Doc, facts?: Facts): string {
+  const [title, resource] = [textOf(rule, 'title'), textOf(rule, 'resource')]
+  return title !== '' ? title : facts !== undefined && resource !== '' ? titleOf(facts, resource) : ruleName(rule)
+}
+
+export const ruleName = (rule: Doc): string => words(textOf(rule, 'name').replaceAll('-', '_'))
 
 /** What one record of it is called in a sentence. */
 export const oneOf = ({ called }: Facts, resource: string): string => called.get(resource)?.one ?? spaced(resource)

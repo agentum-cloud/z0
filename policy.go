@@ -8,7 +8,6 @@ import (
 	"slices"
 	"time"
 
-	dec "github.com/agentum-cloud/z0/internal/decision"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -42,8 +41,11 @@ const (
 	OpErase   = model.OpErase
 )
 
-// Filter is a condition of the read of a [Reader], made by [Eq], [Gt], [Gte], [Any] or [All].
+// Filter is a condition of the read of a [Reader], made by [NotNull], [Eq], [Gt], [Gte], [Any] or [All].
 type Filter = model.Cond
+
+// NotNull selects records that have a value for field.
+func NotNull(field string) Filter { return model.CondExpr(field, nil, model.NotNull) }
 
 // Eq is the filter field = v.
 func Eq(field string, v any) Filter { return model.CondEq(field, v) }
@@ -68,7 +70,9 @@ func All(fs ...Filter) Filter { return model.CondAll(fs...) }
 // Reader reads, in the transaction of the request, the live records of any resource as they are: no policy applies to it, so a
 // rule can read memberships and grants as resources of their own. List returns up to limit (1 to 200) records that satisfy every
 // filter, oldest first.
-type Reader = model.Reader
+// Count and Sum cover all live matches, even those hidden from the actor.
+// Sum returns the exact text of a non-secret number at its field's scale.
+type Reader = model.CodeReader
 
 // A Hook completes or refuses the record of a create, an update and a patch. A schema type declares one with func (T) Hook()
 // z0.Hook. It runs in the transaction of the write, after the record is stamped (a create) or merged (an update, a patch) and
@@ -97,7 +101,7 @@ type Hook = model.Hook
 // (Plugin.Schemas), the Match of that plugin's handler, and for a resource of the app's own the Hook of another of the app's; for any other
 // the field is left out, as a get leaves it out. The request a Hook is given holds the Secrets of its own record, and of the writes it is made
 // for ([Request].Outer) only as the same rule allows.
-func ReaderFrom(ctx context.Context) Reader { return model.ReaderFrom(ctx) }
+func ReaderFrom(ctx context.Context) Reader { return model.CodeReaderFrom(ctx) }
 
 // NowFrom is the database's clock in the transaction of the write whose hook ctx is the context of: now(), the instant that transaction
 // began (a retry's own). An end a hook stamps that the database compares with now() is stamped on this clock, so a skew of the host's
@@ -187,7 +191,7 @@ func Scopes(schemas []Interface, opts ...Option) ([]string, error) {
 		return nil, err
 	}
 	var out []string
-	hooked := dec.New(rs, nil, dec.Options{}).Hooks(rs) // with core's Reads (evaluate), as the app serves them; no seam, no flow
+	hooked := c.judged(rs) // Include the same read operations as the running app and its catalogue.
 	for _, r := range hooked {
 		out = append(out, r.ScopeNames()...)
 	}

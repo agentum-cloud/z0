@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The forced enrolment. A person the rows of session refuse at the first factor (the password), who has
@@ -140,7 +141,7 @@ func (m *Identity) enrolSecret(ctx context.Context, challenge string, reuse bool
 	var live, enabled bool
 	var secret []byte
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
-		tx := dtx.SQL()
+		tx := platform.SQL(dtx)
 		live, enabled, secret = false, false, fresh
 		if e := tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM token t WHERE t.digest = $1 AND`+liveEnrol+`)`, d, tries, idle).Scan(&live); e != nil || !live { // #nosec G202 -- constants only
 			return e
@@ -232,7 +233,7 @@ func (m *Identity) confirmEnrol(r *http.Request, challenge, code string, issue f
 	var shown []string
 	var done bool
 	err = m.tellDo(ctx, z0.AsHandler(m.self), func(dtx z0.Tx, tell func(Message) error) error { // the action confirm_authenticator of the user is the module's confirmed fact (no row), for the person's own record
-		tx := dtx.SQL()
+		tx := platform.SQL(dtx)
 		email, done = "", false
 		var amr string
 		e := tx.QueryRow(ctx, `SELECT amr FROM token t WHERE t.digest = $1 AND`+liveEnrol, d, tries, idle).Scan(&amr) // #nosec G202 -- constants only

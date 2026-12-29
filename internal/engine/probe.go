@@ -203,6 +203,22 @@ func (p *prober) denies(ctx context.Context, r model.Resource, op model.Op, old 
 	// ponytail: an Exists of the scope is one read of the transaction for each record of a page, shared by its controls (memoTx);
 	// judge a page as one SQL (id IN (page) AND scope) when a measure shows it.
 	req := request(ctx, r, op)
+	for _, q := range r.Reads {
+		if q.Name != string(op) || len(q.Required) == 0 {
+			continue
+		}
+		for _, field := range q.Required {
+			if _, shown := old[field]; !shown {
+				return true, false, nil, nil, nil
+			}
+		}
+		req.Op, req.Action = model.OpPatch, q.Name
+		in, e := admits(ctx, rd, r, req, old, old)
+		if errors.Is(e, model.ErrForbidden) {
+			return true, false, nil, nil, nil
+		}
+		return !in, false, nil, nil, e
+	}
 	if d, digest := r.DigestField(); digest && IsCoreMove(r, string(op)) && old != nil {
 		// the activate of a Digest resource is for a chain of persons, on a pending record in its window; the regenerate, on an active one: the
 		// write is 403 or not found for any other

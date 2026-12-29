@@ -5,8 +5,8 @@ sections 3 and 5; what is promised not to change is in [stability.md](stability.
 
 ## Before the first start
 
-1. A PostgreSQL whose tables you made: z0 never runs DDL ([schema.md](schema.md), section 5).
-2. `DATABASE_URL`, and `Z0_LISTEN` when clients are not on the same machine.
+1. A PostgreSQL whose tables you made: a serving process never runs DDL ([schema.md](schema.md), section 5).
+2. `DATABASE_URL`, `Z0_CONTROL_DATABASE_URL` where protected, and `Z0_LISTEN` when clients are not on the same machine.
 3. `Z0_ALLOWED_HOSTS`, when clients use a name (below).
 4. The key encryption key, when the app needs one (below).
 5. The first decision tables: until a table names a resource, the resource is closed ([policy.md](policy.md), "Closed by default" and "The
@@ -24,6 +24,7 @@ sections 3 and 5; what is promised not to change is in [stability.md](stability.
 | `ddl` | prints the `CREATE TABLE` and `CREATE INDEX` statements |
 | `mcp` | serves MCP on stdin and stdout |
 | `check` | says which tables and flows in force of the database this program does not fit, and whether a migration is missing, before you start it there; it only reads ([Deploy](deploy.md#every-version-after-it)) |
+| `migrate platform` | installs the platform as database owner and adds new platform tables on later runs |
 | `migrate diff NAME` | writes the migration that reaches the declarations |
 | `migrate down NAME` | writes the SQL that goes back over the last migrations (`-n N`; `-allow-destructive` for one that loses data), never applied by z0 |
 | `migrate lint` | analyzes the migrations (`-n N`: the last N alone) |
@@ -63,6 +64,24 @@ address ([identity.md](identity.md), "Behind a proxy").
 `GET /healthz` is the liveness probe. It does not ask the database. A middleware of yours that authenticates must let it through.
 
 ## The address of the database
+
+The application gets business and control only. An embedded host gives `z0.WithPools(business, control)` and closes both pools.
+Use `WithPool` for one login. A protected database requires both. `check` names the mode and discrepancies.
+On platform tables an extra read grant gets a note. A write grant to another login stops the start. Review any suggested `REVOKE` with the grantor.
+A further login that writes a table with a trail gets `permission denied for table audits`. Granting it a write on `audits` stops the start.
+
+Keep installer, migration, scratch and test credentials out of the service. Follow [Deploy](deploy.md) for the order of the two jobs.
+
+`z0 generate` and `generate -check` inspect the Go files of this module outside tests. They refuse a PostgreSQL driver, `database/sql`,
+reads of the database addresses by name, `WithPool` and `WithPools`. For a host that supplies a pool, put a reason such as
+`//z0:database the host owns the pool` in the file. A reason covers the entire file. The scan misses an address name held in a constant.
+It skips files excluded from the build, test files, dependencies, nested modules, `node_modules`, `testdata`, names beginning with a dot or underscore, symlinks and files Go cannot parse.
+Regenerate and review every reason in `<app> check`.
+
+`migrate lint` notes data changes, dropped or disabled triggers and changes to `session_replication_role`.
+It refuses writes and trigger removal or disabling on tables of installed z0 modules, including file storage.
+An `UPDATE` is refused only if it assigns a module column. A trigger added to a sign-in table gets a note unless z0 publishes it.
+It does not inspect a DO block or a function body. Read those before deploying.
 
 `DATABASE_URL` may end with parameters: `?sslmode=verify-full&pool_max_conns=20`.
 
@@ -163,7 +182,7 @@ One file has everything of everybody. The first command makes it, the second rea
 
 ```sh
 umask 077
-docker run --rm --env-file .env.server postgres:18 sh -c 'pg_dump --format=custom "$DATABASE_URL"' > ../shop-$(date +%F).dump
+docker run --rm --env-file .env.installer postgres:18 sh -c 'pg_dump --format=custom "$Z0_INSTALLER_DATABASE_URL"' > ../shop-$(date +%F).dump
 docker run --rm --interactive postgres:18 pg_restore --file=/dev/null < ../shop-$(date +%F).dump
 find .. -maxdepth 1 -name 'shop-*.dump' -mtime +30 -delete
 ```
@@ -175,16 +194,26 @@ code than 0. Then three things lie elsewhere:
 - **`.env.server`, in a third place**, a password manager for example. Without `APP_KEK` a dump gives back the records and no secret, and with it beside the dump the seal is worth nothing.
 - **The files**, where you gave `Plugin.Storage` another store than the database: copy that store too.
 
-**To restore,** stop the application, make a new, empty database that belongs to the application's role ([how](#take-over-a-running-application)), and name it in `DATABASE_URL`. Keep the old one until all is well:
+**To restore a protected database**, stop the service. Restore the original roles with their memberships first.
+For a dedicated server have the administrator save `pg_dumpall --roles-only > roles.sql` privately whenever roles change. This includes password verifiers.
+
+On the replacement server review the file, omit the existing bootstrap role and restore with `psql -X -v ON_ERROR_STOP=1 -d postgres -f roles.sql` as cluster administrator. Use an empty database owned by
+the installer. Have the administrator install any extensions that require a superuser first. As installer run `GRANT CREATE ON DATABASE shop TO migrator` and `GRANT CREATE ON SCHEMA public TO migrator` in the target before restoring.
+PostgreSQL needs both to transfer ownership. Restore as installer preserving owners and grants. Point both runtime addresses at the copy and run `check` before switching.
+
+For one login put its address in `Z0_INSTALLER_DATABASE_URL` for both commands. When the login changes, add `--no-owner --no-privileges` to `pg_restore`.
 
 ```sh
-docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --no-comments --dbname "$DATABASE_URL"' < ../shop-$(date +%F).dump
+docker run --rm --interactive --env-file .env.installer postgres:18 sh -c 'pg_restore --exit-on-error --single-transaction --no-comments --dbname "$Z0_INSTALLER_DATABASE_URL"' < ../shop-$(date +%F).dump
 ```
 
 Then `check`, and start. Everything is as it was at the hour of the dump: what was sent since is sent again, and who was signed out or disabled since is not.
 [One statement](identity.md#the-sessions) signs everybody out. Try the restore once before you need it.
 
 ## Take over a running application
+
+These steps assume one login. For a protected installation preserve the roles and grants as [above](#a-backup-every-day).
+Rotate all four passwords and keep the installer and migrator out of the service.
 
 Hoa takes the shop over from the old host, who gives her a dump of the database, the source and `APP_KEK`. She wants everybody and everything in it, and the old host out.
 **Let the old host stop the application before the dump.** What people write there afterwards is lost, and as long as both run, both send the mails.
@@ -196,7 +225,7 @@ CREATE ROLE shop LOGIN PASSWORD 'a long one of your own';
 CREATE DATABASE shop OWNER shop;
 ```
 
-Then make the file `.env.server` of [Deploy](deploy.md#the-first-version). Five of its lines are not as in a new shop:
+Make `.env.server` as in [Deploy](deploy.md#the-first-version), omitting the control address. Set these five lines:
 
 | Variable | What to write |
 |---|---|
@@ -211,8 +240,10 @@ Whoever runs the mail of an address gets the codes for it. Does the old host run
 **2. Restore.**
 
 ```sh
-docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'pg_restore --exit-on-error --single-transaction --no-owner --no-privileges --no-comments --dbname "$DATABASE_URL"' < ../shop.dump
+docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'pg_restore --exit-on-error --single-transaction --no-comments --no-owner --no-privileges --dbname "$DATABASE_URL"' < ../shop.dump
 ```
+
+### Operator recovery before the first start
 
 **3. Cut off what the old host knew,** once, before the first start: later it would sign out everybody who is new. Save this as `../takeover.sql`, with the two addresses changed to yours, the old one first.
 Is the address the same? Leave the two as they are, and nothing of it changes. The file is for the modules that `z0 init` lists: take out the line of one you do not have.
@@ -273,14 +304,17 @@ Yes? Go on with step 5. No? Then first look whether something was left in the da
 `DATABASE_URL`. This compares what the migrations make with what you were given:
 
 ```sh
-cat z0/migrations/*.sql | docker run --rm --interactive --env-file .env.plan postgres:18 sh -c 'psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -1'
+(set -a; . ./.env; if [ "${Z0_PROTECTED:-}" = 1 ]; then go run . ddl --platform || exit 1; fi; cat z0/migrations/*.sql) | docker run --rm --interactive --env-file .env.plan postgres:18 sh -c 'psql "$DATABASE_URL" -q -v ON_ERROR_STOP=1 -1'
 for of in plan server; do
   docker run --rm --env-file .env.$of postgres:18 sh -c 'pg_dump --schema-only --no-owner --no-privileges --restrict-key=x "$DATABASE_URL"' > ../$of.sql
 done
-diff ../plan.sql ../server.sql
+for of in plan server; do
+  sed -E 's/^(ALTER TABLE ONLY [^ ]+ ALTER COLUMN [^ ]+ SET \(pg_attver=)[0-9]+(\);)$/\1N\2/' ../$of.sql > ../$of.compare
+done
+diff ../plan.compare ../server.compare
 ```
 
-No line and exit 0: nothing was added. A function or a trigger you cannot explain is not yours: drop it, and begin again with step 3.
+The comparison ignores the server's column version numbers. No line and exit 0 means the schemas agree. A function or a trigger you cannot explain is not yours: drop it, and begin again with step 3.
 
 This showed no row, and nothing that a role or the database is set to. So read next what stands in the tables that make something run, before anything starts. Save it as `../look.sql`:
 
@@ -372,6 +406,8 @@ by an action or by SQL. Look that none is left, before the switch and again when
 SELECT count(*) FROM invoices WHERE status = 'void' AND deleted_at IS NULL;
 ```
 
+### Removing a resource as database operator
+
 **A resource** has a table of rules of its own, and no owner can take that away. Whoever runs the database does, right before the switch, for it closes the resource on the
 version that runs (here `receipt`):
 
@@ -384,6 +420,8 @@ To go back to a version that has the resource, take that back **before** you sta
 ```sql
 UPDATE decisions SET deleted_at = NULL WHERE id = (SELECT id FROM decisions WHERE resource = 'receipt' ORDER BY deleted_at DESC LIMIT 1);
 ```
+
+On a protected database use the installer for the manual changes to decisions and known names in this section and the next. Use the migrator for application tables.
 
 ### A resource that is renamed
 
@@ -405,14 +443,14 @@ You go [back](deploy.md#the-way-back) to a version, and its `check` says that th
 ALTER TABLE invoices ALTER COLUMN due DROP NOT NULL;
 ```
 
-- **"The function", or "the trigger", of a plugin** is missing or not the one it declares: the newer release of z0 brought its own. Read "Database" in the [changelog](../CHANGELOG.md), and apply those that the old version prints behind its tables:
+- **"The function", or "the trigger", of a plugin** is missing or not the one it declares: the newer release of z0 brought its own. Read "Database" in the [changelog](../CHANGELOG.md), and apply the SQL of the old version as the migrator on two logins.
 
 ```sh
 docker run --rm --env-file .env.server shop:1 ddl | sed -n '/^-- Z0:sql /,$p' |
-  docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1'
+  docker run --rm --interactive --env-file .env.migrator postgres:18 sh -c 'psql "$Z0_MIGRATOR_DATABASE_URL" -v ON_ERROR_STOP=1 -1'
 ```
 
-A trigger "that its file does not make" is of the newer one: drop it. Then ask `check` once more.
+On one login use `.env.server` and `DATABASE_URL` in the second command. A trigger "that its file does not make" is of the newer one: drop it. Then ask `check` once more.
 
 - **A field that the newer version made a [`Secret()`](schema.md#a-field-that-has-values-becomes-a-secret)**, and the old one writes as plain text (here `note`): `check` does not name it, and the start warns that the check of its column "is not declared". Drop the check:
   `ALTER TABLE invoices DROP CONSTRAINT invoices_note_sealed;`. What was sealed since stands there as its seal.
@@ -426,18 +464,21 @@ A trigger "that its file does not make" is of the newer one: drop it. Then ask `
 ## What `check` does not see
 
 `<app> check` judges the tables, and the functions and triggers of the plugins, as [the start does](schema.md#the-check-at-start), the rules, the flows, the `Needs` and the variables of the environment.
-A role that can only read is enough. Each fault is a line of its own on stdout, and one is exit 1. A line that begins with `z0: check: ` is no fault: it sums up, or it is the note of the tables, which never changes the exit code, for a release asks before its migration too.
+On one login a reader suffices. On a protected database use both runtime logins exactly as for the service.
+
+Each fault is a line of its own on stdout, and one is exit 1. A line that begins with `z0: check: ` is no fault: it sums up, or it is the note of the tables, which never changes the exit code, for a release asks before its migration too.
 An unmet `Need` of your handler is a note too. For a handler of z0 itself it is a fault.
 **To compare the tables** the role needs two rights more, else `check` says that nobody looked, and why:
 
 - `TEMPORARY` on the database, as every role has until somebody takes it away, in a session that may write: what is compared stands in a temporary table that no commit keeps;
 - `USAGE` on the schemas of the plugins, which a role made for `check` alone lacks: `GRANT USAGE ON SCHEMA identity TO the_reader`.
 
+Like the start, `check` inspects the [audit trail](audit.md). Missing triggers for people, clients and settings give a warning even with `audit.Required()`.
+
 It is no answer to these:
 
 - The start refuses a rule that lets a visitor in where nobody signs in, unless the address is this machine's own.
 - It refuses a new owner in `Z0_OWNER` whose account cannot be one, and what a plugin asks in its `Bind` and `Start`.
-- The audit trail is of that last kind: `check` says nothing of a trigger or a `z0_audit()` that is missing or old. The start says it, or refuses with [`audit.Required()`](audit.md).
 - What the records hold: a value of a status that is gone, above.
 - A resource that is closed because no table of it is in force: that may be meant.
 
@@ -464,6 +505,8 @@ They are notes: the exit code is what it was, and nothing is changed or closed. 
 Where another table is in force, `check` and the start name it. After that start it is an older version, and an owner puts it in force again if it is still wanted.
 
 ## Upgrades
+
+Compare local agent guides and copied skills with the new version. Keep local edits. After deployment reopen the MCP entry and check the target and scopes. Review any offered platform table under Rules before activation.
 
 Raise every module of z0 that your `go.mod` names, in one `go get`: `github.com/agentum-cloud/z0` and each `contrib/` one. The first alone leaves the others where they were, and nothing says so.
 

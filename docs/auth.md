@@ -1,5 +1,9 @@
 # Authentication: `WithAuth`
 
+Protect writes to credentials, sessions, verified addresses and membership lists as carefully as sign-in.
+A writer can set `email_verified_at` or act as an owner. Environment and program changes can replace `Z0_OWNER`.
+A `Do` as a principal records the code that supplied it in the trail. Only a verifier can attest a login.
+
 z0 is an OAuth 2.0 resource server (RFC 6750, 9728, 8707). It checks a bearer token on every request and has no login, no user store and
 no token issuing: an authorization server (an IdP) issues the tokens, and your `Verifier` says who holds one.
 

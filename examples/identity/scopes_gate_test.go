@@ -48,7 +48,7 @@ func TestTheDiscoveryOfTheExampleAdvertisesTheScopesZ0Derives(t *testing.T) {
 		t.Errorf("scopes_supported minus the OpenID names:\n%v\nz0.Scopes:\n%v", got, want)
 	}
 	for _, name := range []string{"notes:read", "notes:list", "notes:create", "notes:update", "notes:patch", "notes:delete",
-		"api_keys:create", "passkeys:delete", "sessions:list", "invitations:create", "login_identities:delete"} {
+		"flow_versions:requirements", "api_keys:create", "passkeys:delete", "sessions:list", "invitations:create", "login_identities:delete"} {
 		if !slices.Contains(got, name) {
 			t.Errorf("the discovery does not advertise %s", name)
 		}

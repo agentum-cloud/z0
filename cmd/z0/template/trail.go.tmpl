@@ -5,14 +5,24 @@ package main
 import (
 	"fmt"
 	"log"
+	"slices"
 
+	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/audit"
+	"github.com/agentum-cloud/z0/contrib/identity"
+	"github.com/agentum-cloud/z0/contrib/settings"
 
 	{{printf "%q" (print .Module "/z0/schema")}}
 )
 
 func main() {
-	sql, err := audit.SQL(schema.All)
+	records := slices.Clone(schema.All)
+	for _, resource := range []z0.Interface{identity.User{}, identity.OAuthClient{}, settings.Setting{}} {
+		if !slices.ContainsFunc(records, func(s z0.Interface) bool { return z0.ResourceName(s) == z0.ResourceName(resource) }) {
+			records = append(records, resource)
+		}
+	}
+	sql, err := audit.BusinessSQL(records)
 	if err != nil {
 		log.Fatal(err)
 	}

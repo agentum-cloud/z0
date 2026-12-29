@@ -32,7 +32,7 @@ var allScopes = catalogueScopes(
 func catalogueScopes(groups ...[]z0.Interface) []string {
 	var out []string
 	for _, g := range groups {
-		names, err := z0.Scopes(g)
+		names, err := scopesOf(g)
 		if err != nil {
 			panic(err)
 		}

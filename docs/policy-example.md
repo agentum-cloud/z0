@@ -161,6 +161,8 @@ Counted the other way round, the controllers whose `user_id` is in the list of w
 
 The first tables of the approvals let the owners alone ask and vote. Whoever is to ask and is no owner needs a row of `approval_request` too: `create`, `get` and `list`, where `operation` is `release_pay_run` and `created_by` is `$actor.id`.
 
+**One login only.** On protected databases the following additions are refused. The tables of approvals cannot read `controller`. Name people directly there. The pay run itself can still count votes as above.
+
 The group votes by rows of its own. These additions let the group read the requests and votes of a pay run, and vote, and nothing of another operation.
 An owner adds each set of inputs and rows to the table in force for the named resource, then saves and activates a new version of each table.
 

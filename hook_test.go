@@ -473,7 +473,8 @@ func (Spy) Hook() Hook {
 	return func(ctx context.Context, _ Request, _ map[string]any) error {
 		spied, spiedCtx = ReaderFrom(ctx), ctx
 		spiedNow, spiedClock = NowFrom(ctx)
-		return nil
+		_, err := spied.Count("spy")
+		return err
 	}
 }
 
@@ -494,6 +495,14 @@ func TestTheReaderOfAHookIsValidOnlyInsideTheCall(t *testing.T) {
 	}
 	if _, err := spied.List("spy", 1); err == nil {
 		t.Error("a kept Reader listed after the hook returned")
+	}
+	for _, r := range []Reader{spied, ReaderFrom(context.Background())} {
+		if _, err := r.Count("spy"); err == nil {
+			t.Error("count outside a hook")
+		}
+		if _, err := r.Sum("spy", "version"); err == nil {
+			t.Error("sum outside a hook")
+		}
 	}
 	if _, err := ReaderFrom(context.Background()).List("spy", 1); err == nil {
 		t.Error("the Reader of a plain context answered")

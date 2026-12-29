@@ -53,13 +53,13 @@ const firstTable = `[{"name":"audit","resource":"audit","table":{"hit":"PRIORITY
 //
 // Each start compares the database with what SQL prints for the resources the application serves, and warns of each whose trigger is missing, is off or was made
 // for other fields, and of a missing or older z0_audit(): without them the application serves, and the trail stays empty. [Of] says that the trail is of some
-// resources alone, and [Required] refuses the start in place of the warning.
+// resources alone. See [Required] for the faults that can refuse the start.
 func Plugin(opts ...Option) z0.Option {
 	var t trail
 	for _, o := range opts {
 		o(&t)
 	}
-	_, o := z0.WithPlugin(z0.Plugin{Name: "audit", Bind: t.check, Schemas: []z0.Interface{Audit{}}, Rules: platform.Of([]byte(firstTable)), Handler: z0.Handler{Only: []z0.Need{
+	_, o := z0.WithPlugin(z0.Plugin{Name: "audit", Schemas: []z0.Interface{Audit{}}, Rules: platform.Of([]byte(firstTable)), Handler: z0.Handler{Only: []z0.Need{
 		{Resource: "audit", Op: z0.OpCreate}, {Resource: "audit", Op: z0.OpDelete}}}})
-	return o
+	return platform.Trail.(func(z0.Option, func(z0.Host, []z0.Interface) ([]string, error)) z0.Option)(o, t.check)
 }

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 const (
@@ -142,7 +143,7 @@ func (m *Identity) evictUnused(ctx context.Context, requester string) (gone bool
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		gone = false
 		var id string
-		switch err := tx.SQL().QueryRow(tx.Context(), `SELECT c.id::text FROM public.oauth_clients c LEFT JOIN registration r ON r.client_id = c.client_id
+		switch err := platform.SQL(tx).QueryRow(tx.Context(), `SELECT c.id::text FROM public.oauth_clients c LEFT JOIN registration r ON r.client_id = c.client_id
 			WHERE c.source = 'dynamic' AND c.deleted_at IS NULL AND ($1 = '' OR r.requester = $1)
 			AND NOT EXISTS (SELECT 1 FROM public.oauth_grants g WHERE g.client_id = c.client_id AND g.revoked_at IS NULL AND g.deleted_at IS NULL)
 			ORDER BY c.created_at LIMIT 1 FOR UPDATE OF c SKIP LOCKED`, requester).Scan(&id); {
@@ -181,14 +182,14 @@ func (m *Identity) insertDynamic(ctx context.Context, who z0.Principal, requeste
 	perAddr, most := int(m.reg.dcrPerIP.Get(ctx)), int(m.reg.dcrMax.Get(ctx))
 	for range 4 {
 		err = z0.Do(context.WithValue(ctx, registeringKey{}, rec["client_id"]), z0.As(who), func(tx z0.Tx) error {
-			if _, err := tx.SQL().Exec(tx.Context(), `INSERT INTO registration (client_id, requester) VALUES ($1, $2)`, rec["client_id"], requester); err != nil {
+			if _, err := platform.SQL(tx).Exec(tx.Context(), `INSERT INTO registration (client_id, requester) VALUES ($1, $2)`, rec["client_id"], requester); err != nil {
 				return err
 			}
 			if _, err := tx.Create("oauth_client", maps.Clone(body)); err != nil {
 				return err
 			}
 			var n, mine int
-			if err := tx.SQL().QueryRow(tx.Context(), `SELECT count(*), count(*) FILTER (WHERE r.requester = $1) FROM oauth_clients c LEFT JOIN registration r ON r.client_id = c.client_id
+			if err := platform.SQL(tx).QueryRow(tx.Context(), `SELECT count(*), count(*) FILTER (WHERE r.requester = $1) FROM oauth_clients c LEFT JOIN registration r ON r.client_id = c.client_id
 				WHERE c.source = 'dynamic' AND c.deleted_at IS NULL`, requester).Scan(&n, &mine); err != nil {
 				return err
 			}
@@ -198,7 +199,7 @@ func (m *Identity) insertDynamic(ctx context.Context, who z0.Principal, requeste
 			case n > most:
 				return &noRoom{""}
 			}
-			return tx.SQL().QueryRow(tx.Context(), `SELECT extract(epoch FROM created_at)::bigint FROM oauth_clients WHERE client_id = $1`, rec["client_id"]).Scan(&issued)
+			return platform.SQL(tx).QueryRow(tx.Context(), `SELECT extract(epoch FROM created_at)::bigint FROM oauth_clients WHERE client_id = $1`, rec["client_id"]).Scan(&issued)
 		})
 		var full *noRoom
 		if !errors.As(err, &full) {

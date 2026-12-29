@@ -411,17 +411,12 @@ Deploy it, with its migration first. The version before it can still write `note
 func sealNotes(ctx context.Context, app *z0.App, as z0.Principal) error {
 	for left := true; left; {
 		err := z0.Do(app.Context(ctx), z0.As(as), func(tx z0.Tx) error {
-			rows, err := tx.SQL().Query(tx.Context(), `SELECT id::text, note FROM invoices
-				WHERE note IS NOT NULL AND deleted_at IS NULL LIMIT 100`)
-			if err != nil {
-				return err
-			}
-			notes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ ID, Text string }])
+			notes, err := tx.List("invoice", 100, z0.NotNull("note"))
 			if err != nil {
 				return err
 			}
 			for _, n := range notes {
-				if _, err := tx.Patch("invoice", n.ID, map[string]any{"secret_note": n.Text, "note": nil}); err != nil {
+				if _, err := tx.Patch("invoice", n["id"].(string), map[string]any{"secret_note": n["note"], "note": nil}); err != nil {
 					return err
 				}
 			}
@@ -453,7 +448,7 @@ Between the two, when nothing that runs takes a `note` any more, call `sealNotes
 
 A secret that somebody else may have read is better changed than sealed.
 
-**Nobody needs the old values?** Then one release is enough: put `UPDATE invoices SET note = NULL;` at the head of the migration that brings the check, and run `migrate hash`.
+**Nobody needs the old values?** Clear the field through the engine before the migration that brings the check.
 The version that still runs is then refused each new `note`, 422, until the new one has taken its place.
 
 z0 says the name of the check and no value, but **PostgreSQL's own log quotes the refused row, the new note with it** (`DETAIL: Failing row contains`). Stop the old version first, or set `log_error_verbosity = terse` for its role, which leaves that line out.
@@ -483,44 +478,50 @@ INSERT INTO aside.invoices_note SELECT id, note FROM moved;
 ```
 
 The pattern is that of the check. All of it happens or nothing, and what is sealed is not touched. The version that runs goes on, and those invoices can be changed again; until step 2 a Hook finds their note empty.
-The role of the application has to read and delete in that table. Is the field required? Make it `Optional()` first, in a release of its own on the z0 you have.
+Only the operator needs access to the recovery table. Is the field required? Make it `Optional()` first, in a release of its own on the z0 you have.
 
-**2. Seal it,** right after the new version has started, with a program like that of `sealNotes`, for somebody who may patch every invoice:
+**2. Seal it,** right after the new version has started. Stop all other writers until recovery ends. A concurrent write could be overwritten between the read and the patch.
+The operator runs a separate maintenance program as someone who may patch every invoice. Give only that program a pool for recovery.
+In the application module mark each file that imports pgx with `//z0:database offline recovery of old notes`. The recovery table is cleared only after the engine commits.
 
 ```
-// sealAside seals what the migration put aside, a hundred to a transaction, and takes it away there.
-func sealAside(ctx context.Context, app *z0.App, as z0.Principal) error {
-	for left := true; left; {
-		err := z0.Do(app.Context(ctx), z0.As(as), func(tx z0.Tx) error {
-			rows, err := tx.SQL().Query(tx.Context(), `DELETE FROM aside.invoices_note a USING (
-				SELECT id, i.note IS NULL AS free FROM invoices i JOIN aside.invoices_note USING (id)
-				WHERE i.deleted_at IS NULL LIMIT 100) i WHERE a.id = i.id RETURNING a.id::text, a.note, i.free`)
-			if err != nil {
-				return err
-			}
-			notes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
-				ID, Text string
-				Free     bool
-			}])
-			if err != nil {
-				return err
-			}
+// sealAside runs offline. Only the operator touches the separate recovery table.
+func sealAside(ctx context.Context, app *z0.App, as z0.Principal, recovery *pgxpool.Pool) error {
+	for {
+		rows, err := recovery.Query(ctx, `SELECT a.id::text, a.note, i.note IS NULL
+   FROM aside.invoices_note a JOIN invoices i USING (id)
+   WHERE i.deleted_at IS NULL LIMIT 100`)
+		if err != nil {
+			return err
+		}
+		notes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+			ID, Text string
+			Free     bool
+		}])
+		if err != nil || len(notes) == 0 {
+			return err
+		}
+		err = z0.Do(app.Context(ctx), z0.As(as), func(tx z0.Tx) error {
 			for _, n := range notes {
-				if !n.Free { // somebody has written a newer one since
+				if !n.Free {
 					continue
 				}
 				if _, err := tx.Patch("invoice", n.ID, map[string]any{"note": n.Text}); err != nil {
 					return err
 				}
 			}
-			left = len(notes) > 0
 			return nil
 		})
 		if err != nil {
 			return err
 		}
+		// A restart after the commit sees a sealed note and skips it.
+		for _, n := range notes {
+			if _, err := recovery.Exec(ctx, `DELETE FROM aside.invoices_note WHERE id=$1`, n.ID); err != nil {
+				return err
+			}
+		}
 	}
-	return nil
 }
 ```
 
@@ -1012,10 +1013,14 @@ A method `NoRestore() bool` that returns true declares a resource whose deleted 
 - `z0.Do`'s `Tx.Restore` and a Hook's Writer refuse it with a Go error that says the resource is NoRestore. `z0.Allowed` answers no to a restore of it, whatever a row says.
 - **Who declares it.** Identity's user, API key, invitation, client, client secret, grant and signing key: a revoked credential stays revoked. An Immutable and a Private resource are NoRestore too, as identity's session and login identity, which are Immutable.
 
+A Hook can call `ReaderFrom(ctx).Count("invoice", filters...)` or `Sum("invoice", "amount", filters...)` on its reader.
+The same methods on `tx` in `Do` cover every live match, beyond the list limit. Count returns an integer and Sum returns text at the field's scale.
+They use the filters of List, including `NotNull("note")`. Secret fields cannot be summed. These reads bypass the actor's read rules and field masks.
+Do not expose them to callers who cannot see the underlying records.
+
 ### Private resources
 
-A method `Private() bool` that returns true declares a table that a module keeps for itself (a credential's state, a
-token row): its module writes it with its own SQL (`Tx.SQL()` of `z0.Do`), and the delete of a parent it names deletes it.
+Only z0's own modules can declare a private table. Identity uses one for a credential or token. An application's own table is an ordinary resource, closed until the owner chooses access.
 
 - It has no operation: no route (every path of it answers 404), no scope, no OpenAPI path, no `/batch`
   operation, no `/mcp` reach, no approval and no flow that names it (a trigger, a step or a read). `z0.Do`'s writes and reads
@@ -1029,8 +1034,7 @@ token row): its module writes it with its own SQL (`Tx.SQL()` of `z0.Do`), and t
 - `New` refuses on it a Hook, an action, `Scopes()`, a `File` or `Digest` field, a `Part` edge, `Writers`, `HighImpact`, `Unstored`,
   `Immutable` and `ReadOnly`, and refuses any edge of any resource that targets it and a handler's `Only` (so `Confirms`) entry that
   names it. It may have edges to its parents. It is NoRestore.
-- **A sealed `Secret` String field is a plugin's alone.** The plugin that declares the resource (in its `Schemas`) seals a value for the address of a record (`Tx.Seal(resource, field, id, value)`, the stored form its SQL writes) and opens one it read (`Tx.Open`).
-  It does so in a `Do` as its handler (`AsHandler`, `AsHandlerFor`), and no other code can.
+- **A sealed `Secret` String field stays in the module.** Only its handler can seal and open the value at the record's address.
   - It is the store's own seal (AES-256-GCM under the app's key encryption key, the resource, the field and the id as its additional data). So a value moved to another record opens nowhere, a dump holds no value in clear, and `App.Rewrap` seals it again under a new key.
   - An app's own Private resource with such a field is refused at `New`: no code of the app may seal it.
 - Since no engine write checks a row of it, its table holds in the database what the declaration says: the defaults of `id` (a UUID v4),
@@ -1044,7 +1048,7 @@ token row): its module writes it with its own SQL (`Tx.SQL()` of `z0.Do`), and t
   empty `Resources` does not cover it, and the start refuses a `Plugin.Handler` that names it. A `keep_for@<name>` setting is refused (only a parent's
   cascade deletes a record of it); `erase_after@<name>` erases its deleted records.
 - The module's insert, and its update of an edge column, reads in its own statement that each parent it names is live, as core's check of
-  an edge does: `INSERT INTO <table> (...) SELECT ... WHERE EXISTS (SELECT 1 FROM <parents> WHERE id = $1 AND deleted_at IS NULL)`.
+  an edge does.
   Under SERIALIZABLE that insert and the parent's cascade then conflict (one is run again), so no live row names a deleted parent. A
   row with no parent edge needs no such read.
 - Its table is in the app's schema like any other: a resource of the app with its name or its plural is refused at start.
@@ -1173,7 +1177,7 @@ The contract:
     `version` and `ETag`, equal to a `GET` right after.
   - *In code.* A module's own code (a cookie page, a CLI, a job) writes the same way with `z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { ... })` (`As` drops `p`'s `token_kind`, `auth_time` and `amr`, so the write never passes the direct row of [policy-reference.md](policy-reference.md#the-direct-row): only a verifier sets them)
     (PostgreSQL only): `tx.Create`, `Update`, `Patch`, `Delete`, `Restore` and `Action` run at once through the same code, as
-    `p`, in one SERIALIZABLE transaction that also holds the module's own SQL (`tx.SQL()`), with these caps; see
+    `p`, in one SERIALIZABLE transaction, with these caps; see
     [outbox.md](outbox.md#a-modules-own-writes-z0do).
   - *Caps (tuning, not promised).* The writes nest at most 4 deep below the client's write, a client's write asks for at most 1,000 in all (a `POST /batch` is one client write for this count: all its operations together and their Hook writes; the children of a cascade count against no cap), and a
     write to a record (resource, id) that the write already made, or an inner write already made, is refused. Each is a 422
@@ -1337,7 +1341,7 @@ A record whose delete is refused stays too, by its rows, its Hook or a record th
 
 **To embed z0 in a program of your own**, `z0.New(schema.All, options...)` returns an `*App`: an `http.Handler` (the API, `/openapi.json`, the explorer and `/mcp`, behind the guard below) that you mount on your own server. `Close` stops what `New` started.
 
-- `WithPool(pool)` hands it your `*pgxpool.Pool` (`Close` leaves it open). Without it, `DATABASE_URL` names the database.
+- `WithPool(pool)` hands it your `*pgxpool.Pool` (`Close` leaves it open). For two logins give `WithPools(business, control)`. Mark the imports of an embedding as [the operating guide](operating.md#the-address-of-the-database) shows. Otherwise z0 reads the configured database addresses.
 - `z0.WithActor(ctx, id)` puts the actor on a request context, in a middleware of yours. It fills `created_by` and `updated_by` and owns the `Idempotency-Key`s. Who may do what is the resource's permission table, never a method: [policy.md](policy.md).
 - `_, opt := z0.WithPlugin(z0.Plugin{Name: "mail", Handler: z0.Handler{Func: h, Resources: []string{"order"}}})`, with `opt` given to `New` or `Run`, hands every successful write of those resources to your function as an event (all when `Resources` is empty).
   It comes from the transaction of the write, at least once, with the API to write back through: [outbox.md](outbox.md).
@@ -1607,7 +1611,7 @@ The resource `audit` of [contrib/audit](audit.md) has the table `audits`, so a h
 
 #### A module declares its tables, and ships its rules as one SQL file
 
-A plugin's tables that have no route, no OpenAPI and no MCP tool (password hashes, tokens, throttle counters) are Private resources ("Private resources"). Core writes their DDL, `migrate diff` and `check` compare them, and a parent's delete ends them by its cascade.
+The identity module's tables that have no route, no OpenAPI and no MCP tool (password hashes, tokens, throttle counters) are Private resources ("Private resources"). Core writes their DDL, `migrate diff` and `check` compare them, and a parent's delete ends them by its cascade.
 
 The functions and triggers that hold the plugin's rules for every writer are `Plugin.SQL`, a function of the app's schemas that answers the text of one file (each function's body in dollar quotes, one function to a name).
 
@@ -1663,7 +1667,7 @@ The other settings are set the same way, in the same statement, each only when i
 |---|---|
 | `z0.kind` | the kind of the actor |
 | `z0.via` | the agent they act through |
-| `z0.handler` | the name of the handler a write is made as |
+| `z0.handler` | the handler, or the name of the code behind a Do as a principal (`application` for the app). A direct request leaves it unset |
 | `z0.request_id` | the id of the request, the one `Event.RequestID` and `X-Request-Id` carry |
 
 With no actor, no kind, no Via, no handler and no request id z0 sets none of them. The two bounds of "Operations: the timeouts of the role" ride the same statement whatever the actor is.

@@ -22,9 +22,11 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/agentum-cloud/z0/internal/duties"
 	"github.com/agentum-cloud/z0/internal/engine"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/platform"
 	"github.com/jackc/pgx/v5"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
@@ -37,7 +39,7 @@ import (
 // check exits with 2 whenever it could not look, whatever the reason.
 //
 // The commands are serve (the default; it answers until SIGINT or SIGTERM), ddl, mcp (MCP on stdin and stdout against
-// the same service, with the same environment), migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, check (which tables and
+// the same service, with the same environment), migrate platform, migrate diff NAME, migrate down NAME, migrate lint, migrate check, migrate hash, check (which tables and
 // flows in force this program does not fit, before it is started: it only reads the database of DATABASE_URL), rewrap (every
 // Secret value sealed again under the current key encryption key, [App.Rewrap]) and init --owner OWNER
 // (the first decision tables for OWNER, an id or what [WithPlugin] turns into one, before anyone has a table in force).
@@ -73,7 +75,12 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 		_, _ = fmt.Fprintf(stderr, "z0: unknown command %q\n", cmd)
 		return usageError(stderr)
 	}
-	if code, done := parseFlags(flagSet(cmd, stderr), rest, 0, stdout, stderr); done {
+	flags := flagSet(cmd, stderr)
+	var platformOnly bool
+	if cmd == "ddl" {
+		flags.BoolVar(&platformOnly, "platform", false, "print the platform tables for a test database")
+	}
+	if code, done := parseFlags(flags, rest, 0, stdout, stderr); done {
 		return code
 	}
 	c := newConfig(opts)
@@ -97,10 +104,19 @@ func run(ctx context.Context, args []string, getenv func(string) string, stdin i
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 2
 		}
-		ddl, err := migrate.DDL(rs, c.extra(rs)...)
+		var ddl string
+		if platformOnly || getenv("Z0_PROTECTED") == "1" {
+			ddl, err = c.platformDDL(rs, platformOnly)
+		} else {
+			ddl, err = migrate.DDL(rs, c.extra(rs)...)
+		}
 		if err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
 			return 1
+		}
+		if platformOnly {
+			_, _ = io.WriteString(stdout, ddl)
+			return 0
 		}
 		for _, s := range c.sql { // the plugins' functions and triggers, after the tables they name, each under the mark that migrate diff looks for
 			ddl += "\n" + s.Mark() + "\n" + s.Text
@@ -295,9 +311,10 @@ var commands = []struct{ use, does string }{
 	{"mcp", "serve MCP on stdin and stdout"},
 	{"ddl", "print the DDL of the tables"},
 	{"check", "say which tables and flows in force of the database this program does not fit, before you start it there; it only reads"},
+	{"migrate platform", "install platform tables and database roles"},
 	{"migrate diff NAME", "write the migration that reaches the declarations"},
 	{"migrate down NAME", "write the SQL that goes back over the last migrations (-n N, -allow-destructive), never applied"},
-	{"migrate lint", "analyze the migrations (-n N: the last N alone)"},
+	{"migrate lint", "analyze migrations (-n N: last N alone). DO blocks and function bodies are not read"},
 	{"migrate check", "fail when the migrations do not reach the declarations"},
 	{"migrate hash", "write atlas.sum for the migration files, after one was added by hand"},
 	{"rewrap", "seal every Secret value again under the current key encryption key (after a rotation); fails while a value opens under no key given"},
@@ -385,12 +402,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		return code
 	}
 	if sub == "hash" { // reads and writes the directory only: no declarations, no database
-		if err := migrate.Hash(*dir); err != nil {
-			_, _ = fmt.Fprintln(stderr, "z0:", err)
-			return 1
-		}
-		_, _ = fmt.Fprintln(stdout, "atlas.sum: written")
-		return 0
+		return hashFiles(*dir, stdout, stderr)
 	}
 	rs, err := c.resources(schemas)
 	if err == nil {
@@ -410,12 +422,26 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 			return 2
 		}
 	}
+	if sub == "platform" {
+		return c.installPlatform(ctx, getenv, stdout, stderr, rs)
+	}
+	var platformSQL string
+	if getenv("Z0_PROTECTED") == "1" {
+		platformSQL, err = c.platformDDL(rs, true)
+		if err != nil {
+			_, _ = fmt.Fprintln(stderr, err)
+			return 1
+		}
+	} else if sub == "down" && slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Plural == "audits" }) {
+		// A business trail may be undone without the development environment.
+		platformSQL = platform.AuditSQL()
+	}
 	url, err := scratchURL(getenv)
 	if err != nil {
 		_, _ = fmt.Fprintln(stderr, "z0:", err)
 		return 2
 	}
-	cfg := migrate.Config{Dir: *dir, DevURL: url, SQL: c.sql}
+	cfg := migrate.Config{Platform: platformSQL, Dir: *dir, DevURL: url, SQL: c.sql}
 	switch sub {
 	case "diff":
 		name, err := migrate.Diff(ctx, cfg, rs, f.Arg(0), c.extra(rs)...)
@@ -449,20 +475,7 @@ func migrateCommand(ctx context.Context, args []string, getenv func(string) stri
 		if none {
 			return 0
 		}
-		ds, err := migrate.Lint(ctx, cfg, int(last)) // #nosec G115 -- 31 bits
-		if err != nil {
-			_, _ = fmt.Fprintln(stderr, "z0:", err)
-			return 1
-		}
-		for _, d := range ds {
-			_, _ = fmt.Fprintf(stdout, "%s:%d %s %s\n", d.File, d.Line, d.Code, d.Text)
-		}
-		if len(ds) > 0 && ds[0].Code == migrate.ControlCode { // these come alone
-			_, _ = fmt.Fprintln(stderr, "z0:", migrate.WayOut, "Nothing else was looked at in any file: ask again when these are gone.")
-		}
-		if len(ds) > 0 {
-			return 1
-		}
+		return c.lintFiles(ctx, cfg, rs, last, stdout, stderr)
 	case "check":
 		if err := migrate.Check(ctx, cfg, rs, c.extra(rs)...); err != nil {
 			_, _ = fmt.Fprintln(stderr, "z0:", err)
@@ -615,3 +628,67 @@ func mcpCommand(ctx context.Context, rs []model.Resource, getenv func(string) st
 type nopWriteCloser struct{ io.Writer }
 
 func (nopWriteCloser) Close() error { return nil }
+
+func (c config) installPlatform(ctx context.Context, getenv func(string) string, stdout, stderr io.Writer, rs []model.Resource) int {
+	full, err := c.platformDDL(rs, true)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0:", err)
+		return 1
+	}
+	ddl := func(installed ...string) (string, error) {
+		if len(installed) == 0 {
+			return full, nil
+		}
+		return c.platformDDL(rs, true, installed...)
+	}
+	audit := slices.ContainsFunc(rs, func(r model.Resource) bool { return r.Plural == "audits" })
+	err = duties.Install(ctx, getenv, ddl, audit, len(c.handlers) > 0)
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0:", duties.Error(err))
+		return 1
+	}
+	_, _ = fmt.Fprintln(stdout, "z0: protected database")
+	return 0
+}
+
+func (c config) lintFiles(ctx context.Context, cfg migrate.Config, rs []model.Resource, last uint64, stdout, stderr io.Writer) int {
+	cfg.Modules = map[string][]model.Column{}
+	for _, s := range slices.Concat(c.fixed, c.grown) {
+		r, _, _ := resourceOf(s)
+		if !r.Unstored && !r.ReadOnly {
+			cfg.Modules[r.Plural] = slices.DeleteFunc(r.Columns(), func(col model.Column) bool {
+				return col.Name == "version" || col.Name == "updated_at" || col.Name == "updated_by"
+			})
+		}
+	}
+	if model.HasFile(rs) {
+		for _, t := range []model.Table{model.FilesTable, model.FileChunksTable} {
+			cfg.Modules[t.Name] = t.Columns
+		}
+	}
+	ds, err := migrate.Lint(ctx, cfg, int(last)) // #nosec G115 -- 31 bits
+	for _, d := range ds {
+		_, _ = fmt.Fprintf(stdout, "%s:%d %s %s\n", d.File, d.Line, d.Code, d.Text)
+	}
+	_, _ = fmt.Fprintln(stdout, "z0: lint does not read a DO block or a function body.")
+	if err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0:", err)
+		return 1
+	}
+	if len(ds) > 0 && ds[0].Code == migrate.ControlCode { // these come alone
+		_, _ = fmt.Fprintln(stderr, "z0:", migrate.WayOut, "Nothing else was looked at in any file: ask again when these are gone.")
+	}
+	if slices.ContainsFunc(ds, func(d migrate.Diagnostic) bool { return d.Code != migrate.DataNote }) {
+		return 1
+	}
+	return 0
+}
+
+func hashFiles(dir string, stdout, stderr io.Writer) int {
+	if err := migrate.Hash(dir); err != nil {
+		_, _ = fmt.Fprintln(stderr, "z0:", err)
+		return 1
+	}
+	_, _ = fmt.Fprintln(stdout, "atlas.sum: written")
+	return 0
+}

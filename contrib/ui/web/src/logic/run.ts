@@ -110,6 +110,8 @@ export interface Job {
   /** What was sent for this press: a "try again" is the same request. */
   readonly sent: Sending['sent']
   readonly phase: 'ask' | 'run' | 'said'
+  readonly review?: 'checking' | 'changed'
+  readonly address: string
   readonly trouble?: Trouble
   /** The button it was asked with. */
   readonly from: HTMLElement | undefined
@@ -197,7 +199,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     if (restore !== undefined && offers !== undefined) toast.dismiss(offers)
     const id = toast.success(t(isOwn(action.name) ?`action.done-${action.name}` : 'action.done', { action: action.label, name: clip(name, 60) }), {
       ...(restore === undefined ? { duration: TOAST_MS } : STAYS),
-      description: now === undefined || field === undefined || !hasMember(now, field.name) ? undefined : t('action.now', { field: fieldLabel(field), value: valueText(field, now) }),
+      description: now === undefined || field === undefined || !hasMember(now, field.name) ? undefined : t('action.now', { field: fieldLabel(field), value: valueText(hm, field, now) }),
       action:
         now === undefined || restore === undefined
           ? undefined
@@ -293,15 +295,29 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   }
 
   async function run(job: Job): Promise<void> {
-    put({ ...job, phase: 'run' })
     // `confirmed` only when the person was asked: the SDK refuses a high-impact control without it
     const { control, body, asks, removes, makes } = job.action
+    // A retry with an uncertain result must keep its original key.
+    if (job.action.current !== undefined && job.sent.current === undefined) {
+      const checking: Job = { ...job, review: 'checking' }
+      put(checking)
+      const current = await job.action.current().catch(() => false)
+      // Cancel or navigation during the read also cancels the write.
+      if (jobs.get().get(job.key) !== checking) return
+      if (!current) {
+        put({ ...job, review: 'changed' })
+        job.action.onFailure?.()
+        return
+      }
+    }
+    put({ ...job, phase: 'run' })
     const ending = await write({ control, body, sent: job.sent, confirmed: asks, removes, ...(makes === undefined ? { doc: job.target.doc } : {}) })
     if (ending.done) {
       finish(job, ending.now)
       return
     }
     const { trouble } = ending
+    job.action.onFailure?.()
     if (job.action.ofScreen === true && trouble.kind === 'refused' && trouble.problem.code === 'forbidden') {
       // a rule may allow an act in one state of the record alone: when that is another one now, this is what the person has to know, and not that they may not
       const now = await readAgain(job.target.doc)
@@ -317,7 +333,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
   function press(target: Target, action: Action, from: HTMLElement | undefined): void {
     const key = link(target.doc, 'self')
     if (key === undefined || jobs.get().get(key)?.phase === 'run') return
-    const job: Job = { key, target, action, name: action.says?.of ?? target.called ?? textOfName(nameOfRecord(hm, target.fields, target.doc)), sent: {}, phase: 'ask', from }
+    const job: Job = { key, address: window.location.pathname + window.location.search, target, action, name: action.says?.of ?? target.called ?? textOfName(nameOfRecord(hm, target.fields, target.doc)), sent: {}, phase: 'ask', from }
     if (action.asks) put(job)
     else void run(job)
   }
@@ -365,7 +381,7 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     arrive: (address: string) => {
       const job = at === undefined || at === address ? undefined : inDialog(jobs.get())
       at = address
-      if (job !== undefined) drop(job)
+      if (job !== undefined && job.address !== address) drop(job)
     },
   }
 })

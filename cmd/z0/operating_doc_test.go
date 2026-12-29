@@ -41,6 +41,8 @@ func connect(t *testing.T, dsn string) *pgx.Conn {
 // sqlRunElsewhere is the SQL of the pages that the tables of an application of z0 init do not take, by its page and a part of it, each with who runs it or
 // why nobody can.
 var sqlRunElsewhere = map[[2]string]string{
+	{"deploy.md", "CREATE ROLE shop"}:                   "TestTheDeployPageRuns provisions the installer",
+	{"deploy.md", "CREATE DATABASE shop"}:               "TestTheDeployPageRuns runs it as the installer",
 	{"balances.md", "ALTER TABLE cards"}:                "a file of examples/points, whose tests apply it",
 	{"balances.md", "FROM cards c LEFT JOIN"}:           "a file of examples/points, whose tests run it",
 	{"outbox.md", "ADD COLUMN handler text"}:            "for the tables of v0.3.0: internal/postgres runs it on them",
@@ -302,7 +304,7 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 	_, backup, _ = strings.Cut(backup, "\n## A backup every day\n")
 	page, _, _ = strings.Cut(page, "\n## Taking away a resource")
 	m, owner, in := madeShop(t), ownerOf(t), gateInbox()
-	oldKey, before := variables(t, m.dir)["APP_KEK"], m.database(t)
+	oldKey, before := variables(t, m.dir)["APP_KEK"], m.singleDatabase(t)
 	extension(t, before)
 
 	// the shop at the old host
@@ -429,6 +431,7 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 			lines += "APP_KEK_PREVIOUS=" + previous + "\n"
 		}
 		put(t, filepath.Join(m.dir, ".env.server"), lines)
+		put(t, filepath.Join(m.dir, ".env.installer"), "Z0_INSTALLER_DATABASE_URL="+dsn+"\n")
 	}
 	sh := newShell(t, m.dir)
 	sh.run(`export PATH="` + stub + `:$PATH" STUB="` + stub + `" DOCKER="` + docker + `"`)
@@ -472,7 +475,8 @@ func TestARunningApplicationIsTakenOver(t *testing.T) {
 	}
 	copied := roleOf(t, makesRole)
 	server(copied, site, oldKey, "")
-	run(kept[1][1], "exit=0")
+	// The copy has a different owner, as described for single-login restores.
+	run(strings.Replace(kept[1][1], "pg_restore ", "pg_restore --no-owner --no-privileges ", 1), "exit=0")
 	db = connect(t, copied)
 	if _, err := db.Exec(t.Context(), `ALTER TABLE signing_keys DISABLE TRIGGER signing_key_kept; DELETE FROM signing_keys WHERE kid = 'next-one'; ALTER TABLE signing_keys ENABLE TRIGGER signing_key_kept`); err != nil { // (its private key is none)
 		t.Fatal(err)
@@ -728,7 +732,7 @@ func TestTheOwnerInvitesTheFirstPeople(t *testing.T) {
 }
 
 // TestAnEdgeToAPersonHasItsTrail: a resource of an application may lead to identity.User, which no list of the application has: the command of its README
-// writes the triggers of the trail, one for the resource and none for the people.
+// writes the triggers of the trail, one for the resource and one each for people, clients and settings.
 func TestAnEdgeToAPersonHasItsTrail(t *testing.T) {
 	t.Parallel()
 	m := madeShop(t)
@@ -746,7 +750,7 @@ func (Task) Edges() []z0.Edge   { return []z0.Edge{z0.To("person", identity.User
 `)
 	m.goRun(t, "generate", "./...")
 	trail := m.goRun(t, "run", "./z0/trail")
-	if !strings.Contains(trail, `ON "tasks" FOR EACH ROW EXECUTE FUNCTION z0_audit('task', '["person_id","title"]')`) || strings.Contains(trail, `ON "users"`) {
+	if !strings.Contains(trail, `ON "tasks" FOR EACH ROW EXECUTE FUNCTION z0_audit('task', '["person_id","title"]')`) || !strings.Contains(trail, `ON "users"`) || !strings.Contains(trail, `ON "oauth_clients"`) || !strings.Contains(trail, `ON "settings"`) {
 		t.Errorf("the trail of a resource with an edge to a person:\n%s", trail)
 	}
 }

@@ -18,7 +18,7 @@ import (
 )
 
 // The history of a record is its audit rows. A row carries the version the record has after the write, the rows of one record
-// are its versions 1, 2, 3 with no gap, a decision and a flow are audited though no app lists them, and no other resource of core is.
+// are its versions 1, 2, 3 with no gap, a decision and a flow are audited though no app lists them.
 
 // coreOpen is the policy of an app whose decision and flow resources every request may write (and its three note resources, the trail).
 func coreOpen() []byte {
@@ -121,9 +121,9 @@ var kinds = []struct{ resource, parent, version, key, content string }{
 	{"flow", "/flows", "/flow_versions", "flow_id", `"definition":{"steps":[{"stepId":"d","delay":"1h"}]}`},
 }
 
-// Among core's resources only decision and flow have a trigger: the file names those two (a version, a run, a step and a wait have none), the
-// database holds those two, and what their trigger keeps is the user fields their get answers, no system column and no Secret.
-func TestOnlyDecisionAndFlowOfCoreAreAudited(t *testing.T) {
+// The trail covers both kinds of activation. The file names the parents (a version, a run, a step and a wait have none), the
+// database holds their triggers, and what their trigger keeps is the user fields their get answers, no system column and no Secret.
+func TestDecisionsAndFlowsAloneAreAuditedOfCore(t *testing.T) {
 	t.Parallel()
 	s, err := audit.SQL(schemas)
 	if err != nil {
@@ -132,6 +132,11 @@ func TestOnlyDecisionAndFlowOfCoreAreAudited(t *testing.T) {
 	fields := map[string]string{}
 	for _, m := range regexp.MustCompile(`ON "(\w+)" FOR EACH ROW EXECUTE FUNCTION z0_audit\('\w+', '(.*)'\);`).FindAllStringSubmatch(s, -1) {
 		fields[m[1]] = m[2]
+	}
+	for _, table := range []string{"approvals", "approval_requests"} {
+		if _, ok := fields[table]; ok {
+			t.Errorf("unexpected trigger on %s", table)
+		}
 	}
 	for _, table := range []string{"decisions", "flows"} {
 		f, ok := fields[table]
@@ -174,7 +179,8 @@ func TestOnlyDecisionAndFlowOfCoreAreAudited(t *testing.T) {
 		}
 		got = append(got, n)
 	}
-	if want := []string{"decisions_audit", "flows_audit", "lines_audit", "notes_audit", "orders_audit"}; !slices.Equal(got, want) {
+	want := []string{"decisions_audit", "flows_audit", "lines_audit", "notes_audit", "orders_audit"}
+	if !slices.Equal(got, want) {
 		t.Errorf("the triggers of the database: %v, want %v", got, want)
 	}
 }

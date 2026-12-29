@@ -756,6 +756,7 @@ CREATE INDEX "mails_purpose_created_at_id_idx" ON "mails" ("purpose", "created_a
 
 CREATE INDEX "mails_status_created_at_id_idx" ON "mails" ("status", "created_at", "id") WHERE (deleted_at IS NULL);
 
+-- z0:platform
 CREATE TABLE "decisions" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -1155,6 +1156,7 @@ CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHER
 
 CREATE UNIQUE INDEX "z0_outbox_message_id_key" ON "z0_outbox" ("message_id");
 
+-- z0:business
 CREATE TABLE "z0_outbox_instances" (
   "id" uuid NOT NULL,
   "handlers" text[] NOT NULL,
@@ -1162,6 +1164,7 @@ CREATE TABLE "z0_outbox_instances" (
   PRIMARY KEY ("id")
 );
 
+-- z0:platform
 CREATE TABLE "z0_owner" (
   "id" uuid NOT NULL,
   "owners" text NOT NULL,
@@ -1221,6 +1224,7 @@ CREATE OR REPLACE FUNCTION z0_outbox_revision() RETURNS trigger LANGUAGE plpgsql
 
 CREATE OR REPLACE TRIGGER z0_outbox_revision BEFORE UPDATE ON z0_outbox FOR EACH ROW EXECUTE FUNCTION z0_outbox_revision();
 
+-- z0:business
 ALTER TABLE "api_keys" ADD
 CONSTRAINT "api_keys_actor_id_fkey" FOREIGN KEY ("actor_id") REFERENCES "users" ("id") ON UPDATE NO ACTION ON DELETE NO ACTION;
 

@@ -77,7 +77,7 @@ func upgraded(t *testing.T) *pgxpool.Pool {
 // ann, who was signed in, goes on, with her notes and her key. The tables of the sign-in did not change from v0.7.0 to v0.8.0, so it is the upgrade of v0.8.0 too.
 func TestAnApplicationOfV070UpgradesAndNothingOpens(t *testing.T) {
 	t.Parallel()
-	waits := []string{"api_key", "client_metadata", "mail", "oauth_client", "oauth_client_secret", "oauth_grant", "signing_key", "user"} // whose newest version is not in force
+	waits := []string{"api_key", "client_metadata", "flow_version", "mail", "oauth_client", "oauth_client_secret", "oauth_grant", "signing_key", "user"} // whose newest version is not in force
 	pool := upgraded(t)
 	inForce := func() (out string) {
 		t.Helper()

@@ -15,6 +15,7 @@ import (
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/jose"
 	"github.com/agentum-cloud/z0/contrib/identity/oidc"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The nonce begin_link draws is a challenge of the purpose link, bound to the login family that asked for it. It is spent by the action link only;
@@ -55,14 +56,14 @@ func (m *Identity) beginLink(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	ch := m.challenge(ctx) // its code is never shown: only the challenge is the nonce
 	if done, _ := m.callerTx(w, r, c, true, linkWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
-		if e := lockUser(ctx, dtx.SQL(), c.id); e != nil {
+		if e := lockUser(ctx, platform.SQL(dtx), c.id); e != nil {
 			return nil, e
 		}
 		if e := actUser(dtx, c.id, userActionBeginLink, nil); e != nil { // the rows judge it first: a refused one has written nothing
 			return nil, e
 		}
 		// the nonce names the user, read live and able to act in the statement
-		return nil, wrote(dtx.SQL().Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, expires_at, created_at)
+		return nil, wrote(platform.SQL(dtx).Exec(ctx, `INSERT INTO otp (id_digest, code_digest, user_id, email, purpose, family, expires_at, created_at)
 			SELECT $1, $2, u.id, u.email, 'link', $4, now() + $5::float8 * interval '1 second', $6 FROM users u WHERE u.id = $3::uuid AND identity.can_login(u.id)`,
 			ch.id, ch.digest, c.id, t.family, ch.ttl.Seconds(), z0.At(ctx)))
 	}); !done {
@@ -181,7 +182,7 @@ func (m *Identity) doorProof(ctx context.Context, token string) (proofOf, error)
 // nothing spends nothing. A digest that is kept already is [errProofUsed]. Two doors that use one proof at once meet in the primary key: one is run
 // again (40001) and finds the digest.
 func spendProof(tx z0.Tx, pr proofOf) error {
-	tag, err := tx.SQL().Exec(tx.Context(), `INSERT INTO proof_used (digest, expires_at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, pr.digest, pr.until)
+	tag, err := platform.SQL(tx).Exec(tx.Context(), `INSERT INTO proof_used (digest, expires_at) VALUES ($1, $2) ON CONFLICT DO NOTHING`, pr.digest, pr.until)
 	if err == nil && tag.RowsAffected() == 0 {
 		return errProofUsed
 	}
@@ -226,18 +227,18 @@ func (m *Identity) link(w http.ResponseWriter, r *http.Request) {
 	var id string
 	done, refused := m.callerTx(w, r, c, true, linkWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
 		id = ""
-		if e := lockUser(ctx, dtx.SQL(), c.id); e != nil {
+		if e := lockUser(ctx, platform.SQL(dtx), c.id); e != nil {
 			return nil, e
 		}
 		// A link made at or below the user's cut (a credential change committed first and this Do ran again) could never act: it is the step-up again,
 		// with nothing written (the nonce is not spent either), not a 201.
 		var dead bool
-		if e := dtx.SQL().QueryRow(ctx, linkDead, z0.At(ctx), c.id).Scan(&dead); e != nil {
+		if e := platform.SQL(dtx).QueryRow(ctx, linkDead, z0.At(ctx), c.id).Scan(&dead); e != nil {
 			return nil, e
 		} else if dead {
 			return callerStale, nil
 		}
-		tag, e := dtx.SQL().Exec(ctx, spendLink, idDigest(pr.nonce), t.family, c.id)
+		tag, e := platform.SQL(dtx).Exec(ctx, spendLink, idDigest(pr.nonce), t.family, c.id)
 		switch {
 		case e != nil:
 			return nil, e

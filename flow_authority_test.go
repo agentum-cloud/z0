@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math/rand"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/agentum-cloud/z0/internal/engine"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -83,7 +85,7 @@ func TestOneAuthorityIsOneRequestOnBothTransports(t *testing.T) {
 		auth Authority
 		want stamp
 	}{
-		{"as", As(pat), stamp{"pat", "person", "bot", "pat", ""}},
+		{"as", As(pat), stamp{"pat", "person", "bot", "pat", "application"}},
 		{"handler", AsHandler(h), stamp{"", "", "", "", "app_mod"}},
 		{"for", AsHandlerFor(h, pat), stamp{"pat", "person", "bot", "pat", "app_mod"}},
 	} {
@@ -106,7 +108,7 @@ func TestOneAuthorityIsOneRequestOnBothTransports(t *testing.T) {
 			}
 			d, okD := askedOf(doBody)
 			p, okP := askedOf(apiBody)
-			if !okD || !okP || d.Actor != p.Actor || d.Kind != p.Kind || d.Via != p.Via || d.Handler != p.Handler {
+			if !okD || !okP || d.Actor != p.Actor || d.Kind != p.Kind || d.Via != p.Via || d.Handler != p.Handler || c.name == "as" && d.Handler != "" {
 				t.Errorf("%s: the rule was asked %+v by the Do and %+v by the api", c.name, d, p)
 			}
 		}
@@ -2657,4 +2659,592 @@ func TestTheOwnerOfAFreshAppMendsAStoppedRun(t *testing.T) {
 		t.Errorf("undo: %d %s", code, b)
 	}
 	eventually(t, "the run is undone", func() bool { return f.get(ann, "/flow_runs/"+undone)["status"] == fl.RunCompensated })
+}
+
+// ---- review of saved versions ----
+
+func TestFlowRequirementsIncludePreRunReads(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}, Receipt{}}, owned, withOpenFlowRules(), asTestActor)
+		fid, vid := w.atSetup("billing", atTrigger("due_date", ""))
+		path := "/flow_versions/" + vid
+		cs := mcpSession(t, w.base+"/mcp")
+		if doc, bad := tool(t, cs, "open", map[string]any{"href": path}); bad || !strings.Contains(doc, path+"/requirements") {
+			t.Fatalf("open %s", doc)
+		}
+		if answer, bad := tool(t, cs, "run", map[string]any{"href": path, "control": "requirements", "input": map[string]any{}}); bad || !strings.Contains(answer, `"requirements":[`) {
+			t.Errorf("run %s", answer)
+		}
+		c, _, body := w.as(tableOwnerActor, "POST", path+"/requirements", "{}")
+		if c != 200 {
+			t.Fatalf("%d %s", c, body)
+		}
+		var report struct {
+			Requirements []struct {
+				Resource, Phase, Operation, Verdict, Reason string
+				Fields                                      []string
+			}
+		}
+		if err := json.Unmarshal([]byte(body), &report); err != nil {
+			t.Fatal(err)
+		}
+		seen := map[string]bool{}
+		for _, r := range report.Requirements {
+			if r.Resource == "receipt" && r.Phase == "before" && r.Verdict == "allowed" && r.Reason != "" && strings.Contains(strings.Join(r.Fields, ","), "due_date") {
+				seen[r.Operation] = true
+			}
+		}
+		if !seen["list"] || !seen["get"] {
+			t.Error(body)
+		}
+		if w.record("/flows/" + fid)["active_version_id"] != nil {
+			t.Fatal("review activated the draft")
+		}
+		c, _, body = w.as(tableOwnerActor, "GET", "/catalogue.json?resource=flow_version", "")
+		if c != 200 || !strings.Contains(body, "flow_versions:requirements") {
+			t.Errorf("missing catalogue scope: %d", c)
+		}
+	})
+}
+
+func TestReplacementNamesAffectedFlowsAndHandlers(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		_, plugin := WithPlugin(Plugin{Name: "billing", Handler: Handler{Needs: []Need{{Resource: "receipt", Op: OpGet}}}})
+		w := worldOf(t, mk, []Interface{Refund{}, Receipt{}}, owned, withOpenFlowRules(), asTestActor, plugin)
+		fid, vid := w.flow("remind", trigDef(atTrigger("due_date", ""), "1h"))
+		w.atActivate(fid, vid)
+		code, body := w.saveRows("receipt", "[]")
+		if code != 201 {
+			t.Fatal(code, body)
+		}
+		var v struct{ ID string }
+		if err := json.Unmarshal([]byte(body), &v); err != nil {
+			t.Fatal(err)
+		}
+		c, _, body := w.as(tableOwnerActor, "GET", "/decision_versions/"+v.ID, "")
+		for _, want := range []string{"_replacement", `"scope":"visible"`, "billing", fid, "remind", "lost_rows"} {
+			if c != 200 || !strings.Contains(body, want) {
+				t.Errorf("missing %s: %d %s", want, c, body)
+			}
+		}
+		activate(t, w.app, "", Receipt{}, `[{"key":"limited","when":{"field":"amount","gt":0},"then":{"effect":"allow"}}]`)
+		c, _, body = w.as(tableOwnerActor, "GET", "/decision_versions/"+v.ID, "")
+		if c != 200 || !strings.Contains(body, `"lost_rows":["limited"]`) || !strings.Contains(body, `"verdict":"unknown"`) || strings.Contains(body, "billing") || strings.Contains(body, fid) {
+			t.Errorf("only the two tables are visible: %d %s", c, body)
+		}
+	})
+}
+
+func TestRequirementsDoNotPromiseConditionalOrHiddenAccess(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}, Receipt{}}, owned, withOpenFlowRules(), asTestActor)
+		fid, vid := w.atSetup("due", atTrigger("due_date", ""))
+		path := "/flow_versions/" + vid + "/requirements"
+		apply := func(rows string) {
+			doc := tableOf(rows)
+			doc["outputs"] = append(doc["outputs"].([]any), map[string]any{"name": "fields", "type": "list"})
+			activateTable(t, w.app, "", Receipt{}, doc)
+		}
+		const people = `{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
+		const only = `{"key":"one","when":{"field":"$request.action","eq":"@"},"then":{"effect":"allow"}}`
+		const partial = `{"key":"hidden","when":{"field":"$request.kind","eq":"service"},"then":{"effect":"allow","fields":["amount"]}}`
+		const conditional = `{"key":"some","when":{"all":[{"field":"$request.kind","eq":"service"},{"field":"amount","gt":0}]},"then":{"effect":"deny"}}`
+		for _, tc := range []struct{ row, list, get string }{
+			{strings.ReplaceAll(only, "@", "list"), "unknown", "denied"},
+			{strings.ReplaceAll(only, "@", "get"), "denied", "allowed"},
+			{partial, "unknown", "unknown"},
+			{allowRow + "," + conditional, "unknown", "unknown"},
+		} {
+			apply("[" + people + "," + tc.row + "]")
+			c, _, body := w.as(tableOwnerActor, "POST", path, "{}")
+			var answer struct {
+				Requirements []struct{ Phase, Operation, Verdict, Resource string }
+			}
+			if c != 200 || json.Unmarshal([]byte(body), &answer) != nil {
+				t.Fatal(c, body)
+			}
+			got := map[string]string{}
+			for _, row := range answer.Requirements {
+				if row.Resource == "receipt" {
+					got[row.Phase+row.Operation] = row.Verdict
+				}
+			}
+			if got["beforelist"] != tc.list || got["beforeget"] != tc.get || got["manualget"] != tc.get {
+				t.Errorf("%s: %v", tc.row, got)
+			}
+		}
+		apply(strings.Replace(invoiceRows(fid), `"effect":"allow"`, `"effect":"allow","fields":["amount"]`, 1))
+		for _, caller := range []string{tableOwnerActor, "ann:person"} {
+			c, _, body := w.as(caller, "POST", path, "{}")
+			if c != 200 || strings.Contains(body, "due_date") || strings.Contains(body, "receipt") || !strings.Contains(body, "unknown") {
+				t.Error(c, body)
+			}
+			if caller != tableOwnerActor && (strings.Contains(body, "rule_version_id") || strings.Count(body, `"verdict":"unknown"`) != 1) {
+				t.Errorf("hidden rules can be counted: %s", body)
+			}
+		}
+	})
+}
+
+func TestSavingADraftNeedsNoReportScope(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		limited := WithMiddleware(func(next http.Handler) http.Handler {
+			return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Header.Get("X-Limited") != "" {
+					a := model.Actor{ID: "editor", Kind: KindAgent, Token: &model.Token{Check: true, Scopes: []string{"flow_versions:read", "flow_versions:create", "flows:read"}}}
+					if r.Header.Get("X-Limited") == "missing-read" {
+						a.Token.Scopes = []string{"flow_versions:list", "flow_versions:requirements"}
+					}
+					r = r.WithContext(model.WithActor(r.Context(), a))
+				}
+				next.ServeHTTP(w, r)
+			})
+		})
+		w := worldOf(t, mk, []Interface{Refund{}, Receipt{}}, owned, withOpenFlowRules(), limited, asTestActor)
+		fid, _ := w.atSetup("cycle", atTrigger("due_date", ""))
+		limitedCall := func(method, path, body string, want int) string {
+			t.Helper()
+			c, _, b := hdo(t, method, w.base+path, body, "X-Limited", "yes")
+			if c != want {
+				t.Fatalf("%s %d want %d: %s", path, c, want, b)
+			}
+			return b
+		}
+		v := limitedCall("POST", "/flow_versions", `{"flow_id":"`+fid+`","definition":`+trigDef(atTrigger("due_date", ""), "2h")+`}`, 201)
+		var saved struct{ ID string }
+		if json.Unmarshal([]byte(v), &saved) != nil || saved.ID == "" {
+			t.Fatal(v)
+		}
+		path := "/flow_versions/" + saved.ID
+		for _, b := range []string{v, limitedCall("GET", path, "", 200)} {
+			if strings.Contains(b, path+"/requirements") {
+				t.Error("report offered without scope")
+			}
+		}
+		limitedCall("POST", path+"/requirements", "{}", 403)
+		c, _, list := hdo(t, "GET", w.base+"/flow_versions", "", "X-Limited", "missing-read")
+		if c != 200 || !strings.Contains(list, saved.ID) || strings.Contains(list, path+"/requirements") {
+			t.Errorf("list without a get offered a report or failed: %d %s", c, list)
+		}
+		if c, _, _ := hdo(t, "POST", w.base+path+"/requirements", "{}", "X-Limited", "missing-read"); c != 404 {
+			t.Errorf("report without a get: %d", c)
+		}
+	})
+}
+
+func TestRequirementsWalkEachAndItsCompensation(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}, EachRow{}}, owned, withOpenFlowRules(), asTestActor)
+		_, vid := w.flow("each", eachDef("b", itemMkU))
+		c, _, b := w.as(tableOwnerActor, "POST", "/flow_versions/"+vid+"/requirements", "{}")
+		for _, part := range []string{`"phase":"each"`, `"operation":"list"`, "batch", "amount", "note", `"operation":"create"`, `"phase":"compensate"`, `"operation":"delete"`, `"operation":"get"`} {
+			if c != 200 || !strings.Contains(b, part) {
+				t.Fatalf("%s missing: %d %s", part, c, b)
+			}
+		}
+	})
+}
+
+func TestReplacementKeepsRenamedFlowAndOlderWaitInView(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}}, owned, withOpenFlowRules(), asTestActor)
+		fid, first := w.flow("old", waitDef(paidUntil, "1h"))
+		w.rows(fid)
+		rec := w.refund(`{"amount":100}`)
+		w.activateVersion(first)
+		run := w.startIn(map[string]any{"id": rec}, fid, first, "bob", rec, "k1")
+		eventually(t, "the wait is made", func() bool { return w.waitStatus(run) == "waiting" })
+		next := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":{"trigger":{"type":"refund.pay"},"steps":[{"stepId":"d","delay":"1h"}]}}`)
+		w.activateVersion(next)
+		if c, _, b := w.as("ann:person", "PATCH", "/flows/"+fid, `{"name":"renamed"}`, "If-Match", w.etag("/flows/"+fid), "Content-Type", "application/merge-patch+json"); c != 200 {
+			t.Fatal(c, b)
+		}
+		c, b := w.saveTable("refund", map[string]any{"template": map[string]any{"name": "owners"}})
+		var draft struct{ ID string }
+		if c != 201 || json.Unmarshal([]byte(b), &draft) != nil {
+			t.Fatal(c, b)
+		}
+		c, _, b = w.as(tableOwnerActor, "GET", "/decision_versions/"+draft.ID, "")
+		for _, part := range []string{fid, first, next, `"older":true`, `"phase":"wait"`, "renamed", `"lost_rows":["`} {
+			if c != 200 || !strings.Contains(b, part) {
+				t.Fatalf("no %s in %d %s", part, c, b)
+			}
+		}
+		if _, err := w.pool.Exec(t.Context(), `INSERT INTO flow_runs SELECT (jsonb_populate_record(r,jsonb_build_object('id',gen_random_uuid(),'trigger_key',gen_random_uuid(),'status','completed'))).* FROM flow_runs r,generate_series(1,500) WHERE r.trigger_key='k1'`); err != nil {
+			t.Fatal(err)
+		}
+		res := w.app.peers[model.ResDecisionVersion]
+		review := res.Review
+		var count countedReview
+		res.Review = func(ctx context.Context, rd model.Reader, q model.Request, ask model.Asks, v model.Record) model.Record {
+			count.Reader = rd
+			return review(ctx, &count, q, ask, v)
+		}
+		ctx := model.WithActor(t.Context(), model.Actor{ID: tableOwner, Kind: KindPerson})
+		if _, ok, err := engine.Get(ctx, w.app.store, res, draft.ID, false); err != nil || !ok || count.runs != 1 {
+			t.Errorf("read %d runs for one live run: %v", count.runs, err)
+		}
+		if w.waitStatus(run) != "waiting" {
+			t.Fatal("review changed the wait")
+		}
+	})
+}
+
+type StampedBill struct{ Schema }
+
+func (StampedBill) Fields() []Field {
+	return []Field{Int("amount").Min(0).Optional(), String("note").MaxLen(20).Optional(), Enum("status").Values("open", "paid").Default("open")}
+}
+func (StampedBill) Actions() []Action {
+	return []Action{Act("pay").Sets("status", "paid").From("open")}
+}
+func (StampedBill) Hook() Hook {
+	return func(_ context.Context, _ Request, rec map[string]any) error {
+		if rec["status"] == "paid" {
+			rec["note"] = "stamped"
+		}
+		return nil
+	}
+}
+
+type RefundLine struct{ Schema }
+
+func (RefundLine) Fields() []Field { return []Field{String("note").MaxLen(20).Optional()} }
+func (RefundLine) Edges() []Edge   { return []Edge{To("refund", Refund{}).Cascade()} }
+
+func init() {
+	rowsOf[reflect.TypeOf(StampedBill{})] = "[" + allowRow + "]"
+	rowsOf[reflect.TypeOf(RefundLine{})] = "[" + allowRow + "]"
+}
+
+type flowNeed struct {
+	Resource, Phase, Operation, Verdict, Reason string
+	Fields                                      []string
+}
+
+func flowNeeds(t *testing.T, w *flowWorld, vid string) []flowNeed {
+	t.Helper()
+	c, _, b := w.as(tableOwnerActor, "POST", "/flow_versions/"+vid+"/requirements", "{}")
+	var a struct{ Requirements []flowNeed }
+	if c != 200 || json.Unmarshal([]byte(b), &a) != nil {
+		t.Fatal(c, b)
+	}
+	return a.Requirements
+}
+
+const peopleRow = `{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}}`
+
+func TestRequirementsOfHooksReferencesAndCascades(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}, StampedBill{}, RefundLine{}}, owned, withOpenFlowRules(), asTestActor)
+		def := `{"steps":[{"stepId":"a","operationId":"pay_stamped_bill","parameters":{"id":"00000000-0000-4000-8000-000000000000"}},
+		 {"stepId":"b","operationId":"create_refund_line","requestBody":{"refund_id":"00000000-0000-4000-8000-000000000000"}},
+		 {"stepId":"c","operationId":"delete_refund","parameters":{"id":"00000000-0000-4000-8000-000000000000"}},
+		 {"stepId":"d","operationId":"pay_refund","parameters":{"id":"00000000-0000-4000-8000-000000000000"}}]}`
+		fid, vid := w.flow("stamp", def)
+		flowRow := func(acts string) string {
+			return `[` + peopleRow + `,{"key":"f","when":{"all":[{"field":"$actor.id","eq":"` + fid + `"},{"field":"$request.action","in":[` + acts + `]}]},"then":{"effect":"allow"}}]`
+		}
+		activate(t, w.app, "", StampedBill{}, flowRow(`"get","pay"`))
+		activate(t, w.app, "", RefundLine{}, flowRow(`"get","create"`))
+		activate(t, w.app, "", Refund{}, flowRow(`"pay","delete","get"`))
+		check := func(resource, op, want, reason string) {
+			t.Helper()
+			report := flowNeeds(t, w, vid)
+			if !slices.ContainsFunc(report, func(n flowNeed) bool {
+				return n.Resource == resource && n.Operation == op && n.Verdict == want && strings.Contains(n.Reason, reason)
+			}) {
+				t.Errorf("missing %s %s %s %s in %+v", resource, op, want, reason, report)
+			}
+		}
+		check("stamped_bill", "pay", "unknown", "")
+		check("refund_line", "delete", "denied", "")
+		check("refund", "pay", "allowed", "open")
+		as := func(want int, m, p, b string, h ...string) {
+			t.Helper()
+			c, _, s := w.as(fid+":service", m, p, b, h...)
+			if c != want {
+				t.Errorf("%s %s: %d want %d: %s", m, p, c, want, s)
+			}
+		}
+		p := "/stamped_bills/" + w.make("/stamped_bills", `{"amount":1}`)
+		as(403, "POST", p+"/pay", "{}", "If-Match", w.etag(p))
+		rid := w.refund(`{"amount":1}`)
+		w.make("/refund_lines", `{"refund_id":"`+rid+`"}`)
+		p = "/refunds/" + rid
+		as(409, "DELETE", p, "", "If-Match", w.etag(p))
+		as(200, "POST", p+"/pay", "{}", "If-Match", w.etag(p))
+		as(403, "POST", p+"/pay", "{}", "If-Match", w.etag(p))
+		activate(t, w.app, "", Refund{}, flowRow(`"pay","delete"`))
+		_, vid = w.flow("reference", `{"steps":[{"stepId":"line","operationId":"create_refund_line","requestBody":{"refund_id":"00000000-0000-4000-8000-000000000000"}}]}`)
+		check("refund", "get", "denied", "")
+		as(400, "POST", "/refund_lines", `{"refund_id":"`+rid+`"}`)
+		bob := func(p string) string { _, _, b := w.as("bob:service", "POST", p, "{}"); return b }
+		a := bob("/flow_versions/" + vid + "/requirements")
+		activate(t, w.app, "", Refund{}, "["+peopleRow+"]")
+		b := bob("/flow_versions/" + vid + "/requirements")
+		if a != b {
+			t.Errorf("a hidden change showed: %s vs %s", a, b)
+		}
+	})
+}
+
+func requirementAtom(r *rand.Rand, fid string) string {
+	acts := []string{"get", "list", "create", "patch", "update", "delete", "pay"}
+	a := func() string { return `"` + acts[r.Intn(len(acts))] + `"` }
+	switch r.Intn(17) {
+	case 0, 1, 2:
+		return `{"field":"$request.action","eq":` + a() + `}`
+	case 3:
+		return `{"field":"$request.action","in":[` + a() + `,` + a() + `,` + a() + `,` + a() + `]}`
+	case 4:
+		return `{"field":"$request.action","not_in":[` + a() + `,` + a() + `]}`
+	case 5:
+		return `{"field":"$request.kind","ne":"person"}`
+	case 6:
+		return `{"field":"$actor.id","eq":"` + fid + `"}`
+	case 7:
+		return `{"field":"$request.token","eq":"run"}`
+	case 8:
+		return `{"field":"$request.handler","eq":"z0_flow"}`
+	case 9:
+		return `{"field":"amount","gt":5}`
+	case 10:
+		return `{"field":"$old.status","eq":"open"}`
+	case 11:
+		return `{"field":"$new.status","eq":"paid"}`
+	case 12:
+		return `{"field":"$input.n","gte":` + itoa(1+r.Intn(2)) + `}`
+	case 13:
+		return `{"field":"$actor.via","has":"bob"}`
+	case 14:
+		return `{"field":"$request.token","eq":null}`
+	case 15:
+		return `{"field":"$actor.owner","eq":false}`
+	}
+	return `{"field":"$request.action","ne":` + a() + `}`
+}
+
+func requirementCondition(r *rand.Rand, fid string, d int) string {
+	if d == 0 || r.Intn(3) == 0 {
+		return requirementAtom(r, fid)
+	}
+	switch r.Intn(5) {
+	case 0:
+		return `{"not":` + requirementCondition(r, fid, d-1) + `}`
+	case 1, 2:
+		return `{"any":[` + requirementCondition(r, fid, d-1) + `,` + requirementCondition(r, fid, d-1) + `]}`
+	}
+	return `{"all":[` + requirementCondition(r, fid, d-1) + `,` + requirementCondition(r, fid, d-1) + `]}`
+}
+
+func TestRequirementsAgreeWithTheJudge(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}, StampedBill{}, RefundLine{}}, owned, withOpenFlowRules(), asTestActor)
+		fid := w.make("/flows", `{"name":"x"}`)
+		id0 := `"parameters":{"id":"00000000-0000-4000-8000-000000000000"}`
+		vid := w.make("/flow_versions", `{"flow_id":"`+fid+`","definition":{"trigger":{"type":"refund.update"},"steps":[
+		 {"stepId":"stamp","operationId":"pay_stamped_bill",`+id0+`},
+		 {"stepId":"kid","operationId":"create_refund_line","requestBody":{"refund_id":"00000000-0000-4000-8000-000000000000"}},
+		 {"stepId":"l","operationId":"list_refunds"},
+		 {"stepId":"g","operationId":"get_refund",`+id0+`,"outputs":{"x":"$response.body#/note"}},
+		 {"stepId":"c","operationId":"create_refund","requestBody":{"amount":3}},
+		 {"stepId":"p","operationId":"patch_refund",`+id0+`,"requestBody":{"note":"zz"}},
+		 {"stepId":"d","operationId":"delete_refund",`+id0+`},
+		 {"stepId":"w","wait":{"record":{"resource":"refund","id":"$input.id"},"until":{"field":"status","eq":"paid"}}},
+		 {"stepId":"y","operationId":"pay_refund",`+id0+`}]}}`)
+		var recs []map[string]any
+		open1 := w.make("/refunds", `{"amount":1,"note":"a"}`)
+		open9 := w.make("/refunds", `{"amount":9}`)
+		none := w.make("/refunds", `{}`)
+		for _, id := range []string{open1, open9, none} {
+			recs = append(recs, map[string]any{"id": id})
+		}
+		r := rand.New(rand.NewSource(7))
+		ctx := w.app.carry(t.Context())
+		saved, counts := 0, map[string]int{}
+		activate(t, w.app, "", StampedBill{}, refundRows(fid))
+		for i := 0; i < 4000 && saved < 200; i++ {
+			rows := []string{peopleRow}
+			for k := range 1 + r.Intn(3) {
+				eff := `{"effect":"allow"}`
+				switch r.Intn(6) {
+				case 0:
+					eff = `{"effect":"deny"}`
+				case 1:
+					eff = `{"effect":"allow","fields":["note"]}`
+				case 2:
+					eff = `{"effect":"allow","fields":["amount","status","note"]}`
+				}
+				c := requirementCondition(r, fid, 2)
+				if strings.Contains(eff, "deny") { // keep the owner reading, or the report hides
+					c = `{"all":[{"field":"$request.kind","ne":"person"},` + c + `]}`
+				}
+				rows = append(rows, fmt.Sprintf(`{"key":"r%d","when":%s,"then":%s}`, k, c, eff))
+			}
+			doc := tableOf("[" + strings.Join(rows, ",") + "]")
+			doc["outputs"] = append(doc["outputs"].([]any), map[string]any{"name": "fields", "type": "list"})
+			doc["inputs"] = json.RawMessage(`[{"name":"n","value":{"count":{"resource":"refund","where":{"field":"id","eq":{"ref":"$record.id"}}}}}]`)
+			c, why := w.saveTable("refund", doc)
+			if c != 201 {
+				if i < 12 {
+					t.Logf("refused: %.300s", why)
+				}
+				continue
+			}
+			// Activate the version whose save was accepted, once.
+			var draft struct {
+				ID       string
+				Decision string `json:"decision_id"`
+			}
+			if err := json.Unmarshal([]byte(why), &draft); err != nil {
+				t.Fatal(err)
+			}
+			path := "/decisions/" + draft.Decision
+			_, head, _ := w.as(tableOwnerActor, "GET", path, "")
+			if status, _, body := w.as(tableOwnerActor, "POST", path+"/activate", `{"active_version_id":"`+draft.ID+`"}`, "If-Match", head.Get("ETag")); status != 200 {
+				t.Fatal(status, body)
+			}
+			saved++
+			needs := flowNeeds(t, w, vid)
+			// The reference get precedes the create. Compare it with the same
+			// judge as an explicit get, even when every write is refused.
+			for i, n := range needs {
+				if n.Resource == "refund_line" && n.Operation == "create" && i > 0 && needs[i-1].Resource == "refund" && needs[i-1].Operation == "get" {
+					counts["reference"]++
+				}
+				if n.Resource == "stamped_bill" && n.Operation == "pay" {
+					counts["hook"]++
+				}
+				if n.Resource == "stamped_bill" && n.Operation == "pay" && n.Verdict != "unknown" {
+					t.Fatalf("hook: %+v", n)
+				}
+				if n.Resource != "refund" {
+					continue
+				}
+				counts[n.Operation+" "+n.Verdict]++
+				if n.Verdict == "unknown" || n.Resource == "" {
+					continue
+				}
+				p := runPrincipal(fid, "00000000-0000-4000-8000-000000000001", "bob")
+				if n.Phase == "before" {
+					p = Principal{Actor: fid, Via: "bob", Kind: KindService, Claims: map[string]any{"trigger_key": "k"}}
+				}
+				var asks []Request
+				switch n.Operation {
+				case "list":
+					asks = []Request{{Resource: "refund", Op: OpList}}
+				case "create":
+					asks = []Request{{Resource: "refund", Op: OpCreate, New: map[string]any{"amount": 3, "status": "open"}}, {Resource: "refund", Op: OpCreate, New: map[string]any{"amount": 9, "status": "open"}}}
+				}
+				for _, rec := range recs {
+					switch n.Operation {
+					case "get":
+						asks = append(asks, Request{Resource: "refund", Op: OpGet, Old: rec})
+					case "delete":
+						asks = append(asks, Request{Resource: "refund", Op: OpDelete, Old: rec})
+					case "patch":
+						asks = append(asks, Request{Resource: "refund", Op: OpPatch, Old: rec, New: map[string]any{"note": "zz"}})
+					case "pay":
+						asks = append(asks, Request{Resource: "refund", Op: OpPatch, Action: "pay", Old: rec, New: map[string]any{"status": "paid"}})
+					}
+				}
+				for _, q := range asks {
+					err := Allowed(ctx, q, p)
+					if n.Verdict == "allowed" && err != nil || n.Verdict == "denied" && err == nil {
+						counts["MISMATCH "+n.Verdict+" "+n.Operation]++
+						if counts["MISMATCH "+n.Verdict+" "+n.Operation] < 3 {
+							t.Errorf("%s %s %s but %v on %v: %s", n.Verdict, n.Phase, n.Operation, err, q.Old, strings.Join(rows, ","))
+						}
+					}
+				}
+			}
+		}
+		if saved != 200 || counts["hook"] != saved || counts["reference"] != saved || counts["get allowed"] == 0 || counts["get denied"] == 0 {
+			t.Fatalf("%d tables: %v", saved, counts)
+		}
+	})
+}
+
+func TestRequirementsOfClaimedActionsAndFilteredLists(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		_, plugin := WithPlugin(Plugin{Name: "till", Handler: Handler{Only: []Need{{"refund", "pay"}}}})
+		w := worldOf(t, mk, []Interface{Refund{}, EachRow{}}, owned, withOpenFlowRules(), asTestActor, plugin)
+		fid, vid := w.flow("pick", `{"steps":[
+ {"stepId":"a","operationId":"pay_refund","parameters":{"id":"00000000-0000-4000-8000-000000000000"}},
+ {"stepId":"pick","operationId":"list_refunds","parameters":{"sort":"-created_at"}},
+ {"stepId":"e","each":{"operationId":"list_each_rows","parameters":{"batch":"a","amount_gte":5}},"steps":[{"stepId":"mk","operationId":"create_refund","requestBody":{"amount":"$item.amount"}}]}]}`)
+		w.rows(fid)
+		rows := flowNeeds(t, w, vid)
+		if !slices.ContainsFunc(rows, func(n flowNeed) bool { return n.Resource == "refund" && n.Operation == "pay" && n.Verdict == "unknown" }) {
+			t.Errorf("claimed: %+v", rows)
+		}
+		for res, field := range map[string]string{"refund": "created_at", "each_row": "amount"} {
+			if !slices.ContainsFunc(rows, func(n flowNeed) bool {
+				return n.Resource == res && n.Operation == "list" && slices.Contains(n.Fields, field)
+			}) {
+				t.Errorf("missing %s in %+v", field, rows)
+			}
+		}
+		rid := w.refund(`{"amount":1}`)
+		if c, _, s := w.as(fid+":service", "POST", "/refunds/"+rid+"/pay", "{}", "If-Match", `"1"`); c != 403 {
+			t.Errorf("claimed: %d %s", c, s)
+		}
+		w.activateVersion(vid)
+		c, b := w.saveTable("each_row", map[string]any{"template": map[string]any{"name": "owners"}})
+		var d struct{ ID string }
+		if c != 201 || json.Unmarshal([]byte(b), &d) != nil {
+			t.Fatal(c, b)
+		}
+		if c, _, doc := w.as(tableOwnerActor, "GET", "/decision_versions/"+d.ID, ""); c != 200 || !strings.Contains(doc, vid) {
+			t.Errorf("lost range list: %d %s", c, doc)
+		}
+	})
+}
+
+type countedReview struct {
+	model.Reader
+	runs int
+}
+
+func (r *countedReview) List(res string, limit int, conds ...model.Cond) ([]map[string]any, error) {
+	rows, err := r.Reader.List(res, limit, conds...)
+	if res == model.ResFlowRun {
+		r.runs += len(rows)
+	}
+	return rows, err
+}
+
+func TestDeletedRequirementsDraftIsOfferedAgain(t *testing.T) {
+	t.Parallel()
+	u := initDB(t)
+	const versions = ` FROM decision_versions v JOIN decisions d ON d.id=v.decision_id WHERE d.resource='flow_version'`
+	start := func(live, all int) {
+		t.Helper()
+		mustStart(t, u, "ann").Close()
+		if got := countOf(t, u, "SELECT count(*)"+versions+" AND v.deleted_at IS NULL"); got != live {
+			t.Errorf("live: %d, want %d", got, live)
+		}
+		if got := countOf(t, u, "SELECT count(*)"+versions); got != all {
+			t.Errorf("all: %d, want %d", got, all)
+		}
+	}
+	start(1, 1)
+	start(1, 1)
+	exec(t, u, `UPDATE decision_versions v SET "table"=replace(v."table"::text,'"requirements"','"get"')::jsonb FROM decisions d WHERE d.id=v.decision_id AND d.resource='flow_version'`)
+	start(2, 2)
+	start(2, 2)
+	for i := range 3 {
+		exec(t, u, `UPDATE decision_versions v SET deleted_at=now() FROM decisions d WHERE d.id=v.decision_id AND d.resource='flow_version' AND v.id<>d.active_version_id`)
+		start(2, 3+i)
+	}
 }

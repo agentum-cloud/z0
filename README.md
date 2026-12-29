@@ -157,7 +157,7 @@ Under both stand the screens: lists, forms and approvals, on a desk and a phone.
 ## How much code is that?
 
 Our [example ERP](examples/erp/README.md) starts closed. Its tests run twenty cases, from quotes to payroll, on
-**1,276 lines of Go, 138 of SQL and 122 KB of rules and workflows written as JSON**. The owner puts them in force through the API in those tests.
+**1,283 lines of Go, 138 of SQL and 122 KB of rules and workflows written as JSON**. The owner puts them in force through the API in those tests.
 
 That excludes test code and more than 50,000 lines of z0. [z0 UI](docs/ui.md) supplies the screens. Outside services are stand-ins.
 
@@ -186,7 +186,7 @@ Now ask your coding agent there:
 It changes the app and stops. Who may use what is not its work, and your rule stays as you chose it.
 
 To change a rule, choose another one under Rules, or write one [by hand](docs/by-hand.md). Or [let an AI draft it](docs/mcp.md#an-ai-that-operates-an-application): one that is connected to the running app,
-in a task of its own. What it saves waits for your yes.
+in a task of its own, even in the same conversation. What it saves waits for your yes.
 
 [One small app](docs/start.md) goes on from here.
 

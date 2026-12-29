@@ -1,5 +1,6 @@
 -- what "z0 ddl" prints for the test app (Note, Order, Line and Audit), core's tables as the settings module's fixture has them
 
+-- z0:platform
 CREATE TABLE "decisions" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -399,6 +400,7 @@ CREATE INDEX "z0_outbox_due_idx" ON "z0_outbox" ("handler", "due_at", "id") WHER
 
 CREATE UNIQUE INDEX "z0_outbox_message_id_key" ON "z0_outbox" ("message_id");
 
+-- z0:business
 CREATE TABLE "z0_outbox_instances" (
   "id" uuid NOT NULL,
   "handlers" text[] NOT NULL,
@@ -406,6 +408,7 @@ CREATE TABLE "z0_outbox_instances" (
   PRIMARY KEY ("id")
 );
 
+-- z0:platform
 CREATE TABLE "z0_owner" (
   "id" uuid NOT NULL,
   "owners" text NOT NULL,
@@ -465,6 +468,7 @@ CREATE OR REPLACE FUNCTION z0_outbox_revision() RETURNS trigger LANGUAGE plpgsql
 
 CREATE OR REPLACE TRIGGER z0_outbox_revision BEFORE UPDATE ON z0_outbox FOR EACH ROW EXECUTE FUNCTION z0_outbox_revision();
 
+-- z0:business
 CREATE TABLE "notes" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -529,6 +533,7 @@ CREATE INDEX "lines_created_at_id_idx" ON "lines" ("created_at", "id") WHERE (de
 
 CREATE INDEX "lines_updated_at_id_idx" ON "lines" ("updated_at", "id") WHERE (deleted_at IS NULL);
 
+-- z0:platform
 CREATE TABLE "audits" (
   "id" uuid NOT NULL,
   "version" bigint NOT NULL,
@@ -569,6 +574,7 @@ CREATE INDEX "audits_handler_created_at_id_idx" ON "audits" ("handler", "created
 
 CREATE INDEX "audits_request_id_created_at_id_idx" ON "audits" ("request_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
+-- z0:business
 CREATE INDEX "lines_order_id_created_at_id_idx" ON "lines" ("order_id", "created_at", "id") WHERE (deleted_at IS NULL);
 
 CREATE INDEX "notes_title_created_at_id_idx" ON "notes" ("title", "created_at", "id") WHERE (deleted_at IS NULL);

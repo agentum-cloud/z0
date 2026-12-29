@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/platform"
+
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	fl "github.com/agentum-cloud/z0/internal/flow"
@@ -1132,9 +1134,9 @@ func TestKeepForIsTheOnlyDeleter(t *testing.T) {
 // ExpiringTally is a Private resource with a required expires_at, as a token is: the pass keeps a row of it until that instant.
 type ExpiringTally struct{ Schema }
 
-func (ExpiringTally) Private() bool   { return true }
-func (ExpiringTally) Plural() string  { return "tally" }
-func (ExpiringTally) Fields() []Field { return []Field{Time("expires_at")} }
+func (ExpiringTally) Private() platform.Private { return true }
+func (ExpiringTally) Plural() string            { return "tally" }
+func (ExpiringTally) Fields() []Field           { return []Field{Time("expires_at")} }
 
 func init() { rowsOf[reflect.TypeOf(ExpiringTally{})] = "[" + allowRow + "]" }
 

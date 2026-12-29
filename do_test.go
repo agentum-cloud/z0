@@ -142,7 +142,7 @@ func rowsIn(t *testing.T, pool *pgxpool.Pool, table string) int {
 var ann = Principal{Actor: "ann", Kind: KindPerson}
 
 func privateRow(tx Tx) error {
-	_, err := tx.SQL().Exec(tx.Context(), `INSERT INTO do_private (id) VALUES ('x')`)
+	_, err := tx.raw.Exec(tx.Context(), `INSERT INTO do_private (id) VALUES ('x')`)
 	return err
 }
 
@@ -301,6 +301,9 @@ func TestDoAsIsTheRequestAllowedBuilds(t *testing.T) {
 			t.Fatalf("%s: Allowed: %v", name, err)
 		}
 		if err := Do(ctx, As(p), func(tx Tx) error {
+			if mark := model.InternalFrom(tx.Context()); mark != "" {
+				t.Errorf("%s: code attribution was used as handler authority: %q", name, mark)
+			}
 			if err := Allowed(tx.Context(), Request{Resource: "do_note", Op: OpCreate, New: map[string]any{"body": "q"}}, p); err != nil {
 				return err
 			}
@@ -455,8 +458,8 @@ func TestDoRefusesWhatItCannotRun(t *testing.T) {
 	for name, err := range map[string]error{
 		"no app":         Do(t.Context(), As(ann), nothing),
 		"zero auth":      Do(a.carry(t.Context()), Authority{}, nothing),
-		"read only":      Do(a.carry(t.Context()), As(ann), nothing, ReadOnlyTx()),
-		"read committed": Do(a.carry(t.Context()), As(ann), nothing, ReadCommittedTx()),
+		"read only":      Do(a.carry(t.Context()), As(ann), nothing, readOnlyTx()),
+		"read committed": Do(a.carry(t.Context()), As(ann), nothing, readCommittedTx()),
 		"bad principal":  Do(a.carry(t.Context()), As(Principal{Kind: KindAgent}), nothing),
 	} {
 		if err == nil {
@@ -468,8 +471,8 @@ func TestDoRefusesWhatItCannotRun(t *testing.T) {
 	}
 }
 
-// AllowedIn refuses a transaction Serializable began with ReadCommittedTx (a question read there could decide a write that a concurrent writer
-// made stale) with an error that matches ErrForbidden; the same question in a SERIALIZABLE and in a ReadOnlyTx transaction is a yes.
+// AllowedIn refuses a transaction Serializable began with readCommittedTx (a question read there could decide a write that a concurrent writer
+// made stale) with an error that matches ErrForbidden; the same question in a SERIALIZABLE and in a readOnlyTx transaction is a yes.
 //
 //testhygiene:serial writes doSeen, package state other tests share
 func TestAllowedInRefusesAReadCommittedTransaction(t *testing.T) {
@@ -481,11 +484,11 @@ func TestAllowedInRefusesAReadCommittedTransaction(t *testing.T) {
 		yes  bool
 	}{
 		"serializable":   {nil, true},
-		"read only":      {[]TxOption{ReadOnlyTx()}, true},
-		"read committed": {[]TxOption{ReadCommittedTx()}, false},
+		"read only":      {[]TxOption{readOnlyTx()}, true},
+		"read committed": {[]TxOption{readCommittedTx()}, false},
 	} {
 		var asked error
-		if err := Serializable(ctx, pool, func(tx pgx.Tx) error { asked = AllowedIn(ctx, tx, req, ann); return nil }, c.opts...); err != nil {
+		if err := serializable(ctx, pool, func(tx pgx.Tx) error { asked = allowedIn(ctx, tx, req, ann); return nil }, c.opts...); err != nil {
 			t.Fatalf("%s: %v", name, err)
 		}
 		if c.yes != (asked == nil) || !c.yes && !errors.Is(asked, ErrForbidden) {
@@ -496,19 +499,19 @@ func TestAllowedInRefusesAReadCommittedTransaction(t *testing.T) {
 	// and a transaction the app began on the pool with pgx at READ COMMITTED or at REPEATABLE READ that writes, are refused; the app's own
 	// SERIALIZABLE one is a yes
 	var asked error
-	if err := Serializable(ctx, pool, func(tx pgx.Tx) error {
+	if err := serializable(ctx, pool, func(tx pgx.Tx) error {
 		sp, err := tx.Begin(ctx)
 		if err != nil {
 			return err
 		}
 		defer func() { _ = sp.Rollback(ctx) }()
-		asked = AllowedIn(ctx, sp, req, ann)
+		asked = allowedIn(ctx, sp, req, ann)
 		return nil
-	}, ReadCommittedTx()); err != nil {
+	}, readCommittedTx()); err != nil {
 		t.Fatal(err)
 	}
 	if !errors.Is(asked, ErrForbidden) {
-		t.Errorf("a savepoint of a ReadCommittedTx transaction: AllowedIn answered %v, want a no matching ErrForbidden", asked)
+		t.Errorf("a savepoint of a readCommittedTx transaction: AllowedIn answered %v, want a no matching ErrForbidden", asked)
 	}
 	for name, c := range map[string]struct {
 		opts pgx.TxOptions
@@ -522,7 +525,7 @@ func TestAllowedInRefusesAReadCommittedTransaction(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		asked := AllowedIn(ctx, tx, req, ann)
+		asked := allowedIn(ctx, tx, req, ann)
 		_ = tx.Rollback(ctx)
 		if c.yes != (asked == nil) || !c.yes && !errors.Is(asked, ErrForbidden) {
 			t.Errorf("%s: AllowedIn answered %v, want yes %v (a no matching ErrForbidden)", name, asked, c.yes)
@@ -577,7 +580,7 @@ func TestASwallowedSerializationFailureIsRetried(t *testing.T) {
 		"allowed": func(tx Tx) {
 			_ = Allowed(tx.Context(), Request{Resource: "do_note", Op: OpGet, Old: note}, ann)
 		},
-		"sql": func(tx Tx) { _, _ = tx.SQL().Exec(tx.Context(), "SELECT once()") },
+		"sql": func(tx Tx) { _, _ = tx.raw.Exec(tx.Context(), "SELECT once()") },
 	} {
 		if _, err := pool.Exec(t.Context(), "SELECT setval('once_calls', 1, false); DELETE FROM do_private"); err != nil {
 			t.Fatal(err)
@@ -841,7 +844,7 @@ func TestCreateIfAbsentIssuesTheSameStatementsForATakenAndAFreeKey(t *testing.T)
 	statements := func(email string) (sql []string, rows int) {
 		before := rowsIn(t, pool, "z0_outbox")
 		err := Do(ctx, As(ann), func(tx Tx) error {
-			log.pid.Store(tx.SQL().Conn().PgConn().PID())
+			log.pid.Store(tx.raw.Conn().PgConn().PID())
 			log.mu.Lock()
 			log.sql = nil
 			log.mu.Unlock()
@@ -1446,6 +1449,53 @@ func TestARestDeleteIsCheckedAfterTheWritesItsHookAsksFor(t *testing.T) {
 	for _, id := range ids {
 		if c, h, b := hdo(t, "GET", ts.URL+"/named_nodes/"+id, ""); c != 200 || h.Get("ETag") != `"1"` {
 			t.Errorf("node %s after the refusal: %d %s %s, want 200 and its first version", id, c, h.Get("ETag"), b)
+		}
+	}
+}
+
+type PayLine struct{ Schema }
+
+func (PayLine) Fields() []Field {
+	return []Field{String("run").MaxLen(20).Filter(), Decimal("net", 18, 2), Decimal("bonus", 8, 2).Optional(), Decimal("hidden", 8, 2).Secret().Optional()}
+}
+
+// The resource is closed. A Do's trusted code reads all live matches just
+// like List, even for a visitor. No client operation exposes those totals.
+func TestReaderTotalsAreRawOverEveryMatch(t *testing.T) {
+	t.Parallel()
+	var pool *pgxpool.Pool
+	a, err := pgNew(t, []Interface{PayLine{}}, func(c *config) { pool = c.pool })
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = pool.Exec(t.Context(), `INSERT INTO pay_lines (id,version,created_at,updated_at,run,net,deleted_at)
+ SELECT gen_random_uuid(),1,now(),now(),CASE WHEN n=203 THEN 'other' ELSE 'one' END,90071992547409.10,CASE WHEN n=202 THEN now() END FROM generate_series(1,203) n`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if status, _ := asUser(a, "ann", "GET", "/pay_lines", ""); status != 403 {
+		t.Fatal(status)
+	}
+	err = Do(a.carry(t.Context()), As(Principal{}), func(tx Tx) error {
+		var rd Reader = tx
+		f := Eq("run", "one")
+		if n, e := rd.Count("pay_line", f); e != nil || n != 201 {
+			t.Error(n, e)
+		}
+		if s, e := rd.Sum("pay_line", "net", f); e != nil || s != "18104470502029229.10" {
+			t.Error(s, e)
+		}
+		if s, e := rd.Sum("pay_line", "net", Eq("run", "none")); e != nil || s != "0.00" {
+			t.Error(s, e)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"bonus", "hidden", "run", "missing"} {
+		if err := Do(a.carry(t.Context()), As(Principal{}), func(tx Tx) error { _, _ = tx.Sum("pay_line", name); return nil }); err == nil {
+			t.Error(name)
 		}
 	}
 }

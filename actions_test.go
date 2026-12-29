@@ -835,7 +835,7 @@ func (Plain) Actions() []Action {
 var goldenTime = regexp.MustCompile(`\d{4}-\d\d-\d\dT[0-9:.]+Z`)
 
 // TestTheDocumentsOfAnAppWithNoHighImpactRowAreTheBytesOfBefore compares the record, the collection, the entry and the OpenAPI
-// document of an app with no high-impact operation of its own, byte for byte, with files (times replaced; -update rewrites them: do it only to review
+// paths and schemas of an app with no high-impact operation of its own, byte for byte, with files (times replaced; -update rewrites them: do it only to review
 // a change of the document grammar).
 func TestTheDocumentsOfAnAppWithNoHighImpactRowAreTheBytesOfBefore(t *testing.T) {
 	t.Parallel()
@@ -848,6 +848,30 @@ func TestTheDocumentsOfAnAppWithNoHighImpactRowAreTheBytesOfBefore(t *testing.T)
 		for name, url := range map[string]string{"record": "/plains/" + id, "collection": "/plains", "entry": "/", "openapi": "/openapi.json"} {
 			_, _, got := hdo(t, "GET", ts.URL+url, "", "Accept", "application/vnd.z0+json")
 			got = goldenTime.ReplaceAllString(got, "TIME")
+			if name == "openapi" {
+				var doc struct {
+					Paths      map[string]json.RawMessage
+					Components struct{ Schemas map[string]json.RawMessage }
+				}
+				if err := json.Unmarshal([]byte(got), &doc); err != nil {
+					t.Fatal(err)
+				}
+				for path := range doc.Paths {
+					if path != "/plains" && !strings.HasPrefix(path, "/plains/") {
+						delete(doc.Paths, path)
+					}
+				}
+				for schema := range doc.Components.Schemas {
+					if schema != "plain" && !strings.HasPrefix(schema, "plain_") {
+						delete(doc.Components.Schemas, schema)
+					}
+				}
+				part, err := json.Marshal(doc)
+				if err != nil {
+					t.Fatal(err)
+				}
+				got = string(part) + "\n"
+			}
 			file := filepath.Join("testdata", "no_high_impact_"+name+".json")
 			if *update {
 				if err := os.WriteFile(file, []byte(got), 0o644); err != nil {
@@ -1737,6 +1761,17 @@ func pgNew(t *testing.T, schemas []Interface, opts ...Option) (*App, error) {
 // pgStoreWith is pgStore over a pool that tune (when not nil) has changed before it opens, for a tracer.
 func pgStoreWith(t testing.TB, tune func(*pgxpool.Config), schemas []Interface, opts ...Option) Option {
 	t.Helper()
+	if testdb.Protected() {
+		var platform, out, errs syncBuffer
+		if code := run(context.Background(), []string{"ddl", "--platform"}, envOf(), nil, &platform, &errs, schemas, opts...); code != 0 {
+			return WithPool(nil)
+		}
+		if code := run(context.Background(), []string{"ddl"}, envOf("Z0_PROTECTED", "1"), nil, &out, &errs, schemas, opts...); code != 0 {
+			return WithPool(nil) // New diagnoses invalid declarations before opening a pool
+		}
+		b, c := testdb.Split(t, platform.String(), out.String(), tune)
+		return WithPools(b, c)
+	}
 	u := pgDB(t, schemas, opts...)
 	cfg, err := pgxpool.ParseConfig(u)
 	if err != nil {

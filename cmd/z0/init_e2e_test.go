@@ -122,7 +122,12 @@ func (a api) opens(in inbox, ann, bob person, customer, password string) {
 		a.t.Helper()
 		return a.want(want, "", "POST", "/auth/signup", `{"client_id":"web","email":"`+email+`","password":"`+password+`"}`)
 	}
-	a.want(403, bob.token, "GET", "/oauth_clients", "")
+	// The only client is the sign-in page, which is not an assistant.
+	var staff struct{ Items []struct{ ID string } }
+	if err := json.Unmarshal([]byte(a.want(200, bob.token, "GET", "/oauth_clients", "")), &staff); err != nil || staff.Items == nil || len(staff.Items) != 0 {
+		a.t.Errorf("clients visible to staff: %+v, %v", staff, err)
+	}
+	a.want(404, bob.token, "GET", door, "")
 	if code, out, _ := a.do(bob.token, "PATCH", door, `{"signup_mode":"open"}`, "If-Match", `"1"`); code/100 != 4 {
 		a.t.Errorf("somebody who is no owner opens the application: %d %s", code, out)
 	}
@@ -189,7 +194,7 @@ func TestTheFirstMinutes(t *testing.T) {
 func TestTheMigrationOfInitIsTheGenerators(t *testing.T) {
 	t.Parallel()
 	m := madeShop(t)
-	for command, want := range map[string]string{"migrate check": "", "migrate diff more": "no changes", "migrate lint": ""} {
+	for command, want := range map[string]string{"migrate check": "", "migrate diff more": "no changes", "migrate lint": "z0: lint does not read a DO block or a function body."} {
 		c := exec.Command(m.exe(), strings.Fields(command)...)
 		c.Dir, c.Env = m.dir, m.environment(t, "", map[string]string{"Z0_DEV_DATABASE_URL": pgtest.Scratch(t, "")})
 		if out, code := said(c); code != 0 || strings.TrimSpace(out) != want {
@@ -387,10 +392,15 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err = db.Exec(t.Context(), file+trail); err != nil {
+	login, ok := runtimeLogins.Load(dsn)
+	if !ok {
+		t.Fatal("missing the migrator of the generated application")
+	}
+	migrator := connect(t, login.(func(string) string)("Z0_MIGRATOR_DATABASE_URL"))
+	defer func() { _ = migrator.Close(t.Context()) }()
+	if _, err = migrator.Exec(t.Context(), file+trail); err != nil {
 		t.Fatal(err)
 	}
-	defer func() { _ = db.Close(t.Context()) }()
 	exe := filepath.Join(m.dir, "app")
 	m.goRun(t, "build", "-o", exe, ".")
 	for _, command := range []string{"migrate lint", "migrate check"} {
@@ -400,7 +410,11 @@ func TestAgentsMDIsWhatAnInitAppRuns(t *testing.T) {
 			t.Fatalf("%s: exit %d\n%s", command, code, out)
 		}
 	}
-	m.goRun(t, "test", "-count=1", ".")
+	test := exec.Command("go", "test", "-count=1", ".")
+	test.Dir, test.Env = m.dir, append(os.Environ(), "Z0_TEST_PG="+pgtest.DSN(), "GOPROXY=off", "GOFLAGS=")
+	if out, err := test.CombinedOutput(); err != nil {
+		t.Fatalf("guide test: %v %s", err, out)
+	}
 
 	_, stop = m.start(t, exe, dsn, site[strings.LastIndex(site, ":")+1:], over)
 	defer stop()
@@ -496,7 +510,7 @@ func TestAnAgentsDraftWaitsForAYes(t *testing.T) {
 	bob := a.joins(in, ann, "bob."+owner, password)
 
 	_, page, _ := strings.Cut(text(t, "../..", "docs/mcp.md"), "\n## An AI that operates an application\n")
-	for _, says := range []string{"`decisions` and `decision_versions`", "each with `:list`, `:read` and `:create`", "of the kind `agent`, with the same scopes but `offline_access`, and the address of `/mcp` as its audience", "in an empty one of its own, never in that of the code"} {
+	for _, says := range []string{"`decisions` and `decision_versions`", "each with `:list`, `:read` and `:create`", "of the kind `agent`, with the same scopes but `offline_access`, and the address of `/mcp` as its audience", "same conversation", "only when the person asks", "report the refusal and stop"} {
 		if !strings.Contains(page, says) {
 			t.Errorf("docs/mcp.md does not say %q any more", says)
 		}
@@ -627,7 +641,7 @@ func TestAnAgentsDraftWaitsForAYes(t *testing.T) {
 // $DOCKER runs on the network of this machine, at the database $TRIAL of the test. The start of the new program is the test's own.
 const psqlOfTheTrial = `#!/bin/sh
 case "$1 $2 $3 $4 $5 $6 $7" in
-"compose exec -T trial-db psql -U app") shift 7; exec "$DOCKER" run --rm --interactive --network host postgres:18.7 psql "$TRIAL" "$@" ;;
+"compose exec -T trial-db psql -U migrator") shift 9; exec "$DOCKER" run --rm --interactive --network host postgres:18.7 psql "$TRIAL" "$@" ;;
 "compose up --build --force-recreate --detach app ") exit 0 ;;
 esac
 exit 125

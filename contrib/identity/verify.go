@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // judgeable is a challenge o that a guess may be judged against ($1 its id, $2 the address, $3 the purpose): it exists, is not used, not
@@ -153,7 +154,7 @@ func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn
 	var challenge, enrol string
 	var refused, failed error
 	err = z0.Do(r.Context(), z0.AsHandler(m.self), func(dtx z0.Tx) error {
-		tx := dtx.SQL()
+		tx := platform.SQL(dtx)
 		out, userID, old, right = outcomeRefused, "", "", false
 		challenge, enrol, refused, failed = "", "", nil, nil
 		var signup bool
@@ -237,7 +238,7 @@ func (m *Identity) verifyCode(w http.ResponseWriter, r *http.Request, b verifyIn
 //
 // Law: Accounts.account_through_admitted_door
 func (m *Identity) win(ctx context.Context, dtx z0.Tx, purpose, key, userID string, signup bool, hash string, k kept) (out outcome, old string, err error) {
-	tx := dtx.SQL()
+	tx := platform.SQL(dtx)
 	var client string
 	var v *time.Time
 	var canLogin bool

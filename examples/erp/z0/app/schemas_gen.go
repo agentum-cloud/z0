@@ -15,3 +15,9 @@ import (
 
 // All lists every schema type of the package; run go generate after adding or removing one.
 var All = []z0.Interface{agents.AgentNotice{}, agents.AgentProfile{}, agents.AgentTask{}, agents.OutboundMessage{}, finance.Account{}, finance.BankConnection{}, finance.CloseTask{}, finance.CreditNote{}, finance.FiscalPeriod{}, finance.FxRate{}, finance.Invoice{}, finance.InvoiceLine{}, finance.JournalEntry{}, finance.JournalLine{}, finance.NumberSeries{}, finance.Payment{}, finance.PaymentRun{}, finance.VendorBill{}, finance.VendorBillLine{}, master.Customer{}, master.Product{}, master.StaffMember{}, master.Vendor{}, ops.Contract{}, ops.PartyConnection{}, ops.PaymentIntent{}, ops.PurchaseOrder{}, ops.PurchaseOrderLine{}, ops.Quote{}, ops.QuoteLine{}, ops.Receipt{}, ops.Reorder{}, ops.Requisition{}, ops.RequisitionLine{}, ops.Reservation{}, ops.SalesOrder{}, ops.SalesOrderLine{}, ops.Shipment{}, ops.ShopAccount{}, ops.SignatureRequest{}, ops.StockLevel{}, ops.StockMove{}, payroll.PayrollProfile{}, payroll.PayrollRun{}, payroll.Payslip{}, people.AccessRequest{}, people.Department{}, people.Employee{}, people.GroupMember{}, people.ItTicket{}, people.Membership{}, people.Notification{}, people.OnboardingTask{}, people.Workspace{}, support.FreeMailDomain{}, support.Lead{}, support.SalesRep{}, support.Ticket{}}
+
+func init() {
+	z0.RegisterDatabaseUse("internal/erptest/erptest.go: github.com/jackc/pgx/v5 — shared test fixture on a scratch database")
+	z0.RegisterDatabaseUse("internal/erptest/erptest.go: github.com/jackc/pgx/v5/pgxpool — shared test fixture on a scratch database")
+	z0.RegisterDatabaseUse("internal/erptest/erptest.go: z0.WithPool — shared test fixture on a scratch database")
+}

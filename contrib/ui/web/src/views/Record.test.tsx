@@ -170,9 +170,9 @@ describe('the trail of a record', () => {
   const at = (minute: number) => `2026-12-27T14:0${String(minute)}:00Z`
   const entry = (n: number, more: object) => ({ id: `0000000${String(n)}-1111-4000-8000-000000000000`, resource: 'order', record_id: id, record_version: n, created_at: at(n), created_by: BOB, created_kind: 'person', changes: {}, ...more })
   const entries = [
-    entry(3, { op: 'patch', action: 'pay', changes: { status: ['new', 'paid'] } }),
+    entry(3, { op: 'patch', action: 'pay', handler: 'application', changes: { status: ['new', 'paid'] } }),
     entry(2, { op: 'patch', created_by: ME, changes: { total: [10, 12], contact: { changed: true }, customer_id: [customerId, BOB], salary: [1, 2] } }),
-    entry(1, { op: 'create', changes: { number: 'SO-1' } }),
+    entry(1, { op: 'create', created_by: null, handler: 'deliver', changes: { number: 'SO-1' } }),
   ]
   const kept = (rows: readonly Record<string, unknown>[] = entries) => (asked: Asked): Answer => {
     if (asked.path === '/') return { body: { _links: { item: [{ name: 'order', href: '/orders' }] } } }
@@ -188,9 +188,9 @@ describe('the trail of a record', () => {
     await waitFor(() => { expect(list.textContent).toContain('Bob') })
     const said = within(list).getAllByRole('listitem').map((item) => [...item.querySelectorAll('p')].map((p) => p.textContent.replace(/, \w+ \d+, 2026.*$/, '')))
     expect(said).toEqual([
-      ['Pay · Bob', 'Status: New → Paid'],
+      ['Pay · Bob, through the application', 'Status: New → Paid'],
       ['Changed · You', 'Total: 10 → 12', 'Contact', 'Customer', 'Salary'], // (no value of a field the page does not show, nor of one the trail keeps none of)
-      ['Created · Bob'],
+      ['Created · The app itself'],
     ])
     expect(within(list).getAllByRole('time').map((time) => time.getAttribute('datetime'))).toEqual([at(3), at(2), at(1)])
     expect(asked.filter(({ path }) => path === '/audits').map(({ href }) => href)).toEqual([`/audits?resource=order&record_id=${id}&sort=-created_at&limit=20`])

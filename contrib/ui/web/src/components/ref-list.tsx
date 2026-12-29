@@ -7,7 +7,7 @@ import { useLater } from '../lib/use-later'
 import { useHypermedia } from '../logic/client'
 import { idOf, isBlank, textOfName, titleField } from '../logic/fields'
 import { unreachable } from '../logic/load'
-import { nameOfRecord, namesOf } from '../logic/names'
+import { nameOfReference, namesOf } from '../logic/names'
 import { wayOut } from '../logic/problem'
 import type { Hypermedia, Listing, Problem, RefOptions, Result } from '../sdk'
 import { type Option, OptionList } from './option-list'
@@ -37,10 +37,11 @@ function choicesOf(hm: Hypermedia, href: string, result: Result<Listing> | undef
   const { items, fields, more } = result.data
   const records = items.flatMap((item) => {
     const id = idOf(item)
-    return id === undefined ? [] : [{ id, item }]
+    const name = nameOfReference(hm, fields, item, href.split('?')[0])
+    return id === undefined ? [] : [{ id, label: name === undefined ? undefined : textOfName(name) }]
   })
-  namesOf(hm).add(new Map([[href, new Map(records.map(({ id, item }) => [id, textOfName(nameOfRecord(hm, fields, item, href))]))]]))
-  const options = records.map(({ id, item }) => ({ value: id, label: textOfName(nameOfRecord(hm, fields, item, href)) }))
+  namesOf(hm).add(new Map([[href, new Map(records.map(({ id, label }) => [id, label]))]]))
+  const options = records.map(({ id, label }) => ({ value: id, label: label ?? t('ref.unavailable') }))
   return { options, search: searchOf(result.data), next: more }
 }
 

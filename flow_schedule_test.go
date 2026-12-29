@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"io"
 	"log/slog"
 	"net/http"
@@ -2004,7 +2005,7 @@ func (w *flowWorld) startOf(fid string) any {
 // startedAt sets the start of the flow's schedule to at, as if it had begun then and no runner had fired since (the engine alone writes it).
 func (w *flowWorld) startedAt(fid string, at time.Time) {
 	w.t.Helper()
-	if _, err := w.pool.Exec(w.t.Context(), `UPDATE flows SET schedule_started_at = $2 WHERE id = $1`, fid, at); err != nil {
+	if _, err := testdb.Fixture(w.t, w.pool).Exec(w.t.Context(), `UPDATE flows SET schedule_started_at = $2 WHERE id = $1`, fid, at); err != nil {
 		w.t.Fatal(err)
 	}
 }

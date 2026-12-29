@@ -3,9 +3,13 @@
 
 // The flows of an app, and one of them: the page of a rule (views/rule.tsx) with its steps, its versions and its runs.
 import { use } from 'react'
+import { Link } from '../components/link'
+import { Button } from '../components/ui/button'
+import { createOf } from '../logic/approvals'
 import { ProblemPanel } from '../components/problem'
 import { Rows } from '../components/rows'
 import { t } from '../i18n'
+import { titleOfRule } from '../logic/facts'
 import { MeContext } from '../logic/actors'
 import { clip, isTold, textOf } from '../logic/fields'
 import { startsWords } from '../logic/flow-words'
@@ -13,7 +17,7 @@ import { useLoad } from '../logic/load'
 import { plain } from '../logic/words'
 import type { Doc, Hypermedia } from '../sdk'
 import { RunsOf } from './flow-run'
-import { Loading, Page, RuleView, type ViewProps, titleOfRule } from './rule'
+import { Loading, Page, RuleView, type ViewProps } from './rule'
 
 const readFlows = async (hm: Hypermedia, path: string, signal: AbortSignal) => hm.list(`${path}?limit=200`, { pages: 10, signal })
 
@@ -27,7 +31,7 @@ export function FlowsView({ plural, title }: { plural: string; title: string }) 
   const loaded = useLoad(`/${plural}`, readFlows)
   const items = loaded.state === 'ready' ? loaded.data.items : []
   return (
-    <Page name={title} about={t('flow.about-all')}>
+    <Page name={title} about={t('flow.about-all')} buttons={loaded.state === 'ready' && createOf(loaded.data.controls) !== undefined && <Button asChild><Link to={`/${plural}/new`}>{t('review.new-flow')}</Link></Button>}>
       {loaded.state === 'loading' && <Loading />}
       {loaded.state === 'failed' && <ProblemPanel problem={loaded.problem} />}
       {loaded.state === 'ready' && items.length === 0 && <p className="text-sm text-muted-foreground">{t('flow.no-flows')}</p>}

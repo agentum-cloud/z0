@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -577,7 +578,13 @@ func inAnHour() string { return time.Now().Add(time.Hour).UTC().Format(time.RFC3
 // for one).
 func (f *apFix) expire(r string) {
 	f.t.Helper()
-	if err := f.a.store.Do(f.t.Context(), func(tx model.Tx) error {
+	do := f.a.store.Do
+	if s, ok := f.a.store.(interface {
+		ControlWrite(context.Context, func(model.Tx) error) error
+	}); ok {
+		do = s.ControlWrite
+	}
+	if err := do(f.t.Context(), func(tx model.Tx) error {
 		rec, _, err := tx.Get("approval_request", r)
 		if err != nil {
 			return err
@@ -720,6 +727,8 @@ func TestOneVotePerAccount(t *testing.T) {
 	r2 := f.newRequest(d, v)
 	code, b = f.vote(apAgentAlice, r2)
 	mustHave(t, "the agent for Alice", code, b, 201)
+	code, b = f.vote("n-alice.agent.n-y", r2)
+	mustHave(t, "a different agent for Alice", code, b, 422, "one_vote")
 	code, b = f.vote(apAgentBob, r2)
 	mustHave(t, "the same agent for Bob", code, b, 422, "one_vote")
 	code, b = f.vote(apAlice, r2)
@@ -1146,20 +1155,15 @@ func TestHandOverCancelsRequests(t *testing.T) {
 	t.Parallel()
 	schemas := []Interface{Bare{}}
 	opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com")}
-	u := pgDB(t, schemas, opts...)
+	poolOption := pgStore(t, schemas, opts...)
 	start := func(owners string) *apFix {
-		pool, err := pgxpool.New(context.Background(), u)
-		if err != nil {
-			t.Fatal(err)
-		}
-		after(t, pool.Close)
 		env := func(k string) string {
 			if k == "Z0_OWNER" {
 				return owners
 			}
 			return os.Getenv(k)
 		}
-		a, err := newEnv(env, schemas, append([]Option{WithPool(pool)}, opts...)...)
+		a, err := newEnv(env, schemas, append([]Option{poolOption}, opts...)...)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1169,7 +1173,16 @@ func TestHandOverCancelsRequests(t *testing.T) {
 	f := start("n-alice,n-bob,n-carol")
 	d, v := f.setup()
 	r := f.newRequest(d, v)
-	f = start("n-alice,n-dave") // the hand-over (the first app is an old replica now)
+	pool := newConfig([]Option{poolOption}).pool
+	var business string
+	if err := pool.QueryRow(t.Context(), `INSERT INTO approval_requests (id,version,created_at,updated_at,operation,resource,input,authors,expires_at,status) VALUES(gen_random_uuid(),1,now(),now(),'create_bare','bare','{}','[]',now()+interval '1 hour','open') RETURNING id::text`).Scan(&business); err != nil {
+		t.Fatal(err)
+	}
+	f = start("n-alice,n-dave")
+	var status string
+	if err := pool.QueryRow(t.Context(), "SELECT status FROM approval_requests WHERE id=$1", business).Scan(&status); err != nil || status != "cancelled" {
+		t.Fatalf("business request after hand-over: %s %v", status, err)
+	} // the hand-over (the first app is an old replica now)
 	if got := f.status(r); got != "cancelled" {
 		t.Fatalf("the open request is %v after a hand-over, want cancelled", got)
 	}
@@ -3228,6 +3241,24 @@ const (
 // Law: Controls.votes_of_a_group_no_word
 func TestTheControlGroupOfThePolicyPage(t *testing.T) {
 	t.Parallel()
+	if testdb.Protected() {
+		// The example grants votes by a business list, which two logins refuse.
+		blocks := blocksUnder(t, "docs/policy-example.md", "## A yes of the control group", "")
+		var entries []json.RawMessage
+		if err := json.Unmarshal([]byte(blocks[1]), &entries); err != nil {
+			t.Fatal(err)
+		}
+		schemas := []Interface{PayRun{}, Colleague{}, Controller{}}
+		opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com"), seedOf(firstTable("colleague", "all", ""), firstTable("controller", "all", ""), coreWithRows(t, string(entries[0])), coreWithRows(t, string(entries[1])))}
+		a, err := newEnv(envOf("Z0_OWNER", "n-alice"), schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
+		if a != nil {
+			a.Close()
+		}
+		if err == nil || !strings.Contains(err.Error(), "cannot list controller") {
+			t.Fatalf("expected the forbidden business list: %v", err)
+		}
+		return
+	}
 	asked := func(f *apFix) (path, request string) {
 		path = "/pay_runs/" + f.make(apAlice, "/pay_runs", `{}`)
 		return path, f.make(apAlice, "/approval_requests", `{"operation":"release_pay_run","record_id":"`+strings.TrimPrefix(path, "/pay_runs/")+`","input":{},"expires_at":"`+inAnHour()+`"}`)

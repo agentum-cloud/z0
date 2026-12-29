@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The connected applications and the sessions of the signed-in person are the pages at /account, /account/revoke and /account/end (the browser session).
@@ -53,10 +54,11 @@ var noSuchSession = &factorNo{http.StatusNotFound, "not_found", "no such session
 // app is one connected application of a person: their grant to a client, as a row of the account page.
 type app struct {
 	ID          string
+	CanEnd      bool
 	ClientID    string
 	Resource    string // what the grant is for: a person consents to a client for one resource at a time
 	Name        string // what the client calls itself: shown only when the rows let the person get the client (oauth_client_id)
-	Source      string // static (the operator's), api, dynamic or cimd: who made the client; as the name is
+	Unknown     bool   // warn beside a visible name unless the operator or a current owner vouches for it
 	Scopes      []string
 	May         string // what they let, in words
 	ConsentKind string
@@ -74,14 +76,13 @@ const grantsSQL = `SELECT oauth_grants.id::text, oauth_grants.client_id, coalesc
 	WHERE oauth_grants.actor_id = $1 AND oauth_grants.revoked_at IS NULL AND oauth_grants.deleted_at IS NULL AND NOT ` + grantStale + `
 	GROUP BY oauth_grants.id ORDER BY oauth_grants.created_at DESC LIMIT $2`
 
-// clientNameSQL is the name and source of a live client, read raw (the rows' yes or no is asked before: the page applies no mask).
-const clientNameSQL = `SELECT coalesce(name, ''), coalesce(source, '') FROM oauth_clients WHERE id = $1 AND deleted_at IS NULL`
+// clientNameSQL is the name and warning of a live client, read raw.
+const clientNameSQL = `SELECT coalesce(name, ''), NOT coalesce((source='static' OR (source='api' AND created_kind='person' AND created_via IS NULL AND ` + ownerIs + `c.created_by))),false) FROM oauth_clients c WHERE id = $1 AND deleted_at IS NULL`
 
 // grantsOf lists, in tx (a read-only transaction: the page writes nothing), the grants of who the rows let them get, newest first, one row for each client
 // and resource (a unique index allows one live grant for each pair). The candidates are the person's own (a narrowing, never a grant of another), each kept
-// when the get of that grant is allowed; the client's name and source are shown when the get of the client the edge names is allowed, every question and read
-// on tx, at its one snapshot (Law: OwnLists.person_list_exact, OwnLists.join_iff). The mask `fields` of the rows is not applied: the page asks yes or no
-// (z0.AllowedIn).
+// when the get of that grant is allowed; the client's name and warning are shown when the get of the client the edge names is allowed, every question and read
+// on tx, at its one snapshot (Law: OwnLists.person_list_exact, OwnLists.join_iff). The get must show the fields the page uses.
 func (m *Identity) grantsOf(ctx context.Context, tx pgx.Tx, who z0.Principal) ([]app, error) {
 	rows, err := tx.Query(ctx, grantsSQL, who.Actor, maxApps)
 	if err != nil {
@@ -103,14 +104,15 @@ func (m *Identity) grantsOf(ctx context.Context, tx pgx.Tx, who z0.Principal) ([
 	}
 	out := []app{}
 	for i, a := range apps {
-		if !m.permitsIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpGet, Old: map[string]any{"id": a.ID}}, who, "a person's grants") {
+		if !m.shows(ctx, tx, who, "oauth_grant", a.ID, "client_id", "audience", "scopes", "consent_kind", "created_at", "oauth_client_id") {
 			continue
 		}
-		if edges[i] != "" && m.askIn(ctx, tx, z0.Request{Resource: "oauth_client", Op: z0.OpGet, Old: map[string]any{"id": edges[i]}}, who) == nil {
-			if e := tx.QueryRow(ctx, clientNameSQL, edges[i]).Scan(&a.Name, &a.Source); e != nil && !errors.Is(e, pgx.ErrNoRows) { // an error of the read fails the page
+		if edges[i] != "" && m.shows(ctx, tx, who, "oauth_client", edges[i], "name") {
+			if e := tx.QueryRow(ctx, clientNameSQL, edges[i]).Scan(&a.Name, &a.Unknown); e != nil && !errors.Is(e, pgx.ErrNoRows) { // an error of the read fails the page
 				return nil, e
 			}
 		}
+		a.CanEnd = m.shows(ctx, tx, who, "oauth_grant", a.ID, "actor_id") && m.askIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpDelete, Old: map[string]any{"id": a.ID}}, who) == nil
 		out = append(out, a)
 	}
 	return out, nil
@@ -123,7 +125,14 @@ func (m *Identity) grantsOf(ctx context.Context, tx pgx.Tx, who z0.Principal) ([
 // is the person's own path (the page): a revocation no end user acts in is revokeAs the module.
 func (m *Identity) withdrawGrant(ctx context.Context, who z0.Principal, id string) (found bool, err error) {
 	err = z0.Do(ctx, z0.AsHandlerFor(m.self, who), func(tx z0.Tx) error {
-		_, e := tx.Delete("oauth_grant", id)
+		g, ok, e := tx.Get("oauth_grant", id)
+		if e != nil {
+			return e
+		}
+		if !ok || g["actor_id"] != who.Actor {
+			return z0.ErrNotFound
+		}
+		_, e = tx.Delete("oauth_grant", id)
 		return e
 	})
 	switch {
@@ -180,7 +189,7 @@ func (m *Identity) permits(ctx context.Context, req z0.Request, who z0.Principal
 	return answered(m.allowed(ctx, req, who), what)
 }
 
-// permitsIn is permits read through tx (m.askIn: z0.AllowedIn), at tx's snapshot.
+// permitsIn is permits read through tx (m.askIn: allowedIn), at tx's snapshot.
 func (m *Identity) permitsIn(ctx context.Context, tx pgx.Tx, req z0.Request, who z0.Principal, what string) bool {
 	return answered(m.askIn(ctx, tx, req, who), what)
 }
@@ -198,6 +207,7 @@ func answered(err error, what string) bool {
 // accountPage is what the account page shows. SetsUp says a second factor can be set up from here: not in an application with no pages, whose login
 // takes no return, and the setting up ends on this page again.
 type accountPage struct {
+	connections
 	CSRF, Email   string
 	Factor        bool // a second factor is on: the person has recovery codes, or can make some
 	Authenticator bool // it is, or one of them is, the authenticator
@@ -226,9 +236,6 @@ func (p accountPage) Lone() bool { return len(p.Passkeys) == 1 && !p.Authenticat
 
 // Assistant says the application acts as an agent and not as the person themselves.
 func (a app) Assistant() bool { return a.ConsentKind == string(z0.KindAgent) }
-
-// Unknown says nobody vouches for the application: it registered itself, by a request or by a document at its own address.
-func (a app) Unknown() bool { return a.Source == sourceDynamic || a.Source == sourceCIMD }
 
 // sessionView is one row of the sessions the page lists: a record of `session` (a login of the person, newest first).
 type sessionView struct {
@@ -310,7 +317,11 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 	// as the handler: a question of the module's own would carry its mark.
 	if err := m.serializable(ctx, true, func(tx pgx.Tx) (e error) {
 		pg.Apps, pg.Sessions = nil, nil
-		if !shut {
+		if pg.connections, e = m.connectionsOf(ctx, tx, who); e != nil {
+			return e
+		}
+		pg.AppsShut = shut || !m.permitsIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpList}, who, "a person's grants")
+		if !pg.AppsShut {
 			if pg.Apps, e = m.grantsOf(ctx, tx, who); e != nil {
 				return e
 			}
@@ -333,13 +344,10 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 	}
 	may := map[string]bool{}
 	for i, a := range pg.Apps {
-		says, names := m.inWords(ctx, who, may, a.Scopes)
-		for n, exact := range names {
-			if says[n] != exact { // (a scope that nothing explains is said by its name)
-				says[n] += " (" + exact + ")"
-			}
-		}
-		pg.Apps[i].May = strings.Join(says, ", ")
+		pg.Apps[i].May = m.namedScopes(ctx, who, may, a.Scopes)
+	}
+	for i, k := range pg.Keys {
+		pg.Keys[i].May = m.namedScopes(ctx, who, may, strings.Fields(k.Scopes))
 	}
 	pg.CSRF = csrf(w, r)
 	w.Header().Set("Content-Security-Policy", accountCSP)
@@ -405,13 +413,13 @@ func (m *Identity) accountEndSession(w http.ResponseWriter, r *http.Request) {
 		}
 		id = strings.ToLower(id) // PostgreSQL reads an upper-case uuid as the same one
 		var owned, fresh bool
-		if e := tx.SQL().QueryRow(ctx, ownsLiveSession, id, bs.actor, m.idle(ctx)).Scan(&owned); e != nil || !owned {
+		if e := platform.SQL(tx).QueryRow(ctx, ownsLiveSession, id, bs.actor, m.idle(ctx)).Scan(&owned); e != nil || !owned {
 			if e == nil {
 				no = noSuchSession
 			}
 			return e
 		}
-		if e := tx.SQL().QueryRow(ctx, freshBrowser, bs.digest, m.idle(ctx), reauthWindow.Seconds()).Scan(&fresh); e != nil {
+		if e := platform.SQL(tx).QueryRow(ctx, freshBrowser, bs.digest, m.idle(ctx), reauthWindow.Seconds()).Scan(&fresh); e != nil {
 			return e
 		}
 		if !fresh && !strings.EqualFold(id, family) {

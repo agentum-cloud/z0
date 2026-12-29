@@ -5,6 +5,7 @@ package identity_test
 
 import (
 	"context"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"strings"
 	"sync"
 	"testing"
@@ -189,7 +190,7 @@ func TestDeletingASessionRevokesItsFamilyInItsTransaction(t *testing.T) {
 		`CREATE FUNCTION identity.test_fail() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RAISE EXCEPTION 'no'; END $$`,
 		`CREATE TRIGGER sessions_zz_fail AFTER UPDATE OF deleted_at ON public.sessions FOR EACH ROW EXECUTE FUNCTION identity.test_fail()`,
 	} {
-		if _, err := r.pool.Exec(context.Background(), q); err != nil {
+		if _, err := platformtest.Migrator(t, r.pool).Exec(context.Background(), q); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -199,7 +200,7 @@ func TestDeletingASessionRevokesItsFamilyInItsTransaction(t *testing.T) {
 	if c, _, _ := r.do(t, "GET", "/users/"+id, third, ""); c != 200 || r.count(t, `SELECT count(*) FROM sessions WHERE deleted_at IS NULL AND id = '`+thirdID+`'`) != 1 {
 		t.Errorf("the failed delete changed something: %d", c)
 	}
-	if _, err := r.pool.Exec(context.Background(), `DROP TRIGGER sessions_zz_fail ON public.sessions`); err != nil {
+	if _, err := platformtest.Migrator(t, r.pool).Exec(context.Background(), `DROP TRIGGER sessions_zz_fail ON public.sessions`); err != nil {
 		t.Fatal(err)
 	}
 	if c, out, _ := r.do(t, "DELETE", "/sessions/"+otherID, a1, ""); c != 204 {

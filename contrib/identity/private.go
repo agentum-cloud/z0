@@ -9,6 +9,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/agentum-cloud/z0/internal/platform"
+
 	"github.com/agentum-cloud/z0"
 )
 
@@ -63,8 +65,8 @@ const maxScopes = 1 << 20
 // listMax is the stated bound of a stored list of scopes: 4000, or the length of the whole declared list when that is more (a login stores it all).
 func listMax(scopeLen int) int { return max(4000, scopeLen) }
 
-func (Token) Private() bool  { return true }
-func (Token) Plural() string { return "token" }
+func (Token) Private() platform.Private { return true }
+func (Token) Plural() string            { return "token" }
 func (Token) Comment() string {
 	return "A token of the identity module, found by its digest; its end is its delete."
 }
@@ -114,8 +116,8 @@ func (Token) Indexes() []z0.Index {
 // of a sign-up by an address with no account names no user.
 type OTP struct{ z0.Schema }
 
-func (OTP) Private() bool  { return true }
-func (OTP) Plural() string { return "otp" }
+func (OTP) Private() platform.Private { return true }
+func (OTP) Plural() string            { return "otp" }
 func (OTP) Fields() []z0.Field {
 	return []z0.Field{
 		digestField("id_digest").Unique(),
@@ -138,8 +140,8 @@ func (OTP) Edges() []z0.Edge { return []z0.Edge{z0.To("user", User{}).Optional()
 // the instant its first code confirmed it (confirmed_at: the TOTP is on while that is above the user's cut F, identity.totp_on).
 type MFA struct{ z0.Schema }
 
-func (MFA) Private() bool  { return true }
-func (MFA) Plural() string { return "mfa" }
+func (MFA) Private() platform.Private { return true }
+func (MFA) Plural() string            { return "mfa" }
 func (MFA) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("secret").MaxLen(200).Secret().Comment("The TOTP secret, sealed at rest by core at this row's address."),
@@ -160,8 +162,8 @@ func (MFA) Fields() []z0.Field {
 // sealed (it grants nothing without its private key) and is shown to nobody.
 type PasskeyCredential struct{ z0.Schema }
 
-func (PasskeyCredential) Private() bool  { return true }
-func (PasskeyCredential) Plural() string { return "passkey_credential" }
+func (PasskeyCredential) Private() platform.Private { return true }
+func (PasskeyCredential) Plural() string            { return "passkey_credential" }
 func (PasskeyCredential) Fields() []z0.Field {
 	return []z0.Field{
 		digestField("credential_digest").Unique().Comment("The digest of the credential id (credentialDigest): what a ceremony finds the credential by."),
@@ -183,8 +185,8 @@ func (PasskeyCredential) Edges() []z0.Edge {
 // deletes it by digest, purpose, binding and session, whatever its outcome, so it serves once.
 type PasskeyChallenge struct{ z0.Schema }
 
-func (PasskeyChallenge) Private() bool  { return true }
-func (PasskeyChallenge) Plural() string { return "passkey_challenge" }
+func (PasskeyChallenge) Private() platform.Private { return true }
+func (PasskeyChallenge) Plural() string            { return "passkey_challenge" }
 func (PasskeyChallenge) Fields() []z0.Field {
 	return []z0.Field{
 		digestField("digest").Unique(),
@@ -201,8 +203,8 @@ func (MFA) Edges() []z0.Edge                 { return []z0.Edge{z0.To("user", Us
 // Recovery is one recovery code of a user's second factor (the table recovery): its digest, and when it was spent.
 type Recovery struct{ z0.Schema }
 
-func (Recovery) Private() bool  { return true }
-func (Recovery) Plural() string { return "recovery" }
+func (Recovery) Private() platform.Private { return true }
+func (Recovery) Plural() string            { return "recovery" }
 func (Recovery) Fields() []z0.Field {
 	return []z0.Field{digestField("digest"), z0.Time("used_at").Optional()}
 }
@@ -213,8 +215,8 @@ func (Recovery) Indexes() []z0.Index { return []z0.Index{z0.Unique("user", "dige
 // of the hash a rehash replaced (NULL after a set of the password): a login that checked that hash still issues.
 type Password struct{ z0.Schema }
 
-func (Password) Private() bool  { return true }
-func (Password) Plural() string { return "password" }
+func (Password) Private() platform.Private { return true }
+func (Password) Plural() string            { return "password" }
 func (Password) Fields() []z0.Field {
 	return []z0.Field{z0.String("hash").MaxLen(512), z0.Time("changed_at"), z0.String("rehashed_from").MaxLen(64).Optional()}
 }
@@ -223,8 +225,8 @@ func (Password) Edges() []z0.Edge { return []z0.Edge{z0.To("user", User{}).Uniqu
 // Attempt is one counted attempt of the throttle (the table attempt): a key and its instant.
 type Attempt struct{ z0.Schema }
 
-func (Attempt) Private() bool  { return true }
-func (Attempt) Plural() string { return "attempt" }
+func (Attempt) Private() platform.Private { return true }
+func (Attempt) Plural() string            { return "attempt" }
 func (Attempt) Fields() []z0.Field {
 	return []z0.Field{z0.String("key").MaxLen(64), z0.Time("at")}
 }
@@ -233,8 +235,8 @@ func (Attempt) Indexes() []z0.Index { return []z0.Index{z0.Fields("key", "at")} 
 // ProofUsed is the digest of a proof of a door (an identity proof) that was used, kept until its end (the table proof_used): a proof works once.
 type ProofUsed struct{ z0.Schema }
 
-func (ProofUsed) Private() bool  { return true }
-func (ProofUsed) Plural() string { return "proof_used" }
+func (ProofUsed) Private() platform.Private { return true }
+func (ProofUsed) Plural() string            { return "proof_used" }
 func (ProofUsed) Fields() []z0.Field {
 	return []z0.Field{digestField("digest").Unique(), z0.Time("expires_at")}
 }
@@ -246,8 +248,8 @@ type AuthRequest struct {
 	scopeLen int // as Token's
 }
 
-func (AuthRequest) Private() bool  { return true }
-func (AuthRequest) Plural() string { return "auth_request" }
+func (AuthRequest) Private() platform.Private { return true }
+func (AuthRequest) Plural() string            { return "auth_request" }
 func (a AuthRequest) Fields() []z0.Field {
 	return []z0.Field{
 		digestField("digest").Unique(),
@@ -277,8 +279,8 @@ func (AuthRequest) Indexes() []z0.Index { return []z0.Index{z0.Fields("expires_a
 // finds the address by trying every candidate. It lives as long as the client (docs/identity.md, "Retention of identity data").
 type Registration struct{ z0.Schema }
 
-func (Registration) Private() bool  { return true }
-func (Registration) Plural() string { return "registration" }
+func (Registration) Private() platform.Private { return true }
+func (Registration) Plural() string            { return "registration" }
 func (Registration) Fields() []z0.Field {
 	return []z0.Field{
 		z0.String("client_id").MaxLen(64).Unique().NotEdge().Comment("The registered client, by its public identifier."),
@@ -290,8 +292,8 @@ func (Registration) Indexes() []z0.Index { return []z0.Index{z0.Fields("requeste
 // SigningHorizon is the one row of the JWKS max-age last seen and the instant before which no next key may sign (the table signing_horizon).
 type SigningHorizon struct{ z0.Schema }
 
-func (SigningHorizon) Private() bool  { return true }
-func (SigningHorizon) Plural() string { return "signing_horizon" }
+func (SigningHorizon) Private() platform.Private { return true }
+func (SigningHorizon) Plural() string            { return "signing_horizon" }
 func (SigningHorizon) Fields() []z0.Field {
 	return []z0.Field{
 		z0.Enum("singleton").Values("one").Unique().Comment("The one row: its one value."),

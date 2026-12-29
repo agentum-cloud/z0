@@ -1,0 +1,24 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package main
+
+import (
+	"os"
+	"os/exec"
+	"strings"
+	"testing"
+)
+
+// platformDDL comes before the migration files in a one-login test database.
+func platformDDL(t testing.TB) string {
+	t.Helper()
+	cmd := exec.Command("go", "run", ".", "ddl", "--platform")
+	cmd.Env = append(os.Environ(), "PUBLIC_URL=http://localhost:8080", "Z0_ALLOWED_HOSTS=localhost", "Z0_PROTECTED=1",
+		"APP_KEK="+strings.Repeat("01", 32), "APP_KEK_PREVIOUS=", "SMTP_URL=smtp://localhost:1025?tls=off", "MAIL_FROM=test@example.test", "TRUSTED_PROXIES=")
+	sql, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("go run . ddl --platform: %v", err)
+	}
+	return string(sql)
+}

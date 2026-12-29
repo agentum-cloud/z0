@@ -439,7 +439,7 @@ func TestTheLintFlagsAnAssertThatNamesNoRow(t *testing.T) {
 //
 //testhygiene:serial slog.SetDefault: it reads the process log
 func TestTheTrailIsWhole(t *testing.T) {
-	want, err := audit.SQL(app.All)
+	want, err := audit.SQL(app.Audited())
 	if err != nil {
 		t.Fatal(err)
 	}

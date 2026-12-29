@@ -6,7 +6,7 @@
 import type { Page } from '@playwright/test'
 import { call, expect } from './page'
 
-type Who = 'lan' | 'bob' | 'dave'
+type Who = 'lan' | 'lan-ai' | 'lan-other' | 'bob' | 'dave'
 export async function go(page: Page, who: Who, path: string): Promise<void> {
   await page.goto(`/login?as=${who}&return=${encodeURIComponent(`/app${path}`)}`)
 }
@@ -39,9 +39,12 @@ export async function readIt(page: Page): Promise<string> {
   return new URL(page.url()).pathname.replace(/^.*\//, '')
 }
 
-/** Puts the version on the page in force; the first one of a resource opens it, with a page that is loaded anew. */
+/**
+ * Puts the version on the page in force; the first one of a resource opens it, with a page that is loaded anew. With the keyboard: the button stands where "Next: read the
+ * rule" stood, and a click there within 300 ms is the second one of a double click, which the page passes over.
+ */
 export async function putInForce(page: Page): Promise<void> {
-  await main(page).getByRole('button', { name: 'Put in force…' }).click()
+  await main(page).getByRole('button', { name: 'Put in force…' }).press('Enter')
   const yes = page.getByRole('alertdialog').getByRole('button', { name: 'Put in force', exact: true })
   await expect(yes).toHaveAttribute('aria-disabled', 'false')
   await expect(page.getByRole('alertdialog')).not.toContainText('What the page has no words for') // of a rule that the page wrote itself

@@ -434,7 +434,7 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 	pool := serializablePool(t)
 	ctx := context.Background()
 	failWith := func(code string, succeedOn int, opts ...TxOption) (runs int, err error) {
-		err = Serializable(ctx, pool, func(pgx.Tx) error {
+		err = serializable(ctx, pool, func(pgx.Tx) error {
 			if runs++; runs == succeedOn {
 				return nil
 			}
@@ -475,7 +475,7 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 	const budget, longestPause = 400 * time.Millisecond, 64 * time.Millisecond
 	runs := 0
 	start := time.Now()
-	err := Serializable(ctx, pool, func(pgx.Tx) error { runs++; return &pgconn.PgError{Code: "40001"} }, RetryFor(budget))
+	err := serializable(ctx, pool, func(pgx.Tx) error { runs++; return &pgconn.PgError{Code: "40001"} }, RetryFor(budget))
 	var pe *pgconn.PgError
 	if !errors.Is(err, ErrContention) || !errors.As(err, &pe) || pe.Code != "40001" || time.Since(start) < budget-longestPause || runs < 2 {
 		t.Errorf("a budget of %v: %d runs after %v, err %v; want ErrContention after at least %v", budget, runs, time.Since(start), err, budget-longestPause)
@@ -485,7 +485,7 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 	runs = 0
 	dctx, cancel := context.WithTimeout(ctx, 2*time.Second)
 	defer cancel()
-	err = Serializable(dctx, pool, func(pgx.Tx) error {
+	err = serializable(dctx, pool, func(pgx.Tx) error {
 		if runs++; runs == 3 {
 			<-dctx.Done()
 		}
@@ -508,11 +508,11 @@ func TestSerializableKeepsTheStoreRules(t *testing.T) {
 		}
 	}
 	runs = 0
-	if err := Serializable(ctx, pool, slow(&runs)); !errors.Is(err, ErrContention) || !errors.Is(err, model.ErrTimeout) || runs != 1 { // the first run outlasted the budget: a timeout too
+	if err := serializable(ctx, pool, slow(&runs)); !errors.Is(err, ErrContention) || !errors.Is(err, model.ErrTimeout) || runs != 1 { // the first run outlasted the budget: a timeout too
 		t.Errorf("the default budget: %d runs, err %v; want 1 run, ErrContention and ErrTimeout", runs, err)
 	}
 	runs = 0
-	if err := Serializable(ctx, pool, slow(&runs), RetryFor(15*time.Second)); err != nil || runs != 2 {
+	if err := serializable(ctx, pool, slow(&runs), RetryFor(15*time.Second)); err != nil || runs != 2 {
 		t.Errorf("RetryFor(15s): %d runs, err %v; want 2 runs and no error", runs, err)
 	}
 }
@@ -612,7 +612,7 @@ func TestTheLatestErrorDecidesTheAttempt(t *testing.T) {
 			}
 		}
 		runs := 0
-		err := Serializable(ctx, pool, func(tx pgx.Tx) error { runs++; return c.fn(tx, runs) })
+		err := serializable(ctx, pool, func(tx pgx.Tx) error { runs++; return c.fn(tx, runs) })
 		var pe *pgconn.PgError
 		gotCode := ""
 		if errors.As(err, &pe) {
@@ -635,7 +635,7 @@ func TestSerializableLostCommitIsOutcomeUnknownOfZ0(t *testing.T) {
 	ctx, cancel := context.WithTimeout(context.Background(), pgtest.Patience)
 	defer cancel()
 	runs := 0
-	err := Serializable(ctx, pool, func(tx pgx.Tx) error {
+	err := serializable(ctx, pool, func(tx pgx.Tx) error {
 		runs++
 		var pid int
 		if err := tx.QueryRow(ctx, "SELECT pg_backend_pid()").Scan(&pid); err != nil {
@@ -660,7 +660,7 @@ func TestSerializableLostCommitIsOutcomeUnknownOfZ0(t *testing.T) {
 	}
 }
 
-// ReadOnlyTx is one snapshot that cannot write; ReadCommittedTx is READ COMMITTED, a deadlock run again; the default is SERIALIZABLE; each carries
+// readOnlyTx is one snapshot that cannot write; readCommittedTx is READ COMMITTED, a deadlock run again; the default is SERIALIZABLE; each carries
 // the actor of the context as z0.actor.
 func TestSerializableLevelsAndActor(t *testing.T) {
 	t.Parallel()
@@ -668,7 +668,7 @@ func TestSerializableLevelsAndActor(t *testing.T) {
 	ctx := WithActor(context.Background(), "user-7")
 	state := func(opts ...TxOption) (level, readOnly, actor string) {
 		t.Helper()
-		err := Serializable(ctx, pool, func(tx pgx.Tx) error {
+		err := serializable(ctx, pool, func(tx pgx.Tx) error {
 			return tx.QueryRow(ctx, `SELECT current_setting('transaction_isolation'), current_setting('transaction_read_only'), coalesce(current_setting('z0.actor', true), '')`).Scan(&level, &readOnly, &actor)
 		}, opts...)
 		if err != nil {
@@ -679,31 +679,31 @@ func TestSerializableLevelsAndActor(t *testing.T) {
 	if l, ro, a := state(); l != "serializable" || ro != "off" || a != "user-7" {
 		t.Errorf("a write: %s %s actor %q", l, ro, a)
 	}
-	if l, ro, a := state(ReadOnlyTx()); l != "repeatable read" || ro != "on" || a != "user-7" {
+	if l, ro, a := state(readOnlyTx()); l != "repeatable read" || ro != "on" || a != "user-7" {
 		t.Errorf("a read: %s %s actor %q", l, ro, a)
 	}
-	if l, ro, a := state(ReadCommittedTx()); l != "read committed" || ro != "off" || a != "user-7" {
+	if l, ro, a := state(readCommittedTx()); l != "read committed" || ro != "off" || a != "user-7" {
 		t.Errorf("a write that reads nothing it decides by: %s %s actor %q", l, ro, a)
 	}
 	// a deadlock at READ COMMITTED (a deferred trigger locks a second row at COMMIT) is run again, as at SERIALIZABLE
 	runs := 0
-	if err := Serializable(ctx, pool, func(pgx.Tx) error {
+	if err := serializable(ctx, pool, func(pgx.Tx) error {
 		if runs++; runs == 1 {
 			return &pgconn.PgError{Code: "40P01"}
 		}
 		return nil
-	}, ReadCommittedTx()); err != nil || runs != 2 {
+	}, readCommittedTx()); err != nil || runs != 2 {
 		t.Errorf("a deadlock at READ COMMITTED: %v after %d runs, want nil after 2", err, runs)
 	}
-	err := Serializable(ctx, pool, func(tx pgx.Tx) error {
+	err := serializable(ctx, pool, func(tx pgx.Tx) error {
 		_, e := tx.Exec(ctx, `CREATE TABLE zz (x int)`)
 		return e
-	}, ReadOnlyTx())
+	}, readOnlyTx())
 	if pe := (*pgconn.PgError)(nil); !errors.As(err, &pe) || pe.Code != "25006" {
 		t.Errorf("a write in a read: %v, want 25006", err)
 	}
 	// no actor in the context, none in the transaction (a pooled connection that held one reads '', never the old value)
-	if err := Serializable(context.Background(), pool, func(tx pgx.Tx) error {
+	if err := serializable(context.Background(), pool, func(tx pgx.Tx) error {
 		var a string
 		if err := tx.QueryRow(ctx, `SELECT coalesce(current_setting('z0.actor', true), '')`).Scan(&a); err != nil || a != "" {
 			t.Errorf("no actor: %q %v", a, err)

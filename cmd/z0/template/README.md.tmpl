@@ -1,15 +1,11 @@
 # {{.Title}}
 
-An application on [z0](https://github.com/agentum-cloud/z0).
-
 ```sh
 docker compose up
 ```
 
-The first time, open <http://localhost:8080/forgot> in Chrome or Firefox (Safari keeps no sign-in from `http://localhost`), give `{{.Owner}}`, and
-take the code from the inbox at <http://localhost:8025>. Choose a password, and sign in. From then on it is <http://localhost:8080>, and
-everybody else comes by an invitation of yours: under "People" in the menu, Invitations. To let customers make an account by themselves, open
-"Who may join" there and choose Open for {{.Title}}.
+The first time, open <http://localhost:8080/forgot> in Chrome or Firefox (Safari keeps no sign-in from `http://localhost`), give `{{.Owner}}`, and take the code from the inbox at <http://localhost:8025>. Choose a password, and sign in. From then on it is <http://localhost:8080>, and
+everybody else comes by an invitation of yours: under "People" in the menu, Invitations. To let customers make an account by themselves, open "Who may join" there and choose Open for {{.Title}}.
 
 Nobody may use the invoices yet, you neither. Open Invoices and choose who may: pick a rule, read what it says, and put it in force.
 
@@ -18,18 +14,22 @@ Nobody may use the invoices yet, you neither. Open Invoices and choose who may: 
 | | |
 |---|---|
 | `z0/schema/` | what there is, and what can be done with it |
-| `z0/migrations/` | the SQL of the tables. z0 writes it and never runs it |
+| `z0/migrations/` | the application tables and triggers, applied as migrator |
 | `main.go`, `deploy.go` | the modules and how the screens look, and what differs from one machine to another |
 
-**Who may do what is in none of them.** It is data in the application: on the screen under System, Rules. There an owner chooses a rule, reads what a new one
-would change, and goes back to an older one. An AI that writes the code writes none.
+**Rules and flows live in the running app.** Under System, you can review, activate or restore a version. An assistant building the app leaves these choices to you.
+A wish about who may do what inside a request to build is handed over to the owner. It is no request for a draft.
+In the same conversation it can work in the named application only when the person asks, through /mcp with that person's grants.
+Ask separately for an inactive draft. The assistant saves it and stops. It must report the refusal and stop if denied. No other credential, no code change. It can return to code only on request. After deployment, it must open the entry again.
 
 An AI agent begins with `AGENTS.md`. Claude Code reads it only where no `CLAUDE.md` lies beside it or above: put the line `@AGENTS.md` in yours.
 The skill in `.agents/` and `.claude/` follows the z0 in `go.mod`: `go generate` writes it again. Delete it, and it stays away.
 
+Hand over first records and who stands in which list in the person's words. Never set them by SQL, `Start` or `z0.As`. Prepare a file for `/batch`. The person or the assistant they let in sends it, a dry run first.
+
 ## When a resource changes
 
-The database reads `z0/migrations` once, when it is new. A later file is yours to apply, here for a change you call `more`:
+Compose runs `migrate platform` as installer and the first files as migrator. The app uses business and control. For a change called `more` run
 
 ```sh
 go generate ./... &&
@@ -43,13 +43,13 @@ Read the two new files. The second has the triggers that keep [who changed what]
 `-- atlas:txmode none`, as where a field with `Filter()` is added, leave out the `-1`:
 
 ```sh
-cat z0/migrations/*_more*.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1 &&
+cat z0/migrations/*_more*.sql | docker compose exec -T trial-db psql -U migrator -d app -v ON_ERROR_STOP=1 -1 &&
 docker compose up --build --force-recreate --detach app
 ```
 
 **Nobody may use a new resource until an owner has chosen who may**, as with the invoices: it is in the menu, "not open yet".
 
-The tests make databases of their own beside that of the application: `(set -a; . ./.env; go test ./...)`, while it runs.
+For one-login tests load `.env` and give `pgtest.FromDDL` the output of `go run . ddl --platform` before the files. Run `(set -a; . ./.env; go test ./...)`.
 
 ## Before you serve anyone
 

@@ -19,8 +19,8 @@ import (
 )
 
 // The old ERP brought its tables, flows and three clients at the first install.
-// With the same owners the declaration of the new binary changes no row, not
-// even a draft or an event. A declaration runs no worker.
+// With the same owners the declaration of the new binary preserves every old row. Only a new
+// flow_version draft is added. A declaration runs no worker.
 func TestAnApplicationOfV0100KeepsItsRules(t *testing.T) {
 	t.Parallel()
 	const tag = "v0.10.0"
@@ -107,7 +107,15 @@ func TestAnApplicationOfV0100KeepsItsRules(t *testing.T) {
 	for range 2 {
 		out := run(dir, after, "init", "--owner", erptest.OwnerMail)
 		for table, prior := range was {
-			if now := rows(db, "SELECT to_jsonb(r)::text FROM "+table+" r ORDER BY 1"); !slices.Equal(now, prior) {
+			now := rows(db, "SELECT to_jsonb(r)::text FROM "+table+" r ORDER BY 1")
+			if table == "decision_versions" {
+				drafts := rows(db, `SELECT to_jsonb(v)::text FROM decision_versions v JOIN decisions d ON d.id=v.decision_id WHERE d.resource='flow_version' AND v.id<>d.active_version_id`)
+				if len(drafts) != 1 || !strings.Contains(drafts[0], `"requirements"`) {
+					t.Fatalf("unexpected drafts %d", len(drafts))
+				}
+				now = slices.DeleteFunc(now, func(row string) bool { return row == drafts[0] })
+			}
+			if !slices.Equal(now, prior) {
 				t.Errorf("%s changed from %d rows to %d: %s", table, len(prior), len(now), out)
 			}
 		}
@@ -115,6 +123,8 @@ func TestAnApplicationOfV0100KeepsItsRules(t *testing.T) {
 	// Compare the whole tables of the cases with those of the release.
 	// A flow's id and a client's id are local to their database. The weekly
 	// run no longer needs the due row, as the upgrade in the README says.
+	// Remove only the new assistant lookup and requirements action from
+	// the comparison with fresh defaults. The old rows above must be identical.
 	w := erptest.New(t)
 	rules := func(pool *pgxpool.Pool) []string {
 		names := []string{}
@@ -126,6 +136,11 @@ func TestAnApplicationOfV0100KeepsItsRules(t *testing.T) {
 		got := rows(pool, `SELECT d.resource || ':' || (CASE WHEN $1 AND d.resource='vendor_bill' THEN
 			jsonb_set(v."table", '{rows}', (SELECT jsonb_agg(r ORDER BY n)
 				FROM jsonb_array_elements(v."table"->'rows') WITH ORDINALITY item(r,n) WHERE r->>'key'<>'due'))
+			WHEN NOT $1 AND d.resource='oauth_client' AND v."table"#>>'{inputs,0,name}'='live_client'
+				AND jsonb_array_length(v."table"->'inputs')=1 THEN
+			jsonb_set(v."table" - 'inputs', '{rows}', (SELECT jsonb_agg(r ORDER BY n)
+				FROM jsonb_array_elements(v."table"->'rows') WITH ORDINALITY item(r,n) WHERE r->>'key'<>'people-find-assistants'))
+			WHEN NOT $1 AND d.resource='flow_version' AND v."table"#>>'{rows,0,when,all,0,in,4}'='requirements' THEN v."table" #- '{rows,0,when,all,0,in,4}'
 			ELSE v."table" END)::text
 			FROM decisions d JOIN decision_versions v ON d.active_version_id=v.id
 			UNION ALL SELECT 'flow ' || f.name || ':' || v.definition::text

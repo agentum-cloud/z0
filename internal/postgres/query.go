@@ -230,6 +230,11 @@ func (tx *pgTx) List(resource string, q model.Query) ([]model.Record, error) {
 	if !q.IncludeDeleted {
 		where = append(where, model.LiveSQL)
 	}
+	if q.ControlOnly && tx.s.privileged {
+		if guard := controlRows(resource, ""); guard != "" {
+			where = append(where, guard)
+		}
+	}
 	masked := slices.Sorted(maps.Keys(q.Mask))
 	all := slices.Concat(q.Filters, q.SortMask)
 	for _, name := range masked {

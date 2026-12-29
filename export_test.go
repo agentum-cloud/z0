@@ -13,6 +13,7 @@ import (
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // plugPublic is the one test shim of the legacy Plugin.Public: h served at each of paths for every method, as public Routes (the IDs are
@@ -123,3 +124,10 @@ func withSpy(resource string, f func(context.Context, Request)) Option {
 
 // FixtureTables supplies tables to tests of the root package alone.
 func FixtureTables(doc []byte) Option { return plugSeed("", doc, false) }
+
+// FixturePool gives an embedded host its business pool in either mode.
+func FixturePool(t *testing.T, schemas []Interface) *pgxpool.Pool {
+	var c config
+	pgStore(t, schemas)(&c)
+	return c.pool
+}

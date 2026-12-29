@@ -5,6 +5,7 @@ package identity_test
 
 import (
 	"context"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ func TestIdentityWriteCarriesActor(t *testing.T) {
 	pgtest.Own(t) // the test adds triggers
 	r := newTokRig(t)
 	ctx := context.Background()
-	if _, err := r.pool.Exec(ctx, `CREATE TABLE zz_actor (tbl text, actor text);
+	if _, err := platformtest.Migrator(t, r.pool).Exec(ctx, `CREATE TABLE zz_actor (tbl text, actor text);
 		CREATE FUNCTION zz_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO zz_actor VALUES (TG_TABLE_NAME, nullif(current_setting('z0.actor', true), '')); RETURN NULL; END $$;
 		CREATE TRIGGER zz_users AFTER INSERT OR UPDATE ON users FOR EACH ROW EXECUTE FUNCTION zz_note();
 		CREATE TRIGGER zz_password AFTER INSERT OR UPDATE ON password FOR EACH ROW EXECUTE FUNCTION zz_note()`); err != nil {
@@ -45,7 +46,7 @@ func TestIdentityWriteCarriesActor(t *testing.T) {
 	}
 
 	id, tk := r.user(t, "ann@example.com")
-	if _, err := r.pool.Exec(ctx, `TRUNCATE zz_actor`); err != nil {
+	if _, err := platformtest.Migrator(t, r.pool).Exec(ctx, `TRUNCATE zz_actor`); err != nil {
 		t.Fatal(err)
 	}
 	// a password change is a Bearer route: its writes carry the user
@@ -65,7 +66,7 @@ func TestTheOverridesOfTheAccountCarryTheirActor(t *testing.T) {
 	pgtest.Own(t) // the test adds triggers
 	r := newTokRig(t)
 	ctx := context.Background()
-	if _, err := r.pool.Exec(ctx, `CREATE TABLE zz_actor (tbl text, actor text);
+	if _, err := platformtest.Migrator(t, r.pool).Exec(ctx, `CREATE TABLE zz_actor (tbl text, actor text);
 		CREATE FUNCTION zz_note() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN INSERT INTO zz_actor VALUES (TG_TABLE_NAME, nullif(current_setting('z0.actor', true), '')); RETURN NULL; END $$;
 		CREATE TRIGGER zz_password AFTER INSERT OR UPDATE ON password FOR EACH ROW EXECUTE FUNCTION zz_note();
 		CREATE TRIGGER zz_otp AFTER INSERT ON otp FOR EACH ROW EXECUTE FUNCTION zz_note();
@@ -82,7 +83,7 @@ func TestTheOverridesOfTheAccountCarryTheirActor(t *testing.T) {
 		{"end_other_sessions", "token", s(second, "access_token"), `{}`}, // ends the first login
 		{"change_password", "password", s(second, "access_token"), `{"new":"a brand new password"}`},
 	} {
-		if _, err := r.pool.Exec(ctx, `TRUNCATE zz_actor`); err != nil {
+		if _, err := platformtest.Migrator(t, r.pool).Exec(ctx, `TRUNCATE zz_actor`); err != nil {
 			t.Fatal(err)
 		}
 		if c, out, _ := r.do(t, "POST", poPath(id, tc.action), tc.token, tc.body); c/100 != 2 {

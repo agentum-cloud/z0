@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 func ccUser(t *testing.T, m *Identity, email string) string {
@@ -207,7 +208,7 @@ func TestClientCredentialsScopeAndResource_Spec_RFC8707_2(t *testing.T) {
 		t.Fatal(err)
 	}
 	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) error {
-		if _, e := tx.SQL().Exec(tx.Context(), `UPDATE oauth_client_secrets SET deleted_at = now() WHERE oauth_client_id = $1`, row); e != nil { // the secret first: its edge is no Cascade
+		if _, e := platform.SQL(tx).Exec(tx.Context(), `UPDATE oauth_client_secrets SET deleted_at = now() WHERE oauth_client_id = $1`, row); e != nil { // the secret first: its edge is no Cascade
 			return e
 		}
 		_, e := tx.Delete("oauth_client", row)

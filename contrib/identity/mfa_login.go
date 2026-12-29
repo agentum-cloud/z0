@@ -16,6 +16,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The second step of a login. A first factor (a password, a code of a mail) of a user with a confirmed factor issues nothing: it makes a
@@ -119,7 +120,7 @@ func (m *Identity) secondStep(r *http.Request, challenge, factor string, judge s
 	var done bool
 	var j judged
 	err = m.tellDo(ctx, z0.AsHandler(m.self), func(dtx z0.Tx, tell func(Message) error) error {
-		tx := dtx.SQL()
+		tx := platform.SQL(dtx)
 		done, j = false, judged{}
 		var amr string
 		e := tx.QueryRow(ctx, `SELECT t.amr FROM token t WHERE t.digest = $1 AND`+livePending, d, tries, idle).Scan(&amr) // #nosec G202 -- constants only

@@ -159,7 +159,7 @@ func namedWrite(rs []model.Resource, h, member string, n Need, reads bool) error
 	if i < 0 {
 		return fmt.Errorf("Plugin.Handler %q: the %s names %q, which is no resource of the app", h, member, n.Resource)
 	}
-	if reads && n.Op != OpGet && model.IsControl(n.Resource) { // no row could ever let it
+	if reads && n.Op != OpGet && model.IsDefinition(n.Resource) { // no row could ever let it
 		return fmt.Errorf("Plugin.Handler %q: the %s of %q names %q: %s", h, member, n.Resource, n.Op, model.OnlyRequests)
 	}
 	if isWrite(n.Op) || reads && n.Op == OpGet {
@@ -257,6 +257,8 @@ func (c config) handlerFault(rs []model.Resource) error {
 			errs = append(errs, fmt.Errorf("Plugin.Name: the Name of plugin %d is required", i+1))
 		case !handlerName.MatchString(h.Name):
 			errs = append(errs, fmt.Errorf("Plugin.Name: %q of plugin %d must match [a-z][a-z0-9_]* and have at most 40 characters", h.Name, i+1))
+		case h.Name == "application":
+			errs = append(errs, errors.New("Plugin.Name: application is reserved for writes by the application"))
 		case reservedName.MatchString(h.Name) && !h.ours: // z0_flow, the engine's, is made by newConfig
 			errs = append(errs, fmt.Errorf("Plugin.Name: %q begins with z0_, which only core registers: take another", h.Name))
 		case h.Name == "z0": // the name of core itself: a plugin may not be it
@@ -324,7 +326,7 @@ func (c config) onlyClaims(rs []model.Resource) []onlyClaim {
 func (c config) outboxHandlers() []model.OutboxHandler {
 	hs := make([]model.OutboxHandler, len(c.handlers))
 	for i, h := range c.handlers {
-		hs[i] = model.OutboxHandler{Name: h.Name, Resources: h.Resources, Match: h.Match}
+		hs[i] = model.OutboxHandler{Name: h.Name, Resources: h.Resources, Match: h.Match, Engine: h.mark != nil && h.mark.ours}
 	}
 	return hs
 }

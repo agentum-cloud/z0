@@ -24,6 +24,7 @@ export interface Operation {
   readonly path: string
   /** Its form, and what else is said of it: in the page of its resource alone. */
   readonly fields: readonly FieldDoc[]
+  readonly scope?: string
   readonly comment?: string
   /** The names of the fields it takes, which the page of all resources has too. */
   readonly takes: readonly string[]
@@ -66,6 +67,7 @@ function operationOf(row: Readonly<Record<string, unknown>>): Operation {
   const [comment, sets, to] = [text(row['description']), text(row['sets']), text(row['to'])]
   return {
     id: text(row['id']),
+    ...(text(row['scope']) === '' ? {} : { scope: text(row['scope']) }),
     name: text(row['name']),
     resource: text(row['resource']),
     path: text(row['path']),

@@ -1,17 +1,20 @@
 # Deploy
 
-This page puts your application on a server, and each new version in its place, with nobody shut out and nothing lost. Does it run already, at another host? [Take it over](operating.md#take-over-a-running-application). You need a server with Docker, a PostgreSQL 18, a mail server, and a proxy that ends TLS.
+Does it run already, at another host? [Take it over](operating.md#take-over-a-running-application). You need a server with Docker, a PostgreSQL 18, a mail server, and a proxy that ends TLS.
 
 The example is `shop`, made by `z0 init shop` ([start](start.md)). Each version has a number: the image `shop:1`, then `shop:2`.
 
+On one login the start warns that application SQL can change rules and flows.
+For two logins create a new database by the steps below and bring the records over with your own export.
+
 ## The first version
 
-Make a file `.env.server` beside `.env.example`. It holds secrets, and git and the image leave it out. One `NAME=value` to a line, with no quotes: Docker
-takes them for a part of the value. `.env.example` says more of each.
+Beside `.env.example` create private `.env.server`, one `NAME=value` per line without quotes.
 
 | Variable | What it is |
 |---|---|
-| `DATABASE_URL` | the PostgreSQL: `postgres://shop:password@db.example.com:5432/shop` |
+| `DATABASE_URL` | business, e.g. `postgres://shop_business:password@db.example.com:5432/shop` |
+| `Z0_CONTROL_DATABASE_URL` | control, another login on the same database |
 | `PUBLIC_URL` | the address people open: `https://` and the name. Passkeys and API keys are of it: [before you change it](identity.md#an-application-that-moves-to-another-address) |
 | `TRUSTED_PROXIES` | the addresses of the proxy, as the application sees them |
 | `Z0_OWNER` | the email address of who owns the rules |
@@ -20,14 +23,29 @@ takes them for a part of the value. `.env.example` says more of each.
 
 Has the database a certificate of its own, or its address a parameter? Then [two things more](operating.md#the-address-of-the-database).
 
-Build the image, make the tables, and start:
+Use a dedicated installer. Have the provider create it and set its password with `\password shop` in psql.
+
+```sql
+CREATE ROLE shop LOGIN CREATEDB CREATEROLE;
+```
+
+As that login, connected to postgres, run
+
+```sql
+CREATE DATABASE shop;
+```
+
+Choose three unused lower-case login names and distinct random passwords.
+In `.env.installer` put `Z0_INSTALLER_DATABASE_URL` for that owner and `Z0_MIGRATOR_DATABASE_URL` for the third new login. Put the latter line alone in
+`.env.migrator`. Keep both files private. The installer creates the roles. Only the migrator runs files.
 
 ```sh
 docker build --tag shop:1 .
+docker run --rm --env-file .env.server --env-file .env.installer shop:1 migrate platform
 ```
 
 ```sh
-cat z0/migrations/*.sql | docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1'
+cat z0/migrations/*.sql | docker run --rm --interactive --env-file .env.migrator postgres:18 sh -c 'psql "$Z0_MIGRATOR_DATABASE_URL" -v ON_ERROR_STOP=1 -1'
 ```
 
 ```sh
@@ -40,8 +58,7 @@ password, and then [who may use](start.md#1-run-it) what is yours: nobody may be
 
 ## Every version after it
 
-You wrote the migration with the commands of the application's `README.md`. Here the invoice has a date, `due`, and the files are `*_due*.sql`.
-The old version serves until the last step.
+Follow the application's `README.md` to add `due` to invoices (`*_due*.sql`). Keep the old version running.
 
 **1. Build.**
 
@@ -49,7 +66,7 @@ The old version serves until the last step.
 docker build --tag shop:2 .
 ```
 
-**2. Look before you switch.** The new version reads the live database and says what would not work, and changes nothing:
+**2. Look before you switch.** The new version checks the live database without writing.
 
 ```sh
 docker run --rm --env-file .env.server shop:2 check
@@ -57,6 +74,8 @@ docker run --rm --env-file .env.server shop:2 check
 
 ```text
 z0: check: every rule and flow in force fits, but the tables are not those of this program, and the start is refused until they are: column "due" of table "invoices" is missing
+z0: check: protected database
+z0: check: audit: the audit trail is not whole: "invoice" has a trigger that was made for other fields than it has now. To repair it, print audit.BusinessSQL on two logins or audit.SQL on one with these resources and apply it as a migration (`go run ./z0/trail`, where `z0 init` made the application, prints those of z0/schema): docs/audit.md, "What the start says"
 ```
 
 | Exit code | What it means |
@@ -65,16 +84,15 @@ z0: check: every rule and flow in force fits, but the tables are not those of th
 | 1 | one does not: its line says what is gone. Repair it [first](#when-it-takes-two-releases) |
 | 2 | it could not look: no connection, no right to read |
 
-In a pipeline, any code but 0 stops the deploy. The tables are no part of the code: step 5 migrates them. The role of `DATABASE_URL` need only read. The start refuses
-[a little more](operating.md#what-check-does-not-see).
+Stop on any nonzero exit. The [start checks more](operating.md#what-check-does-not-see).
 
-**3. Read what the migration does to the data.** On your own machine; `-n 2` judges the last two files, the new ones:
+**3. Check the last two files locally.**
 
 ```sh
 (set -a; . ./.env; go run . migrate lint -n 2)
 ```
 
-Silence means nothing is lost. The old version works on the new tables for a while:
+Review each finding. Both versions must work during the switch.
 
 - **What adds goes before the switch,** as here: a table, a field that is `Optional()`, a new value of a status.
 - **What takes away goes after it:** [a field that is dropped](#a-field-is-dropped), a table.
@@ -84,13 +102,17 @@ Silence means nothing is lost. The old version works on the new tables for a whi
 **4. Back up,** and look whether its size is as expected. ([Every night too](operating.md#a-backup-every-day).)
 
 ```sh
-docker run --rm --env-file .env.server postgres:18 sh -c 'pg_dump --format=custom "$DATABASE_URL"' > ../before-2.dump
+docker run --rm --env-file .env.installer postgres:18 sh -c 'pg_dump --format=custom "$Z0_INSTALLER_DATABASE_URL"' > ../before-2.dump
 ```
 
-**5. Migrate,** the new files alone. All of it happens or nothing:
+**5. Install platform additions, then apply only new files.**
 
 ```sh
-cat z0/migrations/*_due*.sql | docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1'
+docker run --rm --env-file .env.server --env-file .env.installer shop:2 migrate platform
+```
+
+```sh
+cat z0/migrations/*_due*.sql | docker run --rm --interactive --env-file .env.migrator postgres:18 sh -c 'psql "$Z0_MIGRATOR_DATABASE_URL" -v ON_ERROR_STOP=1 -1'
 ```
 
 If `cat` finds no file, the exit is still 0: in a pipeline, `set -o pipefail`. A file that begins with `-- atlas:txmode none`
@@ -115,12 +137,11 @@ If it does not answer, `docker rm --force shop-2` takes it away. When it does, p
 docker stop -t 120 shop-1
 ```
 
-- **Give it these two minutes** to end its requests, mails and flows. What it leaves is done again.
-- **Keep one version up.** Timers, schedules and mail run inside the program: while none is up, nothing runs.
-- **While both run, put no rule in force that names what only the new one knows.** It closes the resource on the old one.
+Allow two minutes to drain. Keep one version running for mail and timers.
+While both serve, keep rules compatible with both.
 
-**An upgrade of z0** is a release like any other: raise [every module](operating.md#upgrades), read "Database" in the [changelog](../CHANGELOG.md): where the old release does not run on the new
-tables, stop it before step 4. From v0.7.0 or before, read [Upgrades](operating.md#upgrades) too.
+**Upgrade z0** [together](operating.md#upgrades). Read [Database](../CHANGELOG.md) before step 4.
+After a PostgreSQL major upgrade run `migrate platform` before starting. PostgreSQL can print a stored definition differently.
 
 ## When it takes two releases
 
@@ -135,6 +156,7 @@ docker run --rm --env-file .env.server shop:3 check
 
 ```text
 the table "who-may-use-invoices" of "invoice", version 3f0c9b1e-6d0a-4c55-9f0e-1b2a7c8d9e10 in force: /rows/0/when: unknown_name: unknown_path at /all/1/field: "note" is not a field of the record
+z0: check: protected database
 ```
 
 **The rules.** An owner puts a version of that table in force that does not name `note`, on the screen under System, Rules. The version that runs works with it. A
@@ -159,40 +181,33 @@ docker stop -t 120 shop-2
 **The column,** when you will not go back. This loses the data:
 
 ```sh
-docker run --rm --env-file .env.server postgres:18 sh -c 'pg_dump --format=custom "$DATABASE_URL"' > ../before-the-drop.dump
+docker run --rm --env-file .env.installer postgres:18 sh -c 'pg_dump --format=custom "$Z0_INSTALLER_DATABASE_URL"' > ../before-the-drop.dump
 ```
 
 ```sh
-cat z0/migrations/*_drop*.sql | docker run --rm --interactive --env-file .env.server postgres:18 sh -c 'psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -1'
+cat z0/migrations/*_drop*.sql | docker run --rm --interactive --env-file .env.migrator postgres:18 sh -c 'psql "$Z0_MIGRATOR_DATABASE_URL" -v ON_ERROR_STOP=1 -1'
 ```
 
 An action goes the same way. [A resource, or a value of a status](operating.md#taking-away-a-resource-or-a-value-of-a-status), needs a step more.
 
 ### A handler needs a row
 
-Release your handler with its `Needs`. The start and `check` warn of each missing row. The handler's write will fail until an owner
-puts a table in force that admits it. An activation that takes the row away warns too. For a handler of z0 itself an unmet need still stops all three.
+`check` and the start warn of missing `Needs`. Writes fail until an owner admits them. A missing platform need stops the start.
 
 ### A plugin is added
 
-A plugin's own resources start closed until an owner chooses who may use them. Only z0's own modules bring [first tables](plugins.md#the-first-tables-of-a-plugin),
-which `check` takes into account. Upgrade [from v0.7.0 or before](operating.md#upgrades) in two releases, the upgrade alone, then the module.
+New resources start closed. Only z0 modules bring [first tables](plugins.md#the-first-tables-of-a-plugin).
 
 ## The way back
 
-Before step 5 nothing has happened. After it, ask the old version whether it fits (one of z0 v0.8.0 or before has no `check`, and says 2; one of v0.9.0 sees no tables):
+For a rollback between protected versions ask the earlier one whether it fits before switching.
 
 ```sh
 docker run --rm --env-file .env.server shop:2 check
 ```
 
-- **`the app has no resource`, in the line of the table of that resource,** which only the newer version has: leave it.
-- **The tables are not those of this program,** by what it names:
-  - a table or a column **is missing**: a migration took it away. Only the backup has it, and what was written since is lost. Stop, [restore](operating.md#a-backup-every-day)
-    `../before-the-drop.dump` into a new, empty database, and start the old version there;
-  - a column **is not declared**, or **a function or a trigger of a plugin**: the newer version brought it. Nothing is lost: [make them fit](operating.md#the-tables-of-a-newer-version).
-- **Any other line:** while the newer version still runs, an owner puts a version in force that does not name what the old one lacks.
-- **Nothing else:** switch to the old image as in step 7. What people wrote stays. Did a field become `Secret()`? [Drop its check](operating.md#the-tables-of-a-newer-version). Is a resource gone? Give
-  its rules [back first](operating.md#taking-away-a-resource-or-a-value-of-a-status), or it stays closed, and `check` does not say so.
-
+`the app has no resource`, in the line of the table of that resource, is harmless for a resource only the new version has.
+A missing table or column needs the [backup](operating.md#a-backup-every-day). For an extra column, a function or a trigger
+[make the tables fit](operating.md#the-tables-of-a-newer-version). An owner can repair a rule or a flow while the newer version runs.
+Restore the [rules of a removed resource](operating.md#taking-away-a-resource-or-a-value-of-a-status) before switching back.
 Some things [do not go back](operating.md#what-does-not-go-back).

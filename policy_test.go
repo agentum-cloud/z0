@@ -9,7 +9,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/agentum-cloud/z0/internal/platform"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -30,6 +29,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/platform"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
@@ -1032,19 +1032,19 @@ func TestAllowedInTakesNoSecondConnection(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer func() { _ = tx.Rollback(ctx) }()
-	if err := AllowedIn(ctx, tx, req, who); err != nil {
+	if err := allowedIn(ctx, tx, req, who); err != nil {
 		t.Errorf("AllowedIn with the only connection held by its transaction: %v", err)
 	}
 	for name, q := range map[string]Request{"a resource that is not there": {Resource: "ghost", Op: OpCreate, New: map[string]any{}}, "a shape no request has": {Resource: "order", Op: OpCreate}} {
-		if err := AllowedIn(ctx, tx, q, who); !errors.Is(err, ErrForbidden) {
+		if err := allowedIn(ctx, tx, q, who); !errors.Is(err, ErrForbidden) {
 			t.Errorf("%s: %v, want a refusal", name, err)
 		}
 	}
-	if err := AllowedIn(context.Background(), tx, req, who); !errors.Is(err, ErrForbidden) {
+	if err := allowedIn(context.Background(), tx, req, who); !errors.Is(err, ErrForbidden) {
 		t.Errorf("a context that is no app's: %v, want a refusal", err)
 	}
 	var noTx pgx.Tx
-	if err := AllowedIn(ctx, noTx, req, who); !errors.Is(err, ErrForbidden) { // a refusal, never a panic on the nil transaction
+	if err := allowedIn(ctx, noTx, req, who); !errors.Is(err, ErrForbidden) { // a refusal, never a panic on the nil transaction
 		t.Errorf("a nil transaction: %v, want a refusal", err)
 	}
 	// the control: the same question through Allowed needs a connection of its own, and the transaction holds the only one
@@ -2555,7 +2555,7 @@ func raceStep(ctx context.Context, at string) {
 // as the one that came first; one whose transaction PostgreSQL could not put first is run again, and meets the new table.
 func TestAWriteRacingAnActivationIsJudgedByTheTableItReads(t *testing.T) {
 	t.Parallel()
-	match := func(ctx context.Context, _ Request) []string { raceStep(ctx, "judged"); return nil } // no tag: no row for the handler
+	match := func(ctx context.Context, _ Request) []string { raceStep(ctx, "judged"); return []string{"note"} }
 	a, err := pgNew(t, []Interface{RaceNote{}}, append(allowTables(RaceNote{}), owned,
 		withHandler(Handler{Name: "race", Func: (&sink{}).handle, Resources: []string{"race_note"}, Match: match}))...)
 	if err != nil {
@@ -2582,11 +2582,21 @@ func TestAWriteRacingAnActivationIsJudgedByTheTableItReads(t *testing.T) {
 		}
 	}
 	closing := denyAction("create")
+	// A protected activation can read the event of a note, never the note itself.
+	st := a.store.(*postgres.Store)
+	activation := func(fn func(Tx) error) error {
+		if !st.Protected() {
+			return Do(a.Context(t.Context()), owner, fn)
+		}
+		ctx, _ := owner.ctx(a.Context(t.Context()))
+		ctx = model.WithRequestID(model.WithAt(ctx), model.NewID())
+		return st.Control().DoRaw(ctx, postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) error { return inTx(ctx, a.peers, raw, tx, nil, fn) })
+	}
 	// draft makes a version that refuses a create, and is the activation of it in the transaction of a Do.
 	draft := func(t *testing.T) func(Tx) error {
 		t.Helper()
 		var d, v string
-		if err := Do(a.Context(t.Context()), owner, func(tx Tx) error {
+		if err := activation(func(tx Tx) error {
 			ds, err := tx.List("decision", 1, Eq("resource", "race_note"))
 			if err != nil {
 				return err
@@ -2605,6 +2615,13 @@ func TestAWriteRacingAnActivationIsJudgedByTheTableItReads(t *testing.T) {
 	}
 	notes := func(t *testing.T, tx Tx) int {
 		t.Helper()
+		if st.Protected() {
+			var n int
+			if err := tx.raw.QueryRow(tx.Context(), `SELECT count(*) FROM "public"."z0_outbox" WHERE handler='race' AND resource='race_note'`).Scan(&n); err != nil {
+				t.Error(err)
+			}
+			return n
+		}
 		ns, err := tx.List("race_note", 200)
 		if err != nil {
 			t.Error(err)
@@ -2633,10 +2650,19 @@ func TestAWriteRacingAnActivationIsJudgedByTheTableItReads(t *testing.T) {
 		})
 	}
 
+	// A business Do cannot stand in for the activation.
+	if a.store.(*postgres.Store).Protected() {
+		if err := Do(a.Context(t.Context()), owner, func(tx Tx) error {
+			_, err := tx.Create("decision", map[string]any{"name": "wrong_login"})
+			return err
+		}); err == nil {
+			t.Fatal("business transaction changed decisions")
+		}
+	}
 	t.Run("the write commits while the activation is open", func(t *testing.T) {
 		activate(t, a, "", RaceNote{}, "["+allowRow+"]")
 		put := draft(t)
-		if err := Do(a.Context(t.Context()), owner, func(tx Tx) error {
+		if err := activation(func(tx Tx) error {
 			if err := put(tx); err != nil {
 				return err
 			}
@@ -2660,7 +2686,7 @@ func TestAWriteRacingAnActivationIsJudgedByTheTableItReads(t *testing.T) {
 			if ran++; ran > 1 {
 				return
 			}
-			if err := Do(a.Context(t.Context()), owner, func(tx Tx) error { before = notes(t, tx); return put(tx) }); err != nil {
+			if err := activation(func(tx Tx) error { before = notes(t, tx); return put(tx) }); err != nil {
 				t.Errorf("the activation: %v", err)
 			}
 		})
@@ -2668,7 +2694,7 @@ func TestAWriteRacingAnActivationIsJudgedByTheTableItReads(t *testing.T) {
 		if ran != 1 { // the second run ends at the table, before the Match
 			t.Errorf("the write was allowed %d times, want once: its second run meets the new table", ran)
 		}
-		if err := Do(a.Context(t.Context()), owner, func(tx Tx) error {
+		if err := activation(func(tx Tx) error {
 			if n := notes(t, tx); n != before {
 				t.Errorf("%d notes, want the %d the activation saw", n, before)
 			}
@@ -2681,7 +2707,7 @@ func TestAWriteRacingAnActivationIsJudgedByTheTableItReads(t *testing.T) {
 		activate(t, a, "", RaceNote{}, "["+allowRow+"]")
 		put := draft(t)
 		var saw []int
-		if err := Do(a.Context(t.Context()), owner, func(tx Tx) error {
+		if err := activation(func(tx Tx) error {
 			saw = append(saw, notes(t, tx))
 			if err := put(tx); err != nil {
 				return err
@@ -2742,6 +2768,23 @@ func TestRangesAndTheOwnerInAScope(t *testing.T) {
 			t.Errorf("%s lists %d tickets (%d), want %d", actor, got, code, want)
 		}
 	}
+	// The same person sees just one ticket through the API above. A Do's
+	// reader counts and sums every match, bypassing that person's row scope.
+	err = Do(a.carry(t.Context()), As(Principal{Actor: "lt", Kind: KindPerson}), func(tx Tx) error {
+		n, err := tx.Count("ticket")
+		if err != nil {
+			return err
+		}
+		total, err := tx.Sum("ticket", "amount")
+		if n != 4 || total != "129" {
+			t.Errorf("raw totals %d and %q", n, total)
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+
 }
 
 // ticketFilters are the filters a TicketCount may name.
@@ -5203,8 +5246,9 @@ func TestAStartSaysWhatItOpenedOnce(t *testing.T) {
 	}
 	draft := oneText(t, u, `SELECT v.id::text FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'harbour' ORDER BY v.created_at DESC LIMIT 1`)
 	// the flow was looked at before the table it calls was in force: the line does not say that the table is missing
-	if ls := said(waits); len(ls) != 2 || !strings.Contains(ls[0], "flow=reads_sailor") || strings.Contains(ls[0], "no table in force") || !strings.Contains(ls[1], draft) {
-		t.Errorf("of the seed that waits: %q, want a line of the flow and one that names %s", ls, draft)
+	// This older database is also offered the platform's flow_version update.
+	if ls := said(waits); len(ls) != 3 || !strings.Contains(ls[0], "flow=reads_sailor") || strings.Contains(ls[0], "no table in force") || !strings.Contains(ls[1], draft) || !strings.Contains(ls[2], "table=flow_version") {
+		t.Errorf("of the seed that waits: %q, want a line of the flow, one that names %s and one of flow_version", ls, draft)
 	}
 	if n := len(said(older)); n != 0 {
 		t.Errorf("the second start says %d lines of an older installation", n)

@@ -9,6 +9,7 @@ import (
 	"encoding/base32"
 	"encoding/base64"
 	"errors"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"log/slog"
 	"slices"
 	"strings"
@@ -33,7 +34,14 @@ func mfaUser(t *testing.T, email string) (r *tokRig, id, token string) {
 
 func (r *tokRig) sql(t *testing.T, q string, args ...any) {
 	t.Helper()
-	if _, err := r.pool.Exec(context.Background(), q, args...); err != nil {
+	pool := r.pool
+	switch {
+	case strings.Contains(q, "ALTER DATABASE"), strings.Contains(q, "INSERT INTO z0_owner"), strings.Contains(q, "ALTER TABLE z0_outbox"):
+		pool = platformtest.FixtureDB(t, r.pool)
+	case strings.Contains(q, "CREATE "), strings.Contains(q, "ALTER "), strings.Contains(q, "DROP "):
+		pool = platformtest.Migrator(t, r.pool)
+	}
+	if _, err := pool.Exec(context.Background(), q, args...); err != nil {
 		t.Fatal(err)
 	}
 }

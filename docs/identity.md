@@ -23,6 +23,8 @@ and mails in HTML or in another language than English (see "Mail" for words of y
 | write rows of your own | [Under a policy engine](#under-a-policy-engine), [The rows the module needs](#the-rows-the-module-needs), [Scopes in a row](#scopes-in-a-row) |
 | run it | [Security notes](#security-notes), [Security events](#security-events), [Retention of identity data](#retention-of-identity-data), [Operations](#operations) |
 
+The client list can include clients with other return addresses. The account page shows a setup command only when every address is supported and the command's callback matches.
+
 ## Install
 
 Two lines of your `main.go` add the sign-in and the mail, and one says who decides who somebody is:
@@ -48,8 +50,8 @@ z0.Run(schema.All,
 )
 ```
 
-`go run . migrate diff sign-in` writes the tables of both modules and their SQL into your next migration; apply it with your tool. On your own machine
-`go run . ddl | psql "$DATABASE_URL"` makes the whole database instead, with `APP_KEK` set.
+`go run . migrate diff sign-in` writes the tables of both modules and their SQL into your next migration; apply it with your tool. For an empty [protected database](deploy.md) install the platform first and apply files as migrator.
+Only on one login with `Z0_PROTECTED` unset does `go run . ddl` give the whole database.
 
 - **The rules of the accounts, the keys, the logins and the mail come with the modules:** ["The first tables"](#the-first-tables). You copy none of them.
   An owner changes one as any other rule.
@@ -67,7 +69,7 @@ z0.Run(schema.All,
 `examples/identity` is the whole of it in one file, with z0 UI.
 
 **The pages, added to an application that runs already.** Give `identity.New` the option `identity.WithOwnClient("web")` and give `id.MailText` the same id.
-The provider makes the client on start. An owner puts `identity_invitation` in force, a draft when the module is added.
+The provider makes the client on start. When the module is new to this installation, the start puts `identity_invitation` in force.
 Without it invitations are mailed and accepted, and one that nobody answers is never marked `expired`.
 
 An owner who wants a separate client for another program signs in with `POST /auth/login` and sends `POST /oauth_clients`.
@@ -118,7 +120,7 @@ A fault gets the status and the code core gives the same fault, as a problem wit
 - None of the four refusals of a body (415, 413 and the two 400) counts against a throttle.
 - **A request that needs a hash** is a sign-up, a login, a password or address change with the current password, or a reset. When no slot is free, no code was judged and none of its 3 guesses is spent.
   The throttle counted the request, as it counts any attempt.
-- The rules of `contention`, `timeout` and `outcome_unknown` are core's own and not a copy: the module's writes run by `z0.Serializable`, core's runner.
+- The rules of `contention`, `timeout` and `outcome_unknown` are core's own and not a copy: the module's writes run by core's internal transaction runner.
   A deadline that falls inside the BEGIN, or inside a pause that fitted, gives the context's own error.
 
 **The actor of a write.** On the routes that need a token, a write carries the actor of the request as the setting `z0.actor`.
@@ -204,13 +206,16 @@ argon2id runs once for a request, before the transaction, whatever the retries o
 
 ### Making a key
 
+Use **API keys** in z0 UI to manage existing keys. To request a new one, use the API with the access token of a direct sign-in from the last 10 minutes.
+Permissions still apply. Signing in again in the browser gives the page a session, which cannot issue a key.
+
 `POST /api_keys` takes `{name, kind, scopes, audience, expires_at?}`.
 
 - `kind` is required: `agent` or `service`.
 - `scopes` and `audience` are strings, the names separated by one space (`"notes:read notes:list"`).
 - With no `expires_at` a key gets the longest life, `identity.api_key.max_ttl` (90 days by default).
 
-The answer is 201 with the record, its `prefix`, its `kind` and its `status`, and the key in the member `digest`, **shown once** (`Cache-Control: no-store`). `Location` is core's.
+The answer is 201 with the record, its `prefix`, its `kind` and its `status`. For an active key it includes the key in `digest`, **shown once** (`Cache-Control: no-store`). `Location` is core's.
 
 When no row of `api_key` lets the person `activate` the key it is `pending`: the answer has no `digest`, and the key cannot authenticate until the person activates it (see "The key and its activate").
 
@@ -394,7 +399,8 @@ An admin ends a person's API keys and consents with the delete the API already h
 Let it name a direct actor too ([the direct row](policy-reference.md#the-direct-row)), on every row that lets a delete of a credential through.
 Then a token issued to an OAuth client for the admin ends nothing of another person's.
 
-- **A deleted key** is 401 at its next request.
+- **A deleted key** gets 401 on its next request to the API or MCP. You cannot restore it. A key deleted while pending was never usable.
+  The record keeps its activation status alongside `deleted_at`. Deletion leaves other keys, saved drafts and approval requests in place.
 - **A deleted grant** ends its tokens by its cascade (the edge `token.grant`, one statement), in the transaction of the delete.
   Its access tokens are 401 at the API and inactive at `/introspect`, its refresh token is `invalid_grant`, and a code in flight is refused.
   The application is no longer listed at `GET /oauth_grants` or on the account page. A refresh that races the delete conflicts and runs again.
@@ -657,7 +663,7 @@ The bodies are declared, and the password and the codes are `Secret` in them: no
   It removes every factor, the passkeys too, and the recovery codes, and is a credential change like a password reset: the user's keys, consents and links are deleted in the same transaction, the tokens end,
   and the person is told (`PurposeFactorReset`).
 - **The secret is core's Secret.** `mfa.secret` is a Secret field of the Private resource `mfa`, sealed at rest by core under the app's key encryption
-  key (`z0.WithKeyEncryptionKey`, required at start): the module seals and opens it through `Tx.Seal` and `Tx.Open` as its handler, at the address of its
+  key (`z0.WithKeyEncryptionKey`, required at start): the module seals and opens it internally as its handler, at the address of its
   row, so a value moved to another row opens nowhere, and `App.Rewrap` seals it again after a rotation of the key.
 
 ### A forced enrolment
@@ -1292,7 +1298,10 @@ A first sign-in never makes an account by itself: a token of another provider th
   An admin's patch to `invitation_only` or `open` is the only way to admit a registered client.
 
 **In an application of `z0 init`** an owner chooses it on the screen: under "People", "Who may join", where the client `web` has the name of the application.
-The first table of `oauth_client` lets an owner read the clients (`owners-read-clients`) and, in person:
+The first table of `oauth_client` lets a signed-in person find public PKCE assistants made by an owner or the deployment. They see the name, public ID, return addresses and available scopes.
+Self-registered, trusted and machine clients stay out. Existing installations get this change as a draft. Review who may create clients before adopting it.
+
+It lets an owner read the clients (`owners-read-clients`) and, in person:
 
 - make one (`owners-make-clients`), but none that is `trusted`, has `pkce_required` off, a `person` ceiling, a `resource` or an actor;
 - change who may join through any, and its name (`owners-change-clients`);
@@ -1686,8 +1695,8 @@ The consent page shows, in this order: the client's host and the host of the red
 - A scope that nothing explains stays as it is: one that a resource adds with `Scopes()`, and `routes:<ID>` of a route.
 - So does one of a resource that the person may not list, asked of the rules when the page is shown: the page names nothing that your application would not show them.
 - "Connected apps" on the page of the account says the same words.
-- **"Your" is what your rules let the person reach**: "delete your invoices" is every invoice for an owner who may delete them all. So under the list the page says: "It reaches what you can reach in Shop, also what others made." It is left out where the application asks for none of these scopes
-  (`Page.Reaches` in a page of your own).
+- For business scopes (`Page.Reaches`), the page explains that the rules decide each request. An assistant may reach more or less than you, including work by others.
+- On a repeat consent, `Page.Held` lists scopes already granted for this client and address. `Page.Adding` lists new ones. All sessions share the grant. Declining keeps it.
 
 - **Of a client that the deploy or an owner added** it says that the client asks to sign the person in, where the scopes are no more than `openid` and `email`, and else to use their account in your application; and that whoever runs it added the client.
 - **Of any other** it says that the client asks to act on the person's behalf, as an assistant when its ceiling is `agent`.
@@ -1789,7 +1798,14 @@ An admin's row sets them through the API (the command `z0identity client add|set
 
 A public client (no secret) is never stored with PKCE off.
 
+On your account, [connect an assistant](mcp.md#an-ai-that-operates-an-application) with the public id of a visible client.
+The assistant option of New app supplies the loopback return addresses for Claude Code and Codex. Choose scopes explicitly.
+The account distinguishes an independent key from a consent shared by all installations of one client at one address.
+Disconnect each grant separately. Administrative revocation of the client can reach across addresses.
+
 ### Consents are grants
+
+Ending a browser session leaves independent keys and consents. Disabling a person suspends keys. An undeleted key can work again after re-enabling. For permanent departure revoke keys and grants as well as ending sessions.
 
 The resource `oauth_grants` (`OAuthGrant`) holds a user's consent to a client.
 
@@ -1999,7 +2015,7 @@ The refresh token is the client's to revoke the same way. The person ends the co
 
 **A request that revokes a token is never refused for throttling.** A public client's identifier is public, and junk sent in its name cannot stop its real revoke. Nor does a stranger's junk stop a person's logout: a token of 256 bits is no guess, and a miss costs one read.
 
-**An issue is asked in the issuing transaction** with `z0.AllowedIn` ([stability.md](stability.md), "AllowedIn"), so a writer that takes the allowance away and the issue never both commit.
+**An issue is asked in the issuing transaction** with the internal transaction reader, so a writer that takes the allowance away and the issue never both commit.
 That is a transaction of the app's own pool, SERIALIZABLE because the answer decides the write, one goroutine. `GET /account` writes nothing and runs at REPEATABLE READ READ ONLY.
 Discovery names `revocation_endpoint` and `revocation_endpoint_auth_methods_supported` (`none`, `client_secret_basic`, `client_secret_post`).
 

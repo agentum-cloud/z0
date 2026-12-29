@@ -57,14 +57,7 @@ func Prefetch(ctx context.Context, peers map[string]model.Resource, body model.R
 		return ctx
 	}
 	id = model.CanonicalID(id)
-	for _, r := range peers {
-		named := func(o model.Operation) bool { return o.ID == opID } //mutant:equivalent cmp-flip it only adds a read no Hook takes: every answer is the same
-		if !r.OnOutbox() {                                            //mutant:equivalent drop-cond it only adds a read no Hook takes: every answer is the same
-			continue
-		}
-		if !slices.ContainsFunc(model.Catalogue(r), named) { //mutant:equivalent drop-cond it only adds a read no Hook takes: every answer is the same
-			continue
-		}
+	if r, _ := Lookup(peers, opID); r.OnOutbox() {
 		reads := maps.Clone(outsideReads(ctx))
 		if reads == nil {
 			reads = map[string]outsideRead{}
@@ -74,6 +67,18 @@ func Prefetch(ctx context.Context, peers map[string]model.Resource, body model.R
 		return context.WithValue(ctx, outsideKey{}, reads)
 	}
 	return ctx
+}
+
+// Lookup finds an operation and the resource it addresses.
+func Lookup(peers map[string]model.Resource, id string) (model.Resource, model.Operation) {
+	for _, r := range peers {
+		for _, o := range model.Catalogue(r) {
+			if o.ID == id {
+				return r, o
+			}
+		}
+	}
+	return model.Resource{}, model.Operation{}
 }
 
 func outsideReads(ctx context.Context) map[string]outsideRead {

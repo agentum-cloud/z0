@@ -8,7 +8,6 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel,
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '../components/ui/sidebar'
 import type { UserConfig } from '../config'
 import { t } from '../i18n'
-import { cn } from '../lib/cn'
 import { dropDraftForGood } from '../logic/drafts'
 import { MODES, type Mode, readMode, setMode } from '../logic/mode'
 import { PrefixContext } from '../router'
@@ -18,13 +17,12 @@ import { tip } from './tip'
 const LABELS: Readonly<Record<Mode, string>> = { light: 'mode.light', dark: 'mode.dark', system: 'mode.system' }
 const ICONS: Readonly<Record<Mode, LucideIcon>> = { light: Sun, dark: Moon, system: Monitor }
 
-/** The name and the address: cut where there is one line for each, and whole in the menu, which is where a cut one can be read. */
-function Who({ name, detail, isWhole = false }: { name: string; detail: string | undefined; isWhole?: boolean }) {
-  const long = isWhole ? 'wrap-anywhere' : 'truncate'
+/** Long addresses wrap in both the sidebar and the menu. */
+function Who({ name, detail }: { name: string; detail: string | undefined }) {
   return (
     <span className="grid min-w-0 flex-1 text-left text-sm leading-tight">
-      <span className={cn('font-medium', long)}>{name}</span>
-      {detail !== undefined && <span className={cn('text-xs text-muted-foreground', long)}>{detail}</span>}
+      <span className="font-medium wrap-anywhere">{name}</span>
+      {detail !== undefined && <span className="text-xs wrap-anywhere">{detail}</span>}
     </span>
   )
 }
@@ -49,7 +47,7 @@ export function Person({ user, account, logout }: { user: UserConfig; account: s
       <SidebarMenuItem>
         <DropdownMenu>
           <DropdownMenuTrigger asChild>
-            <SidebarMenuButton size="lg" {...(isMobile ? {} : { tooltip: tip(name) })} className="data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground">
+            <SidebarMenuButton size="lg" {...(isMobile ? {} : { tooltip: tip(name) })} className="h-auto min-h-12 whitespace-normal data-[state=open]:bg-sidebar-accent data-[state=open]:text-sidebar-accent-foreground">
               <Avatar className="rounded-lg" aria-hidden="true">
                 <AvatarFallback className="rounded-lg border border-sidebar-border bg-background font-medium text-foreground">{initials(name)}</AvatarFallback>
               </Avatar>
@@ -58,7 +56,7 @@ export function Person({ user, account, logout }: { user: UserConfig; account: s
             </SidebarMenuButton>
           </DropdownMenuTrigger>
           <DropdownMenuContent className="w-(--radix-dropdown-menu-trigger-width) min-w-56 rounded-lg" side={isMobile ? 'top' : 'right'} align="end" sideOffset={4}>
-            <DropdownMenuLabel className="font-normal"><Who name={name} detail={user.detail} isWhole /></DropdownMenuLabel>
+            <DropdownMenuLabel className="font-normal"><Who name={name} detail={user.detail} /></DropdownMenuLabel>
             <DropdownMenuSeparator />
             {account !== undefined && (
               <>

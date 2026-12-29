@@ -10,6 +10,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 FROM scratch
 COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 COPY --from=build /app /app
+# Only the installer job invokes the binary with migrate platform.
 USER 65532:65532
 ENV Z0_LISTEN=:8080
 EXPOSE 8080

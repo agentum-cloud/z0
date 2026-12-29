@@ -80,7 +80,7 @@ func TestTheEvaluateScopeComesFromItsRead(t *testing.T) {
 	t.Parallel()
 	a := newJudgedBy(t, scopedVerify)
 	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
-	names, err := z0.Scopes([]z0.Interface{Refund{}})
+	names, err := scopesOf([]z0.Interface{Refund{}})
 	if err != nil || !slices.Contains(names, "decisions:evaluate") {
 		t.Fatalf("scope names: %v %v", names, err)
 	}

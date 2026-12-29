@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // Each rolls the Do back: nothing of a refused accept is written. After errInvitePassword the token stays good for a better password.
@@ -114,7 +115,7 @@ func (m *Identity) accept(w http.ResponseWriter, r *http.Request, in acceptIn) {
 	var uid string
 	err := z0.Do(r.Context(), z0.AsHandler(m.self), func(tx z0.Tx) error {
 		uid = ""
-		ctx, db := tx.Context(), tx.SQL()
+		ctx, db := tx.Context(), platform.SQL(tx)
 		if m.provider() {
 			// Law: Accounts.account_through_admitted_door
 			if open, e := admits(tx, in.ClientID, signupModeInvitationOnly, signupModeOpen); e != nil || !open { // first: the mode of the door's snapshot

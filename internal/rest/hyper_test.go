@@ -4,6 +4,7 @@
 package rest
 
 import (
+	"context"
 	"encoding/json"
 	"maps"
 	"net/http"
@@ -581,4 +582,37 @@ func TestADeletedRecordIsADocumentAtItsSelf(t *testing.T) {
 	if back := doc(t, call(h, "GET", "/tickets/"+id, "", asHyper)); back["deleted_at"] != nil || controlsOf(back)["patch"] == nil {
 		t.Errorf("after restore: %v", back)
 	}
+}
+
+func TestHyperOmitsRefusedControls(t *testing.T) {
+	t.Parallel()
+	rs := policyApp(func(_ context.Context, _ model.Reader, req model.Request) (model.Verdict, error) {
+		if req.Op == model.OpGet || req.Op == model.OpList {
+			return model.Allow(), nil
+		}
+		return model.Deny(), nil
+	})
+	s := testdb.NewStore(t, rs...)
+	rec := model.NewRecord(model.Record{"title": "a"}, model.Stamp{})
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Insert("note", rec) }); err != nil {
+		t.Fatal(err)
+	}
+	h, err := Handler(rs, s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(path string, want ...string) {
+		t.Helper()
+		w := call(h, "GET", path, "", asHyper)
+		if got := controlNames(controlsOf(doc(t, w))); w.Code != 200 || !slices.Equal(got, want) {
+			t.Errorf("%s: controls %v, want %v: %d %s", path, got, want, w.Code, w.Body)
+		}
+	}
+	path := "/notes/" + rec["id"].(string)
+	check("/notes", "search")
+	check(path)
+	if err := s.Do(t.Context(), func(tx model.Tx) error { return tx.Update("note", model.StampDelete(rec, model.Stamp{})) }); err != nil {
+		t.Fatal(err)
+	}
+	check(path)
 }

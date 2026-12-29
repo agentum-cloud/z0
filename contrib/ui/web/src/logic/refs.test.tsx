@@ -60,6 +60,28 @@ describe('wanted', () => {
 })
 
 describe('readLabels', () => {
+  it('names the parents of many approvals in one read, without interpreting a custom title', async () => {
+    const path = '/app/api/decisions'
+    const { transport, asked } = serve(() => collectionOf('/decisions', [], [
+      { id: id(1), name: 'who-may-use-orders', resource: 'order' },
+      { id: id(2), title: 'custom-name', resource: 'order' },
+    ]))
+    const labels = await readLabels(createHypermedia(transport), new Map([[path, new Set([id(1), id(2), id(3)])]]), new Map(), never)
+    expect(asked.map((a) => a.query.get('id_in'))).toEqual([[id(1), id(2), id(3)].join(',')])
+    expect(labelOf(labels, path, id(1))).toEqual({ state: 'known', text: 'Order' })
+    expect(labelOf(labels, path, id(2))).toEqual({ state: 'known', text: 'custom-name' })
+    expect(labelOf(labels, path, id(3))).toEqual({ state: 'unavailable' })
+  })
+
+  it('does not use the stored activation state as the name of a deleted key', async () => {
+    const path = '/app/api/api_keys'
+    const { transport } = serve(() => collectionOf('/api_keys', [{ name: 'status', type: 'string', title: true }], [
+      { id: id(1), deleted_at: '2026-12-20T00:00:00Z', status: 'active' },
+    ]))
+    const labels = await readLabels(createHypermedia(transport), new Map([[path, new Set([id(1)])]]), new Map(), never)
+    expect(labelOf(labels, path, id(1))).toEqual({ state: 'known', text: 'Record 00000000' })
+  })
+
   it('reads the names with ONE id_in read for each target, not one for each id or row', async () => {
     const { hm, urls, asked } = service({ '/customers': { [id(1)]: 'Ada', [id(2)]: 'Grace', [id(3)]: 'Edsger' }, '/users': { [id(9)]: 'Ann' } })
     const docs = Array.from({ length: 30 }, (_, i) => record({ customer_id: id((i % 3) + 1), owner_id: id(9) }))

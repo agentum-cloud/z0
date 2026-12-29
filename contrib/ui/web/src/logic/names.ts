@@ -5,7 +5,8 @@
 import type { ResourceConfig } from '../config'
 import { t } from '../i18n'
 import { type Doc, type FieldDoc, type Hypermedia, link } from '../sdk'
-import { type Name, recordName, textOf } from './fields'
+import { EMPTY_FACTS, titleOfRule } from './facts'
+import { type Name, hasMember, member, recordName, textOf } from './fields'
 import { createStore, perClient } from './store'
 
 /** What was read: target, id, name. A name is undefined when the target did not give that id (or no name of it). */
@@ -16,6 +17,7 @@ export const namesOf = perClient(() => {
   return {
     get,
     subscribe,
+    facts: EMPTY_FACTS,
     add(fresh: Labels) {
       const next = new Map(get())
       for (const [href, found] of fresh) next.set(href, new Map([...(next.get(href) ?? []), ...found]))
@@ -32,10 +34,31 @@ export const titlesOf = perClient(() => new Map<string, string>())
 export const saidOf = perClient(() => new Map<string, ResourceConfig>())
 
 /** The path of the list that a link to it, or to one of its records, is of, whatever root the service put in front: `/quotes`. */
-const listIn = (href: string): string => `/${href.split('/').findLast((part) => part !== '' && !/^[0-9a-f-]{36}$/.test(part)) ?? ''}`
+export const listIn = (href: string): string => `/${href.split('/').findLast((part) => part !== '' && !/^[0-9a-f-]{36}$/.test(part)) ?? ''}`
+
+/** The identity module's list, including when it stands among the app's own lists. */
+export function isKeyList(hm: Hypermedia, path: string): boolean {
+  if (path !== '/api_keys') return false
+  const said = saidOf(hm).get(path)
+  return said === undefined || said.system || said.link.signIn === true
+}
+
+/** Deletion ends a key. Only a visible activation status says whether it was ever usable. */
+export function deletedKey(hm: Hypermedia, doc: Doc, href = link(doc, 'collection') ?? link(doc, 'self') ?? ''): 'revoked' | 'unused' | undefined {
+  if (!hasMember(doc, 'deleted_at') || !isKeyList(hm, listIn(href))) return undefined
+  const status = textOf(doc, 'status')
+  return status === 'active' ? 'revoked' : status === 'pending' ? 'unused' : undefined
+}
+
+/** What the field says now. The record and its history keep the original value. */
+export function displayValue(hm: Hypermedia, doc: Doc, field: FieldDoc): unknown {
+  const state = field.name === 'status' ? deletedKey(hm, doc) : undefined
+  return state === undefined ? member(doc, field.name) : t(`key.${state}`)
+}
 
 /** The tone the application gives the value of a field of this record; undefined where it gives none. */
 export function toneOf(hm: Hypermedia, doc: Doc, { name }: FieldDoc): string | undefined {
+  if (name === 'status' && deletedKey(hm, doc) !== undefined) return undefined
   const tones = saidOf(hm).get(listIn(link(doc, 'self') ?? ''))?.tones
   const of = tones !== undefined && Object.hasOwn(tones, name) ? tones[name] : undefined
   const value = textOf(doc, name)
@@ -50,8 +73,19 @@ const TITLED: ReadonlySet<string> = new Set(['/decisions', '/flows'])
 
 /** What a record is called: by its own fields, or as one of its list. A version is called by its number, where the page knows that (`Target.called`). */
 export function nameOfRecord(hm: Hypermedia, fields: readonly FieldDoc[], doc: Doc, href = link(doc, 'self') ?? ''): Name {
+  return nameOfReference(hm, fields, doc, href) ?? { text: t('ref.unavailable') }
+}
+
+/** A reference to a hidden or deleted rule must not name it by its id or another field. */
+export function nameOfReference(hm: Hypermedia, fields: readonly FieldDoc[], doc: Doc, href = link(doc, 'self') ?? ''): Name | undefined {
   const list = listIn(href)
-  const title = TITLED.has(list) ? textOf(doc, 'title') : ''
-  if (title !== '') return { text: title }
-  return VERSIONS.has(list) ? recordName([], doc, t('rule.version-one')) : recordName(fields, doc, onesOf(hm).get(list))
+  if (VERSIONS.has(list)) return recordName([], doc, t('rule.version-one'))
+  if (!TITLED.has(list)) {
+    const visible = deletedKey(hm, doc, href) === undefined ? fields : fields.filter(({ name }) => name !== 'status')
+    return recordName(visible, doc, onesOf(hm).get(list))
+  }
+  if (hasMember(doc, 'deleted_at')) return undefined
+  // A flow also names an actor in the audit trail. Keep its own spelling there.
+  const title = list === '/decisions' ? titleOfRule(doc, namesOf(hm).facts) : textOf(doc, 'title') || textOf(doc, 'name')
+  return title === '' ? undefined : { text: title }
 }

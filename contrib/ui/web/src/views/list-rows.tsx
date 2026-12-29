@@ -17,8 +17,8 @@ import { cn } from '../lib/cn'
 import { isDeleted } from '../logic/actions'
 import { useHypermedia } from '../logic/client'
 import type { Column } from '../logic/columns'
-import { UUID, areMarked, canName, clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, member, textOfName } from '../logic/fields'
-import { type Labels, nameOfRecord, toneOf } from '../logic/names'
+import { UUID, areMarked, canName, clip, fieldLabel, formatValue, hasMember, idOf, isBlank, isEnum, isNumber, textOfName } from '../logic/fields'
+import { type Labels, displayValue, nameOfRecord, toneOf } from '../logic/names'
 import { isNamed, labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import type { Row } from '../logic/rows'
 import type { FieldDoc } from '../sdk'
@@ -58,7 +58,7 @@ function Cell({ field, row, labels, marked, className }: { field: FieldDoc; row:
       </div>
     )
   }
-  const value = member(row.item, field.name)
+  const value = displayValue(hm, row.item, field)
   if (value === undefined || isEnum(field)) return <Value field={field} value={value} tone={toneOf(hm, row.item, field)} />
   // digits of one width: a column of dates is as wide at 11:11 as at 20:00, so what fits, fits at any hour
   if (isNumber(field) || field.type === 'time' || field.type === 'date') return <span className="whitespace-nowrap tabular-nums">{formatValue(field, value, marked.has(field.name))}</span>
@@ -78,7 +78,7 @@ function useNameOf({ drawn, fields, labels, marked }: { drawn: readonly FieldDoc
     for (const field of drawn.filter((one, i) => i === 0 || one.type === 'ref' || canName(one))) {
       const ref = refOf(field, item)
       const label = ref === undefined ? undefined : labelOf(labels, ref.href, ref.id)
-      const text = label === undefined ? formatValue(field, member(item, field.name), marked.has(field.name)) : label.state === 'unavailable' ? '' : textOfLabel(label)
+      const text = label === undefined ? formatValue(field, displayValue(hm, item, field), marked.has(field.name)) : label.state === 'unavailable' ? '' : textOfLabel(label)
       if (!isBlank(text) && !UUID.test(text)) return text
     }
     return textOfName(nameOfRecord(hm, fields, item))

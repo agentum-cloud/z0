@@ -27,6 +27,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/platform"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -35,6 +37,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/testdb"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -48,9 +51,9 @@ func (Larder) Fields() []Field { return []Field{String("name").MaxLen(40).Option
 // LarderKey is Private: no operation, route or scope; its module writes it with its own SQL, and its parent's cascade deletes it.
 type LarderKey struct{ Schema }
 
-func (LarderKey) Private() bool   { return true }
-func (LarderKey) Fields() []Field { return []Field{String("label").MaxLen(40).Optional()} }
-func (LarderKey) Edges() []Edge   { return []Edge{To("larder", Larder{}).Cascade()} }
+func (LarderKey) Private() platform.Private { return true }
+func (LarderKey) Fields() []Field           { return []Field{String("label").MaxLen(40).Optional()} }
+func (LarderKey) Edges() []Edge             { return []Edge{To("larder", Larder{}).Cascade()} }
 
 // LarderNote is a routed child of a Larder, deleted per row by its cascade. Its Hook makes, on a create whose text says so, a write through its
 // Writer: "create" (a key of the same larder), "quiet" (the same, its refusal dropped), "delete:<id>" (that key), "restore:<id>" (that seal).
@@ -566,8 +569,8 @@ func TestANameClashWithAPrivateResourceIsRefused(t *testing.T) {
 // LarderLatch is Private with what a Private resource cannot have: a Hook, an action, Writers.
 type LarderLatch struct{ Schema }
 
-func (LarderLatch) Private() bool { return true }
-func (LarderLatch) Writers() bool { return true }
+func (LarderLatch) Private() platform.Private { return true }
+func (LarderLatch) Writers() bool             { return true }
 func (LarderLatch) Fields() []Field {
 	return []Field{Enum("state").Values("open", "shut").Default("open")}
 }
@@ -870,6 +873,10 @@ var kekB = bytes.Repeat([]byte{7}, model.KEKLen)
 func sealWorld(t *testing.T, more ...Option) (*App, *pgxpool.Pool, string) {
 	t.Helper()
 	schemas := []Interface{Kist{}, Tin{}}
+	if testdb.Protected() {
+		pool := newConfig([]Option{pgStore(t, schemas, allowAllSeed(schemas)...)}).pool
+		return sealApp(t, pool, more...), pool, ""
+	}
 	u := pgDB(t, schemas, allowAllSeed(schemas)...)
 	pool, err := pgxpool.New(t.Context(), u)
 	if err != nil {
@@ -879,11 +886,18 @@ func sealWorld(t *testing.T, more ...Option) (*App, *pgxpool.Pool, string) {
 	return sealApp(t, pool, more...), pool, u
 }
 
+func sealPool(pool *pgxpool.Pool) Option {
+	if control := testdb.Control(pool); control != nil {
+		return WithPools(pool, control)
+	}
+	return WithPool(pool)
+}
+
 // sealApp is the app of Kist and Tin over pool.
 func sealApp(t *testing.T, pool *pgxpool.Pool, more ...Option) *App {
 	t.Helper()
 	schemas := []Interface{Kist{}, Tin{}}
-	a, err := New(schemas, append(append(allowAllSeed(schemas), withTuning(tuneOf(t)), WithPool(pool), asAnn), more...)...)
+	a, err := New(schemas, append(append(allowAllSeed(schemas), withTuning(tuneOf(t)), sealPool(pool), asAnn), more...)...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -1194,6 +1208,9 @@ func TestRewrapAfterARotation(t *testing.T) {
 	}
 	execSQL(t, pool, `INSERT INTO approval_requests (id, version, created_at, updated_at, operation, resource, record_id, input, secrets, authors, expires_at, status)
 		VALUES ($1, 1, now(), now(), 'create', 'kist', NULL, '{"pin":true}'::jsonb, $2, '[]', now() + interval '1 day', 'open')`, req, secrets)
+	if control := testdb.Control(pool); control != nil {
+		execSQL(t, control, `UPDATE "public"."approval_requests" SET resource='decision' WHERE id=$1`, req)
+	}
 	type cell struct{ table, resource, field, id, plain string }
 	cells := []cell{
 		{"kists", "kist", "pin", live, `"P-LIVE"`}, {"kists", "kist", "doc", live, `{"a":[1,"b"]}`}, {"kists", "kist", "pin", gone, `"P-GONE"`},
@@ -1235,7 +1252,11 @@ func TestRewrapAfterARotation(t *testing.T) {
 		t.Errorf("a rewrap moved a version, an updated_at or the outbox: %s, was %s", after, before)
 	}
 	var out, errs syncBuffer
-	code := run(context.Background(), []string{"rewrap"}, envOf("DATABASE_URL", u), nil, &out, &errs, []Interface{Kist{}, Tin{}}, append(allowAllSeed([]Interface{Kist{}, Tin{}}), WithKeyEncryptionKey(kekB))...)
+	opts := append(allowAllSeed([]Interface{Kist{}, Tin{}}), WithKeyEncryptionKey(kekB))
+	if testdb.Protected() {
+		opts = append(opts, sealPool(pool))
+	}
+	code := run(context.Background(), []string{"rewrap"}, envOf("DATABASE_URL", u), nil, &out, &errs, []Interface{Kist{}, Tin{}}, opts...)
 	if code != 0 || !strings.Contains(out.String(), "rewrap: 0 values") {
 		t.Errorf("the command: %d %s %s", code, out.String(), errs.String())
 	}
@@ -1250,12 +1271,21 @@ func TestTheRewrapCommandSealsAndDoesNothingElse(t *testing.T) {
 	_, plugin := WithPlugin(Plugin{Name: "teller", Bind: func(Host) error { return acts() }, Start: func(context.Context) error { return acts() }, Prune: func(context.Context) error { return acts() },
 		Handler: Handler{Resources: []string{"kist"}, Func: func(context.Context, http.Handler, Event) error { return acts() }}})
 	opts := append(allowAllSeed(schemas), plugin)
-	u := pgDB(t, schemas, opts...)
-	pool, err := pgxpool.New(t.Context(), u)
-	if err != nil {
-		t.Fatal(err)
+	var u string
+	var pool *pgxpool.Pool
+	if testdb.Protected() {
+		option := pgStore(t, schemas, opts...)
+		pool = newConfig([]Option{option}).pool
+		opts = append(opts, option)
+	} else {
+		var err error
+		u = pgDB(t, schemas, opts...)
+		pool, err = pgxpool.New(t.Context(), u)
+		if err != nil {
+			t.Fatal(err)
+		}
+		after(t, pool.Close)
 	}
-	after(t, pool.Close)
 	id := model.NewID()
 	sealed, err := testKeys.SealValue("kist", "pin", id, "P-1")
 	if err != nil {
@@ -1473,7 +1503,7 @@ func (p *codeProbe) read(name string, tx Tx) error {
 	if err != nil {
 		return err
 	}
-	if _, err := tx.SQL().Exec(tx.Context(), `INSERT INTO approval_requests (id, version, created_at, updated_at, operation, resource, record_id, input, secrets, authors, expires_at, status)
+	if _, err := tx.raw.Exec(tx.Context(), `INSERT INTO approval_requests (id, version, created_at, updated_at, operation, resource, record_id, input, secrets, authors, expires_at, status)
 		VALUES ($1, 1, now(), now(), 'create', 'kist', NULL, '{"pin":true}'::jsonb, $2, '[]', now() + interval '1 day', 'open')`, req, sealed); err != nil {
 		return err
 	}
@@ -1944,7 +1974,20 @@ func TestOwnerResolveIsItsPluginsCode(t *testing.T) {
 			return "id-" + key, nil
 		},
 	})
-	postgresAppEnv(t, envOf("Z0_OWNER", "Bob"), []Interface{Kist{}, Hoard{}, Wick{}, Lamp{}}, keeperOpt)
+	schemas := []Interface{Kist{}, Hoard{}, Wick{}, Lamp{}}
+	if testdb.Protected() {
+		opts := append(allowAllSeed(schemas), keeperOpt)
+		a, err := newEnv(envOf("Z0_OWNER", "Bob"), schemas, append(opts, pgStore(t, schemas, opts...))...)
+		if err == nil {
+			a.Close()
+			t.Fatal("accepted a custom resolver")
+		}
+		if !strings.Contains(err.Error(), "custom OwnerResolve") || len(p.got) != 0 {
+			t.Fatal(err)
+		}
+		return
+	}
+	postgresAppEnv(t, envOf("Z0_OWNER", "Bob"), schemas, keeperOpt)
 	if err := p.errs["owner"]; err != nil {
 		t.Fatalf("OwnerResolve: %v", err)
 	}
@@ -2078,17 +2121,12 @@ func (Locket) Actions() []Action {
 func sealNotes(ctx context.Context, app *App, as Principal) error {
 	for left := true; left; {
 		err := Do(app.Context(ctx), As(as), func(tx Tx) error {
-			rows, err := tx.SQL().Query(tx.Context(), `SELECT id::text, note FROM lockets
-				WHERE note IS NOT NULL AND deleted_at IS NULL LIMIT 100`)
-			if err != nil {
-				return err
-			}
-			notes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct{ ID, Text string }])
+			notes, err := tx.List("locket", 100, NotNull("note"))
 			if err != nil {
 				return err
 			}
 			for _, n := range notes {
-				if _, err := tx.Patch("locket", n.ID, map[string]any{"secret_note": n.Text, "note": nil}); err != nil {
+				if _, err := tx.Patch("locket", n["id"].(string), map[string]any{"secret_note": n["note"], "note": nil}); err != nil {
 					return err
 				}
 			}
@@ -2102,39 +2140,43 @@ func sealNotes(ctx context.Context, app *App, as Principal) error {
 	return nil
 }
 
-// sealAside seals what the migration put aside, a hundred to a transaction, and takes it away there.
-func sealAside(ctx context.Context, app *App, as Principal) error {
-	for left := true; left; {
-		err := Do(app.Context(ctx), As(as), func(tx Tx) error {
-			rows, err := tx.SQL().Query(tx.Context(), `DELETE FROM aside.lockets_note a USING (
-				SELECT id, i.note IS NULL AS free FROM lockets i JOIN aside.lockets_note USING (id)
-				WHERE i.deleted_at IS NULL LIMIT 100) i WHERE a.id = i.id RETURNING a.id::text, a.note, i.free`)
-			if err != nil {
-				return err
-			}
-			notes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
-				ID, Text string
-				Free     bool
-			}])
-			if err != nil {
-				return err
-			}
+// sealAside runs offline. Only the operator touches the separate recovery table.
+func sealAside(ctx context.Context, app *App, as Principal, recovery *pgxpool.Pool) error {
+	for {
+		rows, err := recovery.Query(ctx, `SELECT a.id::text, a.note, i.note IS NULL
+   FROM aside.lockets_note a JOIN lockets i USING (id)
+   WHERE i.deleted_at IS NULL LIMIT 100`)
+		if err != nil {
+			return err
+		}
+		notes, err := pgx.CollectRows(rows, pgx.RowToStructByPos[struct {
+			ID, Text string
+			Free     bool
+		}])
+		if err != nil || len(notes) == 0 {
+			return err
+		}
+		err = Do(app.Context(ctx), As(as), func(tx Tx) error {
 			for _, n := range notes {
-				if !n.Free { // somebody has written a newer one since
+				if !n.Free {
 					continue
 				}
 				if _, err := tx.Patch("locket", n.ID, map[string]any{"note": n.Text}); err != nil {
 					return err
 				}
 			}
-			left = len(notes) > 0
 			return nil
 		})
 		if err != nil {
 			return err
 		}
+		// A restart after the commit sees a sealed note and skips it.
+		for _, n := range notes {
+			if _, err := recovery.Exec(ctx, `DELETE FROM aside.lockets_note WHERE id=$1`, n.ID); err != nil {
+				return err
+			}
+		}
 	}
-	return nil
 }
 
 // A database of the release before the checks, where a field with values became a Secret: old text, and beside it what was sealed since. By the way that
@@ -2254,6 +2296,11 @@ func TestASecretThatHoldsPlainTextIsMadeWhole(t *testing.T) {
 	url = serveApp(t, next)
 	silent("the new version", url)
 
+	recovery, err := pgxpool.New(t.Context(), u)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(recovery.Close)
 	// the program of the page
 	program := docBlock(t, page, "\n**2. Seal it,** right after the new version has started", "", "z0.", "", "invoice", "locket")
 	if n := strings.Count(strings.ReplaceAll(read("secret_test.go"), "\t", ""), strings.ReplaceAll(program, "\t", "")); n != 1 {
@@ -2269,7 +2316,7 @@ func TestASecretThatHoldsPlainTextIsMadeWhole(t *testing.T) {
 		}
 	}
 	for range 2 { // it can be run again
-		if err := sealAside(t.Context(), next, ann); err != nil {
+		if err := sealAside(t.Context(), next, ann, recovery); err != nil {
 			t.Fatal(err)
 		}
 		holds(map[string]any{"sealed": "SEALED-SINCE", "plain": plain, "late": "WRITTEN-LATER", "deleted": nil, "bare": nil})
@@ -2282,7 +2329,7 @@ func TestASecretThatHoldsPlainTextIsMadeWhole(t *testing.T) {
 	if err := Do(next.Context(t.Context()), As(ann), func(tx Tx) error { _, err := tx.Restore("locket", ids["deleted"]); return err }); err != nil {
 		t.Fatal(err)
 	}
-	if err := sealAside(t.Context(), next, ann); err != nil || countOf(t, u, left) != 0 {
+	if err := sealAside(t.Context(), next, ann, recovery); err != nil || countOf(t, u, left) != 0 {
 		t.Errorf("after the restore: %d are left (%v)", countOf(t, u, left), err)
 	}
 	holds(map[string]any{"deleted": plain})
@@ -2543,7 +2590,7 @@ func TestTheVersionBeforeASecretWritesAgainWithoutItsCheck(t *testing.T) {
 // through Tx.Seal and Tx.Open (identity's TOTP secret on its table mfa).
 type SealBin struct{ Schema }
 
-func (SealBin) Private() bool { return true }
+func (SealBin) Private() platform.Private { return true }
 func (SealBin) Fields() []Field {
 	return []Field{String("secret").MaxLen(200).Optional().Secret(), String("label").MaxLen(40).Optional()}
 }
@@ -2575,11 +2622,11 @@ func coffer(t *testing.T, pool *pgxpool.Pool, more ...Option) (*App, Handler, Ha
 func putBox(t *testing.T, a *App, h Handler, id, value string) error {
 	t.Helper()
 	return Do(a.Context(t.Context()), AsHandler(h), func(tx Tx) error {
-		s, err := tx.Seal("seal_bin", "secret", id, value)
+		s, err := tx.seal("seal_bin", "secret", id, value)
 		if err != nil {
 			return err
 		}
-		_, err = tx.SQL().Exec(tx.Context(), `INSERT INTO seal_bins (id, secret) VALUES ($1, $2)`, id, s)
+		_, err = tx.raw.Exec(tx.Context(), `INSERT INTO seal_bins (id, secret) VALUES ($1, $2)`, id, s)
 		return err
 	})
 }
@@ -2590,11 +2637,11 @@ func openBox(t *testing.T, a *App, auth Authority, id string) (string, error) {
 	var plain string
 	err := Do(a.Context(t.Context()), auth, func(tx Tx) error {
 		var stored string
-		if err := tx.SQL().QueryRow(tx.Context(), `SELECT secret FROM seal_bins WHERE id = $1`, id).Scan(&stored); err != nil {
+		if err := tx.raw.QueryRow(tx.Context(), `SELECT secret FROM seal_bins WHERE id = $1`, id).Scan(&stored); err != nil {
 			return err
 		}
 		var err error
-		plain, err = tx.Open("seal_bin", "secret", id, stored)
+		plain, err = tx.open("seal_bin", "secret", id, stored)
 		return err
 	})
 	return plain, err
@@ -2631,9 +2678,9 @@ func TestSealAndOpenAreThePrivateOwnersAlone(t *testing.T) {
 		t.Error("another plugin sealed a value")
 	}
 	for name, fn := range map[string]func(tx Tx) error{
-		"a field that is no Secret": func(tx Tx) error { _, err := tx.Seal("seal_bin", "label", id, "x"); return err },
-		"a resource not Private":    func(tx Tx) error { _, err := tx.Seal("dept", "name", id, "x"); return err },
-		"no resource":               func(tx Tx) error { _, err := tx.Open("vault", "secret", id, stored); return err },
+		"a field that is no Secret": func(tx Tx) error { _, err := tx.seal("seal_bin", "label", id, "x"); return err },
+		"a resource not Private":    func(tx Tx) error { _, err := tx.seal("dept", "name", id, "x"); return err },
+		"no resource":               func(tx Tx) error { _, err := tx.open("vault", "secret", id, stored); return err },
 	} {
 		if err := Do(a.Context(t.Context()), AsHandler(boxer), fn); err == nil {
 			t.Errorf("%s: no error", name)

@@ -4,6 +4,7 @@
 package model
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"maps"
@@ -13,6 +14,23 @@ import (
 	"time"
 	"uuid"
 )
+
+type byCodeKey struct{}
+
+// ByCode is ctx, whose actor the code of a module acts as (z0.As): what it writes is the actor's act, and its body is the code's, which reads raw. So no
+// value of it is one the actor gave (notedOf), or their own row of the trail would tell them what the code read; a side they may see stays. Only z0.As sets
+// it: a request of the person, the pages' included, and a step of a flow carry none.
+// Law: MaskWrite.own_row_tells_nothing
+func ByCode(ctx context.Context) context.Context {
+	return context.WithValue(ctx, byCodeKey{}, cmp.Or(CodeFrom(ctx), "application"))
+}
+
+// WrittenBy is attribution for the trail and event alone. Never use it
+// as the handler authority of a request.
+func WrittenBy(ctx context.Context) string {
+	code, _ := ctx.Value(byCodeKey{}).(string)
+	return cmp.Or(InternalFrom(ctx), code)
+}
 
 // systemField is a column z0 adds to every table. All but id take their schema,
 // column type and codec from the Type they hold, so Types is their only home.

@@ -116,6 +116,17 @@ func Plan(arg string) (src []byte, n int, err error) {
 		b.WriteString(t + "{}")
 	}
 	b.WriteString("}\n")
+	uses, err := databaseUses(dir)
+	if err != nil {
+		return nil, 0, err
+	}
+	if len(uses) > 0 {
+		b.WriteString("\nfunc init() {\n")
+		for _, use := range uses {
+			fmt.Fprintf(&b, "z0.RegisterDatabaseUse(%q)\n", use)
+		}
+		b.WriteString("}\n")
+	}
 	src, err = format.Source(b.Bytes())
 	return src, len(types), err
 }

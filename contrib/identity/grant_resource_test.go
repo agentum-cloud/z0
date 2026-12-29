@@ -14,6 +14,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -314,7 +315,7 @@ func TestUnconsentOfAnOlderGrantIdRevokesTheKeysRow(t *testing.T) {
 func appsOfActor(t *testing.T, m *Identity, actor string) (out []app) {
 	t.Helper()
 	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
-		out, e = m.grantsOf(tx.Context(), tx.SQL(), z0.Principal{Actor: actor, Kind: z0.KindPerson})
+		out, e = m.grantsOf(tx.Context(), platform.SQL(tx), z0.Principal{Actor: actor, Kind: z0.KindPerson})
 		return e
 	}); err != nil {
 		t.Fatal(err)

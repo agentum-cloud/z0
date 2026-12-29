@@ -31,11 +31,14 @@ func TestOwnerIDsIsTheNewestDeclaration(t *testing.T) {
 		do(func(tx model.Tx) (err error) { out, err = tx.OwnerIDs(); return err })
 		return out
 	}
-	declare := func(owners string) string {
+	declare := func(owners string, wantInserted, wantLast bool) string {
 		t.Helper()
 		id := model.NewID()
 		do(func(tx model.Tx) error {
-			_, _, err := tx.DeclareOwners(model.OwnerRow{ID: id, Owners: owners, OwnersKey: owners})
+			inserted, last, err := tx.DeclareOwners(model.OwnerRow{ID: id, Owners: owners, OwnersKey: owners})
+			if err == nil && (inserted != wantInserted || last != wantLast) {
+				t.Errorf("%s: inserted %t, newest %t, want %t, %t", owners, inserted, last, wantInserted, wantLast)
+			}
 			return err
 		})
 		return id
@@ -43,7 +46,7 @@ func TestOwnerIDsIsTheNewestDeclaration(t *testing.T) {
 	if got := ids(); got != "" {
 		t.Errorf("no declaration: %q, want none", got)
 	}
-	ann := declare(`["ann"]`)
+	ann := declare(`["ann"]`, true, true)
 	if got := ids(); got != `["ann"]` {
 		t.Errorf("one declaration: %q", got)
 	}
@@ -51,8 +54,9 @@ func TestOwnerIDsIsTheNewestDeclaration(t *testing.T) {
 	if got := ids(); got != `["id-ann"]` {
 		t.Errorf("after the resolve: %q", got)
 	}
-	declare(`["bob"]`)
-	declare(`["ann"]`) // declared before: no row
+	declare(`["bob"]`, true, true)
+	declare(`["bob"]`, false, true)
+	declare(`["ann"]`, false, false) // declared before: no row
 	if got := ids(); got != `["bob"]` {
 		t.Errorf("after bob, then ann again: %q, want bob's", got)
 	}

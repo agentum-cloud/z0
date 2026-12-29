@@ -187,7 +187,9 @@ func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	want := realm.Schemas[0]
+	return render(realm.Schemas[0], slices.ContainsFunc(extra, func(t model.Table) bool { return t.Name == model.OutboxTable.Name }), false)
+}
+func render(want *schema.Schema, outbox, qualified bool) (string, error) {
 	changes, err := postgres.DefaultDiff.SchemaDiff(schema.New("public"), want)
 	if err != nil {
 		return "", err
@@ -195,6 +197,9 @@ func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
 	deferExclusions(changes)
 	plan, err := postgres.DefaultPlan.PlanChanges(context.Background(), "", changes, func(o *migrate.PlanOptions) { // no "public". prefix, tables indented
 		no := ""
+		if qualified {
+			no = "public"
+		}
 		o.SchemaQualifier, o.Indent = &no, "  "
 	})
 	if err != nil {
@@ -205,8 +210,11 @@ func DDL(rs []model.Resource, extra ...model.Table) (string, error) {
 	for _, c := range slices.Concat(trigram(changes), plan.Changes) {
 		b.WriteString("\n" + c.Cmd + ";\n")
 	}
-	if slices.ContainsFunc(extra, func(t model.Table) bool { return t.Name == model.OutboxTable.Name }) { // the view of the outbox: Atlas plans tables only
+	if outbox { // the view of the outbox: Atlas plans tables only
 		for _, c := range outboxRaw() {
+			if qualified {
+				c.Cmd = strings.NewReplacer("VIEW outbox_messages", `VIEW "public"."outbox_messages"`, "FROM z0_outbox", `FROM "public"."z0_outbox"`, "ON z0_outbox ", `ON "public"."z0_outbox" `, "FUNCTION z0_outbox_revision", `FUNCTION "public"."z0_outbox_revision"`).Replace(c.Cmd)
+			}
 			b.WriteString("\n" + c.Cmd + ";\n")
 		}
 	}

@@ -114,7 +114,7 @@ func (tx *pgTx) EnqueueAll(ms []model.Message) error {
 			tags[i] = nullable(string(b))
 		}
 	}
-	_, err := tx.q.Exec(tx.ctx, outboxInsAll, ids, handlers, resources, recs, ops, versions, actors, ats, actions, rids, tags, ibs, kinds, vias)
+	_, err := tx.q.Exec(tx.ctx, tx.platformSQL(outboxInsAll), ids, handlers, resources, recs, ops, versions, actors, ats, actions, rids, tags, ibs, kinds, vias)
 	return err
 }
 

@@ -201,7 +201,7 @@ func mendTable(t *testing.T, pool *pgxpool.Pool, res string) {
 // forceVersions sets deleted_at of the version in force of res, past the triggers of the table.
 func forceVersions(t *testing.T, pool *pgxpool.Pool, res, at string) {
 	t.Helper()
-	if _, err := pool.Exec(context.Background(), `ALTER TABLE decision_versions DISABLE TRIGGER USER;
+	if _, err := platformtest.FixtureDB(t, pool).Exec(context.Background(), `ALTER TABLE decision_versions DISABLE TRIGGER USER;
 		UPDATE decision_versions v SET deleted_at = `+at+` FROM decisions d WHERE d.resource = '`+res+`' AND v.id = d.active_version_id;
 		ALTER TABLE decision_versions ENABLE TRIGGER USER`); err != nil {
 		t.Fatal(err)

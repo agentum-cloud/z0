@@ -13,7 +13,9 @@ z0.Run(schema.All, append([]z0.Option{audit.Plugin(audit.Of(schema.All))}, myOpt
 - the function `z0_audit()`;
 - one `AFTER INSERT OR UPDATE OR DELETE` row trigger for each stored resource of the list, but `audit` itself and the names in `off`.
   An edge may lead to a resource that is not in the list, a module's (`identity.User`);
-- the triggers of core's `decision` and `flow`. The other resources of core have none; add them to the list to keep their trail.
+- triggers for decisions and flows. Requests and votes keep their authors in the records themselves and have no trail triggers.
+
+For protected databases use `audit.BusinessSQL` for application triggers. The installer owns the triggers on platform tables.
 
 **To install it**, copy the file into the migration directory and run `migrate hash`, as for any hand-written file ([schema.md](schema.md), "Migrations and the check at start").
 The statements are idempotent: print it again when a resource is added, and keep the new file.
@@ -28,19 +30,31 @@ Without the triggers the application serves and writes, and its trail is empty. 
 - of a function `z0_audit()` that is missing, is another than this release prints, or is set to write into the `audits` of another schema than the application reads.
 
 More than three resources with one fault are one line, which names them all. The repair is the same for each: print `audit.SQL` again, with the resources that are named, and apply it as a migration.
-In what `z0 init` makes `go run ./z0/trail` prints those of `z0/schema`, and the lines after it in the `README.md` of the application apply it.
+If you write your own trail generator, import `slices`, `github.com/agentum-cloud/z0` and its `contrib/identity` and `contrib/settings` packages in `z0/trail/main.go`.
+Include only the modules you use. Skip a type already in `schema.All`, such as an extended user.
 
-**A trail that is of some resources alone** is said where the plugin is listed, with the arguments of `audit.SQL`: the same list, and the same names left out on purpose. The start is then silent of every other resource. An application that
-`z0 init` made with v0.9.0 or before has a trail of its own resources and none of the modules': it is warned of these until its `main.go` says so.
+```go
+records := slices.Clone(schema.All)
+for _, s := range []z0.Interface{identity.User{}, identity.OAuthClient{}, settings.Setting{}} {
+    if !slices.ContainsFunc(records, func(r z0.Interface) bool { return z0.ResourceName(r) == z0.ResourceName(s) }) {
+        records = append(records, s)
+    }
+}
+sql, err := audit.SQL(records)
+```
+
+Use `audit.BusinessSQL(records)` on separate logins. Run `go run ./z0/trail` and apply the output as a new migration.
+
+**A trail of some resources alone** takes the same arguments as `audit.SQL`. Startup and `check` also name missing triggers on the installed modules' people, clients and settings. A resource of your own called `user` has no special treatment.
 
 ```go
 audit.Plugin(audit.Of(schema.All, "note")) // the trail is of these resources, and notes are left out
 ```
 
-**To refuse the start in place of the warning**, add `audit.Required()`: the application then never starts without its whole trail.
+**To refuse the start when the declared trail is incomplete**, add `audit.Required()`.
 
-- It looks at the start alone. A trigger that somebody takes away later is found by the next start.
-- What `audit.Of` leaves out is no part of the trail, so it is silent of that.
+- Missing triggers for the three module resources above remain warnings, even with `Required`. Settings values stay out of the trail.
+- The start and `check` both inspect triggers. An explicit exclusion of a module resource above gives a warning.
 - A version that adds a field starts only after its migration of the trail. Apply that before the switch, as [Deploy](deploy.md#every-version-after-it) says.
 - A role with `session_replication_role = replica` runs no trigger of the application, and the start does not see it.
 
@@ -57,7 +71,7 @@ A warning is no proof that nothing was lost: a write that was made while a trigg
 | `record_version` | the `version` the record has after the write; the rows of one record are its versions 1, 2, 3 with no gap (a filter field) |
 | `op` | `create`, `update`, `patch`, `delete` or `restore` |
 | `action` | the name of the declared action, when the write was one |
-| `handler` | the handler the write was made as (`z0.AsHandler`, a delivery, a Hook's write inside it), when one |
+| `handler` | the handler or, for a Do as someone, the plugin name or `application`. A direct request leaves it empty |
 | `request_id` | the request the write was part of: a Do's writes, a Hook's writes and a delivery's writes share the id of the request that made them; a Do of its own has an id of its own |
 | `created_by`, `created_kind`, `created_via` | who wrote, as which kind, and through which agent: the settings `z0.actor`, `z0.kind` and `z0.via` ([schema.md](schema.md#the-actor-in-the-database)); none for a handler's write that has no actor |
 | `created_at` | the instant the write stamped on the record (`updated_at`, and `deleted_at` for a delete, which leaves `updated_at` as it was), so a row of the trail and its event carry the instant of the request; a write core did not announce has no stamp and takes the `now()` of the transaction, raised to one microsecond above the record's own `updated_at` (never more than one second past `now()`, for `updated_at` is a column a raw writer can set) so that its row never sorts before the row that stamped the record. The rows of one record are ordered by `record_version`, then `created_at` |
@@ -70,7 +84,7 @@ An activation leaves a row with `action` `activate` and `changes` `{"active_vers
 
 **A `Decimal` is a number here** (`150.00`), as PostgreSQL writes it into JSON, and a text in the API (`"150.00"`). A program that compares the two makes both the same first.
 
-The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md#what-an-event-holds)).
+A rule on audit rows can read `handler`. The original write still has the same `$request.handler` it had before. The outbox event carries the same `Kind` and `Via` ([outbox.md](outbox.md#what-an-event-holds)).
 
 ## Hidden fields
 
@@ -158,7 +172,6 @@ The rows are never edited: the resource is Immutable. `audit.SQL` takes the list
 - it erases the deleted ones older than `z0.data.erase_after@audit`. Both are 0, never, by default.
 
 **What an erase of a record masks.** The rows of a record are masked to names by the erase of that record: the trigger's DELETE branch keeps who and when, and writes one `erase` row.
-It also masks the key `input` of the trail of each approval request whose input core masked in that transaction.
 Core itself masks `approval_requests.input` and `flow_runs.input` in every erase, with or without this plugin ([schema](schema.md), "Erase"); the trigger masks only the trail.
 
 ## What it does not record

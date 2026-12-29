@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -78,14 +79,15 @@ func makeRoute(mod *atomic.Pointer[identity.Identity]) z0.Option {
 }
 
 type tokRig struct {
-	pool *pgxpool.Pool
-	m    *identity.Identity
-	app  *z0.App // the app of srv: app.Context is what a module's code outside a request gives to z0.Do
-	srv  *httptest.Server
-	hook atomic.Value // func(): runs after the Verifier accepted a token
-	kind atomic.Value // z0.Kind: when set, the Verifier lowers every token to it (an app's own wrapper that narrows a login)
-	edit atomic.Value // func(z0.Principal) z0.Principal: when set, the Verifier hands the Principal on through it (a verifier of another issuer)
-	say  func(bool)   // policyRig's: the grants' rows say yes or no
+	control *pgxpool.Pool
+	pool    *pgxpool.Pool
+	m       *identity.Identity
+	app     *z0.App // the app of srv: app.Context is what a module's code outside a request gives to z0.Do
+	srv     *httptest.Server
+	hook    atomic.Value // func(): runs after the Verifier accepted a token
+	kind    atomic.Value // z0.Kind: when set, the Verifier lowers every token to it (an app's own wrapper that narrows a login)
+	edit    atomic.Value // func(z0.Principal) z0.Principal: when set, the Verifier hands the Principal on through it (a verifier of another issuer)
+	say     func(bool)   // policyRig's: the grants' rows say yes or no
 	// foreign is a z0.Verifier tried when the module says the token is not its own (the Linked verifier of another provider: its ID token as a bearer)
 	foreign atomic.Value
 	// signupClient is the client_id of the one static client with the mode open that a rig with the provider (Config.Issuer) makes: its signup
@@ -720,7 +722,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 			// a provider: the rig's rows have the operator's rows for the AddClient below
 			r := newAppRig(t, func(c *identity.Config) { c.Issuer = "http://localhost" }, nil, nil)
 			ctx := context.Background()
-			if _, err := r.pool.Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
+			if _, err := platformtest.Migrator(t, r.pool).Exec(ctx, `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version bigint NOT NULL, created_at timestamptz NOT NULL, updated_at timestamptz NOT NULL,
 				created_by text, created_kind text, created_via text, updated_by text, deleted_at timestamptz, deleted_by text, key text NOT NULL, value text NOT NULL, status text NOT NULL);
 				CREATE UNIQUE INDEX setting_rows_key_key ON setting_rows (key) WHERE deleted_at IS NULL`); err != nil {
 				t.Fatal(err)
@@ -730,7 +732,7 @@ func TestStoredReuseGraceAboveTheCap(t *testing.T) {
 				t.Fatal(err)
 			}
 			app, err := identity.NewApp(append(r.m.Resources(), Note{}, SettingRow{}),
-				r.m.Plugin(), z0.WithPool(r.pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())) // the rows are in force: the first app of the database took the seed
+				r.m.Plugin(), platformtest.Pools(r.pool), withSettingsResource("setting_rows"), z0.WithAuth(resource, r.m.Verify, r.m.Issuer())) // the rows are in force: the first app of the database took the seed
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -789,7 +791,7 @@ func TestMintRefusesForeignClaims(t *testing.T) {
 		return z0.Principal{Actor: mallory, Scopes: []string{"api_keys:create", "api_keys:activate", "notes:read"}, Audience: []string{resource}, Kind: z0.KindPerson, // a person who has the scope, so the trigger's claim check is what refuses it
 			Claims: map[string]any{"token_kind": "access", "token_id": tokID, "auth_time": time.Now().Unix()}}, nil
 	}
-	app, err := identity.NewApp(append(r.m.Resources(), Note{}), r.m.Plugin(), z0.WithPool(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")) // the rows are in force: the rig's app took the seed
+	app, err := identity.NewApp(append(r.m.Resources(), Note{}), r.m.Plugin(), platformtest.Pools(r.pool), z0.WithAuth(resource, verify, r.m.Issuer(), "https://idp.example")) // the rows are in force: the rig's app took the seed
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -859,3 +861,37 @@ func TestAKeyWithoutTheUpdateScopeIsRefusedAChange(t *testing.T) {
 
 // (The 16 KiB cap of the body and the Location of the answer under a base path are core's now, with core's own tests; the two tests of the
 // module's route, TestMintBodyCap and TestMintLocationFollowsTheBasePath, are deleted with the route.)
+
+func TestDeletedKeyCannotAuthenticateOnEitherAudience(t *testing.T) {
+	t.Parallel()
+	r := newTokRig(t)
+	_, login := r.user(t, "ann@example.com")
+	access := s(login, "access_token")
+	mint := func(name string) map[string]any {
+		t.Helper()
+		return r.mint(t, access, `{"name":"`+name+`","kind":"agent","scopes":"notes:read notes:list","audience":"`+resource+` `+resource+`/mcp"}`, 201)
+	}
+	check := func(key map[string]any, want int) {
+		t.Helper()
+		token := s(key, "key")
+		const init = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"test","version":"1"}}}`
+		rest, _, _ := r.do(t, "GET", "/notes", token, "")
+		mcp, _, _ := r.do(t, "POST", "/mcp", token, init, "Accept", "application/json, text/event-stream")
+		if token == "" || rest != want || mcp != want {
+			t.Fatalf("%s: REST %d, MCP %d, want both %d", s(key, "name"), rest, mcp, want)
+		}
+	}
+	first, second := mint("first"), mint("second")
+	check(first, 200)
+	check(second, 200)
+	path := "/api_keys/" + s(first, "id")
+	_, _, h := r.do(t, "GET", path, access, "")
+	if c, _, _ := r.do(t, "DELETE", path, access, "", "If-Match", h.Get("ETag")); c != 204 {
+		t.Fatalf("delete: %d", c)
+	}
+	check(first, 401)
+	check(second, 200)
+	if c, doc, _ := r.do(t, "GET", path, access, "", "Accept", "application/vnd.z0+json"); c != 200 || doc["deleted_at"] == nil || doc["status"] != "active" {
+		t.Errorf("deleted record: %d, want the original activation status and deletion time", c)
+	}
+}

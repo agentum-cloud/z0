@@ -97,11 +97,17 @@ func apiKeyTable() string {
 // clientTable: the applications that sign people in are the deploy's (WithOwnClient), register themselves, or are made by an owner, who says who may
 // join through each. One that has to prove itself waits for a row of yours that lets somebody make its secret (clientSecretTable).
 func clientTable() string {
-	return table("oauth_client", "",
+	return table("oauth_client", `{"name":"live_client","value":{"count":{"resource":"oauth_client","where":{"field":"id","eq":{"ref":"$record.id"}}}}}`,
 		// the client of the pages and a registration, the check of a consent, the prune of the unused
 		allow("module-keeps-clients", byModule, does("create", "get", "delete")),
 		// who may join, and through what; a program of theirs may look too
 		allow("owners-read-clients", byOwner, does("get", "list")),
+		// Only owners in person can create API clients under this table. A registration has source dynamic.
+		`{"key":"people-find-assistants","when":{"all":[`+byPerson+`,`+direct+`,`+does("get", "list")+`,
+   {"field":"$input.live_client","eq":1},{"field":"kind_ceiling","eq":"agent"},{"field":"token_endpoint_auth_method","eq":"none"},
+   {"field":"pkce_required","eq":true},{"field":"trusted","eq":false},{"field":"actor_id","eq":null},
+   {"any":[{"field":"source","eq":"static"},{"all":[{"field":"source","eq":"api"},{"field":"created_kind","eq":"person"},{"field":"created_via","eq":null}]}]}
+  ]},"then":{"effect":"allow","fields":["name","client_id","redirect_uris","allowed_scopes"]}}`,
 		// in person, for it opens the way in to others; and none that goes past the question of a consent, stands for a person or acts by itself. An application
 		// that wants such a one has a row of its own for it, beside this
 		allow("owners-make-clients", does("create"), inPerson, `{"field":"trusted","eq":false}`, `{"field":"pkce_required","eq":true}`, `{"field":"kind_ceiling","ne":"person"}`,

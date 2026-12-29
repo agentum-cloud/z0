@@ -7,7 +7,7 @@ import type { Page } from '@playwright/test'
 import { ask, askAndApprove, button, call, change, newVersion, open, phoneOf, settled, title, toast, vote, yes } from './erp'
 import { FLOW_SCREENS, giveAddress, largerCompanies, loseTheAnswer, runOn, stoppedOrder, stoppedQuote } from './flows'
 import { lookAtAll } from './looks'
-import { choose, expect, onPhone, pressEveryControl, test } from './page'
+import { call as sessionCall, choose, expect, onPhone, pressEveryControl, test } from './page'
 
 const id = (path: string) => path.replace(/^.*\//, '')
 const main = (page: Page) => page.getByRole('main')
@@ -161,7 +161,17 @@ test('a version of a flow is put in force by two people, and the one before it a
   const bob = await phoneOf(browser)
   await open(bob, 'bob', '/approval_requests')
   await open(page, 'owner', next.path)
+  for (const width of [390, 1280]) {
+    await page.setViewportSize({ width, height: 844 })
+    await button(page, 'Check again').press('Enter')
+    await expect(page.getByRole('heading', { name: 'What this flow needs' })).toBeVisible()
+    await expect(main(page)).toContainText('the rules stay in force')
+  }
   await expect(change(page)).toContainText(/Enterprise.*Now.*the company size of the lead is above 50.*After.*above 100/)
+  const before = (await sessionCall(page, 'GET', next.flow)).body
+  const refused = await sessionCall(page, 'POST', `${next.flow}/activate`, { active_version_id: next.id }, Number(before['version']))
+  expect(refused.status).toBe(403)
+  expect((await sessionCall(page, 'GET', next.flow)).body['active_version_id']).toBe(before['active_version_id'])
   await askAndApprove(page, bob, await name(page), [/Enterprise.*Now.*the company size of the lead is above 50.*After.*above 100/, /B2b.*50 or less.*100 or less/])
   await page.reload()
   await button(page, 'Put in force…').click()

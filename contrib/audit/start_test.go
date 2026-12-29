@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -117,7 +118,7 @@ func TestTheStartNamesWhatTheTrailLacks(t *testing.T) {
 				t.Fatalf("the start is not refused, want %q", c.wants)
 			}
 			lines := strings.Split(err.Error(), "\n")
-			if len(lines) != len(c.wants)+1 || !strings.Contains(lines[len(lines)-1], "prints those of z0/schema") || strings.Contains(lines[len(lines)-1], "in main.go") != (c.opts == nil) {
+			if !strings.Contains(err.Error(), "audit.BusinessSQL") || len(lines) != len(c.wants)+1 || !strings.Contains(lines[len(lines)-1], "prints those of z0/schema") || strings.Contains(lines[len(lines)-1], "in main.go") != (c.opts == nil) {
 				t.Errorf("%d lines, want one for each of %q and the way: %v", len(lines), c.wants, err)
 			}
 			for i, want := range c.wants {
@@ -172,6 +173,17 @@ func TestTheStartWarnsOfATrailThatIsNotWhole(t *testing.T) {
 	if err := starts(t, pool); err != nil {
 		t.Fatal(err)
 	}
+	// An application's own user may be left out without a module warning.
+	type User struct{ Order }
+	if _, err := pool.Exec(t.Context(), "CREATE TABLE users (LIKE orders INCLUDING ALL)"); err != nil {
+		t.Fatal(err)
+	}
+	list := append(slices.Clone(own), User{})
+	app, err := z0.New(list, audit.Plugin(audit.Of(list, "user"), audit.Required()), z0.WithPool(pool), z0.WithKeyEncryptionKey(kekA))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app.Close()
 	if got := said(); len(got) != 0 {
 		t.Errorf("a trail that is whole: %q", got)
 	}

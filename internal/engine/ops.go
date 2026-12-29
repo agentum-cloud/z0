@@ -13,9 +13,9 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
-)
 
-import "github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/model"
+)
 
 // GetLive returns the record when it exists and is not deleted.
 func GetLive(tx model.Tx, resource, id string) (model.Record, bool, error) {
@@ -85,7 +85,7 @@ type setRows struct {
 // request of the write (Action, Old and New are set here); a Match that panics is a *MatchFailed. emit and commitAbsent enqueue them at once.
 func messages(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, move string, old, rec model.Record, by model.Stamp, req model.Request) ([]model.Message, error) {
 	id, _ := rec["id"].(string)
-	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Action: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.InternalFrom(ctx), Kind: by.Kind, Via: by.Via, Version: model.Version(rec), Actor: by.By, At: by.At}
+	e := model.Event{ID: model.NewID(), Resource: r.Name, RecordID: id, Op: op, Action: move, RequestID: model.RequestIDFrom(ctx), InternalBy: model.WrittenBy(ctx), Kind: by.Kind, Via: by.Via, Version: model.Version(rec), Actor: by.By, At: by.At}
 	req.Action, req.Old, req.New = move, old, rec
 	if op == model.OpDelete || op == model.OpErase {
 		req.New = nil
@@ -123,7 +123,8 @@ func (e *MatchFailed) Error() string {
 // resource of the handler's own plugin); an error of that Reader is the database's and is returned as it is, so that the Store may run the
 // write again.
 func match(ctx context.Context, tx model.Tx, r model.Resource, h model.OutboxHandler, req model.Request) (tags []string, err error) {
-	hr := &hookReader{rd: codeOf(tx, r.Peers, h.Name)} // the handler's code: it opens the Secrets of its own plugin's resources alone
+	hr := &hookReader{rd: codeOf(tx, r.Peers, h.Name)}
+	hr.rd.match = !h.Engine // a handler cannot use the control reader for business data
 	defer hr.done.Store(true)
 	defer func() {
 		if p := recover(); p != nil && hr.rd.dbErr == nil { // a panic after a failed read is the database's error, retried below: no line

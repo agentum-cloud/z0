@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // registrationSettings are the switches and the bounds of the two ways a client makes itself known: a dynamic registration (RFC 7591) and a Client
@@ -230,7 +231,7 @@ func (m *Identity) refreshClient(ctx context.Context, r *http.Request, id string
 // docOf reads, in tx, the live row of the document id ("" for none) and the database's clock, which every instant the handler writes into the row is
 // counted from: expires_at, stale_until and failed_at are compared with now(), and one clock orders them.
 func docOf(tx z0.Tx, id string) (row string, now time.Time, err error) {
-	err = tx.SQL().QueryRow(tx.Context(), `SELECT now(), coalesce((SELECT id::text FROM client_metadata WHERE url = $1 AND deleted_at IS NULL), '')`, id).Scan(&now, &row)
+	err = platform.SQL(tx).QueryRow(tx.Context(), `SELECT now(), coalesce((SELECT id::text FROM client_metadata WHERE url = $1 AND deleted_at IS NULL), '')`, id).Scan(&now, &row)
 	return row, now, err
 }
 
@@ -369,14 +370,14 @@ const oldestDocument = `DELETE FROM client_metadata WHERE id = (SELECT c.id FROM
 func (m *Identity) storeDocument(ctx context.Context, id string, changed func(pgx.Tx) (bool, error), store func(z0.Tx) error) error {
 	var marked bool
 	err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
-		revoke, err := changed(tx.SQL())
+		revoke, err := changed(platform.SQL(tx))
 		if marked = revoke; err != nil {
 			return err
 		}
 		if revoke {
 			// a document client has no row for an edge to cascade from: every token that carries its client_id ends here, a code a grant did not carry too
 			// Law: ClientMark.old_tokens_ended
-			if _, err = tx.SQL().Exec(ctx, raiseMark, id); err != nil {
+			if _, err = platform.SQL(tx).Exec(ctx, raiseMark, id); err != nil {
 				return err
 			}
 		}

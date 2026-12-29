@@ -22,6 +22,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // A grant is what a pair of tokens carries; the refresh token carries all of it, the access token may name fewer audiences.
@@ -232,15 +233,15 @@ func (m *Identity) issueLogin(dtx z0.Tx, user, hash string, amr []string, ttl ti
 	// Law: CredTx.cut_leaves_no_old_password_session
 	if hash != "" {
 		var held bool
-		if err = dtx.SQL().QueryRow(dtx.Context(), passwordHeld, user, hash).Scan(&held); err != nil || !held {
+		if err = platform.SQL(dtx).QueryRow(dtx.Context(), passwordHeld, user, hash).Scan(&held); err != nil || !held {
 			return "", "", cmp.Or(err, errCannotAct)
 		}
 	}
-	if challenge, err = m.pendingStep(dtx.Context(), dtx.SQL(), user, amr, "", ttl); err != nil || challenge != "" {
+	if challenge, err = m.pendingStep(dtx.Context(), platform.SQL(dtx), user, amr, "", ttl); err != nil || challenge != "" {
 		return challenge, "", err
 	}
 	if err = write(dtx, user, amr); errors.Is(err, errSessionRefused) {
-		enrol, err = m.enrolStep(dtx.Context(), dtx.SQL(), user, amr, "", err, ttl)
+		enrol, err = m.enrolStep(dtx.Context(), platform.SQL(dtx), user, amr, "", err, ttl)
 	}
 	return "", enrol, err
 }
@@ -251,7 +252,7 @@ func (m *Identity) issueLogin(dtx z0.Tx, user, hash string, amr []string, ttl ti
 // Law: SessionRecord.record_only_by_issue
 func (m *Identity) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, amr []string) error {
 	return func(dtx z0.Tx, actor string, amr []string) (e error) {
-		ctx, tx := dtx.Context(), dtx.SQL()
+		ctx, tx := dtx.Context(), platform.SQL(dtx)
 		if e = m.askSession(ctx, tx, personAsk(actor, amr)); e != nil {
 			return e
 		}
@@ -612,7 +613,7 @@ func (m *Identity) revokeKey(ctx context.Context, token, clientID string) (ended
 		var id string
 		var live bool
 		// a deleted key is found too (it is ended already: nothing changes); a pending key has no digest and is never found
-		switch e := tx.SQL().QueryRow(tx.Context(), `SELECT id::text, deleted_at IS NULL FROM api_keys WHERE digest = $1`, z0.DigestOf(token)).Scan(&id, &live); {
+		switch e := platform.SQL(tx).QueryRow(tx.Context(), `SELECT id::text, deleted_at IS NULL FROM api_keys WHERE digest = $1`, z0.DigestOf(token)).Scan(&id, &live); {
 		case errors.Is(e, pgx.ErrNoRows):
 			return nil
 		case e != nil:
@@ -706,7 +707,7 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 		step(s.name, func() (int64, error) { return m.pruneRows(ctx, s.query) })
 	}
 	// Law: Passkey.prune_invisible_run
-	step("passkey challenges", func() (int64, error) { return m.pruneRows(ctx, challengesToPrune, z0.ReadCommittedTx()) })
+	step("passkey challenges", func() (int64, error) { return m.pruneRows(ctx, challengesToPrune, readCommittedTx()) })
 	step("codes", func() (int64, error) { return m.pruneCodes(ctx) })
 	step("keys", func() (int64, error) { return m.pruneKeys(ctx) })
 	step("links", func() (int64, error) { return m.pruneLinks(ctx) })
@@ -726,7 +727,7 @@ func (m *Identity) prune(ctx context.Context) (total int64, err error) {
 }
 
 // challengesToPrune is one chunk of the prune of the passkey ceremonies' challenges past their end, never answered: each spend checks its own
-// expires_at > now() already, so a pruned row is one no ceremony could spend. It runs at READ COMMITTED (z0.ReadCommittedTx), alone in its transaction,
+// expires_at > now() already, so a pruned row is one no ceremony could spend. It runs at READ COMMITTED (readCommittedTx), alone in its transaction,
 // with the database's now(), as the options' insert is. Anomaly ruled out: none that SERIALIZABLE would; its read decides no write but its own
 // delete of the rows it read, and no statement moves expires_at. What SERIALIZABLE cost: a predicate read over the table, tracked by SSI beside every
 // spend and every insert. A spend deletes the row it judges, so a chunk and a spend of one row are a write-write pair PostgreSQL orders at every
@@ -744,7 +745,7 @@ func (m *Identity) pruneRows(ctx context.Context, q string, opts ...z0.TxOption)
 	opts = append(opts, z0.RetryFor(pruneBudget))
 	for {
 		var k int64
-		if err = z0.Serializable(ctx, m.pool, func(tx pgx.Tx) error {
+		if err = runTransaction(ctx, m.pool, func(tx pgx.Tx) error {
 			tag, e := tx.Exec(ctx, q, size)
 			k = tag.RowsAffected()
 			return e
@@ -850,7 +851,7 @@ const idsPerSet = 200
 // deletePicked deletes, in tx, through the engine's set delete, the records of resource whose ids the query pick (the module's own predicate) reads in
 // the same snapshot, and says how many.
 func deletePicked(tx z0.Tx, resource, pick string, args ...any) (n int64, err error) {
-	rows, err := tx.SQL().Query(tx.Context(), pick, args...)
+	rows, err := platform.SQL(tx).Query(tx.Context(), pick, args...)
 	if err != nil {
 		return 0, err
 	}

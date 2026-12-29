@@ -18,6 +18,7 @@ import (
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity/internal/webauthn"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The pages with which a person looks after their passkeys and recovery codes, from the account. As those of forms.go, each does what a route of the API does,
@@ -280,7 +281,7 @@ func (m *Identity) mayWrite(r *http.Request, dtx z0.Tx, p z0.Principal, id strin
 		return noSuchPasskey, nil
 	}
 	req.Resource, req.Old = "passkey", map[string]any{"id": id}
-	err = m.askIn(r.Context(), dtx.SQL(), req, p)
+	err = m.askIn(r.Context(), platform.SQL(dtx), req, p)
 	switch {
 	case err == nil:
 		return nil, nil
@@ -407,7 +408,7 @@ func (m *Identity) removePasskey(w http.ResponseWriter, r *http.Request, p z0.Pr
 	c := caller{id: p.Actor, tokenID: tokenID}
 	// (needFresh is credentialOK's here, after the rows, as at the route)
 	if done, _ := m.callerTx(w, r, c, false, "the passkey could not be removed", z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
-		if err := lockUser(r.Context(), dtx.SQL(), c.id); err != nil {
+		if err := lockUser(r.Context(), platform.SQL(dtx), c.id); err != nil {
 			return nil, err
 		}
 		if no, err := m.mayWrite(r, dtx, p, id, z0.Request{Op: z0.OpDelete}); no != nil || err != nil {
@@ -421,7 +422,7 @@ func (m *Identity) removePasskey(w http.ResponseWriter, r *http.Request, p z0.Pr
 			return nil, err
 		}
 		var email string
-		if err := dtx.SQL().QueryRow(r.Context(), `SELECT email FROM users WHERE id = $1`, c.id).Scan(&email); err != nil {
+		if err := platform.SQL(dtx).QueryRow(r.Context(), `SELECT email FROM users WHERE id = $1`, c.id).Scan(&email); err != nil {
 			return nil, err
 		}
 		return nil, m.notice(dtx, Message{To: email, Purpose: PurposeFactorRemoved, Locale: locale(r)})

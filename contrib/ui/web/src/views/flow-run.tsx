@@ -15,6 +15,7 @@ import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { WaitsFor, timeText } from '../components/waits'
 import { t } from '../i18n'
+import { titleOfRule } from '../logic/facts'
 import { cn } from '../lib/cn'
 import { useIsMobile } from '../lib/use-mobile'
 import type { Action } from '../logic/actions'
@@ -33,7 +34,7 @@ import { runnerOf } from '../logic/run'
 import { type IdPart, isObject, phrase, plain } from '../logic/words'
 import { type Control, type Doc, type WriteMethod, isWrite } from '../sdk'
 import { Gone } from './Record'
-import { Loading, Page, type ViewProps, titleOfRule } from './rule'
+import { Loading, Page, type ViewProps } from './rule'
 
 const NONE: readonly never[] = []
 

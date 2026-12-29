@@ -125,7 +125,7 @@ table of its own resource, for the same actor ([reference](policy-reference.md#w
 
 ## Approvals
 
-A write that needs another actor's approval is a deny row over a count of votes. An `approval_request` names one operation, its record
+A deny row can require votes. An `approval_request` names one operation, its record
 and its input; an `approval` is a vote on it. A run cites the request with the header `Approval-Request: <id>`; core checks that it is open and
 is this write, binds it as `$request.approval_request`, and marks it `used` when the write commits. The four-eyes rows on `activate` of a
 `decision`:

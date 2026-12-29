@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The second factors of a person: a TOTP authenticator here, the passkeys in passkey.go, and one set of recovery codes for the person, whatever the factors
@@ -72,7 +73,7 @@ func (m *Identity) callerTell(w http.ResponseWriter, r *http.Request, c caller, 
 	var no *factorNo
 	err := m.tellDo(r.Context(), auth, func(dtx z0.Tx, tell func(Message) error) error {
 		gone, stale, no = false, false, nil
-		t, found, err := tokenOf(r.Context(), dtx.SQL(), c.tokenID, c.id, m.idle(r.Context()))
+		t, found, err := tokenOf(r.Context(), platform.SQL(dtx), c.tokenID, c.id, m.idle(r.Context()))
 		switch {
 		case err != nil:
 			return err
@@ -166,17 +167,17 @@ func (m *Identity) mfaEnrol(w http.ResponseWriter, r *http.Request) {
 	secret := make([]byte, totpBytes)
 	_, _ = rand.Read(secret) // never fails (Go 1.24)
 	if done, _ := m.callerTx(w, r, c, true, factorWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (*factorNo, error) {
-		if err := lockUser(r.Context(), dtx.SQL(), c.id); err != nil {
+		if err := lockUser(r.Context(), platform.SQL(dtx), c.id); err != nil {
 			return nil, err
 		}
 		var on bool // an authenticator on is no enrolment at all, whoever asks
-		if err := dtx.SQL().QueryRow(r.Context(), `SELECT identity.totp_on($1)`, c.id).Scan(&on); err != nil || on {
+		if err := platform.SQL(dtx).QueryRow(r.Context(), `SELECT identity.totp_on($1)`, c.id).Scan(&on); err != nil || on {
 			return authenticatorEnabled, err
 		}
 		if no, err := credentialOK(dtx, c, p, t); no != nil || err != nil {
 			return no, err
 		}
-		switch err := unverified(r.Context(), dtx.SQL(), c.id); {
+		switch err := unverified(r.Context(), platform.SQL(dtx), c.id); {
 		case errors.Is(err, errUnverified):
 			return verifiedRequired, nil
 		case err != nil:
@@ -204,7 +205,7 @@ func (m *Identity) mfaEnrol(w http.ResponseWriter, r *http.Request) {
 // Law: ResetFactors.others_codes_stay
 func newSet(dtx z0.Tx, user, email, loc string, tell func(Message) error) (shown []string, err error) {
 	shown, digests := newRecovery()
-	replaced, err := replaceRecovery(dtx.Context(), dtx.SQL(), user, digests)
+	replaced, err := replaceRecovery(dtx.Context(), platform.SQL(dtx), user, digests)
 	if err != nil {
 		return nil, err
 	}
@@ -223,7 +224,7 @@ func newSet(dtx z0.Tx, user, email, loc string, tell func(Message) error) (shown
 // Law: ResetFactors.first_brings
 func firstCodes(dtx z0.Tx, user, email, loc string, tell func(Message) error) (shown []string, err error) {
 	var left bool
-	if err = dtx.SQL().QueryRow(dtx.Context(), `SELECT EXISTS (SELECT 1 FROM recovery WHERE user_id = $1 AND used_at IS NULL AND deleted_at IS NULL)`, user).Scan(&left); err != nil || left {
+	if err = platform.SQL(dtx).QueryRow(dtx.Context(), `SELECT EXISTS (SELECT 1 FROM recovery WHERE user_id = $1 AND used_at IS NULL AND deleted_at IS NULL)`, user).Scan(&left); err != nil || left {
 		return []string{}, err
 	}
 	return newSet(dtx, user, email, loc, tell)
@@ -262,11 +263,11 @@ func replaceRecovery(ctx context.Context, tx pgx.Tx, userID string, digests []st
 // /users/{id}/enrol_authenticator). applied is false when the authenticator is on (identity.totp_on), or the user cannot act.
 func pendingFactor(dtx z0.Tx, user string, secret []byte, challenge string, at, until time.Time) (applied bool, err error) {
 	id := newUUID()
-	sealed, err := dtx.Seal("mfa", "secret", id, base64.StdEncoding.EncodeToString(secret))
+	sealed, err := platform.Seal(dtx, "mfa", "secret", id, base64.StdEncoding.EncodeToString(secret))
 	if err != nil {
 		return false, err
 	}
-	tag, err := dtx.SQL().Exec(dtx.Context(), `INSERT INTO mfa AS f (id, user_id, secret, challenge, created_at, pending_until) SELECT $1, $2, $3, $4, $5, $6 WHERE identity.can_login($2::uuid)
+	tag, err := platform.SQL(dtx).Exec(dtx.Context(), `INSERT INTO mfa AS f (id, user_id, secret, challenge, created_at, pending_until) SELECT $1, $2, $3, $4, $5, $6 WHERE identity.can_login($2::uuid)
 		ON CONFLICT (user_id) DO UPDATE SET id = excluded.id, secret = excluded.secret, last_step = 0, created_at = excluded.created_at, pending_until = excluded.pending_until,
 		  challenge = excluded.challenge, failures = 0, failed_at = NULL, locked_until = NULL, confirmed_at = NULL, version = f.version + 1, updated_at = now()
 		WHERE NOT identity.totp_on(f.user_id)`, id, user, sealed, orNull(challenge), at, until)
@@ -291,7 +292,7 @@ const confirmSQL = `UPDATE mfa f SET last_step = $2, confirmed_at = $3 WHERE use
 // Law: IdentityPredicates.factor_column_exact
 // The control, a confirm stamped below the cut: IdentityPredicates.lagging_confirm_splits.
 func (m *Identity) confirmFactor(ctx context.Context, dtx z0.Tx, user string, step int64, loc string, tell func(Message) error) (email string, codes []string, found bool, err error) {
-	err = dtx.SQL().QueryRow(ctx, confirmSQL, user, step, z0.At(dtx.Context())).Scan(&email)
+	err = platform.SQL(dtx).QueryRow(ctx, confirmSQL, user, step, z0.At(dtx.Context())).Scan(&email)
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return "", nil, false, nil
@@ -321,7 +322,7 @@ type judged struct {
 // step and nothing else: no route takes one without a first factor or a login before it.
 // Law: ResetFactors.code_after_first
 func (m *Identity) secondFactor(ctx context.Context, dtx z0.Tx, userID, code, recovery string) (judged, error) {
-	tx := dtx.SQL()
+	tx := platform.SQL(dtx)
 	if recovery != "" {
 		s := typedRecovery.Replace(strings.ToUpper(recovery))
 		if len(s) != recoveryChars {
@@ -406,7 +407,7 @@ func logLocked(userID string, j judged) {
 func (m *Identity) matchFactor(ctx context.Context, dtx z0.Tx, userID, code, where string, args ...any) (step int64, ok, opened bool, err error) {
 	var id, sealed string
 	var now int64
-	err = dtx.SQL().QueryRow(ctx, `SELECT id::text, secret, `+totpStepSQL+` FROM mfa WHERE user_id = $1 AND `+where, append([]any{userID}, args...)...).Scan(&id, &sealed, &now) // #nosec G202 -- constants only
+	err = platform.SQL(dtx).QueryRow(ctx, `SELECT id::text, secret, `+totpStepSQL+` FROM mfa WHERE user_id = $1 AND `+where, append([]any{userID}, args...)...).Scan(&id, &sealed, &now) // #nosec G202 -- constants only
 	switch {
 	case errors.Is(err, pgx.ErrNoRows):
 		return 0, false, false, nil
@@ -426,7 +427,7 @@ func (m *Identity) matchFactor(ctx context.Context, dtx z0.Tx, userID, code, whe
 // as the module's handler: a value moved from another row, or sealed under another key, does not open.
 // Law: Sealed.moved_row_refused
 func openSecret(dtx z0.Tx, id, sealed string) ([]byte, error) {
-	s, err := dtx.Open("mfa", "secret", id, sealed)
+	s, err := platform.Open(dtx, "mfa", "secret", id, sealed)
 	if err != nil {
 		return nil, err
 	}
@@ -454,7 +455,7 @@ func (m *Identity) mfaConfirm(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	c := caller{id: p.Actor, tokenID: tokenID}
 	confirmed, refused := m.callerTell(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, t tokenRow, tell func(Message) error) (*factorNo, error) {
-		if err := lockUser(ctx, dtx.SQL(), p.Actor); err != nil {
+		if err := lockUser(ctx, platform.SQL(dtx), p.Actor); err != nil {
 			return nil, err
 		}
 		if no, err := credentialOK(dtx, c, p, t); no != nil || err != nil {
@@ -512,7 +513,7 @@ func (m *Identity) newCodes(w http.ResponseWriter, r *http.Request, p z0.Princip
 	}
 	var shown []string
 	if done, _ := m.callerTx(w, r, c, true, factorWhat, z0.AsHandlerFor(m.self, p), func(dtx z0.Tx, t tokenRow) (_ *factorNo, err error) {
-		tx := dtx.SQL()
+		tx := platform.SQL(dtx)
 		if err := lockUser(r.Context(), tx, c.id); err != nil {
 			return nil, err
 		}
@@ -564,7 +565,7 @@ func (m *Identity) mfaRemove(w http.ResponseWriter, r *http.Request) {
 	var judgment *judged
 
 	removed, refused := m.callerTell(w, r, c, true, factorWhat, z0.AsHandler(m.self), func(dtx z0.Tx, t tokenRow, tell func(Message) error) (*factorNo, error) { //mutant:equivalent negate-bool credentialOK below reads the same token row's freshness in this transaction and answers the same step-up, before any write
-		tx := dtx.SQL()
+		tx := platform.SQL(dtx)
 		judgment = nil
 		if err := lockUser(ctx, tx, c.id); err != nil {
 			return nil, err

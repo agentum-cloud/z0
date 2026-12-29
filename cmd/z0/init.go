@@ -44,6 +44,7 @@ var written = []struct {
 }{
 	{"main.go", "main.go", 0o644},
 	{"deploy.go", "deploy.go", 0o644},
+	{"platform_test.go", "platform_test.go", 0o644},
 	{"z0/schema/invoice.go", "invoice.go", 0o644},
 	{"z0/trail/main.go", "trail.go", 0o644},
 	{"compose.yaml", "compose.yaml", 0o644},
@@ -135,7 +136,7 @@ func (s starter) create(ctx context.Context) (err error) {
 		return refusal(fmt.Sprintf("--module %s: go.mod says %s", s.module, module))
 	}
 	key, password := randomHex(32), randomHex(16)
-	values := map[string]string{"Name": name, "Title": title(name), "Module": module, "Owner": owner, "Key": key, "Password": password, "Suffix": randomHex(2),
+	values := map[string]string{"Name": name, "Title": title(name), "Module": module, "Owner": owner, "Key": key, "Password": password, "Business": randomHex(32), "Control": randomHex(32), "Migrator": randomHex(32), "Suffix": randomHex(2),
 		"Golang": goImage, "Postgres": postgresImage, "Mailpit": mailpitImage, "Docs": docsOf(debug.Module{})}
 	if info, ok := debug.ReadBuildInfo(); ok {
 		values["Docs"] = docsOf(info.Main)
@@ -189,7 +190,7 @@ func (s starter) migrate(ctx context.Context, dir, key string) error {
 	}
 	ask := func(exe string, args ...string) ([]byte, error) {
 		c := exec.CommandContext(ctx, exe, args...) // #nosec G204 -- the program built a line ago
-		c.Dir, c.Env = dir, append(os.Environ(), "PUBLIC_URL=http://localhost:8080", "APP_KEK="+key, "SMTP_URL=smtp://localhost", "MAIL_FROM=noreply@example.test")
+		c.Dir, c.Env = dir, append(os.Environ(), "Z0_PROTECTED=1", "PUBLIC_URL=http://localhost:8080", "APP_KEK="+key, "SMTP_URL=smtp://localhost", "MAIL_FROM=noreply@example.test")
 		var said bytes.Buffer
 		c.Stderr = &said
 		out, err := c.Output()

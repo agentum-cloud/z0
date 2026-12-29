@@ -215,6 +215,19 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
 - The schema of a definition is the entry `z0_flow_definition` of `components/schemas` in `/openapi.json`, and under `$defs` of the
   `input_schema` of a row of `/catalogue.json`; its conditions refer to `z0_condition`. The `definition` field links it.
 
+## What a version needs
+
+Follow the `requirements` control of a saved version. `POST /flow_versions/{id}/requirements` takes `{}` and needs
+`flow_versions:requirements` and read access to that version. It saves nothing. In the SDK use `hm.requirements(control)`.
+Each entry in `requirements` gives a phase, operation, resource, fields, verdict and reason where visible.
+
+The account is the flow's own. A date scan needs list and get before the run. `allowed` means the current rule admits the operation
+for every record in the starting state of that step. A reference adds a get and a cascade adds child deletes. Hooks and reserved operations can leave the answer unknown. `denied` means it refuses it. Treat `unknown` as a question to check, including conditions, membership and hidden information.
+The report grants nothing. A scheduled next time, where given, is a projection.
+
+Review the rule and the flow separately. If only the rule changed, it already applies to older runs.
+Read both active version ids again. To go back, review and activate the earlier rule. Completed effects remain.
+
 ## A run
 
 A write that matches the trigger of a version in force makes one run of it. The key is the event and the version, so a second delivery makes none.

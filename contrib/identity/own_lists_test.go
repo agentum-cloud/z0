@@ -56,6 +56,20 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 	if !strings.Contains(page, "Zebra Tool") || !strings.Contains(page, apiRes) || !strings.Contains(page, mcp) || strings.Contains(page, "00000000-0000-4000-8000-0000000000b0") {
 		t.Errorf("the page of the person with a get row for the client:\n%s", page)
 	}
+	exec(t, pool, `UPDATE oauth_clients SET source='api',created_kind='person',created_by=$1 WHERE client_id=$2`, uid, c.id)
+	if page = a.do("GET", "/account", nil).Body.String(); !strings.Contains(page, "nobody has checked who made it") {
+		t.Error("no warning beside the name of a client made by a non-owner")
+	}
+	m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
+		if req.Resource == "oauth_client" && len(req.RequireFields) == 1 && req.RequireFields[0] == "name" {
+			return nil
+		}
+		return allowed(ctx, req, p)
+	}
+	m.alsoIn()
+	if page := a.do("GET", "/account", nil).Body.String(); !strings.Contains(page, "Zebra Tool") || !strings.Contains(page, "nobody has checked who made it") {
+		t.Error("a client with its name visible and source hidden needs a warning")
+	}
 	m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
 		if req.Resource == "oauth_client" {
 			return z0.ErrForbidden
@@ -63,7 +77,7 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 		return allowed(ctx, req, p)
 	}
 	m.alsoIn()
-	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, apiRes) {
+	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, "You may not see which assistants are approved") || !strings.Contains(page, apiRes) {
 		t.Errorf("the page with no get row for the client shows its name or loses the grant:\n%s", page)
 	}
 	var hidden string

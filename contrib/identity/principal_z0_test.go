@@ -6,6 +6,7 @@ package identity_test
 import (
 	"context"
 	"errors"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"io"
 	"net/http"
 	"strings"
@@ -29,7 +30,11 @@ func (r *tokRig) rotate(t *testing.T, refresh string) map[string]any {
 
 func (r *tokRig) exec(t *testing.T, q string, args ...any) {
 	t.Helper()
-	if _, err := r.pool.Exec(context.Background(), q, args...); err != nil {
+	pool := r.pool
+	if strings.Contains(q, "ALTER ") || strings.Contains(q, "CREATE ") || strings.Contains(q, "DROP ") {
+		pool = platformtest.Migrator(t, pool)
+	}
+	if _, err := pool.Exec(context.Background(), q, args...); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -5,13 +5,18 @@ package z0
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 
+	dec "github.com/agentum-cloud/z0/internal/decision"
+
+	"github.com/agentum-cloud/z0/internal/duties"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/migrate"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -20,10 +25,27 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
+// RegisterDatabaseUse records a reason from schemas_gen.go for check, even
+// in a binary deployed without its source tree. It grants nothing.
+func RegisterDatabaseUse(use string) {
+	databaseMu.Lock()
+	defer databaseMu.Unlock()
+	databaseNotes = append(databaseNotes, use)
+}
+
+var databaseMu sync.Mutex
+var databaseNotes []string
+
 // checkCommand runs `check`: it reads the database of DATABASE_URL and says what the start of this program would break in it, one line on stdout for each
 // thing. It is 1 with one, 0 with none or for a new database, and 2 whenever it could not look, whatever the reason: a 0 is never a guess. What a migration has yet
 // to change is a note beside it and no part of the exit code: a release asks before its migration too. So is what no person wrote ([config.besides]).
 func checkCommand(ctx context.Context, schemas []Interface, getenv func(string) string, stdout, stderr io.Writer, c config) int {
+	databaseMu.Lock()
+	notes := slices.Clone(databaseNotes)
+	databaseMu.Unlock()
+	for _, use := range notes {
+		_, _ = fmt.Fprintln(stdout, "z0: check: database:", oneLine(use))
+	}
 	found, note, beside, isNew, err := c.look(ctx, schemas, getenv)
 	switch {
 	case err != nil:
@@ -31,7 +53,6 @@ func checkCommand(ctx context.Context, schemas []Interface, getenv func(string) 
 		return 2
 	case isNew:
 		_, _ = fmt.Fprintln(stdout, "z0: check: a new database: no table of z0 is in it")
-		return 0
 	case len(found) == 0 && note == "":
 		_, _ = fmt.Fprintln(stdout, "z0: check: this program fits the tables, and every rule and flow in force")
 	case len(found) == 0:
@@ -189,13 +210,42 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 		return nil, "", nil, false, withoutAddress(err)
 	}
 	defer closePool()
-	var tables []string
-	for _, r := range rs {
-		tables = append(tables, r.Plural)
+	ctl, end, err := databasePair(ctx, pool, getenv, *c)
+	if err != nil {
+		if _, ok := errors.AsType[*pgconn.ConnectError](err); ok {
+			return nil, "", nil, false, withoutAddress(err)
+		}
+		msg, protected := strings.CutPrefix(err.Error(), "protected database: ")
+		var mode []string
+		if protected {
+			mode = []string{"protected database"}
+		}
+		for line := range strings.SplitSeq("database configuration: "+msg, "\n") {
+			if strings.HasPrefix(line, "extra read right: ") || strings.HasPrefix(line, "ADMIN only: ") {
+				mode = append(mode, line)
+			} else {
+				found = append(found, line)
+			}
+		}
+		return found, "", mode, false, nil
 	}
-	st, err := postgres.ReadRules(ctx, pool, tables)
+	defer end()
+	mode := singleLogin
+	var bound map[string]string
+	if ctl != nil {
+		mode = "protected database"
+		bound, err = postgres.PlatformFlows(ctx, pool)
+		if err != nil {
+			return nil, "", nil, false, withoutAddress(err)
+		}
+	}
+	st, extra, notes, err := c.checkStorage(ctx, pool, rs, ctl != nil)
 	if err != nil || st.New {
-		return nil, "", nil, st.New && err == nil, withoutAddress(err)
+		return extra, "", append([]string{mode}, notes...), st.New && err == nil, withoutAddress(err)
+	}
+	if ctl != nil {
+		st.Flows = c.judge.BoundFlows(bound)
+		extra = append(extra, closedListFaults(&st)...)
 	}
 	warn, err := schemaEnv(getenv)
 	if err != nil {
@@ -237,7 +287,8 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 	if beside, err = c.besides(&st); err != nil {
 		return nil, "", nil, false, err
 	}
-	return found, c.tables(ctx, pool, rs, warn), append(warnings, beside...), false, nil // the tables last, so that no trouble with the tables is in the way of the rules
+	beside = append(append(notes, warnings...), beside...)
+	return append(found, extra...), c.tables(ctx, pool, rs, warn), append([]string{mode}, beside...), false, nil // the tables last, so that no trouble with the tables is in the way of the rules
 }
 
 // environment is what serve refuses of its variables before it opens the database or a port, by the functions serve asks.
@@ -280,4 +331,43 @@ func oneLine(s string) string {
 		}
 	}
 	return b.String()
+}
+
+// Law: Duties.closed_lists
+func closedListFaults(st *model.StoredRules) (extra []string) {
+	for _, d := range st.Decisions {
+		if v := st.Versions[fmt.Sprint(d["active_version_id"])]; v != nil {
+			raw, _ := json.Marshal(v["table"])
+			if e := dec.ClosedLists(fmt.Sprint(d["resource"]), raw); e != nil {
+				extra = append(extra, fmt.Sprintf("rule %v: %v", d["name"], e))
+			}
+		}
+	}
+	return extra
+}
+
+func (c *config) checkStorage(ctx context.Context, pool *pgxpool.Pool, rs []model.Resource, protected bool) (st model.StoredRules, faults, notes []string, err error) {
+	var tables, business []string
+	for _, r := range rs {
+		tables = append(tables, r.Plural)
+		if !r.Unstored && !duties.Closed(r.Plural) {
+			business = append(business, r.Plural)
+		}
+	}
+	if protected {
+		faults, notes, err = duties.Business(ctx, pool, business)
+		if err != nil {
+			return
+		}
+	}
+	st, err = postgres.ReadRules(ctx, pool, tables)
+	if err != nil || st.New {
+		return
+	}
+	trail, e := c.checkTrail(pool)
+	if e != nil {
+		faults = append(faults, "audit: "+e.Error())
+	}
+	notes = append(notes, trail...)
+	return
 }

@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
 	"github.com/agentum-cloud/z0/contrib/identity"
@@ -37,6 +38,7 @@ const settingRowsDDL = `CREATE TABLE setting_rows (id uuid PRIMARY KEY, version 
 
 // rigSpec is what a test chooses of the rig. The zero value is the module with no provider, the mail plugin off, and the module's declared scopes.
 type rigSpec struct {
+	tune func(*pgxpool.Config)
 	tr   pgx.QueryTracer // the statements of the pool, seen by a tracer (nil: none)
 	edit func(*identity.Config)
 	send mail.Transport // the mail plugin's Transport (nil: no mail plugin)
@@ -140,9 +142,27 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 		schemas = append(schemas, SettingRow{})
 		app = append([]z0.Option{withSettingsResource("setting_rows")}, app...)
 	}
-	pool := identity.NewDB(t, sp.tr, ddl) // the tables of the rig are in the template of the list
+	var pool, control *pgxpool.Pool
+	var pools z0.Option
+	if platformtest.Protected() {
+		schema, err := os.ReadFile("testdata/schema.sql")
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, c := platformtest.Split(t, string(schema)+";"+ddl, func(cfg *pgxpool.Config) {
+			cfg.MaxConns = 12
+			cfg.ConnConfig.Tracer = sp.tr
+			if sp.tune != nil {
+				sp.tune(cfg)
+			}
+		})
+		pool, control, pools = b, c, z0.WithPools(b, c)
+	} else {
+		pool = identity.NewDBWith(t, sp.tr, sp.tune, ddl)
+	} // the tables of the rig are in the template of the list
 	if sp.lag != "" {
 		pool = identity.HostAhead(t, pool, sp.lag)
+		pools = platformtest.Pools(pool)
 	}
 	for k, v := range sp.stored {
 		if _, err := pool.Exec(ctx, `INSERT INTO setting_rows (id, version, created_at, updated_at, key, value, status) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2, 'active')`, k, v); err != nil {
@@ -168,7 +188,7 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 	if sp.module != nil {
 		sp.module(m)
 	}
-	r := &tokRig{pool: pool, m: m}
+	r := &tokRig{pool: pool, control: control, m: m}
 	if cfg.Issuer != "" {
 		addModeClient(t, pool, rigClientID, "open")
 		r.signupClient = rigClientID
@@ -189,7 +209,10 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 		}
 		return p, err
 	}
-	all := append([]z0.Option{m.Plugin(), z0.WithPool(pool), z0.WithAuth(resource, withOwner(verify), m.Issuer()), platformtest.Fixture([]byte(identity.RigSeed(m, nil, noteTable)))}, app...)
+	if pools == nil {
+		pools = z0.WithPool(pool)
+	}
+	all := append([]z0.Option{m.Plugin(), pools, z0.WithAuth(resource, withOwner(verify), m.Issuer()), platformtest.Fixture([]byte(identity.RigSeed(m, nil, noteTable)))}, app...)
 	all = append(all, mailOptions(sp.send)...)
 	resources := m.Resources()
 	if sp.resources != nil {
@@ -209,4 +232,44 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 	r.srv = httptest.NewServer(a)
 	identity.AtEnd(t, r.srv.Close)
 	return r
+}
+
+// A name is free to change while a run still belongs to the original flow.
+// Law: FirstRules.resolves
+//
+//testhygiene:serial sets the process environment to select the protected rig
+func TestPlatformFlowNameIsNotOwnership(t *testing.T) {
+	t.Setenv("Z0_TEST_PROTECTED", "1") //testhygiene:ok the test exercises the protected installation
+	r := newInviteRig(t, true)
+	id, token := r.invite(t, "pending@example.com")
+	ctx := t.Context()
+	var flow string
+	if err := r.pool.QueryRow(ctx, `SELECT flow_id::text FROM public.z0_platform_flows WHERE slot='identity_invitation'`).Scan(&flow); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := r.control.Exec(ctx, `BEGIN; SET LOCAL search_path=pg_catalog;
+ UPDATE "public"."flows" SET name='renamed' WHERE name='identity_invitation';
+ INSERT INTO "public"."flows"(id,version,created_at,updated_at,name) VALUES(gen_random_uuid(),1,now(),now(),'identity_invitation'); COMMIT`); err != nil {
+		t.Fatal(err)
+	}
+	d := deployRig{tokRig: r.tokRig, mails: r.mails}
+	for range 2 {
+		r.srv.Close()
+		r.app.Close()
+		next, err := d.launch(t)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.tokRig = next
+		if state, hashed := r.state(t, id); state != "pending" || !hashed {
+			t.Fatal("lost pending invitation")
+		}
+		var kept bool
+		if err = r.pool.QueryRow(ctx, `SELECT EXISTS(SELECT FROM z0_platform_flows b JOIN flows f ON f.id=b.flow_id WHERE b.slot='identity_invitation' AND f.name='renamed' AND f.id=$1) AND NOT EXISTS(SELECT FROM flow_versions v JOIN flows f ON f.id=v.flow_id WHERE f.name='identity_invitation')`, flow).Scan(&kept); err != nil || !kept {
+			t.Fatal("platform slot followed the name", err)
+		}
+	}
+	if code, _, _ := r.accept(token); code != 204 {
+		t.Fatalf("accept after restart: %d", code)
+	}
 }

@@ -73,10 +73,11 @@ func insertParts(t model.Table, vals map[string]string) (names, values string) {
 	return strings.Join(ns, ", "), strings.Join(vs, ", ")
 }
 
+// Law: Duties.no_planted_answer
 func (tx *pgTx) LoadKey(actor, key string, since time.Time) (model.KeyRecord, bool, error) {
 	k := model.KeyRecord{Actor: actor, Key: key}
-	err := tx.q.QueryRow(tx.ctx, `SELECT `+keysSelect+` FROM "`+keysTable+
-		`" WHERE "actor" = $1 AND "key" = $2 AND "created_at" >= $3`, actor, key, since).
+	err := tx.q.QueryRow(tx.ctx, tx.platformSQL(`SELECT `+keysSelect+` FROM "`+keysTable+
+		`" WHERE "actor" = $1 AND "key" = $2 AND "created_at" >= $3`), actor, key, since).
 		Scan(receivers(model.KeysTable, map[string]any{"fingerprint": &k.Fingerprint, "value": &k.Value, "created_at": &k.At})...)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return model.KeyRecord{}, false, nil
@@ -91,11 +92,17 @@ func (tx *pgTx) SaveKey(k model.KeyRecord, since time.Time) error {
 	if !tx.write {
 		return model.ErrReadOnly
 	}
-	if _, err := tx.q.Exec(tx.ctx, `DELETE FROM "`+keysTable+`" WHERE "actor" = $1 AND "key" = $2 AND "created_at" < $3`,
+	if _, err := tx.q.Exec(tx.ctx, tx.platformSQL(`DELETE FROM "`+keysTable+`" WHERE "actor" = $1 AND "key" = $2 AND "created_at" < $3`),
 		k.Actor, k.Key, since); err != nil {
 		return err
 	}
-	_, err := tx.q.Exec(tx.ctx, keysInsert, k.Actor, k.Key, k.Fingerprint, k.Value, k.At)
+	sql := keysInsert
+	// Law: Duties.own_answer
+	if tx.s.privileged {
+		sql = strings.Replace(sql, ") VALUES (", ", control) VALUES (", 1)
+		sql = strings.TrimSuffix(sql, ")") + ", true)"
+	}
+	_, err := tx.q.Exec(tx.ctx, tx.platformSQL(sql), k.Actor, k.Key, k.Fingerprint, k.Value, k.At)
 	return err
 }
 
@@ -103,6 +110,6 @@ func (tx *pgTx) PurgeKeys(before time.Time, limit int) (int, error) {
 	if !tx.write {
 		return 0, model.ErrReadOnly
 	}
-	tag, err := tx.q.Exec(tx.ctx, `DELETE FROM "`+keysTable+`" WHERE ctid = ANY (ARRAY (SELECT ctid FROM "`+keysTable+`" WHERE "created_at" < $1 LIMIT $2))`, before, limit)
+	tag, err := tx.q.Exec(tx.ctx, tx.platformSQL(`DELETE FROM "`+keysTable+`" WHERE ctid = ANY (ARRAY (SELECT ctid FROM "`+keysTable+`" WHERE "created_at" < $1 LIMIT $2))`), before, limit)
 	return int(tag.RowsAffected()), err
 }

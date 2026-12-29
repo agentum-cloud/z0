@@ -23,6 +23,7 @@ import (
 // site fails TestEveryReadCommittedSiteIsListed until it is named here with its fence: txonly does not see the level inside
 // Run's options, so this list is the one machine check of where z0 leaves SERIALIZABLE.
 var rcSites = map[string]string{
+	"owners_database.go: holdOwners":                  "TestProtectedOwnersHeldThroughCommit",        // ordered locks during the declaration
 	"internal/postgres/store.go: Run":                 "TestRunLevelsAreTheOptions",                  // the one runner: the level is the option's
 	"internal/postgres/store.go: ReadCommitted":       "TestNoSerializableTransactionReadsTheOutbox", // the outbox's claim, end and purge, the registry's prune
 	"internal/postgres/outbox.go: Beat":               "TestTheHeartbeatIsTheDatabaseClock",          // the instance registry (the outbox's)
@@ -49,7 +50,7 @@ var rcSites = map[string]string{
 	"contrib/identity/throttle.go: (package)":         "TestNoSerializableTransactionReadsTheAttempts",      // attemptTx: the three writes of attempt
 }
 
-// rcMarks are the ways a site asks for READ COMMITTED: the option of z0.Serializable, a module's or the store's runner, RunOptions.ReadCommitted
+// rcMarks are the ways a site asks for READ COMMITTED: the option of the internal transaction runner, a module's or the store's runner, RunOptions.ReadCommitted
 // set, pgx's level named.
 var rcCalls = []string{"ReadCommittedTx", "readCommitted", "ReadCommitted"}
 
@@ -63,7 +64,7 @@ func rcIn(n ast.Node) bool {
 			case *ast.SelectorExpr:
 				found = found || slices.Contains(rcCalls, f.Sel.Name)
 			case *ast.Ident:
-				found = found || f.Name == "ReadCommittedTx"
+				found = found || f.Name == "ReadCommittedTx" || f.Name == "readCommittedTx"
 			}
 		case *ast.KeyValueExpr:
 			if k, ok := e.Key.(*ast.Ident); ok && k.Name == "ReadCommitted" {
@@ -164,7 +165,7 @@ func TestEveryReadCommittedSiteIsListed(t *testing.T) {
 func TestTheReadCommittedMarksAreFound(t *testing.T) {
 	t.Parallel()
 	for src, want := range map[string]bool{
-		"package a\nfunc f() { _ = z0.Serializable(ctx, p, fn, z0.ReadCommittedTx()) }":                   true,
+		"package a\nfunc f() { _ = runTransaction(ctx, p, fn, readCommittedTx()) }":                       true,
 		"package a\nfunc f() { _ = m.readCommitted(ctx, fn) }":                                            true,
 		"package a\nfunc f() { _ = s.Store.ReadCommitted(ctx, fn) }":                                      true,
 		"package a\nfunc f() { _ = s.runWith(ctx, RunOptions{ReadCommitted: true}, fn) }":                 true,

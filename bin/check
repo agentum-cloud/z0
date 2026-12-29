@@ -10,7 +10,7 @@
 #                              The tests run as jobs: the root and each module, two at a time by default (Z0_FAST_JOBS=n sets n;
 #                              Z0_FAST_JOBS=1 runs them one after the other).
 #   bin/check --static         the full gate without its tests: every static step and bin/scan. With --tests of every job and --web-e2e it is the full gate, in
-#   bin/check --tests <job>... parts that CI runs on machines of their own. A job is root, a module (contrib/identity), or rest: every one that
+#   bin/check --tests <job>... parts that CI runs on machines of their own. A job is protected (the two-login suites), root, a module (contrib/identity), or rest: every one that
 #                              has no machine of its own (root, contrib/identity, examples/erp and examples/saas have one). job:1 and job:2 are
 #                              its two halves, on two machines: go test's -run and -skip of one pattern, so no test is in neither.
 #   bin/check --docs           what a change of documents alone can break: internal/repo, and each test whose code names a .md file, or calls a function of
@@ -333,10 +333,10 @@ fi
 if [ "$static" = 0 ]; then
 d=$(mktemp -d)
 # shellcheck disable=SC2086
-jobs="root contrib/identity examples/erp examples/saas $(printf '%s\n' $tmods | grep -vx -e contrib/identity -e examples/erp -e examples/saas) examples/identity"
+jobs="root protected contrib/identity examples/erp examples/saas $(printf '%s\n' $tmods | grep -vx -e contrib/identity -e examples/erp -e examples/saas) examples/identity"
 # --tests: the jobs named, of that list
 if [ -n "$tests" ]; then
-	own=" root contrib/identity examples/erp examples/saas " all=$jobs jobs=
+	own=" root protected contrib/identity examples/erp examples/saas " all=$jobs jobs=
 	for t in $tests; do
 		case " $(echo $all) " in *" ${t%:[12]} "*) jobs="$jobs $t"; continue ;; esac
 		[ "$t" = rest ] || { echo "bin/check --tests: no job $t (rest, $(echo $all))"; exit 2; }
@@ -350,6 +350,7 @@ printf '%s\n' $jobs | xargs -P "$Z0_FAST_JOBS" -I{} sh -c '
 	# a half of a job (job:1, job:2): the tests whose name begins with TestA, and all the others
 	case $j in *:1) half=" -run ^TestA" ;; *:2) half=" -skip ^TestA" ;; *) half= ;; esac; j=${j%:[12]}
 	case $j in
+	protected) cmd=bin/protected ;;
 	root) cmd="go test -race -count=1 -timeout $Z0_TEST_TIMEOUT ./..." ;;
 	examples/identity) cd "$j"; cmd="go test -tags e2e -count=1 ." ;;
 	# the ERP app, one package at a time: its packages in parallel under -race starve the start of each

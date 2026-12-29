@@ -144,6 +144,14 @@ func lookAll(t *testing.T, u, owners string, schemas []Interface, opts ...Option
 		}
 	}
 	out = o.String()
+	// The mode is a separate line. Check it before comparing the findings as before.
+	if code != 2 {
+		const mode = "z0: check: single database login. Application SQL can change rules and flows. See docs/deploy.md for two logins.\n"
+		if strings.Count(out, mode) != 1 {
+			t.Errorf("expected one single-login warning in %q", out)
+		}
+		out = strings.Replace(out, mode, "", 1)
+	}
 	at := len(out)
 	for _, head := range []string{unwrittenHead, replacedHead} {
 		if i := strings.Index(out, head); i >= 0 {
@@ -1024,11 +1032,12 @@ func TestCheckNamesWhatNoPersonWroteInAnOlderRelease(t *testing.T) {
 	}
 	for what, u := range map[string]string{"before": fromDDL(t, parts...), "after": oldDB(t, "alone")} {
 		got, replaced, _ := notes(t, u, "ann", 0, []Interface{Harbour{}}, crew(nil))
-		if len(got) != 1 || !strings.HasPrefix(got[0], `the table "harbours" of "harbour", version 3f948443-3fbb-4614-b4e5-5d51fefed939 in force: its reason says: put in force by the start by the declaration of the owners`) ||
-			strings.Contains(got[0], "9709202e") || replaced != nil {
+		const previous = `the table "flow-versions-access" of "flow_version", version c48bb7e8-2f80-40d4-a392-1f6f8ae8514f in force`
+		if len(got) != 2 || !strings.HasPrefix(got[0], previous) || !strings.HasPrefix(got[1], `the table "harbours" of "harbour", version 3f948443-3fbb-4614-b4e5-5d51fefed939 in force: its reason says: put in force by the start by the declaration of the owners`) ||
+			strings.Contains(got[1], "9709202e") || len(replaced) != 1 || replaced[0] != previous {
 			t.Errorf("%s the migration: %q, %q", what, got, replaced)
 		}
-		if got, _, _ := notes(t, u, "ann", 1, []Interface{Sailor{}, Lookout{}}); len(got) != 1 {
+		if got, _, _ := notes(t, u, "ann", 1, []Interface{Sailor{}, Lookout{}}); len(got) != 2 || !strings.HasPrefix(got[0], previous) || !strings.Contains(got[1], "harbours") {
 			t.Errorf("%s the migration, with a rule that does not fit: %q", what, got)
 		}
 	}
@@ -1073,5 +1082,23 @@ func TestCheckNamesWhatNewOwnersReplace(t *testing.T) {
 	}
 	if unwritten, got, _ := notes(t, u, "bob", 0, schemas, seedOf(harbourTable)); got != nil || unwritten != nil {
 		t.Errorf("after the start: %q, %q", unwritten, got)
+	}
+}
+
+// Registration normally runs once at init. Keep this test out of the
+// parallel checks, which use programs without database exceptions.
+//
+//testhygiene:serial registers database exceptions for this program
+func TestCheckPrintsEveryDatabaseException(t *testing.T) {
+	databaseMu.Lock()
+	before := databaseNotes
+	databaseMu.Unlock()
+	t.Cleanup(func() { databaseMu.Lock(); databaseNotes = before; databaseMu.Unlock() })
+	for _, s := range []string{"a.go:3: database/sql — host connection", "b.go:5: z0.WithPool — owns startup"} {
+		RegisterDatabaseUse(s)
+	}
+	code, out, errs := lookOnly(t, scratch(t), "ann", []Interface{Harbour{}})
+	if code != 0 || !strings.Contains(out, "a.go:3: database/sql — host connection") || !strings.Contains(out, "b.go:5: z0.WithPool — owns startup") {
+		t.Error(code, out, errs)
 	}
 }

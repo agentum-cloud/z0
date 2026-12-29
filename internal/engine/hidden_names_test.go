@@ -111,7 +111,7 @@ func TestTheSidesThatAreKeptAreOfTheWritersOwnWrite(t *testing.T) {
 	secrets := []string{"pin", "key"}
 	ann := model.WithActor(t.Context(), model.Actor{ID: "ann"})
 	outer := context.WithValue(ann, outerKey{}, &model.Request{})
-	code := ByCode(ann) // z0.As
+	code := model.ByCode(ann) // z0.As
 	for name, c := range map[string]struct {
 		ctx      context.Context
 		old, rec model.Record

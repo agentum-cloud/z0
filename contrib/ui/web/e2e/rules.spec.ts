@@ -232,3 +232,47 @@ for (const screen of SCREENS) {
     await pressEveryControl(page, watch, screen)
   })
 }
+
+for (const width of [390, 1280]) {
+  test(`the name on a version follows it through Approvals at ${String(width)}px`, async ({ page, watch }) => {
+    await page.setViewportSize({ width, height: 844 })
+    // Only the names and ids returned by the reads vary. There is no table to change.
+    const parent = '00000001-0000-4000-8000-000000000001'
+    const version = '00000002-0000-4000-8000-000000000002'
+    const request = '00000003-0000-4000-8000-000000000003'
+    const now = new Date().toISOString()
+    const doc = (list: string, id: string, values: object) => ({ id, version: 1, created_at: now, _links: { self: { href: `/app/api/${list}/${id}` } }, _fields: [], ...values })
+    let variant = ''
+    watch.forgive(/404/)
+    await page.route(/\/app\/api\/(decisions|decision_versions|approval_requests)(\/|\?|$)/, async (route) => {
+      const url = new URL(route.request().url())
+      const [list = '', id] = url.pathname.slice('/app/api/'.length).split('/')
+      const items = list === 'decisions'
+        ? variant === 'hidden' ? [] : [doc(list, parent, { name: 'who-may-use-contracts', resource: 'contract', ...(variant === 'custom' ? { title: 'our-terms' } : {}) })]
+        : list === 'decision_versions'
+          ? variant === 'missing' ? [] : [doc(list, version, { decision_id: parent })]
+          : url.searchParams.has('status_in') ? [] : [doc(list, request, { operation: 'activate_decision', resource: 'decision', record_id: parent, record_version: 1, input: { active_version_id: version }, authors: [], status: 'open', expires_at: new Date(Date.now() + 86_400_000).toISOString() })]
+      const record = items.find((item) => item.id === id)
+      if (id !== undefined && record === undefined) {
+        await route.fulfill({ status: 404, contentType: 'application/problem+json', json: { status: 404, title: 'Not found', code: 'not_found' } })
+        return
+      }
+      await route.fulfill({ contentType: 'application/vnd.z0+json', json: record ?? { _links: { self: { href: url.pathname } }, _fields: [], _items: items, _controls: {} } })
+    })
+    await open(page, 'bob', '/approval_requests')
+    for (const [kind, expected] of [['generated', 'Contracts'], ['custom', 'our-terms'], ['missing', 'Contracts'], ['hidden', '']] as const) {
+      variant = kind
+      if (kind === 'generated' || kind === 'custom') {
+        await page.goto(`/app/decision_versions/${version}`)
+        await title(page, `${expected}, version 1`)
+      }
+      await page.goto('/app/approval_requests')
+      const question = kind === 'hidden' ? 'Put a version of a rule in force?' : kind === 'missing' ? `Put a version of “${expected}” in force?` : `Put “${expected}, version 1” in force?`
+      const link = page.getByRole('link', { name: question, exact: true })
+      await expect(link).toBeVisible()
+      await link.press('Enter')
+      await title(page, question)
+      await expect.poll(() => geometry(page)).toEqual([])
+    }
+  })
+}

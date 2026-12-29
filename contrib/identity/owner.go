@@ -13,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // ownerKey is the key an owner of the declaration (the OwnerKey of [z0.Plugin]: Z0_OWNER, `<app> init --owner`) is stored and compared by: an address
@@ -70,9 +71,7 @@ func (m *Identity) resolveOwner(tx z0.Tx, key string) (string, error) {
 	default:
 		return keptOwner(key), nil
 	}
-	var id string
-	var disabled, machine, unverified, held bool
-	err := tx.SQL().QueryRow(tx.Context(), ownerQuery+cond, key, m.idle(tx.Context())).Scan(&id, &disabled, &machine, &unverified, &held)
+	id, err := scanOwner(platform.SQL(tx).QueryRow(tx.Context(), ownerQuery+cond, key, m.idle(tx.Context())))
 	switch {
 	case errors.Is(err, pgx.ErrNoRows) && address:
 		id, made, err := createUser(tx, newUUID(), key, false, true, "")
@@ -82,6 +81,15 @@ func (m *Identity) resolveOwner(tx z0.Tx, key string) (string, error) {
 		return id, err
 	case errors.Is(err, pgx.ErrNoRows):
 		return keptOwner(key), nil
+	}
+	return id, err
+}
+
+func scanOwner(row pgx.Row) (string, error) {
+	var id string
+	var disabled, machine, unverified, held bool
+	err := row.Scan(&id, &disabled, &machine, &unverified, &held)
+	switch {
 	case err != nil:
 		return "", err
 	case disabled:
@@ -137,4 +145,30 @@ func (m *Identity) warnNoOwner(ctx context.Context) error {
 func keptOwner(key string) string {
 	slog.Warn("identity: an owner names no user: kept as given (an actor of another verifier, or a typo?)", "owner", key)
 	return key
+}
+
+// checkOwners runs after the ordered row locks and again before declaration commits.
+// Law: Kinds.checked_twice
+func (m *Identity) checkOwners(ctx context.Context, tx pgx.Tx, people map[string]string) error {
+	for key, id := range people {
+		if !uuidShaped(id) {
+			continue
+		}
+		_, err := scanOwner(tx.QueryRow(ctx, ownerQuery+"u.id=$1::uuid AND ($3::text IS NULL OR u.email=$3)", id, m.idle(ctx), ownerAddress(key)))
+		if errors.Is(err, pgx.ErrNoRows) && !strings.Contains(key, "@") {
+			continue
+		}
+		if err != nil {
+			return fmt.Errorf("owner %s changed during start: %w", id, err)
+		}
+
+	}
+	return nil
+}
+
+func ownerAddress(key string) any {
+	if strings.Contains(key, "@") {
+		return key
+	}
+	return nil
 }

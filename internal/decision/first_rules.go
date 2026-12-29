@@ -23,6 +23,7 @@ import (
 
 // meeting is what a start finds of the resources it serves before it writes anything, and the first tables it then puts in force.
 type meeting struct {
+	minted   map[string]string   // new slots made in this declaration
 	install  bool                // no decision was ever made: the first install, which puts in force each table of the platform
 	older    bool                // a decision and no known name: a release that kept none served this database last, and nothing is new in it
 	missing  []string            // the resources of the program that are not known, sorted

@@ -39,3 +39,23 @@ func TestAllowedInAnswersTheRule(t *testing.T) {
 		}
 	}
 }
+
+func TestRequiredReadFields(t *testing.T) {
+	t.Parallel()
+	note := model.Resource{Name: "note", Writers: true, Fields: []model.Field{
+		{Name: "title", Type: model.String}, {Name: "pin", Type: model.String, Secret: true}, {Name: "text", Type: model.String},
+	}, Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) {
+		v := model.Allow()
+		v.Mask = map[string]model.Cond{"text": model.CondAny()}
+		return v, nil
+	}}
+	peers := map[string]model.Resource{"note": note}
+	rec := model.NewRecord(model.Record{"title": "a", "text": "b", "pin": "c"}, model.Stamp{By: "alice"})
+	for field, visible := range map[string]bool{"title": true, "id": true, model.WritersField: false, "missing": false, "pin": false, "text": false} {
+		req := model.Request{Resource: "note", Op: model.OpGet, Old: rec, RequireFields: []string{field}}
+		err := engine.AllowedOn(t.Context(), nil, peers, req)
+		if visible && err != nil || !visible && !errors.Is(err, model.ErrForbidden) {
+			t.Errorf("require %s: %v, want visible %t", field, err, visible)
+		}
+	}
+}

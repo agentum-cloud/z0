@@ -10,7 +10,7 @@ import { t } from '../i18n'
 import type { FieldDoc, Hypermedia, RefOptions } from '../sdk'
 import { useHypermedia } from './client'
 import { UUID, idOf, member, textOfName } from './fields'
-import { type Labels, nameOfRecord, namesOf } from './names'
+import { type Labels, nameOfReference, namesOf } from './names'
 
 /** The most ids of one `id_in` filter (`maxItems` of the field in the `search` control). */
 export const MAX_IDS = 200
@@ -78,8 +78,8 @@ async function readTarget(hm: Hypermedia, href: string, ids: readonly string[], 
     }
     for (const item of r.data.items) {
       const id = idOf(item)
-      // a record that was given and says no name (it has no field that can, or the viewer is masked from it) is called as its own page calls it
-      if (id !== undefined) names.set(id, textOfName(nameOfRecord(hm, r.data.fields, item, href.split('?')[0])))
+      const name = nameOfReference(hm, r.data.fields, item, href.split('?')[0])
+      if (id !== undefined && name !== undefined) names.set(id, textOfName(name))
     }
   } catch {
     // a network failure or a foreign href: the ids stay without a name, and the page is still drawn

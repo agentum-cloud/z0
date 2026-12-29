@@ -46,3 +46,30 @@ func TestAFlowNamesNoPrivateResourceAndRestoresNoNoRestoreOne(t *testing.T) {
 		t.Errorf("the delete of a NoRestore record: %v", errs)
 	}
 }
+
+func TestRequirementsCannotPromiseAHiddenCascadeOrADeletedTarget(t *testing.T) {
+	t.Parallel()
+	ops := NewOps([]model.Resource{
+		{Name: "payout", Plural: "payouts", Inbound: []model.Inbound{{From: "key", Cascade: true}}},
+		{Name: "key", Plural: "keys", Private: true},
+	})
+	for _, op := range []string{"delete", "restore", "erase"} {
+		id := op + "_payout"
+		if _, _, ok := ops.Find(id); !ok {
+			t.Fatalf("missing %s", id)
+		}
+		got := ops.Requirements(map[string]any{"steps": []any{map[string]any{"stepId": "a", "operationId": id, "parameters": map[string]any{"id": "$input.id"}}}})
+		unknown := false
+		for _, r := range got {
+			if r.Resource == "key" {
+				t.Error("named a private child")
+			}
+			if r.Phase == "step" && r.Unsupported && (op != "delete" || r.Resource == "") {
+				unknown = true
+			}
+		}
+		if !unknown {
+			t.Errorf("%s: %v", op, got)
+		}
+	}
+}

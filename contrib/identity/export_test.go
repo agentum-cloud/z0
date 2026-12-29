@@ -12,6 +12,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"errors"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"net/http"
 	"net/http/httptest"
 	"slices"
@@ -30,6 +31,7 @@ import (
 
 // The helpers of the internal tests, for the external ones.
 var NewDB = newDB
+var NewDBWith = newDBWith
 
 // RaceScale is raceScale: 1, or 5 under the race detector.
 const RaceScale = raceScale
@@ -151,7 +153,7 @@ func (m *Identity) variant(seed, start bool) []z0.Option {
 }
 
 // askTheRows puts the questions of the module back to the rows of the app (z0.Allowed), after a test double took them (grantsBy).
-func askTheRows(m *Identity) { m.allowed, m.askIn = z0.Allowed, z0.AllowedIn }
+func askTheRows(m *Identity) { m.allowed, m.askIn = z0.Allowed, allowedIn }
 
 // FailIssues makes the question of an issue to the table of session fail with err (the rows cannot be read), before the app serves a request.
 func (m *Identity) FailIssues(err error) {
@@ -258,7 +260,7 @@ var ErrInvalidPassword = errors.New("identity: " + passwordRule)
 
 func asModule(ctx context.Context, pool *pgxpool.Pool, fn func(tx z0.Tx) error) error {
 	h, opt := z0.WithPlugin(z0.Plugin{Name: handlerName})
-	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, z0.WithPool(pool), opt)
+	app, err := z0.New([]z0.Interface{User{}, OAuthClient{}, OAuthClientSecret{}, OAuthGrant{}}, platformtest.Pools(pool), opt)
 	if err != nil {
 		return err
 	}
@@ -369,7 +371,7 @@ func clientRecord(s ClientSpec) (id, secret string, rec map[string]any, err erro
 func createClient(tx z0.Tx, rec map[string]any, secret string) error {
 	if actor, _ := rec["actor_id"].(string); actor != "" {
 		var live bool
-		if e := tx.SQL().QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, actor).Scan(&live); e != nil {
+		if e := platform.SQL(tx).QueryRow(tx.Context(), `SELECT EXISTS (SELECT 1 FROM users WHERE id::text = $1 AND disabled_at IS NULL AND deleted_at IS NULL)`, actor).Scan(&live); e != nil {
 			return e
 		}
 		if !live {
@@ -383,7 +385,7 @@ func createClient(tx z0.Tx, rec map[string]any, secret string) error {
 	// The secret a test gives is written by SQL, the row and its digest together, in the same transaction: core draws the
 	// value of a Digest field and shows it to a signed-in person only, and the start has none, so no write of the engine can hand it one. The
 	// test owns this secret; a deploy has none: the rows of the app say who makes or regenerates one through the API.
-	_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, oauth_client_id, secret) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2)`, made["id"], z0.DigestOf(secret))
+	_, e = platform.SQL(tx).Exec(tx.Context(), `INSERT INTO oauth_client_secrets (id, version, created_at, updated_at, oauth_client_id, secret) VALUES (gen_random_uuid(), 1, now(), now(), $1, $2)`, made["id"], z0.DigestOf(secret))
 	return e
 }
 
@@ -428,7 +430,7 @@ func AddUser(ctx context.Context, pool *pgxpool.Pool, email, password string) (A
 		if e != nil || !made {
 			return e
 		}
-		_, e = tx.SQL().Exec(tx.Context(), `INSERT INTO password (user_id, hash, changed_at) VALUES ($1, $2, now())`, id, hash)
+		_, e = platform.SQL(tx).Exec(tx.Context(), `INSERT INTO password (user_id, hash, changed_at) VALUES ($1, $2, now())`, id, hash)
 		return e
 	})
 	if err != nil {
@@ -496,7 +498,7 @@ func (m *Identity) MarkVerified(ctx context.Context, id string, signup bool) (ch
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
 		changed = false
 		var key string
-		if e := tx.SQL().QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, id).Scan(&key); e != nil {
+		if e := platform.SQL(tx).QueryRow(ctx, `SELECT email FROM users WHERE id = $1`, id).Scan(&key); e != nil {
 			return nil
 		}
 		out, _, e := m.win(ctx, tx, PurposeVerify, key, id, signup, "", kept{})

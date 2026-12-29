@@ -111,7 +111,7 @@ func TestEveryIssueNeedsOneConnection(t *testing.T) {
 }
 
 // Every read the judge makes is a statement of the issuing transaction: on its backend (the pid of the transaction), with no acquire of
-// the pool of its own; for a login (a Do), a code's issue and redemption and a refresh (a z0.Serializable of the module).
+// the pool of its own; for a login (a Do), a code's issue and redemption and a refresh (a runTransaction of the module).
 func TestTheQuestionIsReadOnTheIssuingConnection(t *testing.T) {
 	t.Parallel()
 	trace := &questionTrace{}
@@ -163,7 +163,7 @@ func contains(s []uint32, v uint32) bool {
 	return false
 }
 
-// The issue runs SERIALIZABLE whatever the database's default says: pinned in its BEGIN, for the module's z0.Serializable (a code's
+// The issue runs SERIALIZABLE whatever the database's default says: pinned in its BEGIN, for the module's runTransaction (a code's
 // redemption, a refresh) and for its Do (a login).
 func TestTheIssueIsSerializableWhateverTheDefaultIs(t *testing.T) {
 	t.Parallel()
@@ -394,7 +394,7 @@ func TestALoginIsNeverLiveUnderATableThatNowRefuses(t *testing.T) {
 
 // The control of the SERIALIZABLE issue (skew_needs_ssi, snapshot_isolation_breaks): the same race with the issue at REPEATABLE READ commits both, and leaves a live
 // family the table refuses (write skew, which only SSI sees); at SERIALIZABLE the issue fails with 40001. At SERIALIZABLE it asks through
-// z0.AllowedIn on a transaction of the test's own, as the module does; at REPEATABLE READ the seam refuses to ask (it reads the level from the
+// allowedIn on a transaction of the test's own, as the module does; at REPEATABLE READ the seam refuses to ask (it reads the level from the
 // database), so the control reads there what the table's input reads (the user's live links), in the issue's snapshot.
 func TestTheIssueAtRepeatableReadIsWriteSkew(t *testing.T) {
 	t.Parallel()
@@ -413,11 +413,11 @@ func TestTheIssueAtRepeatableReadIsWriteSkew(t *testing.T) {
 		}
 		defer func() { _ = tx.Rollback(ctx) }()
 		if iso == pgx.Serializable {
-			if err := z0.AllowedIn(ctx, tx, req, who); err != nil {
+			if err := allowedIn(ctx, tx, req, who); err != nil {
 				t.Fatalf("the question before the writer: %v", err)
 			}
 		} else {
-			if err := z0.AllowedIn(ctx, tx, req, who); !errors.Is(err, z0.ErrForbidden) {
+			if err := allowedIn(ctx, tx, req, who); !errors.Is(err, z0.ErrForbidden) {
 				t.Fatalf("the seam at REPEATABLE READ: %v, want a refusal of the level", err)
 			}
 			var links int

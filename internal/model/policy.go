@@ -47,6 +47,9 @@ var Ops = []Op{OpGet, OpList, OpCreate, OpUpdate, OpPatch, OpDelete, OpRestore, 
 // as its Rule saw it (its own Outer goes up the chain), so a Rule can allow a write only through another one.
 type Request struct {
 	Resource, Actor string
+	// RequireFields on a get question (Allowed or AllowedIn) requires a stored
+	// record and a read mask that shows every named field.
+	RequireFields []string
 	// Anonymous is true for a visitor: a request with no Authorization header, let in by WithAnonymous and by the resource's Public.
 	// Actor is "" then, and there is no Principal.
 	Anonymous      bool
@@ -1204,3 +1207,21 @@ func MarkStep(ctx context.Context, req Request) Request {
 // IsStep says req is a write that core queued with QueueStep for the write of req.Outer: judged as the action it is a step of, which the table
 // in force before it allowed.
 func IsStep(req Request) bool { return req.step && req.Outer != nil }
+
+// CodeReader is the raw reader of application code, including totals.
+// The judge needs only Reader.
+type CodeReader interface {
+	Reader
+	Count(resource string, conds ...Cond) (int, error)
+	Sum(resource, field string, conds ...Cond) (string, error)
+}
+
+func (noReader) Count(string, ...Cond) (int, error)          { return 0, ErrNoReader }
+func (noReader) Sum(string, string, ...Cond) (string, error) { return "", ErrNoReader }
+
+func CodeReaderFrom(ctx context.Context) CodeReader {
+	if r, ok := ReaderFrom(ctx).(CodeReader); ok {
+		return r
+	}
+	return noReader{}
+}

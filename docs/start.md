@@ -94,7 +94,7 @@ That wrote two files of SQL into `z0/migrations`: what changes in the tables, an
 z0 never runs them: you do, and then you start the new app.
 
 ```sh
-cat z0/migrations/*_cancel*.sql | docker compose exec -T trial-db psql -U app -v ON_ERROR_STOP=1 -1 &&
+cat z0/migrations/*_cancel*.sql | docker compose exec -T trial-db psql -U migrator -d app -v ON_ERROR_STOP=1 -1 &&
 docker compose up --build --force-recreate --detach app
 ```
 
@@ -121,25 +121,9 @@ A rule that no page offers, and a workflow that waits for days, you write [by ha
 
 ## 4. Let an AI agent in
 
-The app is an MCP server already, at `/mcp`. An agent comes in as an agent and never as you, so give it neither your password nor a token of yours. Here it gets a key of its own,
-which Ann makes in the second terminal, with `curl` and `jq`:
-
-```sh
-ANN=$(curl -s localhost:8080/auth/login -H 'Content-Type: application/json' -d '{"email": "owner@example.test", "password": "the password of Ann"}' | jq -r .access_token)
-KEY=$(curl -s localhost:8080/api_keys -H "Authorization: Bearer $ANN" -H 'Content-Type: application/json' -d '{"name": "My agent", "kind": "agent",
-  "audience": "http://localhost:8080/mcp", "scopes": "invoices:list invoices:read invoices:approve"}' | jq -r .digest)
-```
-
-The key is good for `/mcp` alone and for what its scopes name. It ends after 90 days, or with a new password of Ann's. In Claude Code, for example, and in an empty folder of its own: in
-`shop` it would read the `AGENTS.md` of whoever writes the code.
-
-```sh
-mkdir ../shop-agent
-(cd ../shop-agent; claude mcp add --transport http shop http://localhost:8080/mcp --header "Authorization: Bearer $KEY")
-```
-
-Open Claude Code in `shop-agent`, and ask it which invoices are new, and to approve them. It reads them, Bob's too. It approves none, not even one that Bob wrote: the rule you chose keeps that for a person, and the document it reads
-does not offer `approve`.
+Open your account. Follow [the connection steps](mcp.md#an-ai-that-operates-an-application) for Claude Code or Codex.
+Ask which invoices are new and whether the assistant can approve them. Even with the scope, the rule you chose keeps approval for a person.
+Never give the assistant your own token.
 
 z0 knows an agent by the door it comes through, or by the key that was made for it. An AI that holds a person's own token and calls the API directly passes for that person
 ([who is calling](auth.md#who-is-calling-the-kind)). More: [MCP](mcp.md).

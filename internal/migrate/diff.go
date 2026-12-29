@@ -21,6 +21,7 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 
+	"github.com/agentum-cloud/z0/internal/duties"
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
@@ -28,9 +29,11 @@ import (
 // The development database is scratch: it must hold no table of its own, and
 // every replay leaves it as it found it. z0 applies nothing to any other one.
 type Config struct {
-	Dir    string // the migration directory (Atlas format: <timestamp>_<name>.sql and atlas.sum)
-	DevURL string // a PostgreSQL URL of the development database
-	SQL    []Raw  // the plugins' SQL files: each is written after the tables when the directory lacks its digest
+	Modules  map[string][]model.Column // original declarations, without fields added by an application
+	Platform string
+	Dir      string // the migration directory (Atlas format: <timestamp>_<name>.sql and atlas.sum)
+	DevURL   string // a PostgreSQL URL of the development database
+	SQL      []Raw  // the plugins' SQL files: each is written after the tables when the directory lacks its digest
 }
 
 var nameRE = regexp.MustCompile(`^[a-z0-9_]+$`)
@@ -93,7 +96,7 @@ func Check(ctx context.Context, cfg Config, rs []model.Resource, extra ...model.
 	if err != nil {
 		return err
 	}
-	if ds := writesControl(files); len(ds) > 0 {
+	if ds := writesControl(files, cfg.Platform != ""); len(ds) > 0 {
 		var b strings.Builder
 		for _, d := range ds {
 			fmt.Fprintf(&b, "\n  %s:%d %s", d.File, d.Line, d.Text)
@@ -129,7 +132,11 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 	}
 	dir, drv := ss.dir, ss.drv
 	// ponytail: the one schema "public", like Realm; take the schema from the Config when an app keeps its tables in another.
-	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs), fieldDefaults(rs), own}, dir, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
+	replay, err := replayDir(dir, cfg.Platform)
+	if err != nil {
+		return nil, nil, err
+	}
+	p, err := migrate.NewPlanner(concurrent{drv, generatedColumns(rs), fieldDefaults(rs), own, cfg.Platform != ""}, replay, migrate.PlanWithSchemaQualifier(""), migrate.PlanWithIndent("  ")).
 		PlanSchema(ctx, name, migrate.Schema(realm.Schemas[0]))
 	var (
 		clean *migrate.NotCleanError
@@ -163,9 +170,10 @@ func plan(ctx context.Context, cfg Config, rs []model.Resource, name string, ext
 // The indexes of a table the diff creates are built with it, in the same file, and stay plain.
 type concurrent struct {
 	migrate.Driver
-	gen  map[string][]string          // the Generated columns by table: their default and expression are not z0's to change
-	defs map[string]map[string]string // the Default of a field as a SQL literal, by table and column (fieldDefaults)
-	own  map[string]map[string]bool   // the generated columns and the checks the declarations write in the grammar (declared)
+	gen       map[string][]string          // the Generated columns by table: their default and expression are not z0's to change
+	defs      map[string]map[string]string // the Default of a field as a SQL literal, by table and column (fieldDefaults)
+	own       map[string]map[string]bool   // the generated columns and the checks the declarations write in the grammar (declared)
+	protected bool
 }
 
 // fieldDefaults lists, by table and column, the Default of each field that has one as a SQL literal of the value a record holds
@@ -230,6 +238,11 @@ func (d concurrent) fillDefaults(changes []schema.Change) []*migrate.Change {
 }
 
 func (d concurrent) SchemaDiff(from, to *schema.Schema, opts ...schema.DiffOption) ([]schema.Change, error) {
+	if d.protected {
+		for _, s := range []*schema.Schema{from, to} {
+			s.Tables = slices.DeleteFunc(s.Tables, func(t *schema.Table) bool { return duties.Closed(t.Name) })
+		}
+	}
 	matchGenerated(from, to, d.gen)
 	matchUniques(from, to) // an index or constraint written by hand that enforces the declared tuple is it, whatever its name
 	matchOps(from, to)

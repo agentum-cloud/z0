@@ -231,3 +231,15 @@ func TestAPluralIsMadeReadableForAMenu(t *testing.T) {
 		}
 	}
 }
+
+func TestFindingAssistantCommandsDoesNotAddClientAdministration(t *testing.T) {
+	t.Parallel()
+	u := &UI{}
+	shown := []menuEntry{{resource: "oauth_client", group: "People", link: linkConfig{Path: "/oauth_clients"}}}
+	for _, admin := range []bool{false, true} {
+		menu, others := u.forMenu(shown, func(n need) bool { return admin && n == (need{"decision", z0.OpList}) })
+		if admin && !reflect.DeepEqual(menu, shown) || !admin && (len(menu) != 0 || len(others) != 1 || others[0].Path != "/oauth_clients") {
+			t.Error(admin, menu, others)
+		}
+	}
+}

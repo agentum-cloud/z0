@@ -145,8 +145,6 @@ test('the people in a list stand for everybody, where only an owner may write th
     await other.goto(`/login?as=${who}&return=/app`)
     expect((await call(other, 'POST', '/products', { name: `Of ${who}` })).status).toBe(status)
   }
-  await other.context().close()
-
   // the other way round: a rule of the list that lets others write it says whom that lets in, before it is in force
   await go(page, 'lan', '/decisions')
   await main(page).getByRole('link', { name: 'Members', exact: true }).click()
@@ -159,6 +157,8 @@ test('the people in a list stand for everybody, where only an owner may write th
 
   // and where such a rule is in force, the list is not offered
   await putInForce(page)
+  await addMember(other, 'Cara', 'helper')
+  await other.context().close()
   await chooseFor(page, 'shift', 'shifts')
   await choice(page, 'Each their own').click()
   await tick(page, 'Only the people in a list')
@@ -210,4 +210,178 @@ test('the lines of a deed are asked about, and are kept once the deed is approve
   await chooseFor(page, 'deed', 'deeds')
   await choice(page, 'Owners only').click()
   await expect(main(page).getByRole('note').filter({ hasText: '“Deed lines” have a rule of their own. By it nobody changes them once their deed is approved' }).filter({ hasText: 'It is still possible to send (with “Sent on”).' })).toBeVisible()
+})
+
+const question = (page: Page) => page.getByRole('alertdialog')
+async function confirmVersion(page: Page, label = 'Put in force') {
+  const open = main(page).getByRole('button', { name: `${label}…` })
+  await expect(open).toBeEnabled()
+  await open.press('Enter')
+  await press(page, label)
+}
+
+/** Presses the yes of a question, which takes no press until it can have been read. */
+async function press(page: Page, label: string) {
+  const yes = question(page).getByRole('button', { name: label, exact: true })
+  await expect(yes).toHaveAttribute('aria-disabled', 'false')
+  await yes.press('Enter')
+}
+
+async function record(page: Page, path: string) {
+  const answer = await call(page, 'GET', path)
+  expect(answer.status).toBe(200)
+  return answer.body
+}
+
+const active = async (page: Page, path: string) => (await record(page, path))['active_version_id'] ?? null
+const here = (page: Page) => new URL(page.url()).pathname.slice('/app'.length)
+const last = (path: string) => path.replace(/^.*\//, '')
+
+test.describe('Invoices due', () => {
+  const url = process.env['Z0_REVIEW_URL']
+  if (url !== undefined) test.use({ baseURL: url })
+
+  test('one owner sets up the daily check by hand, goes back after a refusal and retries a lost answer', async ({ page, watch }) => {
+    test.setTimeout(180_000)
+    watch.forgive(/412|connection|network|lost|failed to load/i)
+    await chooseFor(page, 'invoice', 'invoices')
+    await tick(page, /^Owners only/)
+    const original = await readIt(page)
+    const parent = await record(page, `/decision_versions/${original}`)
+    const rule = `/decisions/${String(parent['decision_id'])}`
+    await main(page).getByRole('button', { name: 'Put in force…' }).click()
+    await question(page).getByRole('button', { name: 'Cancel' }).press('Enter')
+    await expect(question(page)).toHaveCount(0)
+    expect(await active(page, rule)).toBeNull()
+    await putInForce(page)
+    expect(await active(page, rule)).toBe(original)
+
+    await page.goto('/app/flows')
+    await main(page).getByRole('link', { name: 'New flow' }).press('Enter')
+    await field(page, 'Name').fill('daily-invoices')
+    await field(page, 'Title').fill('Daily invoices')
+    await send(page, 'Create')
+    await expect(page).toHaveURL(/\/flows\/[0-9a-f-]{36}$/)
+    const flow = here(page)
+    await main(page).getByRole('link', { name: 'New version' }).press('Enter')
+    await main(page).getByRole('combobox').click()
+    await page.getByRole('option', { name: /daily/i }).click()
+    await field(page, 'Definition').fill(JSON.stringify({
+      trigger: { schedule: { cron: '0 9 * * *', tz: 'Asia/Ho_Chi_Minh' } },
+      steps: [{
+        stepId: 'due', each: { operationId: 'list_invoices', parameters: { status: 'sent', due_at_lte: { now: '72h' } } },
+        steps: [{ stepId: 'late', operationId: 'overdue_invoice', parameters: { id: '$item.id' } }],
+      }],
+    }))
+    await send(page, 'Create')
+    await expect(page).toHaveURL(/\/flow_versions\/[0-9a-f-]{36}$/)
+    const draft = here(page)
+    await expect(main(page)).toContainText('Denied by the current rule')
+    await expect(main(page)).toContainText('Next time if activated now')
+    await main(page).getByRole('link', { name: 'Invoices, version 1' }).first().press('Enter')
+    await page.goto(`/app${rule}`)
+    await main(page).getByRole('link', { name: 'New version' }).press('Enter')
+    await main(page).getByRole('combobox').click()
+    await page.getByRole('option', { name: /invoices/i }).click()
+    const table = parent['table'] as { rows: { key: string; when: object }[] }
+    // Keep the limits on payment and on finished records. The daily check
+    // alone may mark an invoice overdue without a person at the keyboard.
+    const rows = table.rows.map((row) => ['only-an-owner', 'a-person-decides'].includes(row.key)
+      ? { ...row, when: { all: [row.when, { field: '$actor.id', ne: last(flow) }] } }
+      : row)
+    await field(page, 'Table').fill(JSON.stringify({ ...table, rows: [...rows, {
+      key: 'daily', when: { all: [{ field: '$actor.id', eq: last(flow) }, { field: '$request.action', in: ['list', 'get', 'overdue'] }] }, then: { effect: 'allow' },
+    }] }))
+    await send(page, 'Create')
+    await expect(page).toHaveURL(/\/decision_versions\/[0-9a-f-]{36}$/)
+    const replacement = here(page)
+    await confirmVersion(page)
+    await expect(main(page)).toContainText('This version is in force.')
+    expect(await active(page, rule)).toBe(last(replacement))
+    expect(await active(page, flow)).toBeNull()
+
+    // An edit in a different tab invalidates this press at the server.
+    await page.goto(`/app${draft}`)
+    await expect(main(page)).toContainText('Allowed by the current rule')
+    await expect(main(page)).not.toContainText('Denied by the current rule')
+    const before = await record(page, flow)
+    expect((await call(page, 'PATCH', flow, { description: 'Check after breakfast' }, Number(before['version']))).status).toBe(200)
+    await confirmVersion(page)
+    await expect(question(page)).toContainText('changed since you last saw it')
+    await question(page).getByRole('button', { name: 'Close' }).press('Enter')
+    await expect(main(page)).toContainText('Not in force')
+    await expect(main(page)).toContainText('the rules stay in force')
+    expect(await active(page, flow)).toBeNull()
+    expect(await active(page, rule)).toBe(last(replacement))
+    await main(page).getByRole('link', { name: 'Invoices, version 2' }).first().press('Enter')
+    await expect(page).toHaveURL(new RegExp(`${replacement}$`))
+    await page.goto(`/app/decision_versions/${original}`)
+    await confirmVersion(page, 'Go back to this')
+    await expect(main(page)).toContainText('This version is in force.')
+    expect(await active(page, rule)).toBe(original)
+    await page.goto(`/app${replacement}`)
+    await confirmVersion(page)
+    await expect(main(page)).toContainText('This version is in force.')
+
+    await page.goto(`/app${draft}`)
+    await expect(main(page)).toContainText('Allowed by the current rule')
+    const keys: string[] = []
+    await page.route('**/flows/*/activate', async (route) => {
+      const headers = route.request().headers()
+      keys.push(headers['idempotency-key'] ?? '')
+      const response = await route.fetch({ headers: { ...headers, 'sec-fetch-site': 'same-origin' } })
+      expect(response.ok()).toBe(true)
+      if (keys.length === 1) await route.abort('connectionreset')
+      else await route.fulfill({ response })
+    })
+    await confirmVersion(page)
+    await expect(question(page)).toContainText('We do not know whether it was done')
+    expect(await active(page, flow)).toBe(last(draft))
+    await press(page, 'Try again')
+    await expect.poll(() => keys.length).toBe(2)
+    await expect(question(page)).toHaveCount(0)
+    await expect(main(page)).toContainText('This version is in force.')
+    expect(keys[0]).toBeTruthy()
+    expect(keys[1]).toBe(keys[0])
+    expect((await record(page, flow))['version']).toBe(Number(before['version']) + 2)
+    expect(await active(page, rule)).toBe(last(replacement))
+  })
+
+  test('two assistants of one owner draft on one base and cannot vote the late version into force', async ({ page }) => {
+    test.setTimeout(90_000)
+    await go(page, 'lan', '/decisions')
+    const [rule] = (await record(page, '/decisions?resource=invoice'))['items'] as { id: string; active_version_id: string }[]
+    const path = `/decisions/${String(rule?.id)}`
+    const drafts: string[] = []
+    for (const [who, name] of [['lan-ai', 'read'], ['lan-other', 'own']] as const) {
+      await go(page, who, '/decisions')
+      expect(await active(page, path)).toBe(rule?.active_version_id)
+      const saved = await call(page, 'POST', '/decision_versions', { decision_id: rule?.id, table: { template: { name } } })
+      expect(saved.status).toBe(201)
+      drafts.push(String(saved.body['id']))
+    }
+    await go(page, 'lan', `/decision_versions/${String(drafts[1])}`)
+    const ask = await call(page, 'POST', '/approval_requests', { operation: 'activate_decision', record_id: rule?.id, input: { active_version_id: drafts[1] }, expires_at: new Date(Date.now() + 3600_000).toISOString() })
+    expect(ask.status).toBe(201)
+    const other = await page.context().newPage()
+    for (const who of ['lan-ai', 'lan-other'] as const) {
+      await go(other, who, '/decisions')
+      const vote = await call(other, 'POST', '/approvals', { approval_request_id: ask.body['id'], verdict: 'approve' })
+      expect(vote.status).toBe(403)
+    }
+    expect((await record(page, '/approvals'))['items']).toEqual([])
+    await go(other, 'lan', `/decision_versions/${String(drafts[0])}`)
+    await page.reload()
+    await main(page).getByRole('button', { name: 'Put in force…' }).click()
+    const yes = question(page).getByRole('button', { name: 'Put in force', exact: true })
+    await expect(yes).toHaveAttribute('aria-disabled', 'false')
+    await confirmVersion(other)
+    await expect(main(other)).toContainText('This version is in force.')
+    await yes.press('Enter')
+    await expect(question(page)).toContainText('The review changed')
+    await question(page).getByRole('button', { name: 'Review again' }).press('Enter')
+    await expect(main(page)).toContainText('Not in force')
+    expect(await active(page, path)).toBe(drafts[0])
+    await other.close()
+  })
 })

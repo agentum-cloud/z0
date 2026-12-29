@@ -160,7 +160,7 @@ func TestAPersonSignsInThroughAnApplicationThatAnOwnerMade(t *testing.T) {
 				t.Errorf("%s: the page of the consent lacks %q: %s", mode, says, page.body)
 			}
 		}
-		if strings.Contains(page.body, "It reaches what") {
+		if strings.Contains(page.body, "It reaches what") || strings.Contains(page.body, `id="reaches"`) {
 			t.Errorf("%s: who only learns who the person is reaches nothing: %s", mode, page.body)
 		}
 		if strings.Contains(page.body, `id="self_registered"`) {
@@ -249,7 +249,7 @@ func TestThePageOfTheConsentSaysTheScopesInWords(t *testing.T) {
 	}
 	// one whose own list names a scope twice, and that asks for nothing by name, is told once; and the page of the account asks the rules once of a resource, however
 	// many applications there are
-	const reaches = "It reaches what you can reach in localhost, also what others made."
+	const reaches = "The rules of localhost decide each request. They can allow an assistant more or less than you, including access to work by others."
 	tablet := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Tablet","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"openid bills:read bills:list bills:read"}`, 201, "")
 	second, a := b.consents(t, b.asks(t, s(tablet, "client_id"), phoneCB, ""))
 	if codeAt(a, phoneCB) == "" || !strings.Contains(second.body, "<li>read "+bills+": <code>bills:list bills:read</code></li>") {
@@ -294,7 +294,7 @@ func TestThePageOfTheConsentSaysTheScopesInWords(t *testing.T) {
 	if asks["bill"] != 1 || asks["layoff"] != 1 {
 		t.Errorf("the page of the account asked %v, want each resource once", asks)
 	}
-	if !strings.Contains(account, "It may "+strings.Join(want, ", ")+", as your assistant, at ") || strings.Contains(account, "spring") {
+	if !strings.Contains(account, "Scopes of your assistant · "+strings.Join(want, ", ")+" at ") || strings.Contains(account, "spring") {
 		t.Errorf("the page of the account: %s", account)
 	}
 }
@@ -431,20 +431,30 @@ func TestAnApplicationWithAnotherAddressAsksEverybodyAgain(t *testing.T) {
 // An application that runs with the table of consents of before gets the new row as a version that waits for the owner.
 func TestTheRowOfAnOwnersApplicationComesAsADraft(t *testing.T) {
 	t.Parallel()
-	pool := identity.NewDB(t, nil, notesDDL)
-	entries := []string{tableOf("note", "", allowWhoMade)}
-	first, _ := openApp(t, pool, true, entries)
-	const with = ` FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = 'oauth_grant' AND v."table"->'rows' @> '[{"key":"identity-writes-agent-grant"}]'`
-	if n := first.count(t, `SELECT count(*)`+with+` AND d.active_version_id = v.id`); n != 1 {
-		t.Fatalf("a new application has the row in force %d times", n)
-	}
-	// the table of before: the version in force without the row
-	first.sql(t, `UPDATE decision_versions v SET "table" = jsonb_set(v."table"::jsonb, '{rows}', (SELECT jsonb_agg(x) FROM jsonb_array_elements(v."table"::jsonb->'rows') x WHERE x->>'key' <> 'identity-writes-agent-grant'))
-		FROM decisions d WHERE d.id = v.decision_id AND d.resource = 'oauth_grant'`)
-	first.app.Close()
-	r, _ := openApp(t, pool, true, entries)
-	if in, all := r.count(t, `SELECT count(*)`+with+` AND d.active_version_id = v.id`), r.count(t, `SELECT count(*)`+with); in != 0 || all != 1 {
-		t.Errorf("the row is in force %d times and in %d versions, want a draft", in, all)
+	for res, key := range map[string]string{"oauth_grant": "identity-writes-agent-grant", "oauth_client": "people-find-assistants"} {
+		t.Run(res, func(t *testing.T) {
+			pool := identity.NewDB(t, nil, notesDDL)
+			entries := []string{tableOf("note", "", allowWhoMade)}
+			first, _ := openApp(t, pool, true, entries)
+			with := ` FROM decision_versions v JOIN decisions d ON d.id = v.decision_id WHERE d.resource = '` + res + `' AND v."table"->'rows' @> '[{"key":"` + key + `"}]'`
+			if n := first.count(t, `SELECT count(*)`+with+` AND d.active_version_id = v.id`); n != 1 {
+				t.Fatalf("a new application has the row in force %d times", n)
+			}
+			// the table of before: the version in force without the row
+			first.sql(t, `UPDATE decision_versions v SET "table" = jsonb_set(v."table"::jsonb, '{rows}', (SELECT jsonb_agg(x) FROM jsonb_array_elements(v."table"::jsonb->'rows') x WHERE x->>'key' <> '`+key+`'))
+		FROM decisions d WHERE d.id = v.decision_id AND d.resource = '`+res+`'`)
+			if res == "oauth_client" {
+				first.sql(t, `UPDATE decision_versions v SET "table"=v."table"::jsonb-'inputs' FROM decisions d WHERE d.id=v.decision_id AND d.resource='oauth_client'`)
+			}
+			first.app.Close()
+			for range 2 {
+				r, _ := openApp(t, pool, true, entries)
+				if in, all := r.count(t, `SELECT count(*)`+with+` AND d.active_version_id = v.id`), r.count(t, `SELECT count(*)`+with); in != 0 || all != 1 {
+					t.Errorf("the row is in force %d times and in %d versions, want a draft", in, all)
+				}
+				r.app.Close()
+			}
+		})
 	}
 }
 
@@ -465,14 +475,26 @@ func TestAnOwnerLetsAnAgentIn(t *testing.T) {
 	client := s(made, "client_id")
 	p := &pagesRig{tokRig: r}
 	b := p.tab()
-	page, after := b.consents(t, b.signs(t, b.asks(t, client, back, ""), annMail))
+	// Codex sends the MCP resource once. Even identical repeats are invalid.
+	sum := sha256.Sum256([]byte(phoneVerifier))
+	audience := resource + "/mcp"
+	q := url.Values{"response_type": {"code"}, "client_id": {client}, "redirect_uri": {back}, "state": {"s"}, "code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"}, "resource": {audience, audience}}
+	if bad := b.open(t, "/authorize?"+q.Encode()); bad.code != 400 || !strings.Contains(bad.body, "the resource is not one of this server") {
+		t.Fatalf("two resources: %d %s", bad.code, bad.to)
+	}
+	q.Set("resource", audience)
+	page, after := b.consents(t, b.signs(t, b.open(t, "/authorize?"+q.Encode()), annMail))
 	if !strings.Contains(page.body, "It cannot put a rule in force: only you can.") || !strings.Contains(page.body, "Another program on this device could pose as this one.") {
 		t.Fatalf("no limit or device warning: %s", page.body)
 	}
-	agent := s(p.redeems(t, client, back, codeAt(after, back)), "access_token")
-	if who, err := r.m.Verify(t.Context(), agent); err != nil || who.Kind != z0.KindAgent || who.Via != client {
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {codeAt(after, back)}, "redirect_uri": {back}, "code_verifier": {phoneVerifier}, "client_id": {client}, "resource": {audience}}
+	agent := s(r.call(t, "POST", "/token", "", form.Encode(), 200, ""), "access_token")
+	if who, err := r.m.Verify(t.Context(), agent); err != nil || who.Kind != z0.KindAgent || who.Via != client || !slices.Equal(who.Audience, []string{audience}) {
 		t.Fatalf("the token: %+v %v", who, err)
 	}
+	// The REST API has its own audience.
+	_, after = b.consents(t, b.asks(t, client, back, ""))
+	agent = s(p.redeems(t, client, back, codeAt(after, back)), "access_token")
 	rule := s(r.call(t, "POST", "/decisions", agent, `{"resource":"note","name":"Notes"}`, 201, ""), "id")
 	draft := s(r.call(t, "POST", "/decision_versions", agent, `{"decision_id":"`+rule+`","table":{"template":{"name":"owners"}}}`, 201, ""), "id")
 	if c, out, _ := r.do(t, "POST", "/decisions/"+rule+"/activate", agent, `{"active_version_id":"`+draft+`"}`, "If-Match", `"1"`); c != 403 {
@@ -483,12 +505,72 @@ func TestAnOwnerLetsAnAgentIn(t *testing.T) {
 		t.Fatalf("draft is in force: %v", d)
 	}
 	var grant string
-	if err := r.pool.QueryRow(t.Context(), `SELECT id::text FROM oauth_grants WHERE client_id=$1`, client).Scan(&grant); err != nil {
+	if err := r.pool.QueryRow(t.Context(), `SELECT id::text FROM oauth_grants WHERE client_id=$1 AND audience=$2`, client, resource).Scan(&grant); err != nil {
 		t.Fatal(err)
 	}
-	b.open(t, "/account")
+	r.sql(t, `UPDATE token SET auth_time=now()-interval '6 minutes' WHERE kind='browser'`)
+	body := b.open(t, "/account").body
+	for _, want := range []string{"New app", "Connect an assistant", "http://localhost/mcp", "codex mcp add", client, "all sessions", "approval_requests", "flow_runs"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("account missing %s", want)
+		}
+	}
 	if a := b.form(t, "/account/revoke", url.Values{"id": {grant}}); a.code != 303 {
 		t.Fatalf("Disconnect: %d %s", a.code, a.body)
 	}
 	r.call(t, "GET", "/decisions", agent, "", 401, "")
+}
+
+func TestStaffFindAssistantCommands(t *testing.T) {
+	t.Parallel()
+	r, _ := freshApp(t, true, nil)
+	p := &pagesRig{tokRig: r}
+	_, tk := r.user(t, "staff@example.com")
+	token := s(tk, "access_token")
+	b := p.tab()
+	const body = `{"name":"Desk","redirect_uris":["http://127.0.0.1/callback","http://localhost/callback"],"signup_mode":"closed","allowed_scopes":"decisions:list"}`
+	made := r.call(t, "POST", "/oauth_clients", "owner", body, 201, "")
+	client := s(made, "client_id")
+	b.signs(t, b.asks(t, client, "http://127.0.0.1:51234/callback", ""), "staff@example.com")
+	if page := b.open(t, "/account").body; !strings.Contains(page, client) || !strings.Contains(page, "codex mcp add") || strings.Contains(page, "--oauth-resource") || !strings.Contains(page, "claude mcp login") {
+		t.Errorf("no commands for %s", client)
+	}
+	path := "/oauth_clients/" + s(made, "id")
+	check := func(row map[string]any) {
+		if row["client_id"] != client || row["name"] != "Desk" || row["redirect_uris"] == nil || row["allowed_scopes"] == nil {
+			t.Errorf("missing command fields: %v", row)
+		}
+		for _, field := range []string{"signup_mode", "kind_ceiling", "trusted", "source", "actor_id", "token_endpoint_auth_method", "pkce_required"} {
+			if _, ok := row[field]; ok {
+				t.Errorf("extra field %s", field)
+			}
+		}
+	}
+	check(r.call(t, "GET", path, token, "", 200, ""))
+	phone := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Phone","redirect_uris":["https://internal.example/callback"],"signup_mode":"closed","allowed_scopes":"openid"}`, 201, "")
+	items := r.call(t, "GET", "/oauth_clients", token, "", 200, "")["items"].([]any)
+	if len(items) != 2 {
+		t.Fatal(items)
+	}
+	for _, item := range items {
+		row := item.(map[string]any)
+		if row["client_id"] == client {
+			check(row)
+		} else if row["client_id"] != phone["client_id"] {
+			t.Fatal(row)
+		}
+	}
+	if strings.Contains(b.open(t, "/account").body, s(phone, "client_id")) {
+		t.Error("a phone has no assistant command")
+	}
+	r.sql(t, `UPDATE oauth_clients SET deleted_at=now() WHERE client_id=$1`, client)
+	r.call(t, "GET", path, token, "", 404, "")
+	r.sql(t, `UPDATE oauth_clients SET deleted_at=NULL,source='dynamic' WHERE client_id=$1`, client)
+	r.call(t, "GET", path, token, "", 404, "")
+	if got := r.call(t, "GET", "/oauth_clients", token, "", 200, "")["items"].([]any); len(got) != 1 || got[0].(map[string]any)["client_id"] != phone["client_id"] {
+		t.Fatal(got)
+	}
+	if page := b.open(t, "/account").body; strings.Contains(page, client) || !strings.Contains(page, "No assistant is approved here yet. Ask an owner.") {
+		t.Error("registered client offered or no guidance")
+	}
 }

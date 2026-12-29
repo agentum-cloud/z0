@@ -232,7 +232,7 @@ func TestTheModuleDrawsItsKeyBeforeTheTransaction(t *testing.T) {
 // them by name.
 func hostAhead(t *testing.T, pool *pgxpool.Pool, lead string) *pgxpool.Pool {
 	t.Helper()
-	exec(t, pool, `CREATE SCHEMA lag;
+	exec(t, platformtest.Migrator(t, pool), `CREATE SCHEMA lag;
 		CREATE FUNCTION lag.now() RETURNS timestamptz LANGUAGE sql STABLE AS $$ SELECT pg_catalog.now() - interval '`+lead+`' $$;
 		CREATE FUNCTION lag.clock_timestamp() RETURNS timestamptz LANGUAGE sql VOLATILE AS $$ SELECT pg_catalog.clock_timestamp() - interval '`+lead+`' $$`)
 	cfg := pool.Config()
@@ -241,6 +241,7 @@ func hostAhead(t *testing.T, pool *pgxpool.Pool, lead string) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
+	platformtest.Reconnect(t, pool, lagged)
 	AtEnd(t, lagged.Close)
 	return lagged
 }

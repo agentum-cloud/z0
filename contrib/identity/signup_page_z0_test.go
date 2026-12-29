@@ -445,7 +445,7 @@ func TestTheMailOfAnInvitationNamesWhoInvites(t *testing.T) {
 }
 
 // The owner reads the clients, makes one and says who may join through the one of the deploy, in person, and is asked to sign in again when that was a while ago;
-// whoever is no owner does none of it. An owner makes none that goes past the question of a consent, stands for a person or acts by itself, gives none a secret,
+// other people see only the public fields of eligible assistants. An owner makes none that goes past the question of a consent, stands for a person or acts by itself, gives none a secret,
 // and sends the codes of one that the deploy trusts nowhere else.
 func TestAnOwnerSaysWhoMayJoin(t *testing.T) {
 	t.Parallel()
@@ -524,7 +524,11 @@ func TestAnOwnerSaysWhoMayJoin(t *testing.T) {
 		t.Fatalf("ann's code: %d %v", c, out)
 	} else {
 		ann := s(out, "access_token")
-		r.call(t, "GET", "/oauth_clients", ann, "", 403, "")
+		listed := r.call(t, "GET", "/oauth_clients", ann, "", 200, "")["items"].([]any)
+		if len(listed) != 1 || listed[0].(map[string]any)["client_id"] != made["client_id"] {
+			t.Errorf("expected just the public phone client: %v", listed)
+		}
+		r.call(t, "GET", web, ann, "", 404, "")
 		r.call(t, "POST", "/oauth_clients", ann, body+`}`, 403, "")
 		if c, _, _ := r.do(t, "PATCH", web, ann, `{"signup_mode":"closed"}`, "If-Match", `"2"`); c != 403 && c != 404 {
 			t.Errorf("a customer closes the door: %d", c)

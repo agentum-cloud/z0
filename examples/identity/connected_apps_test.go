@@ -434,8 +434,8 @@ func TestTheShippedRowsGiveTheAccountPageToAPersonOnly(t *testing.T) {
 }
 
 // With no table but those the module brings: a person consents to an application, which acts for them, and they list and withdraw the consent, in person. The
-// application ends no consent, its own neither; an application of an AI (the ceiling agent) gets one where the deploy added it, and none when it registered itself, until the app says so; and nobody, the person whose
-// client it is neither, reads or makes a client or the secret of one.
+// application ends no consent, its own neither; an application of an AI (the ceiling agent) gets one where the deploy added it, and none when it registered itself, until the app says so; and people see only the public
+// details of approved assistants. They may neither register a client nor read client secrets.
 func TestAnApplicationIsConnectedWithTheModulesTables(t *testing.T) {
 	t.Parallel()
 	r := newRig(t, func([]any) []any { return []any{} })
@@ -452,7 +452,8 @@ func TestAnApplicationIsConnectedWithTheModulesTables(t *testing.T) {
 	if code, _, last := r.browser().walk(annMail, ai, chal); code != "" {
 		t.Errorf("an application of an AI that registered itself has a code: %d", last.Code)
 	}
-	if code, _, last := r.browser().walk(bobMail, r.operatorClient("Helper", "agent", false), chal); code == "" {
+	helper := r.operatorClient("Helper", "agent", false)
+	if code, _, last := r.browser().walk(bobMail, helper, chal); code == "" {
 		t.Errorf("an application of an AI that the deploy added has none: %d %s", last.Code, last.Body)
 	}
 	ann, bob := r.login(annMail), r.login(bobMail)
@@ -462,7 +463,11 @@ func TestAnApplicationIsConnectedWithTheModulesTables(t *testing.T) {
 	if st, _ := r.end(bob, id); st != 404 {
 		t.Errorf("bob ends the consent of ann: %d", st)
 	}
-	for _, path := range []string{"/oauth_clients", "/oauth_client_secrets", "/signing_keys", "/client_metadata"} {
+	var clients struct{ Items []map[string]any }
+	if st, body := r.api(ann, "GET", "/oauth_clients", ""); st != 200 || json.Unmarshal([]byte(body), &clients) != nil || len(clients.Items) != 1 || clients.Items[0]["client_id"] != helper || clients.Items[0]["source"] != nil {
+		t.Errorf("ann sees only the public fields of Helper: %d %s", st, body)
+	}
+	for _, path := range []string{"/oauth_client_secrets", "/signing_keys", "/client_metadata"} {
 		if st, body := r.api(ann, "GET", path, ""); st != 403 {
 			t.Errorf("ann lists %s: %d %s", path, st, body)
 		}

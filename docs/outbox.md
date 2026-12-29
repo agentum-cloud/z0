@@ -61,10 +61,11 @@ slice later is no breaking change); compare `Event.ID`.
 | `RequestID` | the id of the request, the `X-Request-Id` of the answer |
 | `Kind` | the kind of the principal that wrote: `person`, `agent`, `service`, "" for unknown |
 | `Via` | the agent it acted through, "" for none |
-| `InternalBy` | for a write made through the `api` of a handler (below), that handler's name, "" for any other write |
+| `InternalBy` | the handler or plugin behind the write, `application` for the application's code, "" for a direct request |
 
 `Kind` and `Via` are the two that [audit.md](audit.md) records beside the actor.
-`InternalBy` is the trail by which an audit tells the engine's own writes from a service's, for as long as the outbox row lives: it exists only for a resource some handler covers, and is deleted 7 days after delivery.
+A handler using its `api` or `Do` as a person still leaves its name in `InternalBy` and in the trail. A route's `Do` does too.
+The outbox keeps this attribution for 7 days after delivery.
 
 ### The clocks of a lease
 
@@ -264,9 +265,11 @@ z0.Handler{Name: "big", Func: f, Resources: []string{"invoice"}, Match: func(_ c
 A module that writes the records of the app's resources does not leave the outbox by hand. `z0.Do(ctx, z0.As(p), func(tx z0.Tx) error { ... })` (PostgreSQL only) runs `fn` in one SERIALIZABLE transaction.
 
 `tx.Create`, `Update`, `Patch`, `Delete`, `Restore` and `Action` are the operations a client's write runs. So each leaves the outbox rows its write leaves, with the request of `p` for `Match`, the same ones the API's write of that request leaves.
-The module's own tables are written through `tx.SQL()` in the same transaction.
+Declare related records and write them in that transaction, or use a Hook's Writer. Send work outside the application to a handler.
+The trail's `handler` and the event's `InternalBy` name the plugin or `application` for a Do as a person. The rule still sees the person's request.
+Reads in a Do or a Hook see records without applying the caller's read rules or masks. Never return a raw total to a caller on that basis.
 
-- **A Do that fails** (a refused or invalid write, a record that is not there, a database error) leaves no row and no private write, whatever `fn` does with the error. A Do that runs again after a serialization failure leaves the rows of its last run only.
+- **A Do that fails** (a refused or invalid write, a record that is not there, a database error) leaves no row, whatever `fn` does with the error. A Do that runs again after a serialization failure leaves the rows of its last run only.
 - Every write of it is stamped with the one instant `z0.At(tx.Context())`. A record is written once in a Do.
 - A Hook's own writes inside a Do run as the Do's authority, one level down, with `Request.Outer`. `Do` is refused inside a Hook, a `Match`, a question and another Do.
 - **A Do writes no rule and no flow**, whoever it acts as, and nor does the `api` of a handler or the Writer of a Hook: a write of `decision`, `decision_version`, `flow` or `flow_version`, a request of approval about one and a vote on that request match `ErrForbidden`, before any row.
@@ -350,7 +353,7 @@ The start check refuses a database without it (`table "z0_outbox" is missing`) a
 | `id`, `handler` | the key: one row for each handler of an event, and `id` is `Event.ID` |
 | `resource`, `record_id`, `op`, `version`, `actor`, `created_at`, `action`, `request_id` | the event |
 | `kind`, `via` | `text`, NULL when the write had no kind or no agent (`Event.Kind`, `Event.Via`) |
-| `internal_by` | `text`, NULL for a write that was not made through a handler's `api` (`Event.InternalBy`) |
+| `internal_by` | `text`, the handler or code behind a write (`Event.InternalBy`), NULL for a direct request |
 | `tags` | `text[]`, NULL when the `Match` of the handler returned none or the handler has none (an empty list is stored as NULL, and `Event.Tags` is nil either way) |
 | `status`, `attempts`, `due_at`, `claimed_by`, `claimed_until`, `last_error` | the delivery |
 | `message_id` | names the one row, a message of one handler; default `gen_random_uuid()`, and an insert never names it |

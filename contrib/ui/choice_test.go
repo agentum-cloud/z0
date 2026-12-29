@@ -187,7 +187,27 @@ func (cancelled) Actions() []z0.Action {
 func (cancelled) Writers() bool { return true }
 
 // shops are the applications of these tests, each the shop with something beside.
+type dueInvoice struct{ z0.Schema }
+
+func (dueInvoice) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("customer").MaxLen(100).Title(),
+		z0.Time("due_at").Optional().Filter(),
+		z0.Enum("status").Values("sent", "overdue", "paid").Default("sent").Strict().Filter(),
+	}
+}
+
+func (dueInvoice) Actions() []z0.Action {
+	return []z0.Action{z0.Act("overdue").Sets("status", "overdue").From("sent"), z0.Act("pay").Sets("status", "paid").From("sent")}
+}
+
+func invoiceForReview() z0.Interface {
+	type Invoice struct{ dueInvoice }
+	return Invoice{}
+}
+
 var shops = map[string][]z0.Interface{
+	"review":  {Account{}, invoiceForReview()},
 	"init":    {Account{}, invoiceOfInit()},
 	"start":   {Account{}, invoiceOfTheStart()},
 	"shop":    shopSchemas,
@@ -223,8 +243,8 @@ func (s *shop) verify(_ context.Context, token string) (z0.Principal, error) {
 		p.Actor, p.Kind = shopOwner, "" // (the owner, by a sign-in that does not say what she is)
 	case !known:
 		return z0.Principal{}, z0.ErrInvalidToken
-	case through == "ai":
-		p.Kind, p.Via = z0.KindAgent, "an-ai"
+	case through == "ai" || through == "other":
+		p.Kind, p.Via = z0.KindAgent, "an-"+through
 	case through == "key":
 		p.Kind, p.Via, p.CheckScopes, p.Scopes = z0.KindAgent, "a-key", true, s.keyed.Load().([]string)
 	case through == "web":
@@ -932,6 +952,11 @@ func TestARuleIsChosenInABrowser(t *testing.T) {
 		cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "playwright", "test", "--project="+project)
 		cmd.Dir = "web"
 		cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL, "Z0_E2E_WINDOW="+window)
+		if project != "choose-pictures" {
+			review := httptest.NewTLSServer(newShop(t, "review").app)
+			t.Cleanup(review.Close)
+			cmd.Env = append(cmd.Env, "Z0_REVIEW_URL="+review.URL)
+		}
 		cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 		err := cmd.Run()
 		srv.Close()

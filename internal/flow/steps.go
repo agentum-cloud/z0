@@ -408,40 +408,53 @@ func delayOver(ctx context.Context, req model.Request) error {
 	return nil
 }
 
+func walkSteps(def any, visit func(Step)) error {
+	steps, err := StepsOf(def)
+	var walk func([]Step)
+	walk = func(ss []Step) {
+		for _, s := range ss {
+			visit(s)
+			if s.Each != nil {
+				walk(s.Each.Body)
+			}
+		}
+	}
+	walk(steps)
+	return err
+}
+
 // Names lists the resources a definition calls and those it observes through a trigger or a wait.
 func (o Ops) Names(def any) ([]string, []string, error) {
-	steps, err := StepsOf(def)
+	var err error
 	var other []string
 	if _, on := o.triggerOn(def); on != "" {
 		other = append(other, on)
 	}
 	var out []string
-	var walk func([]Step)
-	walk = func(ss []Step) {
-		for _, s := range ss {
-			if s.Wait != nil {
-				other = append(other, s.Wait.Resource)
+	parseErr := walkSteps(def, func(s Step) {
+		if s.Wait != nil {
+			other = append(other, s.Wait.Resource)
+		}
+		ids := []string{s.Operation}
+		if s.Undo != nil {
+			ids = append(ids, s.Undo.Operation)
+		}
+		if s.Each != nil {
+			ids = append(ids, s.Each.Operation)
+		}
+		for _, id := range ids {
+			if id == "" {
+				continue
 			}
-			ids := []string{s.Operation}
-			if s.Undo != nil {
-				ids = append(ids, s.Undo.Operation)
-			}
-			if s.Each != nil {
-				ids = append(ids, s.Each.Operation)
-				walk(s.Each.Body)
-			}
-			for _, id := range ids {
-				if id == "" {
-					continue
-				}
-				if _, r, ok := o.Find(id); ok {
-					out = append(out, r.Name)
-				} else {
-					err = fmt.Errorf("unknown operation %q", id)
-				}
+			if _, r, ok := o.Find(id); ok {
+				out = append(out, r.Name)
+			} else {
+				err = fmt.Errorf("unknown operation %q", id)
 			}
 		}
+	})
+	if err == nil {
+		err = parseErr
 	}
-	walk(steps)
 	return out, other, err
 }

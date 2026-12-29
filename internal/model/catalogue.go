@@ -54,6 +54,7 @@ const (
 // request, or in the transaction of a batch, where it sees the earlier operations. It writes nothing; it is a control of the record, an op
 // of /batch and a path of OpenAPI.
 type ReadOp struct {
+	Required      []string // offer and execute only with a get showing these fields
 	Name, Summary string
 	// Comment says how it is asked: the description of its control, for a client that reads the document of the record and no other.
 	Comment string
@@ -63,6 +64,9 @@ type ReadOp struct {
 	// in the same snapshot. An *Answer is answered as it is; any other error as a write's.
 	Run func(ctx context.Context, rd Reader, req Request, ask Asks, rec, body Record) (Record, error)
 }
+
+// Review computes a comparison of one masked version with the version in force.
+type Review func(context.Context, Reader, Request, Asks, Record) Record
 
 // Asks is what a ReadOp may ask of the rules for its caller.
 type Asks struct {

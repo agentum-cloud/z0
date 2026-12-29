@@ -20,8 +20,6 @@ func All(fs ...Filter) Filter
 
 func Allowed(ctx context.Context, req Request, p Principal) error
 
-func AllowedIn(ctx context.Context, tx pgx.Tx, req Request, p Principal) error
-
 func Any(fs ...Filter) Filter
 
 type AnySetting interface {
@@ -78,6 +76,12 @@ func CIDR(name string) *FieldBuilder
 func CheckSetting(ctx context.Context, key string, raw json.RawMessage) error
 
 func Code(err error) string
+
+type CodeReader interface {
+	Reader
+	Count(resource string, conds ...Cond) (int, error)
+	Sum(resource, field string, conds ...Cond) (string, error)
+}
 
 func Columns(s Interface) ([]FieldInfo, error)
 
@@ -333,11 +337,10 @@ type Hook = model.Hook
 type Hook func(ctx context.Context, req Request, rec map[string]any) error
 
 type Host struct {
-	Pool *pgxpool.Pool
-
 	Scopes []string
 
 	Schemas []Interface
+	// contains filtered or unexported fields
 }
 
 func IP(name string) *FieldBuilder
@@ -384,6 +387,8 @@ type Need struct {
 }
 
 func New(schemas []Interface, opts ...Option) (*App, error)
+
+func NotNull(field string) Filter
 
 func NowFrom(ctx context.Context) (time.Time, error)
 
@@ -462,6 +467,7 @@ type Plugin struct {
 
 	OwnerKey     func(owner string) (string, error)
 	OwnerResolve func(tx Tx, key string) (id string, err error)
+	OwnerCheck   platform.OwnerCheck
 
 	Storage Storage
 
@@ -486,23 +492,18 @@ type Principal struct {
 
 func PrincipalFrom(ctx context.Context) (Principal, bool)
 
-func ReadCommittedTx() TxOption
-
-func ReadOnlyTx() TxOption
-
-type Reader = model.Reader
-
-type Reader interface {
-	Get(resource, id string) (map[string]any, bool, error)
-	List(resource string, limit int, conds ...Cond) ([]map[string]any, error)
-}
+type Reader = model.CodeReader
 
 func ReaderFrom(ctx context.Context) Reader
+
+func RegisterDatabaseUse(use string)
 
 type Request = model.Request
 
 type Request struct {
 	Resource, Actor string
+
+	RequireFields []string
 
 	Anonymous      bool
 	Op             Op
@@ -567,8 +568,6 @@ const ScopeListPattern = model.ScopeChars + `+(?: ` + model.ScopeChars + `+)*`
 
 func Scopes(schemas []Interface, opts ...Option) ([]string, error)
 
-func Serializable(ctx context.Context, pool *pgxpool.Pool, fn func(tx pgx.Tx) error, opts ...TxOption) error
-
 type Session struct {
 	Cookie string
 	Verify Verifier
@@ -626,6 +625,8 @@ func (t Tx) Action(resource, id, action string, body map[string]any) (map[string
 
 func (t Tx) Context() context.Context
 
+func (t Tx) Count(resource string, conds ...Filter) (int, error)
+
 func (t Tx) Create(resource string, rec map[string]any) (map[string]any, error)
 
 func (t Tx) CreateIfAbsent(resource string, rec map[string]any) (id string, made bool, err error)
@@ -640,17 +641,13 @@ func (t Tx) Get(resource, id string) (map[string]any, bool, error)
 
 func (t Tx) List(resource string, limit int, conds ...Filter) ([]map[string]any, error)
 
-func (t Tx) Open(resource, field, id, stored string) (string, error)
-
 func (t Tx) Patch(resource, id string, patch map[string]any) (map[string]any, error)
 
 func (t Tx) PatchWhere(resource string, patch map[string]any, conds ...Filter) (int, error)
 
 func (t Tx) Restore(resource, id string) (map[string]any, error)
 
-func (t Tx) SQL() pgx.Tx
-
-func (t Tx) Seal(resource, field, id, value string) (string, error)
+func (t Tx) Sum(resource, field string, conds ...Filter) (string, error)
 
 func (t Tx) Update(resource, id string, rec map[string]any) (map[string]any, error)
 
@@ -685,6 +682,8 @@ func WithMiddleware(mw func(http.Handler) http.Handler) Option
 func WithPlugin(p Plugin) (Handler, Option)
 
 func WithPool(pool *pgxpool.Pool) Option
+
+func WithPools(business, control *pgxpool.Pool) Option
 
 func WithRequestIDHeader() Option
 

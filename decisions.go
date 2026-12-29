@@ -10,6 +10,7 @@ import (
 	"io"
 	"slices"
 	"strings"
+	"time"
 	"unicode"
 
 	appr "github.com/agentum-cloud/z0/internal/approval"
@@ -101,13 +102,16 @@ func plugSeed(module string, data []byte, ofZ0 bool) Option {
 // ownerLookup is what a plugin's OwnerKey and OwnerResolve give: the plugin's handler, the key of an owner and its resolve.
 type ownerLookup struct {
 	h       Handler
+	check   func(context.Context, pgx.Tx, map[string]string) error
 	key     func(owner string) (string, error)
 	resolve func(tx Tx, key string) (id string, err error)
 }
 
 // plugOwnerLookup: see Plugin.OwnerKey; h is the plugin's handler.
 func plugOwnerLookup(h Handler, key func(owner string) (string, error), resolve func(tx Tx, key string) (id string, err error)) Option {
-	return func(c *config) { c.ownerLookup, c.ownerLookups = &ownerLookup{h, key, resolve}, c.ownerLookups+1 }
+	return func(c *config) {
+		c.ownerLookup, c.ownerLookups = &ownerLookup{h: h, key: key, resolve: resolve}, c.ownerLookups+1
+	}
 }
 
 // ownerSet is the owner set the deploy declares: Z0_OWNER (a comma list), in its one stored form (ownerKeys).
@@ -140,22 +144,32 @@ func ownerKeys(c config, ids []string) ([]string, error) {
 func declare(ctx context.Context, a *App, c config, owners []string, stderr io.Writer) (inserted bool, closed map[string]string, err error) {
 	ctx = model.WithRequestID(model.WithAt(a.carry(ctx)), model.NewID())
 	var last bool
-	err = a.store.(*postgres.Store).DoRaw(ctx, postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) (err error) {
-		var resolve func(context.Context, string) (string, error)
-		if l := c.ownerLookup; l != nil {
-			resolve = func(rctx context.Context, key string) (id string, err error) { // rctx carries the shipped-table mode of the rules
-				actx, _ := AsHandler(l.h).ctx(rctx) // always the app's own: WithPlugin registers l.h in the option that gives the lookup, and check refuses a second handler of its Name
-				err = inTx(actx, a.peers, raw, tx, nil, func(t Tx) (e error) { id, e = l.resolve(t, key); return e })
-				return id, err
+	err = holdOwners(ctx, a, c, owners, func(people map[string]string, check func() error) error {
+		return a.store.(*postgres.Store).Control().DoRaw(ctx, postgres.RunOptions{}, func(raw pgx.Tx, tx model.Tx) (err error) {
+			var resolve func(context.Context, string) (string, error)
+			if people != nil {
+				resolve = func(_ context.Context, key string) (string, error) { return people[key], nil }
+			} else if l := c.ownerLookup; l != nil {
+				resolve = func(rctx context.Context, key string) (id string, err error) { // rctx carries the shipped-table mode of the rules
+					actx, _ := AsHandler(l.h).ctx(rctx) // always the app's own: WithPlugin registers l.h in the option that gives the lookup, and check refuses a second handler of its Name
+					err = inTx(actx, a.peers, raw, tx, nil, func(t Tx) (e error) { id, e = l.resolve(t, key); return e })
+					return id, err
+				}
 			}
-		}
-		if inserted, last, err = c.judge.Declare(ctx, tx, owners, a.peers, resolve); err != nil {
-			return err
-		}
-		if closed, err = c.judge.Start(tx); err != nil {
-			return err
-		}
-		return a.meetNeeds(ctx, c, raw, tx, closed)
+			if inserted, last, err = c.judge.Declare(ctx, tx, owners, a.peers, resolve); err != nil {
+				return err
+			}
+			if closed, err = c.judge.Start(tx); err != nil {
+				return err
+			}
+			if err := a.meetNeeds(ctx, c, nil, tx, closed); err != nil {
+				return err
+			}
+			if check != nil {
+				return check()
+			}
+			return nil
+		})
 	})
 	if err == nil {
 		c.judge.Say()
@@ -254,8 +268,32 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 		}
 	}
 	hooked := j.Hooks(rs)
-	for i := range hooked { // before the flow engine reads them: the save of a flow refuses a step core's route alone makes
+	for i := range hooked {
 		hooked[i].Only, hooked[i].Confirms = only[hooked[i].Name], confirms[hooked[i].Name]
+	}
+	walk := fl.NewOps(model.Link(hooked)).Requirements
+	needs := map[string][]model.Request{}
+	for _, m := range c.marks {
+		for _, n := range m.Needs {
+			needs[n.Resource] = append(needs[n.Resource], model.Request{Handler: m.Name, Resource: n.Resource, Op: n.Op})
+		}
+	}
+	for i, r := range hooked {
+		if r.Name == model.ResDecisionVersion {
+			hooked[i].Review = j.Replacement(walk, needs)
+		}
+		if r.Name == model.ResFlowVersion {
+			hooked[i].Reads = []model.ReadOp{j.Requirements(walk, func(def any, now time.Time) (time.Time, bool) {
+				s, ok := fl.ScheduleOf(def)
+				if !ok {
+					return time.Time{}, false
+				}
+				return s.Next(now)
+			})}
+			j.Deploy(hooked[i])
+		}
+	}
+	for i := range hooked {
 		if hs := c.declarers[hooked[i].Name]; len(hs) > 0 { // the plugins that declare it, their code opens its Secrets
 			owners := make([]string, len(hs))
 			for k, h := range hs {

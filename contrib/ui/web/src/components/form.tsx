@@ -21,6 +21,7 @@ import { type Held, type Operation, type Slot, type Values, beginning, bodyOf, c
 import { STAYS, type Sent, isAgain, runnerOf } from '../logic/run'
 import { guardLeaving } from '../router'
 import { type Control, type Doc, type FieldDoc, type WriteMethod, link } from '../sdk'
+import { AssistantSetup } from './assistant-setup'
 import { FOOT } from './actions'
 import { type Clash, FormField } from './form-field'
 import { type FormNotice, NoticeOfForm, keepsWhatWasTyped } from './form-notice'
@@ -439,6 +440,7 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
         }}
       >
         {children}
+        {draft === '/oauth_clients/new' && <AssistantSetup form={form} slots={slots} />}
         {(notice !== undefined || Object.keys(lost).length > 0) && (
           <div
             ref={top}

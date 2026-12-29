@@ -8,6 +8,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 
 	"ariga.io/atlas/schemahcl"
 	"ariga.io/atlas/sql/migrate"
@@ -52,8 +53,12 @@ func Lint(ctx context.Context, cfg Config, n int) ([]Diagnostic, error) {
 	if n > 0 {
 		first = max(len(files)-n, 0)
 	}
-	if ds := writesControl(files[first:]); len(ds) > 0 {
+	if ds := writesControl(files[first:], cfg.Platform != ""); len(ds) > 0 {
 		return ds, nil
+	}
+	data := dataWrites(files[first:], cfg)
+	if slices.ContainsFunc(data, func(d Diagnostic) bool { return d.Code == PrivateWrite }) {
+		return data, nil
 	}
 	restore, err := drv.Snapshot(ctx)
 	if _, ok := errors.AsType[*migrate.NotCleanError](err); ok {
@@ -68,20 +73,21 @@ func Lint(ctx context.Context, cfg Config, n int) ([]Diagnostic, error) {
 		return nil, err
 	}
 	var (
-		out []Diagnostic
+		out = data
 		dev = &sqlclient.Client{Name: postgres.DriverName, DB: db, Driver: drv}
 	)
-	cur, err := inspect(ctx, drv)
+	cur, err := beforeHistory(ctx, drv, cfg.Platform)
 	if err != nil {
 		return nil, err
 	}
 	for i, f := range files {
-		sf, next, err := replay(ctx, drv, cur, f, i >= first)
+		observe := i >= first
+		sf, next, err := replay(ctx, drv, cur, f, observe)
 		if err != nil {
-			return nil, err
+			return out, err
 		}
 		cur = next
-		if i >= first {
+		if observe {
 			ds, err := analyze(ctx, dev, azs, sf, f)
 			if err != nil {
 				return nil, err

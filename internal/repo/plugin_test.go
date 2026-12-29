@@ -15,7 +15,7 @@ import (
 // appOptions are the exported functions of the root package that return an Option: what an app gives to z0.Run, or WithPlugin, the one way
 // for a module to give an app its resources, routes, settings and handler. WithMiddleware also serves the app's own wrapping.
 var appOptions = map[string]bool{
-	"WithPlugin": true, "WithMiddleware": true, "WithAuth": true, "WithAnonymous": true, "WithPool": true,
+	"WithPlugin": true, "WithMiddleware": true, "WithAuth": true, "WithAnonymous": true, "WithPool": true, "WithPools": true,
 	"WithBasePath": true, "WithSearchFold": true, "WithRequestIDHeader": true, "WithResourceScopes": true, "WithKeyEncryptionKey": true,
 	"WithoutExplorer": true, "WithoutMCP": true, "WithIdleInTransactionTimeout": true,
 }

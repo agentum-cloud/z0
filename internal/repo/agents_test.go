@@ -356,7 +356,8 @@ func TestNoBuildersTextHoldsARule(t *testing.T) {
 		"AGENTS.md": guide, "skills/z0-business-app/SKILL.md": read(t, "skills/z0-business-app/SKILL.md"),
 		"cmd/z0/template/AGENTS.md.tmpl": read(t, "cmd/z0/template/AGENTS.md.tmpl"), "cmd/z0/template/README.md.tmpl": read(t, "cmd/z0/template/README.md.tmpl"),
 	} {
-		holds(file, doc, aRule, inATask)
+		// The prohibition itself is the only mention of As a guide may carry.
+		holds(file, strings.ReplaceAll(doc, "Never set them by SQL, `Start` or `z0.As`.", ""), aRule, inATask)
 		for where, section := range leads(file, "AGENTS.md", strings.ReplaceAll(doc, "{{.Docs}}", "docs/")) {
 			page, _, _ := strings.Cut(where, "#")
 			leads(where, page, section)
@@ -464,6 +465,76 @@ func TestTheBuildersTextsNameNoTemplate(t *testing.T) {
 	for _, file := range []string{"AGENTS.md", "skills/z0-business-app/SKILL.md", "cmd/z0/template/AGENTS.md.tmpl", "cmd/z0/template/README.md.tmpl"} {
 		if lines := linesOf(read(t, file), choice); len(lines) > 0 {
 			t.Errorf("%s leads to a ready-made rule: %v", file, lines)
+		}
+	}
+}
+
+// Keep all the copies a person starts with in agreement, including what an
+// already connected host reads from the server.
+func taskWords(t *testing.T, phrases ...string) {
+	t.Helper()
+	for _, file := range []string{"AGENTS.md", "skills/z0-business-app/SKILL.md", "cmd/z0/template/AGENTS.md.tmpl", "cmd/z0/template/README.md.tmpl", "internal/mcp/server.go", "docs/mcp.md"} {
+		doc := strings.ToLower(strings.Join(strings.Fields(read(t, file)), " "))
+		for _, phrase := range phrases {
+			if !strings.Contains(doc, phrase) {
+				t.Errorf("%s lacks %q", file, phrase)
+			}
+		}
+	}
+}
+
+func TestWorkingInTheNamedApplication(t *testing.T) {
+	t.Parallel()
+	taskWords(t, "same conversation", "only when the person asks", "named application", "/mcp", "inactive draft")
+}
+func TestARefusalEndsTheOperation(t *testing.T) {
+	t.Parallel()
+	taskWords(t, "report the refusal and stop", "no other credential", "no code change")
+}
+func TestBackToCodeOnRequest(t *testing.T) {
+	t.Parallel()
+	taskWords(t, "return to code only on request", "after deployment", "open the entry again")
+}
+
+func TestAWishWhileBuildingIsHandedOver(t *testing.T) {
+	t.Parallel()
+	const handover = "A wish about who may do what inside a request to build is handed over to the owner. It is no request for a draft."
+	taskWords(t, strings.ToLower(handover))
+	if !strings.Contains(read(t, "docs/by-hand.md"), handover) {
+		t.Error("the guide by hand must distinguish a wish during building from a request for a draft")
+	}
+}
+
+func TestNoBuildersTextHoldsADataStatement(t *testing.T) {
+	t.Parallel()
+	data := regexp.MustCompile(`(?i)\b(insert\s+into|delete\s+from|update\s+[\w".]+\s+set|merge\s+into|copy\s+[\w".]+\s+from\s+(?:stdin|program|')|truncate\s+table)\b`)
+	check := func(where, doc string) {
+		if s := data.FindString(doc); s != "" {
+			t.Errorf("%s gives the builder %q", where, s)
+		}
+	}
+	for _, file := range []string{"AGENTS.md", "skills/z0-business-app/SKILL.md", "cmd/z0/template/AGENTS.md.tmpl", "cmd/z0/template/README.md.tmpl"} {
+		doc := read(t, file)
+		check(file, doc)
+		for _, s := range []string{"first records", "who stands in which list", "/batch", "dry run", "z0.As"} {
+			if !strings.Contains(doc, s) {
+				t.Errorf("%s leaves out %q", file, s)
+			}
+		}
+		for where, section := range linked(t, "AGENTS.md", strings.ReplaceAll(doc, "{{.Docs}}", "docs/")) {
+			check(where, section)
+			page, _, _ := strings.Cut(where, "#")
+			for target, body := range linked(t, page, section) {
+				check(target, body)
+			}
+		}
+	}
+	_, sections := mapFaults(t, read(t, "AGENTS.md"), "../..")
+	for title, section := range sections {
+		check(title, section)
+		page, _, _ := strings.Cut(title, ":")
+		for target, body := range linked(t, "docs/"+page+".md", section) {
+			check(target, body)
 		}
 	}
 }

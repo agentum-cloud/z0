@@ -20,6 +20,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The tests of IdentityPredicates, "Revoke ≡ soft delete, and the cascades into token", that need the module's internals; the
@@ -234,7 +235,7 @@ func TestAChildInsertRacingItsParentsDeleteLeavesNoOrphan(t *testing.T) {
 		"mfa under user": func(t *testing.T, m *Identity, pool *pgxpool.Pool, uid string) rig {
 			return rig{write: func(ctx context.Context, g *raceGate) error {
 				return z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) error {
-					if e := g.before(ctx, dtx.SQL()); e != nil {
+					if e := g.before(ctx, platform.SQL(dtx)); e != nil {
 						return e
 					}
 					applied, e := pendingFactor(dtx, uid, []byte("12345678901234567890"), "", z0.At(ctx), z0.At(ctx))

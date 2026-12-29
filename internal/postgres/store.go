@@ -110,9 +110,11 @@ const maxBound = math.MaxInt32
 
 // Store keeps the records of the resources it was built with.
 type Store struct {
-	pool   *pgxpool.Pool
-	tables map[string]*table   // by resource name
-	unique map[string][]string // the columns of each unique index or exclusion of every table, by name: a constraint checked at COMMIT is told here
+	control    *pgxpool.Pool
+	privileged bool
+	pool       *pgxpool.Pool
+	tables     map[string]*table   // by resource name
+	unique     map[string][]string // the columns of each unique index or exclusion of every table, by name: a constraint checked at COMMIT is told here
 
 	// ListTimeout is the statement_timeout of every read, asked with the context of the request (a Live setting of the app); nil is DefaultListTimeout.
 	ListTimeout func(context.Context) time.Duration
@@ -299,6 +301,9 @@ func (s *Store) View(ctx context.Context, fn func(tx model.Tx) error) error {
 		opts = pgx.TxOptions{IsoLevel: pgx.Serializable, AccessMode: pgx.ReadOnly}
 		begin = "BEGIN ISOLATION LEVEL SERIALIZABLE READ ONLY"
 	}
+	if s.privileged {
+		begin += "; SET LOCAL search_path=pg_catalog"
+	}
 	timeout := DefaultListTimeout
 	if s.ListTimeout != nil {
 		timeout = s.ListTimeout(ctx)
@@ -386,7 +391,7 @@ func (s *Store) ReadCommitted(ctx context.Context, fn func(tx model.OutboxTx) er
 func withActor(ctx context.Context, begin string, sets ...string) string {
 	// the actor, then what an audit trigger reads: the actor's kind and via, the handler whose api writes, the request id; each only when not empty
 	a := model.ActorFrom(ctx)
-	for _, kv := range [...][2]string{{"z0.actor", a.ID}, {"z0.kind", string(a.Kind)}, {"z0.via", a.Via}, {"z0.handler", a.Handler}, {"z0.request_id", model.RequestIDFrom(ctx)}} {
+	for _, kv := range [...][2]string{{"z0.actor", a.ID}, {"z0.kind", string(a.Kind)}, {"z0.via", a.Via}, {"z0.handler", model.WrittenBy(ctx)}, {"z0.request_id", model.RequestIDFrom(ctx)}} {
 		if kv[1] != "" {
 			sets = append(sets, "set_config('"+kv[0]+"', "+quoteLiteral(kv[1])+", true)")
 		}
@@ -423,7 +428,19 @@ func (s *Store) runWith(ctx context.Context, o RunOptions, fn func(tx pgx.Tx) er
 	if o.Idle == 0 {
 		o.Idle = s.IdleTimeout
 	}
+	o.control = s.privileged
 	err := Run(ctx, s.pool, o, fn)
+	if pe, ok := errors.AsType[*pgconn.PgError](err); ok && s.Protected() {
+		if pe.Code == "23505" && pe.TableName == keysTable {
+			return model.ErrKeyReused
+		}
+		if pe.Code == "42501" {
+			return fmt.Errorf("database rights do not match the installation. Run check: %w", err)
+		}
+	}
+	if _, ok := errors.AsType[*pgconn.ConnectError](err); ok && s.privileged {
+		return errors.New("control connection failed")
+	}
 	if errors.Is(err, model.ErrContention) || errors.Is(err, model.ErrOutcomeUnknown) {
 		return err
 	}
@@ -435,6 +452,7 @@ func (s *Store) runWith(ctx context.Context, o RunOptions, fn func(tx pgx.Tx) er
 
 // RunOptions are what a caller of [Run] may change.
 type RunOptions struct {
+	control bool
 	// ReadOnly runs fn as REPEATABLE READ READ ONLY, which cannot abort and waits for nothing: a read of one snapshot that still carries z0.actor.
 	ReadOnly bool
 	// ReadCommitted runs fn at READ COMMITTED, for a write that reads nothing it decides by: the outbox rows and the registry of the instances
@@ -489,6 +507,10 @@ func Run(ctx context.Context, pool *pgxpool.Pool, o RunOptions, fn func(tx pgx.T
 		opts, begin = pgx.TxOptions{IsoLevel: pgx.RepeatableRead, AccessMode: pgx.ReadOnly}, "BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY"
 	case o.ReadCommitted:
 		opts, begin = pgx.TxOptions{IsoLevel: pgx.ReadCommitted}, "BEGIN ISOLATION LEVEL READ COMMITTED"
+	}
+	// Law: Duties.writable_path
+	if o.control {
+		begin += "; SET LOCAL search_path=pg_catalog"
 	}
 	for {
 		opts.BeginQuery = withActor(ctx, begin, limits(ctx, o.Idle, o.Timeout, true)...) // each try: the time left to the deadline is shorter

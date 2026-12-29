@@ -15,6 +15,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // A login begun by a page of the application (contrib/ui, z0.Plugin.Pages), with no OAuth client: a browser that opens a page with no session comes to
@@ -188,7 +189,7 @@ func (m *Identity) beginEnrol(w http.ResponseWriter, r *http.Request, to string)
 	var again bool
 	err = z0.Do(ctx, z0.AsHandlerFor(m.self, m.who(bs)), func(dtx z0.Tx) error {
 		challenge, again = "", false
-		tx, idle := dtx.SQL(), m.idle(ctx)
+		tx, idle := platform.SQL(dtx), m.idle(ctx)
 		if e := lockUser(ctx, tx, bs.actor); e != nil {
 			return e
 		}
@@ -251,7 +252,7 @@ func (m *Identity) readBrowser(ctx context.Context, digest string) (bs bsession,
 // login time and no client, so a table that refuses it now stops the session from being used, though it ends nothing. The error is the
 // refusal (errSessionRefused) or a failure of the question or of the write; used is false for a session that is dead at the write.
 //
-// Two transactions: the question in a REPEATABLE READ READ ONLY one (it decides what a read shows; [z0.AllowedIn]), then the write (touchSQL) at READ
+// Two transactions: the question in a REPEATABLE READ READ ONLY one (it decides what a read shows; [allowedIn]), then the write (touchSQL) at READ
 // COMMITTED. Anomaly ruled out at the write: a use that revives a session an end has just ended (touchSQL waits for the row and checks it again at its
 // latest version). Anomaly admitted, and bounded: a table that takes the allowance away between the two is met at the next question, within a minute.
 //

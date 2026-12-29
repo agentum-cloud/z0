@@ -63,7 +63,7 @@ type Identity struct {
 	proofMu   sync.Mutex
 	proofVs   []z0.Verifier                                                 // every verifier of another provider [Identity.Linked] was given (under proofMu): the action link verifies the identity proof with each in turn; none until the first
 	allowed   func(context.Context, z0.Request, z0.Principal) error         // z0.Allowed: the questions the module puts to the rows as the person outside a transaction of its own (an end of session, their own grants, the get of a client); a unit test with no app sets a double
-	askIn     func(context.Context, pgx.Tx, z0.Request, z0.Principal) error // z0.AllowedIn: the question of an issue, read through the issuing transaction (askSession); a test sets a double
+	askIn     func(context.Context, pgx.Tx, z0.Request, z0.Principal) error // allowedIn: the question of an issue, read through the issuing transaction (askSession); a test sets a double
 	enqueue   func(context.Context, Message)                                // a unit test's double of the mail plugin (the app has none); nil in an app
 	self      z0.Handler                                                    // the handle of z0.WithPlugin: the handler's writes as itself (z0.AsHandler(m.self)); plug registers it
 	plug      z0.Option
@@ -95,7 +95,7 @@ func New(ctx context.Context, pool *pgxpool.Pool, cfg Config, opts ...Option) (*
 	if cfg.SignupOpen && cfg.Issuer != "" {
 		return nil, errors.New("identity: Config.SignupOpen is the global switch of a module without the provider: with Config.Issuer the mode of each client (the field signup of oauth_clients) decides who may sign up")
 	}
-	m := &Identity{pool: pool, ownPool: pool != nil, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, askIn: z0.AllowedIn, hash: newHasher()}
+	m := &Identity{pool: pool, ownPool: pool != nil, cfg: cfg, opt: opt, life: newLifetimes(opt), keys: newKeySettings(opt), thrSet: newThrottleSettings(), acct: newAccountSettings(cfg, opt), prov: newProviderSettings(), reg: newRegistrationSettings(), fetch: newFetcher(), cimdSlots: make(chan struct{}, 8), mailSlots: make(chan struct{}, 64), allowed: z0.Allowed, askIn: allowedIn, hash: newHasher()}
 	m.thr, m.tmpl = &throttle{m: m}, m.templates()
 	m.self, m.plug = z0.WithPlugin(m.plugin())
 	dummy, err := m.hash.make(ctx, "dummy password never matched")
@@ -114,7 +114,7 @@ func (m *Identity) bind(h z0.Host) error {
 	defer m.binding.Unlock()
 	m.halt()
 	if !m.ownPool {
-		m.pool = h.Pool
+		m.pool = platform.Pool(h)
 	}
 	if !m.opt.scopesGiven {
 		m.opt.scopes = slices.DeleteFunc(slices.Clone(h.Scopes), func(s string) bool { return slices.Contains(userinfoScopes, s) })
@@ -218,6 +218,7 @@ func (m *Identity) plugin() z0.Plugin {
 		Handler:      z0.Handler{Needs: m.needs(), Only: only, Confirms: slices.Concat(userConfirms, inviteOnly), Func: m.collect, Resources: []string{"user", "passkey", "invitation"}, Match: matchOffboard},
 		OwnerKey:     ownerKey,
 		OwnerResolve: m.resolveOwner,
+		OwnerCheck:   m.checkOwners,
 		LoginMethods: loginMethods,
 		Routes:       m.routes(),
 		Settings:     slices.Concat(m.life.all(), []z0.AnySetting{m.keys.maxAge, m.keys.retired, m.keys.rotate}, m.thrSet.all(), m.acct.all(), m.prov.all(), m.reg.all()),
@@ -233,7 +234,7 @@ func (m *Identity) plugin() z0.Plugin {
 	return p
 }
 
-// serializable runs fn by [z0.Serializable]: in a transaction at SERIALIZABLE (a read, with readOnly, at REPEATABLE READ READ ONLY: one
+// serializable runs fn by [runTransaction]: in a transaction at SERIALIZABLE (a read, with readOnly, at REPEATABLE READ READ ONLY: one
 // snapshot, no predicate locks, it cannot abort and waits for nothing: the throttle law needs only that the count's snapshot is taken after
 // the insert's COMMIT returned, and it is; SERIALIZABLE would fill PostgreSQL's SSI conflict pool under a flood, SQLSTATE 53200, and DEFERRABLE
 // would wait for every open serializable write of the server), again after a serialization failure or a deadlock and once after a unique or
@@ -245,13 +246,13 @@ func (m *Identity) serializable(ctx context.Context, readOnly bool, fn func(pgx.
 	return m.serializableWithin(ctx, 0, readOnly, fn)
 }
 
-// readCommitted runs fn by [z0.Serializable] at READ COMMITTED ([z0.ReadCommittedTx]): one statement that reads nothing it decides by, or one
+// readCommitted runs fn by [runTransaction] at READ COMMITTED ([readCommittedTx]): one statement that reads nothing it decides by, or one
 // conditional statement on a row it names (PostgreSQL checks its WHERE again on the row's latest version). A deadlock (40P01) is run again: a
 // token's end or use also runs the deferred trigger identity.session_settle at COMMIT, which locks the session's record after the token row,
 // so a writer that locks the record first and the token after (core's DELETE /sessions/{id}, the prune) can deadlock with it. Each caller
 // names the anomaly its choice rules out and has a test (iso_rc_test.go).
 func (m *Identity) readCommitted(ctx context.Context, fn func(pgx.Tx) error) error {
-	return z0.Serializable(ctx, m.pool, fn, z0.ReadCommittedTx())
+	return runTransaction(ctx, m.pool, fn, readCommittedTx())
 }
 
 // startupBudget is the budget of the writes that contend like the start's but are reached outside it (Rewrap, the rotate of a signing key, the client-id metadata
@@ -265,9 +266,9 @@ const startupBudget = time.Minute
 func (m *Identity) serializableWithin(ctx context.Context, budget time.Duration, readOnly bool, fn func(pgx.Tx) error) error {
 	opts := []z0.TxOption{z0.RetryFor(budget)}
 	if readOnly {
-		opts = append(opts, z0.ReadOnlyTx())
+		opts = append(opts, readOnlyTx())
 	}
-	return z0.Serializable(ctx, m.pool, fn, opts...)
+	return runTransaction(ctx, m.pool, fn, opts...)
 }
 
 // The methods of a login the handler writes into the amr of its tokens (RFC 8176): the ONE list. The writers use these names and options() declares
@@ -291,3 +292,11 @@ var oidcScopes = []string{"openid", "email", "offline_access"}
 // and /userinfo, which is no resource operation, still answers it. A client's scopes are cut to them at the Hook of its row and again
 // at every issue.
 func (m *Identity) declaredScopes() []string { return slices.Concat(m.opt.scopes, oidcScopes) }
+
+// These functions are installed by z0 before identity initializes.
+var (
+	allowedIn       = platform.AllowedIn.(func(context.Context, pgx.Tx, z0.Request, z0.Principal) error)
+	readOnlyTx      = platform.ReadOnlyTx.(func() z0.TxOption)
+	readCommittedTx = platform.ReadCommittedTx.(func() z0.TxOption)
+	runTransaction  = platform.Serializable.(func(context.Context, *pgxpool.Pool, func(pgx.Tx) error, ...z0.TxOption) error)
+)

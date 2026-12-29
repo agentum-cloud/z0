@@ -247,6 +247,7 @@ export const nameOf = ({ operation, resource }: Pick<Asked, 'operation' | 'resou
 
 /** What a list says of a version that a request would put in force. */
 export interface VersionLine {
+  readonly parent: string
   /** Undefined when there are more versions than were read. */
   readonly number?: number
   readonly reason: string
@@ -281,7 +282,7 @@ async function versionsIn(hm: Hypermedia, all: readonly Asked[], signal: AbortSi
         versionsOf(
           read.data.items.filter((doc) => textOf(doc, key) === id),
           read.data.more !== undefined,
-        ).map((version) => [version.id, { reason: textOf(version.doc, 'reason'), ...(version.number === undefined ? {} : { number: version.number }) }] as const),
+        ).map((version) => [version.id, { parent: id, reason: textOf(version.doc, 'reason'), ...(version.number === undefined ? {} : { number: version.number }) }] as const),
       )
     }),
   )

@@ -18,6 +18,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -61,7 +62,7 @@ func onPage(t *testing.T, m *Identity, uid, family string) bool {
 	t.Helper()
 	var views []sessionView
 	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
-		views, e = sessionViews(tx.Context(), tx.SQL(), uid, "", m.idle(tx.Context()))
+		views, e = sessionViews(tx.Context(), platform.SQL(tx), uid, "", m.idle(tx.Context()))
 		return e
 	}); err != nil {
 		t.Fatal(err)
@@ -250,8 +251,8 @@ func TestTheIdleLimitDecidesAtTheCheck(t *testing.T) {
 	exec(t, pool, `UPDATE token SET used_at = now() - interval '1 hour' WHERE digest = $1`, d)
 	live := func(idle time.Duration) (live, listed bool) {
 		if err := z0.Do(ctx, z0.AsHandler(m.self), func(tx z0.Tx) error {
-			_, ok, e := browserLive(ctx, tx.SQL(), d, idle.Seconds())
-			views, e2 := sessionViews(ctx, tx.SQL(), uid, "", idle.Seconds())
+			_, ok, e := browserLive(ctx, platform.SQL(tx), d, idle.Seconds())
+			views, e2 := sessionViews(ctx, platform.SQL(tx), uid, "", idle.Seconds())
 			live, listed = ok, slices.ContainsFunc(views, func(v sessionView) bool { return strings.EqualFold(v.ID, fam) })
 			return errors.Join(e, e2)
 		}); err != nil {
@@ -409,7 +410,7 @@ func TestAnIssueAtOrBelowTheCutWritesNothing(t *testing.T) {
 	err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(dtx z0.Tx) error {
 		if runs++; runs == 1 {
 			mark := z0.At(dtx.Context()).Add(time.Millisecond)
-			if _, e := dtx.SQL().Exec(dtx.Context(), `SELECT 1 FROM users WHERE id = $1`, bob); e != nil { // the snapshot
+			if _, e := platform.SQL(dtx).Exec(dtx.Context(), `SELECT 1 FROM users WHERE id = $1`, bob); e != nil { // the snapshot
 				return e
 			}
 			if e := m.serializable(context.Background(), false, func(tx pgx.Tx) error { // the mark, a SERIALIZABLE writer of its own, commits

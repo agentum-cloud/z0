@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // The credential-write check. A write of a person's own credential (a passkey's create or delete,
@@ -75,7 +76,7 @@ var (
 // locked), factor_on read here. It answers the refusal callerTx writes: a login too old is the step-up (callerStale).
 func credentialOK(dtx z0.Tx, c caller, p z0.Principal, t tokenRow) (*factorNo, error) {
 	var on bool
-	if err := dtx.SQL().QueryRow(dtx.Context(), `SELECT identity.factor_on($1)`, c.id).Scan(&on); err != nil {
+	if err := platform.SQL(dtx).QueryRow(dtx.Context(), `SELECT identity.factor_on($1)`, c.id).Scan(&on); err != nil {
 		return nil, err
 	}
 	switch err := credCheck(credWrite{p: p, owner: c.id, live: true, fresh: t.fresh || c.viaCurrent, mfa: slices.Contains(t.amr, amrMFA), factorOn: on}); {

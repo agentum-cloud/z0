@@ -7,6 +7,7 @@ import type { ComponentType } from 'react'
 import { Invited } from './components/invited'
 import { ApprovalView, ApprovalsView } from './views/approval'
 import { FlowView, FlowsView } from './views/flow'
+import { KeyHelp } from './views/record-form'
 import { RuleChoice } from './views/rule-choice'
 import { RunView, RunsView } from './views/flow-run'
 import { RuleVersionView, RuleView, RulesView } from './views/rule'
@@ -42,7 +43,7 @@ const VIEWS: Readonly<Record<string, Views>> = {
 }
 
 /** What stands over a list of a module, also where the application has given the list a place among its own. */
-export const OVER: Readonly<Record<string, ComponentType>> = { users: Invited }
+export const OVER: Readonly<Record<string, ComponentType>> = { users: Invited, api_keys: KeyHelp }
 
 const NONE: Views = {}
 

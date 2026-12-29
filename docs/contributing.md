@@ -35,15 +35,15 @@ To run one analyzer alone, build it with `go build ./cmd/z0vet` in `internal/z0v
 
 - **`layers`** is the layer rule of `TestLayers` (the same table, `internal/layerrule`) with the position of the import.
   It also keeps a module of `contrib/` to the root package, `storagetest` and its own packages, with one pair that may (`contrib/identity` uses `contrib/mail`, whose messages it writes; the table is in the analyzer).
-- **`txonly`** reports a write, a `Begin` or a `BeginTx` on a pool or a connection that is not in a transaction of z0's own (`z0.Serializable`, which chooses the level of its case).
+- **`txonly`** reports a write, a `Begin` or a `BeginTx` on a pool or a connection that is not in a transaction of z0's own (the internal transaction runner, which chooses the level of its case).
   - A plain constant `SELECT` is allowed (`-txonly.reads` reports those too), and the doc of the analyzer lists what it does not see.
-  - A function that must run outside `z0.Serializable` is in the table of `internal/z0vet/txonly`, with its reason.
+  - A function that must run outside the internal transaction runner is in the table of `internal/z0vet/txonly`, with its reason.
 - **`parshared`** reports two tests that call `t.Parallel` and write one package-level `sync.Map` or map under the same constant key: they run at the same time and read each other's value. Give each test a key of its own.
 - **`panicvalue`** reports the value of a `recover()` reaching a log, an error, a row or any call but as its type. Record `fmt.Sprintf("%T", p)` and a fixed message, because the value may hold a token or the app's data.
 - **`shape`** keeps three rules of the tree:
   - a package below `internal/rest`, `internal/mcp` or `internal/explorer` reads records through the engine, never with `model.Tx`'s `Get` or `List` (they skip the scope of the policy);
   - a `time.Now` is written only at the places of the table of the analyzer, each with its reason (a request takes its instant from `model.AtFrom`);
-  - the SQLSTATE of a retry (`40001`, `40P01`) is written only in `internal/postgres`, and everything else runs a write by `z0.Serializable`.
+  - the SQLSTATE of a retry (`40001`, `40P01`) is written only in `internal/postgres`, and everything else runs a write by the internal transaction runner.
 - **`testhygiene`** reports three things in a test:
   - a `t.Setenv`, which stops a test from being parallel;
   - a `time.Sleep` of a second or more. A use the code under test needs by design carries `//testhygiene:ok <reason>`;

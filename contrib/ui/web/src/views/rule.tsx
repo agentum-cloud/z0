@@ -4,6 +4,7 @@
 // A rule and its versions, in place of the records they are kept as (`decision`, `decision_version`): what the rule in force says, in sentences; the
 // versions there have been; and of one version what it would change, before it is put in force. A flow is held as a rule is (`flow`, `flow_version`), so its
 // pages are these too, with its steps where a rule has its lines.
+import { FlowReview, Replacement } from './version-review'
 import { ChevronRight, FileClock, Pencil } from 'lucide-react'
 import { type ReactNode, use, useMemo, useSyncExternalStore } from 'react'
 import { RecordActions } from '../components/actions'
@@ -29,7 +30,7 @@ import { MeContext, isOfTheApp, makersOf, throughOf } from '../logic/actors'
 import { ACTIVATE } from '../logic/approvals'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
-import { type Facts, FactsContext, allOf, choiceOfRule, oneOf, titleOf } from '../logic/facts'
+import { FactsContext, allOf, choiceOfRule, oneOf, ruleName, titleOfRule } from '../logic/facts'
 import { clip, isTold, member, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { nameOfTable } from '../logic/people'
@@ -55,18 +56,10 @@ export const Loading = () => (
   </div>
 )
 
-/** What a rule or a flow is called: by the title it was given, by what it rules, as the menu calls that, or by its name. (A flow rules nothing, so it needs no facts.) */
-export function titleOfRule(rule: Doc, facts?: Facts): string {
-  const [title, resource] = [textOf(rule, 'title'), textOf(rule, 'resource')]
-  return title !== '' ? title : facts !== undefined && resource !== '' ? titleOf(facts, resource) : nameText(rule)
-}
-
-const nameText = (rule: Doc): string => words(textOf(rule, 'name').replaceAll('-', '_'))
-
 /** The name that whoever wrote a rule gave it, beside a title that does not say it: an AI speaks of its rule by that. */
 function nameOfRule(rule: Doc): string | undefined {
   const [resource, name] = [textOf(rule, 'resource'), textOf(rule, 'name')]
-  return resource === '' || name === '' || name.replaceAll('-', '_') === resource ? undefined : nameText(rule)
+  return resource === '' || name === '' || name.replaceAll('-', '_') === resource ? undefined : ruleName(rule)
 }
 
 const Named = ({ rule }: { rule: Doc }) => {
@@ -78,7 +71,7 @@ const Named = ({ rule }: { rule: Doc }) => {
   )
 }
 
-export const titleOfVersion = (name: string, version: Version | undefined): string => (version?.number === undefined ? t('rule.a-version', { name }) : t('rule.version', { name, number: version.number }))
+export const titleOfVersion = (name: string, version: Pick<Version, 'number'> | undefined): string => (version?.number === undefined ? t('rule.a-version', { name }) : t('rule.version', { name, number: version.number }))
 
 const ruled = (rule: Doc): string | undefined => {
   const resource = textOf(rule, 'resource')
@@ -354,6 +347,11 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
                 <Link to={choiceOfRule(resource)}>{t(active === undefined ? 'closed.choose' : 'rule.choose')}</Link>
               </Button>
             )}
+            {read.mayWrite === true && (
+              <Button asChild variant="outline">
+                <Link to={`${holder.versions}/new`}>{t('review.new-version')}</Link>
+              </Button>
+            )}
             {versions !== undefined && versions.length > 0 && (
               <Button asChild variant="outline">
                 <a href="#versions">{t('rule.versions-count', { count: versions.length })}</a>
@@ -435,12 +433,14 @@ const holderAt = (plural: string): Holder => holderOf(plural.startsWith('flow') 
 const isOlder = (a: Doc, b: Doc): boolean => textOf(a, 'created_at') < textOf(b, 'created_at')
 
 /** What can be done with a version: put it in force, or ask others to approve that, or neither, with the reason. */
-function Activation({ version, of, holder, name, again }: { version: Doc; of: RuleRead; holder: Holder; name: string; again: () => void }) {
+function Activation({ version, of, holder, name, again, current }: { current?: (() => Promise<boolean>) | undefined; version: Doc; of: RuleRead; holder: Holder; name: string; again: () => void }) {
   const runner = runnerOf(useHypermedia())
   const { active } = of
   const rule = useKnown(of.rule)
   const { own, closed, shut } = use(FactsContext)
   const id = textOf(version, 'id')
+  const pending = of.active === undefined && holder.resource === 'decision' && isTold(version, holder.holds)
+  const comparison = useDifference(pending ? { resource: ruled(of.rule), before: undefined, after: member(version, holder.holds) } : undefined)
   if (rule === undefined) return null
   if (textOf(rule, 'active_version_id') === id) {
     const list = own.find(({ resource }) => resource === ruled(rule))
@@ -464,7 +464,7 @@ function Activation({ version, of, holder, name, again }: { version: Doc; of: Ru
     : again
   const back = active !== undefined && isOlder(version, active.doc)
   const change = changeOfVersion({ ...of, rule }, version)
-  const act = (control: Control<WriteMethod>) => activateAction(control, { version: id, title: name, back, flow: holder.resource === 'flow', change, then })
+  const act = (control: Control<WriteMethod>) => ({ ...activateAction(control, { version: id, title: name, back, flow: holder.resource === 'flow', change, then }), current, onFailure: again })
   const control = rule._controls?.[ACTIVATE]
   const waits = rule._approvable?.find((one) => one.name === ACTIVATE)
   const target = { doc: rule, fields: rule._fields ?? [], called: name }
@@ -472,6 +472,7 @@ function Activation({ version, of, holder, name, again }: { version: Doc; of: Ru
     return (
       <div>
         <Button
+          disabled={pending && comparison === undefined}
           onClick={(event) => {
             if (event.detail < 2) runner.press(target, act(control), event.currentTarget)
           }}
@@ -501,6 +502,7 @@ function Changes(change: RuleChange) {
 }
 
 function WholeVersion({ version: first, of, holder, title, again }: { version: Doc; of: RuleRead | undefined; holder: Holder; title: string; again: () => void }) {
+  const hm = useHypermedia()
   const version = useKnown(first)
   const phone = useIsMobile()
   const ids = useMemo(() => makersOf([first]), [first])
@@ -518,6 +520,12 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
   const target = { doc: version, fields: version._fields ?? [], called: name }
   /** It is known which version is in force, and it is not this one. */
   const isOut = of !== undefined && isTold(of.rule, 'active_version_id') && active?.id !== id
+  const activate = (current?: () => Promise<boolean>) => of !== undefined && <Activation version={version} of={of} holder={holder} name={name} again={again} current={current} />
+  const before = member(version, '_replacement')
+  const current = async () => {
+    const reloaded = await hm.get(`${holder.versions}/${id}`)
+    return reloaded.ok && JSON.stringify(member(reloaded.data, '_replacement')) === JSON.stringify(before)
+  }
   return (
     <Actors ids={ids}>
       <Page
@@ -546,7 +554,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
         )}
         {isOut && said && resource !== undefined && <PeopleLetIn table={member(version, 'table')} resource={resource} />}
         {isOut && resource !== undefined && <PartsApart resource={resource} />}
-        {of !== undefined && <Activation version={version} of={of} holder={holder} name={name} again={again} />}
+
         {typeof change === 'string' && <p className="text-sm">{t(`rule.${change}`)}</p>}
         {typeof change === 'object' && active !== undefined && active.id !== id && <Changes {...change} />}
         <Warnings version={version} />
@@ -554,6 +562,12 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
           <>
             <h2 className="mt-2 text-lg font-semibold">{t('rule.whole')}</h2>
             <Held holder={holder} version={version} resource={resource} />
+          </>
+        )}
+        {holder.resource === 'flow' ? <FlowReview version={version} active={active === undefined || of === undefined ? undefined : { id: active.id, title: titleOfVersion(titleOfRule(of.rule, facts), active) }} again={again} activate={activate} /> : (
+          <>
+            <Replacement version={version} />
+            {activate(before === undefined ? undefined : current)}
           </>
         )}
       </Page>

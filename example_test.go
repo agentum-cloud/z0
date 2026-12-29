@@ -10,8 +10,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"testing"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
+	"github.com/agentum-cloud/z0/pgtest"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // Invoice is a resource: a type that embeds z0.Schema and lists its fields.
@@ -158,4 +162,46 @@ func ExampleWithAuth() {
 	// 401 false
 	// 401 false
 	// 201 true
+}
+
+// A host can replace its business pool without losing the installation or
+// giving either runtime login the migrator's connection.
+// Law: Duties.no_downgrade
+func TestEmbeddedHostReopensTheBusinessPool(t *testing.T) {
+	t.Parallel()
+	ctx := t.Context()
+	schemas := []z0.Interface{z0.Bare{}}
+	if !platformtest.Protected() {
+		pgtest.Own(t)
+	} // the host adds a table
+	first := z0.FixturePool(t, schemas)
+	start := func(pool *pgxpool.Pool) {
+		app, err := z0.New(schemas, platformtest.Pools(pool))
+		if err != nil {
+			t.Fatal(err)
+		}
+		app.Close()
+		if err := pool.Ping(ctx); err != nil {
+			t.Fatal("the host lost its pool", err)
+		}
+	}
+	start(first)
+	next, err := pgxpool.NewWithConfig(ctx, first.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(next.Close)
+	platformtest.Reconnect(t, first, next)
+	first.Close()
+	start(next)
+	if _, err := platformtest.Migrator(t, next).Exec(ctx, "CREATE TABLE public.host_data(id int)"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := next.Exec(ctx, "INSERT INTO public.host_data VALUES (42)"); err != nil {
+		t.Fatal(err)
+	}
+	var n int
+	if err := platformtest.FixtureDB(t, next).QueryRow(ctx, "SELECT id FROM public.host_data").Scan(&n); err != nil || n != 42 {
+		t.Fatal(n, err)
+	}
 }

@@ -66,7 +66,7 @@ func As(p Principal) Authority {
 		if !ok {
 			return nil, false
 		}
-		return context.WithValue(engine.ByCode(engine.UnderOverride(ctx)), recordedKey{}, (*Principal)(nil)), true // Law: Replay.override_do_is_inner
+		return context.WithValue(model.ByCode(engine.UnderOverride(ctx)), recordedKey{}, (*Principal)(nil)), true // Law: Replay.override_do_is_inner
 	}}
 }
 
@@ -107,17 +107,17 @@ func (s *doState) failed() error {
 	return s.fault
 }
 
-// Do runs fn in one transaction of the app, in which the module writes the records of the app's resources and its own tables together
+// Do runs fn in one transaction of the app, in which the module writes the records of the app's resources together
 // (PostgreSQL only). The transaction is SERIALIZABLE, as core runs a write that decides by reading across rows (the judge reads
 // the table in force, the record and what its rules count), and is run again after 40001 and 40P01 while
 // [RetryFor] lasts, once after 23505 and 23P01, so fn can run many times: it must not hash, sleep, send a message or keep a result outside
-// itself. [ReadOnlyTx] and [ReadCommittedTx] are refused, with nothing run. Every write of fn goes through the engine as a request of auth would: the same scope, rule, Hook (and the writes the Hook asks
+// itself. Every write of fn goes through the engine as a request of auth would: the same scope, rule, Hook (and the writes the Hook asks
 // for, as auth, with [Request].Outer), Strict check of the actions, outbox rows and writers, judged in this transaction, so the policy in force
 // in it decides. It writes no rule and no flow (see [As]). The outbox rows are written in the transaction: a run again leaves the rows of
 // its last run only, and a Do that fails leaves none. Every write is stamped [At]([Tx.Context]), one instant for all of them and for every run.
 //
 // One failure ends the Do: a refused, absent or invalid write, an error of the database, and a Do inside a Do (which is refused), whatever
-// fn returns after it, even nil; nothing is committed, a private row written earlier in fn included. A Do is refused inside a
+// fn returns after it, even nil; nothing is committed, including an earlier write in fn. A Do is refused inside a
 // Hook, a Match, a question and another Do, and its context must be one of an app (as the writes of a [Tx] require). The caps of a Hook's [Writer] hold
 // for all of a Do's writes: a record once, at most 1000 writes, its Hooks' included; a write over a set ([Tx.DeleteWhere], [Tx.PatchWhere]) and
 // the children of a cascade write each record once and count against no cap. A Do is judged by the latest error PostgreSQL gave that is not 25P02, as seen through Exec, Query and QueryRow, whatever fn did with it.
@@ -144,7 +144,7 @@ func Do(ctx context.Context, auth Authority, fn func(tx Tx) error, opts ...TxOpt
 		}
 	}
 	if o.ReadOnly || o.ReadCommitted { // the judge reads the table in force, a rule's Exists and counts: SERIALIZABLE, never lower
-		return errors.New("z0.Do: ReadOnlyTx and ReadCommittedTx cannot hold judged writes")
+		return errors.New("z0.Do: judged writes need a serializable transaction")
 	}
 	actx, ok := auth.ctx(engine.ByItself(ctx))
 	if !ok {
@@ -254,20 +254,14 @@ func (t Tx) fail(err error) error {
 // Strict and the writes of Hooks refuse after it), and to a function that needs a context.
 func (t Tx) Context() context.Context { return t.ctx }
 
-// SQL is the pgx transaction, for the module's own tables. A declared resource's table is not written through it (the engine would not
-// judge it): use the writes of the Tx. A Private resource's table is the exception: it has no write of the Tx, and its module writes it here
-// (an insert reads, in its own statement, that the parent it names is live: docs/schema.md, "Private resources"), and the value of its Secret
-// field goes through [Tx.Seal] and [Tx.Open].
-func (t Tx) SQL() pgx.Tx { return t.raw }
-
-// Seal is the stored form of value at the address of a value: the Secret String field of the record id of resource, a Private resource the
+// seal is the stored form of value at the address of a value: the Secret String field of the record id of resource, a Private resource the
 // Do's code owns, for that code's own SQL to write. It is the store's own seal of the value, the one a write of the engine
 // stores: AES-256-GCM under the current key of [WithKeyEncryptionKey], a fresh nonce, the resource, the field and the id as its additional
 // data, so the value opens at that address alone and [App.Rewrap] seals it again as any Secret. Only a Do as the handler ([AsHandler],
 // [AsHandlerFor]) of the plugin that declares resource in its Schemas seals: any other Do, a resource that is not Private and a field that is
 // not a Secret are an error, and so is an app with no key.
 // Law: Sealed.dump_opens_nothing
-func (t Tx) Seal(resource, field, id, value string) (string, error) {
+func (t Tx) seal(resource, field, id, value string) (string, error) {
 	keys, err := t.sealer(resource, field)
 	if err != nil {
 		return "", err
@@ -275,11 +269,11 @@ func (t Tx) Seal(resource, field, id, value string) (string, error) {
 	return keys.SealValue(resource, field, model.CanonicalID(id), value)
 }
 
-// Open is the value of stored, a seal read by the Do's own SQL at the address of the Secret String field of the record id of resource, under
-// the rules of [Tx.Seal]: a value moved from another record or field, or sealed under a key the app was not given, does not
+// open is the value of stored, a seal read by the Do's own SQL at the address of the Secret String field of the record id of resource, under
+// the rules of tx.seal: a value moved from another record or field, or sealed under a key the app was not given, does not
 // open and is an error that names the address, never the value. Opening never fails the Do.
 // Law: Sealed.moved_row_refused
-func (t Tx) Open(resource, field, id, stored string) (string, error) {
+func (t Tx) open(resource, field, id, stored string) (string, error) {
 	keys, err := t.sealer(resource, field)
 	if err != nil {
 		return "", err
@@ -471,4 +465,23 @@ func (t Tx) Action(resource, id, action string, body map[string]any) (map[string
 		out, err := t.d.Action(resource, id, action, body)
 		return t.answer(resource, "action "+action, out, err)
 	})
+}
+
+// Count counts all live matches, raw as List. Never return it as a caller's visible count.
+func (t Tx) Count(resource string, conds ...Filter) (int, error) {
+	n, err := t.d.Reader().Count(resource, conds...)
+	if err != nil {
+		t.state.fail(err)
+	}
+	return n, err
+}
+
+// Sum totals one non-secret numeric field over all live matches, raw as List.
+// It returns exact text at the field's scale, zero for no records, and an error for a missing value.
+func (t Tx) Sum(resource, field string, conds ...Filter) (string, error) {
+	v, err := t.d.Reader().Sum(resource, field, conds...)
+	if err != nil {
+		t.state.fail(err)
+	}
+	return v, err
 }

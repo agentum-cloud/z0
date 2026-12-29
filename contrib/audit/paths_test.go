@@ -7,12 +7,16 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
+	"github.com/agentum-cloud/z0/internal/platform/platformtest"
 	"github.com/agentum-cloud/z0/pgtest"
 )
 
@@ -60,7 +64,9 @@ func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
 	var hd z0.Handler
 	var opt z0.Option
 	done := make(chan struct{}, 4)
-	hd, opt = z0.WithPlugin(z0.Plugin{Name: "deliver", Handler: z0.Handler{Resources: []string{"note"}, Func: func(ctx context.Context, _ http.Handler, e z0.Event) error {
+	events := make(chan z0.Event, 8)
+	hd, opt = z0.WithPlugin(z0.Plugin{Name: "deliver", Handler: z0.Handler{Resources: []string{"note"}, Func: func(ctx context.Context, api http.Handler, e z0.Event) error {
+		events <- e
 		wrote := false
 		err := z0.Do(ctx, z0.AsHandler(hd), func(tx z0.Tx) error {
 			rec, ok, err := tx.Get("note", e.RecordID)
@@ -72,6 +78,13 @@ func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
 			return err
 		})
 		if err == nil && wrote {
+			req := httptest.NewRequestWithContext(z0.WithAuthority(ctx, z0.As(ann)), "POST", "/orders", strings.NewReader(`{"title":"by-api"}`))
+			req.Header.Set("Content-Type", "application/json")
+			w := httptest.NewRecorder()
+			api.ServeHTTP(w, req)
+			if w.Code != 201 {
+				return fmt.Errorf("handler api: %d %s", w.Code, w.Body)
+			}
 			done <- struct{}{}
 		}
 		return err
@@ -90,11 +103,28 @@ func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if code, body, _ := g.callAs("ann", "POST", "/notes", `{"title":"direct"}`); code != 201 {
+		t.Fatal(code, body)
+	}
 	notes, orders := g.trail("note"), g.trail("order")
 	for _, title := range []string{"a", "b"} {
 		n, o := pick(t, notes, title), pick(t, orders, title)
-		if n.RequestID == "" || n.RequestID != o.RequestID || n.By != "ann" || n.Handler != "" || o.Handler != "" {
+		if n.RequestID == "" || n.RequestID != o.RequestID || n.By != "ann" || n.Handler != "application" || o.Handler != "application" {
 			t.Errorf("a Do's two writes of %q: %+v and %+v", title, n, o)
+		}
+	}
+	direct := pick(t, notes, "direct")
+	if direct.By != "ann" || direct.Handler != "" {
+		t.Error(direct)
+	}
+	for range 3 {
+		select {
+		case e := <-events:
+			if e.Actor != "ann" || (e.RequestID == direct.RequestID && e.InternalBy != "") || (e.RequestID != direct.RequestID && e.InternalBy != "application") {
+				t.Error(e)
+			}
+		case <-time.After(pgtest.Patience):
+			t.Fatal("no event")
 		}
 	}
 	if pick(t, notes, "a").RequestID == pick(t, notes, "b").RequestID {
@@ -116,6 +146,9 @@ func TestADoAHookAndADeliveryLeaveTheRowsTheDesignSays(t *testing.T) {
 	case <-done:
 	case <-time.After(pgtest.Patience):
 		t.Fatal("the handler did not write")
+	}
+	if row := pick(t, g.trail("order"), "by-api"); row.By != "ann" || row.Handler != "deliver" {
+		t.Errorf("handler api: %+v", row)
 	}
 	n, o = pick(t, g.trail("note"), "deliver"), pick(t, g.trail("order"), "from-delivery")
 	if n.RequestID == "" || o.RequestID != n.RequestID || o.Handler != "deliver" || n.Handler != "" {
@@ -157,7 +190,7 @@ func TestARawWriteAfterAnEngineWriteInOneDoIsUnannounced(t *testing.T) {
 		if err != nil {
 			return err
 		}
-		_, err = tx.SQL().Exec(tx.Context(), `UPDATE notes SET body = 'RAW-VALUE-777' WHERE id = $1`, rec["id"])
+		_, err = platform.SQL(tx).Exec(tx.Context(), `UPDATE notes SET body = 'RAW-VALUE-777' WHERE id = $1`, rec["id"])
 		return err
 	})
 	if err != nil {
@@ -221,7 +254,7 @@ func TestAnotherRecordOfTheResourceWrittenInTheStatementIsUnannounced(t *testing
 		`CREATE FUNCTION touch() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN UPDATE notes SET body = 'TRIGGERED-555' WHERE title = 'victim'; RETURN NULL; END $$`,
 		`CREATE TRIGGER touch AFTER INSERT ON notes FOR EACH ROW WHEN (NEW.title = 'culprit') EXECUTE FUNCTION touch()`,
 	} {
-		if _, err := g.pool.Exec(t.Context(), q); err != nil {
+		if _, err := platformtest.Migrator(t, g.pool).Exec(t.Context(), q); err != nil {
 			t.Fatal(err)
 		}
 	}

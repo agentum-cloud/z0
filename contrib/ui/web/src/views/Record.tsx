@@ -25,7 +25,7 @@ import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { type Entry, fieldLabel, isJSON, recordSections, sectionsOf, textOfName } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { type Labels, nameOfRecord, saidOf } from '../logic/names'
+import { type Labels, deletedKey, nameOfRecord, saidOf } from '../logic/names'
 import { useRefLabels } from '../logic/refs'
 import { relatedOf } from '../logic/related'
 import { useTitle } from '../logic/title'
@@ -116,6 +116,8 @@ function Details({ doc, path, level }: { doc: Doc; path: string; level: 1 | 2 })
   const { key, system } = recordSections(fields, doc)
   const hm = useHypermedia()
   const name = nameOfRecord(hm, fields, doc)
+  const ended = deletedKey(hm, doc, path)
+  const details = ended === undefined ? key : key.filter(({ field }) => field.name !== 'status')
   useTitle(textOfName(name))
   const phone = useIsMobile()
   const target = { doc, fields }
@@ -143,12 +145,12 @@ function Details({ doc, path, level }: { doc: Doc; path: string; level: 1 | 2 })
         <Alert role="note">
           <Trash2 aria-hidden="true" />
           <AlertTitle>{t('record.deleted')}</AlertTitle>
-          <AlertDescription>{t(actionsOf(doc).some((action) => action.name === 'restore') ? 'record.deleted-restore' : 'record.deleted-hint')}</AlertDescription>
+          <AlertDescription>{ended !== undefined ? t(`key.${ended}-hint`) : t(actionsOf(doc).some((action) => action.name === 'restore') ? 'record.deleted-restore' : 'record.deleted-hint')}</AlertDescription>
         </Alert>
       )}
       <RecordWaits target={target} />
       <KeptSteps doc={doc} />
-      {sectionsOf(saidOf(hm).get(path.slice(0, path.lastIndexOf('/')))?.groups ?? [], key, ({ field }) => field.name).map(({ label, items }) => (
+      {sectionsOf(saidOf(hm).get(path.slice(0, path.lastIndexOf('/')))?.groups ?? [], details, ({ field }) => field.name).map(({ label, items }) => (
         <Facts key={items[0]?.field.name} title={label ?? t('record.key')} entries={items} doc={doc} labels={labels} />
       ))}
       {relatedOf(doc).length > 0 && (
