@@ -108,7 +108,8 @@ func (u *UI) pagesWith(api http.Handler, server func() *serverConfig) http.Handl
 				http.NotFound(w, r)
 				return
 			}
-			if r.Header.Get(personHeader) == "" || anothersPage(r) {
+			p, ok := z0.PrincipalFrom(r.Context())
+			if !ok || r.Header.Get(personHeader) == "" || anothersPage(r) || r.Header.Get("Z0-Key-Session") == "" || r.Header.Get("Z0-Key-Session") != keySession(p) {
 				refuseAnothersPage(w)
 				return
 			}
@@ -156,9 +157,13 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	c.Resources = map[string]resourceConfig{}
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)
-		if server != nil && server.key != nil && p.Kind == z0.KindPerson && p.Via == "" && p.Claims["token_kind"] == "session" {
+		if server != nil {
 			public := *server
-			public.WebKeys = true
+			if server.key != nil && p.Kind == z0.KindPerson && p.Via == "" && p.Claims["token_kind"] == "session" {
+				public.KeySession = keySession(p)
+				public.WebKeys = public.KeySession != ""
+			}
+			public.Activity = server.Mounted && z0.Allowed(r.Context(), z0.Request{Resource: "mcp_activity", Op: z0.OpGet, Old: map[string]any{"transport": "http"}}, p) == nil
 			c.Server = &public
 		}
 		c.User.ID, c.User.Mark, c.User.Kind = p.Actor, markOf(p), cmp.Or(string(p.Kind), "unknown")
@@ -196,6 +201,16 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 		w.WriteHeader(http.StatusForbidden)
 	}
 	_, _ = io.WriteString(w, marks.Replace(u.page.before)+string(doc)+marks.Replace(u.page.after))
+}
+
+// A key review belongs to the browser session that opened it, even if
+// another tab signs back in as the same person. This is not a credential.
+func keySession(p z0.Principal) string {
+	id, _ := p.Claims["token_id"].(string)
+	if id == "" {
+		return ""
+	}
+	return z0.DigestOf("z0.key-review\x00" + p.Actor + "\x00" + id)
 }
 
 // personHeader is the header in which the script of the page sends back the mark of its config (web/src/logic/client.ts), with every call.

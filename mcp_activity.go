@@ -45,6 +45,8 @@ type activityLog struct {
 	instance string
 	next     uint64
 	rows     []MCPEvent
+	timer    *time.Timer
+	closed   bool
 }
 
 // No client-supplied tool name, path, header or error message in a row.
@@ -54,7 +56,8 @@ func eventID(s string) string {
 		return ""
 	}
 	if len(s) <= 64 && !strings.HasPrefix(s, "z0") && strings.IndexFunc(s, func(c rune) bool {
-		return !(c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c == '-' || c == '_')
+		const alphabet = "0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-_"
+		return !strings.ContainsRune(alphabet, c)
 	}) < 0 {
 		return s
 	}
@@ -74,11 +77,40 @@ func (l *activityLog) expire(now time.Time, enabled bool) {
 	}
 }
 
+// Sample under the log lock. Concurrent calls may finish in a different
+// order from their request timestamps. The idle timer uses this clock too.
+func activityNow() time.Time { return time.Now() }
+
+// One timer per nonempty log. An idle process may have pinned logging
+// and no Settings resource, so expiration cannot rely on the settings poll.
+func (l *activityLog) schedule() {
+	if l.closed || l.timer != nil || len(l.rows) == 0 {
+		return
+	}
+	l.timer = time.AfterFunc(time.Until(l.rows[0].At.Add(24*time.Hour)), func() {
+		l.mu.Lock()
+		defer l.mu.Unlock()
+		l.timer = nil
+		l.expire(activityNow(), true)
+		l.schedule()
+	})
+}
+
+func (l *activityLog) close() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.closed = true
+	if l.timer != nil {
+		l.timer.Stop()
+	}
+	l.rows = nil
+}
+
 func (a *App) trimActivity() {
 	l := &a.activity
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	l.expire(time.Now(), mcpLog.Get(a.carry(context.Background())))
+	l.expire(activityNow(), mcpLog.Get(a.carry(context.Background())))
 }
 
 func (a *App) recordMCP(ctx context.Context, tool, operation string, status int, failed bool) {
@@ -87,6 +119,10 @@ func (a *App) recordMCP(ctx context.Context, tool, operation string, status int,
 	if actor.Token != nil {
 		client, _ = actor.Token.Claims["client_id"].(string)
 	}
+	a.recordMCPAs(ctx, tool, operation, status, failed, actor.ID, client)
+}
+
+func (a *App) recordMCPAs(ctx context.Context, tool, operation string, status int, failed bool, actor, client string) {
 	result := "ok"
 	switch {
 	case status == 401 || status == 403:
@@ -97,16 +133,17 @@ func (a *App) recordMCP(ctx context.Context, tool, operation string, status int,
 	l := &a.activity
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if !mcpLog.Get(ctx) {
+	if l.closed || !mcpLog.Get(ctx) {
 		return
 	}
-	now := time.Now().UTC()
+	now := activityNow().UTC()
 	l.expire(now, true)
 	if len(l.rows) == activityCap {
 		l.rows = l.rows[:copy(l.rows, l.rows[1:])]
 	}
 	l.next++
-	l.rows = append(l.rows, MCPEvent{Sequence: l.next, At: now, Request: eventID(model.RequestIDFrom(ctx)), Actor: eventID(actor.ID), Client: eventID(client), Tool: tool, Operation: operation, Status: status, Result: result})
+	l.rows = append(l.rows, MCPEvent{Sequence: l.next, At: now, Request: eventID(model.RequestIDFrom(ctx)), Actor: eventID(actor), Client: eventID(client), Tool: tool, Operation: operation, Status: status, Result: result})
+	l.schedule()
 }
 
 // MCPReport covers a single process. Next is an exclusive cursor, zero at the end.
@@ -140,7 +177,7 @@ func RecentMCP(ctx context.Context, before uint64) (MCPReport, error) {
 		l.instance = model.NewID()
 	}
 	page := MCPReport{Enabled: enabled, Logging: mcpLog.Get(ctx), Instance: l.instance, Events: []MCPEvent{}}
-	l.expire(time.Now(), page.Logging)
+	l.expire(activityNow(), page.Logging)
 	for i := len(l.rows) - 1; i >= 0; i-- {
 		e := l.rows[i]
 		if before != 0 && e.Sequence >= before {
@@ -179,6 +216,12 @@ func pausedMCP(w http.ResponseWriter) {
 	http.Error(w, "MCP over HTTP is paused", http.StatusServiceUnavailable)
 }
 
+type mcpCallerKey struct{}
+
+// Keep only the verified actor and client for the fallback HTTP event.
+// Unverified requests never set them. The context ends with this request.
+type mcpCaller struct{ actor, client string }
+
 func (a *App) mcpHTTPHandler(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != mcpPath {
@@ -190,13 +233,14 @@ func (a *App) mcpHTTPHandler(next http.Handler) http.Handler {
 		if mcpLog.Get(ctx) {
 			out := &mcpResponse{ResponseWriter: w}
 			w = out
-			r = r.WithContext(mcp.WithObserver(ctx, mcp.Observer{Operation: a.mcpOperation, Outcome: func(c context.Context, tool, operation string, status int, failed bool) {
+			caller := &mcpCaller{}
+			r = r.WithContext(mcp.WithObserver(context.WithValue(ctx, mcpCallerKey{}, caller), mcp.Observer{Operation: a.mcpOperation, Outcome: func(c context.Context, tool, operation string, status int, failed bool) {
 				called.Store(true)
 				a.recordMCP(c, tool, operation, status, failed)
 			}}))
 			defer func() {
 				if !called.Load() && (out.status >= 400 || out.status == 0) {
-					a.recordMCP(ctx, "http", "", out.status, true)
+					a.recordMCPAs(ctx, "http", "", out.status, true, caller.actor, caller.client)
 				}
 			}()
 		}

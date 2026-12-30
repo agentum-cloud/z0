@@ -20,7 +20,7 @@ export function MCPSettings({ settings, incomplete }: { settings: readonly Setti
   const known = (key: string) => settings.find((s) => s.key === key)
   const value = (key: string) => {
     const setting = known(key)
-    if (setting === undefined || !setting.declared.live || incomplete || (setting.state !== 'default' && setting.state !== 'changed')) return undefined
+    if (setting === undefined || !setting.declared.live || incomplete || setting.state !== 'changed') return undefined
     return setting.value
   }
   const jump = (key: string, label: string) => known(key) === undefined ? label : (
@@ -29,8 +29,16 @@ export function MCPSettings({ settings, incomplete }: { settings: readonly Setti
   const httpKey = 'z0.mcp.http_enabled'
   const logKey = 'z0.mcp.log_enabled'
   const httpEnabled = value(httpKey)
-  const logging = value('z0.mcp.log_enabled')
+  const logging = value(logKey)
   const state = (v: unknown) => typeof v === 'boolean' ? t(v ? 'mcp.on' : 'mcp.off') : t('mcp.unknown')
+  const fallback = (key: string) => {
+    const setting = known(key)
+    return setting?.state === 'default' && !incomplete && setting.declared.live ? setting.declared.default : undefined
+  }
+  const status = (key: string, current: unknown) => {
+    const initial = fallback(key)
+    return typeof initial === 'boolean' ? t('mcp.default', { value: state(initial) }) : state(current)
+  }
   return (
     <Card>
       <CardHeader><CardTitle><h2>{t('mcp.title')}</h2></CardTitle></CardHeader>
@@ -43,14 +51,14 @@ export function MCPSettings({ settings, incomplete }: { settings: readonly Setti
         {server.mounted && <>
           <div className="flex flex-wrap justify-between gap-2 border-t pt-3">
             {jump(httpKey, t('mcp.switch'))}
-            <strong>{state(httpEnabled)}</strong>
+            <strong>{status(httpKey, httpEnabled)}</strong>
           </div>
           <p className="text-muted-foreground">{t('mcp.switch-help')}</p>
           <div className="flex flex-wrap justify-between gap-2">
             {jump(logKey, t('mcp.capture'))}
-            <span>{state(logging)}</span>
+            <span>{status(logKey, logging)}</span>
           </div>
-          <MCPHistory />
+          <MCPHistory key={state(httpEnabled) + "/" + state(logging)} />
         </>}
         {!local ? <p>{t('mcp.external')}</p> : <>
           <p>{t('mcp.limits')}</p>
@@ -59,18 +67,22 @@ export function MCPSettings({ settings, incomplete }: { settings: readonly Setti
               const enabled = value(key)
               return <div key={key} className="flex flex-wrap justify-between gap-2 py-2">
                 <dt>{jump(key, t(name === 'registration' ? 'mcp.dcr' : 'mcp.cimd'))}</dt>
-                <dd>{t(typeof enabled !== 'boolean' ? 'mcp.unknown' : enabled ? 'mcp.on' : 'mcp.off')}</dd>
+                <dd>{status(key, enabled)}</dd>
               </div>
             })}
             {limits.map(({ name, key, cap }) => {
               const base = value(key)
               const limit = value(cap)
+              const baseDefault = fallback(key)
+              const capDefault = fallback(cap)
+              const unverified = typeof baseDefault === 'number' && typeof capDefault === 'number'
+                ? t('mcp.default', { value: durationText(Math.min(baseDefault, capDefault)) }) : t('mcp.unknown')
               return <div key={name} className="flex flex-wrap justify-between gap-2 py-2">
                 <dt className="flex flex-wrap gap-x-4 gap-y-2">
                   {jump(key, t('mcp.' + name))}
                   {jump(cap, t('mcp.cap'))}
                 </dt>
-                <dd>{typeof base === 'number' && typeof limit === 'number' ? durationText(Math.min(base, limit)) : t('mcp.unknown')}</dd>
+                <dd>{typeof base === 'number' && typeof limit === 'number' ? durationText(Math.min(base, limit)) : unverified}</dd>
               </div>
             })}
           </dl>

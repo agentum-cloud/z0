@@ -65,13 +65,18 @@ const requestOf = (control: Control<WriteMethod>, body: unknown): string => JSON
 /** How long the service remembers a key (docs/hypermedia.md section 6). */
 const REMEMBERED_MS = 24 * 3_600_000
 
+function remembered(at: number): boolean {
+  const age = Date.now() - at
+  return age >= 0 && age < REMEMBERED_MS
+}
+
 /**
  * Whether what would be sent now is that request again, with a key the service still knows: with another body, or for another version of the record, it is
  * not. Nor is it when no body can be made of what was typed since, or when it had no key.
  */
 export function isAgain({ key, request, at }: Sent, control: Control<WriteMethod>, body: () => unknown): boolean {
   try {
-    return key !== undefined && Date.now() - at < REMEMBERED_MS && request === requestOf(control, body())
+    return key !== undefined && remembered(at) && request === requestOf(control, body())
   } catch {
     return false
   }
@@ -238,6 +243,11 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     const request = requestOf(control, body)
     const keyed = control.idempotent !== false
     const before = keyed && sent.current?.request === request ? sent.current : undefined
+    // Recheck on dispatch too. A still-open dialog can outlive the server's replay window.
+    if (before?.doubt === true && !remembered(before.at)) {
+      const read = doc === undefined ? undefined : await readAgain(doc)
+      return { done: false, trouble: { kind: 'lost', problem: unreachable(), fields: new Map<string, never>(), ...(read === undefined ? {} : { now: read }) } }
+    }
     const draft = newDraft(before?.key)
     const key = keyed ? draft.key : undefined
     const now = (doubt: boolean): Sent => ({ key, request, doubt, hidden, at: before?.at ?? Date.now() })

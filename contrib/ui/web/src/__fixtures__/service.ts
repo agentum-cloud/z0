@@ -73,7 +73,7 @@ export function serve(answer: (asked: Asked) => Answer | Promise<Answer>): { fet
     asked.push(call)
     const { status = 200, body, headers = {} } = await answer(call)
     const type = status >= 400 ? 'application/problem+json' : 'application/vnd.z0+json'
-    return new Response(JSON.stringify(mounted(body)), { status, headers: { 'Content-Type': type, ...headers } })
+    return new Response(body === '' && new Headers(headers).get('Content-Type') === 'text/html' ? '' : JSON.stringify(mounted(body)), { status, headers: { 'Content-Type': type, ...headers } })
   }
   return { fetch, transport: createTransport({ baseUrl: BASE, fetch }), asked }
 }

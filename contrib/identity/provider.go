@@ -270,6 +270,7 @@ type Page struct {
 	// through the API by somebody who is no owner of the application
 	Host, RedirectHost string
 	SelfRegistered     bool
+	Unendorsed         bool // API registration without current owner endorsement
 	LocalOnly          bool // consent: every redirect address of the client is on the device of the user (loopback, private-use scheme)
 }
 

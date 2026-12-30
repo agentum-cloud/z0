@@ -199,14 +199,14 @@ func reviewUnlisted(t *testing.T, b *tab, id string) {
 		t.Fatal("unexpected assistant guide", page.code)
 	}
 	page, a := b.consents(t, b.requestAdmission(t, id, resource+"/mcp", reviewBack, "notes:list"))
-	if !strings.Contains(page.body, `id="self_registered"`) || codeAt(a, reviewBack) == "" {
+	if !strings.Contains(page.body, `id="api_registered"`) || strings.Contains(page.body, "registered itself") || codeAt(a, reviewBack) == "" {
 		t.Fatalf("warning or decision missing: %d", a.code)
 	}
 }
 
 //testhygiene:serial t.Setenv selects the owners of successive deployments.
 func TestClientAdmissionAfterHandover(t *testing.T) {
-	t.Setenv("Z0_OWNER", annMail)
+	t.Setenv("Z0_OWNER", annMail) //testhygiene:ok the initial deployment reads its owner only from Z0_OWNER
 	r, mails := freshApp(t, true, nil)
 	ch, code := r.ask(t, mails, annMail, "reset")
 	if c, _ := r.prove(t, ch, annMail, "reset", code, pw); c != 200 {
@@ -225,7 +225,7 @@ func TestClientAdmissionAfterHandover(t *testing.T) {
 	_, a := b.consents(t, b.requestAdmission(t, id, resource+"/mcp", reviewBack, "notes:list"))
 	exchange := url.Values{"grant_type": {"authorization_code"}, "code": {codeAt(a, reviewBack)}, "client_id": {id}, "redirect_uri": {reviewBack}, "code_verifier": {phoneVerifier}, "resource": {resource + "/mcp"}}
 	access := s(r.call(t, "POST", "/token", "", exchange.Encode(), 200, ""), "access_token")
-	t.Setenv("Z0_OWNER", bobMail)
+	t.Setenv("Z0_OWNER", bobMail) //testhygiene:ok the next deployment reads its new owner only from Z0_OWNER
 	next, _ := openApp(t, r.pool, true, nil)
 	if _, err := next.m.Verify(t.Context(), access); err != nil {
 		t.Fatal(err)

@@ -867,3 +867,29 @@ describe('key management', () => {
     expect(asked.filter(isWrite)).toEqual([])
   })
 })
+
+describe('Uncertain writes', () => {
+  it('retains uncertainty after an empty HTML response', async () => {
+    const { writes } = open(() => ({ status: 200, body: '', headers: { 'Content-Type': 'text/html' } }))
+    await press('Pay')
+    await settled()
+    expect(writes()).toHaveLength(1)
+    expect(screen.queryByText('Done: Pay SO-1')).toBeNull()
+    expect(document.body.textContent).toContain('We do not know whether it was done')
+  })
+  it('guards a retry when an open question is older than a day', async () => {
+    const { writes } = open(() => problemOf(503, 'Service Unavailable', 'x', 'outcome_unknown'))
+    await press('Pay')
+    expect(await said()).toContain('We do not know whether it was done')
+    const readTime = Date.now
+    try {
+      Date.now = () => readTime() + 25 * 3600 * 1000
+      await agree('Try again')
+      await settled()
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+      expect(writes()).toHaveLength(1)
+    } finally {
+      Date.now = readTime
+    }
+  })
+})

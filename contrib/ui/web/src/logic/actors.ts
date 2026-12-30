@@ -17,6 +17,7 @@ import type { IdPart } from './words'
 
 /** The person of this page: their id, and the paths of the lists they may open, which are those of the menu. */
 export interface Me {
+  readonly name?: string
   readonly id: string
   readonly lists: ReadonlySet<string>
 }

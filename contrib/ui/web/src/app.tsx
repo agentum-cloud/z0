@@ -71,7 +71,7 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
     for (const said of Object.values(config.resources)) saidOf(client).set(said.link.path, said)
     return client
   }, [config.api, config.user.mark, transport, lists, config.resources, facts])
-  const me = useMemo(() => ({ id: config.user.id, lists: new Set(lists.map((link) => link.path)) }), [config.user.id, lists])
+  const me = useMemo(() => ({ id: config.user.id, name: config.user.name, lists: new Set(lists.map((link) => link.path)) }), [config.user.id, config.user.name, lists])
   /** The paths of the lists that are the application's own, in the menu or not (registry.ts). */
   const own = useMemo(() => new Set([...menus.filter(({ system }) => !system).flatMap(({ links }) => links), ...Object.values(config.resources).flatMap(({ system, link }) => (system ? [] : [link]))].map(({ path }) => path)), [menus, config.resources])
   const address = useLocation().split('?', 1)[0] ?? ''

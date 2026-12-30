@@ -89,3 +89,24 @@ it('filters MCP activity without rendering private input and clears it on a refu
   expect(asked[1]?.query.get('instance')).toBe('replica')
   expect(screen.queryByText(/GET notes|private/)).toBeNull()
 })
+
+it('does not promote a declaration to verified state and drops a report when logging changes', async () => {
+  const { transport } = serve(() => ({ body: { logging: true, enabled: true, instance: 'replica', events: [
+    { sequence: 1, at: '2026-12-30T09:00:00Z', tool: 'open', request: 'old', result: 'ok', operation: 'GET notes' },
+  ] } }))
+  const hm = createHypermedia(transport)
+  const setting = (key: string, state: 'default' | 'changed', value: boolean): Setting => ({
+    key, state, value, record: undefined,
+    declared: { type: 'bool', key, default: true, pinned: false, sealed: false, about: '', each: false, live: true },
+  })
+  const panel = (logging: boolean) => <HypermediaContext value={hm}><FactsContext value={facts}>
+    <MCPSettings settings={[setting('z0.mcp.http_enabled', 'default', true), setting('z0.mcp.log_enabled', 'changed', logging)]} incomplete={false} />
+  </FactsContext></HypermediaContext>
+  const { rerender } = render(panel(true))
+  expect(screen.getByText('Accept HTTP requests').parentElement?.textContent).toContain('Unknown')
+  fireEvent.click(screen.getByText('Check this instance'))
+  expect(await screen.findByText('GET notes')).toBeDefined()
+  rerender(panel(false))
+  expect(screen.queryByText('GET notes')).toBeNull()
+  expect(screen.queryByText(/HTTP Enabled/)).toBeNull()
+})

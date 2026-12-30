@@ -41,7 +41,6 @@ var rcSites = map[string]string{
 	"contrib/identity/identity.go: readCommitted":     "TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted",
 	"contrib/identity/logout.go: signOut":             "TestALogoutRacingAnEndOfTheSessionEndsItOnce",
 	"contrib/identity/authorize.go: storeRequest":     "TestAuthRequestIsReadByDigestOrByThePruneOnly",
-	"contrib/identity/authorize.go: consentSubmit":    "TestAuthRequestIsReadByDigestOrByThePruneOnly",      // the consume of a refused consent: one conditional UPDATE by digest (level: TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted)
 	"contrib/identity/request_error.go: answerStored": "TestAuthRequestIsReadByDigestOrByThePruneOnly",      // the consume of a stored error: one conditional UPDATE by digest (level: TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted)
 	"contrib/identity/pagelogin.go: useBrowser":       "TestATouchBlockedByAnEndWritesNothing",              // the touch of a browser session
 	"contrib/identity/passkey.go: passkeyOptions":     "TestThePasskeyOptionsInsertRunsAtReadCommitted",     // the blind challenge insert: no false pivot for another user's write (Passkey.opts_commutes)

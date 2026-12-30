@@ -452,6 +452,10 @@ func authenticate(next http.Handler, a authConfig, mcp bool) http.Handler {
 		case 0:
 			if r.URL.Path == mcpPath { // an MCP client acts at most as an agent, over HTTP as over stdio: a person who approves uses the API
 				p.Kind = model.NarrowKind(p.Kind, KindAgent)
+				if caller, ok := r.Context().Value(mcpCallerKey{}).(*mcpCaller); ok {
+					caller.actor = p.Actor
+					caller.client, _ = p.Claims["client_id"].(string)
+				}
 			}
 			next.ServeHTTP(w, a.pass(r, a.into(rest.WithMetadata(r.Context(), meta), p), page))
 		case http.StatusUnauthorized:

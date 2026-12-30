@@ -5,7 +5,7 @@ import { use } from 'react'
 import { t } from '../i18n'
 import { MeContext } from '../logic/actors'
 import { FactsContext } from '../logic/facts'
-import { isTold, textOf } from '../logic/fields'
+import { isTold, member, textOf } from '../logic/fields'
 import type { Doc } from '../sdk'
 import { WebKey } from './web-key'
 import { CopyButton } from './copy-button'
@@ -30,11 +30,16 @@ export function IdentitySummary({ doc, path }: { doc: Doc; path: string }) {
   const id = textOf(doc, 'client_id')
   const mode = textOf(doc, 'signup_mode')
   const issuer = server.provider
+  const method = textOf(doc, 'token_endpoint_auth_method')
+  const callbacks = member(doc, 'redirect_uris')
   const values = [
     { label: t('client.id'), value: id },
     { label: t('client.issuer'), value: issuer },
     { label: t('client.discovery'), value: issuer + '/.well-known/openid-configuration' },
-    { label: t('client.resource'), value: server.resource },
+    { label: t('client.resource'), value: textOf(doc, 'resource') || server.resource },
+    { label: t('client.auth'), value: method },
+    { label: t('client.permissions'), value: textOf(doc, 'allowed_scopes') },
+    ...(Array.isArray(callbacks) ? callbacks.filter((uri): uri is string => typeof uri === 'string').map((uri) => ({ label: t('client.return'), value: uri })) : []),
     ...(server.mounted && server.issuers.includes(issuer) ? [{ label: t('mcp.address'), value: server.resource + '/mcp' }] : []),
   ]
   return (
@@ -42,12 +47,12 @@ export function IdentitySummary({ doc, path }: { doc: Doc; path: string }) {
       <h2 className="font-semibold">{t('client.integrate')}</h2>
       <p>{t('client.signup', { mode: mode || (isTold(doc, 'signup_mode') ? t('client.closed') : t('client.absent')) })}</p>
       <dl className="grid gap-3">
-        {values.map(({ label, value }) => <div key={label}>
+        {values.map(({ label, value }) => <div key={label + value}>
           <dt className="text-muted-foreground">{label}</dt>
           <dd className="flex items-center justify-between gap-2"><code className="min-w-0">{value || t('client.hidden')}</code>{value !== '' && <CopyButton text={value} of={label} size="sm" />}</dd>
         </div>)}
       </dl>
-      <p>{t('client.next')}</p>
+      <p>{t(method === 'none' ? 'client.public-next' : 'client.next')}</p>
     </section>
   )
 }

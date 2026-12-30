@@ -207,11 +207,15 @@ argon2id runs once for a request, before the transaction, whatever the retries o
 ### Making a key
 
 In z0 UI, choose **API keys** and **Create API key**. Check the kind, scopes, audience and expiry before confirming.
+The web form starts with an editable expiry one day from opening. The API keeps its own defaults. Signing out leaves issued keys active.
+Activation requires visible terms. An explicit empty expiry means the key has no expiry. If the expiry is hidden, activation is unavailable.
 For a pending key, open its record and choose **Activate pending key**. If your application requires a separate approval, supply the approved request ID for that operation.
 An approval does not sign you in. The server checks the person, record version on activation, permissions and limits again.
 
 The built-in provider asks for your current password and, when required, an authenticator or recovery code. The dialog cannot confirm a passkey-only account.
-A browser cookie alone cannot issue a key. The server checks the browser account again and uses a fresh direct login for this one operation, then ends it.
+A browser cookie alone cannot issue a key. The server checks the browser account and session against the page you opened. Reload after signing in again, even as the same person.
+Confirmation uses a fresh direct login for this one operation. It has no refresh token and lasts at most one minute. The server attempts to end it immediately after the operation.
+
 The page never receives that login token. Close the dialog to discard the displayed secret. If you lose the response, inspect your keys and revoke an unwanted key before replacing it.
 Retrying the same request with the same idempotency key cannot recover the secret. OAuth assistant connections do not require a personal key.
 
@@ -329,6 +333,9 @@ The module's first tables hold them; write them again only in a table of your ow
 - A consent (the consent page, a trusted client) is a write of `oauth_grant`, judged by its table:
   a create or, when the person already holds a live grant of the client and the resource, the action `widen`.
   The handler `identity` writes it for the session's user, with the session's kind lowered to the client's ceiling. The create and the widen are the handler's alone (`Only`).
+- The review covers the browser session, the request, the client and the existing grant. Disconnecting or changing that grant requires a fresh review.
+  Approval consumes the request and issues its code in the same transaction as the grant write. Denial consumes the request without changing an existing grant.
+  When two tabs answer the same request, only one decision can commit.
 - The list and the delete of a consent are the person's.
 
 **A limit of keys for each holder.** The input counts the live keys of the new key's own actor in the write's own transaction, so two mints at once never pass the limit together. Without such a row there is no limit.
@@ -1811,7 +1818,9 @@ On your account, [connect an assistant](mcp.md#an-ai-that-operates-an-applicatio
 In **New app**, **An assistant** proposes a public agent with PKCE, consent and closed signup. Add only the callbacks your desktop tools use.
 Codex and OpenCode v2 share the 127.0.0.1 callback. Claude Code uses localhost. An existing matching callback can specify another port.
 Use a separate client for a web connector. Keep sign-in addresses separate from logout addresses.
-The scope picker uses the local issuer’s supported scopes and labels the operations it can identify in the catalogue.
+
+The scope picker combines the issuer’s supported scopes with the compact operation catalogue. The UI supplies the action labels.
+For example, `api_keys:list` lists keys and `api_keys:read` reads a single key. The consent page groups related actions and shows the exact scopes.
 Check the signup mode and review the registration before saving. An omitted mode at administrative creation defaults to invitations.
 An empty mode on a saved record admits nobody new. When this field is hidden, the interface cannot determine the mode.
 Use the saved client’s public Client ID and discovery URL for integration. The record URL identifies the record for later edits.
@@ -1890,7 +1899,8 @@ Its codes and tokens end, no consent of before counts, and the next `/authorize`
 
 - The same addresses in another order, a scope less, a name and a sign-up mode ask nobody again.
 - An address less asks again too: it may be one that was lost. So change the addresses of an app when it is ready for that: its people sign in there once more.
-- **The decision belongs to the page that was shown.** The hidden field `mark` (`Page.Mark`) ties the decision to its authorization request, browser session and client mark. When the session changes in another tab, the client mark changes or the field is missing, the provider asks again before accepting either decision. The write also checks the live client mark and session in its transaction.
+- **The decision belongs to the page that was shown.** The hidden field `mark` (`Page.Mark`) binds the request, browser session, client mark and existing grant.
+  If any changes or the field is missing, the provider asks again. The decision checks the same information in the transaction that consumes the request.
 - Of a trusted client nobody is asked, before or after: the rows are.
 
 **A public client on a loopback or a private-use address is asked every time**: it could be any program on the machine (RFC 8252 8.6). A grant for the API does not cover a request for `/mcp`.

@@ -221,7 +221,10 @@ func TestTheBundleOfAnApplicationIsServedInThePageOfThisModule(t *testing.T) {
 	if csp != strings.ReplaceAll(want, other, nonce) {
 		t.Errorf("the policy is\n%s\nwant that of the embedded bundle\n%s", csp, want)
 	}
-	if strings.Contains(a.body, "__Z0_") || strings.Count(a.body, `nonce="`+nonce+`"`) != strings.Count(embedded.body, `nonce="`) {
+	// The embedded build can preload more modules than this application.
+	// Count the bootstrap script, nonce metadata, config and this page's own assets.
+	wantNonces := 3 + len(filesIn.FindAllString(a.body, -1))
+	if strings.Contains(a.body, "__Z0_") || strings.Count(a.body, `nonce="`+nonce+`"`) != wantNonces || strings.Count(a.body, `nonce="`) != wantNonces {
 		t.Errorf("a mark is left, or not each script and link has the nonce:\n%s", a.body)
 	}
 	named := []string{}

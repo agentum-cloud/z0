@@ -97,6 +97,8 @@ export interface ServerConfig {
   issuers: string[]
   mounted: boolean
   webKeys?: boolean
+  keySession?: string
+  activity?: boolean
   provider?: string
   scopes?: string[]
 }
@@ -107,6 +109,8 @@ function server(raw: unknown): ServerConfig {
     resource: text(value['resource'], 'server.resource'),
     issuers: texts(value['issuers'], 'server.issuers'),
     mounted: flag(value['mounted'], 'server.mounted'),
+    ...(value['activity'] === undefined ? {} : { activity: flag(value['activity'], 'server.activity') }),
+    ...(value['keySession'] === undefined ? {} : { keySession: text(value['keySession'], 'server.keySession') }),
     ...(value['webKeys'] === undefined ? {} : { webKeys: flag(value['webKeys'], 'server.webKeys') }),
     ...(value['provider'] === undefined ? {} : { provider: text(value['provider'], 'server.provider') }),
     ...(value['scopes'] === undefined ? {} : { scopes: texts(value['scopes'], 'server.scopes') }),

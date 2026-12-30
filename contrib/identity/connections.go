@@ -120,7 +120,7 @@ func (m *Identity) connectionsOf(ctx context.Context, tx pgx.Tx, who z0.Principa
 			}
 			if slices.ContainsFunc(a.Redirects, func(uri string) bool {
 				return !redirectMatch([]string{uri}, "http://localhost:8765/callback") && !redirectMatch([]string{uri}, "http://127.0.0.1/callback")
-			}) || len(m.grantable(client{scopes: strings.Fields(a.Scopes)}, nil)) == 0 || !m.shows(ctx, tx, who, "oauth_client", a.Row, "client_id", "name", "redirect_uris", "allowed_scopes") {
+			}) || !slices.ContainsFunc(m.grantable(client{scopes: strings.Fields(a.Scopes)}, nil), func(scope string) bool { return scopeWords[scope] == "" }) || !m.shows(ctx, tx, who, "oauth_client", a.Row, "client_id", "name", "redirect_uris", "allowed_scopes") {
 				continue
 			}
 			item := instructions(c.Address, a.ID, redirectMatch(a.Redirects, "http://localhost:8765/callback"), redirectMatch(a.Redirects, "http://127.0.0.1/callback"))

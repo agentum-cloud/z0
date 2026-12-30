@@ -13,6 +13,7 @@ const CREATE: Control<WriteMethod> = { method: 'POST', href: '/orders', type: 'a
 const answers: Record<string, () => Response> = {
   'a 401 with no session': () => new Response(JSON.stringify({ code: 'unauthorized', status: 401, title: 'Unauthorized' }), { status: 401, headers: PROBLEM }),
   'a redirect to the login': () => new Response(null, { status: 303, headers: { Location: '/login' } }),
+  'an empty HTML response where JSON was owed': () => new Response('', { status: 200, headers: { 'Content-Type': 'text/html' } }),
   'a page of HTML where JSON was owed': () => new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
 }
 

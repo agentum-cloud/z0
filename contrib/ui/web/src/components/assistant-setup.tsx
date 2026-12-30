@@ -12,22 +12,24 @@ import type { Held, Slot, Values } from '../logic/form'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 
+const applicationTypes = ['public', 'server', 'native', 'assistant'] as const
+
 function meaning(name: string, resource: string, records: string) {
   const subject = ['decision', 'decision_version'].includes(resource) ? t('review.rules') : ['flow', 'flow_version'].includes(resource) ? t('review.flows') : ''
   const what = subject || records
   switch (name) {
-    case 'get':
-    case 'list': return t('assistant.read', { what })
+    case 'get': return t('assistant.read', { what })
+    case 'list': return t('assistant.list', { what })
     case 'create': return t(subject === '' ? 'assistant.create' : 'assistant.draft', { what })
     case 'update':
     case 'patch': return t('assistant.change', { what })
     case 'delete': return t('assistant.delete', { what })
     case 'restore': return t('assistant.restore', { what })
     case 'erase': return t('assistant.erase', { what })
-    case 'activate': return t('assistant.activate', { what })
-    case 'requirements': return t('review.title')
-    default: return t('assistant.use', { action: words(name), what })
   }
+  if (subject !== '' && name === 'activate') return t('assistant.activate', { what })
+  if (['flow', 'flow_version'].includes(resource) && name === 'requirements') return t('review.title')
+  return t('assistant.use', { action: words(name), what })
 }
 
 /** These controls edit the same draft as the regular fields below. */
@@ -37,7 +39,8 @@ export function AssistantSetup({ form, slots, creating, first }: {
   creating: boolean
   first: Values
 }) {
-  const [begun, begin] = useState(false)
+  const [type, choose] = useState<typeof applicationTypes[number]>()
+  const begun = type === 'assistant'
   const [more, showMore] = useState(false)
   const [search, find] = useState('')
   const catalogue = useCatalogue(begun || more)
@@ -61,7 +64,19 @@ export function AssistantSetup({ form, slots, creating, first }: {
   const matches = [...choices].filter(([scope, label]) => (scope + ' ' + label).toLocaleLowerCase().includes(filter))
   const addresses = get('redirect_uris')
   const custom = callbackFor(addresses, 'localhost')
-  const changed = Object.keys(preset).some((key) => !available(key) || get(key) !== (first[key] ?? ''))
+  const pick = (next: NonNullable<typeof type>) => {
+    const previous = type === undefined ? first : { ...first, token_endpoint_auth_method: type === 'server' ? 'client_secret_basic' : 'none' }
+    const method = next === 'server' ? 'client_secret_basic' : 'none'
+    // Never overwrite a choice from the ordinary form or a saved client.
+    if (creating) {
+      for (const [key, value] of Object.entries(preset)) {
+        if (!available(key) || get(key) !== (previous[key] ?? '')) continue
+        if (key === 'token_endpoint_auth_method') set(key, method)
+        else if (next === 'assistant') set(key, value)
+      }
+    }
+    choose(next)
+  }
   const incompatible = Object.entries(preset).some(([key, expected]) => get(key) !== expected)
   const unsupported = [...selected].filter((scope) => supported !== undefined && !supported.includes(scope))
   const toggleScope = (scope: string) => {
@@ -70,21 +85,25 @@ export function AssistantSetup({ form, slots, creating, first }: {
     else next.add(scope)
     set('allowed_scopes', [...next].join(' '))
   }
-  const review = ['name', ...Object.keys(preset), 'redirect_uris', 'post_logout_redirect_uris', 'allowed_scopes'].filter(available)
+  const original = (key: string) => typeof first[key] === 'string' ? first[key] : ''
+  const review = ['name', ...Object.keys(preset), 'redirect_uris', 'post_logout_redirect_uris', 'allowed_scopes', 'id_token_alg', 'resource'].filter((key) =>
+    slots.some(({ field, unseen }) => field.name === key && unseen !== true && !field.writeOnly))
   const claims = (supported ?? []).filter((scope) => ['openid', 'email', 'profile'].includes(scope))
   const signup = available('signup_mode') ? get('signup_mode') || t(creating ? 'client.default' : 'client.closed') : t('client.hidden')
   return (
     <section className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 text-sm wrap-anywhere">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-semibold">{t('client.type')}</h2>
-        <Button type="button" variant={begun ? 'default' : 'outline'} aria-expanded={begun} onClick={() => {
-          if (!begun && creating && !changed) {
-            for (const [key, value] of Object.entries(preset)) set(key, value)
-          }
-          begin(!begun)
-        }}>{t('assistant.begin')}</Button>
+        <div className="flex flex-wrap gap-2">
+          {applicationTypes.map((one) => (
+            <Button type="button" key={one} variant={one === type ? 'default' : 'outline'} aria-pressed={one === type} onClick={() => { pick(one) }}>
+              {t(one === 'assistant' ? 'assistant.begin' : 'client.' + one)}
+            </Button>
+          ))}
+        </div>
       </div>
-      <p>{t(begun && !incompatible ? 'assistant.explain' : 'client.explain')}</p>
+      <p>{t(type === undefined ? 'client.explain' : type === 'assistant' ? 'assistant.explain' : 'client.' + type + '-help')}</p>
+      {type !== undefined && !begun && (type === 'server' ? !['client_secret_basic', 'client_secret_post'].includes(get('token_endpoint_auth_method')) : get('token_endpoint_auth_method') !== 'none') && <p role="alert">{t('client.conflict')}</p>}
       <h3 className="font-medium">{t('client.connection')}</h3>
       <p>{t(begun ? 'client.web' : 'client.callback')}</p>
       {begun && <>
@@ -127,7 +146,10 @@ export function AssistantSetup({ form, slots, creating, first }: {
         <summary className="cursor-pointer font-medium">{t('client.review')}</summary>
         <dl className="mt-2 grid gap-2">
           {review.map((key) =>
-            <div key={key}><dt className="text-muted-foreground">{words(key)}</dt><dd><bdi>{key === 'signup_mode' ? signup : get(key) || t('client.none')}</bdi></dd></div>)}
+            <div key={key}><dt className="text-muted-foreground">{words(key)}</dt><dd>
+              {!creating && available(key) && get(key) !== (first[key] ?? '') && <><del><bdi>{original(key) || t('client.none')}</bdi></del> → </>}
+              <bdi>{(available(key) ? get(key) : original(key)) || (key === 'signup_mode' ? signup : t('client.none'))}</bdi>
+            </dd></div>)}
         </dl>
       </details>
     </section>

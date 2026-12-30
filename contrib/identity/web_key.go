@@ -42,6 +42,9 @@ type keyTerms struct {
 var webKeyID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 var webKeyVersion = regexp.MustCompile("^[0-9]+$")
 
+// WebKeyReady reports whether the built-in issuer can confirm a browser key.
+func (k APIKey) WebKeyReady() bool { return k.issuer != nil }
+
 // WebKey is the UI's same-origin confirmation of one direct sign-in for one
 // create or activation. Only a cookie page can confirm it. The API still checks
 // all permissions, the key limits, ownership, version and any required approval.
@@ -124,7 +127,7 @@ func (m *Identity) keySignIn(w http.ResponseWriter, r *http.Request, actor, emai
 	var login pair
 	var err error
 	if status == loginOK && actor == user {
-		login, err = m.loginPair(r.Context(), actor, hash, amrPassword)
+		login, err = m.loginTokens(r.Context(), actor, hash, amrPassword, true)
 		if err == nil {
 			return login, true
 		}
@@ -140,7 +143,7 @@ func (m *Identity) keySignIn(w http.ResponseWriter, r *http.Request, actor, emai
 			if len(code) != totpDigits {
 				recovery, code = code, ""
 			}
-			_, status, wait, err = m.secondStep(r, challenge.challenge, factorName(recovery), m.codeJudge(code, recovery), joinedAMR, m.pairWriter(newUUID(), &login))
+			_, status, wait, err = m.secondStep(r, challenge.challenge, factorName(recovery), m.codeJudge(code, recovery), joinedAMR, m.loginWriter(newUUID(), &login, true))
 			if err == nil && status == loginOK {
 				return login, true
 			}

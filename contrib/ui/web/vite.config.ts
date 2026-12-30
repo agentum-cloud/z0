@@ -23,5 +23,21 @@ export default defineConfig({
     ],
   },
   html: { cspNonce: NONCE },
-  build: { ...BUNDLE, outDir: '../dist' },
+  build: {
+    ...BUNDLE,
+    outDir: '../dist',
+    // Keep the embedded files below the repository size limit and let browsers
+    // reuse the runtime when only the application changes.
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          groups: [
+            { name: 'react', test: /node_modules\/(react|react-dom|scheduler)\//, priority: 1 },
+            { name: 'vendor', test: /node_modules\// },
+            { name: 'locales', test: /src\/locales\// },
+          ],
+        },
+      },
+    },
+  },
 })

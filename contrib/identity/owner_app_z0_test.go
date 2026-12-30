@@ -333,7 +333,7 @@ func TestAnApplicationThatMadeItselfKnownGetsNoConsent(t *testing.T) {
 		"a person": {`created_kind = 'person', created_via = NULL`, 303}} {
 		r.forgetGrants(t)
 		r.sql(t, `UPDATE oauth_clients SET created_by = $2, `+by.set+` WHERE client_id = $1`, s(made, "client_id"), r.idOf(t, "ann@example.com"))
-		if page, a = b.consents(t, b.asks(t, s(made, "client_id"), phoneCB, "openid")); !strings.Contains(page.body, `id="self_registered"`) || a.code != by.code {
+		if page, a = b.consents(t, b.asks(t, s(made, "client_id"), phoneCB, "openid")); !strings.Contains(page.body, `id="api_registered"`) || a.code != by.code {
 			t.Errorf("one that %s made: %d %s", what, a.code, page.body)
 		}
 	}
@@ -563,7 +563,11 @@ func TestStaffFindAssistantCommands(t *testing.T) {
 	if strings.Contains(b.open(t, "/account").body, s(phone, "client_id")) {
 		t.Error("a phone has no assistant command")
 	}
-	r.sql(t, `UPDATE oauth_clients SET deleted_at=now() WHERE client_id=$1`, client)
+	r.sql(t, `UPDATE oauth_clients SET allowed_scopes='openid offline_access' WHERE client_id=$1`, client)
+	if strings.Contains(b.open(t, "/account").body, client) {
+		t.Error("offered a command without an operation scope")
+	}
+	r.sql(t, `UPDATE oauth_clients SET allowed_scopes='decisions:list',deleted_at=now() WHERE client_id=$1`, client)
 	r.call(t, "GET", path, token, "", 404, "")
 	r.sql(t, `UPDATE oauth_clients SET deleted_at=NULL,source='dynamic' WHERE client_id=$1`, client)
 	r.call(t, "GET", path, token, "", 404, "")

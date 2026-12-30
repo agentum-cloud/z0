@@ -24,7 +24,7 @@ const rpcInsufficientScope = -32010
 // StepUp holds a WWW-Authenticate value: the challenge of a 403 insufficient_scope, "" while there is none.
 type StepUp struct {
 	v         atomic.Value
-	status    atomic.Int32
+	status    atomic.Int64
 	operation string
 }
 
@@ -60,7 +60,7 @@ func WithStepUp(ctx context.Context) (context.Context, *StepUp) {
 // hop notes the challenge of a hop of the tool call of ctx, "" when its answer is no scope refusal: only the last hop counts.
 func hop(ctx context.Context, status int, challenge string) {
 	if s, ok := ctx.Value(hopKey{}).(*StepUp); ok {
-		s.status.Store(int32(status))
+		s.status.Store(int64(status))
 		if status != 403 || !strings.HasPrefix(challenge, `Bearer error="insufficient_scope"`) {
 			challenge = ""
 		}

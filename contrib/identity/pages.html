@@ -10,7 +10,7 @@
 {{define "moment"}}<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}" data-clock>{{.UTC.Format "2 January 2006 at 15:04"}}, universal time (UTC)</time>{{end}}
 {{define "again"}}{{with signin}}<p><a class="button second" id="signin_link" href="{{.}}">Sign in</a></p>{{end}}{{end}}
 
-{{define "login"}}{{template "head" "Sign in"}}<body><main class="signin"><p class="app">{{app}}</p><div class="card"><h1>Sign in</h1>
+{{define "login"}}{{template "head" "Login Form"}}<body><main class="signin"><p class="app">{{app}}</p><div class="card"><h1>Sign in</h1>
 {{with .Notice}}<p id="notice" class="note" role="status">{{.}}</p>{{end}}
 {{if .NoticeMore}}<details id="notice_more"><summary>{{.NoticeLine}}</summary><p>{{.NoticeMore}}</p></details>{{end}}
 {{if .NoFactor}}<div class="note" id="no_factor"><p><b>You have no second factor yet.</b> What you asked for needs a sign-in with one: a code of an authenticator app on your phone, after your password.</p>
@@ -20,7 +20,7 @@
 <div class="field"><label for="username">Email</label><input id="username" name="username" type="email" autocomplete="username webauthn" value="{{.Username}}" required{{if .Failed}} aria-describedby="error"{{if .Username}} aria-invalid="true"{{else}} autofocus{{end}}{{else if not .NoFactor}}{{if .Notice}} aria-describedby="notice"{{end}}{{if not .Username}} autofocus{{end}}{{end}}></div>
 <div class="field password"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" spellcheck="false" autocapitalize="none" autocorrect="off" required{{if and .Failed .Username}} aria-invalid="true" aria-describedby="error" autofocus{{else if .Username}} aria-describedby="notice" autofocus{{end}}><button id="show_password" class="text" type="button" aria-label="Show password" hidden>Show</button></div>
 <button id="submit_button" type="submit">Sign in</button></form><p class="on account-help"><a id="forgot_link" href="/forgot?request={{.Request}}">Forgot your password?</a></p>
-{{if .NoFactor}}{{else if .SignUp}}<p class="on">New here? <a id="signup_link" href="{{.SignUp}}">Create an account</a></p>{{else if not .Notice}}<p id="first_time" class="on muted">Here for the first time? Use the link above to get an email code and choose a password.</p>{{end}}
+{{if .NoFactor}}{{else if .SignUp}}<p class="on">New here? <a id="signup_link" href="{{.SignUp}}">Create an account</a></p>{{else if not .Notice}}<p id="first_time" class="on muted">Here for the first time? If invited, use the link in your invitation email. For an existing account, choose Forgot your password to set a password. Otherwise contact the administrator.</p>{{end}}
 {{if .Options}}<form id="passkey_form" method="post" action="/login/passkey" data-options="{{.Options}}" hidden><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="credential">
 <div class="or">or</div><button id="passkey_button" class="second" type="submit" aria-describedby="passkey_what">Sign in with a passkey</button><p id="passkey_what" class="muted under">With your fingerprint, your face or the PIN of your device in place of a password. You make a passkey on the page of your account.</p></form><p id="passkey_error" class="error" role="alert" hidden>No passkey was used. Try again, or sign in with your password. There may be none for this application on this device: you add one under “Your account”.</p>
 <button id="passkey_other" class="second" type="button" hidden>Use a phone or a security key</button>{{end}}
@@ -63,10 +63,10 @@
 {{define "consent"}}{{template "head" "Allow access"}}<body><main class="consent"><p class="app">{{app}}</p><div class="card"><h1>Allow access?</h1>
 {{with .Notice}}<p class="note" role="status">{{.}}</p>{{end}}
 <p class="signed-in">You are signed in as <bdi>{{.Email}}</bdi>.</p>
-{{if .SelfRegistered}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
-<p id="self_registered" class="note">This application registered itself with this service: nobody has checked who made it.</p>{{else}}<p><b>{{.Client}}</b> asks to {{.Acts}}.</p>
+{{if or .SelfRegistered .Unendorsed}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
+{{if .Unendorsed}}<p id="api_registered" class="note">This application was registered through the API. Current owner endorsement is unconfirmed.</p>{{else}}<p id="self_registered" class="note">This application registered itself with this service: nobody has checked who made it.</p>{{end}}{{else}}<p><b>{{.Client}}</b> asks to {{.Acts}}.</p>
 <p id="added_here" class="muted">Whoever runs {{app}} added this application.</p>{{end}}{{if .LocalOnly}}
-<p id="local_only" class="note">Another program on this device could pose as this one. Allow it only if you expected this page now. Never send anybody the address you come to after Allow.</p>{{end}}{{if .SelfRegistered}}
+<p id="local_only" class="note">Another program on this device could pose as this one. Allow it only if you expected this page now. Never send anybody the address you come to after Allow.</p>{{end}}{{if or .SelfRegistered .Unendorsed}}
 <p id="client_name">It calls itself <i>{{.Client}}</i>.</p>{{end}}
 <h2>Requested access</h2>
 <p class="audience">For {{range .Audience}}<code>{{.}}</code> {{end}}</p>
@@ -130,7 +130,7 @@
 {{if .KeysShut}}<p>Your keys are not visible here.</p>{{else}}<ul class="rows" role="list">{{range .Keys}}<li><div>
 <b>{{.Name}}</b> · {{.State}}<br>Key <code>{{.ID}}</code> · {{range .Addresses}}{{if eq . $.Endpoint}}MCP{{else}}API{{end}} at <code>{{.}}</code> {{end}}
 <p>Scopes · {{.May}}</p><p>Since {{template "day" .Since}}. Last used {{with .Used}}{{template "moment" .}}{{else}}unknown{{end}}. Expires {{with .Until}}{{template "moment" .}}{{else}}never{{end}}.</p>
-{{if home}}<a href="{{home}}/api_keys/{{.ID}}">Review key</a>{{end}}</div></li>{{else}}<li>No visible keys.</li>{{end}}</ul>{{end}}
+{{if home}}<a href="{{home}}/api_keys/{{.ID}}">Review key</a>{{end}}</div></li>{{else}}<li>No visible keys.{{if home}} <a href="{{home}}/api_keys">Open API keys to create one</a>{{end}}</li>{{end}}</ul>{{end}}
 <h2>What stays</h2><p>Disconnecting leaves drafts, open requests, votes and running flows in place. Review sensitive work again before resuming. Signing out leaves keys and consents in place.</p>
 {{range .Work}}<p>{{if home}}<a href="{{home}}/{{.Path}}">{{.Label}}</a>{{else}}{{.Label}} ({{.Path}}){{end}}</p>{{end}}
 <h2>Where you are signed in</h2>{{if .MoreSessions}}<p class="note">Only the most recent sessions and this browser are shown. Older sessions may still be active.</p>{{end}}<ul id="sessions" class="rows" role="list">

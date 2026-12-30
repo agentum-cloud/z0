@@ -2508,3 +2508,43 @@ func TestApplicationGetsNoConnection(t *testing.T) {
 		}
 	}
 }
+
+// Confirmation is available only on a cookie POST. Each attempt consumes the
+// check, including a refused attempt for another account.
+func TestPagesConfirmationChecksOneDirectLogin(t *testing.T) {
+	t.Parallel()
+	person := func(actor, kind string) Principal {
+		return Principal{Actor: actor, Audience: restAud, Kind: KindPerson, Claims: map[string]any{"token_kind": kind}}
+	}
+	s := Session{Cookie: sidCookie, Verify: func(context.Context, string) (Principal, error) {
+		return person("ann", "session"), nil
+	}}
+	a := authConfig{resource: authRes, pages: &pagesConfig{session: s}, verify: func(_ context.Context, actor string) (Principal, error) {
+		return person(actor, "access"), nil
+	}}
+	for _, tc := range []struct {
+		method, actor string
+		allow         bool
+	}{{"GET", "ann", false}, {"POST", "bob", false}, {"POST", "ann", true}} {
+		req := httptest.NewRequest(tc.method, "/app/confirm", nil)
+		req.Header.Set("Sec-Fetch-Site", "same-origin")
+		req.AddCookie(&http.Cookie{Name: sidCookie, Value: "sess"})
+		called := false
+		a.pageSession(httptest.NewRecorder(), req, http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+			called = true
+			ctx, ok := platform.Confirm(r.Context(), tc.actor)
+			if ok != tc.allow {
+				t.Errorf("%s for %s: accepted %v", tc.method, tc.actor, ok)
+			}
+			if p, found := PrincipalFrom(ctx); ok && (!found || p.Actor != "ann" || p.Claims["token_kind"] != "access") {
+				t.Error("confirmation did not use the matching direct login")
+			}
+			if _, again := platform.Confirm(r.Context(), "ann"); again {
+				t.Error("reused confirmation")
+			}
+		}), "", func(status int, _, _ string) { t.Fatalf("page refused: %d", status) })
+		if !called {
+			t.Fatal("page was not reached")
+		}
+	}
+}

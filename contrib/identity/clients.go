@@ -505,8 +505,8 @@ type client struct {
 	postLogout                        []string // where a logout the client asked for may return to
 	scopes                            []string
 	pkce, trusted                     bool
-	idAlg                             string  // the algorithm of its ID tokens; empty is RS256
-	shown                             *string // the mark that the page of the consent carried (shownMark), for the write of the yes to it; nil: there was no page
+	idAlg                             string // the algorithm of its ID tokens; empty is RS256
+
 }
 
 // clientSQL reads a client with its live secret row, if it has one (the unique live client of the row gives at most one): the current digest, and

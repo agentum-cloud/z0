@@ -86,16 +86,19 @@ func TestAnApplicationThatDeclaresNothingGetsOneEntryPerResourceAndNeverANull(t 
 	if u, err := New([]z0.Interface{UITheme{}}, WithSession(session())); err != nil || !u.config.Empty {
 		t.Errorf("an application with no resource of its own is not said to be empty: %v", err)
 	}
-	// the files are a stylesheet and a script, whatever their hashes make the order
-	exts := map[string]int{}
-	for _, a := range c.Assets {
-		if !strings.HasPrefix(a, assetsPrefix+"/index-") {
-			t.Errorf("the asset %q is not a file of the entry", a)
+	// Include every preloaded module alongside the entry and stylesheet.
+	var assets []string
+	for url := range u.bundle.paths {
+		if ext := path.Ext(url); ext == ".js" || ext == ".css" {
+			if !strings.Contains(u.bundle.page, `"`+url+`"`) {
+				t.Errorf("the embedded page does not name %q", url)
+			}
+			assets = append(assets, url)
 		}
-		exts[path.Ext(a)]++
 	}
-	if len(c.Assets) != 2 || exts[".css"] != 1 || exts[".js"] != 1 {
-		t.Fatalf("the assets are %v; want one .css and one .js", c.Assets)
+	slices.Sort(assets)
+	if !slices.Contains(assets, u.bundle.entry) || !slices.ContainsFunc(assets, func(s string) bool { return path.Ext(s) == ".css" }) || !slices.Equal(c.Assets, assets) {
+		t.Fatalf("the assets are %v, want the entry, its modules and stylesheet %v", c.Assets, assets)
 	}
 }
 

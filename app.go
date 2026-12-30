@@ -443,6 +443,7 @@ func (a *App) Close() {
 			slog.Warn("z0: the file sweep is still deleting; Close does not wait for it")
 		}
 		a.stopSettings()
+		a.activity.close()
 		a.stopOutbox()
 		a.closeStore()
 	})

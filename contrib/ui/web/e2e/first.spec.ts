@@ -165,7 +165,13 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await main(page).getByRole('link', { name: 'New app' }).first().click()
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 })
-    if (width === 390) await main(page).getByRole('button', { name: 'An assistant' }).press('Enter')
+    if (width === 390) {
+      for (const name of ['Browser app', 'Web server', 'Native app', 'An assistant']) {
+        const type = main(page).getByRole('button', { name, exact: true })
+        await type.press('Enter')
+        await expect(type).toHaveAttribute('aria-pressed', 'true')
+      }
+    }
     await expect(page.getByRole('radio', { name: 'Closed' })).toBeChecked()
     if (width === 390) {
       await expect(field(page, 'Addresses')).toHaveValue('')
@@ -193,7 +199,12 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   }
   await fill([field(page, 'Name'), 'The AI of Lan'])
   await expect(main(page)).toContainText('when the access token expires')
-  await main(page).getByRole('searchbox', { name: 'Find a scope or operation' }).fill('invoices:patch')
+  const findScope = main(page).getByRole('searchbox', { name: 'Find a scope or operation' })
+  await findScope.fill('api_keys:')
+  await expect(page.getByRole('checkbox', { name: /List API keys .*api_keys:list/i })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: /Read API keys .*api_keys:read/i })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: /Use .*Activate.* on API keys .*api_keys:activate/i })).toBeVisible()
+  await findScope.fill('invoices:patch')
   await expect(page.getByRole('checkbox', { name: /Stay connected/ })).toHaveCount(0)
   await expect(page.getByRole('checkbox', { name: /Change invoices .*invoices:patch/i })).toBeVisible()
   await page.getByText('For whoever builds the app').click()

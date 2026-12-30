@@ -7,8 +7,10 @@ export const tools = [
   { name: 'OpenCode v2', host: '127.0.0.1' },
 ] as const
 
+const origins = { localhost: 'http://localhost', '127.0.0.1': 'http://127.0.0.1' } as const
+
 /** Compare only the port as variable, just like Identity. Preserve existing JSON on errors. */
-export function callbackFor(current: string, host: string): { text: string; present: boolean; other: boolean } | undefined {
+export function callbackFor(current: string, host: keyof typeof origins): { text: string; present: boolean; other: boolean } | undefined {
   let raw: unknown
   try {
     raw = current.trim() === '' ? [] : JSON.parse(current)
@@ -16,15 +18,15 @@ export function callbackFor(current: string, host: string): { text: string; pres
     return undefined
   }
   if (!Array.isArray(raw) || !raw.every((v): v is string => typeof v === 'string')) return undefined
-  const matches = (uri: string, at: string) => {
-    const prefix = 'http://' + at
+  const matches = (uri: string, at: keyof typeof origins) => {
+    const prefix = origins[at]
     if (!uri.startsWith(prefix)) return false
     const rest = uri.slice(prefix.length)
     return rest === '/callback' || (/^:\d{1,5}\/callback$/.test(rest) && Number(rest.slice(1, -9)) <= 65535)
   }
   const present = raw.some((uri) => matches(uri, host))
   const other = raw.some((uri) => !tools.some((tool) => matches(uri, tool.host)))
-  return { text: present ? current : JSON.stringify([...raw, 'http://' + host + '/callback']), present, other }
+  return { text: present ? current : JSON.stringify([...raw, origins[host] + '/callback']), present, other }
 }
 
 export const preset = {

@@ -5,7 +5,7 @@
 import type { Draft } from './draft.ts'
 import { type CollectionDoc, type Control, type Controls, type Doc, type FieldDoc, type WriteMethod, link } from './documents.ts'
 import { canonicalJson, isRecord, parseJson } from './json.ts'
-import { type Result, failure, success, unreadable, wasNotDone } from './result.ts'
+import { type Result, failure, isSignInResponse, success, unreadable, wasNotDone } from './result.ts'
 import { type Transport, resolveHref } from './transport.ts'
 
 const MEDIA_TYPE = 'application/vnd.z0+json'
@@ -139,6 +139,7 @@ function listsOf(value: unknown): unknown {
 
 /** The answer of a call as a result: a refusal, a document the guard accepts, or `unreadable`. */
 function settle<T>(response: Response, text: string, isT: (value: unknown) => value is T): Result<T> {
+  if (isSignInResponse(response)) return unreadable(response)
   if (!response.ok) return failure(response, text) // an opaque redirect has no body: it ends in `unreadable`, which sees it
   let value: unknown
   try {
@@ -223,7 +224,7 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
     if (text !== undefined && control.type !== undefined) headers.set('Content-Type', control.type)
     else headers.delete('Content-Type')
     const { response, text: answer } = await send(control.method, url, headers, text, options)
-    if (response.ok && response.type !== 'opaqueredirect' && answer === '') return success(response, undefined)
+    if (response.ok && !isSignInResponse(response) && answer === '') return success(response, undefined)
     const result = settle(response, answer, isDoc<R>)
     if (!keyed && !result.ok && wasNotDone(result)) draft.free()
     return result

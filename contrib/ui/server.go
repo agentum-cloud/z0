@@ -16,16 +16,19 @@ import (
 )
 
 type keyIssuer interface {
+	WebKeyReady() bool
 	WebKey(http.ResponseWriter, *http.Request, http.Handler)
 }
 type serverConfig struct {
-	key      keyIssuer
-	WebKeys  bool     `json:"webKeys,omitempty"`
-	Resource string   `json:"resource"`
-	Issuers  []string `json:"issuers"`
-	Mounted  bool     `json:"mounted"`
-	Provider string   `json:"provider,omitempty"`
-	Scopes   []string `json:"scopes,omitempty"`
+	key        keyIssuer
+	Activity   bool     `json:"activity,omitempty"`
+	KeySession string   `json:"keySession,omitempty"`
+	WebKeys    bool     `json:"webKeys,omitempty"`
+	Resource   string   `json:"resource"`
+	Issuers    []string `json:"issuers"`
+	Mounted    bool     `json:"mounted"`
+	Provider   string   `json:"provider,omitempty"`
+	Scopes     []string `json:"scopes,omitempty"`
 }
 
 // Read provider metadata after all plugins have bound. The catalogue can include
@@ -35,7 +38,7 @@ func serverOf(h z0.Host) func() *serverConfig {
 	type provider interface{ OAuthProvider() (string, []string) }
 	var local provider
 	for _, schema := range h.Schemas {
-		if k, ok := schema.(keyIssuer); ok {
+		if k, ok := schema.(keyIssuer); ok && k.WebKeyReady() {
 			c.key = k
 		}
 		if p, ok := schema.(provider); ok {
@@ -59,19 +62,19 @@ func serveMCPReport(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if r.Method != http.MethodGet {
 		w.Header().Set("Allow", "GET")
-		http.Error(w, "method not allowed", 405)
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	q, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil || len(q["before"]) > 1 || len(q["instance"]) > 1 || q.Has("instance") != q.Has("before") {
-		http.Error(w, "bad cursor", 400)
+		http.Error(w, "bad cursor", http.StatusBadRequest)
 		return
 	}
 	var cursor uint64
 	if q.Has("before") {
 		n, err := strconv.ParseUint(q.Get("before"), 10, 64)
 		if err != nil || n == 0 || q.Get("instance") == "" {
-			http.Error(w, "bad cursor", 400)
+			http.Error(w, "bad cursor", http.StatusBadRequest)
 			return
 		}
 		cursor = n
@@ -79,11 +82,11 @@ func serveMCPReport(w http.ResponseWriter, r *http.Request) {
 	page, err := z0.RecentMCP(r.Context(), cursor)
 	switch {
 	case errors.Is(err, z0.ErrForbidden):
-		http.Error(w, "forbidden", 403)
+		http.Error(w, "forbidden", http.StatusForbidden)
 	case err != nil:
-		http.Error(w, "report unavailable", 503)
+		http.Error(w, "report unavailable", http.StatusServiceUnavailable)
 	case cursor != 0 && page.Instance != q.Get("instance"):
-		http.Error(w, "different instance", 409)
+		http.Error(w, "different instance", http.StatusConflict)
 	default:
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(page)

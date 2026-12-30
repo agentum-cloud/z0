@@ -4,7 +4,9 @@
 import { use, useRef, useState } from 'react'
 import { t } from '../i18n'
 import { useHypermedia } from '../logic/client'
-import { member, textOf } from '../logic/fields'
+import { FactsContext } from '../logic/facts'
+import { MeContext } from '../logic/actors'
+import { isTold, member, textOf } from '../logic/fields'
 import { PrefixContext } from '../router'
 import { type Doc, newDraft } from '../sdk'
 import { CopyButton } from './copy-button'
@@ -40,7 +42,9 @@ const denied = (status: number, code: string) => {
 }
 
 function Summary({ terms }: { terms: Terms }) {
+  const owner = use(MeContext)
   const rows = [
+    ['webkey.owner', owner.name ? owner.name + ' · ' + owner.id : owner.id],
     ['webkey.name', terms.name], ['webkey.kind', terms.kind], ['webkey.scopes', terms.scopes],
     ['webkey.address', terms.audience], ['webkey.expiry', terms.expires_at || t('webkey.max')],
   ] as const
@@ -52,6 +56,7 @@ function Summary({ terms }: { terms: Terms }) {
 export function WebKey({ resource, pending }: { resource: string; pending?: Doc }) {
   const hm = useHypermedia()
   const prefix = use(PrefixContext)
+  const session = use(FactsContext).server?.keySession ?? ''
   const [open, setOpen] = useState(false)
   const [review, setReview] = useState<Review>()
   const [outcome, setOutcome] = useState<{ message: string; secret?: string }>()
@@ -65,14 +70,16 @@ export function WebKey({ resource, pending }: { resource: string; pending?: Doc 
   const [draft, setDraft] = useState(initial)
   const [approval, setApproval] = useState('')
   const version = pending === undefined ? undefined : member(pending, 'version')
-  if (pending !== undefined && (typeof version !== 'number' || !initial.name || !initial.kind || !initial.scopes || !initial.audience)) return <p>{t('webkey.hidden')}</p>
+  if (pending !== undefined && (!isTold(pending, 'expires_at') || typeof version !== 'number' || !initial.name || !initial.kind || !initial.scopes || !initial.audience)) return <p>{t('webkey.hidden')}</p>
 
   function change(next: boolean) {
     if (lock.current) return
     setOpen(next)
     setReview(undefined)
     setOutcome(undefined)
-    setDraft(initial)
+    const tomorrow = new Date(Date.now() + 86_400_000)
+    tomorrow.setMinutes(tomorrow.getMinutes() - tomorrow.getTimezoneOffset())
+    setDraft(next && pending === undefined ? { ...initial, expires_at: tomorrow.toISOString().slice(0, 16) } : initial)
     setApproval('')
     setFailure('')
   }
@@ -102,12 +109,17 @@ export function WebKey({ resource, pending }: { resource: string; pending?: Doc 
     try {
       const operation = review.target ?? { key: review.terms }
       // Only the random key survives an attempt. Never put credentials into the saved draft store.
-      const r = await hm.run({ href: '/_web_key', method: 'POST', type: 'application/json' }, {
+      const r = await hm.run({ href: '/_web_key', headers: { 'Z0-Key-Session': session }, method: 'POST', type: 'application/json' }, {
         ...operation, approval: review.approval, password: field(data, 'password'), code: field(data, 'code'),
       }, newDraft(review.request))
       if (!r.ok) {
         if (r.status >= 500 || r.problem.code === 'unreadable') setOutcome(unknown)
-        else setFailure(denied(r.status, r.problem.code))
+        else if (r.status === 401) setOutcome({ message: t('webkey.changed') })
+        else if (r.status === 422 && pending === undefined) {
+          setReview(undefined)
+          const fields = [...r.fields.keys()].map((path) => path.replace(/^\//, '')).join(', ')
+          setFailure(fields ? t('webkey.correct', { fields }) : t('webkey.refused'))
+        } else setFailure(denied(r.status, r.problem.code))
       } else if (r.data !== undefined && !r.replayed) {
         const secret = textOf(r.data, 'digest')
         if (textOf(r.data, 'status') === 'pending') setOutcome({ message: t('webkey.pending') })
@@ -139,11 +151,12 @@ export function WebKey({ resource, pending }: { resource: string; pending?: Doc 
             <label>{t('webkey.kind')}<select className="h-10 rounded-md border bg-background px-2" name="kind" defaultValue={draft.kind}><option value="agent">{t('webkey.agent')}</option><option value="service">{t('webkey.service')}</option></select></label>
             <label>{t('webkey.scopes')}<Input required name="scopes" maxLength={2000} placeholder={t('webkey.placeholder')} defaultValue={draft.scopes} /></label>
             <label>{t('webkey.address')}<Input required name="audience" maxLength={2000} defaultValue={draft.audience} /></label>
-            <label>{t('webkey.expires')}<Input type="datetime-local" name="expires" defaultValue={draft.expires_at} /></label>
+            <label>{t('webkey.expires')}<Input type="datetime-local" required name="expires" defaultValue={draft.expires_at} /></label>
           </> : <Summary terms={initial} />}
           <label>{t('webkey.approval')}<Input name="approval" autoComplete="off" defaultValue={approval} /></label>
         </> : <>
           <Summary terms={review.terms} />
+          <p>{t('webkey.independent')}</p>
           {review.approval && <p>{t('webkey.approval-title')} · {review.approval}</p>}
           <label>{t('webkey.password')}<Input type="password" required name="password" autoComplete="current-password" /></label>
           <label>{t('webkey.code')}<Input name="code" autoComplete="one-time-code" maxLength={128} /></label>

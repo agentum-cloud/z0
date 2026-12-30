@@ -799,7 +799,13 @@ func TestMaxAgeIsJudgedWhenTheCodeIsIssued_Spec_OIDC_Core_3_1_2_1(t *testing.T) 
 	if loc := fin.Header().Get("Location"); strings.Contains(loc, "code=") || !strings.HasPrefix(loc, "/login") {
 		t.Fatalf("a login older than max_age got a code or no login page: %d %v", fin.Code, fin.Header())
 	}
-	code := toCode(b, b.login(id, "ann@example.com", goodPassword)) // the new login answers it, with its own auth_time
+	// The expired login rolled back the grant along with code issuance. The
+	// new session must review the request before it can receive a code.
+	login := b.login(id, "ann@example.com", goodPassword)
+	if !strings.HasPrefix(login.Header().Get("Location"), "/consent") {
+		t.Fatal("the expired review must not leave a grant")
+	}
+	code := toCode(b, b.consent(id, "approve"))
 	if code == "" {
 		t.Fatal("no code after the new login")
 	}

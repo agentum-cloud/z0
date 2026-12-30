@@ -167,6 +167,8 @@ for (const width of [390, 1280]) {
   })
 }
 
+// Type before clicking the button replacing Review. A programmatic fill does
+// not send the keydown that separates consecutive clicks at the same spot.
 test('web key creation checks a direct sign-in and displays the secret once', async ({ page, watch }) => {
   watch.forgive(/403/) // The first password is deliberately wrong.
   const who = await person(page)
@@ -177,17 +179,21 @@ test('web key creation checks a direct sign-in and displays the secret once', as
   await form.getByLabel('Scopes, separated').fill('notes:read')
   await form.getByRole('button', { name: 'Review key' }).click()
   await expect(form).toContainText('Inventory reader')
+  await expect(form).toContainText('Key owner')
+  await expect(form).toContainText('Signing out leaves this key active')
   const { violations } = await new AxeBuilder({ page }).analyze()
   expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
   await expect.poll(() => geometry(page)).toEqual([])
   const pictures = process.env['Z0_IDENTITY_PICTURES']
   if (pictures !== undefined) await form.screenshot({ path: pictures + '/key-review.png' })
   const confirm = form.getByRole('button', { name: 'Create API key', exact: true })
-  await form.getByLabel('Current password').fill('a deliberately wrong password')
+  await form.getByLabel('Current password').pressSequentially('a deliberately wrong password')
+  const refused = page.waitForResponse((response) => response.url().endsWith('/api/_web_key'), { timeout: 5000 })
   await confirm.click()
+  expect((await refused).status()).toBe(403)
   await expect(form.getByRole('alert')).toContainText('Confirmation failed')
   await expect(form.getByLabel('Current password')).toHaveValue('')
-  await form.getByLabel('Current password').fill(PASSWORD)
+  await form.getByLabel('Current password').pressSequentially(PASSWORD)
   await confirm.click()
   await expect(form.getByRole('heading')).toHaveText('Issued API key')
   expect((await form.locator('code').textContent())?.startsWith('z0k_')).toBe(true)
@@ -206,10 +212,12 @@ test('web key creation requires the second factor of the current user', async ({
   await form.getByLabel('Key name').fill('Second factor')
   await form.getByLabel('Scopes, separated').fill('notes:read')
   await form.getByRole('button', { name: 'Review key' }).click()
-  await form.getByLabel('Current password').fill(PASSWORD)
+  await form.getByLabel('Current password').pressSequentially(PASSWORD)
+  const challenge = page.waitForResponse((response) => response.url().endsWith('/api/_web_key'), { timeout: 5000 })
   await form.getByRole('button', { name: 'Create API key', exact: true }).click()
+  expect((await challenge).status()).toBe(403)
   await expect(form.getByRole('alert')).toContainText('a code from your authenticator')
-  await form.getByLabel('Current password').fill(PASSWORD)
+  await form.getByLabel('Current password').pressSequentially(PASSWORD)
   await form.getByLabel('Second factor or recovery code').fill(code(secret))
   await form.getByRole('button', { name: 'Create API key', exact: true }).click()
   await expect(form.getByRole('heading')).toHaveText('Issued API key')
@@ -228,21 +236,59 @@ test('web key creation stops after a change of account in another tab', async ({
   const other = await page.context().newPage()
   await signOut(other)
   await signIn(other, next)
-  await form.getByLabel('Current password').fill(PASSWORD)
+  await form.getByLabel('Current password').pressSequentially(PASSWORD)
   const answer = page.waitForResponse((response) => response.url().endsWith('/api/_web_key'))
   await form.getByRole('button', { name: 'Create API key', exact: true }).click()
   expect((await answer).status()).toBe(401)
+  await expect(form).toContainText('Reload the keys list')
+  await expect(form.getByLabel('Current password')).toHaveCount(0)
   await other.goto('/app/api_keys')
   await expect(other.getByRole('main')).toContainText('Create API key')
   await expect(other.getByRole('main')).not.toContainText('Wrong account')
   await other.close()
 })
 
+test('web key creation requires another review after the same user signs in again', async ({ page, watch }) => {
+  watch.forgive(/401/)
+  const who = await person(page)
+  await signIn(page, who, '/app/api_keys')
+  await page.getByRole('button', { name: 'Create API key' }).first().click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Key name').fill('Old session')
+  await form.getByLabel('Scopes, separated').fill('notes:read')
+  await form.getByRole('button', { name: 'Review key' }).click()
+  const other = await page.context().newPage()
+  await signOut(other)
+  await signIn(other, who)
+  await form.getByLabel('Current password').pressSequentially(PASSWORD)
+  await form.getByRole('button', { name: 'Create API key', exact: true }).click()
+  await expect(form).toContainText('Reload the keys list')
+  await expect(form.getByLabel('Current password')).toHaveCount(0)
+  await other.close()
+})
+
+test('web key creation preserves safe edits after a rejected scope', async ({ page, watch }) => {
+  watch.forgive(/422/)
+  const who = await person(page)
+  await signIn(page, who, '/app/api_keys')
+  await page.getByRole('button', { name: 'Create API key' }).first().click()
+  const form = page.getByRole('dialog')
+  await form.getByLabel('Key name').fill('Needs correction')
+  await form.getByLabel('Scopes, separated').fill('bogus:scope')
+  await form.getByRole('button', { name: 'Review key' }).press('Enter')
+  await form.getByLabel('Current password').fill(PASSWORD)
+  await form.getByRole('button', { name: 'Create API key', exact: true }).press('Enter')
+  await expect(form.getByRole('alert')).toContainText('scopes')
+  await expect(form.getByLabel('Key name')).toHaveValue('Needs correction')
+  await expect(form.getByLabel('Scopes, separated')).toHaveValue('bogus:scope')
+  await expect(form.getByLabel('Current password')).toHaveCount(0)
+})
+
 test('web key creation after a lost response replays without a secret', async ({ page }) => {
   const who = await person(page)
   await signIn(page, who, '/app/api_keys')
-  const config = JSON.parse(await page.locator('#z0-ui').textContent() ?? '{}') as { user: { mark: string } }
-  const headers = { 'sec-fetch-site': 'same-origin', 'Z0-Person': config.user.mark, 'Idempotency-Key': randomUUID() }
+  const config = JSON.parse(await page.locator('#z0-ui').textContent() ?? '{}') as { user: { mark: string }; server: { keySession: string } }
+  const headers = { 'sec-fetch-site': 'same-origin', 'Z0-Person': config.user.mark, 'Z0-Key-Session': config.server.keySession, 'Idempotency-Key': randomUUID() }
   const data = { password: PASSWORD, key: { name: 'Single request', kind: 'agent', scopes: 'notes:read', audience: new URL(page.url()).origin } }
   const issue = () => page.request.post('/app/api/_web_key', { data, headers })
   const first = await issue()
@@ -265,8 +311,8 @@ test('web key creation reviews a pending key and activates only the reviewed ver
   watch.forgive(/412/)
   const who = await person(page)
   await signIn(page, who, '/app/api_keys')
-  const cfg = JSON.parse(await page.locator('#z0-ui').textContent() ?? '{}') as { user: { mark: string } }
-  const headers = { 'sec-fetch-site': 'same-origin', 'Z0-Person': cfg.user.mark, 'Idempotency-Key': randomUUID() }
+  const cfg = JSON.parse(await page.locator('#z0-ui').textContent() ?? '{}') as { user: { mark: string }; server: { keySession: string } }
+  const headers = { 'sec-fetch-site': 'same-origin', 'Z0-Person': cfg.user.mark, 'Z0-Key-Session': cfg.server.keySession, 'Idempotency-Key': randomUUID() }
   const data = { password: PASSWORD, key: { name: 'Waiting for review', kind: 'agent', scopes: 'notes:read', audience: new URL(page.url()).origin } }
   const res = await page.request.post('/app/api/_web_key', { data, headers })
   expect(res.status()).toBe(201)
