@@ -1255,7 +1255,7 @@ A write on its route that also makes another action's edge is judged as that act
 **`Comment(text)`** says what the action is for: `z0.Act(...).Sets(...).Comment("Mark the order as paid")` (the same with no target), one to 500 characters, refused at start when empty or longer.
 It becomes the `description` of the action's OpenAPI operation, of its row of the catalogue and of its control. z0 UI and an agent read it to the person before the action is done, **so write what happens to whom** ("The customer is told, and the goods go back").
 
-**`ScopeDescription(text)`** explains an action to the person considering a grant. The action name already determines both identifiers.
+**`ScopeDescription(text)`** (Experimental) explains an action to the person considering a grant. The action name already determines both identifiers.
 
 ```text
 func (Invoice) Actions() []z0.Action {

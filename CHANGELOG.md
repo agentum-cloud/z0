@@ -2,17 +2,19 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
-## Unreleased
+## v0.13.0 - Unreleased
 
 ### Added
 
 - Explain an action's scope with `Action.ScopeDescription` and extra scopes with the schema's `ScopeDescriptions()`. Identity supplies labels to consent, account review and the client picker. The SDK decodes the optional display hints with `scopeDescriptions`.
-
 - Pause and resume MCP over HTTP in Settings. Operators with an explicit read permission can inspect recent calls on this instance when collection is enabled.
 - Create or activate a personal API key in the UI with a fresh password sign-in and a second factor when required.
-
 - Review the current browser and other sessions before signing out. Check the active account, destination and grants on the consent page and review access before disconnecting an app.
 - Set up OAuth clients with callback and scope guidance. Copy public integration details, follow assistant connection guides and review MCP settings in the admin UI.
+
+### Changed
+
+- [Stability](docs/stability.md) now covers the installed skill's location and update behaviour, the checks on sealed columns, the operator's report of rules that no person wrote, migration checks on writes to rules and the need to activate a saved rule template. Template names and questions can still change in a minor release.
 
 ### Fixed
 

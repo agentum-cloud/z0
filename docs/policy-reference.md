@@ -198,7 +198,7 @@ For a resource whose first table comes from a module of z0, `left_out` explains 
 A client can send its choice in the `table` of `POST /decision_versions`, with `template` as its only member.
 Each question has a closed answer, taken when the answer is missing. An unknown answer or a rule that does not fit is refused (422).
 The version has the whole table and, in `template`, the choice with all answers filled in. Only the table decides, and only after activation.
-A version written by hand or saved before this field existed has no such choice. The names and questions are Experimental.
+A version written by hand or saved before this field existed has no such choice. Template names and questions may change in a minor release with release notes.
 
 ### Trying a table: evaluate
 
