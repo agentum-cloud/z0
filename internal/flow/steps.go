@@ -8,7 +8,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -47,9 +46,6 @@ type EachOf struct {
 	Fields     []string
 	Body       []Step
 }
-
-// itemRef finds the fields of an item that a body reads: $item.<field>.
-var itemRef = regexp.MustCompile(`\$item\.([A-Za-z_][A-Za-z0-9_]*)`)
 
 // Undo is the `compensate` call of a step: the operation, its path parameters and its body, as for a call (the references read the step's own outputs
 // and those of the steps before it).
@@ -139,10 +135,15 @@ func stepOf(i int, o map[string]any) (Step, error) {
 			}
 			s.Each.Body = append(s.Each.Body, sub)
 		}
-		raw, _ := json.Marshal(o["steps"])
 		s.Each.Fields = []string{"id"}
-		for _, m := range itemRef.FindAllStringSubmatch(string(raw), -1) {
-			s.Each.Fields = append(s.Each.Fields, m[1])
+		for _, sub := range s.Each.Body {
+			if err := sub.reads(func(site condition.ReadSite) {
+				if field, ok := strings.CutPrefix(site.Name, "$item."); ok {
+					s.Each.Fields = append(s.Each.Fields, field)
+				}
+			}); err != nil {
+				return Step{}, fmt.Errorf("step %d (%s): %w", i, s.ID, err)
+			}
 		}
 		slices.Sort(s.Each.Fields)
 		s.Each.Fields = slices.Compact(s.Each.Fields)

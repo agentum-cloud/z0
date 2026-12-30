@@ -5,14 +5,13 @@ package flow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
@@ -188,19 +187,25 @@ func blindOutputs(ctx context.Context, run map[string]any, s Step, claim map[str
 	return nil
 }
 
-// stepRef finds the steps a definition reads an output of: $steps.<id>.<field>, anywhere in it.
-var stepRef = regexp.MustCompile(`\$steps\.([a-z][a-z0-9_]*)\.`)
-
-// readsStep says a reference anywhere in the definition def reads an output of the step id: a request, a `when` or an `end`, an each's list, a
-// wait's deadline, an undo, a step of an each's body. It walks the definition as stored, as Flatten's item fields are found, never a list of places.
+// A settlement without outputs requires positive evidence that no step reads one.
+// An unreadable term or definition cannot provide that evidence.
+// Law: FlowSettle.blind_step_no_outputs
 func readsStep(def any, id string) bool {
-	raw, _ := json.Marshal(def)
-	for _, m := range stepRef.FindAllStringSubmatch(string(raw), -1) {
-		if m[1] == id {
-			return true
+	found := false
+	prefix := "$steps." + id + "."
+	err := walkSteps(def, func(s Step) {
+		if found {
+			return
 		}
-	}
-	return false
+		if err := s.reads(func(site condition.ReadSite) {
+			if strings.HasPrefix(site.Name, prefix) {
+				found = true
+			}
+		}); err != nil {
+			found = true
+		}
+	})
+	return err != nil || found
 }
 
 // settledStep is the write of a step row that the settle of its run queues (settleRun): the row of that run that is open (sent, no stored outcome)

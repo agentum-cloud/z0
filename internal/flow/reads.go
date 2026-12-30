@@ -1,0 +1,96 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+package flow
+
+import (
+	"encoding/json"
+	"fmt"
+	"strings"
+
+	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/model"
+)
+
+// valueReads follows the same distinction as Value: a direct reference, a term,
+// or a literal (including a whole JSON document).
+func valueReads(at string, x any, visit func(condition.ReadSite)) error {
+	switch v := x.(type) {
+	case string:
+		if strings.HasPrefix(v, "$") {
+			if !reference.MatchString(v) {
+				return fmt.Errorf("%s: malformed reference", at)
+			}
+			visit(condition.ReadSite{Pointer: at, Name: v})
+		}
+	case map[string]any:
+		if _, ok := v[LiteralKey]; ok && len(v) == 1 {
+			return nil
+		}
+		raw, err := json.Marshal(v)
+		if err != nil {
+			return err
+		}
+		term, err := condition.ParseValue(raw)
+		if err != nil {
+			return err
+		}
+		term.Reads(at, visit)
+	}
+	return nil
+}
+
+// memberReads takes values at the operation's parameter and body slots. The inputs
+// of evaluate are another set of slots, even when an input is named "literal".
+func memberReads(at, operation string, values map[string]any, visit func(condition.ReadSite)) error {
+	for _, k := range keys(values) {
+		p := at + "/" + model.PointerToken(k)
+		if operation == EvaluateID && k == "inputs" {
+			if inputs, ok := values[k].(map[string]any); ok {
+				if err := memberReads(p, "", inputs, visit); err != nil {
+					return err
+				}
+				continue
+			}
+		}
+		if err := valueReads(p, values[k], visit); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// reads visits the uses in one step. walkSteps visits the steps of an each separately.
+func (s Step) reads(visit func(condition.ReadSite)) error {
+	if s.When != nil {
+		s.When.Reads("/when", visit)
+	}
+	if s.End != nil {
+		s.End.Reads("/end", visit)
+	}
+	if s.Wait != nil {
+		if s.Wait.Until != nil {
+			s.Wait.Until.Reads("/wait/until", visit)
+		}
+		if err := valueReads("/wait/record/id", s.Wait.ID, visit); err != nil {
+			return err
+		}
+		return valueReads("/wait/deadline", s.Wait.Deadline, visit)
+	}
+	if s.Each != nil {
+		return memberReads("/each/parameters", s.Each.Operation, s.Each.Parameters, visit)
+	}
+	if err := memberReads("/parameters", s.Operation, s.Parameters, visit); err != nil {
+		return err
+	}
+	if err := memberReads("/requestBody", s.Operation, s.Body, visit); err != nil {
+		return err
+	}
+	if s.Undo != nil {
+		if err := memberReads("/compensate/parameters", s.Undo.Operation, s.Undo.Parameters, visit); err != nil {
+			return err
+		}
+		return memberReads("/compensate/requestBody", s.Undo.Operation, s.Undo.Body, visit)
+	}
+	return nil
+}
