@@ -9,6 +9,7 @@ import (
 	"maps"
 
 	dec "github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/engine"
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -50,12 +51,11 @@ func flowAnswerSource(ctx context.Context, id string) (versionlife.Evaluation, e
 		return source, errors.New("flow: no app for a decision version")
 	}
 	err := a.store.View(ctx, func(tx model.Tx) error {
-		v, found, err := tx.Get(model.ResDecisionVersion, id)
-		if err != nil || !found || !model.IsLive(v) {
-			return err
+		v, found, err := engine.GetLive(tx, model.ResDecisionVersion, id)
+		if found {
+			source = fl.AnswerSource(v)
 		}
-		source = fl.AnswerSource(v)
-		return nil
+		return err
 	})
 	return source, err
 }

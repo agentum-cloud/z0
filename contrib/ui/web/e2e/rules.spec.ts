@@ -332,6 +332,7 @@ test('a FIRST result formula stays a draft until its author saves a new version'
       await expect(edit).toBeFocused()
     } else {
       await dialog.getByRole('button', { name: 'Apply to draft' }).click()
+      await expect(edit).toBeFocused()
     }
   }
   const quick = page.getByRole('textbox', { name: 'Number 1' })
@@ -381,7 +382,12 @@ test('a FIRST result formula stays a draft until its author saves a new version'
   await expect(dialog.locator('pre').first()).toContainText('9007199254740993')
   await expect(dialog.locator('pre').last()).toContainText(precise)
   await dialog.getByRole('button', { name: 'Apply to draft' }).click()
+  // Closing the dialog returns focus to its trigger. Let that complete
+  // before WebKit moves focus into the quick editor.
+  await expect(edit).toBeFocused()
+  await expect(quick).toHaveValue(precise)
   await quick.fill('0')
+  await expect(quick).toHaveValue('0')
   await page.getByRole('button', { name: 'Apply to draft' }).press('Enter')
   await page.getByRole('button', { name: 'Undo', exact: true }).press('Enter')
   await expect(quick).toHaveValue(precise)
