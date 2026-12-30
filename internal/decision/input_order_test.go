@@ -96,3 +96,20 @@ func TestADoubledInputChainStaysShared(t *testing.T) {
 		t.Fatalf("32 inputs: %d %v %v", status, answer, err)
 	}
 }
+
+func TestTableErrorKeepsBothLocations(t *testing.T) {
+	t.Parallel()
+	rec := map[string]any{"table": map[string]any{"rows": []any{map[string]any{"when": true}}, "template": "owners"}}
+	problem := &condition.Error{Faults: []condition.Fault{{Code: FaultTooMany, Field: "/rows/0/when", Detail: "too deep"}}}
+	for _, generated := range []bool{false, true} {
+		err := tableErrors(problem, rec, generated)
+		at, detail := "/table/rows/0/when", problem.Error()
+		if generated {
+			at, detail = "/table/template", "too deep"
+		}
+		field, ok := errors.AsType[model.FieldError](err)
+		if !ok || field.Code != FaultTooMany || field.Field != at || field.Detail != detail {
+			t.Errorf("generated %v: got %#v, want %q and %q", generated, err, at, detail)
+		}
+	}
+}

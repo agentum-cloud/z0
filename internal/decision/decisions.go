@@ -71,6 +71,11 @@ func tableErrors(err error, rec map[string]any, made bool) error {
 		if !model.ResolvePointer(rec, at) {
 			at = "/table"
 		}
+		if !made && len(validation.Faults) == 1 {
+			// Keep the table-relative location for clients that display only
+			// detail. The structured field still points into the request.
+			fault.Detail = validation.Error()
+		}
 		fields = append(fields, model.FieldError{Field: at, Code: fault.Code, Detail: fault.Detail})
 	}
 	return errors.Join(fields...)
