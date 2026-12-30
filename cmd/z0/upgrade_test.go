@@ -147,7 +147,9 @@ func TestAnApplicationOfV080KeepsItsRules(t *testing.T) {
 		if now, drafts := rules(); now != was || drafts != c.drafts {
 			t.Errorf("%s the rules in force are\n%s\nand were\n%s\nwith %d drafts of the invoice, want %d", c.when, now, was, drafts, c.drafts)
 		}
-		if log := stop(); strings.Contains(log, "nobody may use") || strings.Contains(log, "no table: invoices") {
+		log := stop()
+		shopNotice(t, log, "mcp_activities")
+		if strings.Contains(log, "no table: invoices") {
 			t.Errorf("%s the start says that the invoices are closed:\n%s", c.when, log)
 		}
 	}
