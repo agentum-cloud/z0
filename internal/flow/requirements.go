@@ -4,9 +4,7 @@
 package flow
 
 import (
-	"encoding/json"
 	"maps"
-	"regexp"
 	"slices"
 	"strings"
 
@@ -14,24 +12,15 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-var inputRef = regexp.MustCompile(`\$(?:input|new|old)\.([A-Za-z_][A-Za-z0-9_]*)`)
-
 func observed(n *condition.Node, fields []string) []string {
-	if n == nil {
-		return fields
+	if n != nil {
+		n.Reads("", func(site condition.ReadSite) {
+			name := strings.TrimPrefix(site.Name, "$record.")
+			if name != "" && !strings.HasPrefix(name, "$") {
+				fields = append(fields, name)
+			}
+		})
 	}
-	add := func(name string) {
-		name = strings.TrimPrefix(name, "$record.")
-		if name != "" && !strings.HasPrefix(name, "$") {
-			fields = append(fields, name)
-		}
-	}
-	n.Atoms(func(a *condition.Node) { add(a.Field) })
-	n.EachValue(func(v *condition.Value) {
-		if v.Kind == condition.Ref {
-			add(v.RefText())
-		}
-	})
 	return fields
 }
 
@@ -61,9 +50,21 @@ func (o Ops) Requirements(def any) (out []model.Requirement) {
 	}
 	if on != "" {
 		fields := observed(trig.Criteria, slices.Clone(trig.Fields))
-		raw, _ := json.Marshal(def)
-		for _, m := range inputRef.FindAllStringSubmatch(string(raw), -1) {
-			fields = append(fields, m[1])
+		collect := func(site condition.ReadSite) {
+			slot, field, ok := strings.Cut(site.Name, ".")
+			if ok && (slot == "$input" || slot == "$new" || slot == "$old") {
+				fields = append(fields, field)
+			}
+		}
+		if trig.Criteria != nil {
+			trig.Criteria.Reads("", collect)
+		}
+		if err := walkSteps(def, func(s Step) {
+			if err := s.reads(collect); err != nil {
+				out = append(out, model.Requirement{Unsupported: true})
+			}
+		}); err != nil {
+			out = append(out, model.Requirement{Unsupported: true})
 		}
 		if trig.At.Field != "" {
 			fields = append(fields, trig.At.Field)
