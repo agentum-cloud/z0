@@ -260,11 +260,14 @@ for (const width of [390, 1280]) {
       }
       await route.fulfill({ contentType: 'application/vnd.z0+json', json: record ?? { _links: { self: { href: url.pathname } }, _fields: [], _items: items, _controls: {} } })
     })
-    await open(page, 'bob', '/approval_requests')
     for (const [kind, expected] of [['generated', 'Contracts'], ['custom', 'our-terms'], ['missing', 'Contracts'], ['hidden', '']] as const) {
       variant = kind
       if (kind === 'generated' || kind === 'custom') {
-        await page.goto(`/app/decision_versions/${version}`)
+        // Let sign-in land on the first version itself. A second navigation
+        // while the sign-in page still shows its main can interrupt it.
+        const path = `/decision_versions/${version}`
+        if (kind === 'generated') await open(page, 'bob', path)
+        else await page.goto(`/app${path}`)
         await title(page, `${expected}, version 1`)
       }
       await page.goto('/app/approval_requests')
