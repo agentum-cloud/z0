@@ -134,6 +134,33 @@ person, client (`Via`), kind and exact request if the other checks still pass. T
 Keep the assistant on drafts. Review afresh in person before resuming sensitive work. Two assistants of one person cannot vote independently.
 Even different people can overlap through one client. Use separate direct sign-ins for independent votes.
 
+### Which clients may connect?
+
+For the built-in provider, consider the issuer, client ID and resource address together.
+A display name or a local callback can be shared by several applications. Two installations
+of one client can share the same grant for a person and resource.
+
+| Decision | What a change affects |
+|---|---|
+| Dynamic registration and `oauth_client.create` | New registrations. Turning off registration leaves existing clients and grants in place. A client metadata document has its own path. |
+| `oauth_grant.create` and `widen` | New consent or another approval of access for this client and audience. An existing grant covering the request can still be reused without either write. A public loopback client must ask again. |
+| `session.create` at issuance | Authorisation, code exchange and refresh. The question includes the client ID. It has no audience field, so denying a shared client here can also stop API issuance. |
+| Withdrawal of a grant | Existing access and refresh for that person, client and audience. A subsequent consent is possible if the rules still allow it. |
+| The application's resource rules | What an authenticated caller can do on each request. |
+
+For example, after an administrator stops new grants for an MCP client, a code issued earlier can still be exchanged.
+A session rule can stop that exchange and the next refresh. Tokens already issued may still work.
+To end existing HTTP access as well, withdraw the affected grants and verify the next request.
+Use separate registrations when the API and MCP need independent issuance decisions.
+
+The account guide lists eligible clients added by the deployment or a current owner in person.
+If an integrator is allowed to register a client directly, the shipped agent grant decision can accept it
+even when the guide omits it. An ownership handover can also remove a guide while leaving access in place.
+Review the registrations and grants during handover. Treat a one-time approval for a write separately.
+
+These checks apply to the built-in OAuth provider. External issuers control their own registrations and tokens.
+Review machine credentials and personal keys separately. The stdio command checks its credential at startup.
+
 ## 3. The address rule
 
 At start the entry URL must be http or https with a host and no userinfo, query or fragment; the scheme and host are lower
