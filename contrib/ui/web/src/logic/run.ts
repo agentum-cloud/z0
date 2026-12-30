@@ -11,7 +11,7 @@ import { type Control, type Doc, type Failure, type FieldDoc, type Hypermedia, t
 import { type Action, actionsOf, isOwn, valueText } from './actions'
 import { changesOf, note, versionOf } from './changes'
 import { clip, fieldLabel, hasMember, isStamp, member, textOfName } from './fields'
-import { unreachable } from './load'
+import { displayProblem, unreachable } from './load'
 import { nameOfRecord } from './names'
 import { createStore, perClient } from './store'
 
@@ -37,6 +37,8 @@ export interface Target {
 export type Trouble = Told & ({ readonly kind: 'changed' | 'lost' | 'busy' | 'sign-in' | 'refused' } | { readonly kind: 'unknown'; readonly key: string })
 
 interface Told {
+  /** A sign-in page or redirect can arrive even after the service received the write. */
+  readonly signIn?: boolean
   readonly problem: Problem
   /** The faults of the body, by the JSON Pointer of the field. */
   readonly fields: Failure['fields']
@@ -124,8 +126,7 @@ function troubleKind(failure: Failure | undefined): Exclude<Trouble['kind'], 'lo
   if (failure === undefined) return 'unknown'
   const { code } = failure.problem
   if (code === 'timeout' || code === 'contention') return 'busy'
-  // (a redirect to a login is no 4xx: what answers with it asks who it is before it passes anything on)
-  if (failure.kind === 'step-up' || (failure.kind === 'unauthorized' && (wasNotDone(failure) || failure.status < 400))) return 'sign-in'
+  if (failure.kind === 'step-up' || (failure.kind === 'unauthorized' && wasNotDone(failure))) return 'sign-in'
   if (!wasNotDone(failure)) return 'unknown'
   return failure.kind === 'conflict' || code === 'stale' || code === 'action_refused' ? 'changed' : 'refused'
 }
@@ -258,10 +259,10 @@ export const runnerOf = perClient((hm: Hypermedia) => {
     }
     const kind = before?.doubt === true && !(result !== undefined && knowsTheKey(result)) ? 'unknown' : troubleKind(result)
     sent.current = now(kind === 'unknown')
-    const problem = result?.problem ?? unreachable()
+    const problem = result === undefined ? unreachable() : displayProblem(result)
     if (doc !== undefined && problem.code === GONE) note(changes, doc, undefined)
     const read = doc !== undefined && (kind === 'changed' || kind === 'unknown') ? await readAgain(doc) : undefined
-    const what: Told = { problem, fields: result?.fields ?? new Map<string, never>(), ...(read === undefined ? {} : { now: read }) }
+    const what: Told = { problem, signIn: result?.kind === 'unauthorized', fields: result?.fields ?? new Map<string, never>(), ...(read === undefined ? {} : { now: read }) }
     if (kind !== 'unknown') return { done: false, trouble: { ...what, kind } }
     return { done: false, trouble: key === undefined ? { ...what, kind: 'lost' } : { ...what, kind, key } }
   }

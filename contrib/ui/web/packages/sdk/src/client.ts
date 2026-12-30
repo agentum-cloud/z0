@@ -38,7 +38,12 @@ const signIn = (onUnauthorized: (() => void) | undefined): Middleware => ({
     if (response.ok) return undefined
     const refused = failure(response, await response.clone().text())
     if (refused.kind === 'unauthorized') onUnauthorized?.()
-    return refused.problem.code === 'unreadable' ? unreadable(response.status, response.statusText) : undefined
+    if (refused.problem.code !== 'unreadable') return undefined
+    const normalized = unreadable(response.status, response.statusText)
+    // A 401 may carry the whole step-up request in its challenge, even with no body.
+    const challenge = response.headers.get('WWW-Authenticate')
+    if (response.status === 401 && challenge !== null) normalized.headers.set('WWW-Authenticate', challenge)
+    return normalized
   },
 })
 

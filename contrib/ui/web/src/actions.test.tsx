@@ -590,6 +590,26 @@ describe('when the service refuses', () => {
     expect(within(weak).getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe(`/login?return=${encodeURIComponent(`/app/orders/${id}`)}&acr_values=mfa`)
   })
 
+  it('offers the requested second factor when only the challenge says to sign in again', async () => {
+    const box = await refusal({ status: 401, body: '', headers: { 'WWW-Authenticate': 'Bearer error="insufficient_user_authentication", acr_values="mfa", max_age="0"' } })
+    expect(within(box).getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe(`/login?return=${encodeURIComponent(`/app/orders/${id}`)}&acr_values=mfa`)
+  })
+
+  for (const answer of [
+    { status: 303, body: '', headers: { Location: '/login' } },
+    { status: 200, body: '<html></html>', headers: { 'Content-Type': 'text/html' } },
+  ] as const) {
+    it(`offers sign-in without claiming that a ${String(answer.status)} from a gateway proves the write was refused`, async () => {
+      const { writes } = open(() => answer)
+      await press('Pay')
+      expect(await said()).toContain('We do not know whether it was done')
+      expect(await said()).not.toContain('Nothing has been done')
+      expect(within(await dialog()).getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe(`/app/orders/${id}`)
+      await settled()
+      expect(writes()).toHaveLength(1)
+    })
+  }
+
   it('keeps a record in sight when something in front of the service answers a 404 of its own', async () => {
     let lost = false
     open(() => {

@@ -103,7 +103,7 @@ function saying({ notice, name, word, isNew, doc, shown, labelOf, onStartOver, o
         ),
       }
     case 'trouble': {
-      const { kind, problem, now } = notice.trouble
+      const { kind, problem, now, signIn } = notice.trouble
       if (kind === 'unknown') {
         return {
           title: t('trouble.unknown'),
@@ -111,6 +111,7 @@ function saying({ notice, name, word, isNew, doc, shown, labelOf, onStartOver, o
             <>
               <p>{t('form.unknown-why')}</p>
               {isRefusal(problem) && <ProblemPanel problem={problem} doubt />}
+              {!isRefusal(problem) && signIn && <SignInHere problem={problem} />}
               <p>{t('form.unknown-again', { action: word })}</p>
               {isNew && <p>{t('form.unknown-changed')}</p>}
             </>
@@ -124,6 +125,7 @@ function saying({ notice, name, word, isNew, doc, shown, labelOf, onStartOver, o
             <>
               <p>{t('form.unknown-why')}</p>
               {doc !== undefined && <AsItIsNow fields={shown} before={doc} now={now} />}
+              {signIn && <SignInHere problem={problem} />}
               <p>{t('trouble.lost-look')}</p>
             </>
           ),
