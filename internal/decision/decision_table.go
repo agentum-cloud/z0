@@ -89,18 +89,22 @@ func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, e
 		f.add("", FaultTooLong, "a table is at most %d bytes, this has %d", condition.MaxBytes, len(data))
 		return DecisionTable{}, f.err()
 	}
-	return checkTableDoc(cat, resource, data, condition.Read)
+	return checkTableDoc(cat, resource, data, false)
 }
 
 // checkSavedTable is CheckDecisionTable of the table of a stored version, whose bytes its save measured: they are not measured again
-// (condition.ReadSaved), so a table saved near condition.MaxBytes is computed, whatever its encoding again measures. Every other check runs,
+// (condition.ReadSaved), so a table saved near condition.MaxBytes is computed, whatever its encoding again measures. It keeps the original order semantics. All catalogue checks run,
 // so a version that the catalogue no longer takes fails closed.
 func checkSavedTable(cat App, resource string, data []byte) (DecisionTable, error) {
-	return checkTableDoc(cat, resource, data, condition.ReadSaved)
+	return checkTableDoc(cat, resource, data, true)
 }
 
-// checkTableDoc is CheckDecisionTable after the measure of the bytes, read by read.
-func checkTableDoc(cat App, resource string, data []byte, read func([]byte) (condition.JSON, []condition.Fault, bool)) (DecisionTable, error) {
+// checkTableDoc is CheckDecisionTable after the measure of the bytes, with compatibility limited to a previously stored version.
+func checkTableDoc(cat App, resource string, data []byte, stored bool) (DecisionTable, error) {
+	read := condition.Read
+	if stored {
+		read = condition.ReadSaved
+	}
 	var t DecisionTable
 	root, faultsRead, ok := read(data)
 	f := faults(faultsRead)
@@ -124,7 +128,7 @@ func checkTableDoc(cat App, resource string, data []byte, read func([]byte) (con
 	} else {
 		t.Hit = o.enum("hit", hitFirst, hitPriority)
 	}
-	readDecisionInputs(&f, o, &t, perm)
+	readDecisionInputs(&f, o, &t, perm, stored)
 	if perm {
 		t.FieldsOutput = readOutputs(&f, o)
 		if dv, p, ok := o.get("default"); ok {
@@ -356,7 +360,7 @@ func (c readCounter) node(n condition.Node) readCount {
 
 // readDecisionInputs reads the inputs: {"name","value"} computed from data as core reads them, or in a value table {"name","type"}
 // given by the caller, which is an input whose value is a literal.
-func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm bool) {
+func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm, stored bool) {
 	v, p, ok := o.get("inputs")
 	if !ok {
 		return
@@ -393,6 +397,9 @@ func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm bool) {
 	if err != nil {
 		conditionFaults(f, p, err)
 		return
+	}
+	if !stored {
+		checkInputOrder(f, in)
 	}
 	t.Inputs, _ = json.Marshal(in)
 }

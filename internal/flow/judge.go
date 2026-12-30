@@ -81,10 +81,16 @@ func Kept(s Step, row map[string]any) (map[string]any, bool) {
 	switch versionlifeStr(row, "status") {
 	case StepCompleted, StepCompensated: // a step that was undone still has its outputs: the undo of an earlier step may read them
 		m, _ := o["ok"].(map[string]any)
-		if len(s.Expect)+len(s.ExpectRows) > 0 { // the save refuses an output named code or row on such a step
+		if s.Operation == EvaluateID || len(s.Expect)+len(s.ExpectRows) > 0 {
 			m = maps.Clone(m)
-			delete(m, "code")
-			delete(m, "row")
+			if s.Operation == EvaluateID {
+				delete(m, "version_id")
+				delete(m, "row")
+			}
+			if len(s.Expect)+len(s.ExpectRows) > 0 {
+				delete(m, "code")
+				delete(m, "row")
+			}
 		}
 		if m != nil {
 			return m, true

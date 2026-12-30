@@ -136,7 +136,9 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   of their own, each with its instant, and an each's join keeps the instant of its list.
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
   `record_id` and `action`, values checked at the save as a parameter is (`record_id` of the kind of an id, `action` a text); a value table for `inputs`, an object whose members are values, read like parameters. Its outputs are kept as
-  `$response.body#/outputs/<name>` and read as text; the step keeps the id of the row that answered and of the version, never the table.
+  `$response.body#/outputs/<name>`. Use a text column for a text expression. A direct reference forwards the value as received.
+  Reserve `row` and `version_id` for the trace. Choose other names for the outputs of this step, including inside an `each`.
+  If a required output is absent or null the step stops with `value` before the next call.
 - **`each`** runs its `steps` once for each record of a list, one item at a time in the order of the list, the steps of an item before the next item:
 
   ```json

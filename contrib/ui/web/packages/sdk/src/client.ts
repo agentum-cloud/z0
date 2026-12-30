@@ -11,6 +11,7 @@
 // then makes the caller handle its absence. The client asks for `application/json`, and a refusal is a problem (`application/problem+json`): its
 // types hold these two, and the hypermedia documents are read through `createHypermedia`.
 import createClient, { type Middleware } from 'openapi-fetch'
+import { wouldRound } from './json.ts'
 import { failure, isSignInResponse } from './result.ts'
 import { type Transport, ForeignHrefError } from './transport.ts'
 
@@ -30,12 +31,19 @@ const signIn = (onUnauthorized: (() => void) | undefined): Middleware => ({
   onRequest({ params }) {
     for (const value of Object.values(params.path ?? {})) if (value === '.' || value === '..') throw new ForeignHrefError(value)
   },
-  async onResponse({ response }) {
+  async onResponse({ response, options }) {
     if (isSignInResponse(response)) {
       onUnauthorized?.()
       return unreadable(401, 'Unauthorized')
     }
-    if (response.ok) return undefined
+    if (response.ok) {
+      // A typed number cannot become a raw JSON object. Keep the original response
+      // available even after a write, so recovering the digits takes no second request.
+      if (options.parseAs === 'json' && response.body !== null && wouldRound(await response.clone().text())) {
+        throw Object.assign(new RangeError('The JSON response needs an exact number. Read the original response as text.'), { response })
+      }
+      return undefined
+    }
     const refused = failure(response, await response.clone().text())
     if (refused.kind === 'unauthorized') onUnauthorized?.()
     if (refused.problem.code !== 'unreadable') return undefined

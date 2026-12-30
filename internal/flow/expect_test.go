@@ -91,12 +91,15 @@ func TestAnOkAnswerReadsNoCodeOrRow(t *testing.T) {
 		want := maps.Clone(c.ok)
 		delete(want, "code")
 		delete(want, "row")
+		if c.s.Operation == EvaluateID {
+			delete(want, "version_id")
+		}
 		if out, kept := Kept(c.s, completed(c.ok)); !kept || !maps.Equal(out, want) || !maps.Equal(c.ok, stored) {
 			t.Errorf("%s: %v %v, want %v; stored %v", c.name, out, kept, want, c.ok)
 		}
 	}
-	// a step with no expect reads its answer as it is: no code or row is declared for it
-	if out, _ := Kept(Step{Operation: EvaluateID}, completed(map[string]any{"effect": "deny", "row": "short"})); out["row"] != "short" {
+	// Only the trace owns the answering row, even without an expected refusal.
+	if out, _ := Kept(Step{Operation: EvaluateID}, completed(map[string]any{"effect": "deny", "row": "short"})); out["row"] != nil || out["effect"] != "deny" {
 		t.Errorf("no expect: %v", out)
 	}
 }

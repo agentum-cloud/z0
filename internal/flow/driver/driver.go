@@ -981,14 +981,13 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 		return false, nil // the run does not run: the send took no effect and nothing was kept; the step stays unknown and is sent again, under the same key, if an action runs the run
 	case code >= 200 && code < 300:
 		out := map[string]any{} // the rows of a step are read by people who may not read what the call made
-		for name, field := range s.Outputs {
-			out[name] = answerAt(m, field)
-		}
-		if s.Operation == fl.EvaluateID { // which row of which version answered, as ids: a reader of the steps may not read the tables
-			for _, k := range []string{"row", "version_id"} {
-				if id, ok := m[k].(string); ok {
-					out[k] = id
-				}
+		if s.Operation == fl.EvaluateID {
+			if !decisionAnswer(out, m, s.Outputs) {
+				return r.answer(row, fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentValue}}, time.Time{})
+			}
+		} else {
+			for name, field := range s.Outputs {
+				out[name] = answerAt(m, field)
 			}
 		}
 		return r.answer(row, fl.StepCompleted, map[string]any{"ok": out}, time.Time{})
@@ -1006,6 +1005,26 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 		return r.answer(row, fl.StepFailed, map[string]any{"no": no}, time.Time{}) // the next read sees it: a listed code goes on, any other ends the run
 	}
 	return false, r.later() // unknown: the key is still ours, the same request goes again
+}
+
+// decisionAnswer keeps only declared outputs and the two trace fields. Unlike an optional field
+// of a record, every declared output of a value table is required and cannot be null.
+// Law: ValueOut.null_output_refuses
+func decisionAnswer(out, body map[string]any, outputs map[string]string) bool {
+	for _, k := range []string{"row", "version_id"} {
+		if _, collision := outputs[k]; collision || Str(body, k) == "" {
+			return false
+		}
+		out[k] = body[k]
+	}
+	for name, field := range outputs {
+		value := answerAt(body, field)
+		if value == nil {
+			return false
+		}
+		out[name] = value
+	}
+	return true
 }
 
 // answerAt is a field of the answer of a call, or "outputs/<name>", one of the outputs a table computed.

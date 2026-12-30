@@ -113,6 +113,11 @@ func StepsOf(def any) ([]Step, error) {
 	return out, nil
 }
 
+// decisionTrace names the two entries a successful evaluation keeps beside its outputs.
+func decisionTrace(operation, name string) bool {
+	return operation == EvaluateID && (name == "row" || name == "version_id")
+}
+
 // stepOf reads one step, a step of the body of an each too.
 func stepOf(i int, o map[string]any) (Step, error) {
 	s := Step{ID: versionlife.Str(o, "stepId"), Operation: versionlife.Str(o, "operationId")}
@@ -182,6 +187,9 @@ func stepOf(i int, o map[string]any) (Step, error) {
 	if outs, ok := o["outputs"].(map[string]any); ok {
 		s.Outputs = map[string]string{}
 		for name, src := range outs {
+			if decisionTrace(s.Operation, name) {
+				return Step{}, fmt.Errorf("step %d (%s): reserved decision output %q", i, s.ID, name)
+			}
 			if ref := outputRef.FindStringSubmatch(fmt.Sprint(src)); ref != nil {
 				s.Outputs[name] = ref[1]
 			}

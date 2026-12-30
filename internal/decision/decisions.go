@@ -6,9 +6,11 @@ package decision
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
@@ -99,6 +101,20 @@ func (j *Judge) spec() versionlife.Spec {
 			}
 			t, err := checkVersionTable(j.cat, parent, map[string]any{"table": table})
 			if err != nil {
+				if validation, ok := errors.AsType[*condition.Error](err); ok && len(validation.Faults) > 0 {
+					var fields []error
+					for _, fault := range validation.Faults {
+						if fault.Code != "input_forward_reference" && fault.Code != "input_cycle" && fault.Code != FaultTooManyFaults {
+							return nil, err
+						}
+						at := "/table" + fault.Field
+						if isMade || !model.ResolvePointer(rec, at) {
+							at = "/table"
+						}
+						fields = append(fields, model.FieldError{Field: at, Code: fault.Code, Detail: fault.Detail})
+					}
+					return nil, errors.Join(fields...)
+				}
 				return nil, err
 			}
 			if len(bindings) > 0 {

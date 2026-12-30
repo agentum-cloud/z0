@@ -679,7 +679,10 @@ The zone database is the one the binary carries (`time/tzdata`), so a zone means
 
 ### Inputs and aggregates
 
-The `inputs` of a table are an ordered list of named values, `[{"name": "approvals", "value": ...}]`, and `$input.approvals` reads one. An input reads only the inputs before it. A value is an expression, or one aggregate over another resource:
+The `inputs` of a table are an ordered list of named values, `[{"name": "approvals", "value": ...}]`, and `$input.approvals` reads one. An input reads only the inputs before it.
+Saving or activating a version checks each reference. For `input_forward_reference` move the named input earlier.
+For `input_cycle` remove the dependency on itself, including any indirect dependency. Reading a version already in force keeps the saved order.
+A value is an expression, or one aggregate over another resource:
 
 - `{"count": {"resource": "refund_approvals", "where": cond}}`
 - `{"sum" | "min" | "max" | "mean" | "median": {"resource": r, "field": f, "where": cond}}`

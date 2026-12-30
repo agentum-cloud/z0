@@ -174,6 +174,10 @@ export async function orderNumber(api: ApiClient<paths>, id: string): Promise<st
 `error` is the problem the service answered, and `code` says which. When something in front of the service answered instead of it, `code` is
 `unreadable`. Your document does not list that one, so read `response.status` if you must tell it apart.
 
+A successful JSON answer containing a number that JavaScript would round raises a `RangeError`. Its `response` is still readable.
+Read that response as text without repeating the request. For documents with arbitrary JSON, request `parseAs: 'text'` from the start,
+keep the original text, and use `parseJson`. If the runtime cannot retain the digits, show the original read-only.
+
 ### Scope descriptions
 
 For a page served by z0 UI, use its authenticated hypermedia client and the optional `server.scopeDescriptions` path relative to the API base.
@@ -239,7 +243,7 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
 - **Files.** `upload(control, file, name)` sends the bytes of a `File` or a `Blob` to the control `upload_<field>` of a collection. The answer has the `id`
   that a create or a patch then gives the field. Look at `accept` and `maxSize` of the field first.
 - **JSON values.** A number of a `json` field may be one that JavaScript cannot hold (`9007199254740993`). The SDK keeps it as an object that
-  `JSON.stringify` writes back as it was (`JSON.rawJSON`; where the language has none, `keepsNumbers` is false and such a number is rounded). Read a text a
+  `JSON.stringify` writes back as it was (`JSON.rawJSON`; where the language has none, `keepsNumbers` is false and `parseJson` throws a `RangeError` for such a number). Read a text a
   person typed by `parseJson`, for the same reason. A `PATCH` merges inside the value: `mergePatch(before, after)` is what to send, and throws
   `NullMemberError` for a member that is to become null, which a merge patch cannot say.
 - **Hidden fields.** Every member but `id`, `version`, `created_at` and `updated_at` is optional in the types. Check it; never assert it away (`!`,

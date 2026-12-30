@@ -552,6 +552,9 @@ func (h resourceHandler) refuse(w http.ResponseWriter, req *http.Request, err er
 	var extra map[string]any
 	if items := errorItems(err, status, code, detail); items != nil {
 		extra = map[string]any{"errors": items}
+		if hook, ok := errors.AsType[*engine.HookRefusal](err); ok && len(hook.Errs) > 0 {
+			extra["errors_truncated"] = hook.Truncated
+		}
 	}
 	problemWith(w, status, code, detail, extra)
 }

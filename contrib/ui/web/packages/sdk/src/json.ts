@@ -13,7 +13,7 @@ const native = JSON as unknown as {
 }
 
 /** Whether this JavaScript can keep a number of a JSON text that is no number of its own (`JSON.rawJSON`). */
-export const keepsNumbers: boolean = native.rawJSON !== undefined
+export const keepsNumbers: boolean = native.rawJSON !== undefined && native.parse('1', (_key, _value, context) => context?.source) === '1'
 
 /** The digits of a number and where its point is, so that two texts that say one number are the same text: `12.50`, `1250e-2`. */
 function digits(source: string): string {
@@ -23,11 +23,23 @@ function digits(source: string): string {
   return kept === '' ? '0' : `${sign}${kept}e${String(Number(power) - part.length + all.length - kept.length)}`
 }
 
+// Before the typed client decodes with JSON.parse, check the number tokens against
+// their decimal round trip. Skip entire strings, including escaped quotes and keys.
+export function wouldRound(text: string): boolean {
+  for (const [token] of text.matchAll(/"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g)) {
+    if (token.startsWith('"')) continue
+    const n = Number(token)
+    if (!Number.isFinite(n) || (token !== String(n) && digits(token) !== digits(String(n)))) return true
+  }
+  return false
+}
+
 /**
  * Reads a JSON text and keeps its numbers exact: one that JavaScript would change (`9007199254740993` becomes ...992) is kept as its text, which
  * `JSON.stringify` writes back as it was. Such a number is an object and not a `number`; every other value is what `JSON.parse` gives.
  */
 export function parseJson(text: string): unknown {
+  if (!keepsNumbers && wouldRound(text)) throw new RangeError('This runtime cannot keep a JSON number exact.')
   return native.parse(text, (_key, value, context) => {
     const source = context?.source
     return typeof value === 'number' && source !== undefined && native.rawJSON !== undefined && digits(source) !== digits(String(value)) ? native.rawJSON(source) : value

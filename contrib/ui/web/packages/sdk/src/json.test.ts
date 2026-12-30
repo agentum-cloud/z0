@@ -43,10 +43,11 @@ describe('in a browser that gives a reviver no source of a number (Safari before
     vi.unstubAllGlobals()
   })
 
-  it('every answer is read, and such a number is what JavaScript makes of it', async () => {
+  it('reads ordinary numbers and refuses to return a rounded number', async () => {
     const sdk = await import('./index.ts')
     expect(sdk.keepsNumbers).toBe(false)
-    expect(sdk.parseJson('{"a":[1,"x",null],"big":9007199254740993}')).toEqual({ a: [1, 'x', null], big: 9007199254740992 })
+    expect(() => sdk.parseJson('{"a":[1,"x",null],"big":9007199254740993}')).toThrow(RangeError)
+    expect(sdk.parseJson('{"n":10.500,"text":"9007199254740993"}')).toEqual({ n: 10.5, text: '9007199254740993' })
     const fetch: typeof globalThis.fetch = () => Promise.resolve(new Response('{"_links":{},"_items":[{"_links":{},"total":10}]}', { headers: { 'Content-Type': 'application/vnd.z0+json' } }))
     const list = await sdk.createHypermedia(sdk.createTransport({ baseUrl: 'http://app.test', fetch })).list('/orders')
     expect(list.ok && list.data.items).toEqual([{ _links: {}, total: 10 }])

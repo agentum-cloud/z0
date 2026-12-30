@@ -605,16 +605,19 @@ func (v *checker) call(at string, o map[string]any, kind calls) []condition.Fiel
 	if x, has := o["outputs"]; has {
 		out = v.outputs(at+"/outputs", x, op)
 	}
+	var kept []condition.Field
 	if e, has := o["expect"]; has {
-		kept := v.expect(at+"/expect", e, Expectable, true)
-		for _, f := range out { // the step's slot holds one field of a name: what an expected refusal keeps is read under these
-			if slices.ContainsFunc(kept, func(k condition.Field) bool { return k.Name == f.Name }) {
-				v.fail(at+"/outputs/"+f.Name, faultBadName, "a step with expect keeps the code and the row of the refusal under these names")
-			}
-		}
-		out = append(out, kept...)
+		kept = v.expect(at+"/expect", e, Expectable, true)
 	}
-	return out
+	for _, f := range out {
+		switch {
+		case slices.ContainsFunc(kept, func(k condition.Field) bool { return k.Name == f.Name }):
+			v.fail(at+"/outputs/"+f.Name, faultBadName, "a step with expect keeps the code and the row of the refusal under these names")
+		case decisionTrace(op.ID, f.Name):
+			v.fail(at+"/outputs/"+f.Name, "reserved_decision_output", "a decision keeps row and version_id for its trace: choose another output name")
+		}
+	}
+	return append(out, kept...)
 }
 
 // listStep checks a list step: its filters and sort, and none of the members of a call that sends: no requestBody, outputs, compensate (a read

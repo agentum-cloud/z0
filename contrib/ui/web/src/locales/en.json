@@ -486,6 +486,7 @@
   "check.type-text": "This cannot be kept as it is.",
   "check.type-json": "This is not JSON yet: look for a comma, a quote or a bracket.",
   "check.json-line": "This is not JSON yet: look at line {line}.",
+  "check.json-number": "This browser cannot keep all the digits. Use a newer browser to save this value.",
   "check.json-twice": "A name is there twice in one object, and only one of them would be kept.",
   "check.json-null": "“{at}” cannot be changed to null. Leave it out to take it away.",
   "check.too-short": "At least {min} characters; there are {count}.",

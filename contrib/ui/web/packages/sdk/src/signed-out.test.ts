@@ -78,3 +78,23 @@ describe('a call that finds the person signed out', () => {
     expect(r.kind).toBe('unauthorized')
   })
 })
+
+describe('numbers in a plain JSON answer', () => {
+  const params = { path: { id: 'x' } }
+  it.each(['9007199254740993', '0.12345678901234567', '1e400', '1e-500'])('keeps the original response for %s', async (digits) => {
+    const text = `{"data":[{"n":${digits}}]}`
+    const fetch = vi.fn(() => Promise.resolve(new Response(text)))
+    const api = createApiClient<paths>(createTransport({ baseUrl: BASE, fetch }))
+    const error: unknown = await api.GET('/orders/{id}', { params }).catch((e: unknown) => e)
+    if (!(error instanceof RangeError && 'response' in error && error.response instanceof Response)) throw new Error('lost original response')
+    expect(await error.response.text()).toBe(text)
+    expect(fetch).toHaveBeenCalledTimes(1)
+    expect((await api.GET('/orders/{id}', { params, parseAs: 'text' })).data).toBe(text)
+  })
+
+  it('reads a decimal and leaves a number in a string alone', async () => {
+    const text = '{"total":10.50,"note":"9007199254740993"}'
+    const api = createApiClient<paths>(createTransport({ baseUrl: BASE, fetch: () => Promise.resolve(new Response(text)) }))
+    expect((await api.GET('/orders/{id}', { params })).data).toEqual({ total: 10.5, note: '9007199254740993' })
+  })
+})

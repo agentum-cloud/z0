@@ -296,6 +296,7 @@ function readJson(slot: Slot, typed: string): Read {
   try {
     value = parseJson(typed)
   } catch (error) {
+    if (error instanceof RangeError) return fault('json-number')
     const line = lineOf(error)
     return line === undefined ? formOf('json') : fault('json-line', { line })
   }
