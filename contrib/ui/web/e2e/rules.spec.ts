@@ -414,3 +414,22 @@ test('a FIRST result formula stays a draft until its author saves a new version'
   watch.forgive(/^console: Failed to load resource: the server responded with a status of 403 \(Forbidden\)$/)
   await expect(edit).toHaveCount(0)
 })
+
+test('numeric draft checks keep null distinct from an arithmetic error', async ({ page }) => {
+  await open(page, 'owner', '/decision_versions/new')
+  const editor = page.getByRole('main').locator('textarea').first()
+  const bad = { '/': [1, 0] }
+  const inputs = [bad, { '/': [1, null] }, { '/': [null, 0] }, { '*': [null, bad] }].map((value, i) => ({ name: 'x' + String(i), value }))
+  const rows = inputs.map(({ name }) => ({ key: name, when: { field: '$input.' + name, eq: null }, then: { effect: 'allow' } }))
+  const text = JSON.stringify({ inputs, rows })
+  await editor.fill(text)
+  await page.getByText('Check draft expressions', { exact: true }).click()
+  for (const [i, want] of ['Unknown.', 'True on this sample.', 'Unknown.', 'Unknown.'].entries()) {
+    const heading = page.getByText('/rows/' + String(i) + '/when', { exact: true })
+    await heading.click()
+    const panel = heading.locator('..')
+    await panel.getByRole('button', { name: 'Try condition' }).click()
+    await expect(panel.getByRole('status')).toContainText(want)
+  }
+  await expect(editor).toHaveValue(text)
+})

@@ -83,6 +83,9 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
   A step calls no upload, download or batch (the save refuses it, `not_supported`); a list is a list step's or an `each`'s (below).
   It writes no rule and no flow (`module_resource`), and a vote on a request about one is a 403 in the run: only a request of a person, or of an agent they let in, does ([policy-reference.md](policy-reference.md#who-writes-a-rule)).
+  A projected record field that is absent leaves its output absent. A JSON object keeps its explicit null members, including after a
+  restart or a settlement that reads the record again. Earlier writers could omit those members. For an old step with an absent key,
+  check evidence from the time of the call before relying on the difference. Replaying the action could repeat its effect.
 - **a list**: a call of a list operation keeps the ids of the records it lists, and nothing else of them:
 
   ```json

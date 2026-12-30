@@ -13,6 +13,7 @@ import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
 import { HALF, type Held, type Slot, faultOf, hintOf, isSame, keysOfNumber, read } from '../logic/form'
 import { labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import { type Doc, type FieldDoc, parseJson } from '../sdk'
+import { DraftCheck } from './draft-check'
 import { Choices } from './choices'
 import { Fault } from './fault'
 import { FieldValue } from './field-value'
@@ -315,6 +316,7 @@ function Written({ slot, control, doc, collection, first, clash, onSending, onFa
         )}
       </div>
       {below}
+      {kind === 'json' && doc === undefined && !secret && <DraftCheck collection={collection} slot={slot} text={text} change={change} />}
     </Field>
   )
 }

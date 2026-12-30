@@ -4819,3 +4819,18 @@ func TestFlowAnswerNeedsALiveVersion(t *testing.T) {
 		}
 	}
 }
+
+func TestARecordProjectionKeepsNestedNulls(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := termWorld(t, mk)
+		const makeRow = `{"stepId":"make","operationId":"create_booking","requestBody":{"qty":1,"meta":{"literal":{"n":0,"b":false,"s":"","nested":{"nil":null},"items":[]}}},"outputs":{"meta":"$response.body#/meta","due":"$response.body#/due"}}`
+		run := w.runOf("snapshot", map[string]any{"amount": 1}, makeRow)
+		if w.ends(run) != fl.RunCompleted {
+			t.Fatalf("run failed: %v", w.steps(run))
+		}
+		if got := mustJSON(w.steps(run)["make"]["outcome"]); got != `{"ok":{"meta":{"b":false,"items":[],"n":0,"nested":{"nil":null},"s":""}}}` {
+			t.Errorf("projection changed the JSON or supplied absent due: %s", got)
+		}
+	})
+}

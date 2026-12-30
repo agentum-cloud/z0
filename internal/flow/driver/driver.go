@@ -838,7 +838,12 @@ func (r *Runner) answer(row map[string]any, status string, outcome map[string]an
 	if cur["outcome"] != nil {
 		return true, nil // another runner wrote it
 	}
-	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_steps/"+Str(row, "id"), map[string]any{"status": status, "outcome": outcome}, "If-Match", tag)
+	body := map[string]any{"status": status, "outcome": outcome}
+	method := http.MethodPatch
+	if projected, _ := outcome["ok"].(map[string]any); len(projected) != 0 {
+		method, body = http.MethodPut, fl.AnswerSnapshot(cur, outcome)
+	}
+	code, m, _ := r.Do(r.Ctx, method, "/flow_steps/"+Str(row, "id"), body, "If-Match", tag)
 	if code == http.StatusOK {
 		r.wrote = m
 	}
@@ -1034,7 +1039,9 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 			}
 		} else {
 			for name, field := range s.Outputs {
-				out[name] = answerAt(m, field)
+				if value, present := m[field]; present {
+					out[name] = value
+				}
 			}
 		}
 		return r.answer(row, fl.StepCompleted, map[string]any{"ok": out}, time.Time{})

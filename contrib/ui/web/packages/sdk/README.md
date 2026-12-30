@@ -178,6 +178,20 @@ A successful JSON answer containing a number that JavaScript would round raises 
 Read that response as text without repeating the request. For documents with arbitrary JSON, request `parseAs: 'text'` from the start,
 keep the original text, and use `parseJson`. If the runtime cannot retain the digits, show the original read-only.
 
+### Checking a local draft
+
+The create-version form offers local checks on a supported draft. They make no request and confer no permission to save, activate or run.
+Use the ordinary version controls and let the server validate the complete document.
+
+- `inspectFlowDraft(text)` lists reads with their JSON pointers for a flat draft of calls and delays. It recognizes fields, explicit refs and
+  direct values. Try `rename("ask", "quote")` on the result. Review the returned edits before replacing the draft with its `text`.
+  A collision, unsupported shape, missing step output or unsupported number codec leaves the rename unavailable. Literals, JSON keys,
+  extractor paths and the spelling of numbers are preserved. The local limit is 65,536 UTF-16 code units.
+- `inspectCondition(when, inputs)` checks a single numeric condition of a table. Omit `inputs` for a Flow guard. Its `trySample` takes
+  numbers by full reference, or null for a nullable sample. It distinguishes true, false, unknown and invalid samples. Numeric constants
+  in a table come from the draft. A trial supplies hypothetical values and cannot verify a resource schema or select a winning row.
+  It covers comparisons, null tests, all, any, not and the four basic arithmetic operators. Unsupported shapes return undefined.
+
 ### A numeric result in a value table
 
 Read one decision through Hypermedia. Pass the current `_controls.evaluate` to `expressionCapability`. An absent or unknown capability leaves the

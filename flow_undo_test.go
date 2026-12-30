@@ -3020,3 +3020,31 @@ func TestARowNeverSentIsSentAtResume(t *testing.T) {
 		}
 	})
 }
+
+func TestSettlementKeepsExplicitNullInAnOutput(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		settleWindows(t)
+		_, allow := sendsLostOf(t, true, func(r *http.Request) bool {
+			return r.Method == "PATCH" && strings.HasPrefix(r.URL.Path, "/bookings/")
+		})
+		w := termWorld(t, mk)
+		id := w.make("/bookings", `{"qty":1,"meta":{"x":null}}`)
+		step := `{"stepId":"change","operationId":"patch_booking","parameters":{"id":"` + id + `"},"requestBody":{"qty":2},"outputs":{"meta":"$response.body#/meta","due":"$response.body#/due"}}`
+		fid, vid := w.flowOf("settled", step)
+		run := w.startIn(map[string]any{"amount": 1}, fid, vid, "bob", "", "settle")
+		w.until(run, fl.RunIncident)
+		row := w.steps(run)["change"]
+		if codeOf(row) != fl.IncidentOutcomeUnknown {
+			t.Fatalf("expected a lost answer: %v", row)
+		}
+		landedAfter(t, row)
+		allow()
+		if code, m := w.settle(run, `{"node":"change","landed":true}`); code != 200 {
+			t.Fatalf("settle: %d %v", code, m)
+		}
+		if got := mustJSON(w.steps(run)["change"]["outcome"]); got != `{"ok":{"meta":{"x":null}}}` {
+			t.Errorf("settlement changed the output: %s", got)
+		}
+	})
+}

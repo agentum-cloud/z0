@@ -1038,6 +1038,7 @@ type Hooked struct {
 	// erase judge a deleted record so): the record is returned as stored, unmasked, for core's own hooks (the approval of a restore or an erase).
 	GetDeleted Getter
 	Step       func(resource, id string, patch map[string]any) error // queues a patch marked as a step of the write whose Hook is called
+	FlowAnswer func(id string, rec map[string]any) error             // replaces the step that a run settles
 	StepCreate func(resource string, rec map[string]any) error       // queues a create marked as such a step
 }
 
@@ -1180,6 +1181,15 @@ type stepKey struct{}
 func QueueStep(ctx context.Context, resource, id string, patch map[string]any) error {
 	if h := hookedOf(ctx); h != nil && h.Step != nil {
 		return h.Step(resource, id, patch)
+	}
+	return ErrNoWriter
+}
+
+// QueueFlowAnswer queues the complete step snapshot of a settlement. Only the
+// hook of the run has this writer. An ordinary Writer cannot mark a step.
+func QueueFlowAnswer(ctx context.Context, id string, rec map[string]any) error {
+	if h := hookedOf(ctx); h != nil && h.FlowAnswer != nil {
+		return h.FlowAnswer(id, rec)
 	}
 	return ErrNoWriter
 }

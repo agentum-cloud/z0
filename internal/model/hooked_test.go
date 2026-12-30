@@ -26,11 +26,12 @@ func (c clockReader) Now() (time.Time, error) { return c.at, nil }
 // plain context (a Do) and in a question's, and each service answers what it was given or, outside a Hook, ErrNoReader and ErrNoWriter.
 func TestHookedIsTheOneKeyOfAHooksServices(t *testing.T) {
 	t.Parallel()
-	var stepped, created string
+	var stepped, created, answered string
 	hooked := WithHooked(context.Background(), &Hooked{
 		Reader: fakeReader{}, Writer: fakeWriter{},
 		Get:        func(context.Context, string, string) (map[string]any, bool, error) { return nil, true, nil },
 		Step:       func(resource, _ string, _ map[string]any) error { stepped = resource; return nil },
+		FlowAnswer: func(id string, _ map[string]any) error { answered = id; return nil },
 		StepCreate: func(resource string, _ map[string]any) error { created = resource; return nil },
 	})
 	for _, c := range []struct {
@@ -61,6 +62,9 @@ func TestHookedIsTheOneKeyOfAHooksServices(t *testing.T) {
 	if err := QueueStep(hooked, "run", "r", nil); err != nil || stepped != "run" {
 		t.Errorf("QueueStep in a hook = %v (stepped %q), want the Step it was given", err, stepped)
 	}
+	if err := QueueFlowAnswer(hooked, "s", nil); err != nil || answered != "s" {
+		t.Errorf("QueueFlowAnswer in a hook = %v (answered %q)", err, answered)
+	}
 	if err := QueueCreateStep(hooked, "task", nil); err != nil || created != "task" {
 		t.Errorf("QueueCreateStep in a hook = %v (created %q), want the StepCreate it was given", err, created)
 	}
@@ -70,6 +74,9 @@ func TestHookedIsTheOneKeyOfAHooksServices(t *testing.T) {
 	} {
 		if err := QueueStep(ctx, "run", "r", nil); !errors.Is(err, ErrNoWriter) {
 			t.Errorf("%s: QueueStep = %v, want ErrNoWriter", name, err)
+		}
+		if err := QueueFlowAnswer(ctx, "s", nil); !errors.Is(err, ErrNoWriter) {
+			t.Errorf("%s: QueueFlowAnswer = %v, want ErrNoWriter", name, err)
 		}
 		if err := QueueCreateStep(ctx, "task", nil); !errors.Is(err, ErrNoWriter) {
 			t.Errorf("%s: QueueCreateStep = %v, want ErrNoWriter", name, err)

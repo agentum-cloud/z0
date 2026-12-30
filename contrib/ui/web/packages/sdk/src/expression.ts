@@ -31,7 +31,7 @@ export function expressionCapability(control: unknown): ExpressionCapability | u
 export type NumberPreview = { readonly ok: true; readonly value: string } |
   { readonly ok: false; readonly phase: 'definition' | 'sample' | 'runtime'; readonly code: string; readonly pointer: string }
 
-type Decimal = { n: bigint; scale: number; fractionalLiteral?: boolean }
+export type Decimal = { n: bigint; scale: number; fractionalLiteral?: boolean }
 type Term = { kind: 'number'; value: Decimal } | { kind: 'ref'; name: string; integer: boolean; at: string } |
   { kind: 'call'; op: Operator; left: Term; right: Term; at: string }
 
@@ -60,7 +60,7 @@ function decimal(n: bigint, scale: number, at: string, phase: Fault['phase'] = '
   return value
 }
 
-function numeric(value: unknown, at: string, phase: 'definition' | 'sample'): Decimal {
+export function numeric(value: unknown, at: string, phase: 'definition' | 'sample'): Decimal {
   // Accept only a JSON number, including one kept by parseJson. Never coerce numeric text.
   if (typeof value !== 'number' && (typeof value !== 'object' || value === null || isRecord(value) || Array.isArray(value))) {
     throw new Fault(phase, 'wrong_type', at)
@@ -81,11 +81,11 @@ function numeric(value: unknown, at: string, phase: 'definition' | 'sample'): De
   return { ...decimal(n, places, at, phase), fractionalLiteral: places > 0 }
 }
 
-function integer(value: Decimal): boolean {
+export function integer(value: Decimal): boolean {
   return value.scale === 0 && BigInt.asIntN(64, value.n) === value.n
 }
 
-function calculate(op: Operator, a: Decimal, b: Decimal, at: string): Decimal {
+export function calculate(op: Operator, a: Decimal, b: Decimal, at: string): Decimal {
   const scale = Math.max(a.scale, b.scale)
   const x = a.n * power(scale - a.scale)
   const y = b.n * power(scale - b.scale)

@@ -221,6 +221,9 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		hw = newHookHandle(ctx, q, r.Peers)
 		id, _ := rec["id"].(string)
 		q.chain.seen[[2]string{r.Name, model.CanonicalID(id)}] = true
+		if r.Name == model.ResFlowRun {
+			hooked.FlowAnswer = hw.flowAnswer
+		}
 		hooked.Writer, hooked.Step, hooked.StepCreate = &hookWriter{hw}, hw.step, hw.stepCreate // only a Hook that may write has them: WriterFrom answers noWriter for the rest
 	}
 	hctx = model.WithHooked(hctx, hooked)

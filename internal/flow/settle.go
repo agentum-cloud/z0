@@ -71,9 +71,22 @@ func settleRun(ctx context.Context, req model.Request, rec map[string]any, landi
 		if err != nil {
 			return err
 		}
-		patch = map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": m, "no": nil}} // a merge: the unknown is gone
+		return model.QueueFlowAnswer(ctx, versionlife.Str(row, "id"), AnswerSnapshot(row, map[string]any{"ok": m}))
 	}
 	return model.QueueStep(ctx, model.ResFlowStep, versionlife.Str(row, "id"), patch)
+}
+
+// AnswerSnapshot is the writable state of a completed step. Its outputs are
+// whole JSON values. A merge patch would delete their explicit null members.
+// Keep the identity, send count and precondition. The engine keeps its stamps.
+func AnswerSnapshot(row, outcome map[string]any) map[string]any {
+	body := map[string]any{"status": StepCompleted, "outcome": outcome}
+	for _, key := range []string{"flow_run_id", "node", "try", "if_match", FieldDecidedAt, FieldSends} {
+		if value, present := row[key]; present {
+			body[key] = value
+		}
+	}
+	return body
 }
 
 // badClaim is the refusal of a claim z0 does not take.
@@ -174,7 +187,9 @@ func settledOutputs(ctx context.Context, run map[string]any, node string, claim 
 	}
 	out := make(map[string]any, len(names))
 	for _, n := range names {
-		out[n] = got[s.Outputs[n]]
+		if value, present := got[s.Outputs[n]]; present {
+			out[n] = value
+		}
 	}
 	return out, nil
 }
