@@ -214,6 +214,8 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await page.goto('/app/settings')
   await expect(main(page).getByRole('heading', { name: 'MCP server' })).toBeVisible()
   await expect(main(page)).toContainText('HTTP route mounted')
+  await expect(main(page).getByRole('link', { name: 'Accept HTTP requests' })).toHaveAttribute('href', '#z0.mcp.http_enabled')
+  await expect(main(page).getByRole('link', { name: 'Collect recent activity' })).toHaveAttribute('href', '#z0.mcp.log_enabled')
   const registration = main(page).getByRole('link', { name: 'Dynamic client registration (DCR)' })
   await expect(registration).toHaveAttribute('href', '#identity.registration.enabled')
   if (pictures !== undefined) await main(page).getByRole('heading', { name: 'MCP server' }).locator('xpath=ancestor::*[@data-slot="card"][1]').screenshot({ path: pictures + '/mcp.png' })
@@ -222,6 +224,37 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
   await registration.click()
   await expect(page.locator('[id="identity.registration.enabled"]')).toBeInViewport()
+  // The same editor updates the switch. An authenticated request to the mounted
+  // stateless endpoint sees 405 while accepting calls and 503 while paused.
+  const login = await page.request.post('/auth/login', { data: { email: owner, password: PASSWORD } })
+  expect(login.status()).toBe(200)
+  const credentials = await login.json() as { access_token: string }
+  const check = async () => (await page.request.get('/mcp', { headers: { Authorization: 'Bearer ' + credentials.access_token } })).status()
+  expect(await check()).toBe(405)
+  for (const value of [false, true]) {
+    await main(page).getByRole('link', { name: 'Accept HTTP requests' }).click()
+    await page.locator('[id="z0.mcp.http_enabled"]').getByRole('button', { name: /Change/ }).click()
+    const edit = page.getByRole('dialog')
+    await edit.getByRole('radio', { name: value ? 'Yes' : 'No', exact: true }).check({ timeout: 5000 })
+    await edit.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(edit).toHaveCount(0)
+    expect(await check()).toBe(value ? 405 : 503)
+    await page.reload()
+    await expect(main(page).getByRole('link', { name: 'Accept HTTP requests' }).locator('..')).toContainText(value ? 'Enabled' : 'Disabled')
+  }
+  const savedSettings = (await call(page, 'GET', '/settings')).body['items'] as { id: string; key: string; version: number }[]
+  const savedSwitch = savedSettings.find((s) => s.key === 'z0.mcp.http_enabled')
+  if (!savedSwitch) throw new Error('Missing saved MCP switch')
+  const path = '/settings/' + savedSwitch.id
+  const pause = { value: 'false' }
+  expect((await call(page, 'PATCH', path, pause, savedSwitch.version - 1)).status).toBe(412)
+  expect((await call(page, 'PATCH', path, { value: '"invalid"' }, savedSwitch.version)).status).toBe(422)
+  expect([403, 404]).toContain((await call(other, 'PATCH', path, pause, savedSwitch.version)).status)
+  expect(await check()).toBe(405)
+  // The fixture has no grant to read activity, even for a settings editor.
+  watch.forgive(/403/)
+  await main(page).getByRole('button', { name: 'Check this instance' }).click()
+  await expect(main(page)).toContainText('You do not have access to the activity report.')
   // while nobody can join nobody is invited, and the page says where that is chosen
   const joins = async (mode: 'Closed' | 'Open') => {
     await menu(page).getByRole('link', { name: 'Who may join' }).click()

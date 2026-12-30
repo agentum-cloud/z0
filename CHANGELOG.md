@@ -6,6 +6,9 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- Pause and resume MCP over HTTP in Settings. Operators with an explicit read permission can inspect recent calls on this instance when collection is enabled.
+- Create or activate a personal API key in the UI with a fresh password sign-in and a second factor when required.
+
 - Review the current browser and other sessions before signing out. Check the active account, destination and grants on the consent page and review access before disconnecting an app.
 - Set up OAuth clients with callback and scope guidance. Copy public integration details, follow assistant connection guides and review MCP settings in the admin UI.
 

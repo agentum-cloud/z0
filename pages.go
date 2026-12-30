@@ -11,8 +11,10 @@ import (
 	"net/url"
 	"path"
 	"strings"
+	"sync/atomic"
 
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/platform"
 	"github.com/agentum-cloud/z0/internal/rest"
 )
 
@@ -244,7 +246,25 @@ func (a authConfig) pageSession(w http.ResponseWriter, r *http.Request, next htt
 		p, status := sa.admit(r.Context(), token, a.resource)
 		switch status {
 		case 0:
-			next.ServeHTTP(w, a.pass(r, a.into(rest.WithMetadata(r.Context(), meta), p), true))
+			ctx := a.into(rest.WithMetadata(r.Context(), meta), p)
+			if r.Method == http.MethodPost && p.Kind == KindPerson && p.Via == "" && p.Claims["token_kind"] == "session" {
+				var used atomic.Bool
+				ctx = platform.WithConfirmation(ctx, func(c context.Context, access string) (context.Context, bool) {
+					if !used.CompareAndSwap(false, true) {
+						return c, false
+					}
+					current, status := sa.admit(c, token, a.resource)
+					if status != 0 || current.Actor != p.Actor || current.Via != "" || current.Kind != KindPerson {
+						return c, false
+					}
+					fresh, status := a.admit(c, access, a.resource)
+					if status != 0 || fresh.Actor != p.Actor || fresh.Kind != KindPerson || fresh.Via != "" || fresh.Claims["token_kind"] != "access" {
+						return c, false
+					}
+					return a.into(c, fresh), true
+				})
+			}
+			next.ServeHTTP(w, a.pass(r, ctx, true))
 			return
 		case http.StatusServiceUnavailable:
 			refuse(status, "", "the session cannot be verified now: try again")

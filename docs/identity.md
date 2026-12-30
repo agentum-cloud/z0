@@ -206,8 +206,16 @@ argon2id runs once for a request, before the transaction, whatever the retries o
 
 ### Making a key
 
-Use **API keys** in z0 UI to manage existing keys. To request a new one, use the API with the access token of a direct sign-in from the last 10 minutes.
-Permissions still apply. Signing in again in the browser gives the page a session, which cannot issue a key.
+In z0 UI, choose **API keys** and **Create API key**. Check the kind, scopes, audience and expiry before confirming.
+For a pending key, open its record and choose **Activate pending key**. If your application requires a separate approval, supply the approved request ID for that operation.
+An approval does not sign you in. The server checks the person, record version on activation, permissions and limits again.
+
+The built-in provider asks for your current password and, when required, an authenticator or recovery code. The dialog cannot confirm a passkey-only account.
+A browser cookie alone cannot issue a key. The server checks the browser account again and uses a fresh direct login for this one operation, then ends it.
+The page never receives that login token. Close the dialog to discard the displayed secret. If you lose the response, inspect your keys and revoke an unwanted key before replacing it.
+Retrying the same request with the same idempotency key cannot recover the secret. OAuth assistant connections do not require a personal key.
+
+API callers continue to use the access token of a direct sign-in from the last 10 minutes.
 
 `POST /api_keys` takes `{name, kind, scopes, audience, expires_at?}`.
 

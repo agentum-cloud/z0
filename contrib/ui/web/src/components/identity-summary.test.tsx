@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // @vitest-environment jsdom
-import { cleanup, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { afterEach, expect, it } from 'vitest'
+import { problemOf, serve } from '../__fixtures__/service'
+import { HypermediaContext } from '../logic/client'
+import { createHypermedia } from '../sdk'
 import { callbackFor } from '../logic/client-setup'
 import { EMPTY_FACTS, FactsContext } from '../logic/facts'
 import type { Setting } from '../logic/settings'
@@ -61,4 +64,28 @@ it('reports the shorter public lifetime and leaves incomplete or external settin
   rerender(panel(false, 'https://elsewhere.example'))
   expect(screen.getByText(/Check the advertised/)).toBeDefined()
   expect(screen.queryByText('2 minutes')).toBeNull()
+})
+
+it('filters MCP activity without rendering private input and clears it on a refused next page', async () => {
+  const { transport, asked } = serve(({ query }) => query.has('before') ? problemOf(403, 'Denied', 'private refusal') : {
+    body: { logging: true, enabled: false, instance: 'replica', next: 17, events: [
+      { sequence: 17, at: '2026-12-30T09:00:00Z', tool: 'open', request: 'rq-1', result: 'ok', operation: 'GET notes', actor: 'lan', input: 'private data' },
+      { sequence: 18, at: '2026-12-30T09:01:00Z', tool: 'http', request: 'rq-2', result: 'denied', status: 403 },
+    ] },
+  })
+  render(<HypermediaContext value={createHypermedia(transport)}><FactsContext value={facts}>
+    <MCPSettings settings={[]} incomplete={false} />
+  </FactsContext></HypermediaContext>)
+  fireEvent.click(screen.getByText('Check this instance'))
+  expect(await screen.findByText('GET notes')).toBeDefined()
+  expect(screen.getByText('Actor lan · Client Unknown')).toBeDefined()
+  expect(screen.getByText(/HTTP request · Denied 403/)).toBeDefined()
+  expect(screen.queryByText(/private/)).toBeNull()
+  fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'lan' } })
+  expect(screen.queryByText(/HTTP request · Denied/)).toBeNull()
+  fireEvent.click(screen.getByText('Older calls'))
+  expect(await screen.findByText(/do not have access/)).toBeDefined()
+  expect(asked[1]?.query.get('before')).toBe('17')
+  expect(asked[1]?.query.get('instance')).toBe('replica')
+  expect(screen.queryByText(/GET notes|private/)).toBeNull()
 })

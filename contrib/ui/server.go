@@ -4,13 +4,23 @@
 package ui
 
 import (
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
 	"slices"
+	"strconv"
 	"sync"
 
 	"github.com/agentum-cloud/z0"
 )
 
+type keyIssuer interface {
+	WebKey(http.ResponseWriter, *http.Request, http.Handler)
+}
 type serverConfig struct {
+	key      keyIssuer
+	WebKeys  bool     `json:"webKeys,omitempty"`
 	Resource string   `json:"resource"`
 	Issuers  []string `json:"issuers"`
 	Mounted  bool     `json:"mounted"`
@@ -25,9 +35,11 @@ func serverOf(h z0.Host) func() *serverConfig {
 	type provider interface{ OAuthProvider() (string, []string) }
 	var local provider
 	for _, schema := range h.Schemas {
+		if k, ok := schema.(keyIssuer); ok {
+			c.key = k
+		}
 		if p, ok := schema.(provider); ok {
 			local = p
-			break
 		}
 	}
 	return sync.OnceValue(func() *serverConfig {
@@ -41,4 +53,39 @@ func serverOf(h z0.Host) func() *serverConfig {
 		}
 		return &out
 	})
+}
+
+func serveMCPReport(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "method not allowed", 405)
+		return
+	}
+	q, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil || len(q["before"]) > 1 || len(q["instance"]) > 1 || q.Has("instance") != q.Has("before") {
+		http.Error(w, "bad cursor", 400)
+		return
+	}
+	var cursor uint64
+	if q.Has("before") {
+		n, err := strconv.ParseUint(q.Get("before"), 10, 64)
+		if err != nil || n == 0 || q.Get("instance") == "" {
+			http.Error(w, "bad cursor", 400)
+			return
+		}
+		cursor = n
+	}
+	page, err := z0.RecentMCP(r.Context(), cursor)
+	switch {
+	case errors.Is(err, z0.ErrForbidden):
+		http.Error(w, "forbidden", 403)
+	case err != nil:
+		http.Error(w, "report unavailable", 503)
+	case cursor != 0 && page.Instance != q.Get("instance"):
+		http.Error(w, "different instance", 409)
+	default:
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(page)
+	}
 }

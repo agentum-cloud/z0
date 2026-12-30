@@ -292,6 +292,12 @@ func (s *Server) do(ctx context.Context, method string, u *url.URL, header http.
 		return reply{}, err
 	}
 	req.Header = header
+	if observer, ok := ctx.Value(observerKey{}).(Observer); ok {
+		if last, ok := ctx.Value(hopKey{}).(*StepUp); ok {
+			last.operation = observer.Operation(method, strings.TrimPrefix(u.EscapedPath(), s.base.prefix))
+			last.status.Store(0)
+		}
+	}
 	start := time.Now()
 	res, err := s.client.Do(req)
 	if err != nil {

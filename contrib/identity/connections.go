@@ -87,7 +87,7 @@ func instructions(address, id string, claude, codex bool) setup {
 func (m *Identity) connectionsOf(ctx context.Context, tx pgx.Tx, who z0.Principal) (c connections, err error) {
 	c.Address = m.cfg.Resource
 	c.Endpoint = c.Address + "/mcp"
-	c.MCPOff, c.OtherIssuer = m.mcpOff, m.mcpOther
+	c.MCPOff, c.OtherIssuer = m.mcpOff || !z0.MCPHTTPEnabled(ctx), m.mcpOther
 	if !c.MCPOff && !c.OtherIssuer {
 		c.CIMD, c.DCR = m.reg.cimd.Get(ctx), m.reg.dcr.Get(ctx)
 		if c.CIMD || c.DCR {

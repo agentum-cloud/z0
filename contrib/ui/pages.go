@@ -102,6 +102,27 @@ func (u *UI) pagesWith(api http.Handler, server func() *serverConfig) http.Handl
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch p := r.URL.Path; {
+		case p == apiPrefix+"/_web_key":
+			c := server()
+			if c == nil || c.key == nil {
+				http.NotFound(w, r)
+				return
+			}
+			if r.Header.Get(personHeader) == "" || anothersPage(r) {
+				refuseAnothersPage(w)
+				return
+			}
+			c.key.WebKey(w, r, api)
+		case p == apiPrefix+"/_mcp_activity":
+			if anothersPage(r) {
+				refuseAnothersPage(w)
+				return
+			}
+			if c := server(); c == nil || !c.Mounted {
+				http.NotFound(w, r)
+				return
+			}
+			serveMCPReport(w, r)
 		case strings.HasPrefix(p, apiPrefix+"/"):
 			if anothersPage(r) {
 				refuseAnothersPage(w)
@@ -135,6 +156,11 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 	c.Resources = map[string]resourceConfig{}
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)
+		if server != nil && server.key != nil && p.Kind == z0.KindPerson && p.Via == "" && p.Claims["token_kind"] == "session" {
+			public := *server
+			public.WebKeys = true
+			c.Server = &public
+		}
 		c.User.ID, c.User.Mark, c.User.Kind = p.Actor, markOf(p), cmp.Or(string(p.Kind), "unknown")
 		others, pages := system(r)
 		answer := answersOf(r.Context(), p, z0.Allowed)

@@ -64,7 +64,7 @@ Where it reads:
 
 ## The list of settings
 
-`/openapi.json` has one top-level member `x-z0-settings`: core's eight keys at least, below. Like the rest of the document it is not open to a visitor. Each key has:
+`/openapi.json` has one top-level member `x-z0-settings`: core's ten keys at least, below. Like the rest of the document it is not open to a visitor. Each key has:
 
 | Member | What it is |
 |---|---|
@@ -78,10 +78,12 @@ Whether a change of a key needs approval is not a member: the rows of the settin
 
 ## The settings of core
 
-Core registers eight, whether or not the app registers its own. The defaults are tuning, not promised ([stability](stability.md)).
+Core registers ten, whether or not the app registers its own. The defaults are tuning, not promised ([stability](stability.md)).
 
 | Setting | What it is | Default and bounds | Live |
 |---|---|---|---|
+| `z0.mcp.http_enabled` | admit new requests on the mounted MCP HTTP route, checked against committed storage | true | yes |
+| `z0.mcp.log_enabled` | collect [recent HTTP MCP activity](mcp.md#recent-activity) in this process | false | yes |
 | `z0.store.list_timeout` | how long one read may run in PostgreSQL before the database cancels it (`statement_timeout`) | 5 s, 100 ms to 60 s | yes |
 | `z0.policy.path_depth` | K, the most steps a `path` of a condition walks and a self edge may be deep | 64, 1 to 1024 | no, read at the start |
 | `z0.flow.wait_timeout` | how long a `wait` step of a flow waits for its record when the step names no `timeout` | 7 days, 1 minute to 90 days | yes |

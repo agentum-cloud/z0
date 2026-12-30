@@ -32,6 +32,9 @@ func webRules(but ...string) []byte {
 	// the allow row beside each: a read is answered with the challenge when the request alone decides it, not a field of the record
 	var out []string
 	for resource, rows := range map[string]string{
+		// Exercise pending and active with one test key. Renaming it changes the
+		// decision and the version so an earlier confirmation must be rejected.
+		"api_key": `[{"key":"wait-for-rename","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$old.name","eq":"Waiting for review"}]},"then":{"effect":"deny"}}]`,
 		"note": `[{"key":"recent-sign-in","when":{"all":[{"field":"$request.action","in":["get","create"]},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}},
 			{"key":"persons-open","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 		"oauth_grant": `[{"key":"second-factor","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}},

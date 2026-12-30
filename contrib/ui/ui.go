@@ -235,6 +235,7 @@ func (u *UI) Plugin() z0.Option {
 		p.Schemas = []z0.Interface{u.base, UIAppearance{}}
 		p.Rules = platform.Of(seed)
 	}
+	p.Schemas = append(p.Schemas, z0.MCPActivity{})
 	_, o := z0.WithPlugin(p)
 	return o
 }

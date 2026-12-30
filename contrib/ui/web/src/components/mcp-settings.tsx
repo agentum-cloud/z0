@@ -6,6 +6,7 @@ import { t } from '../i18n'
 import { durationText } from '../logic/duration'
 import { FactsContext } from '../logic/facts'
 import type { Setting } from '../logic/settings'
+import { MCPHistory } from './mcp-history'
 import { CopyButton } from './copy-button'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 
@@ -25,6 +26,11 @@ export function MCPSettings({ settings, incomplete }: { settings: readonly Setti
   const jump = (key: string, label: string) => known(key) === undefined ? label : (
     <a href={'#' + key} className="underline underline-offset-4">{label}</a>
   )
+  const httpKey = 'z0.mcp.http_enabled'
+  const logKey = 'z0.mcp.log_enabled'
+  const httpEnabled = value(httpKey)
+  const logging = value('z0.mcp.log_enabled')
+  const state = (v: unknown) => typeof v === 'boolean' ? t(v ? 'mcp.on' : 'mcp.off') : t('mcp.unknown')
   return (
     <Card>
       <CardHeader><CardTitle><h2>{t('mcp.title')}</h2></CardTitle></CardHeader>
@@ -34,6 +40,18 @@ export function MCPSettings({ settings, incomplete }: { settings: readonly Setti
           <div className="flex items-center justify-between gap-2"><code className="min-w-0">{url}</code>{server.mounted && <CopyButton text={url} of={t('mcp.address')} size="sm" />}</div>
           <p className="text-muted-foreground">{t('mcp.issuers', { issuers: server.issuers.join(', ') || t('mcp.unknown') })}</p>
         </div>
+        {server.mounted && <>
+          <div className="flex flex-wrap justify-between gap-2 border-t pt-3">
+            {jump(httpKey, t('mcp.switch'))}
+            <strong>{state(httpEnabled)}</strong>
+          </div>
+          <p className="text-muted-foreground">{t('mcp.switch-help')}</p>
+          <div className="flex flex-wrap justify-between gap-2">
+            {jump(logKey, t('mcp.capture'))}
+            <span>{state(logging)}</span>
+          </div>
+          <MCPHistory />
+        </>}
         {!local ? <p>{t('mcp.external')}</p> : <>
           <p>{t('mcp.limits')}</p>
           <dl className="grid divide-y">

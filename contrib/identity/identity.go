@@ -158,7 +158,7 @@ func (m *Identity) Close() {
 // Resources are the schema types the module declares. [Identity.Plugin] brings them to the app (z0.Plugin.Schemas), so the app need not list them; one
 // it lists, or declares as its own User that embeds [User], is the app's and replaces the module's.
 func (m *Identity) Resources() []z0.Interface {
-	own := []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL, barred: m.nobodyJoins}, LoginIdentity{}, Passkey{}}
+	own := []z0.Interface{User{}, APIKey{issuer: m, ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL, barred: m.nobodyJoins}, LoginIdentity{}, Passkey{}}
 	if m.provider() {
 		n := m.scopeLen()
 		own = append(own, SigningKey{m: m}, OAuthClient{issuer: m.cfg.Issuer, declared: m.declaredScopes, scopeLen: n, algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{scopeLen: n}, ClientMetadata{scopeLen: n})

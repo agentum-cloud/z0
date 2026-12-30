@@ -3,7 +3,8 @@
 
 // The settings of the app, every one that the release declares and not the changed ones alone, which are the records of the list: what each is, what is in force,
 // what it was before anybody touched it, and what it may be. Whoever may change one does it here.
-import { useMemo } from 'react'
+import { use, useMemo } from 'react'
+import { FactsContext } from '../logic/facts'
 import { MCPSettings } from '../components/mcp-settings'
 import { ProblemScreen } from '../components/problem'
 import { Badge } from '../components/ui/badge'
@@ -161,7 +162,8 @@ function Groups({ read: { settings, gone, listing }, here, again }: { read: Sett
   const create = createOf(listing.controls)
   // (z0's own first, which every app has and this page has words for; then those of the modules, each by what its release says of it)
   const isOwn = ({ key }: Setting) => key.startsWith('z0.')
-  const sorted = [...settings.filter(isOwn), ...settings.filter((one) => !isOwn(one))]
+  const visible = use(FactsContext).server?.mounted === false ? settings.filter((one) => !one.key.startsWith('z0.mcp.')) : settings
+  const sorted = [...visible.filter(isOwn), ...visible.filter((one) => !isOwn(one))]
   const groups = [...new Set(sorted.map(({ key }) => groupOf(key)))].map((title) => ({ title, of: sorted.filter(({ key }) => groupOf(key) === title) }))
   return (
     <>

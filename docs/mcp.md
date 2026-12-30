@@ -182,6 +182,36 @@ refusal of §2; the 28 addresses of §3; a redirect that is not followed; the he
 
 `z0.WithoutMCP()` turns `/mcp` and the command off. `/mcp` is not a resource: the API's documents do not list it.
 
+### Pause HTTP
+
+In Settings, open **MCP server** and change **Accept HTTP requests** (`z0.mcp.http_enabled`, initially true).
+The usual setting permissions, approvals, pins and version checks apply. A setting cannot mount a missing route.
+Each replica checks the committed value before dispatching each new request, including on reused connections.
+This costs one additional read when using stored settings. Replicas sharing that store and configuration see a committed change on the next check, including after restart.
+If the read fails or the server is paused, the handler answers 503. Authentication can reject a request earlier.
+A request already admitted can finish, including all calls in its batch. The transport keeps no long-lived session or stream.
+Connection guides follow the settings poll and can briefly lag. A pause leaves stdio, API routes, OAuth and existing grants alone.
+Resuming admits new requests subject to the usual checks.
+
+### Recent activity
+
+Collection is off by default. **Collect recent activity** (`z0.mcp.log_enabled`) follows the usual settings poll.
+With `contrib/ui`, grant **get** on the unstored `mcp_activity` resource only to operators trusted with **all tenants on that instance**.
+There is no default grant. The question has `transport=http`. Reading settings alone grants no access to the report.
+Every page is checked again. **Check this instance** returns at most 25 entries at a time. Search filters that page.
+If the load balancer sends a page request to another instance, start again.
+
+Each process keeps the latest 512 entries for at most 24 hours in memory. Older entries expire on the next sweep or access.
+Turning collection off clears the buffer when the process observes the change. Restarting loses it.
+The report is best effort. A missing event does not prove a call never happened. There is no remote sink to block a call.
+Use [audit](audit.md) for committed writes. Match `request_id` where recorded. A single call can cause several writes.
+
+- One entry per observed HTTP tool call records time, tool, known operation, outcome and the last internal HTTP status when available. A tool can fail inside HTTP 200.
+- HTTP errors reaching the MCP wrapper before any tool runs appear as transport errors. Earlier proxy or host rejections, successful handshakes and stdio are outside this report.
+- The actor and client come from verified request context when available. A client ID identifies a registration, never a particular installation. Unknown values stay unknown. URLs and non-simple IDs appear as fingerprints.
+- No raw paths, arguments, credentials, cookies, response bodies or error messages are copied. Treat even the remaining identifiers as sensitive.
+
+
 **Without `WithAuth`, `/mcp` has the exposure of the API**, and the same guard on `Host` and `Origin` (`docs/schema.md`, section 3).
 
 **How it reaches the service.** `internal/mcp` does so through an `http.Client` whose transport calls the handler directly, at the fixed address `http://z0.local` plus the base path: no socket, so that guard does not apply to it.

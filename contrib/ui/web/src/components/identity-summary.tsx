@@ -7,11 +7,15 @@ import { MeContext } from '../logic/actors'
 import { FactsContext } from '../logic/facts'
 import { isTold, textOf } from '../logic/fields'
 import type { Doc } from '../sdk'
+import { WebKey } from './web-key'
 import { CopyButton } from './copy-button'
 
 export function IdentitySummary({ doc, path }: { doc: Doc; path: string }) {
   const { server } = use(FactsContext)
   const { id: actor } = use(MeContext)
+  if (server?.webKeys === true && path.startsWith('/api_keys/') && textOf(doc, 'status') === 'pending' && textOf(doc, 'actor_id') === actor) {
+    return <WebKey resource={server.resource} pending={doc} />
+  }
   if (server?.provider === undefined) return null
   if (path.startsWith('/users/') && actor !== '' && textOf(doc, 'id') !== '') {
     return <aside className="rounded-xl border p-4 text-sm">
