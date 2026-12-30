@@ -91,6 +91,9 @@ func (p pageTemplate) withLinks(links string) (pageTemplate, error) {
 // switch (a mux would meet "/app/{rest...}" and "/app/api/" as a clash): the API under prefix/api, and under prefix every other path is the
 // page, which the bundle's own router draws.
 func (u *UI) pages(api http.Handler) http.Handler {
+	return u.pagesWith(api, func() *serverConfig { return nil })
+}
+func (u *UI) pagesWith(api http.Handler, server func() *serverConfig) http.Handler {
 	apiPrefix := u.prefix + "/api"
 	strip := http.StripPrefix(apiPrefix, api)
 	rest := u.systemOf(api)
@@ -99,6 +102,30 @@ func (u *UI) pages(api http.Handler) http.Handler {
 	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch p := r.URL.Path; {
+		case p == apiPrefix+"/_web_key":
+			c := server()
+			if c == nil || c.key == nil {
+				http.NotFound(w, r)
+				return
+			}
+			p, ok := z0.PrincipalFrom(r.Context())
+			if !ok || r.Header.Get(personHeader) == "" || anothersPage(r) || r.Header.Get("Z0-Key-Session") == "" || r.Header.Get("Z0-Key-Session") != keySession(p) {
+				refuseAnothersPage(w)
+				return
+			}
+			c.key.WebKey(w, r, api)
+		case p == apiPrefix+scopePath:
+			serveScopeDescriptions(w, r, server())
+		case p == apiPrefix+"/_mcp_activity":
+			if anothersPage(r) {
+				refuseAnothersPage(w)
+				return
+			}
+			if c := server(); c == nil || !c.Mounted {
+				http.NotFound(w, r)
+				return
+			}
+			serveMCPReport(w, r)
 		case strings.HasPrefix(p, apiPrefix+"/"):
 			if anothersPage(r) {
 				refuseAnothersPage(w)
@@ -112,7 +139,7 @@ func (u *UI) pages(api http.Handler) http.Handler {
 		case p == u.prefix+iconPath:
 			u.serveIcon(w, r, api)
 		default:
-			u.serve(w, r, rest, closed)
+			u.serve(w, r, rest, closed, server())
 		}
 	})
 }
@@ -121,16 +148,26 @@ func (u *UI) pages(api http.Handler) http.Handler {
 // [Page] that is not this person's answers 403, and its document does not name the page. system
 // gives the places of the menu that are not the application's own, and the pages it added (see [UI.systemOf]), and closed what nobody may use yet (see
 // [UI.closedFor]).
-func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) ([]menuEntry, []page), closed func(*http.Request, func(need) error) (none, shut map[string]linkConfig)) {
+func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) ([]menuEntry, []page), closed func(*http.Request, func(need) error) (none, shut map[string]linkConfig), server *serverConfig) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	c := u.config // a copy: the menu and the resources are this person's, and the next request starts from the same config
+	c.Server = server
 	c.Resources = map[string]resourceConfig{}
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)
+		if server != nil {
+			public := *server
+			if server.key != nil && p.Kind == z0.KindPerson && p.Via == "" && p.Claims["token_kind"] == "session" {
+				public.KeySession = keySession(p)
+				public.WebKeys = public.KeySession != ""
+			}
+			public.Activity = server.Mounted && z0.Allowed(r.Context(), z0.Request{Resource: "mcp_activity", Op: z0.OpGet, Old: map[string]any{"transport": "http"}}, p) == nil
+			c.Server = &public
+		}
 		c.User.ID, c.User.Mark, c.User.Kind = p.Actor, markOf(p), cmp.Or(string(p.Kind), "unknown")
 		others, pages := system(r)
 		answer := answersOf(r.Context(), p, z0.Allowed)
@@ -166,6 +203,16 @@ func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Req
 		w.WriteHeader(http.StatusForbidden)
 	}
 	_, _ = io.WriteString(w, marks.Replace(u.page.before)+string(doc)+marks.Replace(u.page.after))
+}
+
+// A key review belongs to the browser session that opened it, even if
+// another tab signs back in as the same person. This is not a credential.
+func keySession(p z0.Principal) string {
+	id, _ := p.Claims["token_id"].(string)
+	if id == "" {
+		return ""
+	}
+	return z0.DigestOf("z0.key-review\x00" + p.Actor + "\x00" + id)
 }
 
 // personHeader is the header in which the script of the page sends back the mark of its config (web/src/logic/client.ts), with every call.

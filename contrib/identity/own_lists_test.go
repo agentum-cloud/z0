@@ -5,6 +5,7 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -77,7 +78,7 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 		return allowed(ctx, req, p)
 	}
 	m.alsoIn()
-	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, "You may not see which assistants are approved") || !strings.Contains(page, apiRes) {
+	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, "You cannot view setup instructions") || !strings.Contains(page, apiRes) {
 		t.Errorf("the page with no get row for the client shows its name or loses the grant:\n%s", page)
 	}
 	var hidden string
@@ -152,7 +153,7 @@ func TestThePageHasNoClientNameWhenOnlyTheHandlerMayGetIt(t *testing.T) {
 	if n := countWhere(t, pool, "oauth_grants", "oauth_client_id IS NOT NULL"); n != 1 { // else the test would pass for want of an edge
 		t.Fatalf("%d grants with an edge, want 1", n)
 	}
-	if page := a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, c.id) {
+	if page := a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, "Application name unavailable") || !strings.Contains(page, c.id) {
 		t.Errorf("the page names the client a person may not get, or shows no client id:\n%s", page)
 	}
 }
@@ -168,5 +169,75 @@ func TestAHandlerRowOfSessionLetsAPersonEndTheirBrowserSession(t *testing.T) {
 	fam := browserFamilies(t, m, ann)[0]
 	if code := endOf(ag, fam); code != 200 || countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", fam) != 0 {
 		t.Errorf("a row of the handler did not let the person end their session: %d", code)
+	}
+}
+
+// An older visible grant must survive a full batch of hidden grants. Only another visible grant warrants a notice.
+func TestConnectedAppsApplyVisibilityBeforeThePageLimit(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	_, chal := pkce()
+	a := browse(t, m)
+	if code, w := a.code(c, "ann@example.com", chal); code == "" {
+		t.Fatalf("no code: %d", w.Code)
+	}
+	var visible string
+	if err := pool.QueryRow(t.Context(), "SELECT id::text FROM oauth_grants WHERE actor_id = $1", uid).Scan(&visible); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
+		SELECT gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read', 'https://other.example/' || n, 'person' FROM generate_series(1, $3::int) AS n`, uid, c.id, maxApps)
+	allowed := m.allowed
+	hide := true
+	m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
+		if req.Resource == "oauth_grant" && req.Op == z0.OpGet && hide && req.Old["id"] != visible {
+			return z0.ErrForbidden
+		}
+		return allowed(ctx, req, p)
+	}
+	m.alsoIn()
+	page := a.do("GET", "/account", nil).Body.String()
+	if !strings.Contains(page, visible) || strings.Contains(page, "other.example") || strings.Contains(page, `id="more_apps"`) || strings.Contains(page, `id="no_apps"`) {
+		t.Error("the page must show only the older visible grant")
+	}
+	hide = false
+	page = a.do("GET", "/account", nil).Body.String()
+	if !strings.Contains(page, `id="more_apps"`) || strings.Count(page, "action=\"/account/revoke\"") != maxApps {
+		t.Error("the page must mark a truncated list of visible grants")
+	}
+}
+
+func TestConnectedAppsFailingToReadGrantsIsNotAnEmptyList(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	a := browse(t, m)
+	_, chal := pkce()
+	if code, w := a.code(c, "ann@example.com", chal); code == "" {
+		t.Fatalf("no code: %d", w.Code)
+	}
+	allowed := m.allowed
+	for _, op := range []z0.Op{z0.OpList, z0.OpGet} {
+		m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
+			if req.Resource == "oauth_grant" && req.Op == op {
+				return errors.New("grant read failed")
+			}
+			return allowed(ctx, req, p)
+		}
+		m.alsoIn()
+		w := a.do("GET", "/account", nil)
+		page := w.Body.String()
+		if strings.Contains(page, `id="no_apps"`) || strings.Contains(page, "grant read failed") || strings.Contains(page, `action="/account/revoke"`) {
+			t.Errorf("unexpected account contents for a failed %s", op)
+		}
+		if op == z0.OpList && (w.Code != http.StatusOK || !strings.Contains(page, `id="apps_unavailable"`) || !strings.Contains(page, `id="sessions"`)) {
+			t.Error("a failed list check must leave the rest of the account available")
+		}
+		if op == z0.OpGet && w.Code != http.StatusServiceUnavailable {
+			t.Errorf("a failed grant lookup: %d", w.Code)
+		}
 	}
 }

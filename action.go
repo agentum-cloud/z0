@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -80,6 +81,22 @@ func (m Action) Comment(text string) Action {
 	}
 	m.m.Comment = text
 	return m
+}
+
+// ScopeDescription explains this action's generated scope to the person granting it. Experimental.
+// The text is literal. It changes neither the scope nor the operation's Comment.
+func (m Action) ScopeDescription(text string) Action {
+	if !validScopeDescription(text) {
+		m.bad = scopeDescriptionProblem
+	}
+	m.m.ScopeDescription = text
+	return m
+}
+
+const scopeDescriptionProblem = "ScopeDescription requires 1 to 500 Unicode characters, with no controls and at least one non-space"
+
+func validScopeDescription(text string) bool {
+	return utf8.ValidString(text) && strings.TrimSpace(text) != "" && utf8.RuneCountInString(text) <= model.MaxComment && strings.IndexFunc(text, unicode.IsControl) < 0
 }
 
 // commentProblem says why text is no Comment, "" when it is one.

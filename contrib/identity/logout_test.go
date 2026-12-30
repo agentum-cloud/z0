@@ -100,7 +100,7 @@ func TestALogoutWithoutTheHintAsksFirst_Spec_OIDC_RPI_2_4_3_1(t *testing.T) {
 	t.Parallel()
 	_, pool, c, a, _ := logoutRig(t, nil)
 	w := end(a, "post_logout_redirect_uri", out, "client_id", c.id, "state", "s")
-	if !asks(w) || strings.Contains(w.Body.String(), "redirect_host") || sessions(t, pool) != 1 {
+	if !asks(w) || strings.Contains(w.Body.String(), `id="redirect_host"`) || sessions(t, pool) != 1 {
 		t.Fatalf("%d %v %s", w.Code, w.Header(), w.Body)
 	}
 	for _, id := range []string{`id="submit_button"`, `id="deny_button"`, `name="post_logout_redirect_uri"`} {

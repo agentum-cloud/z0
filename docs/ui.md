@@ -381,7 +381,34 @@ It is not offered to somebody who may not see that record, or may not open the l
 **Under it is what has happened**: each step with its record, its tries, who said what became of it, and the steps that are ahead. Where the person may not see the flow, the record or the steps, the page says so.
 An owner may do all of this from the first day; for anybody else it is a row of `flow_runs` ([flow.md](flow.md#who-may-act-on-a-run)).
 
+## OAuth scope descriptions
+
+When creating or editing a client, open **Choose scopes** or choose **An assistant**. Search the code, operation label or explanation. The list follows the local issuer's supported scopes. Searching changes no selection.
+Check the review before saving. A code the issuer no longer offers can still be present on a saved client.
+
+The built-in provider supplies one optional read through `server.scopeDescriptions`, a path relative to the page's API base. The response belongs to the signed-in viewer and is never cached. A viewer who cannot list a resource sees only its scope codes.
+If the provider supplies no descriptions or the request fails, the codes still work. The UI makes no request to an external issuer.
+
+## Personal API keys
+
+With the built-in provider, [create a key or activate a pending key](identity.md#making-a-key) from **API keys**.
+Copy the secret before leaving the confirmation dialog. Use the key's record to revoke it.
+
 ## The settings
+
+**MCP server** appears in Settings when the app reports a public resource. The address includes the configured path.
+A mounted HTTP route describes this deployment. A proxy, a firewall or the client can still prevent access.
+A GET returning 405 is expected for a stateless MCP server. The page makes no probe and does not contact external issuers.
+
+Follow **Accept HTTP requests** to pause or resume a mounted server. **Collect recent activity** controls collection separately.
+**Check this instance** reads the running server and the [recent activity report](mcp.md#recent-activity) for authorised operators.
+A saved setting can differ from a deployment pin. The report shows the effective values on the instance that answered.
+
+For a local issuer, follow the links to the existing CIMD, DCR and token settings. They apply across the provider.
+Changing one uses the ordinary confirmation and approval process. A refused or pending request does not change the displayed limits.
+For a public client the access, idle and absolute limits each use the shorter duration of the pair.
+The panel confirms a limit only from visible overrides. A declared default appears beside **Unknown** when an override could be hidden.
+Pinned, redacted or incomplete information can leave a limit unknown. Registration and consent still depend on server decisions.
 
 "Settings" is there when the application has `contrib/settings` ([settings.md](settings.md)). It has every setting that the release declares, not the changed ones alone: what it is, what is in force, the default where that is another, and the bounds.
 

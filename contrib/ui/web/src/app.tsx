@@ -44,6 +44,7 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   const menus = useMemo(() => cleanMenu(config.prefix, config.menus), [config.prefix, config.menus])
   const facts = useMemo((): Facts => ({
     name: config.name,
+    server: config.server,
     docs: docsOf(config.release),
     unknown: config.user.kind === 'unknown',
     own: Object.entries(config.resources).flatMap(([resource, { system, link }]) => (system ? [] : [{ resource, path: link.path, label: link.label, signIn: link.signIn }])),
@@ -54,7 +55,7 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
       ...Object.entries({ ...config.closed, ...config.shut }),
       ...Object.entries(config.resources).map(([resource, { link }]) => [resource, link] as const),
     ]),
-  }), [config.name, config.release, config.user.kind, config.menus, config.lists, config.resources, config.closed, config.shut])
+  }), [config.name, config.server, config.release, config.user.kind, config.menus, config.lists, config.resources, config.closed, config.shut])
   /** Every list this person may open: those of the menu, whose other places are pages of the application, and those that are left out of it. */
   const lists = useMemo(() => {
     const links = [...menus.flatMap((menu) => menu.links).filter((link) => link.one !== '' && closedAt(facts, link.path) === undefined), ...(config.lists ?? [])]
@@ -70,7 +71,7 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
     for (const said of Object.values(config.resources)) saidOf(client).set(said.link.path, said)
     return client
   }, [config.api, config.user.mark, transport, lists, config.resources, facts])
-  const me = useMemo(() => ({ id: config.user.id, lists: new Set(lists.map((link) => link.path)) }), [config.user.id, lists])
+  const me = useMemo(() => ({ id: config.user.id, name: config.user.name, lists: new Set(lists.map((link) => link.path)) }), [config.user.id, config.user.name, lists])
   /** The paths of the lists that are the application's own, in the menu or not (registry.ts). */
   const own = useMemo(() => new Set([...menus.filter(({ system }) => !system).flatMap(({ links }) => links), ...Object.values(config.resources).flatMap(({ system, link }) => (system ? [] : [link]))].map(({ path }) => path)), [menus, config.resources])
   const address = useLocation().split('?', 1)[0] ?? ''

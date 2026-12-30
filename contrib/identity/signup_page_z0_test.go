@@ -128,7 +128,7 @@ func TestNoAccountIsMadeThroughAClientThatIsNotOpen(t *testing.T) {
 	shut := func(what string, p *pagesRig, r *invRig, request string, more url.Values) {
 		t.Helper()
 		b := p.tab()
-		if a := b.open(t, "/login?return=%2Fapp"); strings.Contains(a.body, "signup") || strings.Contains(a.body, "Create an account") || !strings.Contains(a.body, `id="first_time"`) {
+		if a := b.open(t, "/login?return=%2Fapp"); strings.Contains(a.body, "signup") || strings.Contains(a.body, "Create an account") || !strings.Contains(a.body, `id="first_time"`) || !strings.Contains(a.body, "invitation email") || !strings.Contains(a.body, "existing account") || !strings.Contains(a.body, "<title>Login Form") || !strings.Contains(a.body, "<h1>Sign in</h1>") {
 			t.Errorf("%s: the sign-in speaks of an account: %s", what, a.body)
 		}
 		q := url.Values{"request": {request}}

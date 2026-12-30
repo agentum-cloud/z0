@@ -550,7 +550,7 @@ func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]struct {
-			Default int                            `json:"default"`
+			Default json.RawMessage                `json:"default"`
 			Schema  struct{ Minimum, Maximum int } `json:"schema"`
 			Live    bool                           `json:"live"`
 		} `json:"x-z0-settings"`
@@ -559,7 +559,7 @@ func TestTheListTimeoutIsALiveSettingOfCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, ok := doc.S["z0.store.list_timeout"]
-	if !ok || d.Default != 5000 || d.Schema.Minimum != 100 || d.Schema.Maximum != 60000 || !d.Live {
+	if !ok || string(d.Default) != "5000" || d.Schema.Minimum != 100 || d.Schema.Maximum != 60000 || !d.Live {
 		t.Errorf("z0.store.list_timeout: %v %+v", ok, d)
 	}
 }
@@ -612,7 +612,7 @@ func TestThePathDepthIsASettingOfCore(t *testing.T) {
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]struct {
-			Default    int                            `json:"default"`
+			Default    json.RawMessage                `json:"default"`
 			Schema     struct{ Minimum, Maximum int } `json:"schema"`
 			Live       bool                           `json:"live"`
 			HighImpact bool                           `json:"high_impact"`
@@ -622,7 +622,7 @@ func TestThePathDepthIsASettingOfCore(t *testing.T) {
 		t.Fatal(err)
 	}
 	d, ok := doc.S["z0.policy.path_depth"]
-	if !ok || d.Default != 64 || d.Schema.Minimum != 1 || d.Schema.Maximum != 1024 || d.Live {
+	if !ok || string(d.Default) != "64" || d.Schema.Minimum != 1 || d.Schema.Maximum != 1024 || d.Live {
 		t.Errorf("z0.policy.path_depth: %v %+v", ok, d)
 	}
 }
@@ -650,7 +650,7 @@ func TestEachMaxIsASettingOfCore(t *testing.T) {
 	_, b := send(t, "GET", ts.URL+"/openapi.json", "", "")
 	var doc struct {
 		S map[string]struct {
-			Default int                            `json:"default"`
+			Default json.RawMessage                `json:"default"`
 			Schema  struct{ Minimum, Maximum int } `json:"schema"`
 			Live    bool                           `json:"live"`
 		} `json:"x-z0-settings"`
@@ -658,7 +658,7 @@ func TestEachMaxIsASettingOfCore(t *testing.T) {
 	if err := json.Unmarshal([]byte(b), &doc); err != nil {
 		t.Fatal(err)
 	}
-	if d, ok := doc.S["z0.flow.each_max"]; !ok || d.Default != 1000 || d.Schema.Minimum != 1 || d.Schema.Maximum != 10000 || !d.Live {
+	if d, ok := doc.S["z0.flow.each_max"]; !ok || string(d.Default) != "1000" || d.Schema.Minimum != 1 || d.Schema.Maximum != 10000 || !d.Live {
 		t.Errorf("z0.flow.each_max: %v %+v", ok, d)
 	}
 	seed := func(v string) []Option {
@@ -1350,8 +1350,8 @@ func TestWithoutSettingsAnAppAnswersTheDefaults(t *testing.T) {
 	var doc struct {
 		S map[string]any `json:"x-z0-settings"`
 	}
-	if _, b := send(t, "GET", ts.URL+"/openapi.json", "", ""); json.Unmarshal([]byte(b), &doc) != nil || len(doc.S) != 8 || doc.S["z0.policy.path_depth"] == nil || doc.S["z0.store.list_timeout"] == nil || doc.S["z0.flow.wait_timeout"] == nil || doc.S["z0.flow.wait_poll"] == nil || doc.S["z0.flow.each_max"] == nil || doc.S["z0.data.erase_set_max"] == nil {
-		t.Fatalf("an app with no setting of its own lists %v, want the eight of core", doc.S)
+	if _, b := send(t, "GET", ts.URL+"/openapi.json", "", ""); json.Unmarshal([]byte(b), &doc) != nil || len(doc.S) != 10 || doc.S["z0.mcp.http_enabled"] == nil || doc.S["z0.mcp.log_enabled"] == nil || doc.S["z0.policy.path_depth"] == nil || doc.S["z0.store.list_timeout"] == nil || doc.S["z0.flow.wait_timeout"] == nil || doc.S["z0.flow.wait_poll"] == nil || doc.S["z0.flow.each_max"] == nil || doc.S["z0.data.erase_set_max"] == nil {
+		t.Fatalf("an app with no setting of its own lists %v, want the ten of core", doc.S)
 	}
 	if !strings.Contains(b.String(), "not registered") { // core's are, so the app has a snapshot, which names a setting read but never registered
 		t.Fatalf("a setting read and not registered is not logged: %s", b)
@@ -1365,7 +1365,7 @@ func TestOpenAPIListsTheSettings(t *testing.T) {
 	var doc struct {
 		S map[string]map[string]any `json:"x-z0-settings"`
 	}
-	if err := json.Unmarshal([]byte(b), &doc); err != nil || len(doc.S) != 12 { // the four and the eight of core
+	if err := json.Unmarshal([]byte(b), &doc); err != nil || len(doc.S) != 14 { // the four and the ten of core
 		t.Fatalf("%v %v", err, doc.S)
 	}
 	// every member there is, and no scope: who may write a key is a row of the policy

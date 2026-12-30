@@ -77,7 +77,7 @@ export function connect(baseUrl: string, token: string, send: typeof fetch = fet
   const transport = createTransport({
     baseUrl, // absolute in Node: https://shop.example.com/api
     fetch: (input, init) => {
-      const request = new Request(input, init)
+      const request = new Request(input, { ...init, credentials: 'omit' })
       request.headers.set('Authorization', `Bearer ${token}`)
       return send(request)
     },
@@ -86,8 +86,20 @@ export function connect(baseUrl: string, token: string, send: typeof fetch = fet
 }
 ```
 
-The token goes to `baseUrl` and nowhere else: a link to another place is refused before any request, and a redirect is not followed. In a
-browser, leave `fetch` out: the session cookie of the same origin is sent.
+Create a client for each signed-in session. Pass that session's API access token to `connect`. Keep it out of shared process state.
+The example omits cookies and follows no redirects. Use a trusted absolute API URL for `baseUrl`.
+
+### Connect with a browser session
+
+Use the app's actual API prefix, for example `/workspace/app/api`. The browser sends the same-origin session cookie.
+The callback can offer sign-in. A request for a stronger or more recent sign-in comes back to the caller as a step-up.
+
+```ts
+export function connectBrowser(baseUrl: string, onUnauthorized: () => void, send: typeof fetch = fetch) {
+  const transport = createTransport({ baseUrl, fetch: send })
+  return { z0: createHypermedia(transport, { onUnauthorized }), api: createApiClient<paths>(transport, { onUnauthorized }) }
+}
+```
 
 ### Read
 
@@ -110,8 +122,8 @@ export function line(order: Order): string {
 
 ### Write
 
-A record lists the changes it allows in `_controls`. A draft is one intended change. When the answer is lost, send the same draft again: the
-service writes once, and the second answer has `replayed: true`.
+A record lists the changes it allows in `_controls`. A draft is one intended change. This example retries a lost answer once with the
+same draft only for a control that accepts an idempotency key. For a control without a key, check the record before deciding what to do.
 
 ```ts
 export async function change(z0: Hypermedia, order: Doc<Order>, values: components['schemas']['order_patch']): Promise<Result<Doc<Order> | undefined>> {
@@ -122,7 +134,7 @@ export async function change(z0: Hypermedia, order: Doc<Order>, values: componen
   try {
     return await send()
   } catch (error) {
-    if (!(error instanceof TypeError)) throw error // `fetch` throws a TypeError when the network fails
+    if (!(error instanceof TypeError) || patch.idempotent === false) throw error // `fetch` throws a TypeError when the network fails
     return await send()
   }
 }
@@ -138,9 +150,9 @@ export function explain(failure: Failure): string {
     case 'conflict': // 412
       return 'the record changed since it was read: read it again and change what you read'
     case 'step-up': // 401, the login is too old or too weak
-      return failure.maxAge === undefined ? 'sign in again' : `sign in again: the login must be at most ${failure.maxAge} seconds old`
+      return ['sign in again', failure.acrValues, failure.maxAge === undefined ? '' : `maximum age ${failure.maxAge} seconds`].filter(Boolean).join(' · ')
     case 'unauthorized': // any other 401, or a sign-in page in front of the service
-      return 'the token is missing, wrong or expired'
+      return 'check your sign-in and verify any pending change before trying again'
     case 'problem': // everything else: branch on the code
       return [failure.problem.code, failure.problem.detail ?? failure.problem.title, ...failure.fields.keys()].join(' ')
   }
@@ -161,6 +173,13 @@ export async function orderNumber(api: ApiClient<paths>, id: string): Promise<st
 
 `error` is the problem the service answered, and `code` says which. When something in front of the service answered instead of it, `code` is
 `unreadable`. Your document does not list that one, so read `response.status` if you must tell it apart.
+
+### Scope descriptions
+
+For a page served by z0 UI, use its authenticated hypermedia client and the optional `server.scopeDescriptions` path relative to the API base.
+Import `scopeDescriptions` from `@agentum-cloud/z0-sdk` and pass the response data and the issuer's existing `server.scopes` list.
+The result is a read-only map keyed by code. Display the code and any `label` and `description` as plain text.
+A missing or conflicting entry leaves the code usable. Keep these hints local to the current viewer and issuer. They grant no access.
 
 ### Run it
 
@@ -189,11 +208,13 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
   - `step-up` (401 `insufficient_user_authentication`): `maxAge` (a whole number of seconds) and `acrValues` say how fresh the login must be.
   - `unauthorized`: any other 401, a redirect the SDK did not follow, or a page of HTML where JSON was owed. The SDK never tries again without the
     credential. `createHypermedia` and `createApiClient` take `onUnauthorized`, called once for each such answer. If it reloads a page, guard it
-    against a loop.
+    against a loop. After a write, a redirect or an HTML page gives no assurance that the write failed. Check the result before submitting again.
   - `problem`: every other refusal, and an answer that is no document of the service (`code` `unreadable`). `KNOWN_CODES` is a hint: a service may send
     others. `fields` holds the faults of the body by JSON Pointer, several for one field; `pointer('total')` is `/total`.
   - An answer with no body (a 204) has `data` undefined.
   - The typed client does not throw for a refusal either: `data` is undefined and `error` is the problem (a redirect or a page of HTML is a 401).
+    A 401 can ask for a step-up in the header alone. Read `response.headers.get('WWW-Authenticate')` even when `error.code` is `unreadable`.
+    The hypermedia client exposes this as `kind: 'step-up'` and keeps the original problem. Use `wasNotDone` on the original failure to check a write.
 - **Errors the SDK throws.** A bug or a failed network, never an answer of the service: `ForeignHrefError` (an href that is not a path under the base,
   or a path parameter that is `.` or `..`),
   `DraftChangedError` (a draft sent again with another body), `SentOnceError` (a second try of a control that takes no key), `UnsupportedMethodError` (`run` of a control that is no POST, PUT, PATCH or DELETE),

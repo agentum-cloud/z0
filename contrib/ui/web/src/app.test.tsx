@@ -158,6 +158,12 @@ describe('App', () => {
     expect(reloadToSignIn).toHaveBeenCalledOnce()
   })
 
+  it('keeps a header-only step-up on a read without reloading the page', async () => {
+    open('/app/orders', () => ({ status: 401, body: '', headers: { 'WWW-Authenticate': 'Bearer error="insufficient_user_authentication", acr_values="mfa", max_age="0"' } }))
+    expect((await screen.findByRole('link', { name: 'Sign in again' })).getAttribute('href')).toBe('/login?return=%2Fapp%2Forders&acr_values=mfa')
+    expect(reloadToSignIn).not.toHaveBeenCalled()
+  })
+
   it('loads the page again when somebody else has signed in, and says so when that was done a moment ago', async () => {
     open('/app/orders', () => problemOf(401, 'Unauthorized', 'x', 'another_person'))
     const alert = await screen.findByRole('alert')

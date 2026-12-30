@@ -3,6 +3,7 @@
 
 import { ChevronRight, FileQuestion, Pencil, Trash2 } from 'lucide-react'
 import { type ReactNode, useMemo, useSyncExternalStore } from 'react'
+import { IdentitySummary } from '../components/identity-summary'
 import { RecordActions } from '../components/actions'
 import { FieldValue } from '../components/field-value'
 import { Link } from '../components/link'
@@ -148,6 +149,7 @@ function Details({ doc, path, level }: { doc: Doc; path: string; level: 1 | 2 })
           <AlertDescription>{ended !== undefined ? t(`key.${ended}-hint`) : t(actionsOf(doc).some((action) => action.name === 'restore') ? 'record.deleted-restore' : 'record.deleted-hint')}</AlertDescription>
         </Alert>
       )}
+      {!isDeleted(doc) && <IdentitySummary doc={doc} path={path} />}
       <RecordWaits target={target} />
       <KeptSteps doc={doc} />
       {sectionsOf(saidOf(hm).get(path.slice(0, path.lastIndexOf('/')))?.groups ?? [], details, ({ field }) => field.name).map(({ label, items }) => (

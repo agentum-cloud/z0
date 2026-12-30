@@ -4,18 +4,20 @@
 // The first day with what `z0 init` makes, over http://localhost as docker compose serves it: TestTheFirstMinutesInABrowser of cmd/z0. The page is
 // watched (page.ts), so a violation of the policy and an error of the console fail it.
 import { DRAFTS, PASSWORD, asks, chooseFirst, comeIn, firstInvoice, firstSignIn, inviteByPage, mailed, main, menu, owner, smallOnes, toast, underToast } from './first'
-import { call, expect, field, geometry, onPhone, send, test } from './page'
+import { call, expect, field, geometry, inLargeText, onPhone, send, test } from './page'
 import { fill } from './people'
 
 const trail = 'What happened'
 
 test('the owner signs in by the code of the inbox, chooses who may use the invoices, approves one and invites somebody, who may not and is told whose step it is', async ({ page, browser, watch }) => {
   test.setTimeout(180_000)
+  const pictures = process.env['Z0_IDENTITY_PICTURES']
   // the bare address leads to the sign-in, which says how a password is got: nobody makes an account here yet
   await page.goto('/')
   await expect(page).toHaveURL(/\/login\?return=%2Fapp$/)
   await expect(page.getByText('Here for the first time?')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Create an account' })).toHaveCount(0)
+  if (pictures !== undefined) await page.screenshot({ path: pictures + '/login.png' })
   await firstSignIn(page)
   // nothing of the shop is open: the menu says so, the page has the choice alone, and what the app is made of is there
   await expect(menu(page).getByRole('link', { name: 'Invoices not open yet' })).toBeVisible()
@@ -161,23 +163,75 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await menu(page).getByRole('link', { name: 'Who may join' }).click()
   await expect(main(page).getByRole('row', { name: /An AI on this device/ })).toHaveCount(0)
   await main(page).getByRole('link', { name: 'New app' }).first().click()
+  const hintsPath = '/app/api/_scope_descriptions'
+  let hintReads = 0
+  page.on('request', (r) => { if (new URL(r.url()).pathname === hintsPath) hintReads++ })
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 })
-    await main(page).getByRole('button', { name: 'An assistant' }).press('Enter')
+    if (width === 390) {
+      for (const name of ['Browser app', 'Web server', 'Native app', 'An assistant']) {
+        const type = main(page).getByRole('button', { name, exact: true })
+        await type.press('Enter')
+        await expect(type).toHaveAttribute('aria-pressed', 'true')
+      }
+    }
     await expect(page.getByRole('radio', { name: 'Closed' })).toBeChecked()
+    if (width === 390) {
+      await expect(field(page, 'Addresses')).toHaveValue('')
+      // Measure the callback targets while they are actionable. Completed buttons do not receive pointer events.
+      await page.setViewportSize({ width: 1280, height: 844 })
+      await inLargeText(page)
+      await expect.poll(() => geometry(page)).toEqual([])
+      await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
+      await page.setViewportSize({ width, height: 844 })
+      await main(page).getByRole('button', { name: 'Add Claude Code' }).click()
+      await main(page).getByRole('button', { name: 'Add Codex CLI' }).click()
+    }
+    await expect(main(page).getByRole('button', { name: 'OpenCode v2 callback added' })).toBeDisabled()
     await expect(field(page, 'Addresses')).toHaveValue(/localhost.*127\.0\.0\.1/)
-    const offline = page.getByRole('checkbox', { name: /Stay connected/ })
+    if (pictures !== undefined) {
+      await expect(page.locator('[data-sonner-toast]').first()).toBeHidden()
+      const filter = main(page).getByRole('searchbox', { name: 'Find a scope or operation' })
+      await filter.fill('invoices:approve')
+      await expect(page.getByRole('checkbox', { name: /Mark a new invoice as approved/ })).toBeVisible()
+      await page.setViewportSize({ width, height: 1600 })
+      await main(page).locator('section').filter({ has: page.getByRole('button', { name: 'An assistant' }) }).first().screenshot({ path: pictures + '/client-' + String(width) + '.png' })
+      await filter.clear()
+      await page.setViewportSize({ width, height: 844 })
+    }
+    const offline = page.getByRole('checkbox', { name: /Stay connected/i })
     await offline.press('Space')
     await expect(offline).toBeChecked()
     await offline.press('Space')
   }
   await fill([field(page, 'Name'), 'The AI of Lan'])
-  await expect(main(page)).toContainText('access ends after a few minutes')
-  await expect(page.getByRole('checkbox', { name: /Change invoices .*invoices:patch/i })).toBeVisible()
+  await expect(main(page)).toContainText('when the access token expires')
+  const findScope = main(page).getByRole('searchbox', { name: 'Find a scope or operation' })
+  await findScope.fill('api_keys:')
+  await expect(page.getByRole('checkbox', { name: /List API keys .*api_keys:list/i })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: /View API key .*api_keys:read/i })).toBeVisible()
+  await expect(page.getByRole('checkbox', { name: /Activate API key .*api_keys:activate/i })).toBeVisible()
+  await findScope.fill('Mark a new invoice')
+  await expect(page.getByRole('checkbox', { name: /Approve invoice .*Mark a new invoice as approved.*invoices:approve/ })).toBeVisible()
+  expect(hintReads).toBe(1)
+  const metadata = await page.request.get(hintsPath, { headers: { 'sec-fetch-site': 'same-origin' } })
+  expect(metadata.status()).toBe(200)
+  expect(metadata.headers()['cache-control']).toBe('no-store')
+  const hints = await metadata.text()
+  expect(hints).toContain('Mark a new invoice as approved.')
+  console.log('Shop scope descriptions (bytes)', Buffer.byteLength(hints))
+  const mismatch = await page.request.get(hintsPath, { headers: { 'sec-fetch-site': 'same-origin', 'Z0-Person': 'another' } })
+  expect(mismatch.status()).toBe(401)
+  expect(await mismatch.json()).toMatchObject({ code: 'another_person' })
+  await findScope.fill('invoices:patch')
+  await expect(page.getByRole('checkbox', { name: /Stay connected/i })).toHaveCount(0)
+  await expect(page.getByRole('checkbox', { name: /Edit invoice .*invoices:patch/i })).toBeVisible()
   await page.getByText('For whoever builds the app').click()
+  await expect(field(page, 'Allowed scopes')).toHaveValue('openid')
   await field(page, 'Allowed scopes').fill(DRAFTS)
   await send(page, 'Create')
   await expect(page.getByRole('heading', { level: 1, name: 'The AI of Lan' })).toBeVisible()
+  await expect(main(page).getByRole('heading', { name: /Integration details/ })).toBeVisible()
   const saved = await call(page, 'GET', new URL(page.url()).pathname.replace(/^\/app/, ''))
   expect(saved.body).toMatchObject({ redirect_uris: ['http://localhost/callback', 'http://127.0.0.1/callback'], token_endpoint_auth_method: 'none', pkce_required: true, trusted: false, kind_ceiling: 'agent', signup_mode: 'closed' })
   const id = (await main(page).getByRole('definition').filter({ hasText: /^[\w-]{32}$/ }).textContent()) ?? ''
@@ -186,6 +240,51 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await expect(page.getByRole('listitem')).toHaveCount(6)
   await expect(page.getByText('Another program on this device could pose as this one.')).toBeVisible()
   await page.goto('/app')
+  // The settings screen uses the same local issuer and address as the client guide.
+  await page.goto('/app/settings')
+  await expect(main(page).getByRole('heading', { name: 'MCP server' })).toBeVisible()
+  await expect(main(page)).toContainText('HTTP route mounted')
+  await expect(main(page).getByRole('link', { name: 'Accept HTTP requests' })).toHaveAttribute('href', '#z0.mcp.http_enabled')
+  await expect(main(page).getByRole('link', { name: 'Collect recent activity' })).toHaveAttribute('href', '#z0.mcp.log_enabled')
+  const registration = main(page).getByRole('link', { name: 'Dynamic client registration (DCR)' })
+  await expect(registration).toHaveAttribute('href', '#identity.registration.enabled')
+  if (pictures !== undefined) await main(page).getByRole('heading', { name: 'MCP server' }).locator('xpath=ancestor::*[@data-slot="card"][1]').screenshot({ path: pictures + '/mcp.png' })
+  await inLargeText(page)
+  await expect.poll(() => geometry(page)).toEqual([])
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
+  await registration.click()
+  await expect(page.locator('[id="identity.registration.enabled"]')).toBeInViewport()
+  // The same editor updates the switch. An authenticated request to the mounted
+  // stateless endpoint sees 405 while accepting calls and 503 while paused.
+  const login = await page.request.post('/auth/login', { data: { email: owner, password: PASSWORD } })
+  expect(login.status()).toBe(200)
+  const credentials = await login.json() as { access_token: string }
+  const check = async () => (await page.request.get('/mcp', { headers: { Authorization: 'Bearer ' + credentials.access_token } })).status()
+  expect(await check()).toBe(405)
+  for (const value of [false, true]) {
+    await main(page).getByRole('link', { name: 'Accept HTTP requests' }).click()
+    await page.locator('[id="z0.mcp.http_enabled"]').getByRole('button', { name: /Change/ }).click()
+    const edit = page.getByRole('dialog')
+    await edit.getByRole('radio', { name: value ? 'Yes' : 'No', exact: true }).check({ timeout: 5000 })
+    await edit.getByRole('button', { name: 'Save', exact: true }).click()
+    await expect(edit).toHaveCount(0)
+    expect(await check()).toBe(value ? 405 : 503)
+    await page.reload()
+    await expect(main(page).getByRole('link', { name: 'Accept HTTP requests' }).locator('..')).toContainText(value ? 'Enabled' : 'Disabled')
+  }
+  const savedSettings = (await call(page, 'GET', '/settings')).body['items'] as { id: string; key: string; version: number }[]
+  const savedSwitch = savedSettings.find((s) => s.key === 'z0.mcp.http_enabled')
+  if (!savedSwitch) throw new Error('Missing saved MCP switch')
+  const path = '/settings/' + savedSwitch.id
+  const pause = { value: 'false' }
+  expect((await call(page, 'PATCH', path, pause, savedSwitch.version - 1)).status).toBe(412)
+  expect((await call(page, 'PATCH', path, { value: '"invalid"' }, savedSwitch.version)).status).toBe(422)
+  expect([403, 404]).toContain((await call(other, 'PATCH', path, pause, savedSwitch.version)).status)
+  expect(await check()).toBe(405)
+  // The fixture has no grant to read activity, even for a settings editor.
+  watch.forgive(/403/)
+  await main(page).getByRole('button', { name: 'Check this instance' }).click()
+  await expect(main(page)).toContainText('You do not have access to the activity report.')
   // while nobody can join nobody is invited, and the page says where that is chosen
   const joins = async (mode: 'Closed' | 'Open') => {
     await menu(page).getByRole('link', { name: 'Who may join' }).click()

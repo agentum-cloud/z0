@@ -488,6 +488,16 @@ describe('an action whose route takes no key', () => {
     await agree('Reset factors SO-1')
   }
 
+  it('offers a fresh sign-in for a challenge alone and keeps a write without a key uncertain', async () => {
+    const { writes } = open(() => ({ status: 401, body: '', headers: { 'WWW-Authenticate': 'Bearer error="insufficient_user_authentication", max_age="0"' } }), { read: () => once() })
+    await ask()
+    await screen.findByRole('link', { name: 'Sign in again' })
+    expect(await said()).toContain('We do not know whether it was done')
+    expect(await said()).not.toContain('Nothing has been done')
+    expect(within(await dialog()).queryByRole('button', { name: 'Try again' })).toBeNull()
+    expect(writes()).toHaveLength(1)
+  })
+
   it('is sent with none, and an answer with nothing in it is a "done" about a record that is still here, as it is now', async () => {
     let now = once()
     const { sent } = open(() => {
@@ -589,6 +599,31 @@ describe('when the service refuses', () => {
     expect(weak.textContent).toContain('Nothing has been done.')
     expect(within(weak).getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe(`/login?return=${encodeURIComponent(`/app/orders/${id}`)}&acr_values=mfa`)
   })
+
+  it('offers the requested second factor when only the challenge says to sign in again', async () => {
+    const { writes } = open(() => ({ status: 401, body: '', headers: { 'WWW-Authenticate': 'Bearer error="insufficient_user_authentication", acr_values="mfa", max_age="0"' } }))
+    await press('Pay')
+    const box = await dialog()
+    expect(box.textContent).toContain('We do not know whether it was done')
+    expect(box.textContent).not.toContain('Nothing has been done')
+    expect(writes()).toHaveLength(1)
+    expect(within(box).getByRole('link', { name: 'Sign in again' }).getAttribute('href')).toBe(`/login?return=${encodeURIComponent(`/app/orders/${id}`)}&acr_values=mfa`)
+  })
+
+  for (const answer of [
+    { status: 303, body: '', headers: { Location: '/login' } },
+    { status: 200, body: '<html></html>', headers: { 'Content-Type': 'text/html' } },
+  ] as const) {
+    it(`offers sign-in without claiming that a ${String(answer.status)} from a gateway proves the write was refused`, async () => {
+      const { writes } = open(() => answer)
+      await press('Pay')
+      expect(await said()).toContain('We do not know whether it was done')
+      expect(await said()).not.toContain('Nothing has been done')
+      expect(within(await dialog()).getByRole('link', { name: 'Sign in' }).getAttribute('href')).toBe(`/app/orders/${id}`)
+      await settled()
+      expect(writes()).toHaveLength(1)
+    })
+  }
 
   it('keeps a record in sight when something in front of the service answers a 404 of its own', async () => {
     let lost = false
@@ -830,5 +865,31 @@ describe('key management', () => {
     expect(document.body.textContent).toContain('You can manage existing keys here. To create a key, use the API with a direct sign-in from the last 10 minutes. Permissions still apply.')
     expect(screen.queryByRole('textbox')).toBeNull()
     expect(asked.filter(isWrite)).toEqual([])
+  })
+})
+
+describe('Uncertain writes', () => {
+  it('retains uncertainty after an empty HTML response', async () => {
+    const { writes } = open(() => ({ status: 200, body: '', headers: { 'Content-Type': 'text/html' } }))
+    await press('Pay')
+    await settled()
+    expect(writes()).toHaveLength(1)
+    expect(screen.queryByText('Done: Pay SO-1')).toBeNull()
+    expect(document.body.textContent).toContain('We do not know whether it was done')
+  })
+  it('guards a retry when an open question is older than a day', async () => {
+    const { writes } = open(() => problemOf(503, 'Service Unavailable', 'x', 'outcome_unknown'))
+    await press('Pay')
+    expect(await said()).toContain('We do not know whether it was done')
+    const readTime = Date.now
+    try {
+      Date.now = () => readTime() + 25 * 3600 * 1000
+      await agree('Try again')
+      await settled()
+      expect(screen.queryByRole('button', { name: 'Try again' })).toBeNull()
+      expect(writes()).toHaveLength(1)
+    } finally {
+      Date.now = readTime
+    }
   })
 })

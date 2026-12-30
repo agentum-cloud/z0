@@ -89,11 +89,22 @@ func firstMinutes(t *testing.T, a api, in inbox, owner string) (ann, bob person,
 	if out := a.want(200, ann.token, "GET", "/audits?resource=invoice&record_id="+strings.TrimPrefix(invoice, "/invoices/")+"&sort=-created_at", ""); !regexp.MustCompile(`"action":"approve".*"op":"create"`).MatchString(out) {
 		t.Errorf("what the owner reads of the trail: %s", out)
 	}
-	if page := a.page(bob, "/app"); strings.Contains(page, `"system":true`) || strings.Contains(page, "audit") {
-		t.Errorf("the menu of Bob has the group of the system, or his page speaks of the trail:\n%s", page)
+	// The scope picker carries the same codes as public discovery, including audits:read.
+	// Only that exact list may mention the trail on Bob's page.
+	var discovery struct {
+		Scopes json.RawMessage `json:"scopes_supported"`
 	}
-	if page := a.page(bob, "/app"); invites.MatchString(page) {
-		t.Errorf("Bob is offered what he may not open:\n%s", page)
+	doc := a.want(200, "", "GET", "/.well-known/oauth-authorization-server", "")
+	if err := json.Unmarshal([]byte(doc), &discovery); err != nil || len(discovery.Scopes) == 0 {
+		t.Fatalf("missing public scopes in discovery: %v", err)
+	}
+	page := a.page(bob, "/app")
+	before, after, found := strings.Cut(page, `"scopes":`+string(discovery.Scopes))
+	if !found || strings.Contains(page, `"system":true`) || strings.Contains(before+after, "audit") {
+		t.Error("Bob's page must show the public scope list and no system menu or other mention of the trail")
+	}
+	if invites.MatchString(page) {
+		t.Error("Bob is offered what he may not open")
 	}
 	a.want(404, bob.token, "GET", invoice, "")
 	for _, closed := range []string{"/invitations", "/decision_versions", "/settings", "/audits"} {
@@ -148,6 +159,15 @@ func ownerOf(t *testing.T) string {
 	return strings.ToLower(regexp.MustCompile(`\W`).ReplaceAllString(t.Name(), "-")) + "-" + randomHex(4) + "@example.test"
 }
 
+// The activity report stays closed when the owner opens invoices.
+func shopNotice(t *testing.T, log, resources string) {
+	t.Helper()
+	want := "z0: nobody may use " + resources + " yet: an owner opens /app and chooses who may\n"
+	if strings.Count(log, "z0: nobody may use ") != 1 || !strings.Contains(log, want) {
+		t.Errorf("want %q in the start log:\n%s", want, log)
+	}
+}
+
 // TestTheFirstMinutes: the application of z0 init, on the migrations it wrote and with the variables of its .env, is used as firstMinutes says; the start
 // finds nothing to warn of but the owner who has not come yet, who changed what is kept, and a second start has the same people and records.
 func TestTheFirstMinutes(t *testing.T) {
@@ -159,9 +179,7 @@ func TestTheFirstMinutes(t *testing.T) {
 	ann, _, invoice := firstMinutes(t, a, gateInbox(), owner)
 	id := a.idOf(ann, owner)
 	log := stop()
-	if want := "z0: nobody may use invoices yet: an owner opens /app and chooses who may\n"; strings.Count(log, want) != 1 {
-		t.Errorf("the first start does not say who opens the invoices:\n%s", log)
-	}
+	shopNotice(t, log, "invoices, mcp_activities")
 	for _, bad := range []string{"differ", "does not match", "no owner", "no user in", owner + ": ", "drift"} {
 		if strings.Contains(log, bad) {
 			t.Errorf("the start says %q:\n%s", bad, log)
@@ -178,11 +196,7 @@ func TestTheFirstMinutes(t *testing.T) {
 		t.Errorf("the trail of the invoice: %q, %v", trail, err)
 	}
 	site, stop = m.start(t, m.exe(), dsn, strings.TrimPrefix(site, "http://localhost:"), over)
-	defer func() {
-		if log := stop(); strings.Contains(log, "nobody may use") {
-			t.Errorf("a start with a rule in force says that nobody may use the invoices:\n%s", log)
-		}
-	}()
+	defer func() { shopNotice(t, stop(), "mcp_activities") }()
 	again := api{t, site}
 	if out := again.want(200, again.signIn(owner, ann.password).token, "GET", invoice, ""); member(t, out, "status") != "approved" {
 		t.Errorf("after a second start: %s", out)

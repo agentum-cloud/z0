@@ -76,7 +76,7 @@ func asksConsent(t *testing.T, r *docRig, email, scope string) bool {
 // listed is how many grants the account page of the user lists.
 func listed(t *testing.T, r *docRig, user string) int {
 	t.Helper()
-	return countRows(t, r.pool, `SELECT count(*) FROM (`+grantsSQL+`) g`, user, maxApps)
+	return countRows(t, r.pool, `SELECT count(*) FROM (`+grantsSQL+`) g`, user, maxApps, nil, nil)
 }
 
 func refreshForm(r *docRig, token string) url.Values {

@@ -98,8 +98,17 @@ No other credential, no code change. Return to code only on request. After deplo
    An administrator can start with **New app**, choose the assistant option and select scopes. Keep it public with PKCE, closed, kind `agent`.
    For a draft choose only `decisions` and `decision_versions` or `flows` and `flow_versions`, each with `:list`, `:read` and `:create`.
    Evaluation, `flow_versions:requirements` and business operations are separate. Leave out voting and activation.
-2. Copy the command for Claude Code or Codex from that account. It includes the public client id and the full address, including any prefix.
-   For Claude Code run the second line, `claude mcp login <name>`, or open `/mcp` to sign in.
+2. Open **AI assistants** on the account page. Check that the configured MCP address includes the intended prefix.
+   For a registered public client, use the guide matching its public client ID and return address.
+   If the provider advertises CIMD or dynamic registration, **Connect by URL** also offers setup for compatible clients.
+   A published registration endpoint does not promise approval. If no guide is available, ask the operator.
+   The assistant guide is unavailable when the route is disabled or the local issuer does not serve the configured audience.
+   Existing grants can still be reviewed and disconnected.
+   - [Claude on the web](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) needs a reachable remote connector. Use the registration method your operator supports.
+   - [Claude Code](https://code.claude.com/docs/en/mcp) uses a local callback with a fixed port for a preassigned ID. Run the second line, `claude mcp login <name>`, or open `/mcp` to sign in.
+   - [Codex CLI](https://developers.openai.com/codex/mcp/) users can check `codex mcp add --help` for support for a preassigned client and `codex mcp list` for the saved entry.
+   - [OpenCode v2](https://opencode.ai/docs/mcp-servers/) takes a remote entry under `mcp.servers`. Merge it with your other entries and run the authentication command shown.
+
    Complete login in your own browser. Check the address and requested scopes. Decline an unexpected request. Keep the return URL private.
    A host may need to restart to discover the connection. Never give it your password or a personal token.
 3. A scope limits a token. The current rule still decides each request, including its rows and fields. An agent may meet different rules from yours.
@@ -124,6 +133,33 @@ Withdrawal undoes no work. Refresh continues a grant. After withdrawal, new cons
 person, client (`Via`), kind and exact request if the other checks still pass. The grant id does not separate them.
 Keep the assistant on drafts. Review afresh in person before resuming sensitive work. Two assistants of one person cannot vote independently.
 Even different people can overlap through one client. Use separate direct sign-ins for independent votes.
+
+### Which clients may connect?
+
+For the built-in provider, consider the issuer, client ID and resource address together.
+A display name or a local callback can be shared by several applications. Two installations
+of one client can share the same grant for a person and resource.
+
+| Decision | What a change affects |
+|---|---|
+| Dynamic registration and `oauth_client.create` | New registrations. Turning off registration leaves existing clients and grants in place. A client metadata document has its own path. |
+| `oauth_grant.create` and `widen` | New consent or another approval of access for this client and audience. An existing grant covering the request can still be reused without either write. A public loopback client must ask again. |
+| `session.create` at issuance | Authorisation, code exchange and refresh. The question includes the client ID. It has no audience field, so denying a shared client here can also stop API issuance. |
+| Withdrawal of a grant | Existing access and refresh for that person, client and audience. A subsequent consent is possible if the rules still allow it. |
+| The application's resource rules | What an authenticated caller can do on each request. |
+
+For example, after an administrator stops new grants for an MCP client, a code issued earlier can still be exchanged.
+A session rule can stop that exchange and the next refresh. Tokens already issued may still work.
+To end existing HTTP access as well, withdraw the affected grants and verify the next request.
+Use separate registrations when the API and MCP need independent issuance decisions.
+
+The account guide lists eligible clients added by the deployment or a current owner in person.
+If an integrator is allowed to register a client directly, the shipped agent grant decision can accept it
+even when the guide omits it. An ownership handover can also remove a guide while leaving access in place.
+Review the registrations and grants during handover. Treat a one-time approval for a write separately.
+
+These checks apply to the built-in OAuth provider. External issuers control their own registrations and tokens.
+Review machine credentials and personal keys separately. The stdio command checks its credential at startup.
 
 ## 3. The address rule
 
@@ -172,6 +208,39 @@ refusal of §2; the 28 addresses of §3; a redirect that is not followed; the he
 - **On stdio**: `<app> mcp` runs the same server against the same service, with the store rules and the check at start of `serve`, and logs on stderr only.
 
 `z0.WithoutMCP()` turns `/mcp` and the command off. `/mcp` is not a resource: the API's documents do not list it.
+
+### Pause HTTP
+
+In Settings, open **MCP server** and change **Accept HTTP requests** (`z0.mcp.http_enabled`, initially true).
+The panel shows **Unknown** when it cannot verify an override. A displayed default alone cannot confirm the live state.
+The usual setting permissions, approvals, pins and version checks apply. A setting cannot mount a missing route.
+
+Each replica checks the committed value before dispatching each new request, including on reused connections.
+This costs one additional read when using stored settings. Replicas sharing that store and configuration see a committed change on the next check, including after restart.
+If the read fails or the server is paused, the handler answers 503. Authentication can reject a request earlier.
+A request already admitted can finish, including all calls in its batch. The transport keeps no long-lived session or stream.
+
+Connection guides follow the settings poll and can briefly lag. A pause leaves stdio, API routes, OAuth and existing grants alone.
+Resuming admits new requests subject to the usual checks.
+
+### Recent activity
+
+Collection is off by default. **Collect recent activity** (`z0.mcp.log_enabled`) follows the usual settings poll.
+With `contrib/ui`, grant **get** on the unstored `mcp_activity` resource only to operators trusted with **all tenants on that instance**.
+There is no default grant. The question has `transport=http`. Reading settings alone grants no access to the report.
+Operators can open the report from the account menu even without access to the settings list. Every page is checked again. **Check this instance** returns at most 25 entries at a time. Search filters that page.
+If the load balancer sends a page request to another instance, start again.
+
+Each process keeps the latest 512 entries for at most 24 hours in memory. A timer expires entries even while the server is idle. Reads also discard expired entries.
+Turning collection off clears the buffer when the process observes the change. Restarting loses it.
+The report is best effort. A missing event does not prove a call never happened. There is no remote sink to block a call.
+Use [audit](audit.md) for committed writes. Match `request_id` where recorded. A single call can cause several writes.
+
+- One entry per observed HTTP tool call records time, tool, known operation, outcome and the last internal HTTP status when available. A tool can fail inside HTTP 200.
+- HTTP errors reaching the MCP wrapper before any tool runs appear as transport errors. Earlier proxy or host rejections, successful handshakes and stdio are outside this report.
+- The actor and client come from verified request context when available. A client ID identifies a registration, never a particular installation. Unknown values stay unknown. URLs and non-simple IDs appear as fingerprints.
+- No raw paths, arguments, credentials, cookies, response bodies or error messages are copied. Treat even the remaining identifiers as sensitive.
+
 
 **Without `WithAuth`, `/mcp` has the exposure of the API**, and the same guard on `Host` and `Origin` (`docs/schema.md`, section 3).
 

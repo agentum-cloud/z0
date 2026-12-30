@@ -39,6 +39,7 @@ var clockAllowed = map[string]string{
 	"internal/migrate/down.go: writeDown":   "the name of an undo file, stamped with the operator's time: a command, no request",
 	"cmd/z0/init.go: migrate":               "the names of the first migrations of a new application: a command, no request",
 	"internal/mcp/server.go: do":            "the latency of a call to the upstream, measured by the proxy: a duration",
+	"mcp_activity.go: activityNow":          "the instance log expires by insertion time under its lock, including on an idle timer without a request",
 	"app.go: purgeKeys":                     "a background loop of the app: it has no request, so no instant to take",
 	"app.go: sweepFiles":                    "a background loop of the app: it has no request, so no instant to take",
 	"cli.go: limits":                        "the write deadline of the connection: a duration of the socket, bound to no record",

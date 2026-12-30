@@ -92,7 +92,35 @@ export interface SlotConfig {
   components: string[]
 }
 
+export interface ServerConfig {
+  resource: string
+  issuers: string[]
+  mounted: boolean
+  webKeys?: boolean
+  keySession?: string
+  activity?: boolean
+  provider?: string
+  scopes?: string[]
+  scopeDescriptions?: string
+}
+
+function server(raw: unknown): ServerConfig {
+  const value = object(raw, 'server')
+  return {
+    resource: text(value['resource'], 'server.resource'),
+    issuers: texts(value['issuers'], 'server.issuers'),
+    mounted: flag(value['mounted'], 'server.mounted'),
+    ...(value['activity'] === undefined ? {} : { activity: flag(value['activity'], 'server.activity') }),
+    ...(value['keySession'] === undefined ? {} : { keySession: text(value['keySession'], 'server.keySession') }),
+    ...(value['webKeys'] === undefined ? {} : { webKeys: flag(value['webKeys'], 'server.webKeys') }),
+    ...(value['provider'] === undefined ? {} : { provider: text(value['provider'], 'server.provider') }),
+    ...(value['scopeDescriptions'] === '/_scope_descriptions' ? { scopeDescriptions: '/_scope_descriptions' } : {}),
+    ...(value['scopes'] === undefined ? {} : { scopes: texts(value['scopes'], 'server.scopes') }),
+  }
+}
+
 export interface UIConfig {
+  server?: ServerConfig
   version: number
   /** What the application is called. */
   name: string
@@ -304,6 +332,7 @@ export function parseConfig(source: string): UIConfig {
   return {
     version,
     name: text(o['name'], 'name'),
+    ...(o['server'] === undefined ? {} : { server: server(o['server']) }),
     ...(o['release'] === undefined ? {} : { release: release(o['release']) }),
     user: user(o['user'], 'user'),
     breakpoint: width(o['breakpoint'], 'breakpoint'),

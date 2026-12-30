@@ -46,11 +46,11 @@ func TestAClientCreatedThroughTheAPIIsPresentedAsMadeByItself_Spec_MCPauthsec19(
 		}
 	}
 	body := consentPage(t, m, made(z0.KindPerson, map[string]any{"source": sourceStatic}, cb))
-	if !strings.Contains(body, `id="self_registered"`) || strings.Contains(body, `id="local_only"`) {
+	if !strings.Contains(body, `id="api_registered"`) || strings.Contains(body, `id="local_only"`) {
 		t.Errorf("a client of a person with a web redirect address: %s", body)
 	}
 	body = consentPage(t, m, made(z0.KindPerson, map[string]any{"source": sourceStatic}, "http://127.0.0.1/cb"), "redirect_uri", "http://127.0.0.1:5000/cb")
-	if !strings.Contains(body, `id="self_registered"`) || !strings.Contains(body, `id="local_only"`) || !strings.Contains(body, "Another program on this device") {
+	if !strings.Contains(body, `id="api_registered"`) || !strings.Contains(body, `id="local_only"`) || !strings.Contains(body, "Another program on this device") {
 		t.Errorf("a client of a person with only a loopback redirect address: %s", body)
 	}
 	operator := newClient(t, pool, func(o *cOpts) { o.redirects = []string{"http://127.0.0.1/cb"} })

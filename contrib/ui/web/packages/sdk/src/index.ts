@@ -51,3 +51,4 @@ export {
 } from './problem.ts'
 export { type Conflict, type Failure, type Rejected, type Result, type StepUp, type Success, type Unauthorized, wasNotDone } from './result.ts'
 export { type Transport, type TransportOptions, ForeignHrefError, createTransport, resolveHref } from './transport.ts'
+export { type ScopeDescription, scopeDescriptions } from './scopes.ts'

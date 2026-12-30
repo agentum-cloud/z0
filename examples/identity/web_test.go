@@ -28,10 +28,17 @@ import (
 
 // webRules is the rows the browser tests need beside the example's and the modules': a note opens, and is made, after a sign-in of the last ten minutes only, the list
 // of a person's consents after one with a second factor, and every person may do to an account and to a stopped run what an administrator does.
-func webRules(but ...string) []byte {
+func webRules(integrator string, but ...string) []byte {
 	// the allow row beside each: a read is answered with the challenge when the request alone decides it, not a field of the record
 	var out []string
 	for resource, rows := range map[string]string{
+		// Exercise pending and active with one test key. Renaming it changes the
+		// decision and the version so an earlier confirmation must be rejected.
+		"api_key": `[{"key":"wait-for-rename","when":{"all":[{"field":"$request.action","eq":"activate"},{"field":"$old.name","eq":"Waiting for review"}]},"then":{"effect":"deny"}}]`,
+		// The test integrator can inspect clients and register public assistants.
+		// This fixture adds no right to edit them.
+		"oauth_client": `[{"key":"integration-read","when":{"all":[{"field":"$actor.id","eq":"` + integrator + `"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}},
+			{"key":"integration-create","when":{"all":[{"field":"$actor.id","eq":"` + integrator + `"},{"field":"$request.kind","eq":"person"},{"field":"$request.token","eq":"session"},{"field":"$request.action","eq":"create"},{"field":"trusted","eq":false},{"field":"kind_ceiling","eq":"agent"},{"field":"pkce_required","eq":true}]},"then":{"effect":"allow"}}]`,
 		"note": `[{"key":"recent-sign-in","when":{"all":[{"field":"$request.action","in":["get","create"]},{"field":"$request.auth_age","gt":600}]},"then":{"effect":"deny"}},
 			{"key":"persons-open","when":{"all":[{"field":"$request.action","eq":"get"},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}]`,
 		"oauth_grant": `[{"key":"second-factor","when":{"all":[{"field":"$request.action","eq":"list"},{"field":"$request.amr","lacks":"mfa"}]},"then":{"effect":"deny"}},
@@ -93,7 +100,14 @@ func webApp(t *testing.T, moved bool, but ...string) string {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
-	ownerPuts(t, app, pool, rules, webRules(but...))
+	var developer string
+	if err := pool.QueryRow(t.Context(), `WITH d AS (
+	 INSERT INTO users (id, version, created_at, updated_at, email, email_verified_at, person)
+	 VALUES (gen_random_uuid(),1,now(),now(),'integrator@example.com',now(),true) RETURNING id)
+	 INSERT INTO password (user_id,hash,changed_at) SELECT id,$1,now() FROM d RETURNING user_id::text`, userHash).Scan(&developer); err != nil {
+		t.Fatal(err)
+	}
+	ownerPuts(t, app, pool, rules, webRules(developer, but...))
 	// the client that people join through, and applications that ask for more than who the person is, for the page of the consent: all are the deploy's own,
 	// which no request makes
 	if _, err := pool.Exec(t.Context(), `INSERT INTO oauth_clients (id, version, created_at, updated_at, client_id, source, name, redirect_uris, allowed_scopes, kind_ceiling, signup_mode,

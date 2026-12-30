@@ -26,7 +26,7 @@ const (
 	accountPath   = "/account"
 	accountRevoke = "/account/revoke"
 	accountEnd    = "/account/end"
-	maxApps       = 100 // ponytail: no paging; a person with 100 connected applications is the case to page
+	maxApps       = 100 // visible grants on the account page
 )
 
 // signInFirst is what a page of the account says to a browser with no session. Its login leads back to the page that was asked, or, after a form that
@@ -74,48 +74,81 @@ const grantsSQL = `SELECT oauth_grants.id::text, oauth_grants.client_id, coalesc
 		oauth_grants.scopes, oauth_grants.consent_kind, oauth_grants.created_at, max(greatest(t.created_at, t.used_at))
 	FROM oauth_grants LEFT JOIN token t ON t.grant_id = oauth_grants.id AND t.kind IN ('access', 'refresh')
 	WHERE oauth_grants.actor_id = $1 AND oauth_grants.revoked_at IS NULL AND oauth_grants.deleted_at IS NULL AND NOT ` + grantStale + `
-	GROUP BY oauth_grants.id ORDER BY oauth_grants.created_at DESC LIMIT $2`
+	  AND ($3::timestamptz IS NULL OR (oauth_grants.created_at, oauth_grants.id) < ($3, $4::uuid))
+	GROUP BY oauth_grants.id ORDER BY oauth_grants.created_at DESC, oauth_grants.id DESC LIMIT $2`
 
 // clientNameSQL is the name and warning of a live client, read raw.
 const clientNameSQL = `SELECT coalesce(name, ''), NOT coalesce((source='static' OR (source='api' AND created_kind='person' AND created_via IS NULL AND ` + ownerIs + `c.created_by))),false) FROM oauth_clients c WHERE id = $1 AND deleted_at IS NULL`
+
+type grantCandidate struct {
+	app
+	edge string
+}
+
+// Read the batch before asking about its rows. The questions need the same connection and snapshot.
+func grantBatch(ctx context.Context, tx pgx.Tx, actor string, after *grantCandidate) ([]grantCandidate, error) {
+	var at *time.Time
+	var id *string
+	if after != nil {
+		at, id = &after.GrantedAt, &after.ID
+	}
+	rows, err := tx.Query(ctx, grantsSQL, actor, maxApps, at, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var batch []grantCandidate
+	for rows.Next() {
+		var a grantCandidate
+		var scopes string
+		if err = rows.Scan(&a.ID, &a.ClientID, &a.edge, &a.Resource, &scopes, &a.ConsentKind, &a.GrantedAt, &a.LastUsedAt); err != nil {
+			return nil, err
+		}
+		a.Scopes = strings.Fields(scopes)
+		batch = append(batch, a)
+	}
+	return batch, rows.Err()
+}
 
 // grantsOf lists, in tx (a read-only transaction: the page writes nothing), the grants of who the rows let them get, newest first, one row for each client
 // and resource (a unique index allows one live grant for each pair). The candidates are the person's own (a narrowing, never a grant of another), each kept
 // when the get of that grant is allowed; the client's name and warning are shown when the get of the client the edge names is allowed, every question and read
 // on tx, at its one snapshot (Law: OwnLists.person_list_exact, OwnLists.join_iff). The get must show the fields the page uses.
-func (m *Identity) grantsOf(ctx context.Context, tx pgx.Tx, who z0.Principal) ([]app, error) {
-	rows, err := tx.Query(ctx, grantsSQL, who.Actor, maxApps)
-	if err != nil {
-		return nil, err
-	}
-	var apps []app
-	var edges []string
-	for rows.Next() {
-		var a app
-		var scopes, edge string
-		if err = rows.Scan(&a.ID, &a.ClientID, &edge, &a.Resource, &scopes, &a.ConsentKind, &a.GrantedAt, &a.LastUsedAt); err != nil {
-			return nil, err
-		}
-		a.Scopes = strings.Fields(scopes)
-		apps, edges = append(apps, a), append(edges, edge)
-	}
-	if rows.Close(); rows.Err() != nil {
-		return nil, rows.Err()
-	}
+// Count only visible grants toward maxApps. A further visible grant is the only evidence the page may give of more.
+func (m *Identity) grantsOf(ctx context.Context, tx pgx.Tx, who z0.Principal) ([]app, bool, error) {
 	out := []app{}
-	for i, a := range apps {
-		if !m.shows(ctx, tx, who, "oauth_grant", a.ID, "client_id", "audience", "scopes", "consent_kind", "created_at", "oauth_client_id") {
-			continue
+	var after *grantCandidate
+	for {
+		batch, err := grantBatch(ctx, tx, who.Actor, after)
+		if err != nil {
+			return nil, false, err
 		}
-		if edges[i] != "" && m.shows(ctx, tx, who, "oauth_client", edges[i], "name") {
-			if e := tx.QueryRow(ctx, clientNameSQL, edges[i]).Scan(&a.Name, &a.Unknown); e != nil && !errors.Is(e, pgx.ErrNoRows) { // an error of the read fails the page
-				return nil, e
+		for _, candidate := range batch {
+			a := candidate.app
+			get := z0.Request{Resource: "oauth_grant", Op: z0.OpGet, Old: map[string]any{"id": a.ID},
+				RequireFields: []string{"client_id", "audience", "scopes", "consent_kind", "created_at", "oauth_client_id"}}
+			if err := m.askIn(ctx, tx, get, who); err != nil {
+				if errors.Is(err, z0.ErrForbidden) {
+					continue
+				}
+				return nil, false, err // an incomplete read must never look like an empty list
 			}
+			if len(out) == maxApps {
+				return out, true, nil
+			}
+			if candidate.edge != "" && m.shows(ctx, tx, who, "oauth_client", candidate.edge, "name") {
+				if e := tx.QueryRow(ctx, clientNameSQL, candidate.edge).Scan(&a.Name, &a.Unknown); e != nil && !errors.Is(e, pgx.ErrNoRows) { // an error of the read fails the page
+					return nil, false, e
+				}
+			}
+			a.CanEnd = m.shows(ctx, tx, who, "oauth_grant", a.ID, "actor_id") && m.askIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpDelete, Old: map[string]any{"id": a.ID}}, who) == nil
+			out = append(out, a)
 		}
-		a.CanEnd = m.shows(ctx, tx, who, "oauth_grant", a.ID, "actor_id") && m.askIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpDelete, Old: map[string]any{"id": a.ID}}, who) == nil
-		out = append(out, a)
+		if len(batch) < maxApps {
+			return out, false, nil
+		}
+		after = &batch[len(batch)-1]
 	}
-	return out, nil
 }
 
 // withdrawGrant ends the grant id of a person with every token hanging on it, in ONE transaction (a redemption or a refresh racing it conflicts and runs
@@ -177,13 +210,6 @@ func endGrants(tx z0.Tx, conds ...z0.Filter) (int, error) {
 	return tx.DeleteWhere("oauth_grant", conds...)
 }
 
-// mayManage is the question about the person's own grants (the connected applications): may who list them (op list, no grant) or end this one
-// (op delete, the grant as stored)? The rows of oauth_grant answer, with the closed reading: a refusal and an error both answer no. An
-// application with no rule for the grants is closed. It must be asked from the goroutine of the request, whose context is the application's.
-func (m *Identity) mayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) bool {
-	return m.permits(ctx, z0.Request{Resource: "oauth_grant", Op: op, Old: grant}, who, "a person's grants")
-}
-
 // permits puts req to the rows (m.allowed): true for an allow, false for a refusal and for an error, which is logged.
 func (m *Identity) permits(ctx context.Context, req z0.Request, who z0.Principal, what string) bool {
 	return answered(m.allowed(ctx, req, who), what)
@@ -208,20 +234,23 @@ func answered(err error, what string) bool {
 // takes no return, and the setting up ends on this page again.
 type accountPage struct {
 	connections
-	CSRF, Email   string
-	Factor        bool // a second factor is on: the person has recovery codes, or can make some
-	Authenticator bool // it is, or one of them is, the authenticator
-	CodesLeft     int
-	SetsUp        bool
-	PasswordHref  string
-	Apps          []app
-	AppsShut      bool // the rows do not let the person see them
-	Sessions      []sessionView
-	Notice        string
-	Passkeys      []passkeyView
-	PasskeysShut  bool   // as AppsShut
-	Makes         bool   // a passkey can be made at these pages ([Identity.passkeysHere])
-	Accepted      string // what the browser may tell the password manager ([acceptedPasskeys]), "" for nothing
+	CSRF, Email     string
+	Factor          bool // a second factor is on: the person has recovery codes, or can make some
+	Authenticator   bool // it is, or one of them is, the authenticator
+	CodesLeft       int
+	SetsUp          bool
+	PasswordHref    string
+	Apps            []app
+	MoreApps        bool
+	AppsShut        bool // the rows do not let the person see them
+	AppsUnavailable bool // the question could not be answered
+	Sessions        []sessionView
+	MoreSessions    bool
+	Notice          string
+	Passkeys        []passkeyView
+	PasskeysShut    bool   // as AppsShut
+	Makes           bool   // a passkey can be made at these pages ([Identity.passkeysHere])
+	Accepted        string // what the browser may tell the password manager ([acceptedPasskeys]), "" for nothing
 }
 
 // accountNotices are what the account says of what was just done, by the parameter notice.
@@ -242,25 +271,26 @@ type sessionView struct {
 	ID        string
 	Type      string // the record's kind: login (an API login) or browser (the cookie of the pages)
 	CreatedAt time.Time
+	LastUsed  time.Time
 	Current   bool // the session of this browser
 }
 
 // Browser says the session is of a browser at these pages, and not of a login by the API.
 func (v sessionView) Browser() bool { return v.Type == sessionBrowser }
 
-// sessionViews lists, in tx, the live sessions of actor, newest first: the records of `session` the page's one filter keeps
+// sessionViews lists, in tx, the live sessions of actor, this browser first, then newest first, with one extra to detect truncation: the records of `session` the page's one filter keeps
 // (identity.session_listed: not ended, not expired, and a browser session used within the idle limit in seconds, read now), raw, as the page's own
 // questions are.
 // Law: IdentityPredicates.live_family_listed
 func sessionViews(ctx context.Context, tx pgx.Tx, actor, current string, idle float64) ([]sessionView, error) {
-	rows, err := tx.Query(ctx, `SELECT s.id::text, s.kind, s.created_at FROM sessions s WHERE s.user_id = $1 AND identity.session_listed(s, $2)
-		ORDER BY s.created_at DESC, s.id LIMIT $3`, actor, idle, maxSessions)
+	rows, err := tx.Query(ctx, `SELECT s.id::text, s.kind, coalesce(s.auth_time, s.created_at), s.last_used_at FROM sessions s WHERE s.user_id = $1 AND identity.session_listed(s, $2)
+		ORDER BY s.id::text = $4 DESC, s.created_at DESC, s.id LIMIT $3`, actor, idle, maxSessions+1, current)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (sessionView, error) {
 		var v sessionView
-		err := row.Scan(&v.ID, &v.Type, &v.CreatedAt)
+		err := row.Scan(&v.ID, &v.Type, &v.CreatedAt, &v.LastUsed)
 		v.Current = strings.EqualFold(v.ID, current)
 		return v, err
 	})
@@ -300,7 +330,9 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 	who := m.who(bs)
 	// the rows of oauth_grant say who sees the apps. A person they refuse still has a password and a second factor to look after (the row may be the one
 	// that asks for the factor), so the page leaves the apps out; to another kind it stays closed whole
-	shut := !m.mayManage(ctx, who, z0.OpList, nil)
+	list := z0.Request{Resource: "oauth_grant", Op: z0.OpList}
+	listErr := m.allowed(ctx, list, who)
+	shut := !answered(listErr, "a person's grants")
 	if shut && who.Kind != z0.KindPerson {
 		m.errorPage(w, http.StatusForbidden, "the rules of this application do not let you see your connected applications")
 		return
@@ -320,14 +352,22 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 		if pg.connections, e = m.connectionsOf(ctx, tx, who); e != nil {
 			return e
 		}
-		pg.AppsShut = shut || !m.permitsIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpList}, who, "a person's grants")
+		check := listErr
+		if !shut {
+			check = m.askIn(ctx, tx, list, who)
+			pg.AppsShut = !answered(check, "a person's grants")
+		}
+		pg.AppsUnavailable = check != nil && !errors.Is(check, z0.ErrForbidden)
 		if !pg.AppsShut {
-			if pg.Apps, e = m.grantsOf(ctx, tx, who); e != nil {
+			if pg.Apps, pg.MoreApps, e = m.grantsOf(ctx, tx, who); e != nil {
 				return e
 			}
 		}
 		if pg.Sessions, e = sessionViews(ctx, tx, bs.actor, family, m.idle(ctx)); e != nil {
 			return e
+		}
+		if pg.MoreSessions = len(pg.Sessions) > maxSessions; pg.MoreSessions {
+			pg.Sessions = pg.Sessions[:maxSessions]
 		}
 		if pg.Passkeys, pg.PasskeysShut, e = m.passkeysOf(ctx, tx, who); e != nil {
 			return e

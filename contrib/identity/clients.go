@@ -110,9 +110,28 @@ func admitted(ctx context.Context, q queryer, clientID string, modes ...string) 
 // must let the actor of the delete end them, so a person who deletes a client needs a row for that.
 type OAuthClient struct {
 	z0.Schema
+	issuer   string
+	describe func(context.Context, z0.Principal, func(string, string, string))
 	declared func() []string // the scopes the application declares, known once it has opened (set by the module's Resources); nil: the Hook does not check them, issuance still does
 	scopeLen int             // as Token's: a registration that asks no scope holds every declared one
 	algs     []string        // the algorithms the module signs with (set by Resources); nil: the Hook does not check id_token_alg
+}
+
+// OAuthProvider reports the public issuer and its supported scopes after the application binds.
+// A hand-listed schema without its provider carries no metadata.
+func (o OAuthClient) OAuthProvider() (string, []string) {
+	if o.declared == nil || o.issuer == "" {
+		return "", nil
+	}
+	return o.issuer, o.declared()
+}
+
+// OAuthScopeDescriptions gives the signed-in viewer the code, label and
+// optional description of each supported scope. A missing label leaves the code.
+func (o OAuthClient) OAuthScopeDescriptions(ctx context.Context, yield func(code, label, description string)) {
+	if p, ok := z0.PrincipalFrom(ctx); ok && o.describe != nil && o.issuer != "" {
+		o.describe(ctx, p, yield)
+	}
 }
 
 // Fields of a client: kind_ceiling is the most a token issued to it may be (person, agent or service, never system or unknown).
@@ -495,8 +514,8 @@ type client struct {
 	postLogout                        []string // where a logout the client asked for may return to
 	scopes                            []string
 	pkce, trusted                     bool
-	idAlg                             string  // the algorithm of its ID tokens; empty is RS256
-	shown                             *string // the mark that the page of the consent carried (shownMark), for the write of the yes to it; nil: there was no page
+	idAlg                             string // the algorithm of its ID tokens; empty is RS256
+
 }
 
 // clientSQL reads a client with its live secret row, if it has one (the unique live client of the row gives at most one): the current digest, and

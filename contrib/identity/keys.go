@@ -25,7 +25,8 @@ import (
 // api_keys_minter_check holds them to the list stored with its token, of the release that issued it).
 type APIKey struct {
 	z0.Schema
-	ttl *z0.Setting[time.Duration] // identity.api_key.max_ttl (Identity.Resources gives it the module's setting; a hand-listed APIKey has the default)
+	issuer *Identity
+	ttl    *z0.Setting[time.Duration] // identity.api_key.max_ttl (Identity.Resources gives it the module's setting; a hand-listed APIKey has the default)
 }
 
 // Actor: the id of a key is the Via of an agent's token, so a create names none.

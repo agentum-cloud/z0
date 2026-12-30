@@ -7,6 +7,7 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"runtime"
 	"slices"
@@ -30,6 +31,7 @@ import (
 // actor (a Principal's Actor or Via): z0 draws every id of it, and a create that names one answers 400 invalid_id (only a [Do]'s own write may
 // name it), so no record of another resource can borrow an actor's id, a method Scopes() []string declares scope names no operation of it names (one word of
 // at most 255 bytes each, of printable ASCII with no `"` or `\`), which a `$request.scopes` cell may test and the scope check knows,
+// an optional ScopeDescriptions() map[string]string describes those extra names,
 // a method NoRestore() bool that returns true declares a resource whose deleted record never comes back (a revoked credential): it has no
 // restore operation, route, scope or /mcp reach, and no row of a permission table can give one, and
 // a method Actions() []Action names the steps of its Enum fields (see [Action]).
@@ -253,6 +255,17 @@ func resourceOf(s Interface) (model.Resource, where, error) {
 			r.Scopes = append(r.Scopes, sc)
 		}
 	}
+	if d, ok := v.(interface{ ScopeDescriptions() map[string]string }); ok {
+		r.ScopeDescriptions = maps.Clone(d.ScopeDescriptions())
+		for _, code := range slices.Sorted(maps.Keys(r.ScopeDescriptions)) {
+			switch {
+			case !slices.Contains(r.Scopes, code):
+				errs = append(errs, w.at("", fmt.Sprintf("resource %q: ScopeDescriptions(): %q must be an extra name declared by Scopes()", r.Name, code)))
+			case !validScopeDescription(r.ScopeDescriptions[code]):
+				errs = append(errs, w.at("", fmt.Sprintf("resource %q: scope %q: %s", r.Name, code, scopeDescriptionProblem)))
+			}
+		}
+	}
 	marks(v, &r)
 	ms, merrs := actions(v, r.Name, w)
 	r.Actions, errs = ms, append(errs, merrs...)
@@ -361,6 +374,7 @@ var optionalMethods = []struct {
 	{"NoRestore", "NoRestore() bool", hasMethod[interface{ NoRestore() bool }]},
 	{"Private", "Private is internal to z0, remove Private() and migrate to an ordinary resource", hasMethod[interface{ Private() platform.Private }]},
 	{"Comment", "Comment() string", hasMethod[interface{ Comment() string }]},
+	{"ScopeDescriptions", "ScopeDescriptions() map[string]string", hasMethod[interface{ ScopeDescriptions() map[string]string }]},
 	{"Scopes", "Scopes() []string", hasMethod[interface{ Scopes() []string }]},
 	{"Actions", "Actions() []z0.Action", hasMethod[interface{ Actions() []Action }]},
 	{"Hook", "Hook() z0.Hook", hasMethod[interface{ Hook() Hook }]},

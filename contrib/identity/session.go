@@ -143,7 +143,16 @@ func offlineConsented(g grant) bool { return slices.Contains(g.scopes, "offline_
 
 // insertPair writes the two rows in tx. aud is what the access token names.
 func (m *Identity) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []string) (pair, error) {
+	return m.insertTokens(ctx, tx, g, aud, false)
+}
+
+func (m *Identity) insertTokens(ctx context.Context, tx pgx.Tx, g grant, aud []string, confirmation bool) (pair, error) {
 	ttl := m.capped(ctx, m.accessTTL(ctx), g.public, m.life.publicAccess) // read once: the row and expires_in agree
+	// Law: Review.bounded
+	// No refresh credential survives an interrupted confirmation.
+	if confirmation {
+		ttl = min(ttl, time.Minute)
+	}
 	acc, accD := newToken(prefixAccess)
 	accScopes := g.scopes
 	if g.narrowed != nil {
@@ -160,8 +169,8 @@ func (m *Identity) insertPair(ctx context.Context, tx pgx.Tx, g grant, aud []str
 	if err != nil {
 		return pair{}, err
 	}
-	// A client's token comes with a refresh token only when the grant holds offline_access (RFC 9700 4.14.2, OIDC Core 11); a login's always does.
-	if g.client != "" && !offlineConsented(g) {
+	// A client's token comes with a refresh token only when the grant holds offline_access (RFC 9700 4.14.2, OIDC Core 11); an ordinary login's always does.
+	if confirmation || (g.client != "" && !offlineConsented(g)) {
 		return pair{access: acc, expiresIn: ttl, scopes: accScopes}, nil
 	}
 	ref, refD := newToken(prefixRefresh)
@@ -186,7 +195,11 @@ func (m *Identity) audiences() []string { return []string{m.cfg.Resource, m.cfg.
 // factor) or [errUnverified] (an address not verified). hash is the stored hash a password login checked ([Identity.issueLogin] reads it again),
 // "" for none.
 func (m *Identity) loginPair(ctx context.Context, actor, hash, amr string) (p pair, err error) {
-	write := m.pairWriter(newUUID(), &p)
+	return m.loginTokens(ctx, actor, hash, amr, false)
+}
+
+func (m *Identity) loginTokens(ctx context.Context, actor, hash, amr string, confirmation bool) (p pair, err error) {
+	write := m.loginWriter(newUUID(), &p, confirmation)
 	var challenge, enrol string
 	ttl := m.acct.loginTTL.Get(ctx) // once: the row and the answer say the same
 	err = z0.Do(ctx, z0.AsHandler(m.self), func(dtx z0.Tx) (e error) {
@@ -251,6 +264,10 @@ func (m *Identity) issueLogin(dtx z0.Tx, user, hash string, amr []string, ttl ti
 //
 // Law: SessionRecord.record_only_by_issue
 func (m *Identity) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string, amr []string) error {
+	return m.loginWriter(fam, p, false)
+}
+
+func (m *Identity) loginWriter(fam string, p *pair, confirmation bool) func(z0.Tx, string, []string) error {
 	return func(dtx z0.Tx, actor string, amr []string) (e error) {
 		ctx, tx := dtx.Context(), platform.SQL(dtx)
 		if e = m.askSession(ctx, tx, personAsk(actor, amr)); e != nil {
@@ -260,7 +277,7 @@ func (m *Identity) pairWriter(fam string, p *pair) func(dtx z0.Tx, actor string,
 			return e
 		}
 		g := grant{family: fam, session: fam, actor: actor, scopes: m.opt.scopes, aud: m.audiences(), amr: amr, kind: string(z0.KindPerson)}
-		*p, e = m.insertPair(ctx, tx, g, g.aud)
+		*p, e = m.insertTokens(ctx, tx, g, g.aud, confirmation)
 		return e
 	}
 }

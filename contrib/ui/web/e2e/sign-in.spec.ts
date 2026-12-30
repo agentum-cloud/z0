@@ -373,14 +373,19 @@ for (const scheme of ['light', 'dark'] as const) {
   test.describe(scheme, () => {
     test.use({ colorScheme: scheme })
     for (const { name, show } of PAGES) {
-      test(`the page ${name} has no fault axe finds, and holds on a narrow phone and at 200 % zoom`, async ({ page, watch }) => {
-        await show(page, watch)
-        const { violations } = await new AxeBuilder({ page }).analyze()
-        expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => `${node.html} ${node.failureSummary ?? ''}`).join(' | ')}`)).toEqual([])
-        for (const size of [{ width: 1280, height: 720 }, { width: 320, height: 640 }, { width: 640, height: 400 }]) {
-          await page.setViewportSize(size)
-          await expect.poll(() => geometry(page), { message: `in ${String(size.width)}px` }).toEqual([])
-        }
+      test.describe(() => {
+        // The access review creates a grant. Keep it out of the app where the second-factor test expects an empty list.
+        const accountURL = process.env['Z0_ACCOUNT_URL']
+        if (name === 'account-with-an-app' && accountURL !== undefined) test.use({ baseURL: accountURL })
+        test(`the page ${name} has no fault axe finds, and holds on a narrow phone and at 200 % zoom`, async ({ page, watch }) => {
+          await show(page, watch)
+          const { violations } = await new AxeBuilder({ page }).analyze()
+          expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => `${node.html} ${node.failureSummary ?? ''}`).join(' | ')}`)).toEqual([])
+          for (const size of [{ width: 1280, height: 720 }, { width: 320, height: 640 }, { width: 640, height: 400 }]) {
+            await page.setViewportSize(size)
+            await expect.poll(() => geometry(page), { message: `in ${String(size.width)}px` }).toEqual([])
+          }
+        })
       })
     }
   })

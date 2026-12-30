@@ -497,7 +497,8 @@ export const PAGES: readonly SignInPage[] = [
       await page.goto(application('assistant', 'openid notes:list notes:read notes:create notes:patch sessions:list'))
       await password(page, await person(page))
       await heading(page, 'Allow access?')
-      await expect(page.getByRole('listitem').filter({ hasText: /^read your notes$/ })).toBeVisible()
+      await expect(page.getByRole('listitem').filter({ hasText: /^List notes$/ })).toBeVisible()
+      await expect(page.getByRole('listitem').filter({ hasText: /^View note$/ })).toBeVisible()
     },
   },
   {
@@ -652,8 +653,11 @@ export const PAGES: readonly SignInPage[] = [
       await gone
       await expect(async () => {
         await page.goto('/account')
-        await expect(page.getByRole('button', { name: 'Disconnect Notes' })).toBeVisible({ timeout: 2000 })
+        await expect(page.locator('#apps summary bdi')).toHaveText('notes', { timeout: 2000 })
       }).toPass() // (the page of the failed address may still be on its way)
+      await expect(page.locator('#apps')).toContainText('Application name unavailable')
+      await page.locator('#apps summary').click()
+      await expect(page.getByRole('button', { name: /^Disconnect notes at / })).toBeVisible()
     },
   },
   {

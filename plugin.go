@@ -165,7 +165,13 @@ type Plugin struct {
 
 // Host is what the app gives a plugin when it opens ([Plugin].Bind). Fields may be added.
 type Host struct {
-	pool *pgxpool.Pool
+	pool        *pgxpool.Pool
+	definitions map[string]platform.ScopeDefinition
+	// Resource and AuthorizationServers are the public audience and issuers from WithAuth.
+	// MCPDisabled records WithoutMCP. A mounted route does not imply network reachability.
+	Resource             string
+	AuthorizationServers []string
+	MCPDisabled          bool
 	// Scopes are the names of all scopes of the app, sorted: those [Scopes] gives for its schemas and its options, so the resources and the routes of
 	// every plugin are in it, whatever the order the plugins are listed in.
 	Scopes []string
@@ -395,6 +401,7 @@ type pluginBind struct {
 }
 
 func init() {
+	platform.ScopeDefinitions = func(host any) map[string]platform.ScopeDefinition { return host.(Host).definitions }
 	platform.Trail = func(plugin Option, check func(Host, []Interface) ([]string, error)) Option {
 		return func(c *config) { plugin(c); c.trail = check }
 	}
@@ -417,8 +424,16 @@ func (c config) bind(pool *pgxpool.Pool, rs []model.Resource) error {
 	for _, n := range notes {
 		slog.Warn(n)
 	}
+	definitions, err := c.scopeDefinitions(rs)
+	if err != nil {
+		return err
+	}
 	for _, b := range c.binds {
-		if err := b.f(Host{pool: pool, Scopes: c.scopeNames(rs), Schemas: slices.Clone(c.served)}); err != nil {
+		host := Host{pool: pool, definitions: definitions, Scopes: c.scopeNames(rs), Schemas: slices.Clone(c.served), MCPDisabled: c.noMCP}
+		if c.auth != nil {
+			host.Resource, host.AuthorizationServers = c.auth.resource, slices.Clone(c.auth.issuers)
+		}
+		if err := b.f(host); err != nil {
 			return fmt.Errorf("the plugin %s: %w", b.name, err)
 		}
 	}
@@ -462,4 +477,56 @@ func embeds(a, t reflect.Type, seen map[reflect.Type]bool) bool {
 		}
 	}
 	return false
+}
+
+// A catalogue requested without any authored text needs no ownership check.
+func (c config) validateScopeDescriptions(rs []model.Resource) error {
+	for _, r := range rs {
+		if len(r.ScopeDescriptions) > 0 || slices.ContainsFunc(r.Actions, func(a model.Action) bool { return a.ScopeDescription != "" }) {
+			_, err := c.scopeDefinitions(rs)
+			return err
+		}
+	}
+	return nil
+}
+
+// scopeDefinitions counts all owners before the scope list is compacted. A shared
+// code without explicit text remains usable, with the code alone as its label.
+func (c config) scopeDefinitions(rs []model.Resource) (map[string]platform.ScopeDefinition, error) {
+	defs := map[string]platform.ScopeDefinition{}
+	owners := map[string][]string{}
+	described := map[string]bool{}
+	add := func(code, owner string, d platform.ScopeDefinition) {
+		owners[code] = append(owners[code], owner)
+		if d.Description != "" {
+			described[code] = true
+		}
+		if len(owners[code]) == 1 && d.Resource != "" {
+			defs[code] = d
+		} else {
+			delete(defs, code)
+		}
+	}
+	for _, r := range rs {
+		for _, o := range model.Catalogue(r) {
+			d := platform.ScopeDefinition{Resource: r.Name, Plural: r.Plural, Operation: o.Name}
+			if o.Action != nil {
+				d.Description = o.Action.ScopeDescription
+			}
+			add(o.Scope, o.Key(r), d)
+		}
+		for _, code := range r.Scopes {
+			add(code, r.Name+".Scopes", platform.ScopeDefinition{Resource: r.Name, Description: r.ScopeDescriptions[code]})
+		}
+	}
+	for _, o := range c.routeOperations(rs) {
+		add(o.Scope, "route "+o.ID, platform.ScopeDefinition{})
+	}
+	for _, code := range slices.Sorted(maps.Keys(described)) {
+		if names := owners[code]; len(names) > 1 {
+			slices.Sort(names)
+			return nil, fmt.Errorf("scope %q has an ambiguous description, declared by %s", code, strings.Join(names, ", "))
+		}
+	}
+	return defs, nil
 }

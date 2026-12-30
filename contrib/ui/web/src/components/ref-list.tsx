@@ -6,7 +6,7 @@ import { t } from '../i18n'
 import { useLater } from '../lib/use-later'
 import { useHypermedia } from '../logic/client'
 import { idOf, isBlank, textOfName, titleField } from '../logic/fields'
-import { unreachable } from '../logic/load'
+import { displayProblem, unreachable } from '../logic/load'
 import { nameOfReference, namesOf } from '../logic/names'
 import { wayOut } from '../logic/problem'
 import type { Hypermedia, Listing, Problem, RefOptions, Result } from '../sdk'
@@ -33,7 +33,7 @@ function searchOf({ fields, controls }: Listing): string | undefined {
 
 /** The choices of one page. Their names go to the memory of the page, so that the chip of the filter has the name of what is chosen here at once. */
 function choicesOf(hm: Hypermedia, href: string, result: Result<Listing> | undefined): Found {
-  if (result?.ok !== true) return { options: [], problem: result?.problem ?? unreachable() }
+  if (result?.ok !== true) return { options: [], problem: result === undefined ? unreachable() : displayProblem(result) }
   const { items, fields, more } = result.data
   const records = items.flatMap((item) => {
     const id = idOf(item)

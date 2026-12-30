@@ -155,7 +155,7 @@ func TestAPersonSignsInThroughAnApplicationThatAnOwnerMade(t *testing.T) {
 			a = b.signs(t, b.asks(t, phone, phoneCB, "openid"), email)
 		}
 		page, a := b.consents(t, a)
-		for _, says := range []string{"<b>Phone</b> asks to sign you in.", `id="added_here"`, "<li>know who you are</li>", "phone.example.com"} {
+		for _, says := range []string{"You are signed in as <bdi>" + email + "</bdi>.", "<b>Phone</b> asks to sign you in.", `id="added_here"`, "<li>know who you are</li>", "phone.example.com"} {
 			if !strings.Contains(page.body, says) {
 				t.Errorf("%s: the page of the consent lacks %q: %s", mode, says, page.body)
 			}
@@ -190,8 +190,14 @@ type (
 	Layoff struct{ z0.Schema }
 )
 
-func (Bill) Fields() []z0.Field   { return []z0.Field{z0.String("name").MaxLen(20)} }
-func (Bill) Actions() []z0.Action { return []z0.Action{z0.Act("mark_paid").Input("name")} }
+func (Bill) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(20)} }
+func (Bill) Actions() []z0.Action {
+	return []z0.Action{z0.Act("mark_paid").Input("name").ScopeDescription("Pay <i>now</i> {invoice}")}
+}
+func (Bill) Scopes() []string { return []string{"billing:audit"} }
+func (Bill) ScopeDescriptions() map[string]string {
+	return map[string]string{"billing:audit": "Review payments"}
+}
 func (Bill) Comment() string      { return "Bills <i>of</i> the shop" }
 func (Tally) Fields() []z0.Field  { return []z0.Field{z0.String("name").MaxLen(20)} }
 func (Tally) Comment() string     { return "One is made at night, for the day that was." }
@@ -213,18 +219,16 @@ func TestThePageOfTheConsentSaysTheScopesInWords(t *testing.T) {
 	_, plug := z0.WithPlugin(z0.Plugin{Name: "books", Schemas: []z0.Interface{Bill{}, Tally{}, Layoff{}}, Rules: platform.Of([]byte("[" + strings.Join(entries, ",") + "]"))})
 	r, _ := openApp(t, identity.NewDB(t, nil, ddl...), true, []string{tableOf("note", "", allowWhoMade)}, plug)
 	r.user(t, "ann@example.com")
-	const asked = "openid bills:list bills:read tallies:list bills:create bills:update bills:patch bills:delete bills:restore bills:erase bills:mark_paid notes:write layoffs:list"
+	const asked = "openid billing:audit bills:list bills:read tallies:list bills:create bills:update bills:patch bills:delete bills:restore bills:erase bills:mark_paid notes:write layoffs:list"
 	made := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Phone","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"`+asked+`"}`, 201, "")
 	b := (&pagesRig{tokRig: r}).tab()
 	page, a := b.consents(t, b.signs(t, b.asks(t, s(made, "client_id"), phoneCB, asked), "ann@example.com"))
 	if codeAt(a, phoneCB) == "" {
 		t.Fatalf("the yes gives no code: %d %s", a.code, a.body)
 	}
-	const bills = "your bills &lt;i&gt;of&lt;/i&gt; the shop"
-	// who the person is, then what is read, and last what changes something
-	want := []string{"know who you are (openid)", "read " + bills + " (bills:list bills:read)", "layoffs:list", "read your tallies (tallies:list)",
-		"create " + bills + " (bills:create)", "delete " + bills + " (bills:delete)", "erase " + bills + " for good (bills:erase)",
-		"use “Mark paid” on " + bills + " (bills:mark_paid)", "change " + bills + " (bills:patch bills:update)", "bring back " + bills + " that were deleted (bills:restore)", "notes:write"}
+	want := []string{"know who you are (openid)", "List bills (bills:list)", "View bill (bills:read)", "layoffs:list", "List tallies (tallies:list)",
+		"Review payments (billing:audit)", "Create bill (bills:create)", "Delete bill (bills:delete)", "Permanently delete bill (bills:erase)",
+		"Mark paid bill — Pay &lt;i&gt;now&lt;/i&gt; {invoice} (bills:mark_paid)", "Edit bill (bills:patch)", "Restore bill (bills:restore)", "Replace bill (bills:update)", "notes:write"}
 	// the words stand alone, and the exact names under them, folded away
 	words, exact, folded := strings.Cut(page.body, `<details id="exact"><summary>The exact names</summary>`)
 	exact, _, _ = strings.Cut(exact, "</details>")
@@ -252,7 +256,7 @@ func TestThePageOfTheConsentSaysTheScopesInWords(t *testing.T) {
 	const reaches = "The rules of localhost decide each request. They can allow an assistant more or less than you, including access to work by others."
 	tablet := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Tablet","redirect_uris":["`+phoneCB+`"],"allowed_scopes":"openid bills:read bills:list bills:read"}`, 201, "")
 	second, a := b.consents(t, b.asks(t, s(tablet, "client_id"), phoneCB, ""))
-	if codeAt(a, phoneCB) == "" || !strings.Contains(second.body, "<li>read "+bills+": <code>bills:list bills:read</code></li>") {
+	if codeAt(a, phoneCB) == "" || strings.Count(second.body, "<code>bills:read</code>") != 1 || !strings.Contains(second.body, "<li>List bills: <code>bills:list</code></li>") {
 		t.Errorf("a scope that stands twice: %d %s", a.code, second.body)
 	}
 	if !strings.Contains(page.body, reaches) || !strings.Contains(second.body, reaches) {
@@ -333,7 +337,7 @@ func TestAnApplicationThatMadeItselfKnownGetsNoConsent(t *testing.T) {
 		"a person": {`created_kind = 'person', created_via = NULL`, 303}} {
 		r.forgetGrants(t)
 		r.sql(t, `UPDATE oauth_clients SET created_by = $2, `+by.set+` WHERE client_id = $1`, s(made, "client_id"), r.idOf(t, "ann@example.com"))
-		if page, a = b.consents(t, b.asks(t, s(made, "client_id"), phoneCB, "openid")); !strings.Contains(page.body, `id="self_registered"`) || a.code != by.code {
+		if page, a = b.consents(t, b.asks(t, s(made, "client_id"), phoneCB, "openid")); !strings.Contains(page.body, `id="api_registered"`) || a.code != by.code {
 			t.Errorf("one that %s made: %d %s", what, a.code, page.body)
 		}
 	}
@@ -532,7 +536,7 @@ func TestStaffFindAssistantCommands(t *testing.T) {
 	made := r.call(t, "POST", "/oauth_clients", "owner", body, 201, "")
 	client := s(made, "client_id")
 	b.signs(t, b.asks(t, client, "http://127.0.0.1:51234/callback", ""), "staff@example.com")
-	if page := b.open(t, "/account").body; !strings.Contains(page, client) || !strings.Contains(page, "codex mcp add") || strings.Contains(page, "--oauth-resource") || !strings.Contains(page, "claude mcp login") {
+	if page := b.open(t, "/account").body; !strings.Contains(page, client) || !strings.Contains(page, "codex mcp add") || strings.Contains(page, "--oauth-resource") || !strings.Contains(page, "claude mcp login") || !strings.Contains(page, "opencode mcp auth") {
 		t.Errorf("no commands for %s", client)
 	}
 	path := "/oauth_clients/" + s(made, "id")
@@ -563,14 +567,32 @@ func TestStaffFindAssistantCommands(t *testing.T) {
 	if strings.Contains(b.open(t, "/account").body, s(phone, "client_id")) {
 		t.Error("a phone has no assistant command")
 	}
-	r.sql(t, `UPDATE oauth_clients SET deleted_at=now() WHERE client_id=$1`, client)
+	r.sql(t, `UPDATE oauth_clients SET allowed_scopes='openid offline_access' WHERE client_id=$1`, client)
+	if strings.Contains(b.open(t, "/account").body, client) {
+		t.Error("offered a command without an operation scope")
+	}
+	r.sql(t, `UPDATE oauth_clients SET allowed_scopes='decisions:list',deleted_at=now() WHERE client_id=$1`, client)
 	r.call(t, "GET", path, token, "", 404, "")
 	r.sql(t, `UPDATE oauth_clients SET deleted_at=NULL,source='dynamic' WHERE client_id=$1`, client)
 	r.call(t, "GET", path, token, "", 404, "")
 	if got := r.call(t, "GET", "/oauth_clients", token, "", 200, "")["items"].([]any); len(got) != 1 || got[0].(map[string]any)["client_id"] != phone["client_id"] {
 		t.Fatal(got)
 	}
-	if page := b.open(t, "/account").body; strings.Contains(page, client) || !strings.Contains(page, "No assistant is approved here yet. Ask an owner.") {
+	if page := b.open(t, "/account").body; strings.Contains(page, client) || !strings.Contains(page, "No setup instructions are available for this account. Ask an owner.") {
 		t.Error("registered client offered or no guidance")
+	}
+}
+
+func TestAccountWithoutMCPKeepsSessionsAndShowsNoCommands(t *testing.T) {
+	t.Parallel()
+	r, _ := freshApp(t, true, nil, z0.WithoutMCP())
+	p := &pagesRig{tokRig: r}
+	r.user(t, "desk@example.com")
+	b := p.tab()
+	made := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Desk","redirect_uris":["http://127.0.0.1/callback"],"signup_mode":"closed","allowed_scopes":"decisions:list"}`, 201, "")
+	b.signs(t, b.asks(t, s(made, "client_id"), "http://127.0.0.1:51234/callback", ""), "desk@example.com")
+	page := b.open(t, "/account")
+	if page.code != 200 || !strings.Contains(page.body, `id="mcp_off"`) || !strings.Contains(page.body, `id="sessions"`) || strings.Contains(page.body, "codex mcp add") {
+		t.Errorf("account with MCP disabled: %d", page.code)
 	}
 }

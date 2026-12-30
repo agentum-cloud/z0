@@ -192,7 +192,7 @@ func TestSharedAssistantConsent(t *testing.T) {
 			t.Error("wrong consent comparison for", user, scope)
 		}
 		if deny {
-			no := b.form(t, "/consent", url.Values{"request": {request}, "decision": {"deny"}})
+			no := b.form(t, "/consent", url.Values{"request": {request}, "decision": {"deny"}, "mark": {one(t, consentMark, page.body)}})
 			if !strings.Contains(no.to, "access_denied") {
 				t.Fatalf("decline %d", no.code)
 			}
@@ -354,7 +354,7 @@ func TestAccountUsesConfiguredPrefixAndVisibleClients(t *testing.T) {
 	}
 	setTable(t, p.srv.URL, "oauth_client", rowsTable("", moduleDeletesClients, moduleCreatesClients, identityReadsClients, `{"key":"list","when":{"field":"$request.action","eq":"list"},"then":{"effect":"allow"}}`))
 	body = page()
-	if strings.Contains(body, id) || strings.Contains(body, "Private desk") || !strings.Contains(body, "No assistant is approved here yet. Ask an owner.") || strings.Contains(body, "You may not see") {
+	if strings.Contains(body, id) || strings.Contains(body, "Private desk") || !strings.Contains(body, "No setup instructions are available for this account. Ask an owner.") || strings.Contains(body, "You may not see") {
 		t.Error("hidden client or missing guidance")
 	}
 }
@@ -426,4 +426,23 @@ func TestNewConsentCanCiteAnEarlierApproval(t *testing.T) {
 		t.Fatalf("status or attribution: %v %v", got["status"], got["created_kind"])
 	}
 	call(again, map[string]any{"href": "/decisions/" + d, "control": "activate", "input": input, "version": 1, "approval_request": request}, 200)
+}
+
+func TestAccountShowsPublicGuidesOnlyWhenRegistrationIsAdvertised(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"identity.client_metadata.enabled", "identity.registration.enabled"} {
+		t.Run(key, func(t *testing.T) {
+			p := newPagesRig(t, rigSpec{stored: map[string]string{key: "true"}})
+			p.user(t, "ann@example.com")
+			page := p.signedIn(t, "ann@example.com").open(t, "/account")
+			for _, want := range []string{"Connect by URL", "codex mcp add", "opencode mcp auth", "Claude on the web"} {
+				if page.code != 200 || !strings.Contains(page.body, want) {
+					t.Errorf("missing %q on account page %d", want, page.code)
+				}
+			}
+			if strings.Contains(page.body, "--oauth-client-id") || strings.Contains(page.body, "claude mcp add") != (key == "identity.registration.enabled") {
+				t.Error("command does not match provider advertisement")
+			}
+		})
+	}
 }

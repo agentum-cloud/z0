@@ -204,7 +204,7 @@ func (m *Identity) render(w http.ResponseWriter, status int, name string, data a
 // Page is what an application's own handler ([WithPageHandler]) finds with [PageFrom] to write the login page, the second-step page, the
 // enrolment page or the consent page. Its form posts to /login, /mfa, /mfa/enrol or /consent with the fields request (Request), csrf (CSRF),
 // and username and password, or challenge (Challenge) and code, or decision (approve or deny), and for the consent page kind (Kind, required: when the field is missing or the kind of the
-// consent has changed since the page was shown, the page is shown again and nothing is written) and mark (Mark, the same for a client that has changed); the consent page also offers a form that posts csrf to /logout.
+// consent has changed since the page was shown, the page is shown again and nothing is written) and mark (Mark, required for both decisions, bound to the request, session and client); the consent page also offers a form that posts csrf to /logout.
 // The values are plain text: the handler escapes them (html/template does). Failed says the last login was wrong. Status is the status to
 // write: 200, or 401 after a wrong login. Locked, with Failed, says the authenticator of the second factor is locked and only a recovery
 // code is taken. The security headers are already set; the handler adds nothing that loosens them.
@@ -241,7 +241,7 @@ type Page struct {
 	Failed           bool
 	Username         string // login, with Failed or Notice: the address the person typed, to show again
 	NoFactor         bool   // login: what the person asked for needs a second factor and they have none; a form that posts request and csrf alone to /mfa/enrol sets one up
-	Notice           string // login: what the person has just done (accepted an invitation, set a new password), in words, "" for nothing
+	Notice           string // consent: review a changed request or session. On login: what the person has just done (accepted an invitation, set a new password), in words, "" for nothing
 	NoticeLine       string // login, with Notice: what else there is to say, for those it is about: a line that opens NoticeMore, "" for nothing
 	NoticeMore       string
 	SignUp           string // login: the address of the page where a visitor makes an account, "" where the client they come through is not open ([WithPagesClient])
@@ -255,6 +255,7 @@ type Page struct {
 	Options          string   // login, mfa: the address ({Prefix}/login/passkey/options) a passkey ceremony asks its options of, with the body {} or {"challenge"}; "" where these pages offer no passkey
 	Secret, URI      string   // mfa_enrol: the new authenticator's secret in letters (base32), and its otpauth address
 	Locked           bool     // mfa: ask for a recovery code
+	Email            string   // consent: the signed-in account from the browser session
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
 	Held, Adding     string   // consent at this audience, and the additional scopes
 	Scopes, Audience []string // consent: what the scopes let, in words, and the addresses the token is for
@@ -263,12 +264,13 @@ type Page struct {
 	Reaches          bool     // consent: a scope of the application is among them, which lets the client at what the person can reach, what others made too
 	Lifetime         string   // consent: how long the consent and the tokens of it last, in words
 	Kind             string   // consent: the kind the page shows the consent at, posted back as the field kind (a form without it, or with another, shows the page again)
-	Mark             string   // consent: what the client was when the page was shown, posted back as the field mark: a form without it, or with another once its addresses or scopes have changed, shows the page again
+	Mark             string   // consent: opaque value to post unchanged as mark with either decision. A stale or missing value shows the page again
 	// consent: the host of a client that is an address (a Client ID Metadata Document: its identity, never its name), where the user is sent after the
 	// decision (the host of the redirect address, or its scheme for a private-use one), and whether the client registered itself (a registration, a document) or was made
 	// through the API by somebody who is no owner of the application
 	Host, RedirectHost string
 	SelfRegistered     bool
+	Unendorsed         bool // API registration without current owner endorsement
 	LocalOnly          bool // consent: every redirect address of the client is on the device of the user (loopback, private-use scheme)
 }
 

@@ -206,8 +206,20 @@ argon2id runs once for a request, before the transaction, whatever the retries o
 
 ### Making a key
 
-Use **API keys** in z0 UI to manage existing keys. To request a new one, use the API with the access token of a direct sign-in from the last 10 minutes.
-Permissions still apply. Signing in again in the browser gives the page a session, which cannot issue a key.
+In z0 UI, choose **API keys** and **Create API key**. Check the kind, scopes, audience and expiry before confirming.
+The web form starts with an editable expiry one day from opening. The API keeps its own defaults. Signing out leaves issued keys active.
+Activation requires visible terms. An explicit empty expiry means the key has no expiry. If the expiry is hidden, activation is unavailable.
+For a pending key, open its record and choose **Activate pending key**. If your application requires a separate approval, supply the approved request ID for that operation.
+An approval does not sign you in. The server checks the person, record version on activation, permissions and limits again.
+
+The built-in provider asks for your current password and, when required, an authenticator or recovery code. The dialog cannot confirm a passkey-only account.
+A browser cookie alone cannot issue a key. The server checks the browser account and session against the page you opened. Reload after signing in again, even as the same person.
+Confirmation uses a fresh direct login for this one operation. It has no refresh token and lasts at most one minute. The server attempts to end it immediately after the operation.
+
+The page never receives that login token. Close the dialog to discard the displayed secret. If you lose the response, inspect your keys and revoke an unwanted key before replacing it.
+Retrying the same request with the same idempotency key cannot recover the secret. OAuth assistant connections do not require a personal key.
+
+API callers continue to use the access token of a direct sign-in from the last 10 minutes.
 
 `POST /api_keys` takes `{name, kind, scopes, audience, expires_at?}`.
 
@@ -321,6 +333,9 @@ The module's first tables hold them; write them again only in a table of your ow
 - A consent (the consent page, a trusted client) is a write of `oauth_grant`, judged by its table:
   a create or, when the person already holds a live grant of the client and the resource, the action `widen`.
   The handler `identity` writes it for the session's user, with the session's kind lowered to the client's ceiling. The create and the widen are the handler's alone (`Only`).
+- The review covers the browser session, the request, the client and the existing grant. Disconnecting or changing that grant requires a fresh review.
+  Approval consumes the request and issues its code in the same transaction as the grant write. Denial consumes the request without changing an existing grant.
+  When two tabs answer the same request, only one decision can commit.
 - The list and the delete of a consent are the person's.
 
 **A limit of keys for each holder.** The input counts the live keys of the new key's own actor in the write's own transaction, so two mints at once never pass the limit together. Without such a row there is no limit.
@@ -1685,14 +1700,15 @@ No script runs but one, allowed by its hash (see "Passkeys"): the passkey ceremo
 
 The consent page shows, in this order: the client's host and the host of the redirect address, then its name, the scopes in words, the resource, and what the token will be.
 
-**A scope in words** is what it lets, by the name your application gives the resource, such as "read your invoices" and "use “Approve” on your invoices". The exact scopes stand under "The exact names", which is closed at first (`Page.Names` in a page of your own).
+**A scope in words** distinguishes “List invoices” from “View invoice”, and “Delete invoice” from “Permanently delete invoice”. The exact scopes stand under “The exact names”, which is closed at first (`Page.Names` in a page of your own).
 
-- The name is the title of the list in z0 UI: the `Comment() string` of the resource where that can be one, else its plural. A sentence is none, nor what is over 60 characters or begins with "a", "an", "the" or "your".
+- Identity takes the singular and plural from the schema. An action can add [a literal explanation](schema.md) with `ScopeDescription`. The resource's `ScopeDescriptions()` describes extra names from `Scopes()` alone. Comments remain API documentation.
+- Different app scopes keep their own codes even if the author gives them identical explanations. A saved grant can still show a code after the issuer stops offering it. That code has no description and cannot be requested again.
 - **What only reads comes first**, then what tries and what saves a draft, and last what changes something or puts it in force.
 - **The rules and the flows have words of their own**, the same for everybody: "read the rules of Shop", "try the rules of Shop", "write drafts of rules for Shop", "change the rules of Shop", "put rules in force, which decides who may do what in Shop", and the same of the flows.
   A rule and its versions are one thing there. What is saved of either counts for nothing before somebody puts it in force.
   The page names what can only be drafted, a rule, a flow or both. For rules it says "It cannot put a rule in force: only you can", and to who is no owner "It cannot put a rule in force" (`Page.Limit`).
-- A scope that nothing explains stays as it is: one that a resource adds with `Scopes()`, and `routes:<ID>` of a route.
+- A name with no known explanation, such as `routes:<ID>` of a route, appears as its exact code.
 - So does one of a resource that the person may not list, asked of the rules when the page is shown: the page names nothing that your application would not show them.
 - "Connected apps" on the page of the account says the same words.
 - For business scopes (`Page.Reaches`), the page explains that the rules decide each request. An assistant may reach more or less than you, including work by others.
@@ -1702,6 +1718,7 @@ The consent page shows, in this order: the client's host and the host of the red
 - **Of any other** it says that the client asks to act on the person's behalf, as an assistant when its ceiling is `agent`.
 
 - **`WithPageHandler(h)`** replaces both with the application's own handler. It finds the values with `PageFrom(r)` and posts to `/login` and `/consent` with the same field names (`request`, `csrf`, `username`, `password`, `decision`, `kind`, `mark`).
+  On consent, show `Page.Email` and any `Page.Notice`. Return `Page.Mark` unchanged for **both** Allow and Deny, including when the same browser has another tab open.
   The security headers are set before it runs, and the error page stays the module's.
 - The pages are never framed, never cached and send no referrer. They answer no `Access-Control-*` header: they are for a browser, not for another origin's script.
 - After a POST the answer is `303`, never `307`.
@@ -1799,9 +1816,24 @@ An admin's row sets them through the API (the command `z0identity client add|set
 A public client (no secret) is never stored with PKCE off.
 
 On your account, [connect an assistant](mcp.md#an-ai-that-operates-an-application) with the public id of a visible client.
-The assistant option of New app supplies the loopback return addresses for Claude Code and Codex. Choose scopes explicitly.
+In **New app**, **An assistant** proposes a public agent with PKCE, consent and closed signup. Add only the callbacks your desktop tools use.
+Codex and OpenCode v2 share the 127.0.0.1 callback. Claude Code uses localhost. An existing matching callback can specify another port.
+Use a separate client for a web connector. Keep sign-in addresses separate from logout addresses.
+
+The scope picker combines the issuer’s supported scopes with the compact operation catalogue. The UI supplies the action labels.
+For example, `api_keys:list` lists keys and `api_keys:read` reads a single key. The consent page groups related actions and shows the exact scopes.
+Check the signup mode and review the registration before saving. An omitted mode at administrative creation defaults to invitations.
+An empty mode on a saved record admits nobody new. When this field is hidden, the interface cannot determine the mode.
+Use the saved client’s public Client ID and discovery URL for integration. The record URL identifies the record for later edits.
+
+**Where you are signed in** lists this browser first and the most recent other sessions, up to 100 in total. Browser activity is the last use the server recorded.
+For an API login the displayed time is the login time. A later API use leaves it unchanged. Expand **Review sign-out** on the intended row to check which session will end.
+The server checks ownership and freshness at submission. Closing the review sends nothing.
+
 The account distinguishes an independent key from a consent shared by all installations of one client at one address.
-Disconnect each grant separately. Administrative revocation of the client can reach across addresses.
+Choose **Review disconnection** to check the client and address, then **Disconnect** to end that grant. **Cancel** closes the review without sending anything.
+A missing display name leaves the client ID visible. The account shows up to 100 grants you can see and says when older visible grants remain.
+Administrative revocation of the client can reach across addresses.
 
 ### Consents are grants
 
@@ -1868,7 +1900,8 @@ Its codes and tokens end, no consent of before counts, and the next `/authorize`
 
 - The same addresses in another order, a scope less, a name and a sign-up mode ask nobody again.
 - An address less asks again too: it may be one that was lost. So change the addresses of an app when it is ready for that: its people sign in there once more.
-- **The yes is to the page that was shown.** When the client changes while the page is open, the page comes again and nothing is written. The form carries it in the hidden field `mark` (`Page.Mark`), and a form without the field shows the page again too.
+- **The decision belongs to the page that was shown.** The hidden field `mark` (`Page.Mark`) binds the request, browser session, client mark and existing grant.
+  If any changes or the field is missing, the provider asks again. The decision checks the same information in the transaction that consumes the request.
 - Of a trusted client nobody is asked, before or after: the rows are.
 
 **A public client on a loopback or a private-use address is asked every time**: it could be any program on the machine (RFC 8252 8.6). A grant for the API does not cover a request for `/mcp`.

@@ -15,6 +15,7 @@ import { Notice } from '../components/notice'
 import { ProblemScreen } from '../components/problem'
 import { Button } from '../components/ui/button'
 import { Skeleton } from '../components/ui/skeleton'
+import { WebKey } from '../components/web-key'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { editOf } from '../logic/actions'
@@ -113,7 +114,9 @@ function NotOffered({ title, hint, to, back, draft, fields, level }: { title: st
 }
 
 export function KeyHelp() {
+  const { server } = use(FactsContext)
   if (!isKeyList(useHypermedia(), '/api_keys')) return null
+  if (server?.webKeys === true) return <WebKey resource={server.resource} />
   return (
     <span className="text-sm text-muted-foreground">
       {t('key.help')}{' '}
@@ -137,6 +140,9 @@ export function New({ plural, title, one, within }: { plural: string; title: str
   /** What the application calls the making of one. */
   const words = saidOf(hm).get(`/${plural}`)?.create
   const create = controls['create']
+  if (isKeyList(hm, `/${plural}`) && use(FactsContext).server?.webKeys === true) {
+    return <section className="grid justify-items-start gap-4"><h1 className="text-xl font-semibold">{title}</h1><KeyHelp /></section>
+  }
   if (create === undefined || !isWrite(create)) return <NotOffered level={levelOf(within)} draft={draft} fields={fields} title={t('form.no-new')} hint={isKeyList(hm, `/${plural}`) ? <KeyHelp /> : t('form.no-new-hint')} to={`/${plural}`} back={t('record.gone-list', { plural: title })} />
 
   const pathOf = (doc: Doc | undefined) => {

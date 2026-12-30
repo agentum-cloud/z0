@@ -212,7 +212,7 @@ func buildRig(t *testing.T, sp rigSpec) *tokRig {
 	if pools == nil {
 		pools = z0.WithPool(pool)
 	}
-	all := append([]z0.Option{m.Plugin(), pools, z0.WithAuth(resource, withOwner(verify), m.Issuer()), platformtest.Fixture([]byte(identity.RigSeed(m, nil, noteTable)))}, app...)
+	all := append([]z0.Option{m.Plugin(), pools, z0.WithAuth(cfg.Resource, withOwnerAt(verify, cfg.Resource), m.Issuer()), platformtest.Fixture([]byte(identity.RigSeed(m, nil, noteTable)))}, app...)
 	all = append(all, mailOptions(sp.send)...)
 	resources := m.Resources()
 	if sp.resources != nil {

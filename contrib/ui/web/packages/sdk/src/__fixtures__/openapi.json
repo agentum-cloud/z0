@@ -90,10 +90,7 @@
             "type": "string"
           },
           "verdict": {
-            "enum": [
-              "approve",
-              "reject"
-            ],
+            "enum": ["approve", "reject"],
             "type": "string"
           },
           "version": {
@@ -171,10 +168,7 @@
             "type": "string"
           },
           "verdict": {
-            "enum": [
-              "approve",
-              "reject"
-            ],
+            "enum": ["approve", "reject"],
             "type": "string"
           },
           "version": {
@@ -185,10 +179,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "verdict",
-          "approval_request_id"
-        ],
+        "required": ["verdict", "approval_request_id"],
         "type": "object"
       },
       "approval_patch": {
@@ -197,25 +188,16 @@
           "approval_request_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "by_author": {
             "description": "The voter's account meets the authors of the request; stamped by core. Set by z0 or the module, never by a client.",
             "readOnly": true,
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "reason": {
             "maxLength": 500,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "verdict": {
             "enum": [
@@ -223,10 +205,7 @@
               "reject",
               null
             ],
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "type": "object"
@@ -289,10 +268,7 @@
             "type": "string"
           },
           "verdict": {
-            "enum": [
-              "approve",
-              "reject"
-            ],
+            "enum": ["approve", "reject"],
             "type": "string"
           },
           "version": {
@@ -303,10 +279,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "verdict",
-          "approval_request_id"
-        ],
+        "required": ["verdict", "approval_request_id"],
         "type": "object"
       },
       "approval_request": {
@@ -548,10 +521,7 @@
           "expires_at": {
             "description": "The instant after which the request cannot be voted on or run, by the database's clock. Immutable: set on create, never changed.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "input": {
             "description": "The body the run must send, in its prepared form; {} for an operation with no body. A member no answer may hold (a Secret field) shows as true. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
@@ -560,18 +530,12 @@
           "operation": {
             "description": "The operationId of a write of the app that this request lets run once. Immutable: set on create, never changed.",
             "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "record_id": {
             "description": "The record the operation acts on, of the resource named in resource; none for an operation on a collection. Not an edge: the resource varies, and the request outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "record_version": {
             "description": "The version of the record when the request was made: any write of it after this voids the request; stamped by core. Set by z0 or the module, never by a client.",
@@ -579,19 +543,13 @@
             "maximum": 9007199254740991,
             "minimum": -9007199254740991,
             "readOnly": true,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": ["integer", "null"]
           },
           "resource": {
             "description": "The resource of the operation; stamped by core. Set by z0 or the module, never by a client.",
             "maxLength": 40,
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "secrets": {
             "description": "The one-way digests of the members of the input that no answer may hold (a Secret field, a hidden setting value): the input shows each as true; stamped by core, in no answer. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
@@ -607,10 +565,7 @@
               "cancelled",
               null
             ],
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "x-z0-strict": true
           }
         },
@@ -872,17 +827,11 @@
             "description": "kept in lower case",
             "format": "email",
             "maxLength": 254,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "name": {
             "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "x-z0-title": true
           }
         },
@@ -1170,10 +1119,7 @@
         "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default. A table that cannot be computed is a 422 undetermined, with decision, row and version_id; a body that does not fit, a 400 invalid_body.",
         "properties": {
           "effect": {
-            "enum": [
-              "allow",
-              "deny"
-            ],
+            "enum": ["allow", "deny"],
             "type": "string"
           },
           "outputs": {
@@ -1186,10 +1132,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "version_id",
-          "row"
-        ],
+        "required": ["version_id", "row"],
         "type": "object"
       },
       "decision_patch": {
@@ -1198,40 +1141,25 @@
           "active_version_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "description": {
             "maxLength": 2000,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "name": {
             "maxLength": 63,
             "minLength": 1,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "resource": {
             "description": "The resource this table is the permission table of, by name. Immutable: set on create, never changed.",
             "maxLength": 40,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "title": {
             "maxLength": 120,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "type": "object"
@@ -1569,10 +1497,7 @@
             "x-z0-kind": "json"
           }
         },
-        "required": [
-          "table",
-          "decision_id"
-        ],
+        "required": ["table", "decision_id"],
         "type": "object"
       },
       "decision_version_patch": {
@@ -1581,18 +1506,12 @@
           "decision_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "reason": {
             "description": "Why this change.",
             "maxLength": 500,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "table": {
             "description": "The table: hit, inputs, outputs, default, rows. Its JSON Schema is the entry z0_decision_table of components/schemas (OpenAPI; in /catalogue.json a row holds it under $defs); the words are in docs/policy-reference.md. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
@@ -1687,10 +1606,7 @@
             "x-z0-kind": "json"
           }
         },
-        "required": [
-          "table",
-          "decision_id"
-        ],
+        "required": ["table", "decision_id"],
         "type": "object"
       },
       "flow": {
@@ -1895,65 +1811,41 @@
             "description": "The instant of the latest activation; stamped by the activate action, never written by a client. No date at or before it makes a run of the flow. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "active_version_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "description": {
             "maxLength": 2000,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "name": {
             "maxLength": 63,
             "minLength": 1,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "one_run_per_record": {
             "description": "One live run of the flow for a record; copied to each run. Changed only while no run of the flow is live.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "schedule_started_at": {
             "description": "The start of the flow's schedule: the activation that put a version with a schedule in force while none was. Kept across a handover to a version with one, cleared by one with none; never written by a client. No due instant at or before it makes a run. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "title": {
             "maxLength": 120,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "trigger_type": {
             "description": "The event the definition in force is triggered by, \u003cresource\u003e.\u003cop|action\u003e, or at:\u003cresource\u003e for an `at` trigger; copied from the version at each activation, never written by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "type": "object"
@@ -2374,42 +2266,27 @@
           "compensation_started": {
             "description": "True once the compensate action was made: a run that began to compensate never goes forward again; written by the action. Set by z0 or the module, never by a client.",
             "readOnly": true,
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "due_at": {
             "description": "The due instant of a schedule run (the one its trigger_key names); empty for any other run. Written by the Hook of the create.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "flow_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "flow_version_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "incident_code": {
             "description": "The code of the incident, empty unless the run is one; written by the engine.",
             "maxLength": 40,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "input": {
             "description": "The record that started the run, or the body of a manual start. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
@@ -2418,26 +2295,17 @@
           "node": {
             "description": "The stepId the run is at.",
             "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "one_run_per_record": {
             "description": "Copied from the flow in the transaction that makes the run: one live run of the flow for the record. Immutable: set on create, never changed.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "paused_at": {
             "description": "The database time of the pause; empty when the run is not paused. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "plan": {
             "description": "The stepIds the compensation undoes, in the order it undoes them; written by the engine with planned. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
@@ -2446,18 +2314,12 @@
           },
           "planned": {
             "description": "True once the undo plan of a compensation is made; written by the engine.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "record_id": {
             "description": "The record that started the run, empty for a schedule; written by the engine. Not an edge: the resource is the flow's trigger's, and the run outlives a delete of the record. Immutable: set on create, never changed.",
             "maxLength": 36,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "settlement": {
             "description": "The claim of the last settle: {\"node\", \"landed\", \"outputs\"}. Written by the settle action alone; the step row it names keeps what it says, who said it and when. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
@@ -2466,10 +2328,7 @@
           "started_by": {
             "description": "Who started the run; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "started_via": {
             "description": "The ids of the accounts the starter acted through (its Via: an agent for a person, the chain of the flow that started this one); written by the engine. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Immutable: set on create, never changed.",
@@ -2486,18 +2345,12 @@
               "terminated",
               null
             ],
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "trigger_key": {
             "description": "One run for each event, each due instant; written by the engine. Immutable: set on create, never changed.",
             "maxLength": 255,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "try": {
             "description": "The count of the operator's retries, plus one: every row the engine makes for the run carries it as its try. Written by the retry action. Set by z0 or the module, never by a client.",
@@ -2505,10 +2358,7 @@
             "maximum": 9007199254740991,
             "minimum": 1,
             "readOnly": true,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": ["integer", "null"]
           }
         },
         "type": "object"
@@ -2817,26 +2667,17 @@
           "flow_version_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "scan_reach": {
             "description": "The end of the latest scan of the version that began, written before the scan lists, never back; engine only.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "scanned_until": {
             "description": "The instant the last scan of the version reached; written by the engine alone.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "type": "object"
@@ -3201,42 +3042,27 @@
           "decided_at": {
             "description": "The instant the step was decided at, written once with the row: its when, its values, the rules' check of its call and its end read it as now, on every drive. Immutable: set on create, never changed.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "flow_run_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "if_match": {
             "description": "The version of the record the call acts on, read before the send and written once with the step, so a resend is the same request.",
             "maxLength": 255,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "last_sent_at": {
             "description": "The database's instant of the latest send of the step: no request of it lands after this plus L, from which an unknown outcome may be settled. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "node": {
             "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "outcome": {
             "description": "The answer the step keeps, the refusal code a declared expect turned into a result included. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
@@ -3247,55 +3073,37 @@
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": ["integer", "null"]
           },
           "sent_at": {
             "description": "The database's instant of the first send of the step; empty for a step never sent. Its key's window is counted from it. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "settled_at": {
             "description": "The database's instant of the settle of the step. Set by z0 or the module, never by a client.",
             "format": "date-time",
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "settled_by": {
             "description": "Who settled the unknown outcome of the step (the actor of the settle of its run). Set by z0 or the module, never by a client.",
             "maxLength": 255,
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "settled_kind": {
             "description": "The kind of the principal that settled the step. Set by z0 or the module, never by a client.",
             "maxLength": 40,
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "settled_via": {
             "description": "The accounts the principal that settled the step acted through. Set by z0 or the module, never by a client.",
             "maxLength": 4000,
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "status": {
             "enum": [
@@ -3306,19 +3114,13 @@
               "compensated",
               null
             ],
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "try": {
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": ["integer", "null"]
           }
         },
         "type": "object"
@@ -3619,26 +3421,17 @@
           "due_at": {
             "description": "The first due instant of the schedule that no run fired: the next after the later of its latest run and its start.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "flow_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "schedule_started_at": {
             "description": "The start of the schedule that ended: the flow's schedule_started_at then.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "type": "object"
@@ -3869,10 +3662,7 @@
             "x-z0-kind": "json"
           }
         },
-        "required": [
-          "definition",
-          "flow_id"
-        ],
+        "required": ["definition", "flow_id"],
         "type": "object"
       },
       "flow_version_patch": {
@@ -3885,19 +3675,13 @@
           "flow_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "trigger_type": {
             "description": "The event the definition is triggered by, \u003cresource\u003e.\u003cop|action\u003e, or at:\u003cresource\u003e for an `at` trigger; written by the save, never by a client. Set by z0 or the module, never by a client.",
             "maxLength": 100,
             "readOnly": true,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "warnings": {
             "description": "What the save says of the definition it kept, as {field, code, detail}, field a JSON Pointer; written by the save, never by a client. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database) Set by z0 or the module, never by a client.",
@@ -3979,10 +3763,7 @@
             "x-z0-kind": "json"
           }
         },
-        "required": [
-          "definition",
-          "flow_id"
-        ],
+        "required": ["definition", "flow_id"],
         "type": "object"
       },
       "flow_wait": {
@@ -4011,10 +3792,7 @@
             "type": "string"
           },
           "deadline_kind": {
-            "enum": [
-              "duration",
-              "instant"
-            ],
+            "enum": ["duration", "instant"],
             "type": "string"
           },
           "decided_at": {
@@ -4137,10 +3915,7 @@
             "type": "string"
           },
           "deadline_kind": {
-            "enum": [
-              "duration",
-              "instant"
-            ],
+            "enum": ["duration", "instant"],
             "type": "string"
           },
           "decided_at": {
@@ -4249,10 +4024,7 @@
           "deadline": {
             "description": "The instant the wait ends, absolute whichever way the step declared it.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "deadline_kind": {
             "enum": [
@@ -4260,57 +4032,36 @@
               "instant",
               null
             ],
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "decided_at": {
             "description": "The instant the driver judged the wait step's when at: the wait is not judged again while this row stands, and the row of the step it ends in takes it. Immutable: set on create, never changed.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "ended_code": {
             "description": "Why a wait that ended gone did: wait_record_gone, or wait_read_refused when the record is there and the run may not read it; written by the Hook.",
             "maxLength": 40,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "flow_run_id": {
             "description": "Immutable: set on create, never changed.",
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "node": {
             "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "record_id": {
             "description": "The record waited for, of the resource named in resource. Not an edge: the resource varies, and a wait ends gone when the record is deleted, never blocks its delete.",
             "maxLength": 36,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "resource": {
             "description": "The resource of the record waited for.",
             "maxLength": 40,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "status": {
             "enum": [
@@ -4321,19 +4072,13 @@
               "gone",
               null
             ],
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "try": {
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 1,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": ["integer", "null"]
           },
           "until": {
             "description": "A copy of the condition, on the fields of the record. (any JSON value; the members of an object are answered sorted by name, numbers exactly as written to the database)",
@@ -4342,10 +4087,7 @@
           "wake_event_id": {
             "description": "The event that woke the run, for the operator.",
             "maxLength": 36,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "type": "object"
@@ -4376,10 +4118,7 @@
             "type": "string"
           },
           "deadline_kind": {
-            "enum": [
-              "duration",
-              "instant"
-            ],
+            "enum": ["duration", "instant"],
             "type": "string"
           },
           "decided_at": {
@@ -4714,10 +4453,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "number",
-          "customer_id"
-        ],
+        "required": ["number", "customer_id"],
         "type": "object"
       },
       "order_patch": {
@@ -4727,62 +4463,38 @@
             "description": "kept in lower case",
             "format": "email",
             "maxLength": 254,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "customer_id": {
             "format": "uuid",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "domain": {
             "format": "hostname",
             "maxLength": 253,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "note": {
             "maxLength": 2000,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "number": {
             "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "x-z0-title": true
           },
           "phone": {
             "pattern": "^\\+[1-9][0-9]{1,14}$",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "placed_at": {
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "return_reason": {
             "description": "What was wrong, in the words of the customer.",
             "maxLength": 2000,
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "x-z0-strict": true
           },
           "status": {
@@ -4794,28 +4506,19 @@
               "returned",
               null
             ],
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "x-z0-strict": true
           },
           "total": {
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": ["integer", "null"]
           },
           "website": {
             "format": "uri",
             "maxLength": 2048,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "type": "object"
@@ -4932,10 +4635,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "number",
-          "customer_id"
-        ],
+        "required": ["number", "customer_id"],
         "type": "object"
       },
       "outbox_message": {
@@ -5191,84 +4891,54 @@
           "action": {
             "description": "The name of the action the write was, none for a plain write.",
             "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "attempts": {
             "description": "The claims made so far.",
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": -9007199254740991,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": ["integer", "null"]
           },
           "due_at": {
             "description": "When the row may next be claimed.",
             "format": "date-time",
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "event_id": {
             "description": "The id of the event: the rows of its handlers share it.",
             "maxLength": 36,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "handler": {
             "description": "The handler this row is for.",
             "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "last_error": {
             "description": "The error of the last failed delivery.",
             "maxLength": 500,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "op": {
             "description": "The operation of the write: create, update, patch, delete or restore.",
             "maxLength": 20,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "record_id": {
             "description": "The record the write touched. Not an edge: the record may be gone.",
             "maxLength": 36,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "request_id": {
             "description": "The id of the request that made the write.",
             "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "resource": {
             "description": "The resource the write was on.",
             "maxLength": 40,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "status": {
             "description": "pending, claimed by a runner, delivered, or dead after too many claims.",
@@ -5279,10 +4949,7 @@
               "dead",
               null
             ],
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           }
         },
         "type": "object"
@@ -5546,10 +5213,7 @@
                   "type": "integer"
                 }
               },
-              "required": [
-                "code",
-                "detail"
-              ],
+              "required": ["code", "detail"],
               "type": "object"
             },
             "type": "array"
@@ -5757,33 +5421,21 @@
         "additionalProperties": false,
         "properties": {
           "in_stock": {
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "type": ["boolean", "null"]
           },
           "price": {
             "format": "int64",
             "maximum": 9007199254740991,
             "minimum": 0,
-            "type": [
-              "integer",
-              "null"
-            ]
+            "type": ["integer", "null"]
           },
           "sku": {
             "maxLength": 100,
-            "type": [
-              "string",
-              "null"
-            ]
+            "type": ["string", "null"]
           },
           "title": {
             "maxLength": 200,
-            "type": [
-              "string",
-              "null"
-            ],
+            "type": ["string", "null"],
             "x-z0-title": true
           }
         },
@@ -6101,10 +5753,7 @@
           },
           "hit": {
             "description": "a permission table is PRIORITY; FIRST is for a value table",
-            "enum": [
-              "PRIORITY",
-              "FIRST"
-            ]
+            "enum": ["PRIORITY", "FIRST"]
           },
           "inputs": {
             "description": "named values computed for the record judged, in order: {name, value}; a value table may also take {name, type} from its caller",
@@ -6121,10 +5770,7 @@
                       "$ref": "#/components/schemas/z0_input_value"
                     }
                   },
-                  "required": [
-                    "name",
-                    "value"
-                  ],
+                  "required": ["name", "value"],
                   "type": "object"
                 },
                 {
@@ -6144,10 +5790,7 @@
                       ]
                     }
                   },
-                  "required": [
-                    "name",
-                    "type"
-                  ],
+                  "required": ["name", "type"],
                   "type": "object"
                 }
               ]
@@ -6209,10 +5852,7 @@
                   "$ref": "#/components/schemas/z0_condition"
                 }
               },
-              "required": [
-                "key",
-                "then"
-              ],
+              "required": ["key", "then"],
               "type": "object"
             },
             "type": "array"
@@ -6390,10 +6030,7 @@
                       }
                     ]
                   },
-                  "required": [
-                    "each",
-                    "steps"
-                  ]
+                  "required": ["each", "steps"]
                 }
               ],
               "properties": {
@@ -6415,10 +6052,7 @@
                           ]
                         }
                       },
-                      "type": [
-                        "object",
-                        "null"
-                      ]
+                      "type": ["object", "null"]
                     },
                     "requestBody": {
                       "additionalProperties": {
@@ -6429,10 +6063,7 @@
                           "object"
                         ]
                       },
-                      "type": [
-                        "object",
-                        "null"
-                      ]
+                      "type": ["object", "null"]
                     }
                   },
                   "required": ["operationId"],
@@ -6459,10 +6090,7 @@
                         ]
                       },
                       "description": "field: value, an equality filter on a Filter field of the listed resource; a value is a literal, a reference ($input.f, $steps.id.output) or a term",
-                      "type": [
-                        "object",
-                        "null"
-                      ]
+                      "type": ["object", "null"]
                     }
                   },
                   "required": ["operationId"],
@@ -6517,10 +6145,7 @@
                     ]
                   },
                   "description": "the path parameter id; of a list, its filters (field: value, an equality or a range on a Filter field) and sort, a Sort field or one with a - in front",
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": ["object", "null"]
                 },
                 "requestBody": {
                   "additionalProperties": {
@@ -6532,10 +6157,7 @@
                     ]
                   },
                   "description": "field: value, a value being a literal, a reference ($input.f, $steps.id.output), a term of the value grammar ({\"*\": [a, b]}), or {\"literal\": x}, x as written: any other object is a term",
-                  "type": [
-                    "object",
-                    "null"
-                  ]
+                  "type": ["object", "null"]
                 },
                 "stepId": {
                   "pattern": "^[a-z][a-z0-9_]{0,39}$",
@@ -6553,10 +6175,7 @@
                 "wait": {
                   "additionalProperties": false,
                   "not": {
-                    "required": [
-                      "timeout",
-                      "deadline"
-                    ]
+                    "required": ["timeout", "deadline"]
                   },
                   "properties": {
                     "deadline": {
@@ -6574,10 +6193,7 @@
                           "type": "string"
                         }
                       },
-                      "required": [
-                        "resource",
-                        "id"
-                      ],
+                      "required": ["resource", "id"],
                       "type": "object"
                     },
                     "timeout": {
@@ -6588,10 +6204,7 @@
                       "$ref": "#/components/schemas/z0_condition"
                     }
                   },
-                  "required": [
-                    "record",
-                    "until"
-                  ],
+                  "required": ["record", "until"],
                   "type": "object"
                 },
                 "when": {
@@ -6686,10 +6299,7 @@
                         "type": "string"
                       }
                     },
-                    "required": [
-                      "resource",
-                      "field"
-                    ],
+                    "required": ["resource", "field"],
                     "type": "object"
                   },
                   "criteria": {
@@ -6727,10 +6337,7 @@
                     ]
                   }
                 },
-                "type": [
-                  "object",
-                  "null"
-                ]
+                "type": ["object", "null"]
               },
               "requestBody": {
                 "additionalProperties": {
@@ -6741,10 +6348,7 @@
                     "object"
                   ]
                 },
-                "type": [
-                  "object",
-                  "null"
-                ]
+                "type": ["object", "null"]
               }
             },
             "required": ["operationId"],
@@ -6794,10 +6398,7 @@
               ]
             },
             "description": "the path parameter id; of a list, its filters (field: value, an equality or a range on a Filter field) and sort, a Sort field or one with a - in front",
-            "type": [
-              "object",
-              "null"
-            ]
+            "type": ["object", "null"]
           },
           "requestBody": {
             "additionalProperties": {
@@ -6809,10 +6410,7 @@
               ]
             },
             "description": "field: value, a value being a literal, a reference ($item.f, $input.f, $steps.id.output), a term of the value grammar, or {\"literal\": x}",
-            "type": [
-              "object",
-              "null"
-            ]
+            "type": ["object", "null"]
           },
           "stepId": {
             "pattern": "^[a-z][a-z0-9_]{0,39}$",
@@ -6822,10 +6420,7 @@
             "$ref": "#/components/schemas/z0_condition"
           }
         },
-        "required": [
-          "stepId",
-          "operationId"
-        ],
+        "required": ["stepId", "operationId"],
         "type": "object"
       },
       "z0_flow_expect_row": {
@@ -6919,10 +6514,7 @@
                     "$ref": "#/components/schemas/z0_condition"
                   }
                 },
-                "required": [
-                  "resource",
-                  "field"
-                ],
+                "required": ["resource", "field"],
                 "type": "object"
               }
             },
@@ -10005,10 +9597,7 @@
                                 "return_reason": {
                                   "description": "What was wrong, in the words of the customer.",
                                   "maxLength": 2000,
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ],
+                                  "type": ["string", "null"],
                                   "x-z0-strict": true
                                 }
                               },
@@ -10501,10 +10090,7 @@
                                 "active_version_id": {
                                   "description": "Immutable: set on create, never changed.",
                                   "format": "uuid",
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
+                                  "type": ["string", "null"]
                                 }
                               },
                               "type": "object"
@@ -10862,10 +10448,7 @@
                                 "active_version_id": {
                                   "description": "Immutable: set on create, never changed.",
                                   "format": "uuid",
-                                  "type": [
-                                    "string",
-                                    "null"
-                                  ]
+                                  "type": ["string", "null"]
                                 }
                               },
                               "type": "object"
@@ -12553,10 +12136,7 @@
                             "type": "integer"
                           }
                         },
-                        "required": [
-                          "op",
-                          "status"
-                        ],
+                        "required": ["op", "status"],
                         "type": "object"
                       },
                       "type": "array"
@@ -15993,10 +15573,7 @@
                   "active_version_id": {
                     "description": "Immutable: set on create, never changed.",
                     "format": "uuid",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
+                    "type": ["string", "null"]
                   }
                 },
                 "type": "object"
@@ -16655,10 +16232,7 @@
             "name": "expand",
             "schema": {
               "items": {
-                "enum": [
-                  "flow",
-                  "flow_version"
-                ],
+                "enum": ["flow", "flow_version"],
                 "type": "string"
               },
               "maxItems": 4,
@@ -17409,10 +16983,7 @@
             "name": "expand",
             "schema": {
               "items": {
-                "enum": [
-                  "flow",
-                  "flow_version"
-                ],
+                "enum": ["flow", "flow_version"],
                 "type": "string"
               },
               "maxItems": 4,
@@ -26821,10 +26392,7 @@
                   "active_version_id": {
                     "description": "Immutable: set on create, never changed.",
                     "format": "uuid",
-                    "type": [
-                      "string",
-                      "null"
-                    ]
+                    "type": ["string", "null"]
                   }
                 },
                 "type": "object"
@@ -29296,10 +28864,7 @@
                   "return_reason": {
                     "description": "What was wrong, in the words of the customer.",
                     "maxLength": 2000,
-                    "type": [
-                      "string",
-                      "null"
-                    ],
+                    "type": ["string", "null"],
                     "x-z0-strict": true
                   }
                 },
@@ -31681,6 +31246,24 @@
         "minimum": 60000,
         "type": "integer",
         "x-z0-unit": "ms"
+      }
+    },
+    "z0.mcp.http_enabled": {
+      "default": true,
+      "description": "Allow new HTTP requests to the mounted MCP server. Pausing lets existing calls finish. It leaves stdio, grants and other API requests alone. Every instance checks the committed value before dispatching a request. A failed check pauses that request.",
+      "live": true,
+      "redacted": false,
+      "schema": {
+        "type": "boolean"
+      }
+    },
+    "z0.mcp.log_enabled": {
+      "default": false,
+      "description": "Keep the latest 512 HTTP tool calls and transport failures on this instance for up to 24 hours. Includes actor and client identifiers. Turning collection off clears the local history on the next poll.",
+      "live": true,
+      "redacted": false,
+      "schema": {
+        "type": "boolean"
       }
     },
     "z0.policy.path_depth": {

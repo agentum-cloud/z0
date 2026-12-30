@@ -13,6 +13,7 @@ const CREATE: Control<WriteMethod> = { method: 'POST', href: '/orders', type: 'a
 const answers: Record<string, () => Response> = {
   'a 401 with no session': () => new Response(JSON.stringify({ code: 'unauthorized', status: 401, title: 'Unauthorized' }), { status: 401, headers: PROBLEM }),
   'a redirect to the login': () => new Response(null, { status: 303, headers: { Location: '/login' } }),
+  'an empty HTML response where JSON was owed': () => new Response('', { status: 200, headers: { 'Content-Type': 'text/html' } }),
   'a page of HTML where JSON was owed': () => new Response('<html></html>', { status: 200, headers: { 'Content-Type': 'text/html' } }),
 }
 
@@ -59,6 +60,16 @@ describe('a call that finds the person signed out', () => {
       expect(onUnauthorized).not.toHaveBeenCalled()
     })
   }
+
+  it('keeps a Bearer challenge even when the 401 has no problem document', async () => {
+    const challenge = 'Bearer error="insufficient_user_authentication", acr_values="mfa", max_age="0"'
+    const { hm, api, onUnauthorized } = calls(() => new Response(null, { status: 401, headers: { 'WWW-Authenticate': challenge } }))
+    expect(await hm.get('/orders')).toMatchObject({ kind: 'step-up', acrValues: 'mfa', maxAge: 0 })
+    const { response, error } = await api.GET('/orders/{id}', { params: { path: { id: 'x' } } })
+    expect(response.headers.get('WWW-Authenticate')).toBe(challenge)
+    expect(error).toMatchObject({ code: 'unreadable', status: 401 })
+    expect(onUnauthorized).not.toHaveBeenCalled()
+  })
 
   it('needs no callback: the result is the same', async () => {
     const hm = createHypermedia(createTransport({ baseUrl: BASE, fetch: () => Promise.resolve((answers['a 401 with no session'] ?? (() => new Response()))()) }))

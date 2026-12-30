@@ -99,6 +99,9 @@ func TestAnApplicationOfV0100KeepsItsRules(t *testing.T) {
 	if len(was["decisions"]) != 89 || len(was["flows"]) != 30 || len(was["oauth_clients"]) != 3 || len(was["z0_outbox"]) == 0 {
 		t.Fatalf("before upgrade: %d decisions, %d flows, %d clients, %d events", len(was["decisions"]), len(was["flows"]), len(was["oauth_clients"]), len(was["z0_outbox"]))
 	}
+	// The UI registers one new unstored resource, with no decision in force.
+	was["z0_known"] = append(was["z0_known"], `{"resource": "mcp_activity"}`)
+	slices.Sort(was["z0_known"])
 	for _, migration := range files(after, "week") {
 		if _, err := db.Exec(t.Context(), migration); err != nil {
 			t.Fatalf("upgrade: %v\n%s", err, migration)

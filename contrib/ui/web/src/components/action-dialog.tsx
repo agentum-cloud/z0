@@ -18,7 +18,7 @@ import { CopyButton } from './copy-button'
 import { AsItIsNow, Different } from './different'
 import { Form } from './form'
 import { LostText } from './lost-text'
-import { ProblemPanel } from './problem'
+import { ProblemPanel, SignInHere } from './problem'
 import { Question, type Saying } from './question'
 import { Refused } from './refused'
 import { type Difference, RuleDifference, useDifference } from './rule'
@@ -284,6 +284,7 @@ function telling(job: Job, trouble: Trouble, { go, press, dismiss }: ReturnType<
             <p>{t('trouble.unknown-why', said)}</p>
             {(trouble.now !== undefined || !refused) && asItIsNow}
             {refused && <ProblemPanel problem={trouble.problem} doubt />}
+            {!refused && trouble.signIn && <SignInHere problem={trouble.problem} />}
             <p>{t('trouble.unknown-again')}</p>
           </>
         ),
@@ -297,6 +298,8 @@ function telling(job: Job, trouble: Trouble, { go, press, dismiss }: ReturnType<
           <>
             <p>{t('trouble.unknown-why', said)}</p>
             {asItIsNow}
+            {trouble.problem.code === 'insufficient_user_authentication' && <ProblemPanel problem={trouble.problem} doubt />}
+            {trouble.signIn && <SignInHere problem={trouble.problem} />}
             <p>{t('trouble.lost-look')}</p>
           </>
         ),

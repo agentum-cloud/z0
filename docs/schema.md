@@ -1255,6 +1255,35 @@ A write on its route that also makes another action's edge is judged as that act
 **`Comment(text)`** says what the action is for: `z0.Act(...).Sets(...).Comment("Mark the order as paid")` (the same with no target), one to 500 characters, refused at start when empty or longer.
 It becomes the `description` of the action's OpenAPI operation, of its row of the catalogue and of its control. z0 UI and an agent read it to the person before the action is done, **so write what happens to whom** ("The customer is told, and the goods go back").
 
+**`ScopeDescription(text)`** (Experimental) explains an action to the person considering a grant. The action name already determines both identifiers.
+
+```text
+func (Invoice) Actions() []z0.Action {
+    return []z0.Action{
+        z0.Act("approve").Sets("status", "approved").From("new").
+            ScopeDescription("Mark a new invoice as approved."),
+    }
+}
+```
+
+For this action the OpenAPI operation is `approve_invoice` and the scope is `invoices:approve`. The consent page shows “Approve invoice” with the explanation. Changing the explanation leaves the code, catalogue, grants and rules alone.
+If the action would grant new powers, give those powers a distinct scope and ask for consent again.
+
+Identity labels generated operations using the schema's singular and plural. For an invoice these include “List invoices”, “View invoice”, “Replace invoice” for PUT and “Edit invoice” for PATCH. The scope for viewing one is `invoices:read`.
+
+A scope used by a rule alone has no action. An optional method on the same resource describes these extra names.
+
+```text
+func (Invoice) Scopes() []string { return []string{"billing:audit"} }
+
+func (Invoice) ScopeDescriptions() map[string]string {
+    return map[string]string{"billing:audit": "Request access to billing audit details."}
+}
+```
+
+Use only exact names from this resource's `Scopes()`. A description needs one unambiguous owner. Shared extra names without text keep their codes.
+Both forms take literal UTF-8 text of 1 to 500 Unicode code points, with some non-space text and no control characters. Braces and markup display as written.
+
 A schema's optional method `Comment() string` says the same of the resource: the `description` of its OpenAPI component, and the fallback of every row of the resource. An app that declares none answers the same OpenAPI document as before.
 
 **Refused at start:**

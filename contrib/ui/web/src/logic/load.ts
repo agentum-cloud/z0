@@ -5,7 +5,7 @@
 // address changes and given up when the screen goes (`AbortSignal`), the one effect a screen needs to synchronise with the server.
 import { useCallback, useEffect, useState } from 'react'
 import { t } from '../i18n'
-import type { Hypermedia, Problem, Result } from '../sdk'
+import type { Failure, Hypermedia, Problem, Result } from '../sdk'
 import { useHypermedia } from './client'
 import { reloadToSignIn } from './reload'
 
@@ -18,6 +18,17 @@ export type Loaded<T> =
 /** What a screen says when the service could not be reached at all (the SDK throws for that, and only for that). */
 export function unreachable(): Problem {
   return { code: 'unreadable', status: 0, title: t('problem.network'), detail: t('problem.retry') }
+}
+
+// Screens take a problem. The SDK also recognises a step-up from the Bearer challenge alone.
+export function displayProblem(failure: Failure): Problem {
+  if (failure.kind !== 'step-up') return failure.problem
+  return {
+    ...failure.problem,
+    code: 'insufficient_user_authentication',
+    ...(failure.acrValues === undefined ? {} : { acr_values: failure.acrValues }),
+    ...(failure.maxAge === undefined ? {} : { max_age: failure.maxAge }),
+  }
 }
 
 type Outcome<T> = Result<T> | 'unreachable'
@@ -59,5 +70,5 @@ export function useLoad<T>(path: string, read: (hm: Hypermedia, path: string, si
   if (done?.path !== path || (done.attempt !== attempt && (done.outcome === 'unreachable' || !done.outcome.ok))) return kept === undefined ? { state: 'loading' } : { state: 'ready', data: kept, again }
   const { outcome } = done
   if (outcome === 'unreachable') return { state: 'failed', problem: unreachable(), again }
-  return outcome.ok ? { state: 'ready', data: outcome.data, again } : { state: 'failed', problem: outcome.problem, again }
+  return outcome.ok ? { state: 'ready', data: outcome.data, again } : { state: 'failed', problem: displayProblem(outcome), again }
 }

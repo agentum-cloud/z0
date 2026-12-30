@@ -40,6 +40,7 @@ import (
 // [http.Handler]. [Run] makes one and listens; an application that has its own server, router or authentication makes one with
 // [New] and mounts it. Call [App.Close] when done.
 type App struct {
+	activity     activityLog
 	h            http.Handler
 	store        model.Store // what serve asks the rules through at start
 	closeStore   func()
@@ -165,6 +166,9 @@ func newApp(ctx context.Context, rs []model.Resource, getenv func(string) string
 			inner.ServeHTTP(w, r)
 		})
 	}
+	if !c.noMCP {
+		h = a.mcpHTTPHandler(h)
+	}
 	h = answerPreflight(h, cross) // a preflight carries no token and reaches no handler, middleware or token check: core answers it
 	a.h = rest.RequestID(rest.Guard(h, hosts, c.siteSet(), origins...), c.requestID)
 	return a, nil
@@ -185,6 +189,9 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	}
 	c.pins = pins
 	rs = c.judged(c.folded(rs))
+	if err := c.validateScopeDescriptions(rs); err != nil {
+		return nil, wrongSetup(err)
+	}
 	if c.auth != nil { // the catalogue of the automatic scope check: the names the resources derive and their schemas declare (c.auth is shared with newApp and mcpCommand)
 		c.auth.names = map[string]bool{}
 		for _, n := range c.scopeNames(rs) {
@@ -300,7 +307,7 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	a.stopOutbox = startOutbox(store, api, c, a.carry)
 	a.stopSettings = func() {}
 	if c.settingsRes != "" && snap != nil {
-		a.stopSettings = pollSettings(src, snap, c.tune.settings())
+		a.stopSettings = pollSettings(src, snap, c.tune.settings(), a.trimActivity)
 	}
 	go func() {
 		defer close(a.purged)
@@ -439,6 +446,7 @@ func (a *App) Close() {
 			slog.Warn("z0: the file sweep is still deleting; Close does not wait for it")
 		}
 		a.stopSettings()
+		a.activity.close()
 		a.stopOutbox()
 		a.closeStore()
 	})
@@ -529,6 +537,14 @@ func newHandler(rs []model.Resource, store model.Store, c config) (http.Handler,
 	// pipeline, and the metadata documents, are the same whatever Accept says, so they carry no Vary (RFC 9110 12.5.5).
 	mcpHandler := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv }, &sdk.StreamableHTTPOptions{Stateless: true, DisableLocalhostProtection: true, JSONResponse: true})
 	mux.Handle(mcpPath, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if enabled, err := mcpHTTP.Committed(r.Context()); err != nil {
+			w.Header().Set("Cache-Control", "no-store")
+			http.Error(w, "MCP status unavailable", http.StatusServiceUnavailable)
+			return
+		} else if !enabled {
+			pausedMCP(w)
+			return
+		}
 		w.Header().Add("Vary", "Accept")
 		ctx, box := mcp.WithStepUp(mcp.WithClient(r.Context(), r)) // each call runs as the REST route would see the caller
 		mcpHandler.ServeHTTP(&stepUpWriter{ResponseWriter: w, box: box}, r.WithContext(ctx))

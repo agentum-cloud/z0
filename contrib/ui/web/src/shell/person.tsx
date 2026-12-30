@@ -3,6 +3,9 @@
 
 import { ChevronsUpDown, CircleUser, LogOut, type LucideIcon, Monitor, Moon, Sun } from 'lucide-react'
 import { use, useState } from 'react'
+import { MCPHistory } from '../components/mcp-history'
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from '../components/ui/dialog'
+import { FactsContext } from '../logic/facts'
 import { Avatar, AvatarFallback } from '../components/ui/avatar'
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuRadioGroup, DropdownMenuRadioItem, DropdownMenuSeparator, DropdownMenuTrigger } from '../components/ui/dropdown-menu'
 import { SidebarMenu, SidebarMenuButton, SidebarMenuItem, useSidebar } from '../components/ui/sidebar'
@@ -34,6 +37,8 @@ function Who({ name, detail }: { name: string; detail: string | undefined }) {
 export function Person({ user, account, logout }: { user: UserConfig; account: string | undefined; logout: string | undefined }) {
   const { isMobile } = useSidebar()
   const prefix = use(PrefixContext)
+  const [history, showHistory] = useState(false)
+  const canReport = use(FactsContext).server?.activity === true
   const [mode, setChosen] = useState<Mode>(readMode)
   const choose = (value: string) => {
     const next = MODES.find((m) => m === value)
@@ -70,6 +75,7 @@ export function Person({ user, account, logout }: { user: UserConfig; account: s
                 <DropdownMenuSeparator />
               </>
             )}
+            {canReport && <DropdownMenuItem onSelect={() => { showHistory(true) }}>{t('mcp.history')}</DropdownMenuItem>}
             <DropdownMenuLabel className="text-xs text-muted-foreground">{t('mode.label')}</DropdownMenuLabel>
             <DropdownMenuRadioGroup value={mode} onValueChange={choose} aria-label={t('mode.label')}>
               {MODES.map((m) => {
@@ -110,6 +116,15 @@ export function Person({ user, account, logout }: { user: UserConfig; account: s
             )}
           </DropdownMenuContent>
         </DropdownMenu>
+        {canReport && <Dialog open={history} onOpenChange={showHistory}>
+          <DialogContent className="max-h-[90dvh] overflow-y-auto wrap-anywhere">
+            <DialogHeader>
+              <DialogTitle>{t('mcp.title')}</DialogTitle>
+              <DialogDescription>{t('mcp.report-scope')}</DialogDescription>
+            </DialogHeader>
+            <MCPHistory />
+          </DialogContent>
+        </Dialog>}
       </SidebarMenuItem>
     </SidebarMenu>
   )

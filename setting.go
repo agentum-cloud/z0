@@ -120,8 +120,22 @@ func withPathDepth(rs []model.Resource) []model.Resource {
 	return out
 }
 
+// MCPHTTPEnabled reports the live snapshot for connection guides. It can lag
+// a saved change until the next settings poll. The route must also be mounted.
+// Admission itself reads the committed value for every authenticated request.
+func MCPHTTPEnabled(ctx context.Context) bool { return mcpHTTP.Get(ctx) }
+
+var mcpHTTP = &Setting[bool]{
+	Key: "z0.mcp.http_enabled", Default: true, Live: true,
+	Doc: "Allow new HTTP requests to the mounted MCP server. Pausing lets existing calls finish. It leaves stdio, grants and other API requests alone. Every instance checks the committed value before dispatching a request. A failed check pauses that request.",
+}
+var mcpLog = &Setting[bool]{
+	Key: "z0.mcp.log_enabled", Default: false, Live: true,
+	Doc: "Keep the latest 512 HTTP tool calls and transport failures on this instance for up to 24 hours. Includes actor and client identifiers. Turning collection off clears the local history on the next poll.",
+}
+
 // coreSettings are the settings of core itself, which an app that registers any has listed and settable with its own.
-var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll, flowEachMax, eraseAfter, keepFor, eraseSetMax}
+var coreSettings = []AnySetting{listTimeout, pathDepth, flowWaitTimeout, flowWaitPoll, flowEachMax, eraseAfter, keepFor, eraseSetMax, mcpHTTP, mcpLog}
 
 // AnySetting is a [Setting] of any type; only *Setting[T] implements it. [WithPlugin] takes it.
 type AnySetting interface{ decl() settingDecl }

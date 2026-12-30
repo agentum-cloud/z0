@@ -110,7 +110,7 @@ func TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted(t *testing.T) {
 		exec(t, pool, q)
 	}
 	pool.Reset() // the new connections take the database's default
-	step := func(name string, fn func()) {
+	checkIsolation := func(name, want string, fn func()) {
 		t.Helper()
 		exec(t, pool, `DELETE FROM identity.iso_log`)
 		fn()
@@ -126,11 +126,12 @@ func TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted(t *testing.T) {
 			t.Errorf("%s wrote nothing", name)
 		}
 		for _, o := range ops {
-			if o.Iso != "read committed" {
-				t.Errorf("%s: a %s ran at %s, want read committed", name, o.Op, o.Iso)
+			if o.Iso != want {
+				t.Errorf("%s: a %s ran at %s, want %s", name, o.Op, o.Iso, want)
 			}
 		}
 	}
+	step := func(name string, fn func()) { checkIsolation(name, "read committed", fn) }
 	cookie, d, _ := browserOf(t, m, uid)
 	exec(t, pool, `UPDATE token SET used_at = now() - interval '90 seconds' WHERE digest = $1`, d)
 	step("the touch", func() {
@@ -169,7 +170,7 @@ func TestTheLogoutTheTouchAndTheRequestRunAtReadCommitted(t *testing.T) {
 	if w := a.login(rid, "ann@example.com", goodPassword); w.Code != http.StatusSeeOther {
 		t.Fatalf("the login of the consent: %d", w.Code)
 	}
-	step("the consume of a refused consent", func() {
+	checkIsolation("the consume of a refused consent", "serializable", func() {
 		if w := a.consent(rid, "deny"); !strings.Contains(w.Header().Get("Location"), "error=access_denied") {
 			t.Fatalf("the deny: %d %v", w.Code, w.Header())
 		}

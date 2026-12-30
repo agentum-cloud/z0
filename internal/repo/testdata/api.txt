@@ -14,6 +14,8 @@ func (m Action) HighImpact() Action
 
 func (m Action) Input(fields ...string) Action
 
+func (m Action) ScopeDescription(text string) Action
+
 func (m Action) Sets(field string, to ...string) Action
 
 func All(fs ...Filter) Filter
@@ -337,6 +339,10 @@ type Hook = model.Hook
 type Hook func(ctx context.Context, req Request, rec map[string]any) error
 
 type Host struct {
+	Resource             string
+	AuthorizationServers []string
+	MCPDisabled          bool
+
 	Scopes []string
 
 	Schemas []Interface
@@ -378,6 +384,34 @@ const (
 )
 
 func LookupSetting(ctx context.Context, key string) (SettingInfo, bool)
+
+type MCPActivity struct{ Schema }
+
+func (MCPActivity) Fields() []Field
+
+func (MCPActivity) Unstored() bool
+
+type MCPEvent struct {
+	Sequence  uint64    `json:"sequence"`
+	At        time.Time `json:"at"`
+	Request   string    `json:"request"`
+	Actor     string    `json:"actor,omitempty"`
+	Client    string    `json:"client,omitempty"`
+	Tool      string    `json:"tool"`
+	Operation string    `json:"operation,omitempty"`
+	Status    int       `json:"status,omitempty"`
+	Result    string    `json:"result"`
+}
+
+func MCPHTTPEnabled(ctx context.Context) bool
+
+type MCPReport struct {
+	Enabled  bool       `json:"enabled"`
+	Logging  bool       `json:"logging"`
+	Instance string     `json:"instance"`
+	Events   []MCPEvent `json:"events"`
+	Next     uint64     `json:"next,omitempty"`
+}
 
 func NarrowKind(k, ceiling Kind) Kind
 
@@ -495,6 +529,8 @@ func PrincipalFrom(ctx context.Context) (Principal, bool)
 type Reader = model.CodeReader
 
 func ReaderFrom(ctx context.Context) Reader
+
+func RecentMCP(ctx context.Context, before uint64) (MCPReport, error)
 
 func RegisterDatabaseUse(use string)
 

@@ -223,8 +223,9 @@ func TestTheUIFixturesAreTheAnswersOfThisApp(t *testing.T) {
 	if code != 200 {
 		t.Fatalf("/openapi.json: %d", code)
 	}
-	// Keep one-name arrays on one line so the SDK fixture fits in the tree.
+	// Keep arrays of one or two names on one line so the SDK fixture fits in the tree.
 	doc = regexp.MustCompile(`\[\n +("[A-Za-z_0-9]+")\n +\]`).ReplaceAll(indent(t, doc), []byte(`[$1]`))
+	doc = regexp.MustCompile(`\[\n +("[A-Za-z_0-9]+"),\n +("[A-Za-z_0-9]+")\n +\]`).ReplaceAll(doc, []byte(`[$1, $2]`))
 	file := filepath.Join(fixtureDir, "openapi.json")
 	if !rec {
 		want, err := os.ReadFile(file)

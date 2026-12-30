@@ -4,6 +4,7 @@
 // What the config of the page says of the app that a screen far from the root asks for: its name, its own resources, and those of them that
 // nobody may use yet, or not this person, which the server names to nobody but whoever may write their rules (closedFor of contrib/ui/menu.go).
 import { createContext } from 'react'
+import type { ServerConfig } from '../config'
 import type { Doc } from '../sdk'
 import { spaced, textOf, words } from './fields'
 
@@ -18,6 +19,7 @@ export interface Own {
 }
 
 export interface Facts {
+  readonly server?: ServerConfig | undefined
   readonly name: string
   /** The documents of the release of z0 that runs; those of the newest where it has no name. */
   readonly docs: string

@@ -8,22 +8,26 @@ import { useHypermedia } from '../logic/client'
 import { fieldLabel, formatValue } from '../logic/fields'
 import { type Held, type Slot, fileFault } from '../logic/form'
 import { problemTitle } from '../logic/problem'
-import { type Hypermedia, type Problem, isWrite } from '../sdk'
+import { type Failure, type Hypermedia, isWrite } from '../sdk'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 
 /** Why the service did not take a file. */
-const why = (problem: Problem): string => (problem.status === 401 ? t('problem.hint.sign-in') : (problem.detail ?? problemTitle(problem)))
+function why(failure: Failure): string {
+  if (failure.kind === 'step-up') return t(failure.acrValues === undefined ? 'problem.step-up.fresh' : 'problem.step-up.factor')
+  if (failure.kind === 'unauthorized') return t('problem.hint.sign-in')
+  return failure.problem.detail ?? problemTitle(failure.problem)
+}
 
 /** Sends the bytes to the control the list of the records has for the field, and gives what the service has stored, or why it has not. */
 async function sent(hm: Hypermedia, collection: string, field: string, file: File): Promise<Held> {
   try {
     const list = await hm.list(`${collection}?limit=1`, { pages: 1 })
-    if (!list.ok) return why(list.problem)
+    if (!list.ok) return why(list)
     const control = list.data.controls[`upload_${field}`]
     if (control === undefined || !isWrite(control)) return t('trouble.forbidden')
     const answer = await hm.upload(control, file, file.name)
-    return answer.ok ? answer.data : why(answer.problem)
+    return answer.ok ? answer.data : why(answer)
   } catch {
     return `${t('problem.network')}. ${t('problem.retry')}`
   }
