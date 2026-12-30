@@ -4,6 +4,7 @@
 // The settings of the app, every one that the release declares and not the changed ones alone, which are the records of the list: what each is, what is in force,
 // what it was before anybody touched it, and what it may be. Whoever may change one does it here.
 import { useMemo } from 'react'
+import { MCPSettings } from '../components/mcp-settings'
 import { ProblemScreen } from '../components/problem'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -36,7 +37,7 @@ function changeAction({ declared, key, value }: Setting, control: Control<WriteM
     fields: [...of, field],
     asks: true,
     removes: false,
-    says: { title: t('setting.change-ask', { name: title }), yes: t('setting.save'), done: t(declared.live ? 'setting.changed' : 'setting.changed-later', { name: title }), lines: declared.live ? [] : [t('setting.restart')] },
+    says: { title: t('setting.change-ask', { name: title }), yes: t('setting.save'), done: t(declared.live ? 'setting.changed' : 'setting.changed-later', { name: title }), lines: [...(value === undefined ? [] : [t('setting.previous', { value: valueText(declared, value) })]), ...(declared.live ? [] : [t('setting.restart')])] },
     makes: {
       wrap: (given) => {
         const { value: next, of: which } = given as { readonly value?: unknown; readonly of?: string }
@@ -164,6 +165,7 @@ function Groups({ read: { settings, gone, listing }, here, again }: { read: Sett
   const groups = [...new Set(sorted.map(({ key }) => groupOf(key)))].map((title) => ({ title, of: sorted.filter(({ key }) => groupOf(key) === title) }))
   return (
     <>
+      <MCPSettings settings={settings} incomplete={listing.more !== undefined} />
       {groups.map(({ title, of }) => (
         <Card key={title}>
           <CardHeader>

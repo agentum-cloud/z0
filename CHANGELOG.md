@@ -2,6 +2,17 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased
+
+### Added
+
+- Review the current browser and other sessions before signing out. Check the active account, destination and grants on the consent page and review access before disconnecting an app.
+- Set up OAuth clients with callback and scope guidance. Copy public integration details, follow assistant connection guides and review MCP settings in the admin UI.
+
+### Fixed
+
+- Distinguish an expired sign-in from a denied operation in the UI and SDK. Recheck consent when the browser session changes.
+
 ## v0.12.0 - 2026-12-29
 
 ### Breaking

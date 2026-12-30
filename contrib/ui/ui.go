@@ -223,7 +223,13 @@ func New(schemas []z0.Interface, opts ...Option) (*UI, error) {
 // people of the session (Plugin.Pages) and the files of the bundle as one public tail route. It keeps no handle: the UI writes nothing as
 // itself.
 func (u *UI) Plugin() z0.Option {
-	p := z0.Plugin{Name: "ui", Pages: u.pages, PagesPrefix: u.prefix, Session: u.session, Routes: []z0.Route{{
+	public := func() *serverConfig { return nil }
+	p := z0.Plugin{Name: "ui", Bind: func(h z0.Host) error {
+		public = serverOf(h)
+		return nil
+	}, Pages: func(api http.Handler) http.Handler {
+		return u.pagesWith(api, func() *serverConfig { return public() })
+	}, PagesPrefix: u.prefix, Session: u.session, Routes: []z0.Route{{
 		Method: http.MethodGet, Path: assetsPrefix + "/{file...}", ID: "get_ui_asset", Summary: "A file of the web app: a hashed asset, or the licences of the code it ships", Public: true, Handler: u.bundle}}}
 	if u.themes {
 		p.Schemas = []z0.Interface{u.base, UIAppearance{}}

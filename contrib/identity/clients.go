@@ -110,9 +110,19 @@ func admitted(ctx context.Context, q queryer, clientID string, modes ...string) 
 // must let the actor of the delete end them, so a person who deletes a client needs a row for that.
 type OAuthClient struct {
 	z0.Schema
+	issuer   string
 	declared func() []string // the scopes the application declares, known once it has opened (set by the module's Resources); nil: the Hook does not check them, issuance still does
 	scopeLen int             // as Token's: a registration that asks no scope holds every declared one
 	algs     []string        // the algorithms the module signs with (set by Resources); nil: the Hook does not check id_token_alg
+}
+
+// OAuthProvider reports the public issuer and its supported scopes after the application binds.
+// A hand-listed schema without its provider carries no metadata.
+func (o OAuthClient) OAuthProvider() (string, []string) {
+	if o.declared == nil || o.issuer == "" {
+		return "", nil
+	}
+	return o.issuer, o.declared()
 }
 
 // Fields of a client: kind_ceiling is the most a token issued to it may be (person, agent or service, never system or unknown).

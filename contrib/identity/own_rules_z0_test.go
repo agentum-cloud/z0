@@ -106,9 +106,14 @@ const ownerID, ownerToken = "00000000-0000-4000-8000-00000000000a", "the-owner-o
 
 // withOwner is verify that also takes ownerToken for ownerID, a person.
 func withOwner(verify z0.Verifier) z0.Verifier {
+	return withOwnerAt(verify, resource)
+}
+
+// The test verifier uses the same audience as the configured application, including its prefix.
+func withOwnerAt(verify z0.Verifier, address string) z0.Verifier {
 	return func(ctx context.Context, tok string) (z0.Principal, error) {
 		if tok == ownerToken {
-			return z0.Principal{Actor: ownerID, Kind: z0.KindPerson, Audience: []string{resource}}, nil
+			return z0.Principal{Actor: ownerID, Kind: z0.KindPerson, Audience: []string{address}}, nil
 		}
 		return verify(ctx, tok)
 	}

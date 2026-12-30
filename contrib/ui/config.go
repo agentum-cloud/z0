@@ -16,6 +16,7 @@ const protocol = 1
 // itself, and the TypeScript side checks the same file `satisfies UIConfig`. Every list and map is never nil, so the document never holds a
 // null (the bundle reads an array or an object there).
 type config struct {
+	Server     *serverConfig             `json:"server,omitempty"`
 	Version    int                       `json:"version"`
 	Name       string                    `json:"name"`              // what the application is called
 	Release    string                    `json:"release,omitempty"` // the release of z0 that runs, as its repository names it ("v0.9.0"), for the links to its documents; absent for one that has no name there

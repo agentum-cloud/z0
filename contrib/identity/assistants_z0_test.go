@@ -427,3 +427,22 @@ func TestNewConsentCanCiteAnEarlierApproval(t *testing.T) {
 	}
 	call(again, map[string]any{"href": "/decisions/" + d, "control": "activate", "input": input, "version": 1, "approval_request": request}, 200)
 }
+
+func TestAccountShowsPublicGuidesOnlyWhenRegistrationIsAdvertised(t *testing.T) {
+	t.Parallel()
+	for _, key := range []string{"identity.client_metadata.enabled", "identity.registration.enabled"} {
+		t.Run(key, func(t *testing.T) {
+			p := newPagesRig(t, rigSpec{stored: map[string]string{key: "true"}})
+			p.user(t, "ann@example.com")
+			page := p.signedIn(t, "ann@example.com").open(t, "/account")
+			for _, want := range []string{"Connect by URL", "codex mcp add", "opencode mcp auth", "Claude on the web"} {
+				if page.code != 200 || !strings.Contains(page.body, want) {
+					t.Errorf("missing %q on account page %d", want, page.code)
+				}
+			}
+			if strings.Contains(page.body, "--oauth-client-id") || strings.Contains(page.body, "claude mcp add") != (key == "identity.registration.enabled") {
+				t.Error("command does not match provider advertisement")
+			}
+		})
+	}
+}

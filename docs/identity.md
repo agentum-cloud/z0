@@ -1800,7 +1800,18 @@ An admin's row sets them through the API (the command `z0identity client add|set
 A public client (no secret) is never stored with PKCE off.
 
 On your account, [connect an assistant](mcp.md#an-ai-that-operates-an-application) with the public id of a visible client.
-The assistant option of New app supplies the loopback return addresses for Claude Code and Codex. Choose scopes explicitly.
+In **New app**, **An assistant** proposes a public agent with PKCE, consent and closed signup. Add only the callbacks your desktop tools use.
+Codex and OpenCode v2 share the 127.0.0.1 callback. Claude Code uses localhost. An existing matching callback can specify another port.
+Use a separate client for a web connector. Keep sign-in addresses separate from logout addresses.
+The scope picker uses the local issuer’s supported scopes and labels the operations it can identify in the catalogue.
+Check the signup mode and review the registration before saving. An omitted mode at administrative creation defaults to invitations.
+An empty mode on a saved record admits nobody new. When this field is hidden, the interface cannot determine the mode.
+Use the saved client’s public Client ID and discovery URL for integration. The record URL identifies the record for later edits.
+
+**Where you are signed in** lists this browser first and the most recent other sessions, up to 100 in total. Browser activity is the last use the server recorded.
+For an API login the displayed time is the login time. A later API use leaves it unchanged. Expand **Review sign-out** on the intended row to check which session will end.
+The server checks ownership and freshness at submission. Closing the review sends nothing.
+
 The account distinguishes an independent key from a consent shared by all installations of one client at one address.
 Choose **Review disconnection** to check the client and address, then **Disconnect** to end that grant. **Cancel** closes the review without sending anything.
 A missing display name leaves the client ID visible. The account shows up to 100 grants you can see and says when older visible grants remain.

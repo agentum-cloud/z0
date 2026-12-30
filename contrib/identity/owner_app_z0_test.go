@@ -532,7 +532,7 @@ func TestStaffFindAssistantCommands(t *testing.T) {
 	made := r.call(t, "POST", "/oauth_clients", "owner", body, 201, "")
 	client := s(made, "client_id")
 	b.signs(t, b.asks(t, client, "http://127.0.0.1:51234/callback", ""), "staff@example.com")
-	if page := b.open(t, "/account").body; !strings.Contains(page, client) || !strings.Contains(page, "codex mcp add") || strings.Contains(page, "--oauth-resource") || !strings.Contains(page, "claude mcp login") {
+	if page := b.open(t, "/account").body; !strings.Contains(page, client) || !strings.Contains(page, "codex mcp add") || strings.Contains(page, "--oauth-resource") || !strings.Contains(page, "claude mcp login") || !strings.Contains(page, "opencode mcp auth") {
 		t.Errorf("no commands for %s", client)
 	}
 	path := "/oauth_clients/" + s(made, "id")
@@ -572,5 +572,19 @@ func TestStaffFindAssistantCommands(t *testing.T) {
 	}
 	if page := b.open(t, "/account").body; strings.Contains(page, client) || !strings.Contains(page, "No setup instructions are available for this account. Ask an owner.") {
 		t.Error("registered client offered or no guidance")
+	}
+}
+
+func TestAccountWithoutMCPKeepsSessionsAndShowsNoCommands(t *testing.T) {
+	t.Parallel()
+	r, _ := freshApp(t, true, nil, z0.WithoutMCP())
+	p := &pagesRig{tokRig: r}
+	r.user(t, "desk@example.com")
+	b := p.tab()
+	made := r.call(t, "POST", "/oauth_clients", "owner", `{"name":"Desk","redirect_uris":["http://127.0.0.1/callback"],"signup_mode":"closed","allowed_scopes":"decisions:list"}`, 201, "")
+	b.signs(t, b.asks(t, s(made, "client_id"), "http://127.0.0.1:51234/callback", ""), "desk@example.com")
+	page := b.open(t, "/account")
+	if page.code != 200 || !strings.Contains(page.body, `id="mcp_off"`) || !strings.Contains(page.body, `id="sessions"`) || strings.Contains(page.body, "codex mcp add") {
+		t.Errorf("account with MCP disabled: %d", page.code)
 	}
 }

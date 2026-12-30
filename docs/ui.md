@@ -383,6 +383,15 @@ An owner may do all of this from the first day; for anybody else it is a row of 
 
 ## The settings
 
+**MCP server** appears in Settings when the app reports a public resource. The address includes the configured path.
+A mounted HTTP route describes this deployment. A proxy, a firewall or the client can still prevent access.
+A GET returning 405 is expected for a stateless MCP server. The page makes no probe and does not contact external issuers.
+For a local issuer, follow the links to the existing CIMD, DCR and token settings. They apply across the provider.
+Changing one uses the ordinary confirmation and approval process. A refused or pending request does not change the displayed limits.
+For a public client the access, idle and absolute limits each use the shorter duration of the pair.
+The calculation uses the settings this screen can read, including declared defaults when no override is visible.
+Pinned, redacted or incomplete information can leave a limit unknown. Registration and consent still depend on server decisions.
+
 "Settings" is there when the application has `contrib/settings` ([settings.md](settings.md)). It has every setting that the release declares, not the changed ones alone: what it is, what is in force, the default where that is another, and the bounds.
 
 - "Change…" and "Back to the default…" stand where the rules allow them. A duration is said and typed in days, hours and minutes.

@@ -166,6 +166,11 @@ type Plugin struct {
 // Host is what the app gives a plugin when it opens ([Plugin].Bind). Fields may be added.
 type Host struct {
 	pool *pgxpool.Pool
+	// Resource and AuthorizationServers are the public audience and issuers from WithAuth.
+	// MCPDisabled records WithoutMCP. A mounted route does not imply network reachability.
+	Resource             string
+	AuthorizationServers []string
+	MCPDisabled          bool
 	// Scopes are the names of all scopes of the app, sorted: those [Scopes] gives for its schemas and its options, so the resources and the routes of
 	// every plugin are in it, whatever the order the plugins are listed in.
 	Scopes []string
@@ -418,7 +423,11 @@ func (c config) bind(pool *pgxpool.Pool, rs []model.Resource) error {
 		slog.Warn(n)
 	}
 	for _, b := range c.binds {
-		if err := b.f(Host{pool: pool, Scopes: c.scopeNames(rs), Schemas: slices.Clone(c.served)}); err != nil {
+		host := Host{pool: pool, Scopes: c.scopeNames(rs), Schemas: slices.Clone(c.served), MCPDisabled: c.noMCP}
+		if c.auth != nil {
+			host.Resource, host.AuthorizationServers = c.auth.resource, slices.Clone(c.auth.issuers)
+		}
+		if err := b.f(host); err != nil {
 			return fmt.Errorf("the plugin %s: %w", b.name, err)
 		}
 	}

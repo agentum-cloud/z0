@@ -11,11 +11,13 @@ const trail = 'What happened'
 
 test('the owner signs in by the code of the inbox, chooses who may use the invoices, approves one and invites somebody, who may not and is told whose step it is', async ({ page, browser, watch }) => {
   test.setTimeout(180_000)
+  const pictures = process.env['Z0_IDENTITY_PICTURES']
   // the bare address leads to the sign-in, which says how a password is got: nobody makes an account here yet
   await page.goto('/')
   await expect(page).toHaveURL(/\/login\?return=%2Fapp$/)
   await expect(page.getByText('Here for the first time?')).toBeVisible()
   await expect(page.getByRole('link', { name: 'Create an account' })).toHaveCount(0)
+  if (pictures !== undefined) await page.screenshot({ path: pictures + '/login.png' })
   await firstSignIn(page)
   // nothing of the shop is open: the menu says so, the page has the choice alone, and what the app is made of is there
   await expect(menu(page).getByRole('link', { name: 'Invoices not open yet' })).toBeVisible()
@@ -163,21 +165,37 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await main(page).getByRole('link', { name: 'New app' }).first().click()
   for (const width of [390, 1280]) {
     await page.setViewportSize({ width, height: 844 })
-    await main(page).getByRole('button', { name: 'An assistant' }).press('Enter')
+    if (width === 390) await main(page).getByRole('button', { name: 'An assistant' }).press('Enter')
     await expect(page.getByRole('radio', { name: 'Closed' })).toBeChecked()
+    if (width === 390) {
+      await expect(field(page, 'Addresses')).toHaveValue('')
+      await main(page).getByRole('button', { name: 'Add Claude Code' }).click()
+      await main(page).getByRole('button', { name: 'Add Codex CLI' }).click()
+    }
+    await expect(main(page).getByRole('button', { name: 'OpenCode v2 callback added' })).toBeDisabled()
     await expect(field(page, 'Addresses')).toHaveValue(/localhost.*127\.0\.0\.1/)
+    if (pictures !== undefined) {
+      await expect(page.locator('[data-sonner-toast]').first()).toBeHidden()
+      await page.setViewportSize({ width, height: 1600 })
+      await main(page).locator('section').filter({ has: page.getByRole('button', { name: 'An assistant' }) }).first().screenshot({ path: pictures + '/client-' + String(width) + '.png' })
+      await page.setViewportSize({ width, height: 844 })
+    }
     const offline = page.getByRole('checkbox', { name: /Stay connected/ })
     await offline.press('Space')
     await expect(offline).toBeChecked()
     await offline.press('Space')
   }
   await fill([field(page, 'Name'), 'The AI of Lan'])
-  await expect(main(page)).toContainText('access ends after a few minutes')
+  await expect(main(page)).toContainText('when the access token expires')
+  await main(page).getByRole('searchbox', { name: 'Find a scope or operation' }).fill('invoices:patch')
+  await expect(page.getByRole('checkbox', { name: /Stay connected/ })).toHaveCount(0)
   await expect(page.getByRole('checkbox', { name: /Change invoices .*invoices:patch/i })).toBeVisible()
   await page.getByText('For whoever builds the app').click()
+  await expect(field(page, 'Allowed scopes')).toHaveValue('openid')
   await field(page, 'Allowed scopes').fill(DRAFTS)
   await send(page, 'Create')
   await expect(page.getByRole('heading', { level: 1, name: 'The AI of Lan' })).toBeVisible()
+  await expect(main(page).getByRole('heading', { name: /Integration details/ })).toBeVisible()
   const saved = await call(page, 'GET', new URL(page.url()).pathname.replace(/^\/app/, ''))
   expect(saved.body).toMatchObject({ redirect_uris: ['http://localhost/callback', 'http://127.0.0.1/callback'], token_endpoint_auth_method: 'none', pkce_required: true, trusted: false, kind_ceiling: 'agent', signup_mode: 'closed' })
   const id = (await main(page).getByRole('definition').filter({ hasText: /^[\w-]{32}$/ }).textContent()) ?? ''
@@ -186,6 +204,15 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await expect(page.getByRole('listitem')).toHaveCount(6)
   await expect(page.getByText('Another program on this device could pose as this one.')).toBeVisible()
   await page.goto('/app')
+  // The settings screen uses the same local issuer and address as the client guide.
+  await page.goto('/app/settings')
+  await expect(main(page).getByRole('heading', { name: 'MCP server' })).toBeVisible()
+  await expect(main(page)).toContainText('HTTP route mounted')
+  const registration = main(page).getByRole('link', { name: 'Dynamic client registration (DCR)' })
+  await expect(registration).toHaveAttribute('href', '#identity.registration.enabled')
+  if (pictures !== undefined) await main(page).getByRole('heading', { name: 'MCP server' }).locator('xpath=ancestor::*[@data-slot="card"][1]').screenshot({ path: pictures + '/mcp.png' })
+  await registration.click()
+  await expect(page.locator('[id="identity.registration.enabled"]')).toBeInViewport()
   // while nobody can join nobody is invited, and the page says where that is chosen
   const joins = async (mode: 'Closed' | 'Open') => {
     await menu(page).getByRole('link', { name: 'Who may join' }).click()

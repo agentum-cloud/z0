@@ -440,7 +440,9 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
         }}
       >
         {children}
-        {draft === '/oauth_clients/new' && <AssistantSetup form={form} slots={slots} />}
+        {(draft === '/oauth_clients/new' || /^\/oauth_clients\/[^/]+\/edit$/.test(draft)) && (
+          <div inert={running}><AssistantSetup key={round} form={form} slots={slots} creating={operation === 'create'} first={first} /></div>
+        )}
         {(notice !== undefined || Object.keys(lost).length > 0) && (
           <div
             ref={top}

@@ -1,0 +1,61 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+import { use } from 'react'
+import { t } from '../i18n'
+import { durationText } from '../logic/duration'
+import { FactsContext } from '../logic/facts'
+import type { Setting } from '../logic/settings'
+import { CopyButton } from './copy-button'
+import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
+
+export function MCPSettings({ settings, incomplete }: { settings: readonly Setting[]; incomplete: boolean }) {
+  const { server } = use(FactsContext)
+  if (server === undefined) return null
+  const registration = ['client_metadata', 'registration'].map((name) => ({ name, key: 'identity.' + name + '.enabled' }))
+  const limits = ['access', 'idle', 'absolute'].map((name) => ({ name, key: 'identity.token.' + name + '_ttl', cap: 'identity.token.public_' + name + '_ttl' }))
+  const url = server.resource + '/mcp'
+  const local = server.provider !== undefined && server.issuers.includes(server.provider)
+  const known = (key: string) => settings.find((s) => s.key === key)
+  const value = (key: string) => {
+    const setting = known(key)
+    if (setting === undefined || !setting.declared.live || incomplete || (setting.state !== 'default' && setting.state !== 'changed')) return undefined
+    return setting.value
+  }
+  const jump = (key: string, label: string) => known(key) === undefined ? label : (
+    <a href={'#' + key} className="underline underline-offset-4">{label}</a>
+  )
+  return (
+    <Card>
+      <CardHeader><CardTitle><h2>{t('mcp.title')}</h2></CardTitle></CardHeader>
+      <CardContent className="grid gap-4 text-sm wrap-anywhere">
+        <div>
+          <p className="font-medium">{t(server.mounted ? 'mcp.mounted' : 'mcp.disabled')}</p>
+          <div className="flex items-center justify-between gap-2"><code className="min-w-0">{url}</code>{server.mounted && <CopyButton text={url} of={t('mcp.address')} size="sm" />}</div>
+          <p className="text-muted-foreground">{t('mcp.issuers', { issuers: server.issuers.join(', ') || t('mcp.unknown') })}</p>
+        </div>
+        {!local ? <p>{t('mcp.external')}</p> : <>
+          <p>{t('mcp.limits')}</p>
+          <dl className="grid divide-y">
+            {registration.map(({ name, key }) => {
+              const enabled = value(key)
+              return <div key={key} className="flex flex-wrap justify-between gap-2 py-2">
+                <dt>{jump(key, t(name === 'registration' ? 'mcp.dcr' : 'mcp.cimd'))}</dt>
+                <dd>{t(typeof enabled !== 'boolean' ? 'mcp.unknown' : enabled ? 'mcp.on' : 'mcp.off')}</dd>
+              </div>
+            })}
+            {limits.map(({ name, key, cap }) => {
+              const base = value(key)
+              const limit = value(cap)
+              return <div key={name} className="flex flex-wrap justify-between gap-2 py-2">
+                <dt>{jump(key, t('mcp.' + name))} · {jump(cap, t('mcp.cap'))}</dt>
+                <dd>{typeof base === 'number' && typeof limit === 'number' ? durationText(Math.min(base, limit)) : t('mcp.unknown')}</dd>
+              </div>
+            })}
+          </dl>
+          <p className="text-muted-foreground">{t('mcp.scope')}</p>
+        </>}
+      </CardContent>
+    </Card>
+  )
+}

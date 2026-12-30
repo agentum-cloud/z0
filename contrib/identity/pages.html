@@ -10,7 +10,7 @@
 {{define "moment"}}<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}" data-clock>{{.UTC.Format "2 January 2006 at 15:04"}}, universal time (UTC)</time>{{end}}
 {{define "again"}}{{with signin}}<p><a class="button second" id="signin_link" href="{{.}}">Sign in</a></p>{{end}}{{end}}
 
-{{define "login"}}{{template "head" "Login Form"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Sign in</h1>
+{{define "login"}}{{template "head" "Sign in"}}<body><main class="signin"><p class="app">{{app}}</p><div class="card"><h1>Sign in</h1>
 {{with .Notice}}<p id="notice" class="note" role="status">{{.}}</p>{{end}}
 {{if .NoticeMore}}<details id="notice_more"><summary>{{.NoticeLine}}</summary><p>{{.NoticeMore}}</p></details>{{end}}
 {{if .NoFactor}}<div class="note" id="no_factor"><p><b>You have no second factor yet.</b> What you asked for needs a sign-in with one: a code of an authenticator app on your phone, after your password.</p>
@@ -19,8 +19,8 @@
 <form method="post" action="/login"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}">
 <div class="field"><label for="username">Email</label><input id="username" name="username" type="email" autocomplete="username webauthn" value="{{.Username}}" required{{if .Failed}} aria-describedby="error"{{if .Username}} aria-invalid="true"{{else}} autofocus{{end}}{{else if not .NoFactor}}{{if .Notice}} aria-describedby="notice"{{end}}{{if not .Username}} autofocus{{end}}{{end}}></div>
 <div class="field password"><label for="password">Password</label><input id="password" name="password" type="password" autocomplete="current-password" spellcheck="false" autocapitalize="none" autocorrect="off" required{{if and .Failed .Username}} aria-invalid="true" aria-describedby="error" autofocus{{else if .Username}} aria-describedby="notice" autofocus{{end}}><button id="show_password" class="text" type="button" aria-label="Show password" hidden>Show</button></div>
-<button id="submit_button" type="submit">Sign in</button></form><p class="on"><a id="forgot_link" href="/forgot?request={{.Request}}">Forgot your password?</a></p>
-{{if .NoFactor}}{{else if .SignUp}}<p class="on">New here? <a id="signup_link" href="{{.SignUp}}">Create an account</a></p>{{else if not .Notice}}<p id="first_time" class="on muted">Here for the first time? Press “Forgot your password?”: you get a code by mail, and choose your password with it.</p>{{end}}
+<button id="submit_button" type="submit">Sign in</button></form><p class="on account-help"><a id="forgot_link" href="/forgot?request={{.Request}}">Forgot your password?</a></p>
+{{if .NoFactor}}{{else if .SignUp}}<p class="on">New here? <a id="signup_link" href="{{.SignUp}}">Create an account</a></p>{{else if not .Notice}}<p id="first_time" class="on muted">Here for the first time? Use the link above to get an email code and choose a password.</p>{{end}}
 {{if .Options}}<form id="passkey_form" method="post" action="/login/passkey" data-options="{{.Options}}" hidden><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="credential">
 <div class="or">or</div><button id="passkey_button" class="second" type="submit" aria-describedby="passkey_what">Sign in with a passkey</button><p id="passkey_what" class="muted under">With your fingerprint, your face or the PIN of your device in place of a password. You make a passkey on the page of your account.</p></form><p id="passkey_error" class="error" role="alert" hidden>No passkey was used. Try again, or sign in with your password. There may be none for this application on this device: you add one under “Your account”.</p>
 <button id="passkey_other" class="second" type="button" hidden>Use a phone or a security key</button>{{end}}
@@ -85,9 +85,10 @@
 
 {{define "account"}}{{template "head" "Your account"}}<body><main class="wide"><p class="app">{{app}}</p><div class="card"><h1>Your account</h1>
 {{with .Notice}}<p id="notice" class="note" role="status">{{.}}</p>{{end}}
-<p>You are signed in as <b>{{.Email}}</b>.</p>
+<p>You are signed in as <bdi>{{.Email}}</bdi>.</p>
+<nav class="account-links" aria-label="Your account"><a href="#security">Sign-in security</a><a href="#sessions">Sessions</a><a href="#assistants">AI assistants</a><a href="#apps">Connected apps</a><a href="#keys">Your keys</a></nav>
 <details id="lost"><summary>I lost a device</summary><p>{{if .Passkeys}}<a href="#passkeys">Remove the passkey</a> that was on it, and <a href="#sessions">sign it out</a>.{{else}}<a href="#sessions">Sign it out</a> below.{{end}} Is somebody else likely to have it? Then <a href="{{.PasswordHref}}">change your password</a> too.</p></details>
-<h2>How you sign in</h2><ul id="ways" class="rows" role="list">
+<h2 id="security">How you sign in</h2><ul id="ways" class="rows" role="list">
 <li><div><b>Password</b></div><a class="button second" id="password_link" href="{{.PasswordHref}}">Change</a></li>
 <li><div><b>Second factor</b><p id="factor" class="muted">{{if .Authenticator}}On. After your password you are asked for a code or a passkey.{{else if .Factor}}On. After your password you are asked for your passkey.{{else}}Off. With one, somebody who learns your password still cannot sign in.{{end}}</p></div>
 {{if and .SetsUp (not .Factor)}}<form method="post" action="/mfa/enrol"><input type="hidden" name="request" value="/account"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="setup_button" class="second" type="submit" aria-label="Set up a second factor">Set up</button></form>{{end}}</li>
@@ -98,14 +99,23 @@
 <div class="two"><a class="button second" href="/account/passkey/rename?id={{.ID}}" aria-label="Rename {{.Name}}" aria-describedby="passkey-{{.ID}}">Rename</a><a class="button second" href="/account/passkey/remove?id={{.ID}}" aria-label="Remove {{.Name}}" aria-describedby="passkey-{{.ID}}">Remove</a></div></li>
 {{end}}</ul>{{if .Makes}}{{if .Lone}}<p id="lone" class="note">This is your only passkey. {{if .CodesLeft}}If you lose it, you need your password and a recovery code. Add a second one on another device.{{else}}If you lose it, only the people who run {{app}} can let you in again. Make recovery codes now, and add a second passkey on another device.{{end}}</p>{{end}}
 <p><a class="button second" id="add_passkey" href="/account/passkey" hidden>Add a passkey</a></p>{{end}}{{end}}
-<h2>Connect an assistant</h2>
-<p>{{app}} at <code>{{.Address}}</code><br>MCP address <code>{{.Endpoint}}</code></p>
-{{range .Clients}}<details><summary>{{.Name}} · Public client <code>{{.ID}}</code></summary>
-<p>Copy the command for your assistant. Sign in as yourself and check the address and scopes in the browser before you allow access.</p>
-{{if .Claude}}<p>Claude Code</p><code tabindex="0">{{.Claude}}</code><p>Then sign in</p><code tabindex="0">{{.Login}}</code>{{end}}
-{{if .Codex}}<p>Codex</p><code tabindex="0">{{.Codex}}</code>{{end}}</details>
-{{else}}{{if .ClientsShut}}<p>You cannot view setup instructions. Ask an owner for help connecting your assistant.</p>{{else if not .NewClient}}<p>No setup instructions are available for this account. Ask an owner.</p>{{end}}{{end}}
-{{if .NewClient}}<p>{{with home}}<a href="{{.}}/oauth_clients/new">New app</a>{{else}}Use New app{{end}} and choose “An assistant”.</p>{{end}}
+<h2 id="assistants">Connect an assistant</h2>
+{{if .MCPOff}}<p id="mcp_off">The MCP server is disabled in this deployment. You can still review and disconnect existing grants below.</p>
+{{else if .OtherIssuer}}<p id="mcp_other">{{if .ClientsShut}}You cannot view setup instructions here. {{end}}Ask the operator for the MCP address and sign-in instructions for this deployment.</p>
+{{else}}
+<p>MCP address <code>{{.Endpoint}}</code>. Check that your assistant can reach it. Sign in as yourself and review the address and scopes before allowing access.</p>
+{{if or .CIMD .DCR}}
+<p>For compatible clients the provider advertises {{if .CIMD}}Client ID Metadata Documents (CIMD){{if .DCR}} and {{end}}{{end}}{{if .DCR}}dynamic registration (DCR){{end}}. Registration may still be refused.</p>
+<details><summary>Connect by URL</summary>
+<p><b>Claude on the web</b> · For a publicly reachable server, add the MCP address as a custom connector in Settings, then connect. Choose {{if .CIMD}}Claude’s OAuth client (CIMD){{else}}automatic registration (DCR){{end}}. If your organisation manages connectors, ask its administrator.</p>
+{{if not .DCR}}<p>For Claude Code, use a registered public client below or ask the operator for one.</p>{{end}}
+{{template "commands" .Automatic}}</details>
+{{else}}<p>Use a registered client ID. For Claude on the web, ask the operator for a connector registered with its exact web callback. Local callback addresses are for desktop tools only.</p>{{end}}
+{{range .Clients}}<details><summary><bdi>{{.Name}}</bdi> · Public client <code>{{.ID}}</code></summary>
+{{template "commands" .}}</details>
+{{else}}{{if not (or .CIMD .DCR)}}{{if .ClientsShut}}<p>You cannot view setup instructions. Ask an owner for help connecting your assistant.</p>{{else if not .NewClient}}<p>No setup instructions are available for this account. Ask an owner.</p>{{end}}{{end}}{{end}}
+{{if and .NewClient home}}<p><a href="{{home}}/oauth_clients/new">New app</a> · Choose “An assistant” and add the callback for your tool.</p>{{else if .NewClient}}<p>Use New app and choose “An assistant”.</p>{{end}}
+{{end}}
 <h2>Connected apps</h2><p>These are the scopes you granted. Each token may have fewer. The rules check each request and can treat assistants differently from you.</p>{{if .AppsUnavailable}}<p id="apps_unavailable" class="note">Connected apps could not be loaded. Try again later.</p>{{else if .AppsShut}}<p id="apps_shut" class="muted">The rules of {{app}} do not show you these now.</p>{{else if .MoreApps}}<p id="more_apps" class="note">Only your most recent connections are shown. Older connections may still have access.</p>{{else if not .Apps}}<p id="no_apps" class="muted">No connected apps are visible to you.</p>{{end}}<ul id="apps" class="rows" role="list">
 {{range .Apps}}<li><div>{{if .Name}}<b><bdi>{{.Name}}</bdi></b>{{else}}<b>Application name unavailable</b>{{end}}{{if .Unknown}} <span class="muted">(nobody has checked who made it)</span>{{end}}
 <p>Client <code>{{.ClientID}}</code> · {{if eq .Resource $.Endpoint}}MCP{{else}}API{{end}} · Active consent. Disconnecting, changing your password or resetting your factors ends it.</p><p class="muted">Scopes{{if .Assistant}} of your assistant{{end}} · {{.May}} at <code>{{.Resource}}</code>. You allowed it on {{template "day" .GrantedAt}}. Last issue or refresh {{with .LastUsedAt}}{{template "moment" .}}{{else}}unknown{{end}}.</p>
@@ -115,7 +125,7 @@
 <form method="post" action="/account/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit" aria-label="Disconnect {{or .Name .ClientID}} at {{.Resource}}">Disconnect</button></form>
 </details>{{end}}</div></li>
 {{end}}</ul>
-<h2>Your keys</h2>
+<h2 id="keys">Your keys</h2>
 <p>Each key is separate. Deleting it ends access for every copy on the next request.</p>
 {{if .KeysShut}}<p>Your keys are not visible here.</p>{{else}}<ul class="rows" role="list">{{range .Keys}}<li><div>
 <b>{{.Name}}</b> · {{.State}}<br>Key <code>{{.ID}}</code> · {{range .Addresses}}{{if eq . $.Endpoint}}MCP{{else}}API{{end}} at <code>{{.}}</code> {{end}}
@@ -123,10 +133,12 @@
 {{if home}}<a href="{{home}}/api_keys/{{.ID}}">Review key</a>{{end}}</div></li>{{else}}<li>No visible keys.</li>{{end}}</ul>{{end}}
 <h2>What stays</h2><p>Disconnecting leaves drafts, open requests, votes and running flows in place. Review sensitive work again before resuming. Signing out leaves keys and consents in place.</p>
 {{range .Work}}<p>{{if home}}<a href="{{home}}/{{.Path}}">{{.Label}}</a>{{else}}{{.Label}} ({{.Path}}){{end}}</p>{{end}}
-<h2>Where you are signed in</h2><ul id="sessions" class="rows" role="list">
+<h2>Where you are signed in</h2>{{if .MoreSessions}}<p class="note">Only the most recent sessions and this browser are shown. Older sessions may still be active.</p>{{end}}<ul id="sessions" class="rows" role="list">
 {{range .Sessions}}<li><div><b>{{if .Current}}This browser{{else if .Browser}}Another browser{{else}}An app or a program{{end}}</b>
-<p id="session-{{.ID}}" class="muted">Signed in on {{template "moment" .CreatedAt}}</p></div>
-<form method="post" action="/account/end"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit" aria-describedby="session-{{.ID}}">Sign out</button></form></li>
+<p id="session-{{.ID}}" class="muted">Signed in on {{template "moment" .CreatedAt}}<br>{{if .Browser}}Last recorded activity {{template "moment" .LastUsed}}{{else}}Activity after sign-in is not recorded.{{end}}</p>
+<details class="disconnect"><summary aria-describedby="session-{{.ID}}"><span>Review sign-out</span><span>Cancel</span> · {{if .Current}}this browser{{else if .Browser}}other browser{{else}}app session{{end}}</summary>
+<p>{{if .Current}}You will leave your account in this browser.{{else}}Only the selected session will end. You will stay signed in here.{{end}} Your other sessions, keys and connected apps will remain.</p>
+<form method="post" action="/account/end"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit" aria-describedby="session-{{.ID}}">Sign out</button></form></details></div></li>
 {{end}}</ul>{{template "back"}}<script>/*account*/</script>{{template "foot"}}{{end}}
 
 {{define "passkey"}}{{template "head" "Add a passkey"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Add a passkey</h1>
@@ -162,3 +174,10 @@
 {{define "stayed"}}{{template "head" "Still signed in"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Still signed in</h1><p id="message">You are still signed in.</p>{{template "back"}}{{template "foot"}}{{end}}
 {{define "signedout"}}{{template "head" "Signed out"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Signed out</h1><p id="message">You are signed out of this browser.</p>{{template "again"}}{{template "foot"}}{{end}}
 {{define "error"}}{{template "head" "Error"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>This did not work</h1><p id="message" role="alert">{{.Message}}</p>{{with .Login}}<p><a class="button second" id="signin_link" href="{{.}}">Sign in</a></p>{{else}}{{template "again"}}{{end}}{{template "foot"}}{{end}}
+
+{{define "commands"}}
+{{if .Claude}}<p><b>Claude Code</b></p><code tabindex="0">{{.Claude}}</code><p>Then sign in</p><code tabindex="0">{{.Login}}</code>{{end}}
+{{if .Codex}}<p><b>Codex CLI</b></p><code tabindex="0">{{.Codex}}</code><p>Check the server with <code>codex mcp list</code>. Use a version supporting the flags above.</p>{{end}}
+{{if .OpenCode}}<p><b>OpenCode v2</b> · Merge the server entry into <code>mcp.servers</code> in your configuration. Keep your other entries.</p>
+<pre tabindex="0"><code>{{.OpenCode}}</code></pre><code tabindex="0">{{.Auth}}</code>{{end}}
+{{end}}

@@ -98,8 +98,17 @@ No other credential, no code change. Return to code only on request. After deplo
    An administrator can start with **New app**, choose the assistant option and select scopes. Keep it public with PKCE, closed, kind `agent`.
    For a draft choose only `decisions` and `decision_versions` or `flows` and `flow_versions`, each with `:list`, `:read` and `:create`.
    Evaluation, `flow_versions:requirements` and business operations are separate. Leave out voting and activation.
-2. Copy the command for Claude Code or Codex from that account. It includes the public client id and the full address, including any prefix.
-   For Claude Code run the second line, `claude mcp login <name>`, or open `/mcp` to sign in.
+2. Open **AI assistants** on the account page. Check that the configured MCP address includes the intended prefix.
+   For a registered public client, use the guide matching its public client ID and return address.
+   If the provider advertises CIMD or dynamic registration, **Connect by URL** also offers setup for compatible clients.
+   A published registration endpoint does not promise approval. If no guide is available, ask the operator.
+   The assistant guide is unavailable when the route is disabled or the local issuer does not serve the configured audience.
+   Existing grants can still be reviewed and disconnected.
+   - [Claude on the web](https://support.claude.com/en/articles/11175166-get-started-with-custom-connectors-using-remote-mcp) needs a reachable remote connector. Use the registration method your operator supports.
+   - [Claude Code](https://code.claude.com/docs/en/mcp) uses a local callback with a fixed port for a preassigned ID. Run the second line, `claude mcp login <name>`, or open `/mcp` to sign in.
+   - [Codex CLI](https://developers.openai.com/codex/mcp/) users can check `codex mcp add --help` for support for a preassigned client and `codex mcp list` for the saved entry.
+   - [OpenCode v2](https://opencode.ai/docs/mcp-servers/) takes a remote entry under `mcp.servers`. Merge it with your other entries and run the authentication command shown.
+
    Complete login in your own browser. Check the address and requested scopes. Decline an unexpected request. Keep the return URL private.
    A host may need to restart to discover the connection. Never give it your password or a personal token.
 3. A scope limits a token. The current rule still decides each request, including its rows and fields. An agent may meet different rules from yours.

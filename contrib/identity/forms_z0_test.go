@@ -561,6 +561,11 @@ func TestTheAccountPageChangesThePasswordAndSetsUpAFactor(t *testing.T) {
 	if !strings.Contains(a.body, `href="/account/password"`) || !strings.Contains(a.body, "ann@example.com") {
 		t.Fatalf("the account: %d %s", a.code, a.body)
 	}
+	for text, want := range map[string]int{"Last recorded activity": 3, "Activity after sign-in is not recorded": 1, "Review sign-out": 4, "You will stay signed in here": 3} {
+		if n := strings.Count(a.body, text); n != want {
+			t.Errorf("%q: %d, want %d", text, n, want)
+		}
+	}
 	for where, want := range map[string]int{"This browser": 1, "Another browser": 2, "An app or a program": 1} { // (the last is the sign-in by the API that proved the address)
 		if n := strings.Count(a.body, "<b>"+where+"</b>"); n != want {
 			t.Errorf("signed in at %q: %d, want %d", where, n, want)

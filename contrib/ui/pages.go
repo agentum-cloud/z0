@@ -91,6 +91,9 @@ func (p pageTemplate) withLinks(links string) (pageTemplate, error) {
 // switch (a mux would meet "/app/{rest...}" and "/app/api/" as a clash): the API under prefix/api, and under prefix every other path is the
 // page, which the bundle's own router draws.
 func (u *UI) pages(api http.Handler) http.Handler {
+	return u.pagesWith(api, func() *serverConfig { return nil })
+}
+func (u *UI) pagesWith(api http.Handler, server func() *serverConfig) http.Handler {
 	apiPrefix := u.prefix + "/api"
 	strip := http.StripPrefix(apiPrefix, api)
 	rest := u.systemOf(api)
@@ -112,7 +115,7 @@ func (u *UI) pages(api http.Handler) http.Handler {
 		case p == u.prefix+iconPath:
 			u.serveIcon(w, r, api)
 		default:
-			u.serve(w, r, rest, closed)
+			u.serve(w, r, rest, closed, server())
 		}
 	})
 }
@@ -121,13 +124,14 @@ func (u *UI) pages(api http.Handler) http.Handler {
 // [Page] that is not this person's answers 403, and its document does not name the page. system
 // gives the places of the menu that are not the application's own, and the pages it added (see [UI.systemOf]), and closed what nobody may use yet (see
 // [UI.closedFor]).
-func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) ([]menuEntry, []page), closed func(*http.Request, func(need) error) (none, shut map[string]linkConfig)) {
+func (u *UI) serve(w http.ResponseWriter, r *http.Request, system func(*http.Request) ([]menuEntry, []page), closed func(*http.Request, func(need) error) (none, shut map[string]linkConfig), server *serverConfig) {
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		w.Header().Set("Allow", "GET, HEAD")
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	c := u.config // a copy: the menu and the resources are this person's, and the next request starts from the same config
+	c.Server = server
 	c.Resources = map[string]resourceConfig{}
 	if p, ok := z0.PrincipalFrom(r.Context()); ok { // a page is never reached without one
 		c.User = userOf(p)

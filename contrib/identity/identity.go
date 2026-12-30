@@ -57,9 +57,11 @@ type Identity struct {
 	spy       atomic.Pointer[func(z0.Request, z0.Principal)] // a test's double (export_test.go) told of each question the module puts to the rows; nil in an app
 	invites   sync.Map                                       // the client_ids MailText was given: through one of them whoever is invited joins ([Identity.nobodyJoins])
 	opened    sync.Map                                       // kid -> *jose.Private: the private keys opened with the key encryption key
-	paged     atomic.Bool                                    // the application's pages have the module's session (Session): the login takes a return address
-	uses      map[string]scopeUse                            // what each scope of the application lets, for its pages: made by bind, and only read after
-	tmpl      *template.Template                             // the module's pages, with its words (templates)
+	mcpOff    bool
+	mcpOther  bool
+	paged     atomic.Bool         // the application's pages have the module's session (Session): the login takes a return address
+	uses      map[string]scopeUse // what each scope of the application lets, for its pages: made by bind, and only read after
+	tmpl      *template.Template  // the module's pages, with its words (templates)
 	proofMu   sync.Mutex
 	proofVs   []z0.Verifier                                                 // every verifier of another provider [Identity.Linked] was given (under proofMu): the action link verifies the identity proof with each in turn; none until the first
 	allowed   func(context.Context, z0.Request, z0.Principal) error         // z0.Allowed: the questions the module puts to the rows as the person outside a transaction of its own (an end of session, their own grants, the get of a client); a unit test with no app sets a double
@@ -113,6 +115,8 @@ func (m *Identity) bind(h z0.Host) error {
 	m.binding.Lock()
 	defer m.binding.Unlock()
 	m.halt()
+	m.mcpOff = h.MCPDisabled
+	m.mcpOther = h.Resource != m.cfg.Resource || !slices.Contains(h.AuthorizationServers, m.cfg.Issuer)
 	if !m.ownPool {
 		m.pool = platform.Pool(h)
 	}
@@ -157,7 +161,7 @@ func (m *Identity) Resources() []z0.Interface {
 	own := []z0.Interface{User{}, APIKey{ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL, barred: m.nobodyJoins}, LoginIdentity{}, Passkey{}}
 	if m.provider() {
 		n := m.scopeLen()
-		own = append(own, SigningKey{m: m}, OAuthClient{declared: m.declaredScopes, scopeLen: n, algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{scopeLen: n}, ClientMetadata{scopeLen: n})
+		own = append(own, SigningKey{m: m}, OAuthClient{issuer: m.cfg.Issuer, declared: m.declaredScopes, scopeLen: n, algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{scopeLen: n}, ClientMetadata{scopeLen: n})
 	}
 	return append(own, m.privateSchemas()...)
 }

@@ -245,6 +245,7 @@ type accountPage struct {
 	AppsShut        bool // the rows do not let the person see them
 	AppsUnavailable bool // the question could not be answered
 	Sessions        []sessionView
+	MoreSessions    bool
 	Notice          string
 	Passkeys        []passkeyView
 	PasskeysShut    bool   // as AppsShut
@@ -270,25 +271,26 @@ type sessionView struct {
 	ID        string
 	Type      string // the record's kind: login (an API login) or browser (the cookie of the pages)
 	CreatedAt time.Time
+	LastUsed  time.Time
 	Current   bool // the session of this browser
 }
 
 // Browser says the session is of a browser at these pages, and not of a login by the API.
 func (v sessionView) Browser() bool { return v.Type == sessionBrowser }
 
-// sessionViews lists, in tx, the live sessions of actor, newest first: the records of `session` the page's one filter keeps
+// sessionViews lists, in tx, the live sessions of actor, this browser first, then newest first, with one extra to detect truncation: the records of `session` the page's one filter keeps
 // (identity.session_listed: not ended, not expired, and a browser session used within the idle limit in seconds, read now), raw, as the page's own
 // questions are.
 // Law: IdentityPredicates.live_family_listed
 func sessionViews(ctx context.Context, tx pgx.Tx, actor, current string, idle float64) ([]sessionView, error) {
-	rows, err := tx.Query(ctx, `SELECT s.id::text, s.kind, s.created_at FROM sessions s WHERE s.user_id = $1 AND identity.session_listed(s, $2)
-		ORDER BY s.created_at DESC, s.id LIMIT $3`, actor, idle, maxSessions)
+	rows, err := tx.Query(ctx, `SELECT s.id::text, s.kind, coalesce(s.auth_time, s.created_at), s.last_used_at FROM sessions s WHERE s.user_id = $1 AND identity.session_listed(s, $2)
+		ORDER BY s.id::text = $4 DESC, s.created_at DESC, s.id LIMIT $3`, actor, idle, maxSessions+1, current)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (sessionView, error) {
 		var v sessionView
-		err := row.Scan(&v.ID, &v.Type, &v.CreatedAt)
+		err := row.Scan(&v.ID, &v.Type, &v.CreatedAt, &v.LastUsed)
 		v.Current = strings.EqualFold(v.ID, current)
 		return v, err
 	})
@@ -363,6 +365,9 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 		}
 		if pg.Sessions, e = sessionViews(ctx, tx, bs.actor, family, m.idle(ctx)); e != nil {
 			return e
+		}
+		if pg.MoreSessions = len(pg.Sessions) > maxSessions; pg.MoreSessions {
+			pg.Sessions = pg.Sessions[:maxSessions]
 		}
 		if pg.Passkeys, pg.PasskeysShut, e = m.passkeysOf(ctx, tx, who); e != nil {
 			return e
