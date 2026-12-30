@@ -1,11 +1,13 @@
 """Act as an MCP client that drafts policy and flow, put them in force as the owner, then exercise REST checkout."""
 
 import json
+import math
 import os
 from pathlib import Path
 import subprocess
 import sys
 import time
+from decimal import Decimal
 from datetime import datetime, timedelta, timezone
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -17,6 +19,19 @@ BASE = os.getenv("POS_URL", "http://127.0.0.1:8091")
 INPUTS = Path(__file__).with_name("inputs")
 
 
+def round_trip_decimal(token):
+    # A draft can copy a number the operator did not edit. Refuse any number
+    # that the standard JSON encoder would send back with a different value.
+    value = float(token)
+    if not math.isfinite(value) or Decimal(json.dumps(value)) != Decimal(token):
+        raise ValueError("this client cannot preserve the decimal, use an exact JSON client")
+    return value
+
+
+def read_json(text):
+    return json.loads(text, parse_float=round_trip_decimal, parse_constant=round_trip_decimal)
+
+
 def call_mcp(process, method, params=None):
     message = {"jsonrpc": "2.0", "method": method, "params": params or {}}
     if not method.startswith("notifications/"):
@@ -26,7 +41,7 @@ def call_mcp(process, method, params=None):
     if "id" not in message:
         return None
     while line := process.stdout.readline():
-        reply = json.loads(line)
+        reply = read_json(line)
         if reply.get("id") == message["id"]:
             if "error" in reply:
                 raise RuntimeError(reply["error"])
@@ -38,7 +53,7 @@ def tool(process, name, **arguments):
     reply = call_mcp(process, "tools/call", {"name": name, "arguments": arguments})
     if reply.get("isError"):
         raise RuntimeError(f"{name} {arguments.get('href')}: {reply['content']}")
-    return json.loads(reply["content"][0]["text"])
+    return read_json(reply["content"][0]["text"])
 
 
 def create(process, path, body):
@@ -69,13 +84,13 @@ def publish(binary):
         assert {"open", "run"} <= {item["name"] for item in tools}
         # z0 draws the id of a flow, so the flow comes first: the policies grant that one identity.
         flow_id = create(process, "/flows", {"name": "pos-checkout"})["id"]
-        specs = json.loads((INPUTS / "policies.json").read_text().replace('"@flow"', json.dumps(flow_id)))
+        specs = read_json((INPUTS / "policies.json").read_text().replace('"@flow"', json.dumps(flow_id)))
         for resource, table in specs.items():
             decision = create(process, "/decisions", {"name": "pos-" + resource, "resource": resource})
             version = create(process, "/decision_versions", {"decision_id": decision["id"], "table": table})
             activate(process, "/decisions/" + decision["id"], version["id"])
             print(f"MCP drafted, and the owner put in force, the policy of {resource}", flush=True)
-        definition = json.loads((INPUTS / "checkout.json").read_text())
+        definition = read_json((INPUTS / "checkout.json").read_text())
         version = create(process, "/flow_versions", {"flow_id": flow_id, "definition": definition})
         activate(process, "/flows/" + flow_id, version["id"])
         print(f"MCP drafted, and the owner put in force, the checkout flow {flow_id}", flush=True)
@@ -89,9 +104,9 @@ def api(path, body=None, key=None):
     data = json.dumps(body).encode() if body is not None else None
     try:
         with urlopen(Request(BASE + path, data=data, headers=headers), timeout=10) as response:
-            return response.status, json.load(response)
+            return response.status, read_json(response.read())
     except HTTPError as exc:
-        return exc.code, json.load(exc)
+        return exc.code, read_json(exc.read())
 
 
 def rest(path, body=None, key=None):
