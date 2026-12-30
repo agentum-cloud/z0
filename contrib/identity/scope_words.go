@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/platform"
 )
 
 // scopeWords says the scopes of the provider itself in words. They reach nothing in the application (Page.Reaches).
@@ -31,42 +32,35 @@ const (
 // scopeUse is what a scope of the application lets: a phrase about the records of resource, which is "" for the rules and the flows, for every application has
 // those and their words name nothing of it.
 type scopeUse struct {
-	resource, phrase string
-	rank             int
+	resource, phrase, description string
+	rank                          int
 }
 
 // runBy are the resources that an application is run by, as a person calls them. A rule and its versions are one thing to them, and so are a flow and its versions.
 var runBy = map[string]string{"decision": "rules", "decision_version": "rules", "flow": "flows", "flow_version": "flows"}
 
-// scopeUses are the scopes of the operations of schemas in words. A resource is called by its Comment, which is the title of its list in z0 UI, where that can
-// be one, else by its plural.
-func scopeUses(schemas []z0.Interface, app string) (map[string]scopeUse, error) {
-	ops, err := z0.Operations(schemas)
-	if err != nil {
-		return nil, err
-	}
-	comments := map[string]string{}
-	for _, s := range schemas {
-		if c, ok := s.(interface{ Comment() string }); ok {
-			comments[z0.ResourceName(s)] = c.Comment()
-		}
-	}
+// Keep the issuer subset. An old grant can still name a scope no longer offered.
+func scopeUses(defs map[string]platform.ScopeDefinition, supported []string, app string) map[string]scopeUse {
 	uses := map[string]scopeUse{}
-	for _, o := range ops {
-		plural, _, of := strings.Cut(o.Scope, ":")
-		switch what, core := runBy[o.Resource]; {
-		case !of || o.Resource == "":
-		case core:
-			uses[o.Scope] = runUse(o.Name, what, app)
-		default:
-			use := scopeUse{o.Resource, scopePhrase(o.Name, "your "+cmp.Or(titleIn(comments[o.Resource]), spaced(plural))), rankChange}
-			if op := z0.Op(o.Name); op == z0.OpGet || op == z0.OpList {
-				use.rank = rankRead
-			}
-			uses[o.Scope] = use
+	for _, code := range supported {
+		d, ok := defs[code]
+		if !ok || d.Operation == "" && d.Description == "" {
+			continue
 		}
+		if what, core := runBy[d.Resource]; core && d.Operation != "" {
+			uses[code] = runUse(d.Operation, what, app)
+			continue
+		}
+		u := scopeUse{resource: d.Resource, description: d.Description, rank: rankChange}
+		if d.Operation != "" {
+			u.phrase = operationLabel(d)
+			if op := z0.Op(d.Operation); op == z0.OpList || op == z0.OpGet {
+				u.rank = rankRead
+			}
+		}
+		uses[code] = u
 	}
-	return uses, nil
+	return uses
 }
 
 // runUse is what the operation name does to the rules or the flows of app. What is made of either counts for nothing until it is put in force, which is an
@@ -74,18 +68,21 @@ func scopeUses(schemas []z0.Interface, app string) (map[string]scopeUse, error) 
 func runUse(name, what, app string) scopeUse {
 	switch z0.Op(name) {
 	case z0.OpGet, z0.OpList:
-		return scopeUse{"", "read the " + what + " of " + app, rankRead}
+		return scopeUse{phrase: "read the " + what + " of " + app, rank: rankRead}
 	case z0.OpCreate:
-		return scopeUse{"", "write drafts of " + what + " for " + app, rankDraft}
+		return scopeUse{phrase: "write drafts of " + what + " for " + app, rank: rankDraft}
+	case z0.OpDelete, z0.OpRestore, z0.OpErase, z0.OpUpdate:
+		verb := map[z0.Op]string{z0.OpDelete: "delete", z0.OpRestore: "restore", z0.OpErase: "permanently delete", z0.OpUpdate: "replace"}
+		return scopeUse{phrase: verb[z0.Op(name)] + " the " + what + " of " + app, rank: rankChange}
 	case "requirements":
-		return scopeUse{"", "check what flows need in " + app, rankTry}
+		return scopeUse{phrase: "check what flows need in " + app, rank: rankTry}
 	case "evaluate":
-		return scopeUse{"", "try the " + what + " of " + app, rankTry}
+		return scopeUse{phrase: "try the " + what + " of " + app, rank: rankTry}
 	case "activate":
 		decides := map[string]string{"rules": "who may do what in " + app, "flows": "what " + app + " does by itself"}
-		return scopeUse{"", "put " + what + " in force, which decides " + decides[what], rankForce}
+		return scopeUse{phrase: "put " + what + " in force, which decides " + decides[what], rank: rankForce}
 	}
-	return scopeUse{"", scopePhrase(name, "the "+what+" of "+app), rankChange}
+	return scopeUse{phrase: "change the " + what + " of " + app, rank: rankChange}
 }
 
 // draftsAlone says that scopes let a program save rules or flows and do nothing else to them: whatever it saves waits for somebody who puts it in force.
@@ -119,84 +116,113 @@ func (m *Identity) draftsAlone(scopes []string) string {
 	return ""
 }
 
-// scopePhrase is what the operation name does to records, "your invoices": an action of the application by its name, as the button of it says.
-func scopePhrase(name, records string) string {
-	switch z0.Op(name) {
-	case z0.OpGet, z0.OpList:
-		return "read " + records
+// The schema gives both names, including irregular plurals. Comments belong
+// to documentation and can be entire sentences.
+func operationLabel(d platform.ScopeDefinition) string {
+	singular := spaced(d.Resource)
+	switch z0.Op(d.Operation) {
+	case z0.OpList:
+		return "List " + spaced(d.Plural)
+	case z0.OpGet:
+		return "View " + singular
 	case z0.OpCreate:
-		return "create " + records
-	case z0.OpUpdate, z0.OpPatch:
-		return "change " + records
+		return "Create " + singular
+	case z0.OpUpdate:
+		return "Replace " + singular
+	case z0.OpPatch:
+		return "Edit " + singular
 	case z0.OpDelete:
-		return "delete " + records
+		return "Delete " + singular
 	case z0.OpRestore:
-		return "bring back " + records + " that were deleted"
+		return "Restore " + singular
 	case z0.OpErase:
-		return "erase " + records + " for good"
+		return "Permanently delete " + singular
 	}
-	words := spaced(name)
+	words := spaced(d.Operation)
 	r, n := utf8.DecodeRuneInString(words)
-	return "use “" + string(unicode.ToUpper(r)) + words[n:] + "” on " + records
+	return string(unicode.ToUpper(r)) + words[n:] + " " + singular
 }
 
-func spaced(name string) string { return strings.ReplaceAll(name, "_", " ") }
-
-// maxTitle is the longest Comment that is taken for a title.
-const maxTitle = 60
-
-// titleless are the words that no title of a list begins with.
-var titleless = map[string]bool{"a": true, "an": true, "the": true, "your": true}
-
-// titleIn is the Comment of a resource as it stands behind "your" ("Invoices" is "invoices", "IT tickets" stays); "" for one that is no title of a list: a
-// sentence, a long text, or one that begins with an article ("A memo of the team") or with "your".
-func titleIn(comment string) string {
-	comment = strings.TrimSpace(comment)
-	first, _, _ := strings.Cut(comment, " ")
-	if utf8.RuneCountInString(comment) > maxTitle || strings.HasSuffix(comment, ".") || titleless[strings.ToLower(first)] {
-		return ""
+func spaced(name string) string {
+	parts := strings.Split(name, "_")
+	for i, p := range parts {
+		switch p {
+		case "api", "mcp":
+			parts[i] = strings.ToUpper(p)
+		case "oauth":
+			parts[i] = "OAuth"
+		}
 	}
-	r, n := utf8.DecodeRuneInString(comment)
-	if next, _ := utf8.DecodeRuneInString(comment[n:]); n == 0 || unicode.IsUpper(next) {
-		return comment
-	}
-	return string(unicode.ToLower(r)) + comment[n:]
+	return strings.Join(parts, " ")
 }
 
-// inWords says to who what scopes let, each thing once ("read your invoices"), what changes something last, and in names the exact scopes behind each ("invoices:list
-// invoices:read"). A scope that nothing explains stays as it is, and so does one of a resource that who may not list: they are told no name that the application
-// would not show them.
-// may keeps the answer for each resource, so that a page that says many lists asks once: a new map for each page.
+// visible uses one decision per owner for this viewer, including refusals.
+func (m *Identity) visible(ctx context.Context, who z0.Principal, may map[string]bool, code string) scopeUse {
+	if phrase, ok := scopeWords[code]; ok {
+		u := scopeUse{phrase: phrase, rank: rankWho}
+		if code == "offline_access" {
+			u.rank = rankStay
+		}
+		return u
+	}
+	u, known := m.uses[code]
+	if !known {
+		return scopeUse{rank: rankChange}
+	}
+	if r := u.resource; r != "" {
+		if _, asked := may[r]; !asked {
+			may[r] = m.permits(ctx, z0.Request{Resource: r, Op: z0.OpList}, who, "the name of a resource")
+		}
+		if !may[r] {
+			u.phrase, u.description = "", ""
+		}
+	}
+	return u
+}
+
+func (m *Identity) describeScopes(ctx context.Context, who z0.Principal, yield func(string, string, string)) {
+	may := map[string]bool{}
+	codes := m.declaredScopes()
+	slices.Sort(codes)
+	for _, code := range slices.Compact(codes) {
+		u := m.visible(ctx, who, may, code)
+		yield(code, u.phrase, u.description)
+	}
+}
+
+// Group only the framework's fixed explanations of rules and flows. Separate
+// application codes even when their wording happens to be identical.
 func (m *Identity) inWords(ctx context.Context, who z0.Principal, may map[string]bool, scopes []string) (says, names []string) {
-	exact, rank := map[string][]string{}, map[string]int{} // of each thing that is said
-	for _, s := range scopes {
-		phrase, known := scopeWords[s]
-		at := rankWho
-		if s == "offline_access" {
-			at = rankStay
-		}
-		if !known {
-			use, ours := m.uses[s]
-			if phrase, known, at = use.phrase, ours, use.rank; !ours {
-				at = rankChange
-			}
-			if use.resource != "" {
-				if _, asked := may[use.resource]; !asked {
-					may[use.resource] = m.permits(ctx, z0.Request{Resource: use.resource, Op: z0.OpList}, who, "the name of a resource")
-				}
-				known = may[use.resource]
-			}
-		}
-		if !known {
-			phrase = s // (a scope holds no space, so it is no phrase)
-		}
-		if exact[phrase] = append(exact[phrase], s); len(exact[phrase]) == 1 {
-			says, rank[phrase] = append(says, phrase), at
-		}
+	type line struct {
+		phrase, exact string
+		rank          int
 	}
-	slices.SortStableFunc(says, func(a, b string) int { return cmp.Compare(rank[a], rank[b]) })
-	for _, phrase := range says {
-		names = append(names, strings.Join(slices.Compact(exact[phrase]), " "))
+	var lines []line
+	groups := map[string]int{}
+	seen := map[string]bool{}
+	for _, code := range scopes {
+		if seen[code] {
+			continue
+		}
+		seen[code] = true
+		u := m.visible(ctx, who, may, code)
+		phrase := cmp.Or(u.phrase, u.description, code)
+		if u.description != "" && u.phrase != "" {
+			phrase += " — " + u.description
+		}
+		if u.resource == "" && u.phrase != "" {
+			if i, ok := groups[phrase]; ok {
+				lines[i].exact += " " + code
+				continue
+			}
+			groups[phrase] = len(lines)
+		}
+		lines = append(lines, line{phrase, code, u.rank})
+	}
+	slices.SortStableFunc(lines, func(a, b line) int { return cmp.Compare(a.rank, b.rank) })
+	for _, l := range lines {
+		says = append(says, l.phrase)
+		names = append(names, l.exact)
 	}
 	return says, names
 }

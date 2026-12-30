@@ -124,11 +124,7 @@ func (m *Identity) bind(h z0.Host) error {
 		m.opt.scopes = slices.DeleteFunc(slices.Clone(h.Scopes), func(s string) bool { return slices.Contains(userinfoScopes, s) })
 	}
 	if m.provider() { // only its pages say what a scope lets
-		uses, err := scopeUses(h.Schemas, m.appName())
-		if err != nil {
-			return err
-		}
-		m.uses = uses
+		m.uses = scopeUses(platform.ScopeDefinitions(h), m.opt.scopes, m.appName())
 	}
 	ctx, stop := context.WithCancel(context.Background())
 	m.stop, m.done = stop, make(chan struct{})
@@ -161,7 +157,7 @@ func (m *Identity) Resources() []z0.Interface {
 	own := []z0.Interface{User{}, APIKey{issuer: m, ttl: m.acct.maxKeyTTL}, Session{}, Invitation{ttl: m.acct.inviteTTL, barred: m.nobodyJoins}, LoginIdentity{}, Passkey{}}
 	if m.provider() {
 		n := m.scopeLen()
-		own = append(own, SigningKey{m: m}, OAuthClient{issuer: m.cfg.Issuer, declared: m.declaredScopes, scopeLen: n, algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{scopeLen: n}, ClientMetadata{scopeLen: n})
+		own = append(own, SigningKey{m: m}, OAuthClient{issuer: m.cfg.Issuer, declared: m.declaredScopes, describe: m.describeScopes, scopeLen: n, algs: m.algs()}, OAuthClientSecret{}, OAuthGrant{scopeLen: n}, ClientMetadata{scopeLen: n})
 	}
 	return append(own, m.privateSchemas()...)
 }

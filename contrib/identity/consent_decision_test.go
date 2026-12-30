@@ -156,3 +156,48 @@ func TestSessionRefusalAtIssueRollsBackConsent(t *testing.T) {
 		t.Fatal("session refusal left a code or grant")
 	}
 }
+
+// Equal display text cannot merge an addition into the existing grant. Editing
+// only the explanation preserves a pending decision and the exact token scope.
+func TestScopeCopyDoesNotChangeAConsentDecision(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	a := newAgent(t, m)
+	_, chal := pkce()
+	if code, w := a.code(c, "ann@example.com", chal, "scope", "notes:read"); code == "" {
+		t.Fatalf("first consent status %d", w.Code)
+	}
+	// The provider-only fixture has no application schemas. Supply the
+	// note list decision and both descriptions as they would arrive at bind.
+	other := m.allowed
+	m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
+		if req.Resource == "note" && req.Op == z0.OpList {
+			return nil
+		}
+		return other(ctx, req, p)
+	}
+	m.uses = map[string]scopeUse{
+		"notes:read":  {resource: "note", description: "Handle notes", rank: rankRead},
+		"notes:write": {resource: "note", description: "Handle notes", rank: rankChange},
+	}
+	verifier, chal := pkce()
+	w := a.do("GET", authz(c, chal, "scope", "notes:write"), nil)
+	id := reqID(w)
+	page := a.do("GET", w.Header().Get("Location"), nil)
+	body := page.Body.String()
+	if !strings.Contains(body, "Already granted for this address <strong>Handle notes (notes:read)</strong>") || !strings.Contains(body, "Adding <strong>Handle notes (notes:write)</strong>") {
+		t.Fatalf("missing read or write summary, status %d", page.Code)
+	}
+	form := a.consentForm(id, "approve")
+	m.uses["notes:write"] = scopeUse{resource: "note", description: "Edit notes", rank: rankChange}
+	answer := a.do("POST", "/consent", form)
+	back, err := url.Parse(answer.Header().Get("Location"))
+	if err != nil || back.Query().Get("code") == "" {
+		t.Fatalf("consent after editing the explanation: %d", answer.Code)
+	}
+	if status, out, _ := a.token(exchange(back.Query().Get("code"), verifier, c)); status != 200 || out["scope"] != "notes:write" {
+		t.Errorf("token status %d, scopes %v", status, out["scope"])
+	}
+}

@@ -6,6 +6,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- Explain an action's scope with `Action.ScopeDescription` and extra scopes with the schema's `ScopeDescriptions()`. Identity supplies labels to consent, account review and the client picker. The SDK decodes the optional display hints with `scopeDescriptions`.
+
 - Pause and resume MCP over HTTP in Settings. Operators with an explicit read permission can inspect recent calls on this instance when collection is enabled.
 - Create or activate a personal API key in the UI with a fresh password sign-in and a second factor when required.
 

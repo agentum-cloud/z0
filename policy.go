@@ -192,6 +192,9 @@ func Scopes(schemas []Interface, opts ...Option) ([]string, error) {
 	}
 	var out []string
 	hooked := c.judged(rs) // Include the same read operations as the running app and its catalogue.
+	if err := c.validateScopeDescriptions(hooked); err != nil {
+		return nil, wrongSetup(err)
+	}
 	for _, r := range hooked {
 		out = append(out, r.ScopeNames()...)
 	}

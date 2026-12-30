@@ -101,6 +101,7 @@ export interface ServerConfig {
   activity?: boolean
   provider?: string
   scopes?: string[]
+  scopeDescriptions?: string
 }
 
 function server(raw: unknown): ServerConfig {
@@ -113,6 +114,7 @@ function server(raw: unknown): ServerConfig {
     ...(value['keySession'] === undefined ? {} : { keySession: text(value['keySession'], 'server.keySession') }),
     ...(value['webKeys'] === undefined ? {} : { webKeys: flag(value['webKeys'], 'server.webKeys') }),
     ...(value['provider'] === undefined ? {} : { provider: text(value['provider'], 'server.provider') }),
+    ...(value['scopeDescriptions'] === '/_scope_descriptions' ? { scopeDescriptions: '/_scope_descriptions' } : {}),
     ...(value['scopes'] === undefined ? {} : { scopes: texts(value['scopes'], 'server.scopes') }),
   }
 }

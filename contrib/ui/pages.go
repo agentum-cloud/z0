@@ -114,6 +114,8 @@ func (u *UI) pagesWith(api http.Handler, server func() *serverConfig) http.Handl
 				return
 			}
 			c.key.WebKey(w, r, api)
+		case p == apiPrefix+scopePath:
+			serveScopeDescriptions(w, r, server())
 		case p == apiPrefix+"/_mcp_activity":
 			if anothersPage(r) {
 				refuseAnothersPage(w)

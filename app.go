@@ -189,6 +189,9 @@ func assemble(ctx context.Context, rs []model.Resource, getenv func(string) stri
 	}
 	c.pins = pins
 	rs = c.judged(c.folded(rs))
+	if err := c.validateScopeDescriptions(rs); err != nil {
+		return nil, wrongSetup(err)
+	}
 	if c.auth != nil { // the catalogue of the automatic scope check: the names the resources derive and their schemas declare (c.auth is shared with newApp and mcpCommand)
 		c.auth.names = map[string]bool{}
 		for _, n := range c.scopeNames(rs) {

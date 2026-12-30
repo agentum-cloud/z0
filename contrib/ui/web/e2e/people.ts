@@ -497,7 +497,8 @@ export const PAGES: readonly SignInPage[] = [
       await page.goto(application('assistant', 'openid notes:list notes:read notes:create notes:patch sessions:list'))
       await password(page, await person(page))
       await heading(page, 'Allow access?')
-      await expect(page.getByRole('listitem').filter({ hasText: /^read your notes$/ })).toBeVisible()
+      await expect(page.getByRole('listitem').filter({ hasText: /^List notes$/ })).toBeVisible()
+      await expect(page.getByRole('listitem').filter({ hasText: /^View note$/ })).toBeVisible()
     },
   },
   {

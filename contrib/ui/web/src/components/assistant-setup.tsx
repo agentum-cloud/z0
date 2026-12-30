@@ -4,33 +4,15 @@
 import { use, useState } from 'react'
 import { type UseFormReturn, useWatch } from 'react-hook-form'
 import { t } from '../i18n'
-import { useCatalogue, manyOf } from '../logic/catalogue'
+import { useScopeDescriptions } from '../logic/scope-descriptions'
 import { callbackFor, preset, tools } from '../logic/client-setup'
-import { FactsContext, manyIn } from '../logic/facts'
+import { FactsContext } from '../logic/facts'
 import { words } from '../logic/fields'
 import type { Held, Slot, Values } from '../logic/form'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 
 const applicationTypes = ['public', 'server', 'native', 'assistant'] as const
-
-function meaning(name: string, resource: string, records: string) {
-  const subject = ['decision', 'decision_version'].includes(resource) ? t('review.rules') : ['flow', 'flow_version'].includes(resource) ? t('review.flows') : ''
-  const what = subject || records
-  switch (name) {
-    case 'get': return t('assistant.read', { what })
-    case 'list': return t('assistant.list', { what })
-    case 'create': return t(subject === '' ? 'assistant.create' : 'assistant.draft', { what })
-    case 'update':
-    case 'patch': return t('assistant.change', { what })
-    case 'delete': return t('assistant.delete', { what })
-    case 'restore': return t('assistant.restore', { what })
-    case 'erase': return t('assistant.erase', { what })
-  }
-  if (subject !== '' && name === 'activate') return t('assistant.activate', { what })
-  if (['flow', 'flow_version'].includes(resource) && name === 'requirements') return t('review.title')
-  return t('assistant.use', { action: words(name), what })
-}
 
 /** These controls edit the same draft as the regular fields below. */
 export function AssistantSetup({ form, slots, creating, first }: {
@@ -43,25 +25,25 @@ export function AssistantSetup({ form, slots, creating, first }: {
   const begun = type === 'assistant'
   const [more, showMore] = useState(false)
   const [search, find] = useState('')
-  const catalogue = useCatalogue(begun || more)
+  const [requested, request] = useState(false)
   const facts = use(FactsContext)
   const values = useWatch({ control: form.control })
   const get = (key: string) => typeof values[key] === 'string' ? values[key] : ''
   const supported = facts.server?.scopes
   const available = (key: string) => slots.some(({ field, why, unseen }) => field.name === key && why === undefined && unseen !== true)
-  if (!available('redirect_uris') || !available('allowed_scopes') || facts.server?.provider === undefined) return null
+  const editable = available('redirect_uris') && available('allowed_scopes') && facts.server?.provider !== undefined
+  const describe = useScopeDescriptions(editable && requested)
+  if (!editable) return null
   const set = (key: string, value: string) => { form.setValue(key, value, { shouldDirty: true, shouldValidate: true }) }
   const scopes = get('allowed_scopes')
   const selected = new Set(scopes.split(/\s+/).filter(Boolean))
-  const choices = new Map<string, string>()
-  if (supported?.includes('offline_access') === true) choices.set('offline_access', t('assistant.offline'))
-  if (catalogue !== undefined && catalogue !== 'failed') {
-    for (const { scope, resource, name } of catalogue.operations.values()) {
-      if (scope !== undefined && resource !== '' && supported?.includes(scope) === true) choices.set(scope, meaning(name, resource, manyIn(facts, resource, manyOf(catalogue, resource))))
-    }
-  }
+  const claims = (supported ?? []).filter((scope) => ['openid', 'email', 'profile'].includes(scope))
   const filter = search.toLocaleLowerCase().trim()
-  const matches = [...choices].filter(([scope, label]) => (scope + ' ' + label).toLocaleLowerCase().includes(filter))
+  const choices = [...new Set(supported)].filter((code) => !claims.includes(code))
+  // Keep the refresh control within reach even for a large issuer.
+  if (choices.includes('offline_access')) choices.unshift(...choices.splice(choices.indexOf('offline_access'), 1))
+  const matches = choices.filter((code) => describe(code).toLocaleLowerCase().includes(filter))
+  const reviewValue = (key: string, value: string) => key === 'allowed_scopes' ? value.split(/\s+/).filter(Boolean).map(describe).join(', ') : value
   const addresses = get('redirect_uris')
   const custom = callbackFor(addresses, 'localhost')
   const pick = (next: NonNullable<typeof type>) => {
@@ -75,6 +57,7 @@ export function AssistantSetup({ form, slots, creating, first }: {
         else if (next === 'assistant') set(key, value)
       }
     }
+    if (next === 'assistant') request(true)
     choose(next)
   }
   const incompatible = Object.entries(preset).some(([key, expected]) => get(key) !== expected)
@@ -88,7 +71,6 @@ export function AssistantSetup({ form, slots, creating, first }: {
   const original = (key: string) => typeof first[key] === 'string' ? first[key] : ''
   const review = ['name', ...Object.keys(preset), 'redirect_uris', 'post_logout_redirect_uris', 'allowed_scopes', 'id_token_alg', 'resource'].filter((key) =>
     slots.some(({ field, unseen }) => field.name === key && unseen !== true && !field.writeOnly))
-  const claims = (supported ?? []).filter((scope) => ['openid', 'email', 'profile'].includes(scope))
   const signup = available('signup_mode') ? get('signup_mode') || t(creating ? 'client.default' : 'client.closed') : t('client.hidden')
   return (
     <section className="grid min-w-0 gap-3 rounded-xl border bg-card p-4 text-sm wrap-anywhere">
@@ -124,31 +106,33 @@ export function AssistantSetup({ form, slots, creating, first }: {
       <div className="flex flex-wrap gap-2">
         {claims.map((scope) => <Button type="button" variant={selected.has(scope) ? 'secondary' : 'outline'} key={scope} aria-pressed={selected.has(scope)} onClick={() => { toggleScope(scope) }}>{scope}</Button>)}
       </div>
-      {!begun && <Button type="button" className="w-fit" variant="outline" aria-expanded={more} onClick={() => { showMore(!more) }}>{t('client.choose')}</Button>}
+      {!begun && <Button type="button" className="w-fit" variant="outline" aria-expanded={more} onClick={() => {
+        request(true)
+        showMore(!more)
+      }}>{t('client.choose')}</Button>}
       {(begun || more) && <fieldset className="min-w-0">
           <legend className="font-medium">{t('client.operations')}</legend>
           <p>{t('assistant.duration')}</p>
-          {catalogue === 'failed' && <p role="alert">{t('assistant.failed')}</p>}
           <Input className="mt-2" type="search" autoComplete="off" value={search} onChange={(event) => { find(event.currentTarget.value) }} aria-label={t('client.filter')} placeholder={t('client.filter')} />
-          {matches.length === 0 && catalogue !== undefined && catalogue !== 'failed' && <output>{t('client.empty')}</output>}
+          {matches.length === 0 && <output>{t('client.empty')}</output>}
           <div className="mt-2 max-h-56 overflow-auto">
-            {matches.map(([scope, label]) => (
+            {matches.map((scope) => (
               <label key={scope} className="flex min-h-9 items-center gap-2 wrap-anywhere">
                 <input type="checkbox" className="size-6 shrink-0" checked={selected.has(scope)} onChange={() => { toggleScope(scope) }} />
-                <span>{label} ({scope})</span>
+                <span>{describe(scope)}</span>
               </label>
             ))}
           </div>
         </fieldset>}
       {unsupported.length > 0 && <p role="alert">{t('client.unsupported', { scopes: unsupported.join(' ') })}</p>}
       <p>{t('client.signup', { mode: signup })}</p>
-      <details>
+      <details onToggle={(event) => { if (event.currentTarget.open) request(true) }}>
         <summary className="cursor-pointer font-medium">{t('client.review')}</summary>
         <dl className="mt-2 grid gap-2">
           {review.map((key) =>
             <div key={key}><dt className="text-muted-foreground">{words(key)}</dt><dd>
-              {!creating && available(key) && get(key) !== (first[key] ?? '') && <><del><bdi>{original(key) || t('client.none')}</bdi></del> → </>}
-              <bdi>{(available(key) ? get(key) : original(key)) || (key === 'signup_mode' ? signup : t('client.none'))}</bdi>
+              {!creating && available(key) && get(key) !== (first[key] ?? '') && <><del><bdi>{reviewValue(key, original(key)) || t('client.none')}</bdi></del> → </>}
+              <bdi>{reviewValue(key, available(key) ? get(key) : original(key)) || (key === 'signup_mode' ? signup : t('client.none'))}</bdi>
             </dd></div>)}
         </dl>
       </details>

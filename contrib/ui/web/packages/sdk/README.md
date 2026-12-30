@@ -174,6 +174,13 @@ export async function orderNumber(api: ApiClient<paths>, id: string): Promise<st
 `error` is the problem the service answered, and `code` says which. When something in front of the service answered instead of it, `code` is
 `unreadable`. Your document does not list that one, so read `response.status` if you must tell it apart.
 
+### Scope descriptions
+
+For a page served by z0 UI, use its authenticated hypermedia client and the optional `server.scopeDescriptions` path relative to the API base.
+Import `scopeDescriptions` from `@agentum-cloud/z0-sdk` and pass the response data and the issuer's existing `server.scopes` list.
+The result is a read-only map keyed by code. Display the code and any `label` and `description` as plain text.
+A missing or conflicting entry leaves the code usable. Keep these hints local to the current viewer and issuer. They grant no access.
+
 ### Run it
 
 ```ts

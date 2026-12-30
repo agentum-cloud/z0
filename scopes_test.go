@@ -1767,3 +1767,128 @@ func TestAToleratedActivateIsNoNeededName(t *testing.T) {
 		}
 	})
 }
+
+type ScopePerson struct {
+	Schema
+	text         *string
+	extra        string
+	descriptions map[string]string
+}
+
+func (ScopePerson) Fields() []Field {
+	return []Field{String("name").MaxLen(80), File("photo").Accept("image/png").MaxSize(2048)}
+}
+func (ScopePerson) Plural() string { return "people" }
+func (r ScopePerson) Scopes() []string {
+	if r.extra == "" {
+		return nil
+	}
+	return []string{r.extra}
+}
+func (r ScopePerson) ScopeDescriptions() map[string]string { return r.descriptions }
+func (r ScopePerson) Actions() []Action {
+	a := Act("approve").Input("name").Comment("The API documentation.")
+	if r.text != nil {
+		a = a.ScopeDescription(*r.text)
+	}
+	return []Action{a}
+}
+
+type ScopePartner struct {
+	Schema
+	extra string
+}
+
+func (ScopePartner) Fields() []Field    { return []Field{String("title").MaxLen(40)} }
+func (s ScopePartner) Scopes() []string { return []string{s.extra} }
+
+type WrongScopeMethod struct{ Schema }
+
+func (WrongScopeMethod) Fields() []Field           { return []Field{String("name").MaxLen(40)} }
+func (WrongScopeMethod) ScopeDescriptions() string { return "invoices" }
+
+func TestScopeDescriptionsDoNotChangeTheCatalogue(t *testing.T) {
+	t.Parallel()
+	const extra = "billing:audit"
+	text := strings.Repeat("á", 500)
+	before := ScopePerson{extra: extra}
+	after := ScopePerson{text: &text, extra: extra, descriptions: map[string]string{extra: "Audit <invoices>"}}
+	catalogue := func(r ScopePerson) string {
+		t.Helper()
+		ops, err := Operations([]Interface{r})
+		if err != nil {
+			t.Fatal(err)
+		}
+		scopes, err := Scopes([]Interface{r})
+		if err != nil {
+			t.Fatal(err)
+		}
+		b, err := json.Marshal([]any{ops, scopes})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if catalogue(before) != catalogue(after) {
+		t.Fatal("display text changed operations or scopes")
+	}
+	rs, err := resources([]Interface{after})
+	if err != nil {
+		t.Fatal(err)
+	}
+	after.descriptions[extra] = "changed"
+	defs, err := new(config).scopeDefinitions(rs)
+	if err != nil || defs[extra].Description != "Audit <invoices>" || defs["people:approve"].Description != text || defs["people:read"].Operation != "get" || defs["people:open_photo"].Resource != "scope_person" || defs["people:list"].Plural != "people" {
+		t.Fatalf("wrong scope definitions: %v, %v", defs[extra], err)
+	}
+}
+
+func TestDescriptionsNeedOneOwnerAndLiteralText(t *testing.T) {
+	t.Parallel()
+	check := func(s []Interface, opts ...Option) string {
+		t.Helper()
+		_, e := Operations(s, opts...)
+		_, other := Scopes(s, opts...)
+		if e == nil || other == nil || e.Error() != other.Error() {
+			t.Fatalf("inconsistent refusal: %v, %v", e, other)
+		}
+		return e.Error()
+	}
+	check([]Interface{WrongScopeMethod{}})
+	for _, text := range []string{"", "  ", "\xff", "a\nb", "\x7f", strings.Repeat("á", 501)} {
+		check([]Interface{ScopePerson{text: &text}})
+		check([]Interface{ScopePerson{extra: "extra", descriptions: map[string]string{"extra": text}}})
+	}
+	for _, bad := range []string{"people:approve", "people:read", "EXTRA", "openid", "routes:send"} {
+		check([]Interface{ScopePerson{extra: "extra", descriptions: map[string]string{bad: "words"}}})
+	}
+	text := "Approve a person"
+	a, b := ScopePerson{text: &text}, ScopePartner{extra: "people:approve"}
+	first := check([]Interface{a, b})
+	if _, err := New([]Interface{a, b}); err == nil || err.Error() != first {
+		t.Fatalf("startup: %v, want %s", err, first)
+	}
+	if !strings.Contains(first, "scope_partner.Scopes") || !strings.Contains(first, "scope_person.approve") || check([]Interface{b, a}) != first {
+		t.Fatal(first)
+	}
+	_, plug := WithPlugin(Plugin{Name: "partners", Schemas: []Interface{b}})
+	if _, err := Scopes([]Interface{a}, plug); err == nil || err.Error() != first {
+		t.Fatalf("merged plugin: %v", err)
+	}
+	if _, err := Operations([]Interface{a}, plug); err != nil {
+		t.Fatalf("implicit schema in Operations: %v", err)
+	}
+	if _, err := Operations([]Interface{a, b}, plug); err == nil {
+		t.Error("explicitly combined schemas accepted")
+	}
+	shared := []Interface{ScopePerson{extra: "shared"}, ScopePartner{extra: "shared"}}
+	rs, err := resources(shared)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defs, err := new(config).scopeDefinitions(rs)
+	if _, ok := defs["shared"]; ok || err != nil {
+		t.Errorf("shared code got a label: %v", err)
+	}
+	check([]Interface{ScopePerson{extra: "routes:send", descriptions: map[string]string{"routes:send": "Send a report"}}}, plugRoutes("mail", []Route{{Method: "POST", Path: "/send", ID: "send", Summary: "Send", Handler: http.NotFoundHandler()}}))
+}

@@ -14,6 +14,8 @@ func (m Action) HighImpact() Action
 
 func (m Action) Input(fields ...string) Action
 
+func (m Action) ScopeDescription(text string) Action
+
 func (m Action) Sets(field string, to ...string) Action
 
 func All(fs ...Filter) Filter

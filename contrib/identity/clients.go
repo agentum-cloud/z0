@@ -111,6 +111,7 @@ func admitted(ctx context.Context, q queryer, clientID string, modes ...string) 
 type OAuthClient struct {
 	z0.Schema
 	issuer   string
+	describe func(context.Context, z0.Principal, func(string, string, string))
 	declared func() []string // the scopes the application declares, known once it has opened (set by the module's Resources); nil: the Hook does not check them, issuance still does
 	scopeLen int             // as Token's: a registration that asks no scope holds every declared one
 	algs     []string        // the algorithms the module signs with (set by Resources); nil: the Hook does not check id_token_alg
@@ -123,6 +124,14 @@ func (o OAuthClient) OAuthProvider() (string, []string) {
 		return "", nil
 	}
 	return o.issuer, o.declared()
+}
+
+// OAuthScopeDescriptions gives the signed-in viewer the code, label and
+// optional description of each supported scope. A missing label leaves the code.
+func (o OAuthClient) OAuthScopeDescriptions(ctx context.Context, yield func(code, label, description string)) {
+	if p, ok := z0.PrincipalFrom(ctx); ok && o.describe != nil && o.issuer != "" {
+		o.describe(ctx, p, yield)
+	}
 }
 
 // Fields of a client: kind_ceiling is the most a token issued to it may be (person, agent or service, never system or unknown).

@@ -18,8 +18,9 @@ type Resource struct {
 	Comment string
 	// Scopes are scope names the schema declares that no operation of it names ("notes:write"): a $request.scopes cell may test them and
 	// the scope check knows them (ScopeNames).
-	Scopes []string
-	Plural string // "orders", used for URL
+	Scopes            []string
+	ScopeDescriptions map[string]string `json:"-"` // literal text for extra scopes only
+	Plural            string            // "orders", used for URL
 	// Fields: Link caches what the fields give: change a linked resource's Fields by a new slice, never in place.
 	Fields []Field
 	// Uniques are the unique constraints over several fields: each is the names of one tuple, a field's or an edge's (the edge

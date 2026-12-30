@@ -3,6 +3,7 @@
 
 import { use, useRef, useState } from 'react'
 import { t } from '../i18n'
+import { useScopeDescriptions } from '../logic/scope-descriptions'
 import { useHypermedia } from '../logic/client'
 import { FactsContext } from '../logic/facts'
 import { MeContext } from '../logic/actors'
@@ -41,11 +42,11 @@ const denied = (status: number, code: string) => {
   return t(code === 'confirmation_failed' ? 'webkey.wrong' : 'webkey.refused')
 }
 
-function Summary({ terms }: { terms: Terms }) {
+function Summary({ terms, describe }: { terms: Terms; describe: (code: string) => string }) {
   const owner = use(MeContext)
   const rows = [
     ['webkey.owner', owner.name ? owner.name + ' · ' + owner.id : owner.id],
-    ['webkey.name', terms.name], ['webkey.kind', terms.kind], ['webkey.scopes', terms.scopes],
+    ['webkey.name', terms.name], ['webkey.kind', terms.kind], ['webkey.scopes', terms.scopes.split(/\s+/).map(describe).join(', ')],
     ['webkey.address', terms.audience], ['webkey.expiry', terms.expires_at || t('webkey.max')],
   ] as const
   return <dl className="grid gap-2 rounded-lg border p-3 text-sm">
@@ -59,6 +60,7 @@ export function WebKey({ resource, pending }: { resource: string; pending?: Doc 
   const session = use(FactsContext).server?.keySession ?? ''
   const [open, setOpen] = useState(false)
   const [review, setReview] = useState<Review>()
+  const describe = useScopeDescriptions(open && (pending !== undefined || review !== undefined))
   const [outcome, setOutcome] = useState<{ message: string; secret?: string }>()
   const [failure, setFailure] = useState('')
   const [busy, setBusy] = useState(false)
@@ -152,10 +154,10 @@ export function WebKey({ resource, pending }: { resource: string; pending?: Doc 
             <label>{t('webkey.scopes')}<Input required name="scopes" maxLength={2000} placeholder={t('webkey.placeholder')} defaultValue={draft.scopes} /></label>
             <label>{t('webkey.address')}<Input required name="audience" maxLength={2000} defaultValue={draft.audience} /></label>
             <label>{t('webkey.expires')}<Input type="datetime-local" required name="expires" defaultValue={draft.expires_at} /></label>
-          </> : <Summary terms={initial} />}
+          </> : <Summary describe={describe} terms={initial} />}
           <label>{t('webkey.approval')}<Input name="approval" autoComplete="off" defaultValue={approval} /></label>
         </> : <>
-          <Summary terms={review.terms} />
+          <Summary describe={describe} terms={review.terms} />
           <p>{t('webkey.independent')}</p>
           {review.approval && <p>{t('webkey.approval-title')} · {review.approval}</p>}
           <label>{t('webkey.password')}<Input type="password" required name="password" autoComplete="current-password" /></label>

@@ -146,6 +146,9 @@ func Operations(schemas []Interface, opts ...Option) ([]Operation, error) {
 		o(&c)
 	}
 	rs = new(config).judged(c.mounted(rs)) // with core's hooks and the routes of the plugins, as the app serves them
+	if err := c.validateScopeDescriptions(rs); err != nil {
+		return nil, wrongSetup(err)
+	}
 	out, err := operationsOf(rs, c.batchOverrides(rs)...)
 	if err != nil {
 		return nil, err

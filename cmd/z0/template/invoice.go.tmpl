@@ -19,5 +19,5 @@ func (Invoice) Fields() []z0.Field {
 
 // Actions lists the steps of an invoice.
 func (Invoice) Actions() []z0.Action {
-	return []z0.Action{z0.Act("approve").Sets("status", "approved").From("new")}
+	return []z0.Action{z0.Act("approve").Sets("status", "approved").From("new").ScopeDescription("Mark a new invoice as approved.")}
 }

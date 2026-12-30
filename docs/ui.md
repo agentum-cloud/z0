@@ -381,6 +381,14 @@ It is not offered to somebody who may not see that record, or may not open the l
 **Under it is what has happened**: each step with its record, its tries, who said what became of it, and the steps that are ahead. Where the person may not see the flow, the record or the steps, the page says so.
 An owner may do all of this from the first day; for anybody else it is a row of `flow_runs` ([flow.md](flow.md#who-may-act-on-a-run)).
 
+## OAuth scope descriptions
+
+When creating or editing a client, open **Choose scopes** or choose **An assistant**. Search the code, operation label or explanation. The list follows the local issuer's supported scopes. Searching changes no selection.
+Check the review before saving. A code the issuer no longer offers can still be present on a saved client.
+
+The built-in provider supplies one optional read through `server.scopeDescriptions`, a path relative to the page's API base. The response belongs to the signed-in viewer and is never cached. A viewer who cannot list a resource sees only its scope codes.
+If the provider supplies no descriptions or the request fails, the codes still work. The UI makes no request to an external issuer.
+
 ## Personal API keys
 
 With the built-in provider, [create a key or activate a pending key](identity.md#making-a-key) from **API keys**.

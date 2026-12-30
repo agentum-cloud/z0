@@ -1700,14 +1700,15 @@ No script runs but one, allowed by its hash (see "Passkeys"): the passkey ceremo
 
 The consent page shows, in this order: the client's host and the host of the redirect address, then its name, the scopes in words, the resource, and what the token will be.
 
-**A scope in words** is what it lets, by the name your application gives the resource, such as "read your invoices" and "use “Approve” on your invoices". The exact scopes stand under "The exact names", which is closed at first (`Page.Names` in a page of your own).
+**A scope in words** distinguishes “List invoices” from “View invoice”, and “Delete invoice” from “Permanently delete invoice”. The exact scopes stand under “The exact names”, which is closed at first (`Page.Names` in a page of your own).
 
-- The name is the title of the list in z0 UI: the `Comment() string` of the resource where that can be one, else its plural. A sentence is none, nor what is over 60 characters or begins with "a", "an", "the" or "your".
+- Identity takes the singular and plural from the schema. An action can add [a literal explanation](schema.md) with `ScopeDescription`. The resource's `ScopeDescriptions()` describes extra names from `Scopes()` alone. Comments remain API documentation.
+- Different app scopes keep their own codes even if the author gives them identical explanations. A saved grant can still show a code after the issuer stops offering it. That code has no description and cannot be requested again.
 - **What only reads comes first**, then what tries and what saves a draft, and last what changes something or puts it in force.
 - **The rules and the flows have words of their own**, the same for everybody: "read the rules of Shop", "try the rules of Shop", "write drafts of rules for Shop", "change the rules of Shop", "put rules in force, which decides who may do what in Shop", and the same of the flows.
   A rule and its versions are one thing there. What is saved of either counts for nothing before somebody puts it in force.
   The page names what can only be drafted, a rule, a flow or both. For rules it says "It cannot put a rule in force: only you can", and to who is no owner "It cannot put a rule in force" (`Page.Limit`).
-- A scope that nothing explains stays as it is: one that a resource adds with `Scopes()`, and `routes:<ID>` of a route.
+- A name with no known explanation, such as `routes:<ID>` of a route, appears as its exact code.
 - So does one of a resource that the person may not list, asked of the rules when the page is shown: the page names nothing that your application would not show them.
 - "Connected apps" on the page of the account says the same words.
 - For business scopes (`Page.Reaches`), the page explains that the rules decide each request. An assistant may reach more or less than you, including work by others.

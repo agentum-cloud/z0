@@ -43,3 +43,11 @@ func Fixture(doc []byte) Rules {
 
 // IsFixture distinguishes test data from the tables of a module.
 func (r Rules) IsFixture() bool { return r.fixture }
+
+// ScopeDefinition carries the original schema names to Identity before any viewer-specific rendering.
+type ScopeDefinition struct {
+	Resource, Plural, Operation, Description string
+}
+
+// ScopeDefinitions reads the definitions assembled by z0 at bind time.
+var ScopeDefinitions func(host any) map[string]ScopeDefinition

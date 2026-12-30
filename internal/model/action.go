@@ -29,12 +29,13 @@ var ReservedActions = append(func() (out []string) {
 // when Any, which takes To from the body). Input names the fields the same write may set with it. HighImpact is the flag of an
 // action that a client asks its person about first: the catalogue's Effect labels it, and no permission reads it.
 type Action struct {
-	Name, Field, To string
-	From            []string
-	Any             bool
-	Input           []string
-	HighImpact      bool
-	Comment         string // what the action does, in words, for people and agents: 1 to MaxComment characters, "" for none
+	Name, Field, To  string
+	From             []string
+	Any              bool
+	Input            []string
+	HighImpact       bool
+	ScopeDescription string `json:"-"`
+	Comment          string // what the action does, in words, for people and agents: 1 to MaxComment characters, "" for none
 	// Served is what the route that serves the action reads (a module's z0.Route, or core's own of an outbox row), nil when the engine serves it.
 	// The row of the catalogue is made from it, so the catalogue, the OpenAPI document, the control and the flow engine say of the action what its
 	// route does: it takes no Idempotency-Key, and its body is Body, not Input.

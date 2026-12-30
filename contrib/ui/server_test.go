@@ -4,7 +4,12 @@
 package ui
 
 import (
+	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0"
@@ -38,5 +43,37 @@ func TestSetupUsesProviderScopesAfterBind(t *testing.T) {
 	}
 	if serverOf(z0.Host{})() != nil {
 		t.Error("no configured audience")
+	}
+}
+
+type describedProvider struct{ *localProvider }
+
+func (p describedProvider) OAuthScopeDescriptions(_ context.Context, yield func(string, string, string)) {
+	yield("notes:read", "View note", "Private note description")
+}
+
+func TestScopeDescriptionsRequireAPersonAndStayOutOfConfig(t *testing.T) {
+	t.Parallel()
+	p := &localProvider{scopes: []string{"notes:read"}}
+	host := z0.Host{Resource: "https://api.example/branch", Schemas: []z0.Interface{p}}
+	if serverOf(host)().ScopeDescriptions != "" {
+		t.Fatal("an older provider advertised the read")
+	}
+	host.Schemas = []z0.Interface{describedProvider{p}}
+	c := serverOf(host)()
+	b, err := json.Marshal(c)
+	if err != nil || c.ScopeDescriptions != scopePath || strings.Contains(string(b), "Private note") {
+		t.Fatal("shared configuration exposed text or omitted the path")
+	}
+	for _, mark := range []string{"", "someone"} {
+		r := httptest.NewRequest(http.MethodGet, "/shop/app/api"+scopePath, nil)
+		if mark != "" {
+			r.Header.Set(personHeader, mark)
+		}
+		w := httptest.NewRecorder()
+		serveScopeDescriptions(w, r, c)
+		if w.Code != http.StatusUnauthorized || w.Header().Get("Cache-Control") != "no-store" || strings.Contains(w.Body.String(), "Private note") {
+			t.Errorf("anonymous read with mark %q: status %d", mark, w.Code)
+		}
 	}
 }

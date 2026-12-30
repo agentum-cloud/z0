@@ -4,6 +4,7 @@
 package ui
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
@@ -19,16 +20,25 @@ type keyIssuer interface {
 	WebKeyReady() bool
 	WebKey(http.ResponseWriter, *http.Request, http.Handler)
 }
+
+const scopePath = "/_scope_descriptions"
+
+type scopeProvider interface {
+	OAuthScopeDescriptions(context.Context, func(string, string, string))
+}
+
 type serverConfig struct {
-	key        keyIssuer
-	Activity   bool     `json:"activity,omitempty"`
-	KeySession string   `json:"keySession,omitempty"`
-	WebKeys    bool     `json:"webKeys,omitempty"`
-	Resource   string   `json:"resource"`
-	Issuers    []string `json:"issuers"`
-	Mounted    bool     `json:"mounted"`
-	Provider   string   `json:"provider,omitempty"`
-	Scopes     []string `json:"scopes,omitempty"`
+	descriptions      scopeProvider
+	ScopeDescriptions string `json:"scopeDescriptions,omitempty"`
+	key               keyIssuer
+	Activity          bool     `json:"activity,omitempty"`
+	KeySession        string   `json:"keySession,omitempty"`
+	WebKeys           bool     `json:"webKeys,omitempty"`
+	Resource          string   `json:"resource"`
+	Issuers           []string `json:"issuers"`
+	Mounted           bool     `json:"mounted"`
+	Provider          string   `json:"provider,omitempty"`
+	Scopes            []string `json:"scopes,omitempty"`
 }
 
 // Read provider metadata after all plugins have bound. The catalogue can include
@@ -53,6 +63,9 @@ func serverOf(h z0.Host) func() *serverConfig {
 		if local != nil {
 			out.Provider, out.Scopes = local.OAuthProvider()
 			out.Scopes = slices.Sorted(slices.Values(out.Scopes))
+			if d, ok := local.(scopeProvider); ok && out.Provider != "" {
+				out.ScopeDescriptions, out.descriptions = scopePath, d
+			}
 		}
 		return &out
 	})
@@ -91,4 +104,34 @@ func serveMCPReport(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(page)
 	}
+}
+
+// The shared configuration holds only the path and provider. Render words
+// for the current person even when no Z0-Person header was sent.
+func serveScopeDescriptions(w http.ResponseWriter, r *http.Request, c *serverConfig) {
+	w.Header().Set("Cache-Control", "no-store")
+	if c == nil || c.descriptions == nil {
+		http.NotFound(w, r)
+		return
+	}
+	if _, ok := z0.PrincipalFrom(r.Context()); !ok || anothersPage(r) {
+		refuseAnothersPage(w)
+		return
+	}
+	if r.Method != http.MethodGet {
+		w.Header().Set("Allow", "GET")
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	type row struct {
+		Code        string `json:"code"`
+		Label       string `json:"label,omitempty"`
+		Description string `json:"description,omitempty"`
+	}
+	scopes := make([]row, 0, len(c.Scopes))
+	c.descriptions.OAuthScopeDescriptions(r.Context(), func(code, label, description string) {
+		scopes = append(scopes, row{code, label, description})
+	})
+	w.Header().Set("Content-Type", "application/json")
+	_ = json.NewEncoder(w).Encode(map[string][]row{"scopes": scopes})
 }
