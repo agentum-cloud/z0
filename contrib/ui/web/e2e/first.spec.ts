@@ -4,7 +4,7 @@
 // The first day with what `z0 init` makes, over http://localhost as docker compose serves it: TestTheFirstMinutesInABrowser of cmd/z0. The page is
 // watched (page.ts), so a violation of the policy and an error of the console fail it.
 import { DRAFTS, PASSWORD, asks, chooseFirst, comeIn, firstInvoice, firstSignIn, inviteByPage, mailed, main, menu, owner, smallOnes, toast, underToast } from './first'
-import { call, expect, field, geometry, onPhone, send, test } from './page'
+import { call, expect, field, geometry, inLargeText, onPhone, send, test } from './page'
 import { fill } from './people'
 
 const trail = 'What happened'
@@ -169,6 +169,12 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
     await expect(page.getByRole('radio', { name: 'Closed' })).toBeChecked()
     if (width === 390) {
       await expect(field(page, 'Addresses')).toHaveValue('')
+      // Measure the callback targets while they are actionable. Completed buttons do not receive pointer events.
+      await page.setViewportSize({ width: 1280, height: 844 })
+      await inLargeText(page)
+      await expect.poll(() => geometry(page)).toEqual([])
+      await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
+      await page.setViewportSize({ width, height: 844 })
       await main(page).getByRole('button', { name: 'Add Claude Code' }).click()
       await main(page).getByRole('button', { name: 'Add Codex CLI' }).click()
     }
@@ -211,6 +217,9 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   const registration = main(page).getByRole('link', { name: 'Dynamic client registration (DCR)' })
   await expect(registration).toHaveAttribute('href', '#identity.registration.enabled')
   if (pictures !== undefined) await main(page).getByRole('heading', { name: 'MCP server' }).locator('xpath=ancestor::*[@data-slot="card"][1]').screenshot({ path: pictures + '/mcp.png' })
+  await inLargeText(page)
+  await expect.poll(() => geometry(page)).toEqual([])
+  await page.evaluate(() => document.documentElement.style.removeProperty('font-size'))
   await registration.click()
   await expect(page.locator('[id="identity.registration.enabled"]')).toBeInViewport()
   // while nobody can join nobody is invited, and the page says where that is chosen

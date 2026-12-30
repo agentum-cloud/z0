@@ -48,7 +48,10 @@ export function MCPSettings({ settings, incomplete }: { settings: readonly Setti
               const base = value(key)
               const limit = value(cap)
               return <div key={name} className="flex flex-wrap justify-between gap-2 py-2">
-                <dt>{jump(key, t('mcp.' + name))} · {jump(cap, t('mcp.cap'))}</dt>
+                <dt className="flex flex-wrap gap-x-4 gap-y-2">
+                  {jump(key, t('mcp.' + name))}
+                  {jump(cap, t('mcp.cap'))}
+                </dt>
                 <dd>{typeof base === 'number' && typeof limit === 'number' ? durationText(Math.min(base, limit)) : t('mcp.unknown')}</dd>
               </div>
             })}
