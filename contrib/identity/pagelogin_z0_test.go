@@ -67,6 +67,14 @@ func newPagesRig(t *testing.T, sp rigSpec) *pagesRig {
 		return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			p.reached.Add(1)
 			switch {
+			case r.URL.Path == "/app/api/_web_key":
+				for _, schema := range mod.Load().Resources() {
+					if key, ok := schema.(identity.APIKey); ok {
+						key.WebKey(w, r, api)
+						return
+					}
+				}
+				http.NotFound(w, r)
 			case strings.HasPrefix(r.URL.Path, "/app/api/"):
 				http.StripPrefix("/app/api", api).ServeHTTP(w, r)
 			case r.URL.Path == "/app/who":
@@ -941,4 +949,35 @@ func TestTheClaimNameIsTheUsersOwnField(t *testing.T) {
 	if a := r.signedIn(t, "ann@example.com").open(t, "/app/who"); !strings.Contains(a.body, `"name":"Ann Lee"`) || !strings.Contains(a.body, `"email":"ann@example.com"`) {
 		t.Errorf("who: %s", a.body)
 	}
+}
+
+func TestWebKeyChecksTheReviewOnlyInASignedInTab(t *testing.T) {
+	t.Parallel()
+	r := newPagesRig(t, rigSpec{})
+	r.user(t, "ann@example.com")
+	if a := r.tab().call(t, "POST", "/_web_key", "{}"); a.code != http.StatusUnauthorized {
+		t.Fatalf("signed out: %d", a.code)
+	}
+	b := r.signedIn(t, "ann@example.com")
+	if a := b.call(t, "POST", "/_web_key", "{}"); a.code != http.StatusBadRequest || !strings.Contains(a.body, "invalid_record") {
+		t.Fatalf("incomplete review: %d %s", a.code, a.body)
+	}
+}
+
+func TestOAuthClientExposesTheProvidersIssuerAndScopesToPages(t *testing.T) {
+	t.Parallel()
+	if issuer, scopes := (identity.OAuthClient{}).OAuthProvider(); issuer != "" || scopes != nil {
+		t.Fatal("a standalone schema advertised a provider")
+	}
+	r := newPagesRig(t, rigSpec{})
+	for _, schema := range r.m.Resources() {
+		if client, ok := schema.(identity.OAuthClient); ok {
+			issuer, scopes := client.OAuthProvider()
+			if issuer != resource || !slices.Contains(scopes, "notes:read") || !slices.Contains(scopes, "openid") {
+				t.Fatalf("provider %q, scopes %v", issuer, scopes)
+			}
+			return
+		}
+	}
+	t.Fatal("provider has no OAuth client schema")
 }
