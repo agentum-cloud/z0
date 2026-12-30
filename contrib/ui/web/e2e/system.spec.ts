@@ -4,8 +4,9 @@
 // The records of the system that a person acts on, in examples/identity: an account, a session, an API key and a stopped run of a flow. Whatever is
 // offered there works, what cannot be taken back is asked first, and what belongs to a page of the sign-in is not offered.
 import { randomUUID } from 'node:crypto'
+import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { call, expect, geometry, pressEveryControl, test } from './page'
+import { call, expect, field, geometry, inLargeText, pressEveryControl, send, test } from './page'
 import { PASSWORD, RECORDS, ask, code, secondFactor, signOut, keyOf, person, showAccount, showStoppedRun, signIn } from './people'
 
 const button = (page: Page, name: string | RegExp) => page.getByRole('button', { name })
@@ -176,6 +177,8 @@ test('web key creation checks a direct sign-in and displays the secret once', as
   await form.getByLabel('Scopes, separated').fill('notes:read')
   await form.getByRole('button', { name: 'Review key' }).click()
   await expect(form).toContainText('Inventory reader')
+  const { violations } = await new AxeBuilder({ page }).analyze()
+  expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
   await expect.poll(() => geometry(page)).toEqual([])
   const pictures = process.env['Z0_IDENTITY_PICTURES']
   if (pictures !== undefined) await form.screenshot({ path: pictures + '/key-review.png' })
@@ -289,4 +292,44 @@ test('web key creation reviews a pending key and activates only the reviewed ver
   await expect(next.getByRole('heading')).toHaveText('Issued API key')
   expect((await next.locator('code').textContent())?.startsWith('z0k_')).toBe(true)
   expect((await call(page, 'GET', path)).body['status']).toBe('active')
+})
+
+test('a delegated integrator registers a public client but cannot edit it, a member cannot register one', async ({ page }) => {
+  const member = await person(page)
+  const path = '/app/oauth_clients'
+  await signIn(page, member, path)
+  const main = page.getByRole('main')
+  await expect(main.getByRole('heading', { level: 1 })).toBeVisible()
+  await expect(main.getByRole('link', { name: /^New / })).toHaveCount(0)
+  await signOut(page)
+  await page.emulateMedia({ colorScheme: 'dark' })
+  await page.setViewportSize({ width: 390, height: 844 })
+  await signIn(page, { id: '', email: 'integrator@example.com' }, path)
+  const start = main.getByRole('link', { name: /^New / }).first()
+  await expect(start).toBeVisible()
+  await start.press('Enter')
+  await main.getByRole('button', { name: 'An assistant' }).press('Enter')
+  // Measure actionable buttons before the two matching callbacks are disabled.
+  await expect.poll(() => geometry(page)).toEqual([])
+  await main.getByRole('button', { name: 'Add Codex CLI' }).press('Enter')
+  await expect(field(page, 'Addresses')).toHaveValue(/127\.0\.0\.1/)
+  await expect(main.getByRole('button', { name: 'Codex CLI callback added' })).toBeDisabled()
+  await expect(main.getByRole('textbox', { name: 'Name', exact: true })).toBeVisible()
+  await field(page, 'Name').fill('Notes helper')
+  await field(page, 'Allowed scopes').fill('notes:list offline_access')
+  await send(page, 'Create')
+  await expect(main.getByRole('heading', { level: 1, name: 'Notes helper' })).toBeVisible()
+  await expect(main.getByRole('heading', { name: /Integration details/ })).toBeVisible()
+  await expect(main.getByRole('link', { name: 'Edit' })).toHaveCount(0)
+  const { violations } = await new AxeBuilder({ page }).analyze()
+  expect(violations.map((v) => [v.id, v.nodes.map((n) => n.target)])).toEqual([])
+  await expect.poll(() => geometry(page)).toEqual([])
+  await page.setViewportSize({ width: 1280, height: 900 })
+  // Resize leaves the menu in icon mode. Expand its labels to measure text.
+  const sidebar = page.locator('[data-slot="sidebar"]')
+  await expect(sidebar).toBeVisible()
+  if (await sidebar.getAttribute('data-state') === 'collapsed') await main.getByRole('button', { name: 'Open or close the menu' }).press('Enter')
+  await expect(sidebar).toHaveAttribute('data-state', 'expanded')
+  await inLargeText(page)
+  await expect.poll(() => geometry(page)).toEqual([])
 })
