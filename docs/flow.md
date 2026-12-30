@@ -151,7 +151,12 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   Upgrade all workers before enabling new definitions. An older worker cannot check a signature. Drain these runs before reverting workers.
 
   Reserve `row` and `version_id` for the trace. Choose other names for the outputs of this step, including inside an `each`.
-  If a required output is absent or null the step stops with `value` before the next call.
+  If a required input or output is absent or null the run stops with `value` before the dependent call.
+
+  Arithmetic allows up to 1,003 characters in an intermediate result. A number kept in the JSON outcome must also fit 1,000 digits after
+  expanding the exponent. A result that cannot be stored stops the run with `value`.
+  Keep the answering table versions available until the runs that use them finish. On resuming a run, the worker checks each saved result
+  against the version that answered. Missing evidence stops the run with `value`. The worker does not repeat the completed call.
 - **`each`** runs its `steps` once for each record of a list, one item at a time in the order of the list, the steps of an item before the next item:
 
   ```json

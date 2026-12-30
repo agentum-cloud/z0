@@ -68,14 +68,9 @@ type output struct {
 	Values     []string
 }
 
-// paramTypes are the types a caller input has, by the name a table writes, each with the type it is read as: an id is the text of a reference.
-// Until the caller gives it, the input is a NULL of that kind (an input {"name", "type"}), which the check reads as its kind.
-var paramTypes = map[string]model.Type{"int": model.Int, "decimal": model.Decimal, "string": model.String, "bool": model.Bool,
-	"time": model.Time, "date": model.Date, "id": model.Ref}
-
 // kindOf is the kind a caller input of the type typ is read as: the name of the type, an id a ref; a kind that is no such type, as it is.
 func kindOf(typ string) string {
-	if t, ok := paramTypes[typ]; ok {
+	if t, ok := model.DecisionParamType(typ); ok {
 		return model.Types[t].Name
 	}
 	return typ
@@ -229,6 +224,17 @@ func checkOutputs(f *faults, cat App, t DecisionTable) {
 		inputs, _ = condition.ParseInputs(t.Inputs) // checked by checkTable
 	}
 	decl := declOf(cat, model.Resource{Name: "value table"}, inputs)
+	// Classify each declaration once. Following a reference recursively
+	// would double the work at each x+x in a chain of whole inputs.
+	integers := make(map[string]bool, len(inputs))
+	for name, typ := range t.Params {
+		integers[name] = typ == "int"
+	}
+	for _, in := range inputs {
+		if _, param := t.Params[in.Name]; !param {
+			integers[in.Name] = whole(in.Value, integers)
+		}
+	}
 	for i, vals := range t.Values {
 		for _, out := range t.Outputs {
 			term, isTerm := vals[out.Name].(condition.Value)
@@ -245,8 +251,8 @@ func checkOutputs(f *faults, cat App, t DecisionTable) {
 			kind, err := term.Check(decl, inputs...)
 			switch {
 			case err != nil:
-				conditionFaults(f, p, err)
-			case !fitsOutput(out.Type, kind, whole(term, inputs, t.Params)):
+				outputFaults(f, p, err)
+			case !fitsOutput(out.Type, kind, whole(term, integers)):
 				f.add(p, condition.FaultWrongType, "the term of the output %q computes a %s, not a whole number of an int, a number of a decimal, a text of "+
 					"a string or a boolean of a bool, as the output is a %s", out.Name, cmp.Or(kind, "NULL"), out.Type)
 			}
@@ -268,7 +274,7 @@ func fitsOutput(typ, kind string, whole bool) bool {
 
 // whole says the term v computes a whole number: an integer literal, a caller input of type int, a computed input whose value is whole (a
 // count among them), and +, - and * of whole numbers; a division, a fraction and every function may not.
-func whole(v condition.Value, inputs []condition.Input, params map[string]string) bool {
+func whole(v condition.Value, integers map[string]bool) bool {
 	switch v.Kind {
 	case condition.Nil:
 		return true
@@ -277,16 +283,9 @@ func whole(v condition.Value, inputs []condition.Input, params map[string]string
 	case condition.Aggregate:
 		return model.Agg(v.Fn) == model.AggCount
 	case condition.Arith:
-		return v.Fn != string(model.ExprDiv) && whole(v.Args[0], inputs, params) && whole(v.Args[1], inputs, params)
+		return v.Fn != string(model.ExprDiv) && whole(v.Args[0], integers) && whole(v.Args[1], integers)
 	case condition.Ref: // of an input: checkOutputs refuses any other
-		if typ, param := params[v.Field]; param {
-			return typ == "int"
-		}
-		for i, in := range inputs {
-			if in.Name == v.Field {
-				return whole(in.Value, inputs[:i], params)
-			}
-		}
+		return integers[v.Field]
 	}
 	return false
 }
@@ -452,7 +451,7 @@ func readValues(f *faults, v condition.JSON, ptr string, outputs []output, terms
 		if e.Kind == condition.ObjectValue && terms && out.Values == nil {
 			term, err := condition.ParseValue(bytesOf(e))
 			if err != nil {
-				conditionFaults(f, p, err)
+				outputFaults(f, p, err)
 			}
 			got[out.Name] = term
 			continue

@@ -4,9 +4,12 @@
 package decision
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
@@ -56,5 +59,40 @@ func TestInputOrder(t *testing.T) {
 	v, ok := errors.AsType[*condition.Error](err)
 	if !ok || len(v.Faults) == 0 || v.Faults[0].Code != FaultBadValue || !strings.Contains(v.Faults[0].Detail, "unknown_path at /inputs/0/value/ref") {
 		t.Errorf("unknown name: %v", err)
+	}
+}
+
+func TestInputFaultsAtTheTemplateChoice(t *testing.T) {
+	t.Parallel()
+	j := New([]model.Resource{meter}, nil, Options{ReadyMade: func(_ string, choice any) (any, any, bool, error) {
+		var made map[string]any
+		err := json.Unmarshal(outputDoc(`{"name":"broken","value":{"ref":"$input.broken"}}`, `{"name":"n","type":"decimal"}`, `{"n":0}`, `{"key":"r","then":{"n":1}}`), &made)
+		return made, choice, true, err
+	}})
+	rec := map[string]any{"table": map[string]any{"template": map[string]any{"name": "sample"}}}
+	_, err := j.spec().Check(t.Context(), model.Request{Op: model.OpCreate}, map[string]any{}, rec)
+	f := model.FieldErrors(err)
+	if len(f) != 1 || f[0].Field != "/table/template" || f[0].Code != "input_cycle" {
+		t.Fatalf("template fault: %v (%+v)", err, f)
+	}
+}
+
+// The 62 uses are 62 edges. Inlining each previous term twice would
+// visit more than two billion leaves just to check the last output.
+func TestADoubledInputChainStaysShared(t *testing.T) {
+	t.Parallel()
+	items := []string{`{"name":"v0","value":1}`}
+	for i := 1; i < 32; i++ {
+		prev := fmt.Sprintf(`{"ref":"$input.v%d"}`, i-1)
+		items = append(items, fmt.Sprintf(`{"name":"v%d","value":{"+":[%s,%s]}}`, i, prev, prev))
+	}
+	doc := outputDoc(strings.Join(items, ","), `{"name":"answer","type":"int"}`, `{"answer":0}`, `{"key":"double","then":{"answer":{"ref":"$input.v31"}}}`)
+	j := New([]model.Resource{meter}, nil, Options{})
+	if _, err := CheckDecisionTable(j.App(), "", doc); err != nil {
+		t.Fatal(err)
+	}
+	status, answer, err := j.Evaluate(t.Context(), valueInForce(t, doc), model.Request{Actor: "ann", At: time.Now()}, "d1", EvaluateBody{})
+	if err != nil || status != 200 || mustOut(answer)["answer"] != json.Number("2147483648") {
+		t.Fatalf("32 inputs: %d %v %v", status, answer, err)
 	}
 }

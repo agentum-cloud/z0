@@ -203,6 +203,10 @@ func (r *Runner) item(run map[string]any, tag string, def any, steps []fl.Step, 
 			if Str(row, "status") == fl.StepSkipped {
 				break
 			}
+			sub.Sub = b.ID
+			if valid, err := r.restored(tag, def, sub, row); !valid {
+				return failed, false, err
+			}
 			if out, ok := fl.Kept(sub, row); ok {
 				rd.Done[b.ID] = out
 				failed = failed || Str(row, "status") == fl.StepFailed

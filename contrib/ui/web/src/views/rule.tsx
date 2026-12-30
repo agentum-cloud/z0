@@ -39,7 +39,7 @@ import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, hold
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
-import { Results } from './expression'
+import { Results, TableReview } from './expression'
 import { Gone } from './Record'
 
 export interface ViewProps {
@@ -414,7 +414,11 @@ function useKnown(doc: Doc): Doc | undefined {
 }
 
 /** The rule of a resource, a table of values, or a flow: what is in force now. */
-export function RuleView({ plural, id, title, children }: ViewProps & Pick<WholeProps, 'children'>) {
+export function RuleView(props: ViewProps & Pick<WholeProps, 'children'>) {
+  return <TableReview key={props.id}><ReadRule {...props} /></TableReview>
+}
+
+function ReadRule({ plural, id, title, children }: ViewProps & Pick<WholeProps, 'children'>) {
   const loaded = useLoad(`/${plural}/${id}${use(MeContext).lists.has(TRAIL) ? '#trail' : ''}`, readRule)
   switch (loaded.state) {
     case 'loading':
@@ -579,7 +583,11 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
 }
 
 /** One version of a rule or of a flow: what it would change, and putting it in force. */
-export function RuleVersionView({ plural, id, title }: ViewProps) {
+export function RuleVersionView(props: ViewProps) {
+  return <TableReview key={props.id}><ReadVersion {...props} /></TableReview>
+}
+
+function ReadVersion({ plural, id, title }: ViewProps) {
   const loaded = useLoad(`/${plural}/${id}`, readVersion)
   switch (loaded.state) {
     case 'loading':

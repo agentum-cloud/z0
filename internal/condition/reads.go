@@ -14,20 +14,25 @@ import (
 type ReadSite struct {
 	Pointer, Name string
 	Tested        bool
+	Top           bool // a tested field of the outer record, never of a nested read
 }
 
 // Reads visits both sides of each atom, in source order, including the conditions of nested reads.
 func (n *Node) Reads(at string, visit func(ReadSite)) {
+	n.reads(at, true, visit)
+}
+
+func (n *Node) reads(at string, top bool, visit func(ReadSite)) {
 	switch n.Op {
 	case model.All, model.Any:
 		for i := range n.Subs {
-			n.Subs[i].Reads(at+"/"+string(n.Op)+"/"+strconv.Itoa(i), visit)
+			n.Subs[i].reads(at+"/"+string(n.Op)+"/"+strconv.Itoa(i), top, visit)
 		}
 	case model.Not:
-		n.Subs[0].Reads(at+"/not", visit)
+		n.Subs[0].reads(at+"/not", top, visit)
 	default:
 		if n.Field != "" {
-			visit(ReadSite{Pointer: at + "/field", Name: n.Field, Tested: true})
+			visit(ReadSite{Pointer: at + "/field", Name: n.Field, Tested: true, Top: top})
 		}
 		for i := range n.Vals {
 			p := at + "/" + gram(n.Op)
@@ -46,7 +51,7 @@ func (v *Value) Reads(at string, visit func(ReadSite)) {
 		return
 	}
 	if v.Where != nil {
-		v.Where.Reads(at+"/"+v.Fn+"/where", visit)
+		v.Where.reads(at+"/"+v.Fn+"/where", false, visit)
 	}
 	for i := range v.Args {
 		p := at + "/" + model.PointerToken(v.Fn)

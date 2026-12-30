@@ -51,7 +51,7 @@ func readsOwner(t Table) (found bool) {
 	for _, r := range t.Rows {
 		if r.When != nil {
 			n, _ := condition.ParseNode(r.When) // checked
-			eachName(n, true, see)
+			eachName(n, see)
 		}
 	}
 	return found

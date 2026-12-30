@@ -13,6 +13,7 @@ import (
 	"github.com/agentum-cloud/z0/internal/flow/driver"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/postgres"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // The app's side of the flow driver (internal/flow/driver): every principal and authority a run acts with is built here and handed to the
@@ -32,11 +33,31 @@ func newFlowEngine(t *tuning) *driver.Engine {
 			p, _ := runCall(run, key, node, "")
 			return Allowed(ctx, req, p)
 		},
-		SerialRead: postgres.WithSerialRead,
-		Snapshot:   postgres.WithSnapshot,
-		EachMax:    flowEachMax.Get,
-		WaitPoll:   flowWaitPoll.Get,
+		AnswerSource: flowAnswerSource,
+		SerialRead:   postgres.WithSerialRead,
+		Snapshot:     postgres.WithSnapshot,
+		EachMax:      flowEachMax.Get,
+		WaitPoll:     flowWaitPoll.Get,
 	}}
+}
+
+// flowAnswerSource verifies historical evidence without granting the handler
+// or the flow a read of the rules. Only the declaration leaves this view.
+func flowAnswerSource(ctx context.Context, id string) (versionlife.Evaluation, error) {
+	a, _ := ctx.Value(appKey{}).(*App)
+	var source versionlife.Evaluation
+	if a == nil {
+		return source, errors.New("flow: no app for a decision version")
+	}
+	err := a.store.View(ctx, func(tx model.Tx) error {
+		v, found, err := tx.Get(model.ResDecisionVersion, id)
+		if err != nil || !found || !model.IsLive(v) {
+			return err
+		}
+		source = fl.AnswerSource(v)
+		return nil
+	})
+	return source, err
 }
 
 // flowHandler is the one outbox handler of the engine e: a run is driven from the event of its creation.

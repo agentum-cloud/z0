@@ -31,7 +31,7 @@ export function expressionCapability(control: unknown): ExpressionCapability | u
 export type NumberPreview = { readonly ok: true; readonly value: string } |
   { readonly ok: false; readonly phase: 'definition' | 'sample' | 'runtime'; readonly code: string; readonly pointer: string }
 
-type Decimal = { n: bigint; scale: number }
+type Decimal = { n: bigint; scale: number; fractionalLiteral?: boolean }
 type Term = { kind: 'number'; value: Decimal } | { kind: 'ref'; name: string; integer: boolean; at: string } |
   { kind: 'call'; op: Operator; left: Term; right: Term; at: string }
 
@@ -70,12 +70,15 @@ function numeric(value: unknown, at: string, phase: 'definition' | 'sample'): De
   if (!m) throw new Fault(phase, 'wrong_type', at)
   const fraction = m[3] ?? ''
   const scale = fraction.length - Number(m[4] ?? 0)
-  // JSON storage counts expanded digits. The sign and point count only
-  // toward the separate 1,003-character bound on arithmetic results.
-  if (Math.max(1, (m[2] ?? '').length + fraction.length - scale) + Math.max(0, scale) > 1000) {
-    throw new Fault(phase, 'too_large', at)
-  }
-  return decimal(BigInt((m[1] ?? '') + (m[2] ?? '') + fraction) * power(Math.max(0, -scale)), Math.max(0, scale), at, phase)
+  // jsonb retains the fractional scale of literals, including trailing zeros.
+  // JSON storage counts digits. The table reader also counts the sign and point.
+  const digits = (m[2] ?? '') + fraction
+  const places = Math.max(0, scale)
+  if (Math.max(1, digits.length - scale) + places > 1000) throw new Fault(phase, 'too_large', at)
+  const n = BigInt((m[1] ?? '') + digits) * power(Math.max(0, -scale))
+  const bytes = Math.max(n.toString().replace(/^-/, '').length, 1 + places) + Number(n < 0n) + Number(places > 0)
+  if (phase === 'definition' && bytes > 1000) throw new Fault(phase, 'too_large', at)
+  return { ...decimal(n, places, at, phase), fractionalLiteral: places > 0 }
 }
 
 function integer(value: Decimal): boolean {
@@ -115,7 +118,9 @@ export function previewNumber(
 ): NumberPreview {
   let count = 0
   function parse(node: unknown, at: string, depth: number): Term {
-    if (++count > 327 || depth > 18) throw new Fault('definition', 'too_large', at)
+    // table, rows, row and then occupy four levels. Each operation
+    // adds an object and an array. The reader rejects level 40.
+    if (++count > 327 || depth > 17) throw new Fault('definition', 'too_large', at)
     if (!isRecord(node)) return { kind: 'number', value: numeric(node, at, 'definition') }
     const keys = Object.keys(node)
     const name = keys[0]
@@ -135,14 +140,14 @@ export function previewNumber(
     const next = at + '/' + (op === '/' ? '~1' : op)
     const left = parse(args[0], next + '/0', depth + 1)
     const right = parse(args[1], next + '/1', depth + 1)
-    if (op === 'round' && (right.kind !== 'number' || right.value.scale !== 0 || right.value.n < 0n || right.value.n > 12n)) {
+    if (op === 'round' && (right.kind !== 'number' || right.value.fractionalLiteral || right.value.scale !== 0 || right.value.n < 0n || right.value.n > 12n)) {
       throw new Fault('definition', 'wrong_type', next + '/1')
     }
     return { kind: 'call', op, left, right, at }
   }
   // Whole is a property of the declaration, independent of the particular sample.
   function whole(node: Term): boolean {
-    if (node.kind === 'number') return node.value.scale === 0
+    if (node.kind === 'number') return !node.value.fractionalLiteral && node.value.scale === 0
     if (node.kind === 'ref') return node.integer
     return ['+', '-', '*'].includes(node.op) && whole(node.left) && whole(node.right)
   }
@@ -164,7 +169,7 @@ export function previewNumber(
     if (node.kind === 'call') return calculate(node.op, run(node.left), run(node.right), node.at)
     if (!Object.hasOwn(sample, node.name)) throw new Fault('sample', 'missing_input', node.at)
     const value = numeric(sample[node.name], node.at, 'sample')
-    if (node.integer && !integer(value)) throw new Fault('sample', 'wrong_type', node.at)
+    if (node.integer && (value.fractionalLiteral || !integer(value))) throw new Fault('sample', 'wrong_type', node.at)
     return value
   }
   try {

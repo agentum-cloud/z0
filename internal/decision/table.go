@@ -129,6 +129,18 @@ func readRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, fiel
 	return r
 }
 
+// outputFaults preserves the operand's own code and path relative to its
+// output cell. A permission condition still reports its row's condition.
+func outputFaults(f *faults, ptr string, err error) {
+	if ce, ok := errors.AsType[*condition.Error](err); ok {
+		for _, cf := range ce.Faults {
+			f.add(ptr+cf.Field, cf.Code, "%s", cf.Detail)
+		}
+		return
+	}
+	f.add(ptr, FaultBadValue, "%v", err)
+}
+
 // conditionFaults adds the faults of the parser or the check of core, each under ptr.
 func conditionFaults(f *faults, ptr string, err error) {
 	var ce *condition.Error

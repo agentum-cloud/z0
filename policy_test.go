@@ -5597,3 +5597,102 @@ func TestValueExpressionControl(t *testing.T) {
 		}
 	})
 }
+
+func TestDecisionFaultsKeepTheirCodesAndPointers(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk, withOpenFlowRules("decision", "decision_version"))
+		id := w.make("/decisions", `{"name":"faults"}`)
+		save := func(inputs, rows string, n int, cut bool) []any {
+			t.Helper()
+			code, doc := w.call("POST", "/decision_versions", `{"decision_id":"`+id+`","table":{"hit":"FIRST","inputs":[`+inputs+`],"outputs":[{"name":"a/b~c","type":"decimal"}],"default":{"a/b~c":0},"rows":[`+rows+`]}}`)
+			fs, _ := doc["errors"].([]any)
+			if code != 422 || doc["code"] != "hook_refused" || doc["id"] != nil || len(fs) != n || doc["errors_truncated"] != cut {
+				t.Fatalf("save: %d %+v", code, doc)
+			}
+			return fs
+		}
+		check := func(x any, code, at string) {
+			t.Helper()
+			f := x.(map[string]any)
+			if f["code"] != code || f["field"] != at {
+				t.Fatalf("got %v want %s at %s", x, code, at)
+			}
+		}
+		const missing = `{"key":"row"}`
+		const cycle = `{"name":"bad","value":{"ref":"$input.bad"}}`
+		const forward = `{"name":"first","value":{"ref":"$input.later"}},{"name":"later","value":1}`
+		fwd := save(forward, `{"key":"row","then":{"a/b~c":1}}`, 1, false)
+		check(fwd[0], "input_forward_reference", "/table/inputs/0/value/ref")
+		fs := save(cycle, missing, 2, false)
+		check(fs[0], "input_cycle", "/table/inputs/0/value/ref")
+		check(fs[1], "required", "/table")
+		const text = `{"name":"s","type":"string"}`
+		var rows []string
+		for i := range 21 {
+			rows = append(rows, fmt.Sprintf(`{"key":"row%d","then":{"a/b~c":{"ref":"$input.s"}}}`, i))
+		}
+		for i, x := range save(text, strings.Join(rows, ","), 20, true) {
+			check(x, "wrong_type", fmt.Sprintf("/table/rows/%d/then/a~1b~0c", i))
+		}
+		fs = save(text, `{"key":"nested","then":{"a/b~c":{"+":[1,{"ref":"$input.s"}]}}}`, 1, false)
+		check(fs[0], "kind_mismatch", "/table/rows/0/then/a~1b~0c/+/1")
+	})
+}
+
+func TestIntOutputRangeOnRESTAndMCP(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk, withOpenFlowRules("decision", "decision_version"))
+		id := w.make("/decisions", `{"name":"bounds"}`)
+		version := w.make("/decision_versions", `{"decision_id":"`+id+`","table":{"hit":"FIRST","inputs":[{"name":"n","type":"int"},{"name":"step","type":"int"}],"outputs":[{"name":"amount","type":"int"}],"default":{"amount":0},"rows":[{"key":"calc","then":{"amount":{"+":[{"ref":"$input.n"},{"ref":"$input.step"}]}}}]}}`)
+		path := "/decisions/" + id
+		if c, doc := w.call("POST", path+"/activate", `{"active_version_id":"`+version+`"}`, "If-Match", w.etag(path)); c != 200 {
+			t.Fatal(c, doc)
+		}
+		cs := mcpSession(t, w.base+"/mcp")
+		href := hrefOf(t, cs, "/decisions") + "/" + id
+		for _, tc := range []struct {
+			n, step string
+			exceeds bool
+		}{
+			{"9223372036854775807", "0", false}, {"9223372036854775807", "1", true},
+			{"-9223372036854775808", "0", false}, {"-9223372036854775808", "-1", true},
+		} {
+			body := `{"inputs":{"n":` + tc.n + `,"step":` + tc.step + `}}`
+			code, _, rest := hdo(t, "POST", w.base+path+"/evaluate", body)
+			answer, failed := tool(t, cs, "run", map[string]any{"href": href, "control": "evaluate", "input": json.RawMessage(body)})
+			want := 200
+			if tc.exceeds {
+				want = 422
+			}
+			if code != want || failed != tc.exceeds {
+				t.Fatalf("%+v HTTP %d %s MCP error=%t %s", tc, code, rest, failed, answer)
+			}
+			var envelope struct {
+				Status   int
+				Document json.RawMessage
+			}
+			if err := json.Unmarshal([]byte(answer), &envelope); err != nil || envelope.Status != want {
+				t.Fatalf("MCP result: %v %s", err, answer)
+			}
+			for _, doc := range []string{rest, string(envelope.Document)} {
+				var a struct {
+					Version   string `json:"version_id"`
+					Row, Code string
+					Outputs   map[string]json.Number
+				}
+				if err := json.Unmarshal([]byte(doc), &a); err != nil || a.Version != version || a.Row != "calc" {
+					t.Fatalf("%+v: %v %s", tc, err, doc)
+				}
+				if tc.exceeds {
+					if a.Code != "undetermined" || a.Outputs != nil {
+						t.Fatalf("overflow %+v: %s", tc, doc)
+					}
+				} else if a.Outputs["amount"] != json.Number(tc.n) {
+					t.Fatalf("endpoint %+v: %s", tc, doc)
+				}
+			}
+		}
+	})
+}

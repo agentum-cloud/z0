@@ -43,6 +43,9 @@ func (r *Runner) undo(run map[string]any, tag string, def any, steps []fl.Step, 
 	rd := fl.Reading{Input: in, Done: map[string]map[string]any{}}
 	steps = fl.Flatten(steps, func(node string) map[string]any { return rows[node] }) // the steps of the items of an each are steps of the run
 	for _, s := range steps {
+		if valid, err := r.restored(tag, def, s, rows[s.ID]); !valid {
+			return false, err
+		}
 		if out, ok := fl.Kept(s, rows[s.ID]); ok {
 			rd.Done[s.ID] = out
 		}

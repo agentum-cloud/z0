@@ -52,24 +52,56 @@ describe('a number in a FIRST result', () => {
     expect(run({ '/': [1, { '-': [2, 2] }] })).toMatchObject({ ok: false, code: 'division_by_zero' })
     expect(previewNumber({ '/': [1, 2] }, sources, {}, '', 'int')).toMatchObject({ ok: false })
   })
-  it('counts the expanded digits of a stored literal independently of its sign and point', () => {
+  it('limits normalized literal tokens to 1000 bytes and keeps the arithmetic ceiling separate', () => {
     for (const [compact, stored] of [
-      ['-1e999', '-1' + '0'.repeat(999)],
-      ['-1e-999', '-0.' + '0'.repeat(998) + '1'],
+      ['1e999', '1' + '0'.repeat(999)],
+      ['-1e998', '-1' + '0'.repeat(998)],
+      ['-1e-997', '-0.' + '0'.repeat(996) + '1'],
     ] as const) {
       for (const text of [compact, stored]) {
         expect(previewNumber(parseJson(text), [], {})).toEqual({ ok: true, value: stored })
       }
     }
-    for (const text of ['-1e1000', '-1e-1000', '-1' + '0'.repeat(1000)]) {
+    for (const text of ['-1e999', '-1e-999', '-1e1000', '-1e-1000', '-1' + '0'.repeat(999), '-0.' + '0'.repeat(998) + '1', '-1' + '0'.repeat(1000)]) {
       expect(previewNumber(parseJson(text), [], {})).toMatchObject({ ok: false, phase: 'definition', code: 'too_large' })
+    }
+  })
+  it('counts the enclosing FIRST table and preserves integer spelling and range', () => {
+    const add = (x: unknown) => ({ '+': [1, x] })
+    let tree: unknown = qty
+    for (let i = 0; i < 17; i++) tree = add(tree)
+    expect(previewNumber(tree, sources, { '$input.qty': 0 })).toEqual({ ok: true, value: '17' })
+    expect(previewNumber(add(tree), sources, {})).toMatchObject({ ok: false, phase: 'definition', code: 'too_large' })
+    const scaled = parseJson('9007199254740993.0')
+    for (const term of [scaled, add(scaled)]) {
+      expect(previewNumber(term, [], {}, '', 'int')).toMatchObject({ ok: false, phase: 'definition' })
+    }
+    expect(previewNumber(scaled, [], {})).toEqual({ ok: true, value: '9007199254740993' })
+    expect(previewNumber(qty, sources, { '$input.qty': scaled })).toMatchObject({ phase: 'sample' })
+    for (const [n, delta] of [['9223372036854775807', 1], ['-9223372036854775808', -1]] as const) {
+      const input = { '$input.qty': parseJson(n) }
+      expect(previewNumber(qty, sources, input, '', 'int')).toEqual({ ok: true, value: n })
+      expect(previewNumber({ '+': [qty, delta] }, sources, input, '', 'int')).toMatchObject({ phase: 'runtime' })
+    }
+  })
+  it('checks required names from the saved table locally, without adding them to the request', async () => {
+    for (const outputs of [{ other: 1 }, { score: 0 }, { score: false }, { score: null }]) {
+      const fetch = vi.fn((...args: Parameters<typeof globalThis.fetch>) => {
+        expect(args[1]?.body).toBe(JSON.stringify({ version_id: 'v', inputs: {} }))
+        return Promise.resolve(Response.json({ outputs, row: 'r', version_id: 'v' }))
+      })
+      const client = createHypermedia(createTransport({ baseUrl: 'https://test.invalid', fetch }))
+      if (!client.evaluate) throw new Error('no evaluate')
+      expect((await client.evaluate(evaluate, { version_id: 'v', inputs: {} }, { requiredOutputs: ['score'] })).ok).toBe('score' in outputs)
+      expect(fetch).toHaveBeenCalledTimes(1)
     }
   })
   it('refuses a mismatched, mixed or incomplete answer without retrying', async () => {
     for (const text of [
-      '{"outputs":{},"row":"r","version_id":"other"}',
-      '{"outputs":{},"row":"r","version_id":"v","effect":"allow"}',
-      '{"outputs":{},"version_id":"v"}',
+      '{"outputs":{},"row":"r","version_id":"v"}',
+      '{"outputs":{"n":1},"row":"r","version_id":"other"}',
+      '{"outputs":{"n":1},"row":"r","version_id":"v","effect":"allow"}',
+      '{"outputs":{"n":1},"version_id":"v"}',
       '<html>not an answer</html>',
     ]) {
       const fetch = vi.fn(() => Promise.resolve(new Response(text)))

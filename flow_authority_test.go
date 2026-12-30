@@ -2271,7 +2271,7 @@ func TestASeedTableNamesASeedFlowByName(t *testing.T) {
 func TestASeedFlowWithADecisionStepGoesInForce(t *testing.T) {
 	t.Parallel()
 	u := seedFlowDB(t)
-	check := `{"name":"checks","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"alphas"},"requestBody":{"action":"get"}}]}}`
+	check := `{"name":"checks","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"alphas"},"requestBody":{"record_id":"506937c9-1f89-48a8-b36c-ec3d4356251e","action":"get"}}]}}`
 	if err := startSeeded(t, u, "ann", seedOf(alphaTableEntry(), check)); err != nil {
 		t.Fatal(err)
 	}
@@ -2518,7 +2518,7 @@ func TestAnOwnerEditNeverStopsALaterStart(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
 			u := seedFlowDB(t)
-			check := `{"name":"checks","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"alphas"},"requestBody":{"action":"get"}}]}}`
+			check := `{"name":"checks","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"alphas"},"requestBody":{"record_id":"506937c9-1f89-48a8-b36c-ec3d4356251e","action":"get"}}]}}`
 			seed := seedOf(alphaTableEntry(), check)
 			if err := startSeeded(t, u, "ann", seed); err != nil {
 				t.Fatal(err)

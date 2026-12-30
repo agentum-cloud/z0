@@ -525,7 +525,7 @@ func (e *Evaluator) factsRead() (out []fact) {
 	for _, r := range e.t.Rows {
 		if r.When != nil {
 			n, _ := condition.ParseNode(r.When) // checked
-			eachName(n, true, func(name string, _ bool) { read[name] = true })
+			eachName(n, func(name string, _ bool) { read[name] = true })
 		}
 	}
 	for _, f := range facts {
@@ -596,7 +596,7 @@ func (e *Evaluator) lacks(ev *Evaluation, key string) string {
 			continue
 		}
 		n, _ := condition.ParseNode(r.When) // checked
-		eachName(n, true, func(name string, top bool) {
+		eachName(n, func(name string, top bool) {
 			slot, field, isSlot := strings.Cut(strings.TrimPrefix(name, "$"), ".")
 			if !isSlot { // a bare name is of the record, but in the where of a read
 				if !top {
@@ -704,23 +704,6 @@ func (e *Evaluator) kinds(list []condition.Input) (map[string]string, error) {
 	return condition.InputKinds(decl, list)
 }
 
-// fitsParam says v is a value of the type of a caller input: a time as RFC 3339 (compared at the microsecond it is stored at), a date as
-// 2006-01-02, an id as the text of a UUID.
-func fitsParam(typ string, v any) bool {
-	switch x := v.(type) {
-	case json.Number:
-		_, err := x.Int64()
-		return typ == "decimal" || typ == "int" && err == nil
-	case string:
-		t := paramTypes[typ]
-		_, ok := model.ParamValue(t, x)
-		return typ == "string" || ok && (t == model.Time || t == model.Date || t == model.Ref)
-	case bool:
-		return typ == "bool"
-	}
-	return false
-}
-
 // article is the type typ named with its article, as a message says it: "an id", "an int", "a time".
 func article(typ string) string {
 	if strings.IndexAny(typ, "aeiou") == 0 {
@@ -741,7 +724,7 @@ func (e *Evaluator) inputs(ev *Evaluation) bool {
 	for i, in := range list {
 		if typ, param := e.t.Params[in.Name]; param {
 			v, given := ev.body.Inputs[in.Name]
-			if !given || !fitsParam(typ, v) {
+			if !given || !model.FitsParam(typ, v) {
 				ev.bad("inputs/%s: %s is required", in.Name, article(typ))
 				return false
 			}
@@ -800,7 +783,7 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 		case err != nil:
 			ev.bad("inputs/%s: %v", name, err)
 			return false
-		case (param || typ == "int" && v != nil) && !fitsParam(typ, v): // a count may be NULL (undetermined), never fractional
+		case (param || typ == "int" && v != nil) && !model.FitsParam(typ, v): // a count may be NULL (undetermined), never fractional
 			ev.bad("inputs/%s: %s is required", name, article(typ))
 			return false
 		}
@@ -887,6 +870,11 @@ func (e *Evaluator) outputs(i int) (map[string]any, bool, error) {
 		}
 		if o.Type == "int" || o.Type == "decimal" {
 			v = json.Number(fmt.Sprint(v)) // a number of the answer, as a literal output is one (a computed number is its text)
+			// A whole term may still exceed the signed range of its declared output.
+			// Check the result here, not the intermediate decimal arithmetic.
+			if o.Type == "int" && !model.FitsParam(o.Type, v) {
+				return nil, false, nil
+			}
 		}
 		out[o.Name] = v
 	}

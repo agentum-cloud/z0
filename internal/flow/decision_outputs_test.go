@@ -180,3 +180,107 @@ func TestUnsignedTableCalls(t *testing.T) {
 		t.Fatal("only a permission answer needs no signature")
 	}
 }
+
+// A consumer guard cannot replace the table's own write checks.
+func TestDecisionGuardPreservesHook(t *testing.T) {
+	t.Parallel()
+	refused := context.Canceled
+	next := func(context.Context, model.Request, map[string]any) error { return refused }
+	if err := guardTable(next, nil)(t.Context(), model.Request{Action: model.ActionActivate}, nil); err != refused {
+		t.Fatal(err)
+	}
+}
+
+func TestDecisionCheckUsesStoredTables(t *testing.T) {
+	t.Parallel()
+	table := map[string]any{"outputs": []any{map[string]any{"name": "n", "type": "decimal"}}}
+	tx := guardTx{recs: map[string]model.Record{
+		"d": {"id": "d", "active_version_id": "v"},
+		"v": {"id": "v", "decision_id": "d", "table": table},
+		"p": {"id": "p", "resource": "note"},
+	}}
+	seed := Ops{testCatalogue()}
+	ops := seed.WithTables(tx)
+	const query = `{"steps":[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"d"},"outputs":{"number":"$response.body#/outputs/n"}}]}`
+	const permission = `{"steps":[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"p"},"requestBody":{"record_id":"506937c9-1f89-48a8-b36c-ec3d4356251e","action":"get"},"outputs":{"effect":"$response.body#/effect"}}]}`
+	check := func(validator Ops, text, reason string) {
+		t.Helper()
+		var def any
+		if err := json.Unmarshal([]byte(text), &def); err != nil {
+			t.Fatal(err)
+		}
+		lines := validator.Unfit(def, time.Now())
+		if reason == "" && len(lines) != 0 || reason != "" && (len(lines) == 0 || !strings.Contains(lines[0], reason)) {
+			t.Fatalf("want %q for %s, got %v", reason, text, lines)
+		}
+	}
+	check(seed, query, "")
+	check(ops, query, "missing_signature")
+	check(ops, permission, "")
+	check(ops, strings.Replace(permission, `,"action":"get"`, "", 1), "permission table needs")
+	check(ops, strings.Replace(permission, `"action":"get"`, `"action":"get","inputs":{}`, 1), "permission table takes")
+	sig := versionlife.SignatureOf(table)
+	b, _ := json.Marshal(sig)
+	signed := strings.Replace(query, `"outputs":`, `"signature":`+string(b)+`,"outputs":`, 1)
+	check(ops, signed, "")
+	check(ops, strings.Replace(signed, sig.Revision, strings.Repeat("a", model.DigestLen), 1), "incompatible_signature")
+	tx.recs["d"]["deleted_at"] = time.Now()
+	check(ops, signed, "unknown_decision")
+}
+
+func TestDecisionRestored(t *testing.T) {
+	t.Parallel()
+	vid := model.NewID()
+	sig := versionlife.SignatureOf(map[string]any{"outputs": []any{map[string]any{"name": "n", "type": "decimal"}}})
+	s := Step{ID: "ask", Operation: EvaluateID, Signature: &sig, Outputs: map[string]string{"amount": "outputs/n"}, Parameters: map[string]any{"id": "d"}}
+	lookup := func(id string) (versionlife.Evaluation, error) {
+		return versionlife.Evaluation{Decision: "d", Version: vid, Signature: sig}, nil
+	}
+	var def any
+	if err := json.Unmarshal([]byte(`{"steps":[{"stepId":"read","operationId":"create_payout","requestBody":{"amount":"$steps.ask.amount"}}]}`), &def); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		value   any
+		version string
+		want    bool
+	}{
+		{json.Number("0"), vid, true}, {json.Number("10.5"), vid, true}, {"10.5", vid, false}, {nil, vid, false}, {json.Number("1"), model.NewID(), false}, {json.Number("1"), "", false},
+	} {
+		saved := map[string]any{"amount": tc.value, "version_id": tc.version, "row": "chosen"}
+		for _, status := range []string{StepCompleted, StepCompensated} {
+			got, err := s.Restored(def, map[string]any{"status": status, "outcome": map[string]any{"ok": saved}}, lookup)
+			if got != tc.want || err != nil {
+				t.Fatal(status, tc, err)
+			}
+		}
+	}
+	row := map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{}}}
+	if ok, _ := s.Restored(def, row, lookup); ok {
+		t.Fatal("missing observed result")
+	}
+	if ok, err := s.Restored(map[string]any{"steps": []any{}}, row, lookup); !ok || err != nil {
+		t.Fatal("unused blind settlement", err)
+	}
+}
+
+func TestDecisionBoundArguments(t *testing.T) {
+	t.Parallel()
+	sig := versionlife.Signature{Inputs: map[string]string{"x": "decimal", "yes": "bool", "name": "string"}}
+	args := map[string]any{"x": json.Number("0"), "yes": false, "name": ""}
+	s := Step{Signature: &sig, Body: map[string]any{"inputs": args}}
+	if !s.ArgumentsFit() {
+		t.Fatal("zero, false or empty string rejected")
+	}
+	for _, x := range []any{nil, "0", json.Number(strings.Repeat("1", 1004))} {
+		args["x"] = x
+		if s.ArgumentsFit() {
+			t.Fatal("accepted invalid argument", x)
+		}
+	}
+	delete(args, "x")
+	args["extra"] = json.Number("1")
+	if s.ArgumentsFit() {
+		t.Fatal("substituted key")
+	}
+}

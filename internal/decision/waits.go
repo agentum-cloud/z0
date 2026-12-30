@@ -52,7 +52,7 @@ func citations(rows []planRow) citedBy {
 		if r.when == nil {
 			continue
 		}
-		eachName(*r.when, true, func(name string, _ bool) { c.reads = c.reads || reads(name) })
+		eachName(*r.when, func(name string, _ bool) { c.reads = c.reads || reads(name) })
 		r.when.Atoms(func(a *condition.Node) {
 			c.odd = c.odd || a.Field == citedSource && !isNullTest(*a)
 			for _, v := range a.Vals {

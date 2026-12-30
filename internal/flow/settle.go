@@ -134,7 +134,19 @@ func settledOutputs(ctx context.Context, run map[string]any, node string, claim 
 	latest := latestRows(rows)
 	in, _ := run["input"].(map[string]any)
 	rd := Reading{Input: in, Done: map[string]map[string]any{}}
+	historical := func(id string) (versionlife.Evaluation, error) {
+		v, found, err := model.ReaderFrom(ctx).Get(model.ResDecisionVersion, id)
+		if !found || err != nil {
+			return versionlife.Evaluation{}, err
+		}
+		return AnswerSource(v), nil
+	}
 	for _, x := range steps {
+		if valid, err := x.Restored(def, latest[x.ID], historical); err != nil {
+			return nil, err
+		} else if !valid {
+			return nil, badClaim("the run has an unverified decision answer")
+		}
 		if out, ok := Kept(x, latest[x.ID]); ok {
 			rd.Done[x.ID] = out
 		}

@@ -208,3 +208,37 @@ func TestTheNetworkTypesAndDatesAreStrict(t *testing.T) {
 		}
 	}
 }
+
+func TestDecisionParamValues(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		typ  string
+		v    any
+		want bool
+	}{
+		{"int", json.Number("-9223372036854775808"), true},
+		{"int", json.Number("9223372036854775807"), true},
+		{"int", json.Number("-9223372036854775809"), false},
+		{"int", json.Number("9223372036854775808"), false},
+		{"int", json.Number("1.0"), false},
+		{"int", json.Number("+1"), false},
+		{"int", json.Number("01"), false},
+		{"decimal", json.Number("2.5"), true},
+		{"decimal", json.Number("1e3"), true},
+		{"decimal", json.Number("1e9999999"), false},
+		{"decimal", json.Number(strings.Repeat("9", MaxDecimalText)), true},
+		{"decimal", json.Number(strings.Repeat("9", MaxDecimalText+1)), false},
+		{"decimal", json.Number("NaN"), false},
+		{"decimal", "1", false}, {"decimal", true, false},
+		{"bool", true, true}, {"bool", "true", false}, {"bool", json.Number("1"), false},
+		{"string", "", true}, {"string", nil, false},
+		{"date", "2024-02-29", true}, {"date", "2026-02-29", false},
+		{"time", "2026-12-09T20:00:00Z", true}, {"time", "2026-12-09", false},
+		{"id", "7c9e6679-7425-40de-944b-e07fc1f90ae7", true}, {"id", "", false},
+		{"unrecognised", "x", false},
+	} {
+		if got := FitsParam(tc.typ, tc.v); got != tc.want {
+			t.Errorf("FitsParam(%s, %.50v)=%t", tc.typ, tc.v, got)
+		}
+	}
+}

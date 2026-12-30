@@ -28,8 +28,25 @@ func (c *catalogue) tableShape(ctx context.Context, id string, own bool) (s vers
 		}
 		return c.read(ctx, resource, id, nil)
 	}
+	return shape(id, read)
+}
+
+// Check stored definitions against the projected catalog, in the
+// snapshot that check already holds. A new seed has no stored signatures.
+func (o Ops) WithTables(tx model.Tx) Ops {
+	c := *o.c
+	c.activating = true
+	c.lookup = func(id string) (versionlife.Signature, bool, bool) {
+		return shape(id, func(resource, key string) (map[string]any, bool, error) {
+			return tx.Get(resource, key)
+		})
+	}
+	return Ops{&c}
+}
+
+func shape(id string, read func(string, string) (map[string]any, bool, error)) (s versionlife.Signature, permission, ok bool) {
 	table, found, err := read(model.ResDecision, id)
-	if err != nil || !found {
+	if err != nil || !found || !model.IsLive(table) {
 		return s, false, false
 	}
 	if versionlife.Str(table, "resource") != "" {
@@ -80,6 +97,15 @@ func (v *checker) signature(at string, o map[string]any, out []condition.Field) 
 			return nil
 		}
 		if s.Revision == "" {
+			b, _ := o["requestBody"].(map[string]any)
+			for _, name := range []string{"record_id", "action"} {
+				if b[name] == nil || b[name] == "" {
+					v.fail(at+"/requestBody", faultSchema, "a permission table needs "+name)
+				}
+			}
+			if _, hasInputs := b["inputs"]; hasInputs {
+				v.fail(at+"/requestBody/inputs", faultSchema, "a permission table takes record_id and action")
+			}
 			if has {
 				v.fail(at+"/signature", faultSchema, "a signature needs a value table in force")
 			}
@@ -177,29 +203,28 @@ func (v *checker) checkArgument(at string, x any, typ string) {
 			return
 		}
 	}
-	if !scalarFits(typ, x) {
+	if !model.FitsParam(typ, x) {
 		v.fail(at, condition.FaultKindMismatch, "expected "+typ)
 	}
 }
 
-func scalarFits(typ string, x any) bool {
-	switch n := x.(type) {
-	case json.Number:
-		_, err := n.Int64()
-		return typ == "decimal" || typ == "int" && err == nil
-	case bool:
-		return typ == "bool"
-	case string:
-		if typ == "string" {
-			return true
-		}
-		t, known := map[string]model.Type{"time": model.Time, "date": model.Date, "id": model.Ref}[typ]
-		if known {
-			_, ok := model.ParamValue(t, n)
-			return ok
+// ArgumentsFit checks the actual values after binding and on every resend.
+// A missing slot or a listed refusal can leave a required input empty.
+func (s Step) ArgumentsFit() bool {
+	if s.Signature == nil {
+		return true
+	}
+	in, present := s.Body["inputs"]
+	args, ok := in.(map[string]any)
+	if present && !ok || len(args) != len(s.Signature.Inputs) {
+		return false
+	}
+	for name, typ := range s.Signature.Inputs {
+		if !model.FitsParam(typ, args[name]) {
+			return false
 		}
 	}
-	return false
+	return true
 }
 
 // MissingSignature checks the saved calls before a drive reads any old
@@ -221,7 +246,8 @@ func (s Step) MissingSignature() bool {
 			return true
 		}
 	}
-	return s.Body["record_id"] == nil || s.Body["action"] == nil || s.Body["inputs"] != nil
+	_, hasInputs := s.Body["inputs"]
+	return s.Body["record_id"] == nil || s.Body["record_id"] == "" || s.Body["action"] == nil || s.Body["action"] == "" || hasInputs
 }
 
 // CheckedAnswer is checked before anything is kept. The private witness
@@ -229,14 +255,18 @@ func (s Step) MissingSignature() bool {
 // Law: Expression.matching_column
 func (s Step) CheckedAnswer(e versionlife.Evaluation, body map[string]any) bool {
 	if s.Signature == nil {
-		return body["outputs"] == nil && versionlife.Str(body, "effect") != ""
+		_, mixed := body["outputs"]
+		return !mixed && versionlife.Str(body, "effect") != ""
 	}
-	if e.Decision != versionlife.Str(s.Parameters, "id") || e.Version == "" || e.Version != versionlife.Str(body, "version_id") || !e.Signature.Matches(*s.Signature) {
+	if _, mixed := body["effect"]; mixed || e.Decision != versionlife.Str(s.Parameters, "id") || e.Version == "" || e.Version != versionlife.Str(body, "version_id") || !e.Signature.Matches(*s.Signature) {
 		return false
 	}
-	values, _ := body["outputs"].(map[string]any)
+	values, ok := body["outputs"].(map[string]any)
+	if !ok {
+		return false
+	}
 	for name, typ := range s.Signature.Outputs {
-		if !scalarFits(typ, values[name]) || !e.Signature.InDomain(name, values[name]) {
+		if !model.FitsParam(typ, values[name]) || !e.Signature.InDomain(name, values[name]) {
 			return false
 		}
 	}
@@ -270,4 +300,51 @@ func (s Step) verifyProjection() error {
 		}
 	}
 	return nil
+}
+
+// Restored checks a saved success before Kept removes its trace. Failure is
+// an incident, never an invitation to make the call again. As at settlement,
+// only a step whose outputs are never read can have a blind, empty success.
+// Law: Expression.matching_column
+func (s Step) Restored(def any, row map[string]any, read func(string) (versionlife.Evaluation, error)) (bool, error) {
+	if s.Signature == nil || row["status"] != StepCompleted && row["status"] != StepCompensated {
+		return true, nil
+	}
+	outcome, _ := row["outcome"].(map[string]any)
+	ok, found := outcome["ok"].(map[string]any)
+	if !found {
+		return false, nil
+	}
+	// Law: FlowSettle.blind_step_no_outputs
+	if len(ok) == 0 {
+		id := s.ID
+		if s.Sub != "" {
+			id = s.Sub
+		}
+		return !readsStep(def, id), nil
+	}
+	vid := versionlife.Str(ok, "version_id")
+	if model.CanonicalID(vid) == "" || versionlife.Str(ok, "row") == "" || len(ok) != len(s.Outputs)+2 {
+		return false, nil
+	}
+	e, err := read(vid)
+	if err != nil {
+		return false, err
+	}
+	if e.Version != vid || e.Decision != versionlife.Str(s.Parameters, "id") || !e.Signature.Matches(*s.Signature) {
+		return false, nil
+	}
+	for alias, path := range s.Outputs {
+		key := strings.TrimPrefix(path, "outputs/")
+		if !model.FitsParam(s.Signature.Outputs[key], ok[alias]) || !e.Signature.InDomain(key, ok[alias]) {
+			return false, nil
+		}
+	}
+	return true, nil
+}
+
+// AnswerSource is the historical version. A later activation may have changed
+// the formula while keeping exactly the same declaration.
+func AnswerSource(v map[string]any) versionlife.Evaluation {
+	return versionlife.Evaluation{Decision: versionlife.Str(v, "decision_id"), Version: versionlife.Str(v, "id"), Signature: versionlife.SignatureOf(v["table"])}
 }

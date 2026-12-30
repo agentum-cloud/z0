@@ -957,7 +957,12 @@ func TestSaveLocksTableID(t *testing.T) {
 	if err := json.Unmarshal([]byte(body), &d); code != 201 || err != nil {
 		t.Fatalf("decision: %d %s", code, body)
 	}
-	code, body = save(`{"steps":[{"stepId":"check","operationId":"evaluate_decision","parameters":{"id":"refund-limit"},"requestBody":{"action":"get"}}]}`)
+	for _, body := range []string{`{"action":"get"}`, `{"record_id":"506937c9-1f89-48a8-b36c-ec3d4356251e"}`, `{"record_id":"506937c9-1f89-48a8-b36c-ec3d4356251e","action":"get","inputs":{}}`} {
+		if status, r := save(`{"steps":[{"stepId":"check","operationId":"evaluate_decision","parameters":{"id":"refund-limit"},"requestBody":` + body + `}]}`); status != 422 {
+			t.Fatalf("bad permission body %s: %d %s", body, status, r)
+		}
+	}
+	code, body = save(`{"steps":[{"stepId":"check","operationId":"evaluate_decision","parameters":{"id":"refund-limit"},"requestBody":{"record_id":"506937c9-1f89-48a8-b36c-ec3d4356251e","action":"get"}}]}`)
 	var v struct {
 		ID         string
 		Definition struct {
@@ -1020,7 +1025,7 @@ func TestSaveFindsOnlyTheTablesTheCallerMayRead(t *testing.T) {
 		return f.ID, d.ID
 	}
 	saveWith := func(url, flowID, ref string) (int, string) {
-		code, _, b := hdo(t, "POST", url+"/flow_versions", `{"flow_id":"`+flowID+`","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"`+ref+`"},"requestBody":{"action":"get"}}]}}`)
+		code, _, b := hdo(t, "POST", url+"/flow_versions", `{"flow_id":"`+flowID+`","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"`+ref+`"},"requestBody":{"record_id":"506937c9-1f89-48a8-b36c-ec3d4356251e","action":"get"}}]}}`)
 		return code, b
 	}
 	flowID, tableID := made(ts.URL)
@@ -1105,7 +1110,7 @@ func TestSaveAsksTheReadOfATableAsTheAgentThatSaves(t *testing.T) {
 		t.Fatalf("decision: %d %s", code, b)
 	}
 	save := func(who string) (int, string) {
-		code, _, b := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+f.ID+`","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"secret-limits"},"requestBody":{"action":"get"}}]}}`, "X-Test-Actor", who)
+		code, _, b := hdo(t, "POST", ts.URL+"/flow_versions", `{"flow_id":"`+f.ID+`","definition":{"steps":[{"stepId":"a","operationId":"evaluate_decision","parameters":{"id":"secret-limits"},"requestBody":{"record_id":"506937c9-1f89-48a8-b36c-ec3d4356251e","action":"get"}}]}}`, "X-Test-Actor", who)
 		return code, b
 	}
 	if code, body := save("ann:person"); code != 201 {
@@ -2897,6 +2902,26 @@ func TestEvaluateDenyEndIsDone(t *testing.T) {
 func TestEvaluateStoresRowAndVersion(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {
+		var returned atomic.Value
+		tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+			if !strings.HasSuffix(r.URL.Path, "/evaluate") {
+				next.ServeHTTP(rw, r)
+				return
+			}
+			rec := httptest.NewRecorder()
+			next.ServeHTTP(rec, r)
+			var m map[string]any
+			if err := json.Unmarshal(rec.Body.Bytes(), &m); err != nil {
+				t.Error(err)
+				rw.WriteHeader(500)
+				return
+			}
+			returned.Store(m["version_id"])
+			m["table"] = "table-content"
+			rw.Header().Set("Content-Type", "application/json")
+			rw.WriteHeader(rec.Code)
+			_ = json.NewEncoder(rw).Encode(m)
+		})
 		w, fid, vid := evalWorld(t, mk)
 		run := w.startIn(map[string]any{"amount": 40}, fid, vid, "bob", "", "k40")
 		if s := w.ends(run); s != fl.RunCompleted {
@@ -2904,7 +2929,7 @@ func TestEvaluateStoresRowAndVersion(t *testing.T) {
 		}
 		out, _ := w.steps(run)["check"]["outcome"].(map[string]any)
 		ok, _ := out["ok"].(map[string]any)
-		if ok["effect"] != "deny" || ok["row"] != "short" || ok["version_id"] == nil || ok["version_id"] == "" {
+		if len(out) != 1 || len(ok) != 3 || ok["effect"] != "deny" || ok["row"] != "short" || ok["version_id"] == nil || ok["version_id"] == "" || ok["version_id"] != returned.Load() {
 			t.Errorf("the outcome keeps %v", out)
 		}
 	})
@@ -4333,6 +4358,8 @@ func checkBadDecisionAnswers(t *testing.T, w *flowWorld, flowID, version, source
 			values["per"] = nil
 		case "string":
 			values["per"] = "10.5"
+		case "mixed":
+			body["effect"] = "allow"
 		case "version":
 			body["version_id"] = "d9d327ce-33b4-4a06-8955-61de6c5d9b72"
 		}
@@ -4341,7 +4368,7 @@ func checkBadDecisionAnswers(t *testing.T, w *flowWorld, flowID, version, source
 		wr.WriteHeader(rec.Code)
 		_ = json.NewEncoder(wr).Encode(body)
 	})
-	for i, what := range []string{"missing", "null", "string", "version"} {
+	for i, what := range []string{"missing", "null", "string", "version", "mixed"} {
 		fault.Store(what)
 		id := w.start(flowID, version, "bob", "", "broken-"+what)
 		if state := w.ends(id); state != fl.RunIncident {
@@ -4361,10 +4388,28 @@ func TestDecisionBridgeAcrossWait(t *testing.T) {
 	t.Parallel()
 
 	quickPoll(t)
-	boot := pgBoot(t, []Interface{Refund{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, withOpenFlowRules("decision", "decision_version"))
+	// Only the owner can get a decision version. The run may evaluate
+	// a decision, without gaining read access to its versions.
+	asOwner := WithMiddleware(func(next http.Handler) http.Handler {
+		return http.HandlerFunc(func(rw http.ResponseWriter, r *http.Request) {
+			next.ServeHTTP(rw, r.WithContext(model.WithActor(r.Context(), model.Actor{ID: tableOwner, Kind: KindPerson})))
+		})
+	})
+	boot := pgBoot(t, []Interface{Refund{}}, owned, withOpenFlowRules(), asOwner)
 	w, ts := boot()
+	activate(t, w.app, "", decision{}, `[{"key":"owners","when":{"field":"$actor.id","eq":"`+tableOwner+`"},"then":{"effect":"allow"}},{"key":"read","when":{"all":[{"field":"$request.kind","eq":"service"},{"field":"$request.action","in":["get","evaluate"]}]},"then":{"effect":"allow"}}]`)
 	ask := w.make("/decisions", `{"name":"rate"}`)
 	next := w.make("/decisions", `{"name":"result"}`)
+	var calls, downstream atomic.Int32
+	tap(t, func(nextHandler http.Handler, wr http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/decisions/" + ask + "/evaluate":
+			calls.Add(1)
+		case "/decisions/" + next + "/evaluate":
+			downstream.Add(1)
+		}
+		nextHandler.ServeHTTP(wr, r)
+	})
 	save := func(id, table string) string {
 		return w.make("/decision_versions", `{"decision_id":"`+id+`","table":`+table+`}`)
 	}
@@ -4378,13 +4423,21 @@ func TestDecisionBridgeAcrossWait(t *testing.T) {
 	const offer = `{"hit":"FIRST","outputs":[{"name":"n","type":"decimal"}],"default":{"n":0},"rows":[{"key":"give","then":{"n":9007199254740993}}]}`
 	old := save(ask, offer)
 	activate(ask, old, 200)
+	if status, _, _ := apiReq(w.app.carry(t.Context()), w.app.engineAPI, "GET", "/decision_versions/"+old, ""); status != 403 && status != 404 {
+		t.Fatal("flow handler may read the table version", status)
+	}
 	dst := save(next, `{"hit":"FIRST","inputs":[{"name":"x","type":"decimal"}],"outputs":[{"name":"total","type":"decimal"}],"default":{"total":0},"rows":[{"key":"give","then":{"total":{"+":[{"ref":"$input.x"},1]}}}]}`)
 	activate(next, dst, 200)
 	const first = `{"stepId":"first","operationId":"evaluate_decision","parameters":{"id":"rate"},"requestBody":{"inputs":{}},"outputs":{"old":"$response.body#/outputs/n"}}`
 	refund := w.refund(`{"amount":100}`)
 	const again = `{"stepId":"again","operationId":"evaluate_decision","parameters":{"id":"result"},"requestBody":{"inputs":{"x":{"ref":"$steps.first.old"}}},"outputs":{"new":"$response.body#/outputs/total"}}`
 	_, run := w.waitOn(`{"trigger":{"type":"refund.patch"},"steps":[`+first+`,{"stepId":"hold","wait":{"record":{"resource":"refund","id":"$input.id"},"until":`+paidUntil+`,"timeout":"1h"}},`+again+`]}`, refund)
-	eventually(t, "the table has answered and the run has parked", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+	eventually(t, "the table has answered and the run has parked", func() bool {
+		if w.run(run)["status"] == fl.RunIncident {
+			t.Fatal(w.run(run), w.steps(run))
+		}
+		return w.waitStatus(run) == fl.WaitWaiting
+	})
 	changed := save(ask, strings.ReplaceAll(offer, `"n"`, `"per"`))
 	activate(ask, changed, 422)
 	replacement := save(ask, strings.Replace(offer, "9007199254740993", "9", 1))
@@ -4394,9 +4447,33 @@ func TestDecisionBridgeAcrossWait(t *testing.T) {
 	if got := w.ends(run); got != fl.RunCompleted {
 		t.Fatalf("after wait: %s %v", got, w.steps(run))
 	}
+	if calls.Load() != 1 || downstream.Load() != 1 {
+		t.Fatal("calls across restart", calls.Load(), downstream.Load())
+	}
 	code, _, text := hdo(t, "GET", w.base+"/flow_steps?flow_run_id="+run, "")
-	if code != 200 || !strings.Contains(text, `"new":9007199254740994`) || !strings.Contains(text, `"old":9007199254740993`) || !strings.Contains(text, old) || !strings.Contains(text, dst) || strings.Contains(text, replacement) {
-		t.Fatal(code, text)
+	var page struct {
+		Items []struct {
+			Node    string
+			Outcome struct{ OK map[string]json.RawMessage }
+		}
+	}
+	if err := json.Unmarshal([]byte(text), &page); err != nil || code != 200 {
+		t.Fatal(code, err)
+	}
+	want := map[string]struct{ key, number, version string }{"first": {"old", "9007199254740993", old}, "again": {"new", "9007199254740994", dst}}
+	for _, row := range page.Items {
+		if row.Node == "hold" {
+			continue
+		}
+		check, found := want[row.Node]
+		ok := row.Outcome.OK
+		if !found || len(ok) != 3 || string(ok[check.key]) != check.number || string(ok["version_id"]) != strconv.Quote(check.version) || string(ok["row"]) != `"give"` {
+			t.Fatal(row.Node, text)
+		}
+		delete(want, row.Node)
+	}
+	if len(want) != 0 {
+		t.Fatal(want)
 	}
 	activate(ask, changed, 200)
 }
@@ -4580,4 +4657,140 @@ func TestFlowInputSlot(t *testing.T) {
 		}
 		t.Log("qty=7 became 8")
 	})
+}
+
+// An intermediate may fit arithmetic but exceed the transfer limit. Refuse
+// the projected result as a value, without leaving the source step active.
+func TestDecisionBridgeTransferLimit(t *testing.T) {
+	t.Parallel()
+	boot := pgBoot(t, []Interface{Refund{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, withOpenFlowRules("decision", "decision_version"))
+	w, ts := boot()
+	source := w.make("/decisions", `{"name":"product"}`)
+	target := w.make("/decisions", `{"name":"receiver"}`)
+	install := func(id, table string) {
+		t.Helper()
+		v := w.make("/decision_versions", `{"decision_id":"`+id+`","table":`+table+`}`)
+		if status, m := w.call("POST", "/decisions/"+id+"/activate", `{"active_version_id":"`+v+`"}`, "If-Match", w.etag("/decisions/"+id)); status != 200 {
+			t.Fatal(status, m)
+		}
+	}
+	install(target, `{"hit":"FIRST","inputs":[{"name":"x","type":"decimal"}],"outputs":[{"name":"n","type":"decimal"}],"default":{"n":0},"rows":[{"key":"copy","then":{"n":{"ref":"$input.x"}}}]}`)
+	var calls, received atomic.Int32
+	tap(t, func(next http.Handler, rw http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/decisions/" + source + "/evaluate":
+			calls.Add(1)
+		case "/decisions/" + target + "/evaluate":
+			received.Add(1)
+		}
+		next.ServeHTTP(rw, r)
+	})
+	product := func(a, b int) string {
+		return `{"*":[1` + strings.Repeat("0", a) + `,1` + strings.Repeat("0", b) + `]}`
+	}
+	var failed string
+	for _, tc := range []struct{ name, kind, term, want string }{
+		{"smallest", "int", `{"+":[-9223372036854775807,-1]}`, "-9223372036854775808"},
+		{"largest", "int", `{"+":[9223372036854775806,1]}`, "9223372036854775807"},
+		{"fits", "decimal", product(500, 499), "1" + strings.Repeat("0", 999)},
+		{"too_wide", "decimal", product(501, 501), ""},
+	} {
+		install(source, `{"hit":"FIRST","outputs":[{"name":"n","type":"`+tc.kind+`"}],"default":{"n":0},"rows":[{"key":"one","then":{"n":`+tc.term+`}}]}`)
+		fid, vid := w.flow(tc.name, `{"steps":[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"product"},"requestBody":{"inputs":{}},"outputs":{"price":"$response.body#/outputs/n"}},{"stepId":"again","operationId":"evaluate_decision","parameters":{"id":"receiver"},"requestBody":{"inputs":{"x":"$steps.ask.price"}},"outputs":{"paid":"$response.body#/outputs/n"}}]}`)
+		before, sent := calls.Load(), received.Load()
+		run := w.start(fid, vid, "bob", "", tc.name)
+		state := w.ends(run)
+		if calls.Load() != before+1 {
+			t.Fatal(tc.name, "source calls", calls.Load()-before)
+		}
+		if tc.want == "" {
+			if state != fl.RunIncident || received.Load() != sent {
+				t.Fatal(state, received.Load()-sent)
+			}
+			if r := w.run(run); r["incident_code"] != fl.IncidentValue || r["node"] != "ask" {
+				t.Fatal(r)
+			}
+			failed = run
+			continue
+		}
+		if state != fl.RunCompleted || received.Load() != sent+1 {
+			t.Fatal(tc.name, state, w.run(run))
+		}
+		var got string
+		if err := w.pool.QueryRow(t.Context(), `SELECT outcome->'ok'->>'paid' FROM flow_steps WHERE flow_run_id=$1 AND node='again'`, run).Scan(&got); err != nil || got != tc.want {
+			t.Fatal(tc.name, err, got)
+		}
+	}
+	w = restarted(t, w, ts, boot)
+	if r := w.run(failed); r["status"] != fl.RunIncident || r["incident_code"] != fl.IncidentValue || r["node"] != "ask" {
+		t.Fatal(r)
+	}
+	rows := w.steps(failed)
+	if len(rows) != 1 || rows["ask"]["status"] != fl.StepFailed || calls.Load() != 4 || received.Load() != 3 {
+		t.Fatal(rows, calls.Load(), received.Load())
+	}
+}
+
+// A flow version which previously ran cannot be activated on a missing or
+// changed declaration. The upgrade check must name it before any run starts.
+func TestDecisionBridgeUpgradeCheck(t *testing.T) {
+	t.Parallel()
+	const table = `{"hit":"FIRST","outputs":[{"name":"n","type":"decimal"}],"default":{"n":0},"rows":[{"key":"one","then":{"n":1}}]}`
+	const steps = `{"steps":[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"rate"},"requestBody":{"inputs":{}},"outputs":{"price":"$response.body#/outputs/n"}}]}`
+	u, a := oldBuild(t, firstTableOf("umbrella", allowRow), firstTableOf("cloakroom", allowRow))
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
+		d, err := tx.Create("decision", map[string]any{"name": "rate"})
+		if err != nil {
+			return err
+		}
+		_, err = tx.Create("decision_version", map[string]any{"decision_id": d["id"], "table": defOfJSON(t, table)})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	decisionID := oneText(t, u, `SELECT id::text FROM decisions WHERE name='rate'`)
+	activateBy(t, a, decisionID, oneText(t, u, `SELECT id::text FROM decision_versions WHERE decision_id='`+decisionID+`'`))
+	var fid, vid string
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
+		f, err := tx.Create("flow", map[string]any{"name": "quotes"})
+		if err != nil {
+			return err
+		}
+		fid = f["id"].(string)
+		v, err := tx.Create("flow_version", map[string]any{"flow_id": fid, "definition": defOfJSON(t, steps)})
+		if err != nil {
+			return err
+		}
+		vid = v["id"].(string)
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := ownerAs(t, a, "ann", func(tx Tx) error {
+		_, err := tx.Action("flow", fid, "activate", map[string]any{"active_version_id": vid})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	a.Close()
+	version := oneText(t, u, `SELECT active_version_id::text FROM flows WHERE name='quotes'`)
+	check := func(reason string) {
+		t.Helper()
+		code, found, errs := look(t, u, "ann", []Interface{Umbrella{}, Cloakroom{}, Harbour{}}, seedOf(harbourTable))
+		if reason == "" {
+			if code != 0 {
+				t.Fatalf("%d: %v %s", code, found, errs)
+			}
+			return
+		}
+		if code != 1 {
+			t.Fatalf("%d: %v %s", code, found, errs)
+		}
+		tells(t, found, version+"|/steps/0|"+reason)
+	}
+	check("")
+	exec(t, u, `UPDATE flow_versions SET definition=jsonb_set(definition, '{steps,0,signature,revision}',to_jsonb(repeat('a',64)))`)
+	check("incompatible_signature")
+	exec(t, u, `UPDATE flow_versions SET definition=definition #- '{steps,0,signature}'`)
+	check("missing_signature")
 }

@@ -91,6 +91,9 @@ type Engine struct {
 // Host is what the driver asks of the app: every principal and authority it acts with is the app's to build, and so are the reads of the
 // app's settings and of the store's isolation. The driver builds none.
 type Host struct {
+	// AnswerSource returns the declaration of an immutable, live version
+	// for replay checks only. A missing version gives no evidence.
+	AnswerSource func(context.Context, string) (versionlife.Evaluation, error)
 	// AsFlow is ctx with the authority of the flow's account as a trigger's or a date's read is made: no run exists yet, so no run token; via is
 	// the chain the run will have, triggerKey the key it will have.
 	AsFlow func(ctx context.Context, flowID, via, triggerKey string) context.Context
@@ -395,10 +398,11 @@ func (r *Runner) Trigger(ev model.Event, vid, via string) error {
 }
 
 type Runner struct {
-	Engine *Engine
-	Ctx    context.Context
-	API    http.Handler
-	ID     string
+	versions map[string]versionlife.Evaluation // immutable declarations read during this drive
+	Engine   *Engine
+	Ctx      context.Context
+	API      http.Handler
+	ID       string
 	// wrote is the row the last makeRow made or answer wrote, as the api answered it; nil when that write was not ours (another runner was first)
 	// or none was made. The item loop of an each reads it instead of every row of the run again.
 	wrote map[string]any
@@ -569,6 +573,7 @@ func (r *Runner) stuck(why, node string) error {
 // it (overtaken, 409, 412, 422), and the rows are read again (FlowDecide.one_decision_per_try holds per try whatever the drive read).
 // Law: FlowDecide.two_drives_one_commits
 func (r *Runner) Drive() error {
+	r.versions = nil
 	var rows map[string]map[string]any
 	for range 1000 {
 		if r.Ctx.Err() != nil {
@@ -653,6 +658,34 @@ func (r *Runner) incident(tag, why, step string) error {
 	return r.SetStatus(tag, fl.RunIncident, step, why)
 }
 
+// source reads the version that answered, not the current active pointer.
+// Transient read failures postpone the delivery. Missing evidence stops it.
+func (r *Runner) source(id string) (versionlife.Evaluation, error) {
+	if e, ok := r.versions[id]; ok {
+		return e, nil
+	}
+	e, err := r.Engine.Host.AnswerSource(r.Ctx, id)
+	if err != nil {
+		return versionlife.Evaluation{}, r.later()
+	}
+	if r.versions == nil {
+		r.versions = make(map[string]versionlife.Evaluation)
+	}
+	r.versions[id] = e
+	return e, nil
+}
+
+func (r *Runner) restored(tag string, def any, s fl.Step, row map[string]any) (bool, error) {
+	valid, err := s.Restored(def, row, r.source)
+	if err != nil {
+		return false, err
+	}
+	if !valid {
+		return false, r.incident(tag, fl.IncidentValue, s.ID)
+	}
+	return true, nil
+}
+
 // outcomeOf is the member of the outcome of a step row, "ok" or "no".
 func outcomeOf(row map[string]any, k string) map[string]any {
 	o, _ := row["outcome"].(map[string]any)
@@ -680,6 +713,9 @@ func (r *Runner) advance(run map[string]any, tag string, def any, steps []fl.Ste
 		row := rows[s.ID]
 		if Str(row, "status") == fl.StepSkipped {
 			continue
+		}
+		if valid, err := r.restored(tag, def, s, row); !valid {
+			return false, err
 		}
 		if out, ok := fl.Kept(s, row); ok {
 			rd.Done[s.ID] = out
@@ -845,6 +881,9 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 		}
 		*v = bound
 	}
+	if !s.ArgumentsFit() {
+		return false, r.incident(tag, fl.IncidentValue, s.ID)
+	}
 	kind, node := keyOf(s)
 	as := r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, kind, node, Str(row, "id"))
 	id, _ := s.Parameters["id"].(string)
@@ -990,7 +1029,7 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 	case code >= 200 && code < 300:
 		out := map[string]any{} // the rows of a step are read by people who may not read what the call made
 		if s.Operation == fl.EvaluateID {
-			if !s.CheckedAnswer(witness, m) || !decisionAnswer(out, m, s.Outputs) {
+			if !s.CheckedAnswer(witness, m) || !decisionAnswer(out, m, s.Outputs) || len(model.JSONFaults(map[string]any{"ok": out})) != 0 {
 				return r.answer(row, fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentValue}}, time.Time{})
 			}
 		} else {

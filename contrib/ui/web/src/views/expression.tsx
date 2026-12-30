@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { Save, Undo2 } from 'lucide-react'
-import { use, useEffect, useEffectEvent, useRef, useState } from 'react'
+import { createContext, type ReactNode, use, useEffect, useEffectEvent, useLayoutEffect, useRef, useState } from 'react'
 import { CellResult, ExpressionEditor, SampleInputs, type Context, checkCell } from '../components/expression'
 import { ProblemPanel } from '../components/problem'
 import { Question } from '../components/question'
@@ -58,10 +58,37 @@ function origin({ read, version }: Origin) {
 }
 type OriginInfo = NonNullable<ReturnType<typeof origin>>
 
+// A normal refresh keeps the last successful read on screen until the next one
+// settles. A loss of access must discard it immediately, including the saved
+// table shown beside the editor. Remount the reader and keep editing closed.
+const Invalidate = createContext<((problem?: Problem) => void) | undefined>(undefined)
+
+export function TableReview({ children }: { children: ReactNode }) {
+  const [expired, setExpired] = useState<{ notice?: Problem }>()
+  const invalidate = (problem?: Problem) => {
+    // Keep only the message and sign-in guidance. Field errors and the
+    // decision, row or scope of the old operation cannot cross the remount.
+    if (!problem) {
+      setExpired({})
+      return
+    }
+    const { status, code, title, detail, acr_values } = problem
+    setExpired({ notice: { status, code, title, ...(detail === undefined ? {} : { detail }), ...(acr_values === undefined ? {} : { acr_values }) } })
+  }
+  return (
+    <Invalidate key={expired ? 'expired' : 'current'} value={expired ? undefined : invalidate}>
+      {expired?.notice && <ProblemPanel problem={expired.notice} />}
+      {expired && <p role="alert">{t('expr.changed')}</p>}
+      {children}
+    </Invalidate>
+  )
+}
+
 /** A version is immutable. Changing the actor, version, visible fields or
  * offered operation starts a fresh session, including the samples. */
 export function Results(props: Origin) {
   const me = use(MeContext)
+  if (!use(Invalidate)) return null
   if (props.read.holder.resource !== 'decision' || textOf(props.read.rule, 'resource') !== '') return null
   const info = origin(props)
   if (info === undefined) return <p className="text-sm text-muted-foreground">{t('expr.locked')}</p>
@@ -81,17 +108,22 @@ function ResultCard({ info }: { info: OriginInfo }) {
         <p className="text-sm text-muted-foreground wrap-anywhere">{t('expr.version', { id: info.id })}</p>
       </CardHeader>
       <CardContent>
-        <EditCell key={cell.pointer} info={info} context={{ cell, version: info.id, capability: info.capability, sources: info.sheet.sources }} select={setSelected} />
+        <EditCell key={cell.pointer} info={info} context={{ cell, version: info.id, capability: info.capability, sources: info.sheet.sources }} select={setSelected} restoreFocus={selected !== ''} />
       </CardContent>
     </Card>
   )
 }
 
-function ResultPicker({ sheet, selected, select, disabled }: { sheet: Sheet; selected: string; select: (value: string) => void; disabled: boolean }) {
+function ResultPicker({ sheet, selected, select, disabled, restoreFocus }: { sheet: Sheet; selected: string; select: (value: string) => void; disabled: boolean; restoreFocus: boolean }) {
+  const picker = useRef<HTMLSelectElement>(null)
+  useLayoutEffect(() => {
+    if (restoreFocus) picker.current?.focus()
+  }, [restoreFocus])
   return (
     <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm font-medium [&>div]:max-w-full">
       {t('expr.result')}
       <NativeSelect
+        ref={picker}
         value={selected}
         onChange={(event) => {
           select(event.target.value)
@@ -159,7 +191,10 @@ interface Trial {
   readonly value: string
 }
 
+const accessLost = ({ status }: Problem) => [401, 403, 404, 410].includes(status)
+
 function useActions(info: OriginInfo, context: Context, overRef: { current: boolean }) {
+  const invalidate = use(Invalidate)
   const hm = useHypermedia()
   const prefix = use(PrefixContext)
   const [busy, setBusy] = useState(false)
@@ -196,20 +231,23 @@ function useActions(info: OriginInfo, context: Context, overRef: { current: bool
       const latest = await readVersion(hm, `${RULE_VERSIONS}/${info.id}`, pending.signal)
       if (gone()) return
       if (!latest.ok) {
-        setProblem(displayProblem(latest))
-        setStopped(true)
+        if (accessLost(latest.problem)) invalidate?.()
+        else setProblem(displayProblem(latest))
         return
       }
       const current = latest.data.of && origin({ read: latest.data.of, version: latest.data.version })
       if (!current || info.stamp !== current.stamp) {
-        stop('expr.changed')
+        invalidate?.()
         return
       }
       if ('inputs' in task) {
         if (!hm.evaluate) return
-        const response = await hm.evaluate(current.control, { version_id: info.id, inputs: task.inputs }, { signal: pending.signal })
+        const requiredOutputs = [...new Set(info.sheet.cells.map((cell) => cell.name))]
+        const response = await hm.evaluate(current.control, { version_id: info.id, inputs: task.inputs }, { signal: pending.signal, requiredOutputs })
+        if (gone()) return
         if (!response.ok) {
-          setProblem(displayProblem(response))
+          if (accessLost(response.problem)) invalidate?.()
+          else setProblem(displayProblem(response))
           return
         }
         const data = response.data
@@ -230,9 +268,13 @@ function useActions(info: OriginInfo, context: Context, overRef: { current: bool
       const result = await runnerOf(hm).write({ control: current.write, body, sent, confirmed: false })
       if (gone()) return
       if (!result.done) {
-        setProblem(result.trouble.problem)
-        if (result.trouble.kind === 'lost' || result.trouble.kind === 'unknown') stop('expr.unknown')
-        if (['changed', 'sign-in'].includes(result.trouble.kind) || result.trouble.problem.status === 403) stop('expr.changed')
+        const { problem: refusal, kind } = result.trouble
+        if (kind === 'changed' || kind === 'sign-in' || accessLost(refusal)) {
+          invalidate?.(refusal)
+          return
+        }
+        setProblem(refusal)
+        if (kind === 'lost' || kind === 'unknown') stop('expr.unknown')
         return
       }
       const id = textOf(result.now ?? {}, 'id')
@@ -253,7 +295,7 @@ function useActions(info: OriginInfo, context: Context, overRef: { current: bool
   return { busy, stopped, trial, problem, message, run, clear, canTry: hm.evaluate !== undefined }
 }
 
-function EditCell({ info, context, select }: { info: OriginInfo; context: Context; select: (at: string) => void }) {
+function EditCell({ info, context, select, restoreFocus }: { info: OriginInfo; context: Context; select: (at: string) => void; restoreFocus: boolean }) {
   const { cell, sources } = context
   const [history, setHistory] = useState<readonly unknown[]>([cell.value])
   const [samples, setSamples] = useState<Samples>({})
@@ -277,7 +319,7 @@ function EditCell({ info, context, select }: { info: OriginInfo; context: Contex
   }
   return (
     <div className="flex min-w-0 flex-col gap-4 text-sm">
-      <ResultPicker sheet={info.sheet} selected={cell.pointer} select={select} disabled={locked || dirty || !!quick} />
+      <ResultPicker sheet={info.sheet} selected={cell.pointer} select={select} restoreFocus={restoreFocus} disabled={locked || dirty || !!quick} />
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
         <code className="min-w-0 font-medium wrap-anywhere">{formula(value)}</code>
         <Badge variant="secondary">{t(dirty ? 'expr.draft' : 'expr.saved')}</Badge>

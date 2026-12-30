@@ -189,7 +189,9 @@ Other kinds of expression need their own declarations. It grants no right to cre
 (`definition`, `sample` or `runtime`), code and JSON pointer. This trial does not choose a winning row.
 
 To try the saved table, call the Hypermedia client's `evaluate` when present, with the offered control and
-`{version_id: version.id, inputs: {total: 21}}`. The server checks the caller again. Verify the returned version and use the row and outputs together.
+`{version_id: version.id, inputs: {total: 21}}`. The server checks the caller again. The client checks the returned version, row and output count.
+Pass `{requiredOutputs: ['price']}` as the third argument to check that every named column is present. Take these names from the version you read.
+Only the version ID and input values go to the server. Check the output types against that version before using them.
 Keep raw JSON numbers intact across draft changes with `parseJson(JSON.stringify(value))`. A JavaScript structured clone may lose them.
 
 ### Scope descriptions

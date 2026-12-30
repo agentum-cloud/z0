@@ -1356,6 +1356,108 @@ describe('editing one result of a FIRST table', () => {
     expect(screen.queryByRole('button', { name: 'Save new version' })).toBeNull()
     expect(writes()).toHaveLength(0)
   })
+  it.each([
+    ['decimal', '-1e998', '-1e999'],
+    ['decimal', '-1e-997', '-1e-999'],
+    ['int', '9007199254740993', '9007199254740993.0'],
+  ])('checks the saved %s spelling before accepting %s or %s', async (type, good, bad) => {
+    const priced = [version(SECOND, NOW, { ...result, outputs: [{ name: 'price', type }] })]
+    open(`/decisions/${RULE}`, {
+      versions: priced,
+      rule: source('1'),
+      answers: (a) => (a.path === '/decision_versions' ? collectionOf(a.path, [], priced, undefined, make) : undefined),
+    })
+    const quick = await screen.findByRole('textbox', { name: 'Number 1' })
+    fireEvent.change(quick, { target: { value: bad } })
+    const apply = screen.getByRole('button', { name: 'Apply to draft' })
+    expect(apply.hasAttribute('disabled')).toBe(true)
+    expect(screen.queryByRole('button', { name: 'Save new version' })).toBeNull()
+    fireEvent.change(quick, { target: { value: good } })
+    expect(apply.hasAttribute('disabled')).toBe(false)
+    fireEvent.click(apply)
+    expect(screen.getByRole('button', { name: 'Save new version' }).hasAttribute('disabled')).toBe(false)
+  })
+  it('keeps focus on the result picker for consecutive changes, with fresh samples', async () => {
+    const many = { ...result, inputs: [{ name: 'n', type: 'int' }], rows: ['a', 'b', 'c'].map((key, n) => ({ key, then: { price: n } })) }
+    open(`/decision_versions/${SECOND}`, { versions: [version(SECOND, NOW, many)], rule: source('1') })
+    const picker = () => screen.getByRole('combobox', { name: 'Result cell' })
+    const input = () => screen.getByRole('textbox', { name: /\$input\.n/ })
+    await screen.findByRole('combobox', { name: 'Result cell' })
+    expect(document.activeElement).not.toBe(picker())
+    fireEvent.change(input(), { target: { value: '42' } })
+    picker().focus()
+    for (const index of [1, 2]) {
+      fireEvent.change(picker(), { target: { value: `/table/rows/${String(index)}/then/price` } })
+      expect(document.activeElement).toBe(picker())
+      expect((input() as HTMLInputElement).value).toBe('')
+      expect(screen.getByText(String(index), { selector: 'output' })).toBeTruthy()
+    }
+  })
+  it.each(['masked version', 'denied read', 'denied trial'])('discards samples and rereads the saved table after a %s', async (change) => {
+    const priced = {
+      ...result,
+      inputs: [{ name: 'units', type: 'int' }],
+      rows: [{ key: 'amount', then: { price: { '+': [{ ref: '$input.units' }, 773] } } }],
+    }
+    let revoked = false
+    let afterLoss = 0
+    const path = `/decision_versions/${SECOND}`
+    const { writes } = open(change === 'denied trial' ? `/decisions/${RULE}` : path, {
+      versions: [version(SECOND, NOW, priced)],
+      rule: source('1'),
+      answers: (a) => {
+        if (a.path === `/decisions/${RULE}/evaluate`) {
+          revoked = true
+          return problemOf(403, 'Forbidden', 'no', 'forbidden')
+        }
+        if (revoked && a.path === path) {
+          afterLoss++
+          if (change === 'denied read') return problemOf(403, 'Forbidden', 'no', 'forbidden')
+          return { body: { _links: {}, id: SECOND, decision_id: RULE, version: 1 } }
+        }
+        if (revoked && a.path === '/decision_versions') {
+          afterLoss++
+          return collectionOf(a.path, [], [])
+        }
+        return undefined
+      },
+    })
+    const input = await screen.findByRole('textbox', { name: /\$input\.units/ })
+    fireEvent.change(input, { target: { value: '89' } })
+    await screen.findByText('862', { selector: 'output' })
+    revoked = change !== 'denied trial'
+    fireEvent.click(screen.getByRole('button', { name: 'Try saved table' }))
+    await screen.findByText(/supported formulas have changed/)
+    await waitFor(() => { expect(afterLoss).toBeGreaterThan(change === 'denied trial' ? 0 : 1) })
+    expect(screen.queryByRole('button', { name: 'Try saved table' })).toBeNull()
+    expect(input.isConnected).toBe(false)
+    expect(main()).not.toMatch(/773|862|\$input\.units/)
+    expect(writes()).toHaveLength(change === 'denied trial' ? 1 : 0)
+  })
+  it.each([
+    { status: 412, code: 'precondition_failed', detail: 'Version conflict.' },
+    { status: 401, code: 'unauthorized', detail: 'Expired session.' },
+  ])('keeps the $status explanation after discarding a rejected save and its field errors', async ({ status, code, detail }) => {
+    const path = '/decision_versions'
+    const { writes } = open(`${path}/${SECOND}`, {
+      rule: source('1'),
+      versions,
+      answers: (a) => (a.path === path && a.init.method === 'GET' ? collectionOf(path, [], versions, undefined, make) : undefined),
+      write: () => ({ status, body: { code, detail, errors: [{ field: '/table/hidden', code: 'invalid', detail: 'Old field error' }] } }),
+    })
+    const quick = await screen.findByRole('textbox', { name: 'Number 1' })
+    fireEvent.change(quick, { target: { value: '92761' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to draft' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Save new version' }))
+    await screen.findByText(/supported formulas have changed/)
+    await screen.findByText(`Status ${String(status)}`)
+    expect(screen.getByText(detail)).toBeTruthy()
+    if (status === 401) expect(screen.getByText(/Your session has ended/)).toBeTruthy()
+    expect(quick.isConnected).toBe(false)
+    expect(main()).not.toMatch(/92761|Old field error|\/table\/hidden/)
+    expect(screen.queryByRole('button', { name: 'Save new version' })).toBeNull()
+    expect(writes()).toHaveLength(1)
+  })
   it('has no save or edit for someone who can only try the table', async () => {
     open(`/decision_versions/${SECOND}`, { versions, rule: source('1') })
     await screen.findByRole('button', { name: 'Try saved table' })

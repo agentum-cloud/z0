@@ -40,13 +40,13 @@ describe('a numeric result cell', () => {
     const cell = sheet?.cells[0]
     if (!sheet || !cell) throw Error('no cell')
     const sum = '(' + '1+'.repeat(8) + '1)'
-    for (const text of ['-1e999', '1e700+1e700+1e700', (sum + '+').repeat(8) + sum, '1+('.repeat(16) + '1' + ')'.repeat(16)]) {
+    for (const text of ['-1e998', '1e999', '1e700+1e700+1e700', (sum + '+').repeat(8) + sum, '1+('.repeat(16) + '1' + ')'.repeat(16)]) {
       const parsed = parseFormula(text, capability)
       if (!parsed.ok) throw Error(text)
       const preview = previewNumber(parsed.value, [], {})
       expect(preview.ok).toBe(true)
       const body = JSON.stringify(changedTable(sheet, cell, parsed.value))
-      const stored = parseJson(body.replaceAll('1e700', '1' + '0'.repeat(700)).replaceAll('1e999', '1' + '0'.repeat(999)))
+      const stored = parseJson(body.replaceAll('1e700', '1' + '0'.repeat(700)).replaceAll('1e998', '1' + '0'.repeat(998)).replaceAll('1e999', '1' + '0'.repeat(999)))
       const reopened = numericSheet(stored, capability)?.cells[0]
       expect(previewNumber(reopened?.value, [], {})).toEqual(preview)
     }

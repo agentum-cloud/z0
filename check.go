@@ -257,18 +257,21 @@ func (c *config) look(ctx context.Context, schemas []Interface, getenv func(stri
 		return nil, "", nil, false, err
 	}
 	ops := fl.NewOps(rs)
+	stored := ops.WithTables(tx)
 	for _, v := range st.FlowVersions {
 		what := fmt.Sprintf("the flow %q, version %s", v.Flow, v.ID)
 		if v.InForce {
 			what += " in force"
 		}
+		validator := stored
 		if v.ID == "" {
+			validator = ops
 			what = fmt.Sprintf("the flow %q of the platform, with which the start is refused", v.Flow)
 		}
 		if v.Runs > 0 {
 			what += fmt.Sprintf(" (unfinished runs: %d)", v.Runs)
 		}
-		for _, f := range ops.Unfit(v.Definition, v.Saved) {
+		for _, f := range validator.Unfit(v.Definition, v.Saved) {
 			found = append(found, what+": "+f)
 		}
 	}

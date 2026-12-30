@@ -54,6 +54,28 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 	return nil
 }
 
+// tableErrors keeps each validation fault, including mixed lists, in check order.
+// A generated table is not the document the caller sent. Point to the choice
+// that produced it. A missing member cannot be named by a resolving pointer.
+func tableErrors(err error, rec map[string]any, made bool) error {
+	validation, ok := errors.AsType[*condition.Error](err)
+	if !ok || len(validation.Faults) == 0 {
+		return err
+	}
+	fields := make([]error, 0, len(validation.Faults))
+	for _, fault := range validation.Faults {
+		at := "/table" + fault.Field
+		if made {
+			at = "/table/template"
+		}
+		if !model.ResolvePointer(rec, at) {
+			at = "/table"
+		}
+		fields = append(fields, model.FieldError{Field: at, Code: fault.Code, Detail: fault.Detail})
+	}
+	return errors.Join(fields...)
+}
+
 // spec is the version life of the decision tables: the frame core shares with the flows.
 func (j *Judge) spec() versionlife.Spec {
 	return versionlife.Spec{
@@ -87,8 +109,8 @@ func (j *Judge) spec() versionlife.Spec {
 				}
 				return id, ok
 			})
-			if fs.err() != nil {
-				return nil, fs.err()
+			if err := fs.err(); err != nil {
+				return nil, tableErrors(err, rec, isMade)
 			}
 			if j.bound != nil {
 				raw, err := json.Marshal(table)
@@ -101,21 +123,7 @@ func (j *Judge) spec() versionlife.Spec {
 			}
 			t, err := checkVersionTable(j.cat, parent, map[string]any{"table": table})
 			if err != nil {
-				if validation, ok := errors.AsType[*condition.Error](err); ok && len(validation.Faults) > 0 {
-					var fields []error
-					for _, fault := range validation.Faults {
-						if fault.Code != "input_forward_reference" && fault.Code != "input_cycle" && fault.Code != FaultBadValue && fault.Code != FaultTooManyFaults {
-							return nil, err
-						}
-						at := "/table" + fault.Field
-						if isMade || !model.ResolvePointer(rec, at) {
-							at = "/table"
-						}
-						fields = append(fields, model.FieldError{Field: at, Code: fault.Code, Detail: fault.Detail})
-					}
-					return nil, errors.Join(fields...)
-				}
-				return nil, err
+				return nil, tableErrors(err, rec, isMade)
 			}
 			if len(bindings) > 0 {
 				j.met.bindings = append(j.met.bindings, bindings...)
