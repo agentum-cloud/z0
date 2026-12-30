@@ -126,8 +126,8 @@ function troubleKind(failure: Failure | undefined): Exclude<Trouble['kind'], 'lo
   if (failure === undefined) return 'unknown'
   const { code } = failure.problem
   if (code === 'timeout' || code === 'contention') return 'busy'
-  if (failure.kind === 'step-up' || (failure.kind === 'unauthorized' && wasNotDone(failure))) return 'sign-in'
   if (!wasNotDone(failure)) return 'unknown'
+  if (failure.kind === 'step-up' || failure.kind === 'unauthorized') return 'sign-in'
   return failure.kind === 'conflict' || code === 'stale' || code === 'action_refused' ? 'changed' : 'refused'
 }
 

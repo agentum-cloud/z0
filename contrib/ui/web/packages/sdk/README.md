@@ -189,11 +189,13 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
   - `step-up` (401 `insufficient_user_authentication`): `maxAge` (a whole number of seconds) and `acrValues` say how fresh the login must be.
   - `unauthorized`: any other 401, a redirect the SDK did not follow, or a page of HTML where JSON was owed. The SDK never tries again without the
     credential. `createHypermedia` and `createApiClient` take `onUnauthorized`, called once for each such answer. If it reloads a page, guard it
-    against a loop.
+    against a loop. After a write, a redirect or an HTML page gives no assurance that the write failed. Check the result before submitting again.
   - `problem`: every other refusal, and an answer that is no document of the service (`code` `unreadable`). `KNOWN_CODES` is a hint: a service may send
     others. `fields` holds the faults of the body by JSON Pointer, several for one field; `pointer('total')` is `/total`.
   - An answer with no body (a 204) has `data` undefined.
   - The typed client does not throw for a refusal either: `data` is undefined and `error` is the problem (a redirect or a page of HTML is a 401).
+    A 401 can ask for a step-up in the header alone. Read `response.headers.get('WWW-Authenticate')` even when `error.code` is `unreadable`.
+    The hypermedia client exposes this as `kind: 'step-up'` and keeps the original problem. Use `wasNotDone` on the original failure to check a write.
 - **Errors the SDK throws.** A bug or a failed network, never an answer of the service: `ForeignHrefError` (an href that is not a path under the base,
   or a path parameter that is `.` or `..`),
   `DraftChangedError` (a draft sent again with another body), `SentOnceError` (a second try of a control that takes no key), `UnsupportedMethodError` (`run` of a control that is no POST, PUT, PATCH or DELETE),

@@ -298,6 +298,7 @@ function telling(job: Job, trouble: Trouble, { go, press, dismiss }: ReturnType<
           <>
             <p>{t('trouble.unknown-why', said)}</p>
             {asItIsNow}
+            {trouble.problem.code === 'insufficient_user_authentication' && <ProblemPanel problem={trouble.problem} doubt />}
             {trouble.signIn && <SignInHere problem={trouble.problem} />}
             <p>{t('trouble.lost-look')}</p>
           </>

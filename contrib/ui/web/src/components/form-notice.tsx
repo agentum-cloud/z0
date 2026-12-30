@@ -125,6 +125,7 @@ function saying({ notice, name, word, isNew, doc, shown, labelOf, onStartOver, o
             <>
               <p>{t('form.unknown-why')}</p>
               {doc !== undefined && <AsItIsNow fields={shown} before={doc} now={now} />}
+              {problem.code === 'insufficient_user_authentication' && <ProblemPanel problem={problem} doubt />}
               {signIn && <SignInHere problem={problem} />}
               <p>{t('trouble.lost-look')}</p>
             </>
