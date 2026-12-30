@@ -5,14 +5,13 @@ package flow
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
@@ -72,9 +71,22 @@ func settleRun(ctx context.Context, req model.Request, rec map[string]any, landi
 		if err != nil {
 			return err
 		}
-		patch = map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": m, "no": nil}} // a merge: the unknown is gone
+		return model.QueueFlowAnswer(ctx, versionlife.Str(row, "id"), AnswerSnapshot(row, map[string]any{"ok": m}))
 	}
 	return model.QueueStep(ctx, model.ResFlowStep, versionlife.Str(row, "id"), patch)
+}
+
+// AnswerSnapshot is the writable state of a completed step. Its outputs are
+// whole JSON values. A merge patch would delete their explicit null members.
+// Keep the identity, send count and precondition. The engine keeps its stamps.
+func AnswerSnapshot(row, outcome map[string]any) map[string]any {
+	body := map[string]any{"status": StepCompleted, "outcome": outcome}
+	for _, key := range []string{"flow_run_id", "node", "try", "if_match", FieldDecidedAt, FieldSends} {
+		if value, present := row[key]; present {
+			body[key] = value
+		}
+	}
+	return body
 }
 
 // badClaim is the refusal of a claim z0 does not take.
@@ -135,7 +147,19 @@ func settledOutputs(ctx context.Context, run map[string]any, node string, claim 
 	latest := latestRows(rows)
 	in, _ := run["input"].(map[string]any)
 	rd := Reading{Input: in, Done: map[string]map[string]any{}}
+	historical := func(id string) (versionlife.Evaluation, error) {
+		v, found, err := model.ReaderFrom(ctx).Get(model.ResDecisionVersion, id)
+		if !found || err != nil {
+			return versionlife.Evaluation{}, err
+		}
+		return AnswerSource(v), nil
+	}
 	for _, x := range steps {
+		if valid, err := x.Restored(def, latest[x.ID], historical); err != nil {
+			return nil, err
+		} else if !valid {
+			return nil, badClaim("the run has an unverified decision answer")
+		}
 		if out, ok := Kept(x, latest[x.ID]); ok {
 			rd.Done[x.ID] = out
 		}
@@ -163,7 +187,9 @@ func settledOutputs(ctx context.Context, run map[string]any, node string, claim 
 	}
 	out := make(map[string]any, len(names))
 	for _, n := range names {
-		out[n] = got[s.Outputs[n]]
+		if value, present := got[s.Outputs[n]]; present {
+			out[n] = value
+		}
 	}
 	return out, nil
 }
@@ -188,19 +214,25 @@ func blindOutputs(ctx context.Context, run map[string]any, s Step, claim map[str
 	return nil
 }
 
-// stepRef finds the steps a definition reads an output of: $steps.<id>.<field>, anywhere in it.
-var stepRef = regexp.MustCompile(`\$steps\.([a-z][a-z0-9_]*)\.`)
-
-// readsStep says a reference anywhere in the definition def reads an output of the step id: a request, a `when` or an `end`, an each's list, a
-// wait's deadline, an undo, a step of an each's body. It walks the definition as stored, as Flatten's item fields are found, never a list of places.
+// A settlement without outputs requires positive evidence that no step reads one.
+// An unreadable term or definition cannot provide that evidence.
+// Law: FlowSettle.blind_step_no_outputs
 func readsStep(def any, id string) bool {
-	raw, _ := json.Marshal(def)
-	for _, m := range stepRef.FindAllStringSubmatch(string(raw), -1) {
-		if m[1] == id {
-			return true
+	found := false
+	prefix := "$steps." + id + "."
+	err := walkSteps(def, func(s Step) {
+		if found {
+			return
 		}
-	}
-	return false
+		if err := s.reads(func(site condition.ReadSite) {
+			if strings.HasPrefix(site.Name, prefix) {
+				found = true
+			}
+		}); err != nil {
+			found = true
+		}
+	})
+	return err != nil || found
 }
 
 // settledStep is the write of a step row that the settle of its run queues (settleRun): the row of that run that is open (sent, no stored outcome)

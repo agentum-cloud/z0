@@ -99,6 +99,15 @@ func (h resourceHandler) recordDoc(req *http.Request, rec model.Record, withFiel
 			continue
 		}
 		c := control(op, collection+strings.ReplaceAll(op.Path, "{id}", id))
+		// Only the individual decision's offered read carries the editor contract.
+		// It describes the grammar, never the inputs of a potentially masked version.
+		if withFields && h.r.Name == model.ResDecision && op.Read != nil && op.Name == "evaluate" && (rec["resource"] == nil || rec["resource"] == "") {
+			c["expression"] = map[string]any{
+				"contract": "expression.v1", "context": "decision.first.number", "revision": "1",
+				"operators": []string{string(model.ExprAdd), string(model.ExprSub), string(model.ExprMul), string(model.ExprDiv), string(model.FnMin), string(model.FnMax), string(model.FnRound)},
+				"scale":     model.MaxRoundScale, "maxLength": model.MaxDecimalText,
+			}
+		}
 		if op.Read != nil && !withFields { // how a read is asked is said once, by the record's own document, and not on each of a list
 			delete(c, "description")
 		}

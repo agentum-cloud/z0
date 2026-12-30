@@ -45,6 +45,7 @@ export interface Problem {
   readonly title: string
   readonly detail?: string
   readonly errors?: readonly FieldProblem[]
+  readonly errors_truncated?: boolean
   /** With the code `forbidden` or `undetermined`: the decision table that refused, and the key of its row. */
   readonly decision?: string
   readonly row?: string
@@ -101,6 +102,7 @@ export function parseProblem(status: number, statusText: string, contentType: st
           title: text(parsed.title) ?? statusText,
           ...(detail === undefined ? {} : { detail }),
           ...(errors === undefined ? {} : { errors }),
+          ...(typeof parsed.errors_truncated === 'boolean' ? { errors_truncated: parsed.errors_truncated } : {}),
           ...(decision === undefined ? {} : { decision }),
           ...(row === undefined ? {} : { row }),
           ...(parsed.approvable === true ? { approvable: true as const } : {}),

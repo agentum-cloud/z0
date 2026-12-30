@@ -24,8 +24,9 @@ import (
 //
 // Errs says where, when the hook returned z0.FieldError values: each pointer resolves in the record the hook was given or is a member the resource declares.
 type HookRefusal struct {
-	Msg  string
-	Errs []model.FieldError
+	Msg       string
+	Errs      []model.FieldError
+	Truncated bool // the hook named more fields than the reply can list
 	// fault: the hook did not answer: it panicked, or its Writer refused a write (the hook's error is then the engine's). A create that asks
 	// the hook the activate (activatedAtCreate) takes only an answer of the hook as "no".
 	fault bool
@@ -220,6 +221,9 @@ func callHook(ctx context.Context, tx model.Tx, r model.Resource, req model.Requ
 		hw = newHookHandle(ctx, q, r.Peers)
 		id, _ := rec["id"].(string)
 		q.chain.seen[[2]string{r.Name, model.CanonicalID(id)}] = true
+		if r.Name == model.ResFlowRun {
+			hooked.FlowAnswer = hw.flowAnswer
+		}
 		hooked.Writer, hooked.Step, hooked.StepCreate = &hookWriter{hw}, hw.step, hw.stepCreate // only a Hook that may write has them: WriterFrom answers noWriter for the rest
 	}
 	hctx = model.WithHooked(hctx, hooked)
@@ -283,7 +287,7 @@ func fieldRefusal(ctx context.Context, r model.Resource, req model.Request, rec 
 	if len(fes) > 1 {
 		msg = fmt.Sprintf("%d fields are refused; see errors", len(fes))
 	}
-	return &HookRefusal{Msg: msg, Errs: shown}
+	return &HookRefusal{Msg: msg, Errs: shown, Truncated: len(fes) > len(shown)}
 }
 
 func (h *hookReader) Count(resource string, conds ...model.Cond) (int, error) {

@@ -5218,6 +5218,10 @@
             },
             "type": "array"
           },
+          "errors_truncated": {
+            "description": "whether more fields were refused by the hook than are listed",
+            "type": "boolean"
+          },
           "near": {
             "description": "with the code forbidden or undetermined, when a decision table refused and the caller may read what it names: the allow row nearest to letting the request through; failed are JSON Pointers (RFC 6901) into the table of the version, one for each top-level condition of the row that is false or unknown; no value is ever sent",
             "properties": {
@@ -6064,6 +6068,9 @@
                         ]
                       },
                       "type": ["object", "null"]
+                    },
+                    "signature": {
+                      "$ref": "#/components/schemas/z0_flow_table_signature"
                     }
                   },
                   "required": ["operationId"],
@@ -6158,6 +6165,9 @@
                   },
                   "description": "field: value, a value being a literal, a reference ($input.f, $steps.id.output), a term of the value grammar ({\"*\": [a, b]}), or {\"literal\": x}, x as written: any other object is a term",
                   "type": ["object", "null"]
+                },
+                "signature": {
+                  "$ref": "#/components/schemas/z0_flow_table_signature"
                 },
                 "stepId": {
                   "pattern": "^[a-z][a-z0-9_]{0,39}$",
@@ -6349,6 +6359,9 @@
                   ]
                 },
                 "type": ["object", "null"]
+              },
+              "signature": {
+                "$ref": "#/components/schemas/z0_flow_table_signature"
               }
             },
             "required": ["operationId"],
@@ -6412,6 +6425,9 @@
             "description": "field: value, a value being a literal, a reference ($item.f, $input.f, $steps.id.output), a term of the value grammar, or {\"literal\": x}",
             "type": ["object", "null"]
           },
+          "signature": {
+            "$ref": "#/components/schemas/z0_flow_table_signature"
+          },
           "stepId": {
             "pattern": "^[a-z][a-z0-9_]{0,39}$",
             "type": "string"
@@ -6436,6 +6452,47 @@
           }
         },
         "required": ["row"],
+        "type": "object"
+      },
+      "z0_flow_table_signature": {
+        "additionalProperties": false,
+        "description": "The server records the declaration of the value table on save. Every parameter and selected result is required and non-null.",
+        "properties": {
+          "inputs": {
+            "additionalProperties": {
+              "enum": [
+                "int",
+                "decimal",
+                "string",
+                "bool",
+                "time",
+                "date",
+                "id"
+              ]
+            },
+            "type": "object"
+          },
+          "outputs": {
+            "additionalProperties": {
+              "enum": [
+                "int",
+                "decimal",
+                "string",
+                "bool"
+              ]
+            },
+            "type": "object"
+          },
+          "revision": {
+            "pattern": "^[0-9a-f]{64}$",
+            "type": "string"
+          }
+        },
+        "required": [
+          "revision",
+          "inputs",
+          "outputs"
+        ],
         "type": "object"
       },
       "z0_input_value": {

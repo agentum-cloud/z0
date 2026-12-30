@@ -29,7 +29,7 @@ func TestRequirementsObserveCriteria(t *testing.T) {
 	var def any
 	if err := json.Unmarshal([]byte(`{
 		"trigger":{"type":"order.patch","criteria":{"field":"$new.amount","gt":{"ref":"$old.limit"}}},
-		"steps":[{"stepId":"w","wait":{"record":{"resource":"order","id":"$input.id"},"until":{"field":"status","eq":"paid"}}}]
+		"steps":[{"stepId":"w","wait":{"record":{"resource":"order","id":"$input.id"},"until":{"field":"status","eq":"$input.not_read"}}}]
 	}`), &def); err != nil {
 		t.Fatal(err)
 	}

@@ -51,8 +51,8 @@ func TestAnOutputTermIsCheckedAtTheSave(t *testing.T) {
 		"a term into values (T11b)":   {`{"key":"r","then":{"n":0,"x":0,"t":"","b":true,"v":{"concat":["l","o"]}}}`, condition.FaultWrongType, "/rows/0/then/v"},
 		"a fact":                      {then(`0`, `0`, `{"ref":"$request.action"}`), FaultKindMismatch, "/rows/0/then/t"},
 		"a date":                      {then(`0`, `0`, `{"date":[{"now":"0s"},"UTC"]}`), FaultKindMismatch, "/rows/0/then/t"},
-		"an input that is none":       {then(`{"ref":"$input.nope"}`, `0`, `""`), FaultBadValue, "/rows/0/then/n"},
-		"a read in the term":          {then(`{"count":{"resource":"meter"}}`, `0`, `""`), FaultBadValue, "/rows/0/then/n"},
+		"an input that is none":       {then(`{"ref":"$input.nope"}`, `0`, `""`), condition.FaultUnknownPath, "/rows/0/then/n/ref"},
+		"a read in the term":          {then(`{"count":{"resource":"meter"}}`, `0`, `""`), condition.FaultNotScalar, "/rows/0/then/n/count"},
 	} {
 		_, err := CheckDecisionTable(cat, "", outputDoc(ins, outs, deflt, c.row))
 		if c.fault == "" {
@@ -65,7 +65,7 @@ func TestAnOutputTermIsCheckedAtTheSave(t *testing.T) {
 		if !errors.As(err, &ce) || ce.Faults[0].Code != c.fault || ce.Faults[0].Field != c.at {
 			t.Errorf("%s: %v, want %s at %s", name, err, c.fault, c.at)
 		}
-		if name == "a read in the term" && (ce == nil || !strings.Contains(ce.Faults[0].Detail, condition.FaultNotScalar)) { // the parse's own fault
+		if name == "a read in the term" && (ce == nil || !strings.Contains(ce.Faults[0].Detail, "an aggregate")) { // the parse's own fault
 			t.Errorf("%s: %v, want the parse's fault", name, err)
 		}
 	}

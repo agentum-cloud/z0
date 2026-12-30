@@ -174,6 +174,40 @@ export async function orderNumber(api: ApiClient<paths>, id: string): Promise<st
 `error` is the problem the service answered, and `code` says which. When something in front of the service answered instead of it, `code` is
 `unreadable`. Your document does not list that one, so read `response.status` if you must tell it apart.
 
+A successful JSON answer containing a number that JavaScript would round raises a `RangeError`. Its `response` is still readable.
+Read that response as text without repeating the request. For documents with arbitrary JSON, request `parseAs: 'text'` from the start,
+keep the original text, and use `parseJson`. If the runtime cannot retain the digits, show the original read-only.
+
+### Checking a local draft
+
+The create-version form offers local checks on a supported draft. They make no request and confer no permission to save, activate or run.
+Use the ordinary version controls and let the server validate the complete document.
+
+- `inspectFlowDraft(text)` lists reads with their JSON pointers for a flat draft of calls and delays. It recognizes fields, explicit refs and
+  direct values. Try `rename("ask", "quote")` on the result. Review the returned edits before replacing the draft with its `text`.
+  A collision, unsupported shape, missing step output or unsupported number codec leaves the rename unavailable. Literals, JSON keys,
+  extractor paths and the spelling of numbers are preserved. The local limit is 65,536 UTF-16 code units.
+- `inspectCondition(when, inputs)` checks a single numeric condition of a table. Omit `inputs` for a Flow guard. Its `trySample` takes
+  numbers by full reference, or null for a nullable sample. It distinguishes true, false, unknown and invalid samples. Numeric constants
+  in a table come from the draft. A trial supplies hypothetical values and cannot verify a resource schema or select a winning row.
+  It covers comparisons, null tests, all, any, not and the four basic arithmetic operators. Unsupported shapes return undefined.
+
+### A numeric result in a value table
+
+Read one decision through Hypermedia. Pass the current `_controls.evaluate` to `expressionCapability`. An absent or unknown capability leaves the
+formula read-only. Resolve it again when the viewer, version or application changes. The descriptor covers only `decision.first.number`.
+Other kinds of expression need their own declarations. It grants no right to create or activate a version.
+
+`previewNumber` checks one result cell with named numeric inputs. For example, pass `{"/":[{"ref":"$input.total"},2]}`,
+`[{ref:"$input.total",type:"int"}]` and `{"$input.total":21}`. A success carries the exact text `10.5`. Errors give the phase
+(`definition`, `sample` or `runtime`), code and JSON pointer. This trial does not choose a winning row.
+
+To try the saved table, call the Hypermedia client's `evaluate` when present, with the offered control and
+`{version_id: version.id, inputs: {total: 21}}`. The server checks the caller again. The client checks the returned version, row and output count.
+Pass `{requiredOutputs: ['price']}` as the third argument to check that every named column is present. Take these names from the version you read.
+Only the version ID and input values go to the server. Check the output types against that version before using them.
+Keep raw JSON numbers intact across draft changes with `parseJson(JSON.stringify(value))`. A JavaScript structured clone may lose them.
+
 ### Scope descriptions
 
 For a page served by z0 UI, use its authenticated hypermedia client and the optional `server.scopeDescriptions` path relative to the API base.
@@ -239,7 +273,7 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
 - **Files.** `upload(control, file, name)` sends the bytes of a `File` or a `Blob` to the control `upload_<field>` of a collection. The answer has the `id`
   that a create or a patch then gives the field. Look at `accept` and `maxSize` of the field first.
 - **JSON values.** A number of a `json` field may be one that JavaScript cannot hold (`9007199254740993`). The SDK keeps it as an object that
-  `JSON.stringify` writes back as it was (`JSON.rawJSON`; where the language has none, `keepsNumbers` is false and such a number is rounded). Read a text a
+  `JSON.stringify` writes back as it was (`JSON.rawJSON`; where the language has none, `keepsNumbers` is false and `parseJson` throws a `RangeError` for such a number). Read a text a
   person typed by `parseJson`, for the same reason. A `PATCH` merges inside the value: `mergePatch(before, after)` is what to send, and throws
   `NullMemberError` for a member that is to become null, which a merge patch cannot say.
 - **Hidden fields.** Every member but `id`, `version`, `created_at` and `updated_at` is optional in the types. Check it; never assert it away (`!`,

@@ -83,6 +83,22 @@ func TestExprBounds(t *testing.T) {
 	}
 }
 
+func TestOnlyNamedInputsCanBeDuplicates(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		doc       string
+		duplicate bool
+	}{
+		{`[{"value":1},{"value":2}]`, false},
+		{`[{"name":"x","value":1},{"name":"x","value":2}]`, true},
+	} {
+		_, err := ParseInputs([]byte(tc.doc))
+		if err == nil || hasCode(faultsOf(err), FaultDuplicateKey) != tc.duplicate {
+			t.Errorf("inputs %s: %v, want duplicate=%t", tc.doc, err, tc.duplicate)
+		}
+	}
+}
+
 func TestInputsRoundTrip(t *testing.T) {
 	t.Parallel()
 	doc := `[{"name":"x","value":{"mean":{"resource":"approval","field":"n","where":{"field":"n","eq":{"+":[null,{"now":"-1h"}]}}}}},{"name":"y","value":null}]`

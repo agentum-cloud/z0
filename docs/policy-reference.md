@@ -647,8 +647,14 @@ One node is one object.
 - Numbers are exact: a decimal is read as a decimal, never a float (`1.0` and `1.00` are one value). A division is cut at 12 decimal places.
 - An instant is compared as an instant in any zone, a string as its bytes in Unicode NFC.
 - `x / 0` cannot be computed and `x / null` is NULL. A comparison with a value that cannot be computed is NULL (never TRUE, even for `eq null`).
-- **One ceiling.** A number past 1003 characters (what a `Decimal` takes, reached only by chains of multiplications) cannot be computed in Go, which a get and a write use, while PostgreSQL computes on.
-  So a list may show a record that a get or a write refuses.
+- **One ceiling.** Every arithmetic result and numeric aggregate must fit 1,003 characters in plain decimal form, including the sign and point. Trailing fractional zeroes do not count. The list, get and write all check intermediate results.
+  A product beyond the ceiling fails even if a later division would bring it back in range. Testing a failed expression for NULL gives UNKNOWN.
+  A generated column or check cannot use a subquery to reuse operands. The compiler refuses a `round`, `min`, `max` or `split_part` that expands past 1 MiB of SQL in such a definition.
+
+**Upgrading an existing schema.** Run `migrate check` before changing servers. For wide expressions in `GeneratedAs` or a `Check`, use `migrate diff` to regenerate the SQL and inspect both the column and the constraint.
+PostgreSQL rewrites a stored column when its expression changes and checks existing rows when replacing a constraint. Allow time for the table locks. Review data first on a copy, including values that now fail in the middle of a calculation.
+
+A failed generation produces NULL. A SQL CHECK accepts UNKNOWN, so use a required column where NULL would be unsafe. Apply the migration before enabling traffic and run `migrate check` again. To roll back, restore the matching expressions and verify stored values before switching back.
 
 ### Functions
 
@@ -679,7 +685,10 @@ The zone database is the one the binary carries (`time/tzdata`), so a zone means
 
 ### Inputs and aggregates
 
-The `inputs` of a table are an ordered list of named values, `[{"name": "approvals", "value": ...}]`, and `$input.approvals` reads one. An input reads only the inputs before it. A value is an expression, or one aggregate over another resource:
+The `inputs` of a table are an ordered list of named values, `[{"name": "approvals", "value": ...}]`, and `$input.approvals` reads one. An input reads only the inputs before it.
+Saving or activating a version checks each reference. For `input_forward_reference` move the named input earlier.
+For `input_cycle` remove the dependency on itself, including any indirect dependency. Reading a version already in force keeps the saved order.
+A value is an expression, or one aggregate over another resource:
 
 - `{"count": {"resource": "refund_approvals", "where": cond}}`
 - `{"sum" | "min" | "max" | "mean" | "median": {"resource": r, "field": f, "where": cond}}`

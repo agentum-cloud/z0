@@ -21,7 +21,12 @@ import (
 // judge), asked first of a create so a caller with no right is told nothing about the flows there are; patchable reads the tables in force
 // for the warnings of a save (nil: none).
 func Spec(rs []model.Resource, allowed func(context.Context, model.Request) error, patchable Patchable) versionlife.Spec {
+	return specWithReader(rs, allowed, patchable, nil)
+}
+
+func specWithReader(rs []model.Resource, allowed func(context.Context, model.Request) error, patchable Patchable, read ReadAs) versionlife.Spec {
 	c := newCatalogue(rs, allowed)
+	c.read = read
 	c.patchable = patchable
 	return versionlife.Spec{
 		Check:  c.check,
@@ -39,18 +44,36 @@ func Spec(rs []model.Resource, allowed func(context.Context, model.Request) erro
 // timeout is the setting z0.flow.wait_timeout in force, send the clock of a call's send, and patchable Spec's.
 // Law: FlowAuthority.step_judged_once
 func Hooks(rs []model.Resource, allowed func(context.Context, model.Request) error, read ReadAs, timeout func(context.Context) time.Duration, send func() Sending, patchable Patchable) []model.Resource {
-	spec := Spec(rs, allowed, patchable)
+	spec := specWithReader(rs, allowed, patchable, read)
 	ops := NewOps(rs)
 	out := make([]model.Resource, len(rs))
 	for i, r := range rs {
 		switch r.Name {
+		case model.ResDecision:
+			r.Hook = guardTable(r.Hook, allowed)
 		case model.ResFlow:
 			r.Hook = func(ctx context.Context, req model.Request, rec map[string]any) error {
+				if req.Op == model.OpRestore && versionlife.Str(rec, "active_version_id") != "" {
+					rd := model.ReaderFrom(ctx)
+					ver, found, err := rd.Get(model.ResFlowVersion, versionlife.Str(rec, "active_version_id"))
+					if err != nil {
+						return err
+					}
+					if !found {
+						return errors.New("cannot restore a flow without its version")
+					}
+					if err := checkReaders(rd, ver, "/active_version_id"); err != nil {
+						return asTheTable(ctx, allowed, req, rec, err)
+					}
+				}
 				if req.Op == model.OpDelete || req.Op == model.OpRestore {
 					return nil
 				}
 				if err := spec.ParentHook(ctx, req, rec); err != nil {
 					return err
+				}
+				if req.Action == model.ActionActivate {
+					hold(ctx)
 				}
 				if err := versionlife.NameNotID(req, rec); err != nil {
 					return err
@@ -518,6 +541,18 @@ func runHook(allowed func(context.Context, model.Request) error, mayCreate hook,
 				return err
 			case !found:
 				return model.FieldError{Field: "/flow_id", Code: model.CodeUnknownReference, Detail: "no such flow"}
+			}
+			rd := model.ReaderFrom(ctx)
+			if vid := versionlife.Str(rec, "flow_version_id"); vid != "" {
+				ver, ok, err := rd.Get(model.ResFlowVersion, vid)
+				if err != nil {
+					return err
+				}
+				if ok {
+					if err := checkReaders(rd, ver, "/flow_version_id"); err != nil {
+						return err
+					}
+				}
 			}
 			rec[FieldOneRunPerRecord] = f[FieldOneRunPerRecord] != false
 			key := versionlife.Str(rec, "trigger_key")

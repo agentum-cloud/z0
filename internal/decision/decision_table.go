@@ -68,14 +68,9 @@ type output struct {
 	Values     []string
 }
 
-// paramTypes are the types a caller input has, by the name a table writes, each with the type it is read as: an id is the text of a reference.
-// Until the caller gives it, the input is a NULL of that kind (an input {"name", "type"}), which the check reads as its kind.
-var paramTypes = map[string]model.Type{"int": model.Int, "decimal": model.Decimal, "string": model.String, "bool": model.Bool,
-	"time": model.Time, "date": model.Date, "id": model.Ref}
-
 // kindOf is the kind a caller input of the type typ is read as: the name of the type, an id a ref; a kind that is no such type, as it is.
 func kindOf(typ string) string {
-	if t, ok := paramTypes[typ]; ok {
+	if t, ok := model.DecisionParamType(typ); ok {
 		return model.Types[t].Name
 	}
 	return typ
@@ -89,18 +84,22 @@ func CheckDecisionTable(cat App, resource string, data []byte) (DecisionTable, e
 		f.add("", FaultTooLong, "a table is at most %d bytes, this has %d", condition.MaxBytes, len(data))
 		return DecisionTable{}, f.err()
 	}
-	return checkTableDoc(cat, resource, data, condition.Read)
+	return checkTableDoc(cat, resource, data, false)
 }
 
 // checkSavedTable is CheckDecisionTable of the table of a stored version, whose bytes its save measured: they are not measured again
-// (condition.ReadSaved), so a table saved near condition.MaxBytes is computed, whatever its encoding again measures. Every other check runs,
+// (condition.ReadSaved), so a table saved near condition.MaxBytes is computed, whatever its encoding again measures. It keeps the original order semantics. All catalogue checks run,
 // so a version that the catalogue no longer takes fails closed.
 func checkSavedTable(cat App, resource string, data []byte) (DecisionTable, error) {
-	return checkTableDoc(cat, resource, data, condition.ReadSaved)
+	return checkTableDoc(cat, resource, data, true)
 }
 
-// checkTableDoc is CheckDecisionTable after the measure of the bytes, read by read.
-func checkTableDoc(cat App, resource string, data []byte, read func([]byte) (condition.JSON, []condition.Fault, bool)) (DecisionTable, error) {
+// checkTableDoc is CheckDecisionTable after the measure of the bytes, with compatibility limited to a previously stored version.
+func checkTableDoc(cat App, resource string, data []byte, stored bool) (DecisionTable, error) {
+	read := condition.Read
+	if stored {
+		read = condition.ReadSaved
+	}
 	var t DecisionTable
 	root, faultsRead, ok := read(data)
 	f := faults(faultsRead)
@@ -124,7 +123,7 @@ func checkTableDoc(cat App, resource string, data []byte, read func([]byte) (con
 	} else {
 		t.Hit = o.enum("hit", hitFirst, hitPriority)
 	}
-	readDecisionInputs(&f, o, &t, perm)
+	readDecisionInputs(&f, o, &t, perm, stored)
 	if perm {
 		t.FieldsOutput = readOutputs(&f, o)
 		if dv, p, ok := o.get("default"); ok {
@@ -225,13 +224,24 @@ func checkOutputs(f *faults, cat App, t DecisionTable) {
 		inputs, _ = condition.ParseInputs(t.Inputs) // checked by checkTable
 	}
 	decl := declOf(cat, model.Resource{Name: "value table"}, inputs)
+	// Classify each declaration once. Following a reference recursively
+	// would double the work at each x+x in a chain of whole inputs.
+	integers := make(map[string]bool, len(inputs))
+	for name, typ := range t.Params {
+		integers[name] = typ == "int"
+	}
+	for _, in := range inputs {
+		if _, param := t.Params[in.Name]; !param {
+			integers[in.Name] = whole(in.Value, integers)
+		}
+	}
 	for i, vals := range t.Values {
 		for _, out := range t.Outputs {
 			term, isTerm := vals[out.Name].(condition.Value)
 			if !isTerm {
 				continue
 			}
-			p := fmt.Sprintf("/rows/%d/then/%s", i, out.Name)
+			p := fmt.Sprintf("/rows/%d/then/%s", i, model.PointerToken(out.Name))
 			term.Each(func(v *condition.Value) {
 				refuseDate(f, v, p)
 				if v.Kind == condition.Ref && v.Slot != condition.InputSlot {
@@ -241,8 +251,8 @@ func checkOutputs(f *faults, cat App, t DecisionTable) {
 			kind, err := term.Check(decl, inputs...)
 			switch {
 			case err != nil:
-				conditionFaults(f, p, err)
-			case !fitsOutput(out.Type, kind, whole(term, inputs, t.Params)):
+				outputFaults(f, p, err)
+			case !fitsOutput(out.Type, kind, whole(term, integers)):
 				f.add(p, condition.FaultWrongType, "the term of the output %q computes a %s, not a whole number of an int, a number of a decimal, a text of "+
 					"a string or a boolean of a bool, as the output is a %s", out.Name, cmp.Or(kind, "NULL"), out.Type)
 			}
@@ -264,7 +274,7 @@ func fitsOutput(typ, kind string, whole bool) bool {
 
 // whole says the term v computes a whole number: an integer literal, a caller input of type int, a computed input whose value is whole (a
 // count among them), and +, - and * of whole numbers; a division, a fraction and every function may not.
-func whole(v condition.Value, inputs []condition.Input, params map[string]string) bool {
+func whole(v condition.Value, integers map[string]bool) bool {
 	switch v.Kind {
 	case condition.Nil:
 		return true
@@ -273,16 +283,9 @@ func whole(v condition.Value, inputs []condition.Input, params map[string]string
 	case condition.Aggregate:
 		return model.Agg(v.Fn) == model.AggCount
 	case condition.Arith:
-		return v.Fn != string(model.ExprDiv) && whole(v.Args[0], inputs, params) && whole(v.Args[1], inputs, params)
+		return v.Fn != string(model.ExprDiv) && whole(v.Args[0], integers) && whole(v.Args[1], integers)
 	case condition.Ref: // of an input: checkOutputs refuses any other
-		if typ, param := params[v.Field]; param {
-			return typ == "int"
-		}
-		for i, in := range inputs {
-			if in.Name == v.Field {
-				return whole(in.Value, inputs[:i], params)
-			}
-		}
+		return integers[v.Field]
 	}
 	return false
 }
@@ -356,7 +359,7 @@ func (c readCounter) node(n condition.Node) readCount {
 
 // readDecisionInputs reads the inputs: {"name","value"} computed from data as core reads them, or in a value table {"name","type"}
 // given by the caller, which is an input whose value is a literal.
-func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm bool) {
+func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm, stored bool) {
 	v, p, ok := o.get("inputs")
 	if !ok {
 		return
@@ -393,6 +396,9 @@ func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm bool) {
 	if err != nil {
 		conditionFaults(f, p, err)
 		return
+	}
+	if !stored {
+		checkInputOrder(f, in)
 	}
 	t.Inputs, _ = json.Marshal(in)
 }
@@ -445,7 +451,7 @@ func readValues(f *faults, v condition.JSON, ptr string, outputs []output, terms
 		if e.Kind == condition.ObjectValue && terms && out.Values == nil {
 			term, err := condition.ParseValue(bytesOf(e))
 			if err != nil {
-				conditionFaults(f, p, err)
+				outputFaults(f, p, err)
 			}
 			got[out.Name] = term
 			continue

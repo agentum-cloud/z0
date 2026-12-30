@@ -52,12 +52,14 @@ func ParseInputs(data []byte) ([]Input, error) {
 	}
 	b := builder{f: &f, input: true}
 	var out []Input
+	seen := make(map[string]bool, len(doc.Elems))
 	for i, x := range doc.Elems {
 		f.pushIdx(i)
 		in := b.inputOf(x)
-		if in.Name != "" && slices.ContainsFunc(out, func(o Input) bool { return o.Name == in.Name }) {
+		if in.Name != "" && seen[in.Name] {
 			f.addAt("name", FaultDuplicateKey, "the input %q is declared twice", in.Name)
 		}
+		seen[in.Name] = true
 		out = append(out, in)
 		f.pop()
 	}

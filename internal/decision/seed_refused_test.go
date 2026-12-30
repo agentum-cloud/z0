@@ -55,3 +55,16 @@ func TestOnlyARefusedTableIsTheProgramsFault(t *testing.T) {
 		}
 	}
 }
+
+func TestARefusedSeedNamesEachFieldAtStart(t *testing.T) {
+	t.Parallel()
+	refusal := &engine.HookRefusal{Msg: "two fields are refused", Errs: []model.FieldError{
+		{Field: "/table/inputs", Detail: "a Private resource reads no input"},
+		{Field: "/table/rows/0/when", Detail: "no record here"},
+	}}
+	err := tableFault("the seed table of r", refusal)
+	if !errors.Is(err, refusal) || !strings.Contains(err.Error(), "/table/inputs: a Private resource reads no input") ||
+		!strings.Contains(err.Error(), "/table/rows/0/when: no record here") {
+		t.Fatalf("lost the refusal or its reasons: %v", err)
+	}
+}

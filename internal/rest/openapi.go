@@ -127,10 +127,11 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 	schemas["problem"] = obj{ // RFC 9457 problem details
 		"type": "object",
 		"properties": obj{
-			"status": obj{"type": "integer"},
-			"title":  obj{"type": "string"},
-			"code":   obj{"type": "string", "enum": codesOf(problemCodes, omit), "description": "which failure; stable, for a client to branch on"},
-			"detail": obj{"type": "string"},
+			"status":           obj{"type": "integer"},
+			"title":            obj{"type": "string"},
+			"code":             obj{"type": "string", "enum": codesOf(problemCodes, omit), "description": "which failure; stable, for a client to branch on"},
+			"detail":           obj{"type": "string"},
+			"errors_truncated": obj{"type": "boolean", "description": "whether more fields were refused by the hook than are listed"},
 			"errors": obj{"type": "array", "description": "every fault: of a field of the record, a Unique field that is taken, or an operation of a batch", "items": obj{
 				"type": "object", "required": []string{"code", "detail"},
 				"properties": obj{

@@ -119,7 +119,7 @@ func readsGenerated(res model.Resource, inputs []condition.Input, when *conditio
 	for _, in := range inputs {
 		eachValueName(in.Value, func(name string, top bool) { marked[in.Name] = cmp.Or(marked[in.Name], read(name, top)) })
 	}
-	eachName(*when, true, func(name string, top bool) { field = cmp.Or(field, read(name, top)) })
+	eachName(*when, func(name string, top bool) { field = cmp.Or(field, read(name, top)) })
 	return field, action // with no field the action says nothing: a caller reads the field
 }
 
@@ -130,33 +130,13 @@ func generatedFault(field, action string) string {
 		action, field, field)
 }
 
-// eachName calls fn with every name a condition reads, and top: each atom's field and each reference ($slot.f as written), at any depth, inside
-// the where of a read too, where top is false (a bare name there is a field of the rows read, not of the record judged).
-func eachName(n condition.Node, top bool, fn func(name string, top bool)) {
-	if n.Op == model.All || n.Op == model.Any || n.Op == model.Not {
-		for _, s := range n.Subs {
-			eachName(s, top, fn)
-		}
-		return
-	}
-	fn(n.Field, top)
-	for _, v := range n.Vals {
-		eachValueName(v, fn)
-	}
+// Each bare field belongs to the outer record only outside the where of a read.
+func eachName(n condition.Node, fn func(name string, top bool)) {
+	n.Reads("", func(site condition.ReadSite) { fn(site.Name, site.Top) })
 }
 
-// eachValueName is eachName of a value: its reference (a $slot.f, never a bare name, so top says nothing of it), its operands, the where of
-// its read.
 func eachValueName(v condition.Value, fn func(name string, top bool)) {
-	if v.Kind == condition.Ref {
-		fn(v.RefText(), false) //mutant:equivalent negate-bool a reference is never a bare name, and top is read of a bare name alone
-	}
-	for _, a := range v.Args {
-		eachValueName(a, fn)
-	}
-	if v.Where != nil {
-		eachName(*v.Where, false, fn)
-	}
+	v.Reads("", func(site condition.ReadSite) { fn(site.Name, site.Top) })
 }
 
 // declOf is what a row of a table of res reads, as its check declares it: the slots of a request, and the resources the inputs read.

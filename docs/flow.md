@@ -83,6 +83,11 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   keeps and a later step reads: `$response.body#/<field>`), `expect`, and `compensate`, the call that undoes the step ("Compensate" below).
   A step calls no upload, download or batch (the save refuses it, `not_supported`); a list is a list step's or an `each`'s (below).
   It writes no rule and no flow (`module_resource`), and a vote on a request about one is a 403 in the run: only a request of a person, or of an agent they let in, does ([policy-reference.md](policy-reference.md#who-writes-a-rule)).
+
+  A projected record field that is absent leaves its output absent. A JSON object keeps its explicit null members, including after a
+  restart or a settlement that reads the record again. Earlier writers could omit those members. For an old step with an absent key,
+  check evidence from the time of the call before relying on the difference. Replaying the action could repeat its effect.
+
 - **a list**: a call of a list operation keeps the ids of the records it lists, and nothing else of them:
 
   ```json
@@ -136,7 +141,27 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   of their own, each with its instant, and an each's join keeps the instant of its list.
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
   `record_id` and `action`, values checked at the save as a parameter is (`record_id` of the kind of an id, `action` a text); a value table for `inputs`, an object whose members are values, read like parameters. Its outputs are kept as
-  `$response.body#/outputs/<name>` and read as text; the step keeps the id of the row that answered and of the version, never the table.
+  `$response.body#/outputs/<name>`. Use a text column for a text expression. A direct reference forwards the value as received.
+
+  When `ask` keeps `$response.body#/outputs/per` as `price`, both `"$steps.ask.price"` and `{"ref":"$steps.ask.price"}` carry the number
+  10.5 to a second value table. Give its input `{"+":[{"ref":"$steps.ask.price"},1]}` to send 11.5. A quoted number is a string.
+
+  A new call of a value table carries a server-checked `signature` in the saved definition. It gives the parameter types, the types of the
+  columns the step keeps, and a revision of the declaration. Each result is required. The outcome keeps the id of the version that actually
+  answered. Changing a formula may keep the signature. Renaming a column or changing a declared type changes it.
+
+  Before changing a signature, move active callers to another table or definition and finish outstanding runs, including waits. An incompatible
+  change is refused while a caller still needs the table. Save a new version of older flows that call value tables. Existing history has no type evidence.
+  Finish or reconcile older runs before switching workers. A run with an unverified result must stop before sending a dependent request.
+  Upgrade all workers before enabling new definitions. An older worker cannot check a signature. Drain these runs before reverting workers.
+
+  Reserve `row` and `version_id` for the trace. Choose other names for the outputs of this step, including inside an `each`.
+  If a required input or output is absent or null the run stops with `value` before the dependent call.
+
+  Arithmetic allows up to 1,003 characters in an intermediate result. A number kept in the JSON outcome must also fit 1,000 digits after
+  expanding the exponent. A result that cannot be stored stops the run with `value`.
+  Keep the answering table versions available until the runs that use them finish. On resuming a run, the worker checks each saved result
+  against the version that answered. Missing evidence stops the run with `value`. The worker does not repeat the completed call.
 - **`each`** runs its `steps` once for each record of a list, one item at a time in the order of the list, the steps of an item before the next item:
 
   ```json

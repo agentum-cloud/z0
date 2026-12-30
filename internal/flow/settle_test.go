@@ -107,7 +107,10 @@ func payouts(_ context.Context, resource, id string, run map[string]any) (map[st
 func settleCtx(def any, rows []map[string]any, now time.Time) (context.Context, *[]any) {
 	var queued []any
 	rd := &txReader{recs: map[string]map[string]any{"v": {"definition": def}}, rows: rows, now: now}
-	return model.WithHooked(context.Background(), &model.Hooked{Reader: rd, Step: func(res, id string, patch map[string]any) error {
+	return model.WithHooked(context.Background(), &model.Hooked{Reader: rd, FlowAnswer: func(id string, rec map[string]any) error {
+		queued = append(queued, model.ResFlowStep, id, rec)
+		return nil
+	}, Step: func(res, id string, patch map[string]any) error {
 		queued = append(queued, res, id, patch)
 		return nil
 	}}), &queued
@@ -146,7 +149,7 @@ func TestSettleRun(t *testing.T) {
 		{"not landed", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{unknownRow()}, t0.Add(landing), "",
 			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": IncidentNotLanded}}}, "s1"},
 		{"landed", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": map[string]any{"rid": "p1"}}, []map[string]any{unknownRow()}, t0.Add(landing), "",
-			map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"rid": "p1"}, "no": nil}}, "s1"},
+			map[string]any{"flow_run_id": "r", "node": "a", "try": 1, FieldSends: 1, "status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"rid": "p1"}}}, "s1"},
 		{"an active row sent", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{active}, t0.Add(landing), "",
 			map[string]any{"status": StepFailed, "outcome": map[string]any{"no": map[string]any{"code": IncidentNotLanded}}}, "s1"},
 		{"sent again, past the first send + L", RunIncident, map[string]any{"node": "a", "landed": false}, []map[string]any{resent}, t0.Add(landing + time.Second), "in_flight", nil, ""},
@@ -164,7 +167,7 @@ func TestSettleRun(t *testing.T) {
 		{"outputs of no landing", RunIncident, map[string]any{"node": "a", "landed": false, "outputs": map[string]any{}}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
 		{"an output missing", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": map[string]any{}}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
 		{"no outputs", RunIncident, map[string]any{"node": "a", "landed": true}, []map[string]any{unknownRow()}, t0.Add(landing), "",
-			map[string]any{"status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"rid": "p1"}, "no": nil}}, "s1"},
+			map[string]any{"flow_run_id": "r", "node": "a", "try": 1, FieldSends: 1, "status": StepCompleted, "outcome": map[string]any{"ok": map[string]any{"rid": "p1"}}}, "s1"},
 		{"an output more", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": map[string]any{"rid": "x", "amount": 1}}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
 		{"outputs no object", RunIncident, map[string]any{"node": "a", "landed": true, "outputs": []any{"x"}}, []map[string]any{unknownRow()}, t0.Add(landing), "bad_claim", nil, ""},
 		{"no row", RunIncident, map[string]any{"node": "a", "landed": false}, nil, t0.Add(landing), "not_unknown", nil, ""},

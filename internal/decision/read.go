@@ -98,10 +98,10 @@ func (o *obj) get(name string) (condition.JSON, string, bool) {
 	o.seen[name] = true
 	for _, m := range o.v.Members {
 		if m.Name == name {
-			return m.Value, o.ptr + "/" + name, true
+			return m.Value, o.ptr + "/" + model.PointerToken(name), true
 		}
 	}
-	return condition.JSON{}, o.ptr + "/" + name, false
+	return condition.JSON{}, o.ptr + "/" + model.PointerToken(name), false
 }
 
 func (o *obj) done() {

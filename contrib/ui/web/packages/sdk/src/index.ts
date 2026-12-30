@@ -3,6 +3,7 @@
 
 // The public face of the SDK, and the one entry of the package: no other file of it can be imported.
 export { type ApiClient, createApiClient } from './client.ts'
+export { expressionCapability, previewNumber, type ExpressionCapability, type NumberPreview } from './expression.ts'
 export { type Draft, DraftChangedError, SentOnceError, newDraft } from './draft.ts'
 export {
   type Approvable,
@@ -52,3 +53,5 @@ export {
 export { type Conflict, type Failure, type Rejected, type Result, type StepUp, type Success, type Unauthorized, wasNotDone } from './result.ts'
 export { type Transport, type TransportOptions, ForeignHrefError, createTransport, resolveHref } from './transport.ts'
 export { type ScopeDescription, scopeDescriptions } from './scopes.ts'
+export { inspectCondition, type ReadSite } from './condition.ts'
+export { inspectFlowDraft } from './references.ts'

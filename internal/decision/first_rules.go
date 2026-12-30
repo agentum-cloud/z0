@@ -128,7 +128,12 @@ func (e *SeedRefusal) Unwrap() error { return e.error }
 // tableFault is err of the save or the activation of a table of the seed, named by what: a [SeedRefusal] when the table was refused.
 func tableFault(what string, err error) error {
 	err = fmt.Errorf("policy: %s: %w", what, err)
-	_, refused := errors.AsType[*engine.HookRefusal](err)
+	refusal, refused := errors.AsType[*engine.HookRefusal](err)
+	// A start prints the error alone. A multi-field refusal puts its reasons
+	// in Errs, which only the wire reply would otherwise show.
+	if refused && len(refusal.Errs) > 1 {
+		err = fmt.Errorf("%w: %v", err, refusal.Errs)
+	}
 	if _, invalid := errors.AsType[*engine.Invalid](err); !refused && !invalid {
 		return err
 	}

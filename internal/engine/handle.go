@@ -325,13 +325,22 @@ func (h *Handle) CreateIfAbsent(resource, key string, rec map[string]any) (id st
 
 // Update is a client's PUT of rec on the record id.
 func (h *Handle) Update(resource, id string, rec map[string]any) (model.Record, error) {
+	return h.update(resource, id, rec, false)
+}
+
+func (h *Handle) flowAnswer(id string, rec map[string]any) error {
+	_, err := h.update(model.ResFlowStep, id, rec, true)
+	return err
+}
+
+func (h *Handle) update(resource, id string, rec map[string]any, step bool) (model.Record, error) {
 	var named Names
 	out, _, err := h.write(resource, id, func(r model.Resource) (string, error) {
 		var err error
 		named, err = prepReplace(r, &rec)
 		return id, err
 	}, func(ctx context.Context, tx model.Tx, r model.Resource, by model.Stamp) (model.Record, bool, error) {
-		return OpUpdate(ctx, tx, r, id, rec, named, by, 0)
+		return OpUpdate(model.WithStep(ctx, step), tx, r, id, rec, named, by, 0)
 	})
 	return out, err
 }

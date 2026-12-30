@@ -6,9 +6,11 @@ package decision
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 
+	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
@@ -52,6 +54,33 @@ func (j *Judge) decisionHook(ctx context.Context, req model.Request, rec map[str
 	return nil
 }
 
+// tableErrors keeps each validation fault, including mixed lists, in check order.
+// A generated table is not the document the caller sent. Point to the choice
+// that produced it. A missing member cannot be named by a resolving pointer.
+func tableErrors(err error, rec map[string]any, made bool) error {
+	validation, ok := errors.AsType[*condition.Error](err)
+	if !ok || len(validation.Faults) == 0 {
+		return err
+	}
+	fields := make([]error, 0, len(validation.Faults))
+	for _, fault := range validation.Faults {
+		at := "/table" + fault.Field
+		if made {
+			at = "/table/template"
+		}
+		if !model.ResolvePointer(rec, at) {
+			at = "/table"
+		}
+		if !made && len(validation.Faults) == 1 {
+			// Keep the table-relative location for clients that display only
+			// detail. The structured field still points into the request.
+			fault.Detail = validation.Error()
+		}
+		fields = append(fields, model.FieldError{Field: at, Code: fault.Code, Detail: fault.Detail})
+	}
+	return errors.Join(fields...)
+}
+
 // spec is the version life of the decision tables: the frame core shares with the flows.
 func (j *Judge) spec() versionlife.Spec {
 	return versionlife.Spec{
@@ -85,8 +114,10 @@ func (j *Judge) spec() versionlife.Spec {
 				}
 				return id, ok
 			})
-			if fs.err() != nil {
-				return nil, fs.err()
+			// Resolve flow names before validating the table. Keep the same
+			// diagnostic for an unknown flow and one the caller cannot read.
+			if err := fs.err(); err != nil {
+				return nil, err
 			}
 			if j.bound != nil {
 				raw, err := json.Marshal(table)
@@ -99,7 +130,7 @@ func (j *Judge) spec() versionlife.Spec {
 			}
 			t, err := checkVersionTable(j.cat, parent, map[string]any{"table": table})
 			if err != nil {
-				return nil, err
+				return nil, tableErrors(err, rec, isMade)
 			}
 			if len(bindings) > 0 {
 				j.met.bindings = append(j.met.bindings, bindings...)

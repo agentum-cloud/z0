@@ -3599,6 +3599,8 @@ export interface components {
                 /** @description what the operation of a batch answers with */
                 status?: number;
             }[];
+            /** @description whether more fields were refused by the hook than are listed */
+            errors_truncated?: boolean;
             /** @description with the code forbidden or undetermined, when a decision table refused and the caller may read what it names: the allow row nearest to letting the request through; failed are JSON Pointers (RFC 6901) into the table of the version, one for each top-level condition of the row that is false or unknown; no value is ever sent */
             near?: {
                 failed: string[];
@@ -3769,6 +3771,7 @@ export interface components {
                     requestBody?: {
                         [key: string]: string | number | boolean | Record<string, never>;
                     } | null;
+                    signature?: components["schemas"]["z0_flow_table_signature"];
                 };
                 /** @description a Go duration of more than zero (72h, 90m) */
                 delay?: string;
@@ -3797,6 +3800,7 @@ export interface components {
                 requestBody?: {
                     [key: string]: string | number | boolean | Record<string, never>;
                 } | null;
+                signature?: components["schemas"]["z0_flow_table_signature"];
                 stepId: string;
                 /** @description with each: the calls made for each item, in order ($item.f reads a field of the item) */
                 steps?: components["schemas"]["z0_flow_each_step"][];
@@ -3856,6 +3860,7 @@ export interface components {
                 requestBody?: {
                     [key: string]: string | number | boolean | Record<string, never>;
                 } | null;
+                signature?: components["schemas"]["z0_flow_table_signature"];
             };
             expect?: (("action_refused" | "unique_conflict" | "precondition_failed") | components["schemas"]["z0_flow_expect_row"])[];
             /** @description a call: an operationId of the app */
@@ -3872,12 +3877,23 @@ export interface components {
             requestBody?: {
                 [key: string]: string | number | boolean | Record<string, never>;
             } | null;
+            signature?: components["schemas"]["z0_flow_table_signature"];
             stepId: string;
             when?: components["schemas"]["z0_condition"];
         };
         /** @description An entry of a call's expect: the refusal of the call by this row of its target's table, in force when the step runs, is a result; another row, the default, a missing grant or a scope stays an incident. */
         z0_flow_expect_row: {
             row: string;
+        };
+        /** @description The server records the declaration of the value table on save. Every parameter and selected result is required and non-null. */
+        z0_flow_table_signature: {
+            inputs: {
+                [key: string]: "int" | "decimal" | "string" | "bool" | "time" | "date" | "id";
+            };
+            outputs: {
+                [key: string]: "int" | "decimal" | "string" | "bool";
+            };
+            revision: string;
         };
         /** @description The value of an input: null, a value of a condition, an aggregate {"count": {resource, where}} (or sum, min, max, mean, median of a field), a list {"values": {resource, field, where}} or {"path": {resource, edge, key, down, from}}. */
         z0_input_value: null | components["schemas"]["z0_value"] | {

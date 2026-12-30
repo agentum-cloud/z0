@@ -75,6 +75,9 @@ func startByHand(ctx context.Context, req model.Request, rec map[string]any, may
 	if !found {
 		return model.FieldError{Field: given, Code: FaultNotActive, Detail: "a run is started from the version in force"}
 	}
+	if err := checkReaders(rd, ver, given); err != nil {
+		return err
+	}
 	for _, k := range []string{"input", "started_by", "started_via", "trigger_key", "node", FieldDueAt} {
 		if rec[k] != nil {
 			return model.FieldError{Field: "/" + k, Code: model.CodeGenerated, Detail: "written by the engine"}

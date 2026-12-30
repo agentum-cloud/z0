@@ -155,6 +155,7 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 	case model.NotNull:
 		return "CASE WHEN " + ok + " THEN (" + left + " IS NULL) IS FALSE END", nil
 	}
+	left = compared(f.Left, root, left, ok)
 	if f.ByID {
 		if vals, left = idList(f, vals, left); list.IsList() {
 			member = idText("m.v", list.Type)
@@ -184,9 +185,10 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 			return "", cannot
 		}
 		var err error
-		if rhs[i], _, err = s.expr(e, root, arg, n); err != nil {
+		if rhs[i], ok, err = s.expr(e, root, arg, n); err != nil {
 			return "", err
 		}
+		rhs[i] = compared(e, root, rhs[i], ok)
 	}
 	sql := op.SQL
 	if neg {
@@ -250,7 +252,7 @@ func (n *laterals) bind(e *model.Expr) (lits []any, computed, bound bool, err er
 }
 
 // expr is e as SQL: v its value, one operand that a cast or an operator may follow, and ok the condition that it can be computed. root is
-// the table of the record judged. Every parameter of ok is one of v too, so v may be used alone.
+// the table of the record judged. A failed intermediate may still have a numeric payload. Compare through compared.
 // An aggregate or a list read in two places or more is a lateral (see laterals); a CASE or a division still writes an operand again,
 // with the same parameters. The bounds of a tree (MaxScopeNodes, MaxScopeAggregates) are costs; the parameters of the statement are counted where it is sent.
 func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *laterals) (v, ok string, err error) {
@@ -294,11 +296,22 @@ func (s *Store) expr(e *model.Expr, root *table, arg func(any) string, n *latera
 			return "", "", err
 		}
 		a, b = a+"::numeric", b+"::numeric"
-		if e.Op != model.ExprDiv {
-			return "(" + a + " " + string(e.Op) + " " + b + ")", both(aok, bok), nil
+		v, ok = "("+a+" "+string(e.Op)+" "+b+")", both(aok, bok)
+		if e.Op == model.ExprDiv {
+			// Truncate toward zero at 12 places. A zero divisor fails even for a NULL dividend.
+			v = "(div(" + a + " * 1e12, NULLIF(" + b + ", 0)) * 1e-12)"
+			ok = both(ok, "("+b+" IS NULL OR ("+b+" = 0) IS FALSE)")
 		}
-		// truncated toward zero at 12 places, as the Go judge; by zero it cannot be computed, a NULL divisor stays NULL
-		return "(div(" + a + " * 1e12, NULLIF(" + b + ", 0)) * 1e-12)", both(both(aok, bok), "("+b+" IS NULL OR ("+b+" = 0) IS FALSE)"), nil
+		if wideArithmetic(e, root) {
+			ok = both(ok, fitsNumber(v))
+			// SQL may evaluate a parent even when a child failed. Bound the otherwise
+			// unused payload too. This leaves every in-range value unchanged and
+			// mentions the child once, even with deeply nested products.
+			// Law: Expression.discard_failed
+			limit := strconv.Itoa(model.MaxDecimalText)
+			v = "trim_scale(mod(trunc(" + v + ", " + limit + "), 1e" + limit + "))"
+		}
+		return v, ok, nil
 	case model.ExprFn:
 		return s.call(e, root, arg, n)
 	case model.ExprSet, model.ExprChain, model.ExprUnion, model.ExprMeet, model.ExprDiff, model.ExprSize:
@@ -325,6 +338,20 @@ func (s *Store) row(e *model.Expr, n *laterals) (v, ok string, err error) {
 		col += "::numeric"
 	}
 	return col, "TRUE", nil
+}
+
+// repeated binds operands once when a function uses them more than once.
+// Generated columns and CHECKs cannot contain subqueries. Keep their text
+// stable, refusing an excessive expansion before building the next level.
+func repeated(root *table, args []string, ok string, body func([]string) string) (string, string, error) {
+	if root == nil || root.name != "" {
+		return once(args, body), ok, nil
+	}
+	v := body(args)
+	if len(v)+len(ok) > 1<<20 {
+		return "", "", fmt.Errorf("postgres: generated column or CHECK function expands beyond 1 MiB of SQL")
+	}
+	return v, ok, nil
 }
 
 // call is the twin of model.Call, written as that file's header gives it: each domain is in ok and
@@ -356,8 +383,10 @@ func (s *Store) call(e *model.Expr, root *table, arg func(any) string, n *latera
 			return "", "", fmt.Errorf("postgres: a round of %v places", e.Args[1].Value)
 		}
 		up, down := "1e"+strconv.Itoa(places), "1e-"+strconv.Itoa(places)
-		t := "floor(" + x[0] + " * " + up + " + 0.5)" // half-even: PostgreSQL's round breaks a tie away from zero
-		return "((CASE WHEN " + t + " - " + x[0] + " * " + up + " = 0.5 AND mod(" + t + ", 2) <> 0 THEN " + t + " - 1 ELSE " + t + " END) * " + down + ")", ok, nil
+		return repeated(root, x[:1], ok, func(c []string) string {
+			t := "floor(" + c[0] + " * " + up + " + 0.5)" // half-even: PostgreSQL's round breaks a tie away from zero
+			return "((CASE WHEN " + t + " - " + c[0] + " * " + up + " = 0.5 AND mod(" + t + ", 2) <> 0 THEN " + t + " - 1 ELSE " + t + " END) * " + down + ")"
+		})
 	case model.FnTrim:
 		return "btrim(" + x[0] + ", ' ')", ok, nil
 	case model.FnLength:
@@ -368,9 +397,11 @@ func (s *Store) call(e *model.Expr, root *table, arg func(any) string, n *latera
 		return "(" + x[0] + " || " + x[1] + ")", ok, nil
 	case model.FnMin, model.FnMax: // never a bare LEAST, which skips a NULL
 		g := map[model.Fn]string{model.FnMin: "LEAST", model.FnMax: "GREATEST"}[e.Fn]
-		return "(CASE WHEN " + x[0] + " IS NULL OR " + x[1] + " IS NULL THEN NULL ELSE " + g + "(" + x[0] + ", " + x[1] + ") END)", ok, nil
+		return repeated(root, x, ok, func(c []string) string {
+			return "(CASE WHEN " + c[0] + " IS NULL OR " + c[1] + " IS NULL THEN NULL ELSE " + g + "(" + c[0] + ", " + c[1] + ") END)"
+		})
 	case model.FnSplitPart:
-		whole := x[2] + " >= 1 AND " + x[2] + " = floor(" + x[2] + ") AND " + x[2] + " <= 2147483647"
+		whole := func(i string) string { return i + " >= 1 AND " + i + " = floor(" + i + ") AND " + i + " <= 2147483647" }
 		// a comparison reads v alone, so v is NULL where ok is false: NULLIF for the empty delimiter (the header's twin reads v through ok)
 		delim, set := "NULLIF("+x[1]+", '')", "("+x[1]+" IS NULL OR "+x[1]+" <> '')"
 		if d, text := e.Args[1].Value.(string); text {
@@ -382,8 +413,10 @@ func (s *Store) call(e *model.Expr, root *table, arg func(any) string, n *latera
 				delim, set = "(CASE WHEN FALSE THEN "+x[1]+" END)", "FALSE"
 			}
 		}
-		return "split_part(" + x[0] + ", " + delim + ", (CASE WHEN " + whole + " THEN " + x[2] + " END)::int)",
-			both(both(ok, set), "("+x[2]+" IS NULL OR ("+whole+"))"), nil
+		ok = both(both(ok, set), "("+x[2]+" IS NULL OR ("+whole(x[2])+"))")
+		return repeated(root, []string{x[0], delim, x[2]}, ok, func(c []string) string {
+			return "split_part(" + c[0] + ", " + c[1] + ", (CASE WHEN " + whole(c[2]) + " THEN " + c[2] + " END)::int)"
+		})
 	}
 	return "", "", fmt.Errorf("postgres: no function %q", e.Fn)
 }
@@ -623,6 +656,9 @@ func (s *Store) subquery(e *model.Expr, root *table, arg func(any) string, n *la
 		g = "coalesce(" + g + ", 0)"
 	} else { // no min, max, mean or median of no record
 		computes += " AND count(*) > 0"
+	}
+	if e.Agg == model.AggSum || e.Agg == model.AggMean || e.Agg == model.AggMedian {
+		computes = both(computes, fitsNumber(g))
 	}
 	return guarded("(SELECT CASE WHEN " + computes + " THEN " + g + " END" + from + ")"), both(guard, "(SELECT "+computes+from+")"), nil
 }

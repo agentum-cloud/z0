@@ -362,3 +362,17 @@ describe('a long number in a record', () => {
     expect(JSON.stringify(bodyOf('patch', [slot], first, now, record))).toBe('{"a":{"x":2}}')
   })
 })
+
+it('refuses lossy JSON even when creating a new record on an older browser', async () => {
+  vi.resetModules()
+  vi.stubGlobal('JSON', { parse: JSON.parse, stringify: JSON.stringify })
+  try {
+    const form = await import('./form')
+    const slot = slotOf({ type: 'json' })
+    expect(form.read(slot, '{"price":9007199254740993}').fault).toMatch(/digits/)
+    expect(form.read(slot, '{"price":10.5}').value).toEqual({ price: 10.5 })
+  } finally {
+    vi.unstubAllGlobals()
+    vi.resetModules()
+  }
+})

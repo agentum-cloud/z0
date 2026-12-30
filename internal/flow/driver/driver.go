@@ -25,6 +25,7 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // The driver of the flow runs (docs/flow.md, "A run"): the handler z0_flow reads a run, does its next step as the account of its flow,
@@ -90,6 +91,9 @@ type Engine struct {
 // Host is what the driver asks of the app: every principal and authority it acts with is the app's to build, and so are the reads of the
 // app's settings and of the store's isolation. The driver builds none.
 type Host struct {
+	// AnswerSource returns the declaration of an immutable, live version
+	// for replay checks only. A missing version gives no evidence.
+	AnswerSource func(context.Context, string) (versionlife.Evaluation, error)
 	// AsFlow is ctx with the authority of the flow's account as a trigger's or a date's read is made: no run exists yet, so no run token; via is
 	// the chain the run will have, triggerKey the key it will have.
 	AsFlow func(ctx context.Context, flowID, via, triggerKey string) context.Context
@@ -394,10 +398,11 @@ func (r *Runner) Trigger(ev model.Event, vid, via string) error {
 }
 
 type Runner struct {
-	Engine *Engine
-	Ctx    context.Context
-	API    http.Handler
-	ID     string
+	versions map[string]versionlife.Evaluation // immutable declarations read during this drive
+	Engine   *Engine
+	Ctx      context.Context
+	API      http.Handler
+	ID       string
 	// wrote is the row the last makeRow made or answer wrote, as the api answered it; nil when that write was not ours (another runner was first)
 	// or none was made. The item loop of an each reads it instead of every row of the run again.
 	wrote map[string]any
@@ -568,6 +573,7 @@ func (r *Runner) stuck(why, node string) error {
 // it (overtaken, 409, 412, 422), and the rows are read again (FlowDecide.one_decision_per_try holds per try whatever the drive read).
 // Law: FlowDecide.two_drives_one_commits
 func (r *Runner) Drive() error {
+	r.versions = nil
 	var rows map[string]map[string]any
 	for range 1000 {
 		if r.Ctx.Err() != nil {
@@ -592,6 +598,9 @@ func (r *Runner) Drive() error {
 		if err != nil {
 			slog.Warn("flow: the run is an incident", "run", r.ID, "error", err.Error())
 			return r.SetStatus(tag, fl.RunIncident, "", fl.IncidentDriver)
+		}
+		if i := slices.IndexFunc(steps, fl.Step.MissingSignature); i >= 0 {
+			return r.incident(tag, fl.IncidentValue, steps[i].ID)
 		}
 		if rows == nil || r.stale || len(r.wrote2xx) == 0 { // none written: the step went on from a row another drive wrote, read it
 			if rows, ok = r.rows(); !ok {
@@ -649,6 +658,34 @@ func (r *Runner) incident(tag, why, step string) error {
 	return r.SetStatus(tag, fl.RunIncident, step, why)
 }
 
+// source reads the version that answered, not the current active pointer.
+// Transient read failures postpone the delivery. Missing evidence stops it.
+func (r *Runner) source(id string) (versionlife.Evaluation, error) {
+	if e, ok := r.versions[id]; ok {
+		return e, nil
+	}
+	e, err := r.Engine.Host.AnswerSource(r.Ctx, id)
+	if err != nil {
+		return versionlife.Evaluation{}, r.later()
+	}
+	if r.versions == nil {
+		r.versions = make(map[string]versionlife.Evaluation)
+	}
+	r.versions[id] = e
+	return e, nil
+}
+
+func (r *Runner) restored(tag string, def any, s fl.Step, row map[string]any) (bool, error) {
+	valid, err := s.Restored(def, row, r.source)
+	if err != nil {
+		return false, err
+	}
+	if !valid {
+		return false, r.incident(tag, fl.IncidentValue, s.ID)
+	}
+	return true, nil
+}
+
 // outcomeOf is the member of the outcome of a step row, "ok" or "no".
 func outcomeOf(row map[string]any, k string) map[string]any {
 	o, _ := row["outcome"].(map[string]any)
@@ -676,6 +713,9 @@ func (r *Runner) advance(run map[string]any, tag string, def any, steps []fl.Ste
 		row := rows[s.ID]
 		if Str(row, "status") == fl.StepSkipped {
 			continue
+		}
+		if valid, err := r.restored(tag, def, s, row); !valid {
+			return false, err
 		}
 		if out, ok := fl.Kept(s, row); ok {
 			rd.Done[s.ID] = out
@@ -798,7 +838,12 @@ func (r *Runner) answer(row map[string]any, status string, outcome map[string]an
 	if cur["outcome"] != nil {
 		return true, nil // another runner wrote it
 	}
-	code, m, _ := r.Do(r.Ctx, "PATCH", "/flow_steps/"+Str(row, "id"), map[string]any{"status": status, "outcome": outcome}, "If-Match", tag)
+	body := map[string]any{"status": status, "outcome": outcome}
+	method := http.MethodPatch
+	if projected, _ := outcome["ok"].(map[string]any); len(projected) != 0 {
+		method, body = http.MethodPut, fl.AnswerSnapshot(cur, outcome)
+	}
+	code, m, _ := r.Do(r.Ctx, method, "/flow_steps/"+Str(row, "id"), body, "If-Match", tag)
 	if code == http.StatusOK {
 		r.wrote = m
 	}
@@ -840,6 +885,9 @@ func (r *Runner) call(run map[string]any, tag string, def any, steps []fl.Step, 
 			return false, r.incident(tag, fl.IncidentValue, s.ID)
 		}
 		*v = bound
+	}
+	if !s.ArgumentsFit() {
+		return false, r.incident(tag, fl.IncidentValue, s.ID)
 	}
 	kind, node := keyOf(s)
 	as := r.Engine.Host.AsCall(context.WithoutCancel(r.Ctx), run, kind, node, Str(row, "id"))
@@ -975,19 +1023,24 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 		}
 	}
 	judged := new(model.Judged) // the refusal the api answers with as the engine made it, never read off the answer
+	var witness versionlife.Evaluation
+	if s.Signature != nil {
+		ctx = versionlife.WithEvaluation(ctx, &witness)
+	}
 	code, m, _ := r.Do(model.WithAnswered(ctx, judged), op.Method, path, body, hdr...)
 	switch {
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultRunNotRunning):
 		return false, nil // the run does not run: the send took no effect and nothing was kept; the step stays unknown and is sent again, under the same key, if an action runs the run
 	case code >= 200 && code < 300:
 		out := map[string]any{} // the rows of a step are read by people who may not read what the call made
-		for name, field := range s.Outputs {
-			out[name] = answerAt(m, field)
-		}
-		if s.Operation == fl.EvaluateID { // which row of which version answered, as ids: a reader of the steps may not read the tables
-			for _, k := range []string{"row", "version_id"} {
-				if id, ok := m[k].(string); ok {
-					out[k] = id
+		if s.Operation == fl.EvaluateID {
+			if !s.CheckedAnswer(witness, m) || !decisionAnswer(out, m, s.Outputs) || len(model.JSONFaults(map[string]any{"ok": out})) != 0 {
+				return r.answer(row, fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentValue}}, time.Time{})
+			}
+		} else {
+			for name, field := range s.Outputs {
+				if value, present := m[field]; present {
+					out[name] = value
 				}
 			}
 		}
@@ -1006,6 +1059,26 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 		return r.answer(row, fl.StepFailed, map[string]any{"no": no}, time.Time{}) // the next read sees it: a listed code goes on, any other ends the run
 	}
 	return false, r.later() // unknown: the key is still ours, the same request goes again
+}
+
+// decisionAnswer keeps only declared outputs and the two trace fields. Unlike an optional field
+// of a record, every declared output of a value table is required and cannot be null.
+// Law: ValueOut.null_output_refuses
+func decisionAnswer(out, body map[string]any, outputs map[string]string) bool {
+	for _, k := range []string{"row", "version_id"} {
+		if _, collision := outputs[k]; collision || Str(body, k) == "" {
+			return false
+		}
+		out[k] = body[k]
+	}
+	for name, field := range outputs {
+		value := answerAt(body, field)
+		if value == nil {
+			return false
+		}
+		out[name] = value
+	}
+	return true
 }
 
 // answerAt is a field of the answer of a call, or "outputs/<name>", one of the outputs a table computed.

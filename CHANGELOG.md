@@ -2,6 +2,32 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## v0.14.0 - 2026-12-31
+
+### Breaking
+
+- The TypeScript client raises a `RangeError` on a successful JSON response if decoding would round a number. Read the attached response as text without repeating the request. For arbitrary JSON, use `parseAs: 'text'` and `parseJson`. Keep the original read-only when the runtime cannot preserve its digits.
+- Save new versions of flows that pass value table results to later steps. Use other output names for `row` and `version_id`. Finish or reconcile older runs before switching workers. Missing type evidence stops a dependent call. Upgrade all workers together.
+- Keep table inputs in dependency order. Saving and activation reject forward references and cycles. Arithmetic now checks the size of each intermediate result. Review wide calculations before upgrading.
+
+### Added
+
+- Edit a numeric result of a FIRST value table, try sample inputs, undo and save a new version. The SDK exposes the supported operations and reports the location and phase of an error.
+- Check numeric conditions on draft versions and preview step renames in supported flows of calls and delays. A local trial grants no permission to run or activate a version.
+
+### Changed
+
+- Flow calls record the value table signature and the version that answered. Incompatible signature changes must wait for active callers and outstanding runs to move off the table.
+
+### Fixed
+
+- Direct references and expressions carry numeric results to the next table with their declared types. Missing required values stop the run before a dependent call.
+- Projected JSON objects retain explicit null members after a restart or settlement. Check the original evidence for missing keys in old outcomes. Replaying a call could repeat its effect.
+
+### Database
+
+- Run `migrate check` on a copy first. For generated columns and checks that use arithmetic, inspect `migrate diff`, review existing data and plan for table locks. See [expression limits](docs/policy-reference.md) and [upgrading flows](docs/flow.md).
+
 ## v0.13.0 - 2026-12-30
 
 ### Breaking
