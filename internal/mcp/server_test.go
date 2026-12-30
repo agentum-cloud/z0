@@ -702,3 +702,30 @@ func TestInstructionsFitBeforeTheHostCutsThem(t *testing.T) {
 		t.Fatalf("%d bytes: %.80s", len(Instructions), Instructions)
 	}
 }
+
+// run reads the available controls before writing. If the connection breaks
+// during the write, the activity report must not attribute the read's 200 to it.
+func TestRunWithoutAWriteResponseClearsTheReadStatus(t *testing.T) {
+	t.Parallel()
+	st := &stub{}
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodPost {
+			panic(http.ErrAbortHandler)
+		}
+		st.ServeHTTP(w, r)
+	}))
+	defer ts.Close()
+	base, err := NewBase(ts.URL + "/svc/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := &Server{base: base, client: ts.Client()}
+	last := &StepUp{}
+	ctx := WithObserver(context.WithValue(t.Context(), hopKey{}, last), Observer{
+		Operation: func(method, path string) string { return method + " " + path },
+	})
+	result, _, err := s.run(ctx, nil, RunIn{Href: "/svc/things", Control: "create", Input: map[string]any{}})
+	if err != nil || result == nil || !result.IsError || last.operation != "POST things" || last.status.Load() != 0 {
+		t.Fatalf("run returned %v, %v, last hop %q status %d", result, err, last.operation, last.status.Load())
+	}
+}

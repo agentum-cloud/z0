@@ -24,7 +24,7 @@ export function MCPSettings({ settings, incomplete }: { settings: readonly Setti
     return setting.value
   }
   const jump = (key: string, label: string) => known(key) === undefined ? label : (
-    <a href={'#' + key} className="underline underline-offset-4">{label}</a>
+    <a href={'#' + key} className="inline-flex min-h-7 min-w-6 max-w-full items-center underline underline-offset-4">{label}</a>
   )
   const httpKey = 'z0.mcp.http_enabled'
   const logKey = 'z0.mcp.log_enabled'
