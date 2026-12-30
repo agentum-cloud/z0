@@ -3599,6 +3599,8 @@ export interface components {
                 /** @description what the operation of a batch answers with */
                 status?: number;
             }[];
+            /** @description whether more fields were refused by the hook than are listed */
+            errors_truncated?: boolean;
             /** @description with the code forbidden or undetermined, when a decision table refused and the caller may read what it names: the allow row nearest to letting the request through; failed are JSON Pointers (RFC 6901) into the table of the version, one for each top-level condition of the row that is false or unknown; no value is ever sent */
             near?: {
                 failed: string[];
