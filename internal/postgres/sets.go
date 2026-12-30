@@ -113,14 +113,17 @@ func (s *Store) setCmp(f model.Where, root *table, arg func(any) string, n *late
 	if f.Left == nil || !isExpr {
 		return "", fmt.Errorf("postgres: %q compares two sets", f.Cmp)
 	}
-	l, _, err := s.setOperand(f.Left, true, root, arg, n)
+	l, lok, err := s.setOperand(f.Left, true, root, arg, n)
 	if err != nil {
 		return "", err
 	}
-	r, _, err := s.setOperand(right, true, root, arg, n)
+	r, rok, err := s.setOperand(right, true, root, arg, n)
 	if err != nil {
 		return "", err
 	}
+	// Discard a failed numeric intermediate before a text function can
+	// turn its capped payload into an apparently valid set member.
+	l, r = compared(f.Left, root, l, lok), compared(right, root, r, rok)
 	return once([]string{l, r}, func(c []string) string {
 		var test string
 		switch f.Cmp {

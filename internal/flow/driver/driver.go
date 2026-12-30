@@ -25,6 +25,7 @@ import (
 	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/outbox"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // The driver of the flow runs (docs/flow.md, "A run"): the handler z0_flow reads a run, does its next step as the account of its flow,
@@ -593,6 +594,9 @@ func (r *Runner) Drive() error {
 			slog.Warn("flow: the run is an incident", "run", r.ID, "error", err.Error())
 			return r.SetStatus(tag, fl.RunIncident, "", fl.IncidentDriver)
 		}
+		if i := slices.IndexFunc(steps, fl.Step.MissingSignature); i >= 0 {
+			return r.incident(tag, fl.IncidentValue, steps[i].ID)
+		}
 		if rows == nil || r.stale || len(r.wrote2xx) == 0 { // none written: the step went on from a row another drive wrote, read it
 			if rows, ok = r.rows(); !ok {
 				return r.later()
@@ -975,6 +979,10 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 		}
 	}
 	judged := new(model.Judged) // the refusal the api answers with as the engine made it, never read off the answer
+	var witness versionlife.Evaluation
+	if s.Signature != nil {
+		ctx = versionlife.WithEvaluation(ctx, &witness)
+	}
 	code, m, _ := r.Do(model.WithAnswered(ctx, judged), op.Method, path, body, hdr...)
 	switch {
 	case code == http.StatusUnprocessableEntity && slices.Contains(faultCodes(m), fl.FaultRunNotRunning):
@@ -982,7 +990,7 @@ func (r *Runner) send(as context.Context, op model.Operation, res model.Resource
 	case code >= 200 && code < 300:
 		out := map[string]any{} // the rows of a step are read by people who may not read what the call made
 		if s.Operation == fl.EvaluateID {
-			if !decisionAnswer(out, m, s.Outputs) {
+			if !s.CheckedAnswer(witness, m) || !decisionAnswer(out, m, s.Outputs) {
 				return r.answer(row, fl.StepFailed, map[string]any{"no": map[string]any{"code": fl.IncidentValue}}, time.Time{})
 			}
 		} else {

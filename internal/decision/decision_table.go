@@ -235,7 +235,7 @@ func checkOutputs(f *faults, cat App, t DecisionTable) {
 			if !isTerm {
 				continue
 			}
-			p := fmt.Sprintf("/rows/%d/then/%s", i, out.Name)
+			p := fmt.Sprintf("/rows/%d/then/%s", i, model.PointerToken(out.Name))
 			term.Each(func(v *condition.Value) {
 				refuseDate(f, v, p)
 				if v.Kind == condition.Ref && v.Slot != condition.InputSlot {

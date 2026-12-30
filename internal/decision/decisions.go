@@ -104,7 +104,7 @@ func (j *Judge) spec() versionlife.Spec {
 				if validation, ok := errors.AsType[*condition.Error](err); ok && len(validation.Faults) > 0 {
 					var fields []error
 					for _, fault := range validation.Faults {
-						if fault.Code != "input_forward_reference" && fault.Code != "input_cycle" && fault.Code != FaultTooManyFaults {
+						if fault.Code != "input_forward_reference" && fault.Code != "input_cycle" && fault.Code != FaultBadValue && fault.Code != FaultTooManyFaults {
 							return nil, err
 						}
 						at := "/table" + fault.Field

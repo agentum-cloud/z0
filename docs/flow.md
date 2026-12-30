@@ -138,6 +138,18 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   `record_id` and `action`, values checked at the save as a parameter is (`record_id` of the kind of an id, `action` a text); a value table for `inputs`, an object whose members are values, read like parameters. Its outputs are kept as
   `$response.body#/outputs/<name>`. Use a text column for a text expression. A direct reference forwards the value as received.
 
+  When `ask` keeps `$response.body#/outputs/per` as `price`, both `"$steps.ask.price"` and `{"ref":"$steps.ask.price"}` carry the number
+  10.5 to a second value table. Give its input `{"+":[{"ref":"$steps.ask.price"},1]}` to send 11.5. A quoted number is a string.
+
+  A new call of a value table carries a server-checked `signature` in the saved definition. It gives the parameter types, the types of the
+  columns the step keeps, and a revision of the declaration. Each result is required. The outcome keeps the id of the version that actually
+  answered. Changing a formula may keep the signature. Renaming a column or changing a declared type changes it.
+
+  Before changing a signature, move active callers to another table or definition and finish outstanding runs, including waits. An incompatible
+  change is refused while a caller still needs the table. Save a new version of older flows that call value tables. Existing history has no type evidence.
+  Finish or reconcile older runs before switching workers. A run with an unverified result must stop before sending a dependent request.
+  Upgrade all workers before enabling new definitions. An older worker cannot check a signature. Drain these runs before reverting workers.
+
   Reserve `row` and `version_id` for the trace. Choose other names for the outputs of this step, including inside an `each`.
   If a required output is absent or null the step stops with `value` before the next call.
 - **`each`** runs its `steps` once for each record of a list, one item at a time in the order of the list, the steps of an item before the next item:

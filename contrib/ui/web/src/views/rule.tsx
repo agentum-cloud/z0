@@ -39,6 +39,7 @@ import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, hold
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
+import { Results } from './expression'
 import { Gone } from './Record'
 
 export interface ViewProps {
@@ -393,9 +394,10 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
           <p className="text-sm">{t(unread !== undefined ? `rule.${unread}` : isFlow ? 'flow.none' : resource === undefined ? 'rule.none-values' : 'rule.none')}</p>
         ) : (
           <>
+            {!isFlow && resource === undefined && <Results read={{ ...read, rule: known }} version={active.doc} />}
             <Held holder={holder} version={active.doc} resource={resource} />
             <Warnings version={active.doc} />
-            {!isFlow && <HowToChange />}
+            {!isFlow && resource !== undefined && <HowToChange />}
           </>
         )}
         {versions !== undefined && versions.length > 0 && <Versions versions={versions} active={active} waiting={waiting} holder={holder} made={made} />}
@@ -561,6 +563,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
         {said && (
           <>
             <h2 className="mt-2 text-lg font-semibold">{t('rule.whole')}</h2>
+            {of !== undefined && resource === undefined && <Results read={of} version={version} />}
             <Held holder={holder} version={version} resource={resource} />
           </>
         )}

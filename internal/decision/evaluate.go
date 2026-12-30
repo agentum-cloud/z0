@@ -313,6 +313,9 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	case !determined:
 		ev.undetermined(row, vid, e.lacks(ev, row))
 	default:
+		if resource == "" && inForce {
+			versionlife.Evaluated(ctx, ev.id, vid, v["table"])
+		}
 		maps.Copy(verdict, map[string]any{"version_id": vid, "row": row})
 		ev.status, ev.answer = http.StatusOK, verdict
 	}

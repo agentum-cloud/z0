@@ -174,8 +174,8 @@ func number(v any) (*big.Rat, bool) {
 }
 
 // numberText is the text of r, a finite decimal; one longer than a Decimal takes cannot be computed.
-// ponytail: PostgreSQL computes on past it; only absurd magnitudes (a chain of multiplications) tell the two apart. docs/policy-reference.md says so,
-// postgres/expr_ceiling_test.go pins it; the fix is a length test in the ok of the SQL of * and +.
+// PostgreSQL checks the same length after trim_scale at every arithmetic node that can reach the limit.
+// Law: Expression.every_intermediate
 func numberText(r *big.Rat) (string, bool) {
 	if r.Num().BitLen() > 4*MaxDecimalText || r.Denom().BitLen() > 4*MaxDecimalText {
 		return "", false

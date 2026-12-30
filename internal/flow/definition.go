@@ -30,7 +30,10 @@ type catalogue struct {
 	// allowed is the question of core's rules, asked of a read of a decision table by the caller who saves.
 	allowed func(context.Context, model.Request) error
 	// patchable reads the tables in force for the save's warnings; nil: none.
-	patchable Patchable
+	patchable  Patchable
+	read       ReadAs
+	lookup     func(id string) (versionlife.Signature, bool, bool)
+	activating bool
 }
 
 // fieldsOf is a copy of the fields of a resource: a save that renames one (an output) changes its copy and never what a later save reads.
@@ -131,13 +134,19 @@ func (c *catalogue) check(ctx context.Context, req model.Request, _, rec map[str
 	if err != nil {
 		return nil, err
 	}
-	root, trigger, errs := validate(raw, c, at, func(name string) (string, bool) { return c.decision(ctx, name, model.IsStep(req)) })
+	local := *c
+	local.activating = req.Action == model.ActionActivate || req.Resource == model.ResFlow
+	local.lookup = func(id string) (versionlife.Signature, bool, bool) { return c.tableShape(ctx, id, model.IsStep(req)) }
+	root, trigger, errs := validate(raw, &local, at, func(name string) (string, bool) { return c.decision(ctx, name, model.IsStep(req)) })
 	if len(errs) > 0 {
 		out := make([]error, len(errs))
 		for i, e := range errs {
 			out[i] = e
 		}
 		return nil, errors.Join(out...)
+	}
+	if encoded, err := json.Marshal(root); err != nil || len(encoded) > maxBytes {
+		return nil, model.FieldError{Field: base, Code: faultTooLarge, Detail: "the definition with its signatures exceeds 262144 bytes"}
 	}
 	ws, err := c.warnings(ctx, root, versionlife.Str(rec, "flow_id"), model.IsStep(req))
 	if err != nil {

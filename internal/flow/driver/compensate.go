@@ -72,7 +72,7 @@ func (r *Runner) undo(run map[string]any, tag string, def any, steps []fl.Step, 
 			return false, r.incident(tag, fl.IncidentUndo, id)
 		}
 		u := steps[i].Undo
-		us := fl.Step{ID: fl.UndoPrefix + id, Operation: u.Operation, Parameters: u.Parameters, Body: u.Body}
+		us := fl.Step{ID: fl.UndoPrefix + id, Operation: u.Operation, Parameters: u.Parameters, Body: u.Body, Signature: u.Signature}
 		urow := rows[us.ID]
 		switch Str(urow, "status") {
 		case fl.StepCompleted:

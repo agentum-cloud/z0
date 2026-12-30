@@ -5532,6 +5532,11 @@ func TestInputOrderAtTheWrite(t *testing.T) {
 	onPostgres(t, func(t *testing.T, mk appMaker) {
 		w := newFlowWorld(t, mk, withOpenFlowRules("decision", "decision_version"))
 		id := w.make("/decisions", `{"name":"prices"}`)
+		// The pointer identifies the cell even if its name contains both escapes.
+		code, _, raw := hdo(t, "POST", w.base+"/decision_versions", `{"decision_id":"`+id+`","table":{"hit":"FIRST","outputs":[{"name":"a/b~c","type":"decimal"}],"default":{"a/b~c":false},"rows":[{"key":"r","then":{"a/b~c":1}}]}}`)
+		if code != 422 || !strings.Contains(raw, `"field":"/table/default/a~1b~0c"`) || !strings.Contains(raw, `"code":"bad_value"`) {
+			t.Fatalf("escaped cell: %d %s", code, raw)
+		}
 		var bad []string
 		for i := range 21 {
 			bad = append(bad, fmt.Sprintf(`{"name":"x%d","value":{"ref":"$input.x%d"}}`, i, i))
@@ -5554,6 +5559,40 @@ func TestInputOrderAtTheWrite(t *testing.T) {
 				if f["code"] != "input_cycle" || f["field"] != fmt.Sprintf("/table/inputs/%d/value/ref", i) {
 					t.Fatal(f)
 				}
+			}
+		}
+	})
+}
+
+func TestValueExpressionControl(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := newFlowWorld(t, mk, withOpenFlowRules("decision", "decision_version"))
+		id := w.make("/decisions", `{"name":"copies"}`)
+		version := w.make("/decision_versions", `{"decision_id":"`+id+`","table":{"hit":"FIRST","inputs":[{"name":"price","type":"decimal"}],"outputs":[{"name":"net","type":"decimal"}],"default":{"net":0},"rows":[{"key":"echo","then":{"net":{"ref":"$input.price"}}}]}}`)
+		path := "/decisions/" + id
+		status, _, doc := hdo(t, "GET", w.base+path, "", "Accept", "application/vnd.z0+json")
+		if status != 200 || !strings.Contains(doc, `"contract":"expression.v1"`) {
+			t.Errorf("read %d: %.650s", status, doc)
+		}
+		cs := mcpSession(t, w.base+"/mcp")
+		href := hrefOf(t, cs, "/decisions") + "/" + id
+		opened, failed := tool(t, cs, "open", map[string]any{"href": href})
+		if failed || !strings.Contains(opened, `"contract":"expression.v1"`) {
+			t.Errorf("open %.650s", opened)
+		}
+		for _, price := range []string{"10.5", "9007199254740993", "0.12345678901234567", `"10.5"`, "null"} {
+			body := `{"version_id":"` + version + `","inputs":{"price":` + price + `}}`
+			code, _, rest := hdo(t, "POST", w.base+path+"/evaluate", body)
+			answer, fail := tool(t, cs, "run", map[string]any{"href": href, "control": "evaluate", "input": json.RawMessage(body)})
+			if price == "null" || price == `"10.5"` {
+				if code != 400 || !fail || !strings.Contains(answer, "invalid_body") {
+					t.Errorf("invalid %s: %d %s %.400s", price, code, rest, answer)
+				}
+				continue
+			}
+			if code != 200 || fail || !strings.Contains(rest, `"net":`+price) || !strings.Contains(answer, `"net":`+price) || !strings.Contains(answer, version) {
+				t.Errorf("valid %s: %d %s %.400s", price, code, rest, answer)
 			}
 		}
 	})

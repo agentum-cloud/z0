@@ -94,7 +94,9 @@ func validate(def []byte, c *catalogue, now time.Time, decision func(string) (st
 			v.fail(base, faultInvalidJSON, "not one JSON value")
 			break
 		}
-		if dups(json.NewDecoder(bytes.NewReader(def)), base, func(at string) { v.fail(at, faultDuplicateKey, "a member name appears once in an object") }) != nil {
+		dec = json.NewDecoder(bytes.NewReader(def))
+		dec.UseNumber() // The duplicate-key pass must accept the same numbers as the first pass.
+		if dups(dec, base, func(at string) { v.fail(at, faultDuplicateKey, "a member name appears once in an object") }) != nil {
 			v.fail(base, faultInvalidJSON, "not one JSON value")
 			break
 		}
@@ -401,6 +403,9 @@ func (v *checker) decl() map[string][]condition.Field {
 // step checks the step at at. In the body of an each (body) it is a call and nothing else: wait, delay, end and each are members it has not.
 func (v *checker) step(at string, x any, body bool) {
 	allowed := append([]string{"stepId", "when"}, callMembers...)
+	if m, _ := x.(map[string]any); m["operationId"] == EvaluateID {
+		allowed = append(allowed, "signature")
+	}
 	if !body {
 		allowed = append(allowed, "end", "delay", "wait", "each", "steps")
 	}
@@ -471,7 +476,11 @@ func (v *checker) step(at string, x any, body bool) {
 		v.cond(at+"/end", e, v.decl())
 	}
 	if c, has := o["compensate"]; has && call {
-		if co, ok := v.object(at+"/compensate", c, "operationId", "parameters", "requestBody"); ok {
+		fields := []string{"operationId", "parameters", "requestBody"}
+		if m, _ := c.(map[string]any); m["operationId"] == EvaluateID {
+			fields = append(fields, "signature")
+		}
+		if co, ok := v.object(at+"/compensate", c, fields...); ok {
 			v.call(at+"/compensate", co, callUndo)
 		}
 	}
@@ -596,11 +605,9 @@ func (v *checker) call(at string, o map[string]any, kind calls) []condition.Fiel
 	if listOp(op.Operation) {
 		return v.listStep(at, o, op)
 	}
+	before := len(v.errs)
 	v.parameters(at, o["parameters"], op)
-	v.body(at+"/requestBody", o["requestBody"], op)
-	if kind == callUndo {
-		return nil
-	}
+
 	var out []condition.Field
 	if x, has := o["outputs"]; has {
 		out = v.outputs(at+"/outputs", x, op)
@@ -617,6 +624,11 @@ func (v *checker) call(at string, o map[string]any, kind calls) []condition.Fiel
 			v.fail(at+"/outputs/"+f.Name, "reserved_decision_output", "a decision keeps row and version_id for its trace: choose another output name")
 		}
 	}
+	var args map[string]string
+	if op.ID == EvaluateID && len(v.errs) == before {
+		args = v.signature(at, o, out)
+	}
+	v.body(at+"/requestBody", o["requestBody"], op, args)
 	return append(out, kept...)
 }
 
@@ -787,7 +799,7 @@ func (v *checker) decisionID(at string, p map[string]any) {
 }
 
 // body checks the requestBody of a call: its members are fields the operation may write, or the inputs of an evaluate.
-func (v *checker) body(at string, x any, op operation) {
+func (v *checker) body(at string, x any, op operation, args map[string]string) {
 	if x == nil {
 		return
 	}
@@ -812,7 +824,7 @@ func (v *checker) body(at string, x any, op operation) {
 			case !slices.Contains(allowed, k):
 				v.fail(p, condition.FaultUnknownPath, "allowed: "+strings.Join(allowed, " "))
 			case k == "inputs":
-				v.inputs(p, b[k])
+				v.inputs(p, b[k], args)
 			default:
 				v.value(p, b[k], evaluateFields(v.c.fieldsOf(op.resource.Name)), k)
 			}
@@ -842,7 +854,7 @@ func evaluateFields(of []condition.Field) []condition.Field {
 
 // inputs checks what an evaluate is given as the inputs of a table: an object whose members are literals (the table checks their type),
 // references that name what the step can read, or terms over it; the object itself is the operation's shape, never a term.
-func (v *checker) inputs(at string, x any) {
+func (v *checker) inputs(at string, x any, args map[string]string) {
 	m, ok := x.(map[string]any)
 	if !ok {
 		v.fail(at, faultWrongType, "allowed: an object of name: value")
@@ -850,6 +862,14 @@ func (v *checker) inputs(at string, x any) {
 	}
 	for _, k := range keys(m) {
 		p := at + "/" + model.PointerToken(k)
+		if args != nil {
+			if typ := args[k]; typ != "" {
+				v.checkArgument(p, m[k], typ)
+			} else {
+				v.fail(p, condition.FaultUnknownPath, "not a parameter of this table")
+			}
+			continue
+		}
 		if t, isTerm := m[k].(map[string]any); isTerm {
 			if _, literal := t[LiteralKey]; !literal || len(t) != 1 {
 				b, _ := json.Marshal(t) // a decoded definition marshals

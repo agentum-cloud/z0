@@ -1305,3 +1305,61 @@ it.each([
   open(`/approval_requests/${REQUEST}`, service, false, CALLED)
   await heading(question)
 })
+
+describe('editing one result of a FIRST table', () => {
+  const expression = {
+    contract: 'expression.v1',
+    context: 'decision.first.number',
+    revision: '1',
+    operators: ['+', '-', '*', '/', 'min', 'max', 'round'],
+    scale: 12,
+    maxLength: 1003,
+  }
+  const result = { hit: 'FIRST', outputs: [{ name: 'price', type: 'decimal' }], rows: [{ key: 'amount', then: { price: { '+': [1, 2] } } }] }
+  const make = { create: post('/decision_versions') }
+  const source = (revision: string) =>
+    rule({ resource: undefined, _controls: { evaluate: post(`/decisions/${RULE}/evaluate`, { expression: { ...expression, revision } }) } })
+  const versions = [version(SECOND, NOW, result)]
+  it('does not save a local edit when the capability is gone', async () => {
+    let revision = '1'
+    const { writes } = open(`/decisions/${RULE}`, {
+      versions,
+      rule: source('1'),
+      answers: (a) => {
+        if (a.path === '/decision_versions') return collectionOf(a.path, [], versions, undefined, make)
+        if (a.path === `/decisions/${RULE}`) return { body: { _links: {}, ...source(revision) } }
+        return undefined
+      },
+    })
+    const quick = await screen.findByRole('textbox', { name: 'Number 2' })
+    fireEvent.change(quick, { target: { value: '3' } })
+    await screen.findByText('4', { selector: 'output' })
+    fireEvent.click(screen.getByRole('button', { name: 'Apply to draft' }))
+    expect(writes()).toHaveLength(0)
+    revision = '2'
+    fireEvent.click(screen.getByRole('button', { name: 'Save new version' }))
+    await screen.findByText(/supported formulas have changed/)
+    expect(writes()).toHaveLength(0)
+  })
+  it.each([
+    { ...result, outputs: [{ ...result.outputs[0], precision: 8 }] },
+    { ...result, rows: [...result.rows, { key: 'future', then: { price: { future: [1, 2] } }, mask: ['price'] }] },
+  ])('leaves an unrecognized or masked result untouched even with a create control', async (table) => {
+    const future = [version(SECOND, NOW, table)]
+    const { writes } = open(`/decisions/${RULE}`, {
+      versions: future,
+      rule: source('1'),
+      answers: (a) => (a.path === '/decision_versions' ? collectionOf(a.path, [], future, undefined, make) : undefined),
+    })
+    await screen.findByText(/Read only. Editing needs/)
+    expect(screen.queryByRole('button', { name: 'Edit formula' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save new version' })).toBeNull()
+    expect(writes()).toHaveLength(0)
+  })
+  it('has no save or edit for someone who can only try the table', async () => {
+    open(`/decision_versions/${SECOND}`, { versions, rule: source('1') })
+    await screen.findByRole('button', { name: 'Try saved table' })
+    expect(screen.queryByRole('button', { name: 'Edit formula' })).toBeNull()
+    expect(screen.queryByRole('button', { name: 'Save new version' })).toBeNull()
+  })
+})

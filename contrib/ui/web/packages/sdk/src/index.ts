@@ -3,6 +3,7 @@
 
 // The public face of the SDK, and the one entry of the package: no other file of it can be imported.
 export { type ApiClient, createApiClient } from './client.ts'
+export { expressionCapability, previewNumber, type ExpressionCapability, type NumberPreview } from './expression.ts'
 export { type Draft, DraftChangedError, SentOnceError, newDraft } from './draft.ts'
 export {
   type Approvable,

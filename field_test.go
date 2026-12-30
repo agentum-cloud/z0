@@ -2555,3 +2555,68 @@ func TestMaskNeAndNullOnANullShownCondition(t *testing.T) {
 		}
 	})
 }
+
+// A deployment that already has a wide expression needs a new migration. Check must
+// refuse the old directory until both the column and the constraint are regenerated.
+func TestWideExpressionUpgrade(t *testing.T) {
+	t.Parallel()
+	devURL := pgtest.Scratch(t, "")
+	cfg := migrate.Config{Dir: t.TempDir(), DevURL: devURL}
+	ctx := t.Context()
+	old := `(("x"::numeric::numeric * "y"::numeric::numeric)::numeric * '0'::numeric::numeric)`
+	r := model.Resource{Name: "price", Plural: "prices", Fields: []model.Field{
+		{Name: "x", Type: model.Decimal, Precision: 503, CheckExpr: "-", CheckSQL: old + " = '0'::numeric"},
+		{Name: "y", Type: model.Decimal, Precision: 503},
+		{Name: "total", Type: model.Decimal, Precision: 10, Optional: true, Generated: true, GeneratedAs: "-", GeneratedSQL: old},
+	}}
+	if _, err := migrate.Diff(ctx, cfg, []model.Resource{r}, "initial"); err != nil {
+		t.Fatal(err)
+	}
+	if err := migrate.Check(ctx, cfg, []model.Resource{r}); err != nil {
+		t.Fatal(err)
+	}
+	x, y := &model.Expr{Op: model.ExprOuter, Field: "x", Type: model.Decimal}, &model.Expr{Op: model.ExprOuter, Field: "y", Type: model.Decimal}
+	zero := &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "0"}
+	mul := func(a, b *model.Expr) *model.Expr {
+		return &model.Expr{Op: model.ExprMul, Type: model.Decimal, Args: []*model.Expr{a, b}}
+	}
+	reduced := mul(mul(x, y), zero)
+	column, err := postgres.ColumnSQL(r, reduced)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check, err := postgres.CheckSQL(r, []model.Where{{Cmp: model.Eq, Type: model.Decimal, Left: reduced, Value: zero}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.Fields[0].CheckSQL, r.Fields[2].GeneratedSQL = check, column
+	if err := migrate.Check(ctx, cfg, []model.Resource{r}); err == nil {
+		t.Fatal("old expression went unreported")
+	}
+	f, err := migrate.Diff(ctx, cfg, []model.Resource{r}, "intermediate")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ddl, err := os.ReadFile(filepath.Join(cfg.Dir, f))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if text := string(ddl); !strings.Contains(text, "SET EXPRESSION") || !strings.Contains(text, "DROP CONSTRAINT") || !strings.Contains(text, "ADD CONSTRAINT") {
+		t.Fatal(text)
+	}
+	if err := migrate.Check(ctx, cfg, []model.Resource{r}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Even when a name is shared, a column can see only its own record.
+func TestAColumnHasNoTableInput(t *testing.T) {
+	t.Parallel()
+	for _, scope := range []string{"record", "input"} {
+		col := Int("next").GeneratedAs(`{"+":[{"ref":"$` + scope + `.qty"},1]}`)
+		_, err := resources([]Interface{genBad{fs: []Field{Int("qty"), col}}})
+		if (scope == "record") != (err == nil) {
+			t.Fatalf("%s: %v", scope, err)
+		}
+	}
+}

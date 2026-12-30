@@ -2235,3 +2235,38 @@ func TestWaitKeyOneRowOnRetry(t *testing.T) {
 		}
 	})
 }
+
+// A version saved before table signatures keeps the same row and version
+// trace. Neither proves the declared kind of the result a later step reads.
+func TestUnsignedTableAcrossWait(t *testing.T) {
+	t.Parallel()
+	quickPoll(t)
+	boot := pgBoot(t, []Interface{Refund{}}, owned, withOpenFlowRules(), asAnnUnlessOwner, withOpenFlowRules("decision", "decision_version"))
+	w, ts := boot()
+	id := w.make("/decisions", `{"name":"rate"}`)
+	ver := w.make("/decision_versions", `{"decision_id":"`+id+`","table":{"hit":"FIRST","outputs":[{"name":"n","type":"string"}],"default":{"n":""},"rows":[{"key":"give","then":{"n":"saved"}}]}}`)
+	if code, doc := w.call("POST", "/decisions/"+id+"/activate", `{"active_version_id":"`+ver+`"}`, "If-Match", w.etag("/decisions/"+id)); code != 200 {
+		t.Fatal(code, doc)
+	}
+	refund := w.refund(`{"amount":100}`)
+	fid, run := w.waitOn(`{"trigger":{"type":"refund.patch"},"steps":[
+		{"stepId":"first","operationId":"evaluate_decision","parameters":{"id":"rate"},"requestBody":{"inputs":{}},"outputs":{"old":"$response.body#/outputs/n"}},
+		{"stepId":"hold","wait":{"record":{"resource":"refund","id":"$input.id"},"until":`+paidUntil+`,"timeout":"1h"}},
+		{"stepId":"after","operationId":"create_refund","requestBody":{"amount":21,"note":"$steps.first.old"}}]}`, refund)
+	eventually(t, "run parked after evaluate", func() bool { return w.waitStatus(run) == fl.WaitWaiting })
+	vid := w.run(run)["flow_version_id"].(string)
+	if code, doc := w.call("POST", "/flows/"+fid+"/activate", `{"active_version_id":"`+vid+`"}`, "If-Match", w.etag("/flows/"+fid)); code != 200 {
+		t.Fatal(code, doc)
+	}
+	if _, err := testdb.Fixture(t, w.pool).Exec(t.Context(), `UPDATE flow_versions SET definition = definition #- '{steps,0,signature}' WHERE id = $1`, vid); err != nil {
+		t.Fatal(err)
+	}
+	w = restarted(t, w, ts, boot)
+	if code, doc := w.call("POST", "/flow_runs", `{"flow_id":"`+fid+`","record_id":"`+w.refund(`{"amount":90}`)+`"}`); code != 422 || !strings.Contains(mustJSON(doc), "missing_signature") {
+		t.Errorf("manual start: %d %v", code, doc)
+	}
+	w.pay(refund)
+	if state := w.ends(run); state != fl.RunIncident || statusOf(w, run, "first") != fl.StepCompleted || statusOf(w, run, "after") != "" {
+		t.Fatalf("unsigned result after restart: %s %v", state, w.steps(run))
+	}
+}

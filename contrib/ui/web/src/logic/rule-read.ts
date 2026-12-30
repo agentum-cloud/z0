@@ -51,6 +51,7 @@ export interface RuleRead {
   readonly left?: ReadonlySet<string>
   /** They may write another version. */
   readonly mayWrite?: true
+  readonly createVersion?: Control<WriteMethod>
 }
 
 /** Whether a table is one of values, which it says itself: a permission gives an `effect`. */
@@ -87,7 +88,8 @@ async function withVersions(hm: Hypermedia, holder: Holder, rule: Doc, signal: A
   const among = versions.find((version) => version.id === id)
   const doc = among === undefined && id !== '' ? await beside(hm, `${list}/${id}`, signal) : undefined
   const active = among ?? (doc === undefined ? undefined : { id, doc })
-  return { holder, rule, versions, ...(active === undefined ? {} : { active }), ...(createOf(read.data.controls) === undefined ? {} : { mayWrite: true as const }) }
+  const createVersion = createOf(read.data.controls)
+  return { holder, rule, versions, ...(active === undefined ? {} : { active }), ...(createVersion === undefined ? {} : { mayWrite: true as const, createVersion }) }
 }
 
 // `async`, as every read of a screen: a path the SDK refuses is a failed screen, not a throw in the effect.

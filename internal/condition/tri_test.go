@@ -5,6 +5,7 @@ package condition
 
 import (
 	"encoding/json"
+	"fmt"
 	"reflect"
 	"testing"
 	"time"
@@ -98,6 +99,74 @@ func TestFoldSoundAndClosed(t *testing.T) {
 	for _, bad := range []string{atom("$trigger.x", "eq", "1"), atom("$actor", "eq", "1"), atom("amount", "in", "[null]"), atom("amount", "lt", "null")} {
 		if _, err := ParseNode([]byte(bad)); err == nil {
 			t.Errorf("%s parsed", bad)
+		}
+	}
+}
+
+// Literal null is a presence test. A reference that resolves to null remains a comparison.
+// Law: Cond3.fold_sound
+func TestThreeValuesIncludingAbsentOperands(t *testing.T) {
+	t.Parallel()
+	yes, no, unk := model.TriTrue, model.TriFalse, model.TriUnknown
+	fields := []Field{{Name: "n", Kind: "int"}, {Name: "b", Kind: "int"}}
+	n := `{"field":"$request.n","ne":null}`
+	f := `{"field":"$request.n","eq":null}`
+	u := `{"field":"$request.n","ne":{"ref":"$request.b"}}`
+	bb := `{"field":"$request.b","eq":{"ref":"$request.b"}}`
+	rows := []string{n, f, u}
+	all := [3][3]model.Tri{{yes, no, unk}, {no, no, no}, {unk, no, unk}}
+	anyOf := [3][3]model.Tri{{yes, yes, yes}, {yes, no, unk}, {yes, unk, unk}}
+	for _, rec := range []map[string]any{{"n": json.Number("5"), "b": nil}, {"n": json.Number("5")}} {
+		env := Env{At: time.Unix(1, 0), Slots: map[string]Slot{"request": {Fields: fields, Rec: rec}}}
+		check := func(doc string, want model.Tri) {
+			t.Helper()
+			if tri, closed := tri3(t, doc, env); !closed || tri != want {
+				t.Fatalf("%s gives %v (closed %v), want %v", doc, tri, closed, want)
+			}
+		}
+		check(bb, unk)
+		check(`{"not":`+bb+`}`, unk)
+		for i, a := range rows {
+			check(a, [3]model.Tri{yes, no, unk}[i])
+			check(`{"not":`+a+`}`, [3]model.Tri{no, yes, unk}[i])
+			for j, b := range rows {
+				check(`{"all":[`+a+","+b+`]}`, all[i][j])
+				check(`{"any":[`+a+","+b+`]}`, anyOf[i][j])
+			}
+		}
+	}
+}
+
+// At a table $input is a sequence of named inputs. In a flow it is a slot.
+// Bind has always preferred an explicit slot to a same-named input.
+func TestTheInputSlotIsTheLocalScope(t *testing.T) {
+	t.Parallel()
+	term, err := ParseValue([]byte(`{"+":[{"ref":"$input.qty"},1]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	inputs, err := ParseInputs([]byte(`[{"name":"qty","value":2}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots := map[string]Slot{"input": {Fields: []Field{{Name: "qty", Kind: "int"}}, Rec: map[string]any{"qty": json.Number("7")}}}
+	for _, tc := range []struct {
+		name string
+		env  Env
+		want string
+	}{
+		{"table", Env{Inputs: inputs}, "3"},
+		{"flow", Env{Slots: slots}, "8"},
+		{"both", Env{Slots: slots, Inputs: inputs}, "8"},
+	} {
+		tc.env.At = time.Unix(42, 0)
+		x, _, err := term.Bind(tc.env)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Log(tc.name, x.Value)
+		if fmt.Sprint(x.Value) != tc.want {
+			t.Errorf("%s: got %v, want %s", tc.name, x.Value, tc.want)
 		}
 	}
 }

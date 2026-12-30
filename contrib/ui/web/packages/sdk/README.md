@@ -178,6 +178,20 @@ A successful JSON answer containing a number that JavaScript would round raises 
 Read that response as text without repeating the request. For documents with arbitrary JSON, request `parseAs: 'text'` from the start,
 keep the original text, and use `parseJson`. If the runtime cannot retain the digits, show the original read-only.
 
+### A numeric result in a value table
+
+Read one decision through Hypermedia. Pass the current `_controls.evaluate` to `expressionCapability`. An absent or unknown capability leaves the
+formula read-only. Resolve it again when the viewer, version or application changes. The descriptor covers only `decision.first.number`.
+Other kinds of expression need their own declarations. It grants no right to create or activate a version.
+
+`previewNumber` checks one result cell with named numeric inputs. For example, pass `{"/":[{"ref":"$input.total"},2]}`,
+`[{ref:"$input.total",type:"int"}]` and `{"$input.total":21}`. A success carries the exact text `10.5`. Errors give the phase
+(`definition`, `sample` or `runtime`), code and JSON pointer. This trial does not choose a winning row.
+
+To try the saved table, call the Hypermedia client's `evaluate` when present, with the offered control and
+`{version_id: version.id, inputs: {total: 21}}`. The server checks the caller again. Verify the returned version and use the row and outputs together.
+Keep raw JSON numbers intact across draft changes with `parseJson(JSON.stringify(value))`. A JavaScript structured clone may lose them.
+
 ### Scope descriptions
 
 For a page served by z0 UI, use its authenticated hypermedia client and the optional `server.scopeDescriptions` path relative to the API base.

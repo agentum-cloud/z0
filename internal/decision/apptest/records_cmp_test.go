@@ -239,3 +239,41 @@ func TestRecordsTheIDOfARecordIsTheActor(t *testing.T) {
 		})
 	}
 }
+
+// A record at the ceiling is visible, one past it stays out of the list even
+// when a division would reduce the product back into range.
+// Law: Expression.every_intermediate
+//
+//testhygiene:serial t.Setenv: the environment is the process's
+func TestTheIntermediateBoundAtListGetAndWrite(t *testing.T) {
+	w := newRecWorld(t)
+	at := w.make("notes", `{"title":"small","amount":"1"}`)
+	over := w.make("notes", `{"title":"large","amount":"10"}`)
+	tag := w.tag("ann", "/notes/"+over)
+	if tag == "" {
+		t.Fatal("missing initial revision")
+	}
+	unit := "1" + strings.Repeat("0", 501)
+	inputs := `"inputs":[{"name":"result","value":{"/":[{"*":[{"*":[{"ref":"$record.amount"},` + unit + `]},` + unit + `]},` + unit + `]}}],`
+	row := RowJSON("bounded", "allow", `{"field":"$request.action","in":["list","get","publish"]},{"field":"$input.result","gt":0}`)
+	w.Put("note", TableJSON(inputs, row))
+	if got := w.sorted("mona"); got != "[small]" {
+		t.Errorf("list %s", got)
+	}
+	for id, want := range map[string]int{at: 200, over: 404} {
+		if code, _ := w.Call("mona", "GET", "/notes/"+id, ""); code != want {
+			t.Errorf("get %s gave %d, want %d", id, code, want)
+		}
+	}
+	if code := w.write("mona", "POST", "/notes/"+at+"/publish", ""); code != 200 {
+		t.Errorf("publish at limit: %d", code)
+	}
+	if code, msg := w.Call("mona", "POST", "/notes/"+over+"/publish", "", "If-Match", tag); code != 404 {
+		t.Errorf("publish hidden: %d %s", code, msg)
+	}
+	// Give a separate read right to test the write guard independently.
+	w.Put("note", TableJSON(inputs, row, RowJSON("read", "allow", `{"field":"$request.action","eq":"get"}`)))
+	if code := w.write("mona", "POST", "/notes/"+over+"/publish", ""); code != 403 {
+		t.Errorf("publish visible over limit: %d", code)
+	}
+}

@@ -21,17 +21,18 @@ import (
 // the members the driver acts on and refuses the ones it does not run yet.
 type Step struct {
 	ID         string
-	Delay      time.Duration     // more than zero for a delay step
-	Operation  string            // the operationId of a call step
-	Parameters map[string]any    // the path parameters: literals and references ($input.x, $steps.id.x)
-	Body       map[string]any    // the requestBody: literals and references
-	Outputs    map[string]string // name to the field of the answer it keeps
-	When, End  *condition.Node   // judged three-valued on the input and the steps completed before (End: with the step's own outputs too)
-	Expect     []string          // the codes of a refusal that is a normal outcome of the step
-	ExpectRows []string          // the keys of the rows of the target's table whose refusal is a normal outcome of the call ({"row": "<key>"})
-	Wait       *WaitFor          // set for a wait step
-	Undo       *Undo             // the call that undoes a completed call step, when the step has one
-	Each       *EachOf           // set for an each step
+	Delay      time.Duration          // more than zero for a delay step
+	Signature  *versionlife.Signature // selected typed results of a value table
+	Operation  string                 // the operationId of a call step
+	Parameters map[string]any         // the path parameters: literals and references ($input.x, $steps.id.x)
+	Body       map[string]any         // the requestBody: literals and references
+	Outputs    map[string]string      // name to the field of the answer it keeps
+	When, End  *condition.Node        // judged three-valued on the input and the steps completed before (End: with the step's own outputs too)
+	Expect     []string               // the codes of a refusal that is a normal outcome of the step
+	ExpectRows []string               // the keys of the rows of the target's table whose refusal is a normal outcome of the call ({"row": "<key>"})
+	Wait       *WaitFor               // set for a wait step
+	Undo       *Undo                  // the call that undoes a completed call step, when the step has one
+	Each       *EachOf                // set for an each step
 	// Of, Sub and Item are set by Flatten for the step of the body of an each, run for one item: the id of the each, the id of the body step, and the
 	// item of the snapshot that it reads as $item. ID is the node of its row.
 	Of, Sub string
@@ -50,6 +51,7 @@ type EachOf struct {
 // Undo is the `compensate` call of a step: the operation, its path parameters and its body, as for a call (the references read the step's own outputs
 // and those of the steps before it).
 type Undo struct {
+	Signature  *versionlife.Signature
 	Operation  string
 	Parameters map[string]any
 	Body       map[string]any
@@ -183,6 +185,13 @@ func stepOf(i int, o map[string]any) (Step, error) {
 		u := &Undo{Operation: versionlife.Str(c, "operationId")}
 		u.Parameters, _ = c["parameters"].(map[string]any)
 		u.Body, _ = c["requestBody"].(map[string]any)
+		if raw, has := c["signature"]; has {
+			sig, ok := readShape(raw)
+			if u.Operation != EvaluateID || !ok || len(sig.Outputs) != 0 {
+				return Step{}, fmt.Errorf("step %d: invalid compensation signature", i)
+			}
+			u.Signature = &sig
+		}
 		s.Undo = u
 	}
 	if outs, ok := o["outputs"].(map[string]any); ok {
@@ -194,6 +203,16 @@ func stepOf(i int, o map[string]any) (Step, error) {
 			if ref := outputRef.FindStringSubmatch(fmt.Sprint(src)); ref != nil {
 				s.Outputs[name] = ref[1]
 			}
+		}
+	}
+	if raw, has := o["signature"]; has {
+		sig, ok := readShape(raw)
+		if s.Operation != EvaluateID || !ok {
+			return Step{}, fmt.Errorf("step %d: invalid signature", i)
+		}
+		s.Signature = &sig
+		if err := s.verifyProjection(); err != nil {
+			return Step{}, err
 		}
 	}
 	return s, nil

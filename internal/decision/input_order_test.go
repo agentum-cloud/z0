@@ -5,6 +5,7 @@ package decision
 
 import (
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/condition"
@@ -28,6 +29,8 @@ func TestInputOrder(t *testing.T) {
 		inputs string
 		want   []string
 	}{
+		{`{"name":"net","value":{"ref":"$input.qty"}},{"name":"qty","value":{"+":[1,{"ref":"$input.tax"}]}},{"name":"tax","value":{"ref":"$input.qty"}},{"name":"self","value":{"ref":"$input.self"}}`,
+			[]string{"input_forward_reference /inputs/0/value/ref", "input_cycle /inputs/1/value/+/1/ref", "input_cycle /inputs/2/value/ref", "input_cycle /inputs/3/value/ref"}},
 		{b + "," + a, []string{"input_forward_reference /inputs/0/value/ref"}},
 		{`{"name":"a","value":{"ref":"$input.a"}}`, []string{"input_cycle /inputs/0/value/ref"}},
 		{`{"name":"a","value":{"+":[{"ref":"$input.b"},{"ref":"$input.c"}]}},` + b + `,{"name":"c","value":1}`, []string{"input_cycle /inputs/0/value/+/0/ref", "input_forward_reference /inputs/0/value/+/1/ref", "input_cycle /inputs/1/value/ref"}},
@@ -47,5 +50,11 @@ func TestInputOrder(t *testing.T) {
 		if _, err := checkSavedTable(cat, "", data); err != nil {
 			t.Errorf("stored version: %v", err)
 		}
+	}
+
+	_, err := CheckDecisionTable(cat, "", doc(`{"name":"qty","value":{"ref":"$input.absent"}}`))
+	v, ok := errors.AsType[*condition.Error](err)
+	if !ok || len(v.Faults) == 0 || v.Faults[0].Code != FaultBadValue || !strings.Contains(v.Faults[0].Detail, "unknown_path at /inputs/0/value/ref") {
+		t.Errorf("unknown name: %v", err)
 	}
 }

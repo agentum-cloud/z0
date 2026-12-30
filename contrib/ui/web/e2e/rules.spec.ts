@@ -3,6 +3,7 @@
 
 // The rules and the approvals of examples/erp, which two owners change together: one asks, the other reads what would change and says yes on a phone, and the
 // first puts it in force. Every screen of it is looked at (looks.ts) and every control on it pressed.
+import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { SCREENS, ask, askAlike, askAndApprove, button, call, change, newVersion, open, phoneOf, quoteOf, showRefused, title, toast, vote, yes } from './erp'
 import { lookAtAll } from './looks'
@@ -276,3 +277,127 @@ for (const width of [390, 1280]) {
     }
   })
 }
+
+test('a FIRST result formula stays a draft until its author saves a new version', async ({ page, browserName, watch }) => {
+  // Only Sam's read at the end is meant to fail. Check every 403, as the browser's console leaves out the URL.
+  const refused: string[] = []
+  page.on('response', (r) => {
+    if (r.status() === 403) refused.push(`${r.request().method()} ${new URL(r.url()).pathname}`)
+  })
+  test.setTimeout(120_000)
+  const decision = await call(page, 'owner', 'POST', '/decisions', { name: `price-${String(Date.now())}` })
+  const table = {
+    hit: 'FIRST',
+    inputs: [
+      { name: 'amount', type: 'int' },
+      { name: 'heads', type: 'int' },
+    ],
+    outputs: [{ name: 'price', type: 'decimal' }],
+    default: { price: 0 },
+    rows: [{ key: 'price', then: { price: { '/': [{ ref: '$input.amount' }, { ref: '$input.heads' }] } } }],
+  }
+  const body = { decision_id: decision['id'], table }
+  const version = await call(page, 'owner', 'POST', '/decision_versions', body)
+  const original = `/decision_versions/${String(version['id'])}`
+  const writes: string[] = []
+  page.on('request', (r) => {
+    if (r.method() === 'POST' && new URL(r.url()).pathname.endsWith('/decision_versions')) writes.push(r.postData() ?? '')
+  })
+  await open(page, 'owner', original)
+  const edit = page.getByRole('button', { name: 'Edit formula', exact: true })
+  await expect(edit).toBeVisible()
+  await page.getByRole('textbox', { name: /\$input\.amount/ }).fill('21')
+  await page.getByRole('textbox', { name: /\$input\.heads/ }).fill('2')
+  await page.getByRole('button', { name: 'Try saved table' }).click()
+  await expect(page.getByText('Server result · Row price · price = 10.5')).toBeVisible()
+  for (const width of [1280, 390]) {
+    await page.setViewportSize({ width, height: 844 })
+    await edit.press('Enter')
+    const dialog = page.getByRole('dialog')
+    const formula = dialog.getByRole('textbox', { name: 'Formula', exact: true })
+    await expect(formula).toBeFocused()
+    await expect(formula).toHaveValue('$input.amount / $input.heads')
+    await formula.fill('($input.amount / $input.heads) + 1')
+    await expect(dialog.getByText('11.5', { exact: true })).toBeVisible()
+    expect(await page.evaluate(() => document.documentElement.scrollWidth)).toBeLessThanOrEqual(width)
+    const { violations } = await new AxeBuilder({ page }).include('[role="dialog"]').analyze()
+    expect(violations.map((v) => [v.id, v.nodes.map((n) => n.failureSummary)])).toEqual([])
+    await expect(dialog.getByRole('button', { name: 'Apply to draft' })).toBeEnabled()
+    const folder = process.env['Z0_FORMULA_PICTURES']
+    // Playwright synchronizes WebKit screenshots with an inline <style>. Keep the CSP check on both engines.
+    if (folder && browserName === 'chromium') await page.screenshot({ path: `${folder}/formula-${browserName}-${String(width)}.png`, animations: 'disabled' })
+    if (width === 1280) {
+      await page.keyboard.press('Escape')
+      await expect(edit).toBeFocused()
+    } else {
+      await dialog.getByRole('button', { name: 'Apply to draft' }).click()
+    }
+  }
+  const quick = page.getByRole('textbox', { name: 'Number 1' })
+  await quick.fill('2')
+  await expect(page.getByText('12.5', { exact: true })).toBeVisible()
+  await page.getByRole('button', { name: 'Apply to draft' }).press('Enter')
+  await page.getByRole('button', { name: 'Undo', exact: true }).press('Enter')
+  await expect(quick).toHaveValue('1')
+  expect(writes).toEqual([])
+  await page.getByRole('button', { name: 'Save new version' }).press('Enter')
+  await expect.poll(() => new URL(page.url()).pathname.endsWith(original)).toBe(false)
+  await page.reload()
+  await expect(quick).toHaveValue('1')
+  expect(writes).toHaveLength(1)
+  expect(JSON.parse(writes[0] ?? '')).toEqual({
+    ...body,
+    reason: expect.any(String),
+    table: { ...table, rows: [{ key: 'price', then: { price: { '+': [table.rows[0]?.then.price, 1] } } }] },
+  })
+  expect((await call(page, 'owner', 'GET', original))['table']).toEqual(table)
+  // Prove the digits through a second save, including an undo, with a fresh browser read.
+  const firstPath = new URL(page.url()).pathname
+  await quick.fill('9007199254740993')
+  await page.getByRole('button', { name: 'Apply to draft' }).press('Enter')
+  await expect(page.getByRole('button', { name: 'Apply to draft' })).toHaveCount(0)
+  await quick.fill('0')
+  await page.getByRole('button', { name: 'Apply to draft' }).press('Enter')
+  await page.getByRole('button', { name: 'Undo', exact: true }).press('Enter')
+  await expect(quick).toHaveValue('9007199254740993')
+  await page.getByRole('button', { name: 'Save new version' }).press('Enter')
+  await expect.poll(() => new URL(page.url()).pathname).not.toBe(firstPath)
+  await page.reload()
+  await expect(quick).toHaveValue('9007199254740993')
+  expect(writes).toHaveLength(2)
+  expect(writes[1]).toContain('9007199254740993')
+  await page.getByRole('textbox', { name: /\$input\.amount/ }).fill('21')
+  await page.getByRole('textbox', { name: /\$input\.heads/ }).fill('2')
+  await page.getByRole('button', { name: 'Try saved table' }).click()
+  await expect(page.getByText('Server result · Row price · price = 9007199254741003.5')).toBeVisible()
+  const secondPath = new URL(page.url()).pathname
+  await edit.press('Enter')
+  const dialog = page.getByRole('dialog')
+  const formula = dialog.getByRole('textbox', { name: 'Formula', exact: true })
+  const precise = '0.12345678901234567'
+  await formula.fill(`($input.amount / $input.heads) + ${precise}`)
+  await dialog.getByText('Compare JSON').click()
+  await expect(dialog.locator('pre').first()).toContainText('9007199254740993')
+  await expect(dialog.locator('pre').last()).toContainText(precise)
+  await dialog.getByRole('button', { name: 'Apply to draft' }).click()
+  await quick.fill('0')
+  await page.getByRole('button', { name: 'Apply to draft' }).press('Enter')
+  await page.getByRole('button', { name: 'Undo', exact: true }).press('Enter')
+  await expect(quick).toHaveValue(precise)
+  await page.getByRole('button', { name: 'Save new version' }).press('Enter')
+  await expect.poll(() => new URL(page.url()).pathname).not.toBe(secondPath)
+  await page.reload()
+  await expect(quick).toHaveValue(precise)
+  expect(writes).toHaveLength(3)
+  expect(writes[2]).toContain(precise)
+  await page.getByRole('textbox', { name: /\$input\.amount/ }).fill('21')
+  await open(page, 'bob', new URL(page.url()).pathname.slice('/app'.length))
+  await expect(page.getByRole('textbox', { name: /\$input\.amount/ })).toHaveValue('')
+  await expect(page.getByText(/Server result · Row/)).toHaveCount(0)
+  expect(refused).toEqual([])
+  await open(page, 'sam', original)
+  await expect(page.getByRole('alert')).toContainText('Status 403')
+  expect(refused).toEqual([`GET /app/api${original}`])
+  watch.forgive(/^console: Failed to load resource: the server responded with a status of 403 \(Forbidden\)$/)
+  await expect(edit).toHaveCount(0)
+})

@@ -72,6 +72,8 @@ export interface StoredFile {
 }
 
 export interface Hypermedia {
+  /** Ask a saved value table with sample inputs. Older clients may not expose this method. */
+  evaluate?: (control: Control<WriteMethod>, body: { readonly version_id: string; readonly inputs: Readonly<Record<string, unknown>> }, options?: CallOptions) => Promise<Result<unknown>>
   /** Read a saved flow version's requirements. The report is JSON, with no record envelope or write key. */
   requirements: (control: Control<WriteMethod>, options?: CallOptions) => Promise<Result<{ readonly requirements: readonly unknown[]; readonly next?: string }>>
   /** GET a document: the entry, a record or a collection page. `href` is a path the service gave. */
@@ -242,6 +244,13 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
 
   return {
     get: async <R extends object>(href: string, call?: GetOptions) => seen(await get<R>(href, call)),
+    evaluate: async (control, body, call = {}) => {
+      if (control.method !== 'POST' || control.high_impact === true || !/\/decisions\/[^/?#]+\/evaluate$/.test(control.href) || !body.version_id) throw new UnsupportedMethodError(control.method)
+      const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' })
+      const raw = JSON.stringify({ version_id: body.version_id, inputs: body.inputs })
+      const { response, text } = await send('POST', resolveHref(transport.baseUrl, control.href), headers, raw, call)
+      return seen(settle(response, text, (v): v is Record<string, unknown> => isRecord(v) && v.version_id === body.version_id && !('effect' in v) && isRecord(v.outputs) && typeof v.row === 'string' && v.row.length > 0))
+    },
     requirements: async (control, call = {}) => {
       if (control.method !== 'POST' || control.high_impact === true || !/\/flow_versions\/[^/?#]+\/requirements$/.test(control.href)) throw new UnsupportedMethodError(control.method)
       const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' })

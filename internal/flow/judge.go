@@ -143,7 +143,9 @@ func (o Ops) outputsOf(s Step) []condition.Field {
 	for name, from := range s.Outputs {
 		switch fields := o.c.fieldsOf(op.resource.Name); {
 		case !found:
-		case s.Operation == EvaluateID: // the answer of a table is read as it is
+		case s.Signature != nil:
+			out = append(out, column(name, s.Signature.Outputs[strings.TrimPrefix(from, "outputs/")]))
+		case s.Operation == EvaluateID: // permission tables and definitions saved before signatures
 			out = append(out, condition.Field{Name: name, Kind: model.Types[model.String].Name})
 		default:
 			for _, f := range fields {
@@ -181,13 +183,13 @@ func (o Ops) Slots(def any, steps []Step, rd Reading) map[string]condition.Slot 
 	}
 	for _, s := range steps {
 		rec, ran := rd.Done[s.ID]
-		slots["steps."+s.ID] = condition.Slot{Fields: o.outputsOf(s), Rec: rec, Skipped: !ran}
+		slots["steps."+s.ID] = s.slot(o.outputsOf(s), rec, ran)
 		if s.Each == nil {
 			continue
 		}
 		for _, b := range s.Each.Body { // read in the body alone: a save refuses it elsewhere
 			rec, ran := rd.Done[b.ID]
-			slots["steps."+b.ID] = condition.Slot{Fields: o.outputsOf(b), Rec: rec, Skipped: !ran}
+			slots["steps."+b.ID] = b.slot(o.outputsOf(b), rec, ran)
 		}
 		if rd.Item != nil && rd.Each == s.ID {
 			item := condition.Slot{Rec: rd.Item}
@@ -302,7 +304,11 @@ func Value(x any, decimal bool, env condition.Env) (value any, ok bool) {
 			return nil, false
 		}
 		s, found := env.Slots[m[1]] // the item: outside a body there is none to read
-		return s.Rec[m[3]], found && !s.Skipped
+		value := s.Rec[m[3]]
+		if text, ok := value.(string); ok && !decimal && slices.ContainsFunc(s.Fields, func(f condition.Field) bool { return f.Name == m[3] && f.Kind == model.Types[model.Decimal].Name }) {
+			return json.Number(text), found && !s.Skipped
+		}
+		return value, found && !s.Skipped
 	}
 	return x, true
 }
