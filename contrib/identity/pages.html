@@ -61,6 +61,7 @@
 <p><a class="button" id="account_link" href="{{.}}">Go to your account</a></p>{{template "foot"}}{{end}}
 
 {{define "consent"}}{{template "head" "Allow access"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Allow access?</h1>
+<p>You are signed in as <bdi>{{.Email}}</bdi>.</p>
 {{if .SelfRegistered}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
 <p id="self_registered" class="note">This application registered itself with this service: nobody has checked who made it.</p>{{else}}<p><b>{{.Client}}</b> asks to {{.Acts}}.</p>
 <p id="added_here" class="muted">Whoever runs {{app}} added this application.</p>{{end}}{{if .LocalOnly}}
@@ -100,13 +101,13 @@
 <p>Copy the command for your assistant. Sign in as yourself and check the address and scopes in the browser before you allow access.</p>
 {{if .Claude}}<p>Claude Code</p><code tabindex="0">{{.Claude}}</code><p>Then sign in</p><code tabindex="0">{{.Login}}</code>{{end}}
 {{if .Codex}}<p>Codex</p><code tabindex="0">{{.Codex}}</code>{{end}}</details>
-{{else}}{{if .ClientsShut}}<p>You may not see which assistants are approved. Ask an owner for the command on their account page.</p>{{else if not .NewClient}}<p>No assistant is approved here yet. Ask an owner.</p>{{end}}{{end}}
+{{else}}{{if .ClientsShut}}<p>You cannot view setup instructions. Ask an owner for help connecting your assistant.</p>{{else if not .NewClient}}<p>No setup instructions are available for this account. Ask an owner.</p>{{end}}{{end}}
 {{if .NewClient}}<p>{{with home}}<a href="{{.}}/oauth_clients/new">New app</a>{{else}}Use New app{{end}} and choose “An assistant”.</p>{{end}}
-<h2>Connected apps</h2><p>These are the scopes you granted. Each token may have fewer. The rules check each request and can treat assistants differently from you.</p>{{if .AppsShut}}<p id="apps_shut" class="muted">The rules of {{app}} do not show you these now.</p>{{else if not .Apps}}<p id="no_apps" class="muted">No app is connected to your account.</p>{{end}}<ul id="apps" class="rows" role="list">
+<h2>Connected apps</h2><p>These are the scopes you granted. Each token may have fewer. The rules check each request and can treat assistants differently from you.</p>{{if .AppsShut}}<p id="apps_shut" class="muted">The rules of {{app}} do not show you these now.</p>{{else if .MoreApps}}<p id="more_apps" class="note">Only your most recent connections are shown. Older connections may still have access.</p>{{else if not .Apps}}<p id="no_apps" class="muted">No connected apps are visible to you.</p>{{end}}<ul id="apps" class="rows" role="list">
 {{range .Apps}}<li><div><b>{{or .Name .ClientID}}</b>{{if .Unknown}} <span class="muted">(nobody has checked who made it)</span>{{end}}
 <p>Client <code>{{.ClientID}}</code> · {{if eq .Resource $.Endpoint}}MCP{{else}}API{{end}} · Active consent. Disconnecting, changing your password or resetting your factors ends it.</p><p class="muted">Scopes{{if .Assistant}} of your assistant{{end}} · {{.May}} at <code>{{.Resource}}</code>. You allowed it on {{template "day" .GrantedAt}}. Last issue or refresh {{with .LastUsedAt}}{{template "moment" .}}{{else}}unknown{{end}}.</p>
 <p>Disconnect ends access on the next request for all sessions of this client at this address, including other installations.</p></div>{{if .CanEnd}}
-<form method="post" action="/account/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit" aria-label="Disconnect {{or .Name .ClientID}}">Disconnect</button></form>{{end}}</li>
+<form method="post" action="/account/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit" aria-label="Disconnect {{or .Name .ClientID}} at {{.Resource}}">Disconnect</button></form>{{end}}</li>
 {{end}}</ul>
 <h2>Your keys</h2>
 <p>Each key is separate. Deleting it ends access for every copy on the next request.</p>

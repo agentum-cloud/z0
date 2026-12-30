@@ -155,7 +155,7 @@ func TestAPersonSignsInThroughAnApplicationThatAnOwnerMade(t *testing.T) {
 			a = b.signs(t, b.asks(t, phone, phoneCB, "openid"), email)
 		}
 		page, a := b.consents(t, a)
-		for _, says := range []string{"<b>Phone</b> asks to sign you in.", `id="added_here"`, "<li>know who you are</li>", "phone.example.com"} {
+		for _, says := range []string{"You are signed in as <bdi>" + email + "</bdi>.", "<b>Phone</b> asks to sign you in.", `id="added_here"`, "<li>know who you are</li>", "phone.example.com"} {
 			if !strings.Contains(page.body, says) {
 				t.Errorf("%s: the page of the consent lacks %q: %s", mode, says, page.body)
 			}
@@ -570,7 +570,7 @@ func TestStaffFindAssistantCommands(t *testing.T) {
 	if got := r.call(t, "GET", "/oauth_clients", token, "", 200, "")["items"].([]any); len(got) != 1 || got[0].(map[string]any)["client_id"] != phone["client_id"] {
 		t.Fatal(got)
 	}
-	if page := b.open(t, "/account").body; strings.Contains(page, client) || !strings.Contains(page, "No assistant is approved here yet. Ask an owner.") {
+	if page := b.open(t, "/account").body; strings.Contains(page, client) || !strings.Contains(page, "No setup instructions are available for this account. Ask an owner.") {
 		t.Error("registered client offered or no guidance")
 	}
 }

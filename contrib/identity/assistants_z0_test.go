@@ -354,7 +354,7 @@ func TestAccountUsesConfiguredPrefixAndVisibleClients(t *testing.T) {
 	}
 	setTable(t, p.srv.URL, "oauth_client", rowsTable("", moduleDeletesClients, moduleCreatesClients, identityReadsClients, `{"key":"list","when":{"field":"$request.action","eq":"list"},"then":{"effect":"allow"}}`))
 	body = page()
-	if strings.Contains(body, id) || strings.Contains(body, "Private desk") || !strings.Contains(body, "No assistant is approved here yet. Ask an owner.") || strings.Contains(body, "You may not see") {
+	if strings.Contains(body, id) || strings.Contains(body, "Private desk") || !strings.Contains(body, "No setup instructions are available for this account. Ask an owner.") || strings.Contains(body, "You may not see") {
 		t.Error("hidden client or missing guidance")
 	}
 }

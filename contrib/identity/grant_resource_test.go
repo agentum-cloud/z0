@@ -315,7 +315,7 @@ func TestUnconsentOfAnOlderGrantIdRevokesTheKeysRow(t *testing.T) {
 func appsOfActor(t *testing.T, m *Identity, actor string) (out []app) {
 	t.Helper()
 	if err := z0.Do(appCtx(m), z0.AsHandler(m.self), func(tx z0.Tx) (e error) {
-		out, e = m.grantsOf(tx.Context(), platform.SQL(tx), z0.Principal{Actor: actor, Kind: z0.KindPerson})
+		out, _, e = m.grantsOf(tx.Context(), platform.SQL(tx), z0.Principal{Actor: actor, Kind: z0.KindPerson})
 		return e
 	}); err != nil {
 		t.Fatal(err)
@@ -345,7 +345,18 @@ func TestAppsOneRowPerResource(t *testing.T) {
 	if len(apps) != 2 || apps[0].Resource == apps[1].Resource {
 		t.Fatalf("the apps: %+v, want two rows of two resources", apps)
 	}
-	if page := a.do("GET", "/account", nil).Body.String(); !strings.Contains(page, apiRes) || !strings.Contains(page, mcp) {
-		t.Errorf("the account page does not show both resources:\n%s", page)
+	if page := a.do("GET", "/account", nil).Body.String(); !strings.Contains(page, "Disconnect "+c.id+" at "+apiRes) || !strings.Contains(page, "Disconnect "+c.id+" at "+mcp) {
+		t.Errorf("the account page does not distinguish the disconnect buttons:\n%s", page)
+	}
+	for _, grant := range apps {
+		if grant.Resource != mcp {
+			continue
+		}
+		if w := a.do("POST", "/account/revoke", url.Values{"id": {grant.ID}, "csrf": {a.cookies[cookieCSRF]}}); w.Code != http.StatusSeeOther {
+			t.Fatalf("disconnect MCP: %d", w.Code)
+		}
+	}
+	if left := appsOfActor(t, m, uid); len(left) != 1 || left[0].Resource != apiRes {
+		t.Errorf("after disconnecting MCP, want the API grant alone, got %+v", left)
 	}
 }

@@ -77,7 +77,7 @@ func TestTheConsentSetsTheEdgeAndThePageListsByTheGetOfEachGrantAndClient(t *tes
 		return allowed(ctx, req, p)
 	}
 	m.alsoIn()
-	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, "You may not see which assistants are approved") || !strings.Contains(page, apiRes) {
+	if page = a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, "You cannot view setup instructions") || !strings.Contains(page, apiRes) {
 		t.Errorf("the page with no get row for the client shows its name or loses the grant:\n%s", page)
 	}
 	var hidden string
@@ -168,5 +168,42 @@ func TestAHandlerRowOfSessionLetsAPersonEndTheirBrowserSession(t *testing.T) {
 	fam := browserFamilies(t, m, ann)[0]
 	if code := endOf(ag, fam); code != 200 || countWhere(t, pool, "token", "family = $1 AND deleted_at IS NULL", fam) != 0 {
 		t.Errorf("a row of the handler did not let the person end their session: %d", code)
+	}
+}
+
+// An older visible grant must survive a full batch of hidden grants. Only another visible grant warrants a notice.
+func TestConnectedAppsApplyVisibilityBeforeThePageLimit(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	uid := signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	_, chal := pkce()
+	a := browse(t, m)
+	if code, w := a.code(c, "ann@example.com", chal); code == "" {
+		t.Fatalf("no code: %d", w.Code)
+	}
+	var visible string
+	if err := pool.QueryRow(t.Context(), "SELECT id::text FROM oauth_grants WHERE actor_id = $1", uid).Scan(&visible); err != nil {
+		t.Fatal(err)
+	}
+	exec(t, pool, `INSERT INTO oauth_grants (id, version, created_at, updated_at, actor_id, client_id, scopes, audience, consent_kind)
+		SELECT gen_random_uuid(), 1, now(), now(), $1, $2, 'notes:read', 'https://other.example/' || n, 'person' FROM generate_series(1, $3::int) AS n`, uid, c.id, maxApps)
+	allowed := m.allowed
+	hide := true
+	m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
+		if req.Resource == "oauth_grant" && req.Op == z0.OpGet && hide && req.Old["id"] != visible {
+			return z0.ErrForbidden
+		}
+		return allowed(ctx, req, p)
+	}
+	m.alsoIn()
+	page := a.do("GET", "/account", nil).Body.String()
+	if !strings.Contains(page, visible) || strings.Contains(page, "other.example") || strings.Contains(page, `id="more_apps"`) || strings.Contains(page, `id="no_apps"`) {
+		t.Error("the page must show only the older visible grant")
+	}
+	hide = false
+	page = a.do("GET", "/account", nil).Body.String()
+	if !strings.Contains(page, `id="more_apps"`) || strings.Count(page, "action=\"/account/revoke\"") != maxApps {
+		t.Error("the page must mark a truncated list of visible grants")
 	}
 }

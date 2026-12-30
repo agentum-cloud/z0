@@ -255,6 +255,7 @@ type Page struct {
 	Options          string   // login, mfa: the address ({Prefix}/login/passkey/options) a passkey ceremony asks its options of, with the body {} or {"challenge"}; "" where these pages offer no passkey
 	Secret, URI      string   // mfa_enrol: the new authenticator's secret in letters (base32), and its otpauth address
 	Locked           bool     // mfa: ask for a recovery code
+	Email            string   // consent: the signed-in account from the browser session
 	Client, Acts     string   // consent: the name of the client as registered, and what it will be, in words
 	Held, Adding     string   // consent at this audience, and the additional scopes
 	Scopes, Audience []string // consent: what the scopes let, in words, and the addresses the token is for

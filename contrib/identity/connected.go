@@ -26,7 +26,7 @@ const (
 	accountPath   = "/account"
 	accountRevoke = "/account/revoke"
 	accountEnd    = "/account/end"
-	maxApps       = 100 // ponytail: no paging; a person with 100 connected applications is the case to page
+	maxApps       = 100 // visible grants on the account page
 )
 
 // signInFirst is what a page of the account says to a browser with no session. Its login leads back to the page that was asked, or, after a form that
@@ -74,48 +74,76 @@ const grantsSQL = `SELECT oauth_grants.id::text, oauth_grants.client_id, coalesc
 		oauth_grants.scopes, oauth_grants.consent_kind, oauth_grants.created_at, max(greatest(t.created_at, t.used_at))
 	FROM oauth_grants LEFT JOIN token t ON t.grant_id = oauth_grants.id AND t.kind IN ('access', 'refresh')
 	WHERE oauth_grants.actor_id = $1 AND oauth_grants.revoked_at IS NULL AND oauth_grants.deleted_at IS NULL AND NOT ` + grantStale + `
-	GROUP BY oauth_grants.id ORDER BY oauth_grants.created_at DESC LIMIT $2`
+	  AND ($3::timestamptz IS NULL OR (oauth_grants.created_at, oauth_grants.id) < ($3, $4::uuid))
+	GROUP BY oauth_grants.id ORDER BY oauth_grants.created_at DESC, oauth_grants.id DESC LIMIT $2`
 
 // clientNameSQL is the name and warning of a live client, read raw.
 const clientNameSQL = `SELECT coalesce(name, ''), NOT coalesce((source='static' OR (source='api' AND created_kind='person' AND created_via IS NULL AND ` + ownerIs + `c.created_by))),false) FROM oauth_clients c WHERE id = $1 AND deleted_at IS NULL`
+
+type grantCandidate struct {
+	app
+	edge string
+}
+
+// Read the batch before asking about its rows. The questions need the same connection and snapshot.
+func grantBatch(ctx context.Context, tx pgx.Tx, actor string, after *grantCandidate) ([]grantCandidate, error) {
+	var at *time.Time
+	var id *string
+	if after != nil {
+		at, id = &after.GrantedAt, &after.ID
+	}
+	rows, err := tx.Query(ctx, grantsSQL, actor, maxApps, at, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var batch []grantCandidate
+	for rows.Next() {
+		var a grantCandidate
+		var scopes string
+		if err = rows.Scan(&a.ID, &a.ClientID, &a.edge, &a.Resource, &scopes, &a.ConsentKind, &a.GrantedAt, &a.LastUsedAt); err != nil {
+			return nil, err
+		}
+		a.Scopes = strings.Fields(scopes)
+		batch = append(batch, a)
+	}
+	return batch, rows.Err()
+}
 
 // grantsOf lists, in tx (a read-only transaction: the page writes nothing), the grants of who the rows let them get, newest first, one row for each client
 // and resource (a unique index allows one live grant for each pair). The candidates are the person's own (a narrowing, never a grant of another), each kept
 // when the get of that grant is allowed; the client's name and warning are shown when the get of the client the edge names is allowed, every question and read
 // on tx, at its one snapshot (Law: OwnLists.person_list_exact, OwnLists.join_iff). The get must show the fields the page uses.
-func (m *Identity) grantsOf(ctx context.Context, tx pgx.Tx, who z0.Principal) ([]app, error) {
-	rows, err := tx.Query(ctx, grantsSQL, who.Actor, maxApps)
-	if err != nil {
-		return nil, err
-	}
-	var apps []app
-	var edges []string
-	for rows.Next() {
-		var a app
-		var scopes, edge string
-		if err = rows.Scan(&a.ID, &a.ClientID, &edge, &a.Resource, &scopes, &a.ConsentKind, &a.GrantedAt, &a.LastUsedAt); err != nil {
-			return nil, err
-		}
-		a.Scopes = strings.Fields(scopes)
-		apps, edges = append(apps, a), append(edges, edge)
-	}
-	if rows.Close(); rows.Err() != nil {
-		return nil, rows.Err()
-	}
+// Count only visible grants toward maxApps. A further visible grant is the only evidence the page may give of more.
+func (m *Identity) grantsOf(ctx context.Context, tx pgx.Tx, who z0.Principal) ([]app, bool, error) {
 	out := []app{}
-	for i, a := range apps {
-		if !m.shows(ctx, tx, who, "oauth_grant", a.ID, "client_id", "audience", "scopes", "consent_kind", "created_at", "oauth_client_id") {
-			continue
+	var after *grantCandidate
+	for {
+		batch, err := grantBatch(ctx, tx, who.Actor, after)
+		if err != nil {
+			return nil, false, err
 		}
-		if edges[i] != "" && m.shows(ctx, tx, who, "oauth_client", edges[i], "name") {
-			if e := tx.QueryRow(ctx, clientNameSQL, edges[i]).Scan(&a.Name, &a.Unknown); e != nil && !errors.Is(e, pgx.ErrNoRows) { // an error of the read fails the page
-				return nil, e
+		for _, candidate := range batch {
+			a := candidate.app
+			if !m.shows(ctx, tx, who, "oauth_grant", a.ID, "client_id", "audience", "scopes", "consent_kind", "created_at", "oauth_client_id") {
+				continue
 			}
+			if len(out) == maxApps {
+				return out, true, nil
+			}
+			if candidate.edge != "" && m.shows(ctx, tx, who, "oauth_client", candidate.edge, "name") {
+				if e := tx.QueryRow(ctx, clientNameSQL, candidate.edge).Scan(&a.Name, &a.Unknown); e != nil && !errors.Is(e, pgx.ErrNoRows) { // an error of the read fails the page
+					return nil, false, e
+				}
+			}
+			a.CanEnd = m.shows(ctx, tx, who, "oauth_grant", a.ID, "actor_id") && m.askIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpDelete, Old: map[string]any{"id": a.ID}}, who) == nil
+			out = append(out, a)
 		}
-		a.CanEnd = m.shows(ctx, tx, who, "oauth_grant", a.ID, "actor_id") && m.askIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpDelete, Old: map[string]any{"id": a.ID}}, who) == nil
-		out = append(out, a)
+		if len(batch) < maxApps {
+			return out, false, nil
+		}
+		after = &batch[len(batch)-1]
 	}
-	return out, nil
 }
 
 // withdrawGrant ends the grant id of a person with every token hanging on it, in ONE transaction (a redemption or a refresh racing it conflicts and runs
@@ -215,6 +243,7 @@ type accountPage struct {
 	SetsUp        bool
 	PasswordHref  string
 	Apps          []app
+	MoreApps      bool
 	AppsShut      bool // the rows do not let the person see them
 	Sessions      []sessionView
 	Notice        string
@@ -322,7 +351,7 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 		}
 		pg.AppsShut = shut || !m.permitsIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpList}, who, "a person's grants")
 		if !pg.AppsShut {
-			if pg.Apps, e = m.grantsOf(ctx, tx, who); e != nil {
+			if pg.Apps, pg.MoreApps, e = m.grantsOf(ctx, tx, who); e != nil {
 				return e
 			}
 		}
