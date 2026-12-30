@@ -4794,3 +4794,28 @@ func TestDecisionBridgeUpgradeCheck(t *testing.T) {
 	exec(t, u, `UPDATE flow_versions SET definition=definition #- '{steps,0,signature}'`)
 	check("missing_signature")
 }
+
+// A successful read of a deleted version is not evidence for replay.
+func TestFlowAnswerNeedsALiveVersion(t *testing.T) {
+	t.Parallel()
+	if _, err := flowAnswerSource(t.Context(), model.NewID()); err == nil {
+		t.Fatal("the reader needs the app of this run")
+	}
+	boot := pgBoot(t, []Interface{Refund{}}, owned, asTestActor, withOpenFlowRules("decision", "decision_version"))
+	w, _ := boot()
+	ctx := w.app.carry(t.Context())
+	id := w.make("/decisions", `{"name":"rate"}`)
+	vid := w.make("/decision_versions", `{"decision_id":"`+id+`","table":{"hit":"FIRST","outputs":[{"name":"n","type":"decimal"}],"rows":[{"key":"amount","then":{"n":7}}]}}`)
+	if got, err := flowAnswerSource(ctx, vid); err != nil || got.Version != vid || got.Decision != id {
+		t.Fatalf("live version: %+v, %v", got, err)
+	}
+	href := "/decision_versions/" + vid
+	if code, doc := w.call("DELETE", href, "", "If-Match", w.etag(href)); code/100 != 2 {
+		t.Fatalf("delete: %d %v", code, doc)
+	}
+	for _, old := range []string{vid, model.NewID()} {
+		if got, err := flowAnswerSource(ctx, old); err != nil || got.Version != "" || got.Decision != "" {
+			t.Errorf("unavailable version: %+v, %v", got, err)
+		}
+	}
+}

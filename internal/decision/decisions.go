@@ -109,8 +109,10 @@ func (j *Judge) spec() versionlife.Spec {
 				}
 				return id, ok
 			})
+			// Resolve flow names before validating the table. Keep the same
+			// diagnostic for an unknown flow and one the caller cannot read.
 			if err := fs.err(); err != nil {
-				return nil, tableErrors(err, rec, isMade)
+				return nil, err
 			}
 			if j.bound != nil {
 				raw, err := json.Marshal(table)
