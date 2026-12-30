@@ -1702,6 +1702,7 @@ The consent page shows, in this order: the client's host and the host of the red
 - **Of any other** it says that the client asks to act on the person's behalf, as an assistant when its ceiling is `agent`.
 
 - **`WithPageHandler(h)`** replaces both with the application's own handler. It finds the values with `PageFrom(r)` and posts to `/login` and `/consent` with the same field names (`request`, `csrf`, `username`, `password`, `decision`, `kind`, `mark`).
+  On consent, show `Page.Email` and any `Page.Notice`. Return `Page.Mark` unchanged for **both** Allow and Deny, including when the same browser has another tab open.
   The security headers are set before it runs, and the error page stays the module's.
 - The pages are never framed, never cached and send no referrer. They answer no `Access-Control-*` header: they are for a browser, not for another origin's script.
 - After a POST the answer is `303`, never `307`.
@@ -1801,7 +1802,9 @@ A public client (no secret) is never stored with PKCE off.
 On your account, [connect an assistant](mcp.md#an-ai-that-operates-an-application) with the public id of a visible client.
 The assistant option of New app supplies the loopback return addresses for Claude Code and Codex. Choose scopes explicitly.
 The account distinguishes an independent key from a consent shared by all installations of one client at one address.
-Disconnect each grant separately. Administrative revocation of the client can reach across addresses.
+Choose **Review disconnection** to check the client and address, then **Disconnect** to end that grant. **Cancel** closes the review without sending anything.
+A missing display name leaves the client ID visible. The account shows up to 100 grants you can see and says when older visible grants remain.
+Administrative revocation of the client can reach across addresses.
 
 ### Consents are grants
 
@@ -1868,7 +1871,7 @@ Its codes and tokens end, no consent of before counts, and the next `/authorize`
 
 - The same addresses in another order, a scope less, a name and a sign-up mode ask nobody again.
 - An address less asks again too: it may be one that was lost. So change the addresses of an app when it is ready for that: its people sign in there once more.
-- **The yes is to the page that was shown.** When the client changes while the page is open, the page comes again and nothing is written. The form carries it in the hidden field `mark` (`Page.Mark`), and a form without the field shows the page again too.
+- **The decision belongs to the page that was shown.** The hidden field `mark` (`Page.Mark`) ties the decision to its authorization request, browser session and client mark. When the session changes in another tab, the client mark changes or the field is missing, the provider asks again before accepting either decision. The write also checks the live client mark and session in its transaction.
 - Of a trusted client nobody is asked, before or after: the rows are.
 
 **A public client on a loopback or a private-use address is asked every time**: it could be any program on the machine (RFC 8252 8.6). A grant for the API does not cover a request for `/mcp`.

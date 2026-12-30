@@ -303,7 +303,7 @@ const grantStale = `(oauth_grants.updated_at <= identity.cut('K', oauth_grants.a
 // consentAtMark says the instant of a consent ($1) is at or below the mark of its client ($2): the consent is refused (errAtMark).
 const consentAtMark = `SELECT $1::timestamptz <= identity.client_mark($2)`
 
-// shownMark is the mark of a client ($1) as the page of the consent carries it, "" for none.
+// shownMark is the mark of a client ($1) at the time of consent, "" for none.
 const shownMark = `SELECT coalesce((SELECT (extract(epoch FROM m.consents_after) * 1000000)::bigint::text FROM identity.client_marks m WHERE m.client_id = $1), '')`
 
 // errOtherMark refuses the yes to a page that was shown before the client changed: the person sees the page of the client as it is.
@@ -937,6 +937,12 @@ func (m *Identity) consentPage(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// Tabs share both cookies. Bind the decision to the session and request that showed the page.
+// This is a freshness check. The session, CSRF and grant checks are still required.
+func consentPageMark(id string, bs bsession, clientMark string) string {
+	return z0.DigestOf("z0.consent\x00" + id + "\x00" + bs.actor + "\x00" + bs.id + "\x00" + clientMark)
+}
+
 func (m *Identity) showConsent(w http.ResponseWriter, r *http.Request, id string, bs bsession) {
 	a, found, err := m.peekRequest(r.Context(), id)
 	if err != nil {
@@ -978,7 +984,11 @@ func (m *Identity) showConsent(w http.ResponseWriter, r *http.Request, id string
 		added := slices.DeleteFunc(slices.Clone(scopes), func(s string) bool { return slices.Contains(held, s) })
 		adding = m.namedScopes(r.Context(), m.who(bs), may, added)
 	}
-	m.page(w, r, Page{Name: "consent", Email: bs.email, Held: before, Adding: adding, Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: acts, Scopes: says, Names: names, Limit: m.limitWords(r.Context(), bs, scopes), Reaches: slices.ContainsFunc(scopes, func(s string) bool { return scopeWords[s] == "" }), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)), Mark: mark,
+	var notice string
+	if r.Method == http.MethodPost {
+		notice = "Your sign-in or the request has changed. Review the account and access before you decide again."
+	}
+	m.page(w, r, Page{Name: "consent", Email: bs.email, Notice: notice, Held: before, Adding: adding, Status: http.StatusOK, Request: id, CSRF: csrf(w, r), Client: c.name, Acts: acts, Scopes: says, Names: names, Limit: m.limitWords(r.Context(), bs, scopes), Reaches: slices.ContainsFunc(scopes, func(s string) bool { return scopeWords[s] == "" }), Audience: a.audience, Lifetime: m.lifetimeWords(r.Context(), c, scopes), Kind: string(consentKind(c, bs.kind)), Mark: consentPageMark(id, bs, mark),
 		Host: clientHost(c), RedirectHost: redirectHost(a.redirect), SelfRegistered: !added, LocalOnly: localOnly(c.redirects)})
 }
 
@@ -1087,7 +1097,22 @@ func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 	case a.unfit(bs, m.keptScopes(c, a.scopes)):
 		m.reask(w, r, id, a, c)
 		return
-	case r.PostFormValue("decision") == "deny":
+	}
+	decision := r.PostFormValue("decision")
+	if decision != "approve" && decision != "deny" {
+		m.errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
+		return
+	}
+	var shown string
+	if err = m.pool.QueryRow(r.Context(), shownMark, a.client).Scan(&shown); err != nil {
+		m.busyPage(w, err)
+		return
+	}
+	if r.PostFormValue("mark") != consentPageMark(id, bs, shown) {
+		m.showConsent(w, r, id, bs)
+		return
+	}
+	if decision == "deny" {
 		// the consume of a refused request: one conditional UPDATE of the row it names, at READ COMMITTED, as answerStored's. Anomaly ruled out: a
 		// row consumed twice. A racing consume (issueCode, answerStored) waits for the row's lock and PostgreSQL checks consumed_at IS NULL again
 		// on the row's latest version, so one of them consumes; SERIALIZABLE would add retries and predicate locks only (iso_rc_test.go). The
@@ -1106,9 +1131,6 @@ func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		}
 		m.redirectWith(w, a.redirect, p)
 		return
-	case r.PostFormValue("decision") != "approve":
-		m.errorPage(w, http.StatusBadRequest, "the form is not valid: go back and try again")
-		return
 	}
 	// the page named the scopes at the kind it showed (askedScopes): at another kind the person has not seen what the grant would hold, so
 	// they see the page again and nothing is written (a form with no kind, one from before the field existed, is shown the page too)
@@ -1116,12 +1138,7 @@ func (m *Identity) consentSubmit(w http.ResponseWriter, r *http.Request) {
 		m.showConsent(w, r, id, bs)
 		return
 	}
-	// the same of the client as the page knew it; a form that does not say is no yes to anything
-	if !r.PostForm.Has("mark") {
-		m.showConsent(w, r, id, bs)
-		return
-	}
-	shown := r.PostForm.Get("mark")
+	// Check the client again in the transaction that writes the grant.
 	c.shown = &shown
 	switch err := m.writeGrant(r.Context(), bs, c, a.scopes, a.audience); {
 	case errors.Is(err, errOtherMark):

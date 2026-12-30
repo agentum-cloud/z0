@@ -65,6 +65,16 @@ body {
 }
 main { width: 100%; max-width: 25rem; }
 main.wide { max-width: 44rem; }
+main.consent { max-width: 34rem; }
+.consent .signed-in { padding-bottom: 1rem; border-bottom: 1px solid var(--border); }
+.consent .signed-in bdi { font-weight: 600; }
+.consent h2 { border-top: 1px solid var(--border); padding-top: 1rem; }
+.consent .audience, .consent #redirect_host { margin-bottom: 0.5rem; }
+.consent ul { padding-inline-start: 1.25rem; }
+.consent li + li { margin-top: 0.25rem; }
+.consent #asks { margin-block: 0.75rem; }
+.consent .decide { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.75rem; }
+.consent .decide button { margin: 0; }
 .app { margin: 0 0 1rem; text-align: center; font-weight: 600; }
 .card {
   padding: 1.5rem;
@@ -87,6 +97,9 @@ form + form, #passkey_error { margin-top: 0.75rem; }
 summary { cursor: pointer; padding: 0.25rem 0; font-size: 0.875rem; text-decoration: underline; text-underline-offset: 0.2em; }
 details { margin: 0 0 1rem; }
 details p, details ul { margin: 0.375rem 0 0; color: var(--muted-foreground); font-size: 0.875rem; }
+details.disconnect { margin: 0.5rem 0 0; }
+.disconnect:not([open]) summary span:nth-child(2), .disconnect[open] summary span:first-child { display: none; }
+.disconnect form { margin-top: 0.75rem; }
 form + details, #passkey_other + details { margin-top: 1rem; }
 .under { margin: 0.5rem 0 1rem; }
 .under:empty { margin: 0 0 1rem; }

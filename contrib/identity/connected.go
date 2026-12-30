@@ -125,8 +125,13 @@ func (m *Identity) grantsOf(ctx context.Context, tx pgx.Tx, who z0.Principal) ([
 		}
 		for _, candidate := range batch {
 			a := candidate.app
-			if !m.shows(ctx, tx, who, "oauth_grant", a.ID, "client_id", "audience", "scopes", "consent_kind", "created_at", "oauth_client_id") {
-				continue
+			get := z0.Request{Resource: "oauth_grant", Op: z0.OpGet, Old: map[string]any{"id": a.ID},
+				RequireFields: []string{"client_id", "audience", "scopes", "consent_kind", "created_at", "oauth_client_id"}}
+			if err := m.askIn(ctx, tx, get, who); err != nil {
+				if errors.Is(err, z0.ErrForbidden) {
+					continue
+				}
+				return nil, false, err // an incomplete read must never look like an empty list
 			}
 			if len(out) == maxApps {
 				return out, true, nil
@@ -205,13 +210,6 @@ func endGrants(tx z0.Tx, conds ...z0.Filter) (int, error) {
 	return tx.DeleteWhere("oauth_grant", conds...)
 }
 
-// mayManage is the question about the person's own grants (the connected applications): may who list them (op list, no grant) or end this one
-// (op delete, the grant as stored)? The rows of oauth_grant answer, with the closed reading: a refusal and an error both answer no. An
-// application with no rule for the grants is closed. It must be asked from the goroutine of the request, whose context is the application's.
-func (m *Identity) mayManage(ctx context.Context, who z0.Principal, op z0.Op, grant map[string]any) bool {
-	return m.permits(ctx, z0.Request{Resource: "oauth_grant", Op: op, Old: grant}, who, "a person's grants")
-}
-
 // permits puts req to the rows (m.allowed): true for an allow, false for a refusal and for an error, which is logged.
 func (m *Identity) permits(ctx context.Context, req z0.Request, who z0.Principal, what string) bool {
 	return answered(m.allowed(ctx, req, who), what)
@@ -236,21 +234,22 @@ func answered(err error, what string) bool {
 // takes no return, and the setting up ends on this page again.
 type accountPage struct {
 	connections
-	CSRF, Email   string
-	Factor        bool // a second factor is on: the person has recovery codes, or can make some
-	Authenticator bool // it is, or one of them is, the authenticator
-	CodesLeft     int
-	SetsUp        bool
-	PasswordHref  string
-	Apps          []app
-	MoreApps      bool
-	AppsShut      bool // the rows do not let the person see them
-	Sessions      []sessionView
-	Notice        string
-	Passkeys      []passkeyView
-	PasskeysShut  bool   // as AppsShut
-	Makes         bool   // a passkey can be made at these pages ([Identity.passkeysHere])
-	Accepted      string // what the browser may tell the password manager ([acceptedPasskeys]), "" for nothing
+	CSRF, Email     string
+	Factor          bool // a second factor is on: the person has recovery codes, or can make some
+	Authenticator   bool // it is, or one of them is, the authenticator
+	CodesLeft       int
+	SetsUp          bool
+	PasswordHref    string
+	Apps            []app
+	MoreApps        bool
+	AppsShut        bool // the rows do not let the person see them
+	AppsUnavailable bool // the question could not be answered
+	Sessions        []sessionView
+	Notice          string
+	Passkeys        []passkeyView
+	PasskeysShut    bool   // as AppsShut
+	Makes           bool   // a passkey can be made at these pages ([Identity.passkeysHere])
+	Accepted        string // what the browser may tell the password manager ([acceptedPasskeys]), "" for nothing
 }
 
 // accountNotices are what the account says of what was just done, by the parameter notice.
@@ -329,7 +328,9 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 	who := m.who(bs)
 	// the rows of oauth_grant say who sees the apps. A person they refuse still has a password and a second factor to look after (the row may be the one
 	// that asks for the factor), so the page leaves the apps out; to another kind it stays closed whole
-	shut := !m.mayManage(ctx, who, z0.OpList, nil)
+	list := z0.Request{Resource: "oauth_grant", Op: z0.OpList}
+	listErr := m.allowed(ctx, list, who)
+	shut := !answered(listErr, "a person's grants")
 	if shut && who.Kind != z0.KindPerson {
 		m.errorPage(w, http.StatusForbidden, "the rules of this application do not let you see your connected applications")
 		return
@@ -349,7 +350,12 @@ func (m *Identity) accountGet(w http.ResponseWriter, r *http.Request) {
 		if pg.connections, e = m.connectionsOf(ctx, tx, who); e != nil {
 			return e
 		}
-		pg.AppsShut = shut || !m.permitsIn(ctx, tx, z0.Request{Resource: "oauth_grant", Op: z0.OpList}, who, "a person's grants")
+		check := listErr
+		if !shut {
+			check = m.askIn(ctx, tx, list, who)
+			pg.AppsShut = !answered(check, "a person's grants")
+		}
+		pg.AppsUnavailable = check != nil && !errors.Is(check, z0.ErrForbidden)
 		if !pg.AppsShut {
 			if pg.Apps, pg.MoreApps, e = m.grantsOf(ctx, tx, who); e != nil {
 				return e

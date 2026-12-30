@@ -601,7 +601,7 @@ func TestARaisedKindAsksAboutTheEarlierScopesToo(t *testing.T) {
 		return kind, scopes
 	}
 	id := start() // a refusal keeps the grant as it was
-	a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"deny"}})
+	a.do("POST", "/consent", a.consentForm(id, "deny"))
 	if k, s := grantNow(); k != "service" || s != "notes:read notes:write" {
 		t.Errorf("a refusal changed the grant: %s %q", k, s)
 	}

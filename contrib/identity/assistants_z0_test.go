@@ -192,7 +192,7 @@ func TestSharedAssistantConsent(t *testing.T) {
 			t.Error("wrong consent comparison for", user, scope)
 		}
 		if deny {
-			no := b.form(t, "/consent", url.Values{"request": {request}, "decision": {"deny"}})
+			no := b.form(t, "/consent", url.Values{"request": {request}, "decision": {"deny"}, "mark": {one(t, consentMark, page.body)}})
 			if !strings.Contains(no.to, "access_denied") {
 				t.Fatalf("decline %d", no.code)
 			}

@@ -85,7 +85,7 @@ func TestAConsentSubmitWithNoKindFieldShowsThePageAgain(t *testing.T) {
 	if page := a.do("GET", w.Header().Get("Location"), nil); page.Code != http.StatusOK || a.kind == "" {
 		t.Fatalf("the page names no kind: %d %s", page.Code, page.Body.String())
 	}
-	for _, field := range []string{"kind", "mark"} { // (the client never changed: its mark is "", which is not the same as none)
+	for _, field := range []string{"kind", "mark"} {
 		form := a.consentForm(id, "approve")
 		form.Del(field)
 		if again := a.do("POST", "/consent", form); again.Code != http.StatusOK || !strings.Contains(again.Body.String(), "deny_button") {
@@ -174,5 +174,42 @@ func TestAConsentStoresNoScopeTheClientLostSinceTheRequest(t *testing.T) {
 	}
 	if n := countWhere(t, pool, "oauth_grants", "client_id = $1 AND revoked_at IS NULL AND scopes = 'notes:read'", c.id); n != 1 {
 		t.Errorf("%d grants with notes:read alone", n)
+	}
+}
+
+// Two tabs share the cookies, but only the form that showed the current account can answer the request.
+func TestConsentFollowsTheAccountThatSawThePage(t *testing.T) {
+	t.Parallel()
+	for _, decision := range []string{"approve", "deny"} {
+		t.Run(decision, func(t *testing.T) {
+			m, pool, _ := pm(t)
+			signed(t, m, "ann@example.com", goodPassword, true)
+			bob := signed(t, m, "bob@example.com", goodPassword, true)
+			c := newClient(t, pool, nil)
+			a := newAgent(t, m)
+			_, chal := pkce()
+			id := reqID(a.do("GET", authz(c, chal), nil))
+			w := a.login(id, "ann@example.com", goodPassword)
+			page := a.do("GET", w.Header().Get("Location"), nil)
+			if page.Code != http.StatusOK || !strings.Contains(page.Body.String(), "ann@example.com") {
+				t.Fatal("the first page must name Ann")
+			}
+			old := a.consentForm(id, decision)
+			other := reqID(a.do("GET", authz(c, chal, "prompt", "login"), nil))
+			if w = a.login(other, "bob@example.com", goodPassword); w.Code != http.StatusSeeOther {
+				t.Fatalf("login in the other tab: %d", w.Code)
+			}
+			again := a.do("POST", "/consent", old)
+			if again.Code != http.StatusOK || !strings.Contains(again.Body.String(), "bob@example.com") || strings.Contains(again.Body.String(), "ann@example.com") || a.mark == old.Get("mark") {
+				t.Fatalf("a stale %s must show Bob a new decision, got %d", decision, again.Code)
+			}
+			if countWhere(t, pool, "oauth_grants", "client_id = $1", c.id) != 0 {
+				t.Fatal("an old form wrote a grant")
+			}
+			done := a.do("POST", "/consent", a.consentForm(id, "approve"))
+			if !strings.Contains(done.Header().Get("Location"), "code=") || countWhere(t, pool, "oauth_grants", "client_id = $1 AND actor_id = $2", c.id, bob) != 1 {
+				t.Fatal("Bob's own decision did not grant access")
+			}
+		})
 	}
 }

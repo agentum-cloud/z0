@@ -60,24 +60,27 @@
 <p id="message">This was done already: the button was pressed twice, or the answer did not reach you. If you have not seen your recovery codes, make new ones: on the page of your account, press “Make new recovery codes”.</p>
 <p><a class="button" id="account_link" href="{{.}}">Go to your account</a></p>{{template "foot"}}{{end}}
 
-{{define "consent"}}{{template "head" "Allow access"}}<body><main><p class="app">{{app}}</p><div class="card"><h1>Allow access?</h1>
-<p>You are signed in as <bdi>{{.Email}}</bdi>.</p>
+{{define "consent"}}{{template "head" "Allow access"}}<body><main class="consent"><p class="app">{{app}}</p><div class="card"><h1>Allow access?</h1>
+{{with .Notice}}<p class="note" role="status">{{.}}</p>{{end}}
+<p class="signed-in">You are signed in as <bdi>{{.Email}}</bdi>.</p>
 {{if .SelfRegistered}}<p id="client_host">{{if .Host}}The application at <b>{{.Host}}</b>{{else}}An application{{end}} asks to {{.Acts}}.</p>
 <p id="self_registered" class="note">This application registered itself with this service: nobody has checked who made it.</p>{{else}}<p><b>{{.Client}}</b> asks to {{.Acts}}.</p>
 <p id="added_here" class="muted">Whoever runs {{app}} added this application.</p>{{end}}{{if .LocalOnly}}
 <p id="local_only" class="note">Another program on this device could pose as this one. Allow it only if you expected this page now. Never send anybody the address you come to after Allow.</p>{{end}}{{if .SelfRegistered}}
 <p id="client_name">It calls itself <i>{{.Client}}</i>.</p>{{end}}
+<h2>Requested access</h2>
+<p class="audience">For {{range .Audience}}<code>{{.}}</code> {{end}}</p>
 {{if .Held}}<p>Already granted for this address <strong>{{.Held}}</strong></p><p>Adding <strong>{{or .Adding "no new scopes"}}</strong>. These scopes are shared by all sessions of this client for your account at this address. Existing tokens keep their own limits. Declining keeps your earlier consent.</p>{{end}}
-<p>It asks for:</p><ul id="asks">{{range .Scopes}}<li>{{.}}</li>{{end}}</ul>{{with .Limit}}
+<ul id="asks">{{range .Scopes}}<li>{{.}}</li>{{end}}</ul>{{with .Limit}}
 <p id="limit">{{.}}</p>{{end}}{{if .Reaches}}
 <p id="reaches">The rules of {{app}} decide each request. They can allow an assistant more or less than you, including access to work by others.</p>{{end}}
 <details id="exact"><summary>The exact names</summary><ul>{{range $i, $names := .Names}}<li>{{index $.Scopes $i}}: <code>{{$names}}</code></li>{{end}}</ul></details>
-<p>For: {{range .Audience}}<code>{{.}}</code> {{end}}</p>
-<p id="redirect_host">When you decide, you are sent to <code>{{.RedirectHost}}</code>.</p>
+<h2>After you decide</h2>
+<p id="redirect_host">You return to <code>{{.RedirectHost}}</code>.</p>
 <p id="lifetime" class="muted">{{.Lifetime}}</p>
 <form method="post" action="/consent"><input type="hidden" name="request" value="{{.Request}}"><input type="hidden" name="csrf" value="{{.CSRF}}"><input type="hidden" name="kind" value="{{.Kind}}"><input type="hidden" name="mark" value="{{.Mark}}">
-<button id="submit_button" name="decision" value="approve" type="submit">Allow</button>
-<button id="deny_button" class="second" name="decision" value="deny" type="submit">Deny</button></form>
+<div class="decide"><button id="submit_button" name="decision" value="approve" type="submit">Allow</button>
+<button id="deny_button" class="second" name="decision" value="deny" type="submit">Deny</button></div></form>
 <form class="end" method="post" action="/logout"><input type="hidden" name="csrf" value="{{.CSRF}}"><button id="logout_button" class="text" type="submit">Sign out</button></form>{{template "foot"}}{{end}}
 
 {{define "account"}}{{template "head" "Your account"}}<body><main class="wide"><p class="app">{{app}}</p><div class="card"><h1>Your account</h1>
@@ -103,11 +106,14 @@
 {{if .Codex}}<p>Codex</p><code tabindex="0">{{.Codex}}</code>{{end}}</details>
 {{else}}{{if .ClientsShut}}<p>You cannot view setup instructions. Ask an owner for help connecting your assistant.</p>{{else if not .NewClient}}<p>No setup instructions are available for this account. Ask an owner.</p>{{end}}{{end}}
 {{if .NewClient}}<p>{{with home}}<a href="{{.}}/oauth_clients/new">New app</a>{{else}}Use New app{{end}} and choose “An assistant”.</p>{{end}}
-<h2>Connected apps</h2><p>These are the scopes you granted. Each token may have fewer. The rules check each request and can treat assistants differently from you.</p>{{if .AppsShut}}<p id="apps_shut" class="muted">The rules of {{app}} do not show you these now.</p>{{else if .MoreApps}}<p id="more_apps" class="note">Only your most recent connections are shown. Older connections may still have access.</p>{{else if not .Apps}}<p id="no_apps" class="muted">No connected apps are visible to you.</p>{{end}}<ul id="apps" class="rows" role="list">
-{{range .Apps}}<li><div><b>{{or .Name .ClientID}}</b>{{if .Unknown}} <span class="muted">(nobody has checked who made it)</span>{{end}}
+<h2>Connected apps</h2><p>These are the scopes you granted. Each token may have fewer. The rules check each request and can treat assistants differently from you.</p>{{if .AppsUnavailable}}<p id="apps_unavailable" class="note">Connected apps could not be loaded. Try again later.</p>{{else if .AppsShut}}<p id="apps_shut" class="muted">The rules of {{app}} do not show you these now.</p>{{else if .MoreApps}}<p id="more_apps" class="note">Only your most recent connections are shown. Older connections may still have access.</p>{{else if not .Apps}}<p id="no_apps" class="muted">No connected apps are visible to you.</p>{{end}}<ul id="apps" class="rows" role="list">
+{{range .Apps}}<li><div>{{if .Name}}<b><bdi>{{.Name}}</bdi></b>{{else}}<b>Application name unavailable</b>{{end}}{{if .Unknown}} <span class="muted">(nobody has checked who made it)</span>{{end}}
 <p>Client <code>{{.ClientID}}</code> · {{if eq .Resource $.Endpoint}}MCP{{else}}API{{end}} · Active consent. Disconnecting, changing your password or resetting your factors ends it.</p><p class="muted">Scopes{{if .Assistant}} of your assistant{{end}} · {{.May}} at <code>{{.Resource}}</code>. You allowed it on {{template "day" .GrantedAt}}. Last issue or refresh {{with .LastUsedAt}}{{template "moment" .}}{{else}}unknown{{end}}.</p>
-<p>Disconnect ends access on the next request for all sessions of this client at this address, including other installations.</p></div>{{if .CanEnd}}
-<form method="post" action="/account/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit" aria-label="Disconnect {{or .Name .ClientID}} at {{.Resource}}">Disconnect</button></form>{{end}}</li>
+{{if .CanEnd}}<details class="disconnect">
+<summary><span>Review disconnection</span><span>Cancel</span> · <bdi>{{or .Name .ClientID}}</bdi> at <code>{{.Resource}}</code></summary>
+<p>Disconnecting ends access on the next request for all sessions of this client at this address, including other installations. Access at other addresses stays the same.</p>
+<form method="post" action="/account/revoke"><input type="hidden" name="csrf" value="{{$.CSRF}}"><input type="hidden" name="id" value="{{.ID}}"><button class="second" type="submit" aria-label="Disconnect {{or .Name .ClientID}} at {{.Resource}}">Disconnect</button></form>
+</details>{{end}}</div></li>
 {{end}}</ul>
 <h2>Your keys</h2>
 <p>Each key is separate. Deleting it ends access for every copy on the next request.</p>

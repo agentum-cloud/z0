@@ -5,6 +5,7 @@ package identity
 
 import (
 	"context"
+	"errors"
 	"net/http"
 	"strings"
 	"testing"
@@ -152,7 +153,7 @@ func TestThePageHasNoClientNameWhenOnlyTheHandlerMayGetIt(t *testing.T) {
 	if n := countWhere(t, pool, "oauth_grants", "oauth_client_id IS NOT NULL"); n != 1 { // else the test would pass for want of an edge
 		t.Fatalf("%d grants with an edge, want 1", n)
 	}
-	if page := a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, c.id) {
+	if page := a.do("GET", "/account", nil).Body.String(); strings.Contains(page, "Zebra Tool") || !strings.Contains(page, "Application name unavailable") || !strings.Contains(page, c.id) {
 		t.Errorf("the page names the client a person may not get, or shows no client id:\n%s", page)
 	}
 }
@@ -205,5 +206,38 @@ func TestConnectedAppsApplyVisibilityBeforeThePageLimit(t *testing.T) {
 	page = a.do("GET", "/account", nil).Body.String()
 	if !strings.Contains(page, `id="more_apps"`) || strings.Count(page, "action=\"/account/revoke\"") != maxApps {
 		t.Error("the page must mark a truncated list of visible grants")
+	}
+}
+
+func TestConnectedAppsFailingToReadGrantsIsNotAnEmptyList(t *testing.T) {
+	t.Parallel()
+	m, pool, _ := pm(t)
+	signed(t, m, "ann@example.com", goodPassword, true)
+	c := newClient(t, pool, nil)
+	a := browse(t, m)
+	_, chal := pkce()
+	if code, w := a.code(c, "ann@example.com", chal); code == "" {
+		t.Fatalf("no code: %d", w.Code)
+	}
+	allowed := m.allowed
+	for _, op := range []z0.Op{z0.OpList, z0.OpGet} {
+		m.allowed = func(ctx context.Context, req z0.Request, p z0.Principal) error {
+			if req.Resource == "oauth_grant" && req.Op == op {
+				return errors.New("grant read failed")
+			}
+			return allowed(ctx, req, p)
+		}
+		m.alsoIn()
+		w := a.do("GET", "/account", nil)
+		page := w.Body.String()
+		if strings.Contains(page, `id="no_apps"`) || strings.Contains(page, "grant read failed") || strings.Contains(page, `action="/account/revoke"`) {
+			t.Errorf("unexpected account contents for a failed %s", op)
+		}
+		if op == z0.OpList && (w.Code != http.StatusOK || !strings.Contains(page, `id="apps_unavailable"`) || !strings.Contains(page, `id="sessions"`)) {
+			t.Error("a failed list check must leave the rest of the account available")
+		}
+		if op == z0.OpGet && w.Code != http.StatusServiceUnavailable {
+			t.Errorf("a failed grant lookup: %d", w.Code)
+		}
 	}
 }

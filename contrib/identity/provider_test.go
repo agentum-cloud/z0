@@ -672,7 +672,7 @@ func TestConsentIsAskedForEveryGrantAndAClientNameIsEscaped(t *testing.T) {
 	}
 	exec(t, pool, `UPDATE token SET principal_kind = 'person' WHERE kind = 'browser'`)
 	// deny redirects an error with the state; approve gives the grant of the user for the client
-	w = a.do("POST", "/consent", url.Values{"request": {id}, "csrf": {a.cookies[cookieCSRF]}, "decision": {"deny"}})
+	w = a.do("POST", "/consent", a.consentForm(id, "deny"))
 	if loc := w.Header().Get("Location"); !strings.Contains(loc, "error=access_denied") || !strings.Contains(loc, "state=st-1") || !strings.Contains(loc, "iss=") {
 		t.Errorf("deny: %d %s", w.Code, loc)
 	}
