@@ -12,7 +12,7 @@ import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { type Doc, type Failure, type Result, ForeignHrefError } from '@agentum-cloud/z0-sdk'
-import { type Order, change, connect, explain, line, orderLines, orderNumber } from './client.js'
+import { type Order, change, connect, connectBrowser, explain, line, orderLines, orderNumber } from './client.js'
 
 interface Exchange {
   readonly request: { readonly method: string; readonly path: string; readonly headers: Record<string, string>; readonly body?: unknown }
@@ -127,6 +127,74 @@ async function serve(t: TestContext, answer: RequestListener) {
   t.after(() => server.close())
   return { seen, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}` }
 }
+
+test('a browser session uses its prefix exactly once and both clients preserve the sign-in outcome', async () => {
+  const prefix = '/workspace/app/api'
+  const base = 'https://orders.test' + prefix
+  const challenge = 'Bearer error="insufficient_user_authentication", acr_values="mfa", max_age="0"'
+  let calls = 0
+  let signIns = 0
+  const { z0, api } = connectBrowser(base, () => { signIns++ }, async (input, init) => {
+    const request = new Request(input, init)
+    assert.equal(request.url, base + RECORD)
+    assert.equal(request.credentials, 'same-origin')
+    assert.equal(request.redirect, 'manual')
+    assert.equal(request.headers.has('Authorization'), false)
+    calls++
+    if (calls <= 2) return new Response(null, { status: 401, headers: { 'WWW-Authenticate': challenge } })
+    const { body, status, headers } = exchange('no-token').response
+    return new Response(JSON.stringify(body), { status, headers })
+  })
+  const read = () => api.GET('/orders/{id}', { params: { path: { id: order.id } } })
+  const step = refused(await z0.get(prefix + RECORD))
+  assert.equal(step.kind, 'step-up')
+  assert.equal(explain(step), 'sign in again · mfa · maximum age 0 seconds')
+  const typed = await read()
+  assert.equal(typed.response.headers.get('WWW-Authenticate'), challenge)
+  assert.equal(typed.error?.code, 'unreadable')
+  assert.equal(signIns, 0)
+  assert.equal(refused(await z0.get(RECORD)).kind, 'unauthorized')
+  assert.equal(signIns, 1)
+  assert.equal((await read()).response.status, 401)
+  assert.equal(signIns, 2)
+  assert.equal(calls, 4)
+})
+
+test('two simultaneous sessions keep their API tokens separate under a prefix', async (t) => {
+  const prefix = '/workspace/api'
+  const server = await serve(t, (request, response) => {
+    assert.equal(request.url, prefix + RECORD)
+    assert.equal(request.headers.cookie, undefined)
+    const { status, headers, body } = exchange('record').response
+    response.writeHead(status, headers).end(JSON.stringify({ ...body as object, number: request.headers.authorization === 'Bearer first' ? 'A' : 'B' }))
+  })
+  const session = (token: string) => connect(server.url + prefix, token, (input, init) => {
+    assert.ok(input instanceof Request)
+    assert.equal(input.credentials, 'omit')
+    assert.equal(input.headers.get('Authorization'), 'Bearer ' + token)
+    return fetch(input, init)
+  })
+  const first = session('first')
+  const second = session('second')
+  const number = async (client: typeof first) => {
+    const result = await client.z0.get<Order>(RECORD)
+    assert.ok(result.ok)
+    return result.data.number
+  }
+  assert.deepEqual(await Promise.all([number(first), orderNumber(second.api, order.id), number(second), orderNumber(first.api, order.id)]), ['A', 'B', 'B', 'A'])
+  assert.equal(server.seen.length, 4)
+})
+
+test('a lost response to an unkeyed control never causes a second submission', async () => {
+  let sent = 0
+  const client = connect('https://orders.test/api', TOKEN, async () => {
+    sent++
+    throw new TypeError('lost response')
+  })
+  const patch = { method: 'PATCH', href: RECORD, type: 'application/merge-patch+json', idempotent: false } as const
+  await assert.rejects(change(client.z0, { ...order, _controls: { patch } }, { total: 2 }), /lost response/)
+  assert.equal(sent, 1)
+})
 
 test('a client that holds a token, against a server', async (t) => {
   const elsewhere = await serve(t, (_request, response) => response.end('{"_links":{}}'))

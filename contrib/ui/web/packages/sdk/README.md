@@ -77,7 +77,7 @@ export function connect(baseUrl: string, token: string, send: typeof fetch = fet
   const transport = createTransport({
     baseUrl, // absolute in Node: https://shop.example.com/api
     fetch: (input, init) => {
-      const request = new Request(input, init)
+      const request = new Request(input, { ...init, credentials: 'omit' })
       request.headers.set('Authorization', `Bearer ${token}`)
       return send(request)
     },
@@ -86,8 +86,20 @@ export function connect(baseUrl: string, token: string, send: typeof fetch = fet
 }
 ```
 
-The token goes to `baseUrl` and nowhere else: a link to another place is refused before any request, and a redirect is not followed. In a
-browser, leave `fetch` out: the session cookie of the same origin is sent.
+Create a client for each signed-in session. Pass that session's API access token to `connect`. Keep it out of shared process state.
+The example omits cookies and follows no redirects. Use a trusted absolute API URL for `baseUrl`.
+
+### Connect with a browser session
+
+Use the app's actual API prefix, for example `/workspace/app/api`. The browser sends the same-origin session cookie.
+The callback can offer sign-in. A request for a stronger or more recent sign-in comes back to the caller as a step-up.
+
+```ts
+export function connectBrowser(baseUrl: string, onUnauthorized: () => void, send: typeof fetch = fetch) {
+  const transport = createTransport({ baseUrl, fetch: send })
+  return { z0: createHypermedia(transport, { onUnauthorized }), api: createApiClient<paths>(transport, { onUnauthorized }) }
+}
+```
 
 ### Read
 
@@ -110,8 +122,8 @@ export function line(order: Order): string {
 
 ### Write
 
-A record lists the changes it allows in `_controls`. A draft is one intended change. When the answer is lost, send the same draft again: the
-service writes once, and the second answer has `replayed: true`.
+A record lists the changes it allows in `_controls`. A draft is one intended change. This example retries a lost answer once with the
+same draft only for a control that accepts an idempotency key. For a control without a key, check the record before deciding what to do.
 
 ```ts
 export async function change(z0: Hypermedia, order: Doc<Order>, values: components['schemas']['order_patch']): Promise<Result<Doc<Order> | undefined>> {
@@ -122,7 +134,7 @@ export async function change(z0: Hypermedia, order: Doc<Order>, values: componen
   try {
     return await send()
   } catch (error) {
-    if (!(error instanceof TypeError)) throw error // `fetch` throws a TypeError when the network fails
+    if (!(error instanceof TypeError) || patch.idempotent === false) throw error // `fetch` throws a TypeError when the network fails
     return await send()
   }
 }
@@ -138,9 +150,9 @@ export function explain(failure: Failure): string {
     case 'conflict': // 412
       return 'the record changed since it was read: read it again and change what you read'
     case 'step-up': // 401, the login is too old or too weak
-      return failure.maxAge === undefined ? 'sign in again' : `sign in again: the login must be at most ${failure.maxAge} seconds old`
+      return ['sign in again', failure.acrValues, failure.maxAge === undefined ? '' : `maximum age ${failure.maxAge} seconds`].filter(Boolean).join(' · ')
     case 'unauthorized': // any other 401, or a sign-in page in front of the service
-      return 'the token is missing, wrong or expired'
+      return 'check your sign-in and verify any pending change before trying again'
     case 'problem': // everything else: branch on the code
       return [failure.problem.code, failure.problem.detail ?? failure.problem.title, ...failure.fields.keys()].join(' ')
   }
