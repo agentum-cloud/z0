@@ -836,6 +836,7 @@
   "try.back": "Back",
   "try.not": "“{name}” cannot be tried here",
   "try.may-not": "You may not try this rule.",
+  "try.no-rule": "There is no rule for these records that you may read, so there is nothing to try.",
   "try.none": "There is no version that you may read, so there is nothing to try.",
   "try.change": "Your change",
   "try.what": "What is tried",

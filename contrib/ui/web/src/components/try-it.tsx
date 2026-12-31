@@ -3,11 +3,12 @@
 
 // The ways to the page on which a rule is tried (views/trial.tsx): from the rule, one of its versions, the change of it, and a record.
 import { FlaskConical } from 'lucide-react'
+import { use } from 'react'
 import { t } from '../i18n'
-import { isTold, textOf } from '../logic/fields'
-import { useLoad } from '../logic/load'
-import { RULES, RULE_VERSIONS, pathsOf } from '../logic/rule-read'
-import { type Doc, type Hypermedia, isWrite } from '../sdk'
+import { MeContext } from '../logic/actors'
+import { FactsContext, resourceAt } from '../logic/facts'
+import { RULES } from '../logic/rule-read'
+import { type Doc, isWrite } from '../sdk'
 import { Link } from './link'
 import { Button } from './ui/button'
 
@@ -37,20 +38,13 @@ export const TryIt = ({ to, onLeave, label = t('try.button') }: { to: string; /*
   </Button>
 )
 
-/** The rule of the records of a list, none where this person may not read the version in force. The path is that of the rules, with that of the list behind a `#`. */
-async function readRuleOf(hm: Hypermedia, address: string, signal: AbortSignal) {
-  const [path = '', list = ''] = address.split('#')
-  const resource = [...(await pathsOf(hm).get())].find(([, one]) => one === list)?.[0]
-  const read = await hm.list(`${path}?${new URLSearchParams({ resource: resource ?? '', limit: '1' }).toString()}`, { pages: 1, signal })
-  const [rule] = read.ok ? read.data.items : []
-  if (!read.ok || rule === undefined || !mayTry(rule)) return read
-  const version = await hm.get(`${RULE_VERSIONS}/${encodeURIComponent(textOf(rule, 'active_version_id'))}`, { signal })
-  return version.ok && isTold(version.data, 'table') ? read : { ...read, data: { ...read.data, items: [] } }
-}
+/** The page on which the rule of a resource is tried on one of its records: which rule that is, and whether there is one to try, is found there. */
+const trialOnRecord = (resource: string, record: string): string => `${RULES}/try?${new URLSearchParams({ resource, record }).toString()}`
 
-/** The way from a record, for whoever may try the rule of it. */
+/** The way from a record of the list at `list`, for whoever has the list of the rules. It asks the service nothing. */
 export function TryOnRecord({ list, id }: { list: string; id: string }) {
-  const loaded = useLoad(`${RULES}#${list}`, readRuleOf)
-  const [rule] = loaded.state === 'ready' ? loaded.data.items : []
-  return rule === undefined || textOf(rule, 'resource') === '' || !mayTry(rule) ? null : <TryIt to={trialOfRule(textOf(rule, 'id'), { record: id })} label={t('try.record-button')} />
+  const facts = use(FactsContext)
+  const { lists } = use(MeContext)
+  const resource = resourceAt(facts, list)
+  return resource === undefined || !lists.has(RULES) ? null : <TryIt to={trialOnRecord(resource, id)} label={t('try.record-button')} />
 }

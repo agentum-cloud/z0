@@ -31,7 +31,7 @@ export interface Facts {
   readonly closed: readonly Own[]
   readonly shut: readonly Own[]
   /** What the menu calls a list and one record of it, by the resource: what this person is told of, the system's too. */
-  readonly called: ReadonlyMap<string, { readonly label: string; readonly one: string }>
+  readonly called: ReadonlyMap<string, { readonly path: string; readonly label: string; readonly one: string }>
 }
 
 /** Where the documents of a release are: each page as it was when that was made. */
@@ -42,6 +42,9 @@ export const FactsContext = createContext(EMPTY_FACTS)
 
 /** Every resource of the app's own that this person is told of. */
 export const allOf = ({ own, closed, shut }: Facts): readonly Own[] => [...own, ...closed, ...shut]
+
+/** The resource whose list has this path, as far as this person is told of it. */
+export const resourceAt = ({ called }: Facts, path: string): string | undefined => [...called].find(([, link]) => link.path === path)?.[0]
 
 /** The list of a resource nobody may use yet, for whoever may open it. */
 export const closedAt = ({ closed }: Facts, path: string): Own | undefined => closed.find((one) => one.path === path)

@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { ChevronRight, FileQuestion, Pencil, Trash2 } from 'lucide-react'
-import { type ReactNode, use, useMemo, useSyncExternalStore } from 'react'
+import { type ReactNode, useMemo, useSyncExternalStore } from 'react'
 import { IdentitySummary } from '../components/identity-summary'
 import { RecordActions } from '../components/actions'
 import { FieldValue } from '../components/field-value'
@@ -23,7 +23,6 @@ import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { useIsMobile } from '../lib/use-mobile'
 import { actionsOf, editOf, isDeleted } from '../logic/actions'
-import { MeContext } from '../logic/actors'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { type Entry, fieldLabel, isJSON, recordSections, sectionsOf, textOf, textOfName } from '../logic/fields'
@@ -31,7 +30,6 @@ import { useLoad } from '../logic/load'
 import { type Labels, deletedKey, nameOfRecord, saidOf } from '../logic/names'
 import { useRefLabels } from '../logic/refs'
 import { relatedOf } from '../logic/related'
-import { RULES } from '../logic/rule-read'
 import { useTitle } from '../logic/title'
 import type { Doc, FieldDoc, Hypermedia } from '../sdk'
 
@@ -142,7 +140,7 @@ function Details({ doc, path, level }: { doc: Doc; path: string; level: 1 | 2 })
               </Link>
             </Button>
           )}
-          {!isDeleted(doc) && level === 1 && <TryAs doc={doc} path={path} />}
+          {!isDeleted(doc) && level === 1 && <TryOnRecord list={path.slice(0, path.lastIndexOf('/'))} id={textOf(doc, 'id')} />}
           {!phone && <RecordActions target={target} bar={false} />}
         </div>
       </div>
@@ -170,9 +168,6 @@ function Details({ doc, path, level }: { doc: Doc; path: string; level: 1 | 2 })
     </article>
   )
 }
-
-/** The way to try the rule on this record as somebody else, for whoever may read the rules. */
-const TryAs = ({ path, doc }: { path: string; doc: Doc }) => (use(MeContext).lists.has(RULES) ? <TryOnRecord list={path.slice(0, path.lastIndexOf('/'))} id={textOf(doc, 'id')} /> : null)
 
 /** The place of a record that was there and is not any more. */
 export function Gone({ plural, title }: { plural: string; title: string }) {

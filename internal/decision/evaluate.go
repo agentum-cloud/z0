@@ -773,7 +773,11 @@ func (e *evaluation) only(rows []int) {
 
 // hides is the refusal of a trial that would read what the caller may not: at is the condition in the table, or the member of the body.
 func (e *evaluation) hides(at, code, detail string) error {
-	return &model.Answer{Status: http.StatusUnprocessableEntity, Code: code, Detail: detail, Members: map[string]any{"field": at}}
+	members := map[string]any{"field": at}
+	if e.read && e.vid != "" { // the version that has the place
+		members["version_id"] = e.vid
+	}
+	return &model.Answer{Status: http.StatusUnprocessableEntity, Code: code, Detail: detail, Members: members}
 }
 
 // untold is err, a refusal that says what the table reads, as whoever may not read the table is told of it: that it cannot be computed for them, and not why.

@@ -21,7 +21,7 @@ interface Views {
   /** The page of a new one, in place of the form. */
   readonly fresh?: ComponentType<{ plural: string; title: string; one: string }>
   /** The page on which one of them is tried, with nothing written. */
-  readonly trial?: ComponentType<{ id: string }>
+  readonly trial?: ComponentType<{ id?: string }>
   /** The list a person comes to its records from, when it is not its own: the versions of a rule stand on the page of the rule. */
   readonly under?: string
   /**

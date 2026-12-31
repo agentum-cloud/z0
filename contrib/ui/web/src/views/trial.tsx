@@ -27,20 +27,42 @@ import { MeContext, who } from '../logic/actors'
 import { useCatalogue, useResource } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, keepTrial, ruleDraftOf, trialOf } from '../logic/drafts'
-import { FactsContext, oneOf, titleOfRule } from '../logic/facts'
+import { FactsContext, oneOf, titleOf, titleOfRule } from '../logic/facts'
 import { fieldLabel, hasMember, isTold, member, spaced, textOf, words } from '../logic/fields'
 import type { Slot } from '../logic/form'
 import { useLoad } from '../logic/load'
 import { displayValue, nameOfRecord } from '../logic/names'
 import { literalAt, sameTable } from '../logic/rule-edit'
 import { type EditRead, RULES, RULE_VERSIONS, editOfRule, readEdit } from '../logic/rule-read'
-import { CAME, HOWS, MAKERS, NO_ASKS, QUESTIONS, type Asks, type Said, type Table, type Tried, actionsIn, beginningOf, findsNone, givenIn, goesWithout, isWhole, onRecord, questionsIn, saidIn, sendsOf, slotFor, tryOut, turned, wrongIn } from '../logic/trial'
+import { CAME, HOWS, MAKERS, NO_ASKS, QUESTIONS, type Asks, type Said, type Table, type Tried, actionsIn, beginningOf, findsNone, givenIn, goesWithout, isNamedIn, isWhole, onRecord, questionsIn, saidIn, sendsOf, slotFor, tryOut, turned, wrongIn } from '../logic/trial'
 import { type Terms, actionWords, conditionWords, isObject, plain, rowsIn } from '../logic/words'
 import { useLocation } from '../router'
 import { type Control, type Doc, type FieldDoc, type Hypermedia, type PermissionAnswer, type Problem, type ValueAnswer, type WriteMethod, canonicalJson, isWrite, parseJson } from '../sdk'
 import { Loading, Page, titleOfVersion } from './rule'
 
-export function TrialView({ id }: { id: string }) {
+/** The page of a trial: of a rule, or of the rule of the resource that the address names. */
+export function TrialView({ id }: { id?: string }) {
+  const resource = new URLSearchParams(useLocation().split('?')[1]).get('resource') ?? ''
+  return id === undefined ? <OfResource resource={resource} /> : <OfRule id={id} />
+}
+
+const readRulesOf = (hm: Hypermedia, path: string, signal: AbortSignal) => hm.list(path, { pages: 1, signal })
+
+function OfResource({ resource }: { resource: string }) {
+  const facts = use(FactsContext)
+  const loaded = useLoad(`${RULES}?${new URLSearchParams({ resource, limit: '1' }).toString()}`, readRulesOf)
+  if (loaded.state === 'loading') return <Loading />
+  if (loaded.state === 'failed') return <ProblemScreen problem={loaded.problem} again={loaded.again} />
+  const [rule] = resource === '' ? [] : loaded.data.items
+  if (rule !== undefined) return <OfRule key={textOf(rule, 'id')} id={textOf(rule, 'id')} />
+  return (
+    <Notice icon={Lock} title={t('try.not', { name: titleOf(facts, resource) })}>
+      {t('try.no-rule')}
+    </Notice>
+  )
+}
+
+function OfRule({ id }: { id: string }) {
   const query = new URLSearchParams(useLocation().split('?')[1])
   const from = query.get('from') ?? ''
   const loaded = useLoad(`${RULES}/${id}#${from}`, readEdit)
@@ -160,26 +182,31 @@ function Whole({ rule, resource, control, sides, record, ...moving }: WholeProps
 }
 const NO_FIELDS: readonly FieldDoc[] = []
 
-type Asked = Pick<WholeProps, 'control' | 'sides' | 'resource'> & { said: Said; me: string; slots: readonly Slot[]; fields: readonly FieldDoc[] }
+type Asked = Pick<WholeProps, 'control' | 'sides' | 'resource'> & { said: Said; me: string; slots: readonly Slot[]; fields: readonly FieldDoc[]; path: string | undefined }
 type Answers = ReadonlyMap<Side['key'], Tried>
 
 /** How long nothing has to be typed before the service is asked. */
 const PAUSE = 350
 
-/** What each table says of what is chosen now. An answer to what was asked before is none, however late it comes. */
-function useAnswers({ said, me, control, sides, resource, slots, fields }: Asked): Answers | undefined {
+/** What each table says of what is chosen now, and the record as it is while that is asked. An answer to what was asked before is none, however late it comes. */
+function useAnswers({ said, me, control, sides, resource, slots, fields, path }: Asked): { readonly answers: Answers; readonly doc: Doc | undefined } | undefined {
   const hm = useHypermedia()
-  const [done, setDone] = useState<{ readonly key: string; readonly answers: Answers }>()
+  const [done, setDone] = useState<{ readonly key: string; readonly answers: Answers; readonly doc: Doc | undefined }>()
   const whole = resource === undefined ? said.who.trim() !== '' : isWhole(said, slots)
-  /** All of what is asked, as one text. */
-  const key = canonicalJson([said, sides.map(({ asked }) => asked)])
+  /** All of what is asked, as one text, and by which lines it is read. */
+  const key = canonicalJson([said, sides.map(({ asked, version = '' }) => [asked, version])])
+  const readRecord = useEffectEvent(async (signal: AbortSignal): Promise<Doc | undefined> => {
+    if (path === undefined || said.made || said.record === '' || said.action === 'create') return undefined
+    const read = await hm.get(`${path}/${encodeURIComponent(said.record)}`, { signal }).catch(() => undefined)
+    return read?.ok === true ? read.data : undefined
+  })
   const askAll = useEffectEvent((signal: AbortSignal) => Promise.all(sides.map(async ({ key: side, asked, table }) => [side, await tryOut(hm, control, { table: asked, said, me, slots, fields, ...(resource === undefined ? { values: table } : {}) }, signal)] as const)))
   useEffect(() => {
     if (!whole) return undefined
     const going = new AbortController()
     const timer = setTimeout(() => {
-      void askAll(going.signal).then((all) => {
-        if (!going.signal.aborted) setDone({ key, answers: new Map(all) })
+      void Promise.all([askAll(going.signal), readRecord(going.signal)]).then(([all, doc]) => {
+        if (!going.signal.aborted) setDone({ key, answers: new Map(all), doc })
       })
     }, PAUSE)
     return () => {
@@ -187,7 +214,13 @@ function useAnswers({ said, me, control, sides, resource, slots, fields }: Asked
       going.abort()
     }
   }, [whole, key])
-  return done?.key === key ? done.answers : undefined
+  return done?.key === key ? done : undefined
+}
+
+/** The record as it was when the answer was given, and the fields of it that were looked at. */
+interface Looked {
+  readonly doc: Doc
+  readonly fields: readonly FieldDoc[]
 }
 
 const EMPTY: Answers = new Map()
@@ -200,12 +233,12 @@ const allAsks = (answers: Answers): Asks => {
 /** The version that an answer is by. */
 const versionOf = ({ outcome }: Tried): string | undefined => (outcome.state === 'said' ? outcome.answer.version_id : outcome.state === 'refused' ? outcome.problem.version_id : undefined)
 
-function Columns({ actions, path, say, without: missing, moved, onMoved, ...asked }: Asked & Moving & { say: (next: Partial<Said>) => void; actions: readonly string[]; path: string | undefined; without: readonly FieldDoc[] }) {
-  const { said, sides, resource, fields } = asked
+function Columns({ actions, say, without: missing, moved, onMoved, ...asked }: Asked & Moving & { say: (next: Partial<Said>) => void; actions: readonly string[]; without: readonly FieldDoc[] }) {
+  const { said, sides, resource, fields, slots } = asked
   const found = useAnswers(asked)
   // (the places that an answer names are of the version that it is by: with the lines of another one they would say what is not so)
-  const isOther = found !== undefined && sides.some((side) => { const by = versionOf(found.get(side.key) ?? NOTHING); return by !== undefined && side.version !== undefined && by !== side.version })
-  const answers = isOther ? undefined : found
+  const isOther = found !== undefined && sides.some((side) => { const by = versionOf(found.answers.get(side.key) ?? NOTHING); return by !== undefined && side.version !== undefined && by !== side.version })
+  const answers = isOther ? undefined : found?.answers
   const move = useEffectEvent(onMoved)
   useEffect(() => {
     if (isOther) move()
@@ -216,8 +249,14 @@ function Columns({ actions, path, say, without: missing, moved, onMoved, ...aske
     which.current?.querySelector<HTMLButtonElement>('button:last-of-type')?.focus() // (the button that was pressed goes with its answer)
   }
   // (what was asked for stays while its answer is typed, until it is known what is asked for now)
-  const [last, setLast] = useState<{ readonly answers: Answers | undefined; readonly asks: Asks; readonly reads: readonly string[] }>({ answers: undefined, asks: NO_ASKS, reads: [] })
-  if (answers !== undefined && answers !== last.answers) setLast({ answers, asks: allAsks(answers), reads: [...new Set([...answers.values()].flatMap(({ reads = [] }) => reads))] })
+  const [last, setLast] = useState<{ readonly answers: Answers | undefined; readonly asks: Asks; readonly looked: Looked | undefined }>({ answers: undefined, asks: NO_ASKS, looked: undefined })
+  if (answers !== undefined && answers !== last.answers) {
+    const names = new Set([...answers.values()].flatMap(({ reads = [] }) => reads))
+    const isLooked = ({ name }: FieldDoc) => names.has(name) && (!slots.some(({ field }) => field.name === name) || sides.some(({ table }) => isNamedIn(table, name)))
+    setLast({ answers, asks: allAsks(answers), looked: found?.doc === undefined ? undefined : { doc: found.doc, fields: fields.filter(isLooked) } })
+  }
+  // (it stays while the next answer about the same record is on its way, so that nothing moves under the hand)
+  const looked = last.looked !== undefined && textOf(last.looked.doc, 'id') === said.record && isWhole(said, slots) ? last.looked : undefined
   const tables = useMemo(() => sides.map(({ table }) => table), [sides])
   const terms = useTerms(resource, tables)
   return (
@@ -231,7 +270,7 @@ function Columns({ actions, path, say, without: missing, moved, onMoved, ...aske
           </CardHeader>
           <CardContent className="flex min-w-0 flex-col gap-5 text-sm">
             <Who said={said} say={say} />
-            {resource === undefined ? <Inputs said={said} say={say} tables={tables} /> : <Request {...asked} say={say} actions={actions} path={path} asks={last.asks} reads={last.reads} without={missing} which={which} />}
+            {resource === undefined ? <Inputs said={said} say={say} tables={tables} /> : <Request {...asked} say={say} actions={actions} asks={last.asks} looked={looked} without={missing} which={which} />}
             <Questions said={said} say={say} asks={last.asks} />
           </CardContent>
         </Card>
@@ -300,18 +339,16 @@ function Who({ said, say }: Saying) {
   )
 }
 
-interface RequestProps extends Saying, Pick<Asked, 'slots' | 'fields'> {
+interface RequestProps extends Saying, Pick<Asked, 'slots' | 'fields' | 'path'> {
   actions: readonly string[]
-  path: string | undefined
   asks: Asks
-  /** The fields of the stored record that were looked at. */
-  reads: readonly string[]
+  looked: Looked | undefined
   /** What the request needs and is not asked for here. */
   without: readonly FieldDoc[]
   which: RefObject<HTMLDivElement | null>
 }
 
-function Request({ said, say, actions, slots, fields, path, asks, reads, without: missing, which }: RequestProps) {
+function Request({ said, say, actions, slots, fields, path, asks, looked, without: missing, which }: RequestProps) {
   const isNew = said.action === 'create'
   const made = [...new Map(asks.record.flatMap((name) => {
     const slot = slotFor(name, fields)
@@ -338,7 +375,7 @@ function Request({ said, say, actions, slots, fields, path, asks, reads, without
               <Choices label={t('try.which')} value={said.made ? 'made' : 'there'} onPick={(next) => { say({ made: next === undefined ? said.made : next === 'made' }) }} choices={[{ value: 'there', label: t('try.there') }, { value: 'made', label: t('try.made') }]} />
             </div>
           )}
-          {!said.made && path !== undefined && <Stored path={path} said={said} say={say} reads={reads} />}
+          {!said.made && path !== undefined && <Stored path={path} said={said} say={say} looked={looked} />}
           {said.made && (
             <fieldset className="flex min-w-0 flex-col gap-3">
               <legend className="pb-2 font-medium">{t('try.as-it-is')}</legend>
@@ -378,7 +415,7 @@ async function readNewest(hm: Hypermedia, address: string, signal: AbortSignal) 
   return one.ok ? { ...read, data: { ...read.data, items: [one.data, ...read.data.items] } } : read
 }
 
-function Stored({ path, said, say, reads }: Saying & { path: string; reads: readonly string[] }) {
+function Stored({ path, said, say, looked }: Saying & { path: string; looked: Looked | undefined }) {
   const [first] = useState(said.record)
   const loaded = useLoad(`${path}#${first}`, readNewest)
   const docs = loaded.state === 'ready' ? loaded.data.items : NO_DOCS
@@ -388,17 +425,17 @@ function Stored({ path, said, say, reads }: Saying & { path: string; reads: read
   if (docs.length === 0) return <p>{t('try.no-records')}</p>
   return (
     <Actors ids={makers}>
-      <Records docs={docs} fields={loaded.data.fields} said={said} say={say} reads={reads} />
+      <Records docs={docs} fields={loaded.data.fields} said={said} say={say} looked={looked} />
     </Actors>
   )
 }
 const NO_DOCS: readonly Doc[] = []
 
-function Records({ docs, fields, said, say, reads }: Saying & { docs: readonly Doc[]; fields: readonly FieldDoc[]; reads: readonly string[] }) {
+function Records({ docs, fields, said, say, looked }: Saying & { docs: readonly Doc[]; fields: readonly FieldDoc[]; looked: Looked | undefined }) {
   const hm = useHypermedia()
   const names = useNamed()
   const chosen = docs.find((doc) => textOf(doc, 'id') === said.record)
-  const looked = chosen === undefined ? [] : fields.filter(({ name }) => reads.includes(name) && hasMember(chosen, name))
+  const values = looked === undefined ? [] : looked.fields.filter(({ name }) => hasMember(looked.doc, name))
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <Labelled label={t('try.record')}>
@@ -414,13 +451,13 @@ function Records({ docs, fields, said, say, reads }: Saying & { docs: readonly D
           </NativeSelect>
         )}
       </Labelled>
-      {looked.length > 0 && chosen !== undefined && (
+      {looked !== undefined && values.length > 0 && (
         <dl aria-label={t('try.looked')} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
-          {looked.map((field) => (
+          {values.map((field) => (
             <div key={field.name} className="flex items-center gap-x-1">
               <dt>{fieldLabel(field)}</dt>
               <dd className="font-medium text-foreground">
-                <Shown field={field} value={displayValue(hm, chosen, field)} />
+                <Shown field={field} value={displayValue(hm, looked.doc, field)} />
               </dd>
             </div>
           ))}

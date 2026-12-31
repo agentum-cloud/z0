@@ -12,7 +12,8 @@ export type Route =
   | { readonly kind: 'new'; readonly plural: string }
   | { readonly kind: 'record'; readonly plural: string; readonly id: string }
   | { readonly kind: 'edit'; readonly plural: string; readonly id: string }
-  | { readonly kind: 'try'; readonly plural: string; readonly id: string }
+  /** With no `id` the query says which it is. */
+  | { readonly kind: 'try'; readonly plural: string; readonly id?: string }
   | { readonly kind: 'page'; readonly path: string }
   | { readonly kind: 'missing' }
   /** A page of the application that is not this person's: the server says so of the address that was asked for. */
@@ -35,6 +36,7 @@ export function matchRoute(path: string, pages: readonly string[]): Route {
   if (plural === undefined || !NAME.test(plural) || more.length > 0) return { kind: 'missing' }
   if (id === undefined) return { kind: 'list', plural }
   if (id === 'new' && tail === undefined) return { kind: 'new', plural }
+  if (id === 'try' && tail === undefined) return { kind: 'try', plural }
   if (!NAME.test(id)) return { kind: 'missing' }
   if (tail === undefined) return { kind: 'record', plural, id }
   return tail === 'edit' || tail === 'try' ? { kind: tail, plural, id } : { kind: 'missing' }

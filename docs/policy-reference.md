@@ -271,6 +271,9 @@ It has `approvable` and `hook_set` where they hold, and no `state`.
 
 The 403 names in `near` only the conditions that its reader may be told of. The trial reads nothing else than you could, so it judges each of them, and may name another row or more conditions than the 403 of the same request.
 
+A row that counts votes asks first whether `$request.approval_request` is cited, as [the examples](#approvals) do. With none cited the trial has no number of them, where the real request counts 0 as long as no vote is stored at all.
+So without that test `{"field": "$input.votes", "lt": 1}` may hold for the request and not in the trial.
+
 `allow` says that the rows let the request through, and no more. A Hook, a value that is taken, the scopes of a token or an action that a module keeps for itself may refuse it still, and the record may be another by then.
 
 - **`new` is the body that the request sends,** and is checked as that is. A create, an `update`, a `patch` and an action with an input take one, `{}` too; without it the answer is 400. An `update` empties what it leaves out, but a Secret; a `patch` keeps it.
@@ -286,7 +289,7 @@ The 403 names in `near` only the conditions that its reader may be told of. The 
 
 - **The eyes are yours.** What the table reads of a stored record has to be a field that your own get shows you on every record, by the rules in force and with your token, and what it counts a list that you could make.
 
-  Else nothing is computed: 422 `not_shown`, whose `field` is the condition in the table (`/rows/0/when/all/2`) or the member of the body. It is said before any record is read. Try it on a record that you make up.
+  Else nothing is computed: 422 `not_shown`, whose `field` is the condition in the table (`/rows/0/when/all/2`) or the member of the body, and whose `version_id` is the version that has it. It is said before any record is read. Try it on a record that you make up.
   For a list that you may not see whole the code is `list_not_shown`: no record helps, and nobody can tell you what the table says.
 - **Somebody else is tried on a stored record** by whoever may get their own record: a user, a key, a flow. One who is hidden and one who is not there are the same 404. Somebody who signs in elsewhere and has no record here is tried on a record that you make up.
 - **A `restore` or an `erase`** finds a deleted record. On one that is live the trial is a 404, though a real `restore` of it answers 200 and changes nothing.

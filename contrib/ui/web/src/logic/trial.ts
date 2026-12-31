@@ -7,7 +7,7 @@ import { type Control, type FieldDoc, type Hypermedia, type PermissionAnswer, ty
 import { type Slot, faultOf, read, slotOf, slotsOf } from './form'
 import { displayProblem, unreachable } from './load'
 import type { Operation, ResourcePage } from './catalogue'
-import { inputsIn, isObject } from './words'
+import { inputsIn, isObject, rowsIn } from './words'
 
 /** How somebody comes to the app: themselves, through an AI, or with the key of a program. */
 export const HOWS = ['person', 'agent', 'service'] as const
@@ -241,8 +241,15 @@ const openIn = ({ errors = [] }: Problem): readonly string[] => (errors.every(({
 
 /** The fields of the stored record that the table reads or the request sets: the service lists them of a record that is made up and has none. */
 async function readsOf(hm: Hypermedia, control: Control<WriteMethod>, body: PermissionTrial, signal: AbortSignal): Promise<readonly string[]> {
-  const answer = await hm.evaluate?.(control, { ...Object.fromEntries(Object.entries(body).filter(([name]) => name !== 'record_id')), record: {} } as PermissionTrial, { signal })
+  // (the answer that came already does not go with this question)
+  const answer = await hm.evaluate?.(control, { ...Object.fromEntries(Object.entries(body).filter(([name]) => name !== 'record_id')), record: {} } as PermissionTrial, { signal }).catch(() => undefined)
   return answer === undefined || answer.ok ? [] : (missingIn(answer.problem, NO_ASKS)?.record ?? [])
+}
+
+/** Whether a line of the table names a field: of those that the request sets the service lists the ones too that no line reads. */
+export function isNamedIn(table: unknown, name: string): boolean {
+  const text = JSON.stringify([isObject(table) ? table['inputs'] : undefined, rowsIn(table).map((row) => row['when'])])
+  return ['', '$record.', '$old.', '$new.'].some((slot) => text.includes(`"${slot}${name}"`))
 }
 
 /** More would be a service that asks for what it was told. */

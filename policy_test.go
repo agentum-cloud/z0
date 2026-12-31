@@ -5925,6 +5925,17 @@ func TestATrialTellsNothingThatIsHidden(t *testing.T) {
 		}
 		return out
 	}
+	// the place is one in a version, which is named where there is one
+	var saved struct{ ID string }
+	if code, b := f.do(boo, "POST", "/decision_versions", `{"decision_id":"`+f.rule+`","table":`+permTable(amount)+`}`); code != 201 || json.Unmarshal([]byte(b), &saved) != nil {
+		t.Fatalf("a version: %d %s", code, b)
+	}
+	for rows, more := range map[string]string{amount: "", "": `,"version_id":"` + saved.ID + `"`} {
+		want := map[bool]any{true: saved.ID, false: nil}[more != ""]
+		if code, got := f.try(mai, rows, `"action":"approve","record_id":"`+bill+`"`+trying(f.bob, "")+more); code != 422 || got["field"] != "/rows/0/when/all/1" || got["version_id"] != want {
+			t.Errorf("a trial%s: %d %v, want the version %v", more, code, got, want)
+		}
+	}
 	was := ask()
 	alike := func(a, b int) { // of the asks: one answer for the hidden one and the one that is not there
 		if was[a] != was[b] {
