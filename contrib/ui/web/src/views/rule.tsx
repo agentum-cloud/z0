@@ -17,6 +17,7 @@ import { Flow } from '../components/flow'
 import { PartsApart } from '../components/parts-apart'
 import { PeopleLetIn } from '../components/people-let-in'
 import { DifferenceOf, Rule, headingOf, rowId, useDifference } from '../components/rule'
+import { TryIt, mayTry, trialOfRule } from '../components/try-it'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -394,6 +395,7 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
                 </Link>
               </Button>
             )}
+            {!isFlow && active !== undefined && unread === undefined && mayTry(known) && <TryIt to={trialOfRule(textOf(known, 'id'))} />}
             {/* (the lines of a table of values are written there; its values are changed beside them) */}
             {read.mayWrite === true && (isFlow || resource === undefined) && (
               <Button asChild variant="outline">
@@ -626,6 +628,7 @@ function VersionPage({ version: first, of, holder, title, again }: VersionProps)
                 </Link>
               </Button>
             )}
+            {holder.resource === 'decision' && of !== undefined && isTold(version, 'table') && mayTry(of.rule) && <TryIt to={trialOfRule(textOf(of.rule, 'id'), { from: id })} />}
             {!phone && <RecordActions target={target} bar={false} />}
           </>
         }

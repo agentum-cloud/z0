@@ -1022,65 +1022,107 @@
         "required": ["name"],
         "type": "object"
       },
-      "decision_evaluate_in_force": {
+      "decision_evaluate_request": {
         "additionalProperties": false,
-        "description": "The version in force on stored data, for whoever asks: record_id and action for a permission table, inputs for a value table.",
+        "description": "A permission table about one request: action on record_id or on record (a create on neither), with new, for the caller or for whoever facts says.",
         "properties": {
           "action": {
-            "description": "an operation or an action of the resource; not list, create, restore or erase",
-            "type": "string"
-          },
-          "inputs": {
-            "description": "the inputs of a value table that have a type, all of them",
-            "type": "object"
-          },
-          "record_id": {
-            "type": "string"
-          }
-        },
-        "type": "object"
-      },
-      "decision_evaluate_version": {
-        "additionalProperties": false,
-        "description": "A version on what the body gives, every input; no data is read. A value table takes version_id, inputs and facts only.",
-        "properties": {
-          "action": {
-            "description": "an operation or an action of the resource",
+            "description": "an operation or an action of the resource; not list",
             "type": "string"
           },
           "facts": {
-            "description": "who asks, in place of the caller, by the names the table has: $actor.id (null: nobody), $actor.owner, $actor.via (a list), $request.kind (person, agent, service, unknown), $request.token, $request.scopes, $request.amr, $request.auth_age, $request.anonymous, $request.handler, $request.approval_request, $request.writers. Each that the rows read is given, and $actor.id always",
-            "type": "object"
-          },
-          "inputs": {
-            "description": "a value for each input of the table, a computed one too: nothing is computed",
+            "description": "who asks, in place of the caller, by the names the table has: $actor.id (null: nobody), $actor.owner, $actor.via (a list), $request.kind (person, agent, service, unknown), $request.token, $request.scopes, $request.amr, $request.auth_age, $request.anonymous, $request.handler, $request.approval_request, $request.writers. Each that the table reads for this action is given and no other, and $actor.id always",
             "type": "object"
           },
           "new": {
-            "description": "the fields that a row reads as $new",
-            "type": "object"
-          },
-          "old": {
-            "description": "the fields as they were before, which a row reads as $old",
+            "description": "the fields that the request sends: an update empties what it leaves out, a patch keeps it",
             "type": "object"
           },
           "record": {
-            "description": "the fields of the record as the action leaves it",
+            "description": "a record that you make up, as it is before the request: each field that the table reads or the request sets. It is not among the records that a rule counts",
+            "type": "object"
+          },
+          "record_id": {
+            "description": "a stored record that you can get; for a restore and an erase a deleted one",
+            "type": "string"
+          },
+          "table": {
+            "description": "a table that is not saved, for whoever may save it: checked as a save checks it",
             "type": "object"
           },
           "version_id": {
+            "description": "a saved version; without it and without table it is the one in force",
             "type": "string"
           }
         },
-        "required": ["version_id"],
+        "required": ["action"],
+        "type": "object"
+      },
+      "decision_evaluate_values": {
+        "additionalProperties": false,
+        "description": "A value table on its inputs.",
+        "properties": {
+          "facts": {
+            "description": "who asks, in place of the caller, by the names the table has: $actor.id (null: nobody), $actor.owner, $actor.via (a list), $request.kind (person, agent, service, unknown), $request.token, $request.scopes, $request.amr, $request.auth_age, $request.anonymous, $request.handler, $request.approval_request, $request.writers. Each that the table reads for this action is given and no other, and $actor.id always",
+            "type": "object"
+          },
+          "inputs": {
+            "description": "the inputs of the table that have a type, all of them; the others are computed",
+            "type": "object"
+          },
+          "table": {
+            "description": "a table that is not saved, for whoever may save it: checked as a save checks it",
+            "type": "object"
+          },
+          "version_id": {
+            "description": "a saved version; without it and without table it is the one in force",
+            "type": "string"
+          }
+        },
         "type": "object"
       },
       "decision_evaluation": {
-        "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id; a body that does not fit, a 400 invalid_body.",
+        "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. An effect allow says that the rules let the request through, and no more: a check of the application, a value that is taken or the scopes of a token may refuse it still. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id: the real request would be refused. A body that does not fit is a 400 invalid_body, a table that no save keeps a 422 hook_refused.",
         "properties": {
+          "approvable": {
+            "description": "the request passes once others have approved it; absent too where that would tell of a field that is not shown to the caller",
+            "enum": [
+              true
+            ],
+            "type": "boolean"
+          },
           "effect": {
             "enum": ["allow", "deny"],
             "type": "string"
+          },
+          "fields": {
+            "description": "the fields of the record that a get by the subject shows",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "near": {
+            "description": "of a refusal that no deny row made: the allow row that the request came nearest to, and the conditions of it that are not met, as JSON Pointers into the table",
+            "properties": {
+              "failed": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "row": {
+                "type": "string"
+              },
+              "row_title": {
+                "type": "string"
+              },
+              "version_id": {
+                "type": "string"
+              }
+            },
+            "required": ["row", "failed"],
+            "type": "object"
           },
           "outputs": {
             "type": "object"
@@ -1091,11 +1133,31 @@
           "row_title": {
             "type": "string"
           },
+          "state": {
+            "description": "the record is in a state that the action does not start from, whatever the rules say",
+            "properties": {
+              "field": {
+                "type": "string"
+              },
+              "from": {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              "value": {
+                "type": ["string", "null"]
+              }
+            },
+            "required": ["field", "value", "from"],
+            "type": "object"
+          },
           "version_id": {
+            "description": "left out for a table that is not saved",
             "type": "string"
           }
         },
-        "required": ["version_id", "row"],
+        "required": ["row"],
         "type": "object"
       },
       "decision_patch": {
@@ -5017,6 +5079,7 @@
               "not_found",
               "forbidden",
               "undetermined",
+              "not_shown",
               "insufficient_scope",
               "precondition_failed",
               "precondition_required",
@@ -5076,6 +5139,8 @@
                     "in_past",
                     "request_closed",
                     "one_vote",
+                    "not_read",
+                    "unknown_fact",
                     "no_such_path",
                     "method_not_allowed",
                     "invalid_query",
@@ -5090,6 +5155,7 @@
                     "not_found",
                     "forbidden",
                     "undetermined",
+                    "not_shown",
                     "insufficient_scope",
                     "precondition_failed",
                     "precondition_required",
@@ -10058,10 +10124,10 @@
                             "body": {
                               "oneOf": [
                                 {
-                                  "$ref": "#/components/schemas/decision_evaluate_in_force"
+                                  "$ref": "#/components/schemas/decision_evaluate_request"
                                 },
                                 {
-                                  "$ref": "#/components/schemas/decision_evaluate_version"
+                                  "$ref": "#/components/schemas/decision_evaluate_values"
                                 }
                               ]
                             },
@@ -15609,10 +15675,10 @@
               "schema": {
                 "oneOf": [
                   {
-                    "$ref": "#/components/schemas/decision_evaluate_in_force"
+                    "$ref": "#/components/schemas/decision_evaluate_request"
                   },
                   {
-                    "$ref": "#/components/schemas/decision_evaluate_version"
+                    "$ref": "#/components/schemas/decision_evaluate_values"
                   }
                 ]
               }
@@ -15700,7 +15766,7 @@
                 }
               }
             },
-            "description": "the answer cannot be computed"
+            "description": "the answer cannot be computed; or it would read what the caller may not see; or the table is not one that a save keeps"
           },
           "default": {
             "content": {

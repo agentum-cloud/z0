@@ -74,6 +74,15 @@ func TestEvaluateInputsAreBoundAndChecked(t *testing.T) {
 	if _, ok := o.Values(EvaluateID, map[string]any{"inputs": map[string]any{"x": "$steps.later.k"}}, env); ok {
 		t.Error("inputs that read a step that did not run are a value")
 	}
+	// what a request sends goes as it is stored: a decimal as its text, which its field takes
+	price := condition.Env{At: env.At, Slots: map[string]condition.Slot{"input": {Rec: map[string]any{"price": "10.50"}, Fields: []condition.Field{{Name: "price", Kind: "decimal"}}}}}
+	got, ok = o.Values(EvaluateID, map[string]any{"new": map[string]any{"price": "$input.price", "note": "x"}, "inputs": map[string]any{"p": "$input.price"}}, price)
+	if want := map[string]any{"new": map[string]any{"price": "10.50", "note": "x"}, "inputs": map[string]any{"p": json.Number("10.50")}}; !ok || !reflect.DeepEqual(got, want) {
+		t.Errorf("the new of an evaluate: %v %v, want %v", got, ok, want)
+	}
+	if _, ok := o.Values(EvaluateID, map[string]any{"new": map[string]any{"x": "$steps.later.k"}}, env); ok {
+		t.Error("a new that reads a step that did not run is a value")
+	}
 	if _, ok := o.Values("create_payout", map[string]any{"inputs": map[string]any{"x": 1}}, env); ok {
 		t.Error("an object of another operation's body is read as an object of values, not as a term")
 	}

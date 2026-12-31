@@ -6,6 +6,7 @@ package flow
 import (
 	"encoding/json"
 	"fmt"
+	"slices"
 	"strings"
 
 	"github.com/agentum-cloud/z0/internal/condition"
@@ -41,11 +42,11 @@ func valueReads(at string, x any, visit func(condition.ReadSite)) error {
 }
 
 // memberReads takes values at the operation's parameter and body slots. The inputs
-// of evaluate are another set of slots, even when an input is named "literal".
+// and the new of evaluate are other sets of slots, even when an input is named "literal".
 func memberReads(at, operation string, values map[string]any, visit func(condition.ReadSite)) error {
 	for _, k := range keys(values) {
 		p := at + "/" + model.PointerToken(k)
-		if operation == EvaluateID && k == "inputs" {
+		if operation == EvaluateID && slices.Contains(evaluateObjects, k) {
 			if inputs, ok := values[k].(map[string]any); ok {
 				if err := memberReads(p, "", inputs, visit); err != nil {
 					return err

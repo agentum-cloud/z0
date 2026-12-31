@@ -72,7 +72,8 @@ func TestOnlyHandlerAPISetsTheInternalMark(t *testing.T) {
 	slices.Sort(sites)
 	// Attribution belongs to BEGIN and the event. Do must leave the authority alone.
 	// EraseDue (twice) judges each member of a retention erase as the handler that owns its resource, a name the pass took from its own marks
-	if want := []string{"../../internal/engine/allowed.go:judge", "../../internal/engine/erase_set.go:EraseDue", "../../internal/engine/erase_set.go:judgeMembers", "../../module.go:AsHandler"}; !slices.Equal(sites, want) {
+	// permission (twice) tries a rule for whoever the body of an evaluate says: the engine judges that request and writes nothing
+	if want := []string{"../../internal/decision/evaluate.go:permission", "../../internal/decision/evaluate.go:permission", "../../internal/engine/allowed.go:judge", "../../internal/engine/erase_set.go:EraseDue", "../../internal/engine/erase_set.go:judgeMembers", "../../module.go:AsHandler"}; !slices.Equal(sites, want) {
 		t.Errorf("a mark is set in %v, want %v", sites, want)
 	}
 }

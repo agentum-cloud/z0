@@ -112,7 +112,10 @@ func (v *checker) signature(at string, o map[string]any, out []condition.Field) 
 				v.fail(at+"/requestBody/action", faultSchema, fmt.Sprintf("%q is no action that the table of %s is asked about for a stored record", action, resource))
 			}
 			if _, hasInputs := b["inputs"]; hasInputs {
-				v.fail(at+"/requestBody/inputs", faultSchema, "a permission table takes record_id and action")
+				v.fail(at+"/requestBody/inputs", faultSchema, "a permission table takes record_id, action and new")
+			}
+			if m, _ := v.c.res[resource].ActionByName(action); literal && b["new"] == nil && (len(m.Input) > 0 || m.Any || action == string(model.OpUpdate) || action == string(model.OpPatch)) {
+				v.fail(at+"/requestBody/new", faultSchema, action+" sends fields: say in new what it would send")
 			}
 			if has {
 				v.fail(at+"/signature", faultSchema, "a signature needs a value table in force")

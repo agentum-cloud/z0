@@ -5696,3 +5696,665 @@ func TestIntOutputRangeOnRESTAndMCP(t *testing.T) {
 		}
 	})
 }
+
+// ---- a rule tried as somebody else, before it is in force ----
+
+// Payslip is a bill that somebody approves. Colleague is who acts, and Controller a list that few may see.
+type Payslip struct{ Schema }
+
+func (Payslip) Fields() []Field {
+	return []Field{Int("amount"), String("memo").MaxLen(40).Optional(), Enum("status").Values("new", "approved").Default("new").Strict(), String("pin").Secret().Optional(), String("code").MaxLen(20).Immutable().Optional(), Int("serial").Generated()}
+}
+
+func (Payslip) Writers() bool { return true }
+
+func (Payslip) Actions() []Action {
+	return []Action{Act("approve").Sets("status", "approved").From("new").Input("memo")}
+}
+
+// tryFix is an application where lan reads every payslip whole, mai all of one but its amount, and both read and save rules; only an owner lists the controllers.
+type tryFix struct {
+	*apFix
+	rule string // the decision of payslip
+	bob  string // the id of a colleague that both may see
+}
+
+const (
+	lan = "lan.person"
+	mai = "mai.person"
+	boo = "n-alice.person" // the owner
+)
+
+func newTry(t *testing.T) *tryFix {
+	t.Helper()
+	opts := []Option{WithAuth(authRes, func(ctx context.Context, tok string) (Principal, error) { // "who.kind~levels/read~..." is a token whose scopes are checked
+		who, scopes, checked := strings.Cut(tok, "~")
+		p, err := apVerify(ctx, who)
+		if checked {
+			p.Scopes, p.CheckScopes = strings.Split(strings.ReplaceAll(scopes, "/", ":"), "~"), true
+		}
+		return p, err
+	}, "https://idp.example.com"), seedOf(
+		firstTableOf("payslip", `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`,
+			`{"key":"lan","when":{"all":[{"field":"$actor.id","eq":"lan"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow"}}`,
+			`{"key":"mai","when":{"all":[{"field":"$actor.id","eq":"mai"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":["status","memo","code"]}}`,
+			`{"key":"ned","when":{"all":[{"field":"$actor.id","eq":"ned"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":["amount","status","memo","code"]}}`,
+			`{"key":"mai-makes","when":{"all":[{"field":"$actor.id","eq":"mai"},{"field":"$request.action","eq":"create"}]},"then":{"effect":"allow"}}`,
+			`{"key":"her-own","when":{"all":[{"field":"$actor.id","eq":"eve"},{"field":"$request.action","in":["get","list"]},{"field":"created_by","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`,
+			`{"key":"not-shown","when":{"all":[{"field":"code","eq":"hidden"},{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"mai"}]},"then":{"effect":"deny"}}`),
+		firstTableOf("colleague", `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`,
+			`{"key":"open","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"name","ne":"Hidden"}]},"then":{"effect":"allow"}}`),
+		firstTable("controller", "owners", `{"field":"$actor.owner","eq":true}`))}
+	schemas := []Interface{Payslip{}, Colleague{}, Controller{}}
+	a, err := newEnv(envOf("Z0_OWNER", "n-alice"), schemas, append([]Option{WithKeyEncryptionKey(make([]byte, 32)), pgStore(t, schemas, opts...)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after(t, a.Close)
+	f := &tryFix{apFix: &apFix{t, a}}
+	const readers = `[` + `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}},{"key":"readers","when":{"all":[{"field":"$actor.id","in":["lan","mai","eve","ned"]},{"field":"$request.action","in":["get","list","evaluate","create"]}]},"then":{"effect":"allow"}},` +
+		`{"key":"cat","when":{"all":[{"field":"$actor.id","eq":"cat"},{"field":"$request.action","in":["get","evaluate"]}]},"then":{"effect":"allow"}}]`
+	activate(t, a, boo, decisionVersion{}, strings.NewReplacer(`"cat"`, `"nobody"`, `"evaluate",`, "", `,"evaluate"`, "").Replace(readers))
+	activate(t, a, boo, decision{}, readers)
+	var ds struct{ Items []struct{ ID string } }
+	if _, b := f.do(boo, "GET", "/decisions?resource=payslip", ""); json.Unmarshal([]byte(b), &ds) != nil || len(ds.Items) != 1 {
+		t.Fatalf("the rule of payslip: %s", b)
+	}
+	f.rule, f.bob = ds.Items[0].ID, f.make(boo, "/colleagues", `{"name":"Bob"}`)
+	return f
+}
+
+// try sends the members body of an evaluate, with the table rows (none: the one in force).
+func (f *tryFix) try(tok, rows, body string) (int, map[string]any) {
+	f.t.Helper()
+	if rows != "" {
+		body += `,"table":` + permTable(rows)
+	}
+	if strings.Contains(body, `"action":"approve"`) && !strings.Contains(body, `"new":`) { // an approval takes a memo, and sends none
+		body += `,"new":{}`
+	}
+	code, b := f.do(tok, "POST", "/decisions/"+f.rule+"/evaluate", "{"+strings.TrimPrefix(body, ",")+"}")
+	var m map[string]any
+	if err := json.Unmarshal([]byte(b), &m); err != nil {
+		f.t.Fatalf("%s: %d %s", body, code, b)
+	}
+	return code, m
+}
+
+// permTable is a permission table of the rows, "inputs…" before a bar.
+func permTable(rows string) string {
+	inputs, rest, has := strings.Cut(rows, "|")
+	if !has {
+		inputs, rest = "", rows
+	}
+	return `{"hit":"PRIORITY","inputs":[` + inputs + `],"outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"rows":[` + rest + `]}`
+}
+
+// trying is the member facts of somebody with the facts more.
+func trying(id, more string) string { return `,"facts":{"$actor.id":"` + id + `"` + more + `}` }
+
+func say(m map[string]any) string { b, _ := json.Marshal(m); return string(b) }
+
+// The trial says what the request meets: of an amount that a patch and an update leave, and of the one that they find; of a step that the record is past; of who waits for
+// others; and of the fields the subject would see. Then the table is in force, and each request is made.
+// Law: Trial.trial_is_the_write
+func TestARuleIsTriedAsBobAndThenBobAsks(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	bill := func(amount int) string {
+		return f.make(boo, "/payslips", fmt.Sprintf(`{"amount":%d,"memo":"a","pin":"1234"}`, amount))
+	}
+	const rows = `{"key":"sees","when":{"field":"$request.action","in":["get"]},"then":{"effect":"allow","fields":["amount","status","memo"]}},` +
+		`{"key":"up-to-200","title":"Up to 200","when":{"all":[{"field":"$actor.id","ne":null},{"field":"$request.action","eq":"approve"},{"field":"amount","lte":200}]},"then":{"effect":"allow"}},` +
+		`{"key":"edits","when":{"all":[{"field":"$request.action","in":["patch","update"]},{"field":"amount","lte":100}]},"then":{"effect":"allow","fields":["amount"]}},` +
+		`{"key":"over-1000","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"amount","gt":1000}]},"then":{"effect":"deny"}}`
+	small, large, huge, done := bill(150), bill(500), bill(5000), bill(50)
+	if code, b := f.do(boo, "POST", "/payslips/"+done+"/approve", `{}`, "If-Match", `"1"`); code/100 != 2 {
+		t.Fatalf("approve: %d %s", code, b)
+	}
+	cases := []struct {
+		name, id, method, action, sends string
+		status                          int // of the request
+		want                            map[string]any
+	}{
+		{"150 with the rule to 200", small, "POST", "approve", `{}`, 200, map[string]any{"effect": "allow", "row": "up-to-200", "row_title": "Up to 200"}},
+		{"500", large, "POST", "approve", `{}`, 403, map[string]any{"effect": "deny", "row": "default", "near": map[string]any{"row": "up-to-200", "row_title": "Up to 200", "failed": []any{"/rows/1/when/all/2"}}}},
+		{"5000", huge, "POST", "approve", `{}`, 403, map[string]any{"effect": "deny", "row": "over-1000"}},
+		{"one that is approved", done, "POST", "approve", `{}`, 400, map[string]any{"effect": "allow", "row": "up-to-200", "row_title": "Up to 200", "state": map[string]any{"field": "status", "value": "approved", "from": []any{"new"}}}},
+		{"500 made 50", large, "PATCH", "patch", `{"amount":50}`, 403, map[string]any{"effect": "deny", "row": "default", "near": map[string]any{"row": "edits", "failed": []any{"/rows/2/when/all/1"}}}},
+		{"50 made 500", done, "PATCH", "patch", `{"amount":500}`, 403, map[string]any{"effect": "deny", "row": "default", "near": map[string]any{"row": "edits", "failed": []any{"/rows/2/when/all/1"}}}},
+		{"50 made 60", done, "PATCH", "patch", `{"amount":60}`, 200, map[string]any{"effect": "allow", "row": "edits"}},
+		{"another field", done, "PATCH", "patch", `{"memo":"b"}`, 403, map[string]any{"effect": "deny", "row": "default"}},
+		{"a field left out", done, "PUT", "update", `{"amount":60,"status":"approved"}`, 403, map[string]any{"effect": "deny", "row": "default"}},
+		{"all of it sent", done, "PUT", "update", `{"amount":60,"memo":"a","status":"approved"}`, 200, map[string]any{"effect": "allow", "row": "edits"}},
+	}
+	for _, c := range cases {
+		for _, of := range []string{f.bob, "n-alice"} { // the owner tries her own table by herself too
+			body := `"action":"` + c.action + `","record_id":"` + c.id + `"` + map[bool]string{true: trying(of, ""), false: ""}[of == f.bob]
+			body += `,"new":` + c.sends
+			who := map[bool]string{true: lan, false: boo}[of == f.bob]
+			if c.action == "update" && who == lan { // what it does to the code is hers to see, and nobody but the owner's: a Secret that is left out stays
+				who = boo
+			}
+			code, got := f.try(who, rows, body)
+			fields := got["fields"]
+			delete(got, "fields")
+			if code != 200 || !reflect.DeepEqual(got, c.want) || !reflect.DeepEqual(fields, []any{"amount", "memo", "status"}) {
+				t.Errorf("%s, of %s: %d %v sees %v, want %v", c.name, of, code, got, fields, c.want)
+			}
+		}
+	}
+	activateTable(t, f.a, boo, Payslip{}, map[string]any{"hit": "PRIORITY", "outputs": json.RawMessage(`[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}]`), "default": map[string]any{"effect": "deny"}, "rows": json.RawMessage("[" + rows + "]")})
+	for _, c := range cases {
+		path := "/payslips/" + c.id
+		if c.method == "POST" {
+			path += "/" + c.action
+		}
+		_, version := f.do(f.bob+".person", "GET", "/payslips/"+c.id, "")
+		var rec struct{ Version int }
+		_ = json.Unmarshal([]byte(version), &rec)
+		code, b := f.do(f.bob+".person", c.method, path, c.sends, "If-Match", fmt.Sprintf(`"%d"`, rec.Version))
+		if code/100 == 2 {
+			code = 200
+		}
+		if mustHave(t, c.name+", in earnest", code, b, c.status); code == 403 && !strings.Contains(b, `"row":"`+c.want["row"].(string)+`"`) {
+			t.Errorf("%s: %s, want the row %v", c.name, b, c.want["row"])
+		}
+	}
+}
+
+// Whatever a trial answers mai, who sees no amount, is the same whatever is stored that she may not see: the amount, a colleague and a bill that are hidden from her or not
+// there, a list of controllers.
+// Law: Trial.trial_tells_only_seen
+// Law: Trial.stop_in_every_world
+func TestATrialTellsNothingThatIsHidden(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	const (
+		nobody   = "44444444-4444-4444-8444-444444444444"
+		approves = `{"field":"$request.action","eq":"approve"}`
+		amount   = `{"key":"small","when":{"all":[` + approves + `,{"field":"amount","lte":100}]},"then":{"effect":"allow"}}`
+		some     = `{"key":"edits","when":{"field":"$request.action","in":["patch","update"]},"then":{"effect":"allow","fields":["memo"]}}`
+		anyone   = `{"key":"all","when":{"field":"$request.kind","ne":"service"},"then":{"effect":"allow"}}`
+		counts   = `{"name":"many","value":{"count":{"resource":"controller"}}}|{"key":"few","when":{"field":"$input.many","lt":1},"then":{"effect":"allow"}}`
+		mine     = `{"name":"made","value":{"count":{"resource":"payslip","where":{"all":[{"field":"created_by","ne":null},{"field":"created_by","eq":{"ref":"$actor.id"}},{"field":"amount","gt":100}]}}}}|{"key":"few","when":{"field":"$input.made","lt":1},"then":{"effect":"allow"}}`
+	)
+	bill, hidden := f.make(boo, "/payslips", `{"amount":50,"code":"open"}`), f.make(boo, "/payslips", `{"amount":50,"code":"hidden"}`)
+	ghost := f.make(boo, "/colleagues", `{"name":"Hidden"}`)
+	person := `,"$request.kind":"person"`
+	asks := []struct {
+		name, rows, body string
+		status           int
+		says             string
+	}{
+		{"a rule on the amount", amount, `"action":"approve","record_id":"` + bill + `"` + trying(f.bob, ""), 422, `"field":"/rows/0/when/all/1"`},
+		{"for herself", amount, `"action":"approve","record_id":"` + bill + `"`, 422, `"code":"not_shown"`},
+		{"on a bill that is not there", amount, `"action":"approve","record_id":"` + nobody + `"` + trying(f.bob, ""), 422, `"code":"not_shown"`},
+		{"an amount that is sent", some, `"action":"patch","record_id":"` + bill + `","new":{"amount":50}` + trying(f.bob, ""), 422, `"field":"/new/amount"`},
+		{"an update that says nothing of it", some, `"action":"update","record_id":"` + bill + `","new":{"amount":1}` + trying(f.bob, ""), 422, `"not_shown"`},
+		{"a count of what she may not list", counts, `"action":"approve","record_id":"` + bill + `"` + trying(f.bob, ""), 422, `"field":"/rows/0/when"`},
+		{"and a made-up bill does not help", counts, `"action":"approve","record":{"status":"new"}` + trying(f.bob, ""), 422, `"field":"/rows/0/when"`},
+		{"a count about Bob by an amount", mine, `"action":"approve","record":{"status":"new"}` + trying(f.bob, ""), 422, `"field":"/rows/0/when"`},
+		{"a colleague who is hidden", anyone, `"action":"approve","record_id":"` + bill + `"` + trying(ghost, person), 404, `"/facts/$actor.id"`},
+		{"one who is not there", anyone, `"action":"approve","record_id":"` + bill + `"` + trying(nobody, person), 404, `"/facts/$actor.id"`},
+		{"a bill that is hidden", anyone, `"action":"approve","record_id":"` + hidden + `"` + trying(f.bob, person), 404, `"not_found"`},
+		{"a bill that is not there", anyone, `"action":"approve","record_id":"` + nobody + `"` + trying(f.bob, person), 404, `"not_found"`},
+		{"what she may read", anyone, `"action":"approve","record_id":"` + bill + `"` + trying(f.bob, person), 200, `"effect":"allow"`},
+		{"a bill that she makes up", amount, `"action":"approve","record":{"amount":150,"status":"new"}` + trying(f.bob, ""), 200, `"near"`},
+	}
+	ask := func() (out []string) {
+		for _, a := range asks {
+			code, got := f.try(mai, a.rows, a.body)
+			if code != a.status || !strings.Contains(say(got), a.says) {
+				t.Errorf("%s: %d %s, want %d with %s", a.name, code, say(got), a.status, a.says)
+			}
+			out = append(out, fmt.Sprint(code, say(got)))
+		}
+		return out
+	}
+	was := ask()
+	alike := func(a, b int) { // of the asks: one answer for the hidden one and the one that is not there
+		if was[a] != was[b] {
+			t.Errorf("%s: %s\n%s: %s", asks[a].name, was[a], asks[b].name, was[b])
+		}
+	}
+	alike(0, 2)
+	alike(8, 9)
+	alike(10, 11)
+	// the other world: another amount, another secret, a controller, no hidden colleague and no hidden bill
+	for _, c := range []struct{ method, path, body, version string }{
+		{"PATCH", "/payslips/" + bill, `{"amount":5000,"pin":"99"}`, `"1"`},
+		{"POST", "/controllers", `{"user_id":"` + f.bob + `"}`, ""},
+		{"DELETE", "/colleagues/" + ghost, "", `"1"`},
+		{"DELETE", "/payslips/" + hidden, "", `"1"`},
+		{"POST", "/payslips", `{"amount":700}`, ""},
+	} {
+		hdr := []string{}
+		if c.version != "" {
+			hdr = []string{"If-Match", c.version}
+		}
+		if code, b := f.do(boo, c.method, c.path, c.body, hdr...); code/100 != 2 {
+			t.Fatalf("%s %s: %d %s", c.method, c.path, code, b)
+		}
+	}
+	for i, now := range ask() {
+		if now != was[i] {
+			t.Errorf("%s hangs on what is hidden:\n%s\n%s", asks[i].name, was[i], now)
+		}
+	}
+	// what the caller could read is told: a count about Bob of the bills that lan sees whole; and her eyes are the caller's, not Bob's
+	if code, got := f.try(lan, mine, `"action":"approve","record_id":"`+bill+`"`+trying(f.bob, "")); code != 200 || got["effect"] != "allow" {
+		t.Errorf("lan, who sees every bill: %d %v", code, got)
+	}
+	if code, got := f.try(mai, anyone, `"action":"approve","record":{"status":"new"}`+trying("somebody|from.outside", person)); code != 200 || got["effect"] != "allow" {
+		t.Errorf("somebody who signs in elsewhere, on a record made up: %d %v", code, got)
+	}
+	// nobody's id picks nobody: a count of what a visitor made has no value, and is not everybody's
+	if code, got := f.try(lan, mine, `"action":"approve","record":{"status":"new","amount":1},"facts":{"$actor.id":null}`); code != 200 && code != 422 || got["effect"] == "allow" {
+		t.Errorf("nobody's bills: %d %v", code, got)
+	}
+}
+
+// The eyes are the caller's and the person of a read is whoever is tried: eve, who lists what she made herself, is told of a count of hers, and of one of Bob's not, whatever
+// other way there is to be told of one's own records.
+// Law: Trial.about_bob_is_not_about_her
+func TestATrialOfBobIsNotAboutTheCaller(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	const eve = "eve.person"
+	made := func(more string) string {
+		return `{"name":"made","value":{"count":{"resource":"payslip","where":{"all":[{"field":"created_by","ne":null},{"field":"created_by","eq":{"ref":"$actor.id"}}` + more + `]}}}}|{"key":"few","when":{"field":"$input.made","lt":1},"then":{"effect":"allow"}}`
+	}
+	for name, rows := range map[string]string{"how many": made(""), "how many above an amount": made(`,{"field":"amount","gt":100}`)} {
+		for who, status := range map[string]int{"eve": 200, f.bob: 422} {
+			if code, got := f.try(eve, rows, `"action":"approve","record":{"status":"new"}`+trying(who, "")); code != status {
+				t.Errorf("%s %s made: %d %v, want %d", name, who, code, got, status)
+			}
+		}
+	}
+}
+
+// A line that cannot match the request is not there for it: it is neither near nor read, however its action is said. And what the body of an update names is compared with what
+// is stored, though the write keeps it: whoever is not shown it guesses nothing.
+// Law: Trial.trial_tells_only_seen
+func TestATrialReadsNoLineThatNobodyAskedAbout(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	const (
+		others = `{"not":{"field":"$request.action","in":["approve","get"]}}`
+		many   = `{"name":"many","value":{"count":{"resource":"controller"}}}|`
+	)
+	cheap, dear := f.make(boo, "/payslips", `{"amount":50,"code":"open"}`), f.make(boo, "/payslips", `{"amount":5000,"code":"open"}`)
+	worlds := func() (out []string) {
+		for name, rows := range map[string]string{
+			"a field": `{"key":"rest","when":{"all":[` + others + `,{"field":"amount","lte":100}]},"then":{"effect":"allow"}}`,
+			"a list":  many + `{"key":"rest","when":{"all":[` + others + `,{"field":"$input.many","lt":1}]},"then":{"effect":"allow"}}`,
+		} {
+			for _, id := range []string{cheap, dear} {
+				code, got := f.try(mai, rows, `"action":"approve","record_id":"`+id+`"`+trying(f.bob, ""))
+				if code != 200 || got["effect"] != "deny" || got["row"] != "default" || got["near"] != nil {
+					t.Errorf("%s of a line about other steps: %d %v", name, code, got)
+				}
+				out = append(out, fmt.Sprint(code, say(got)))
+			}
+		}
+		return out
+	}
+	was := worlds()
+	f.make(boo, "/controllers", `{"user_id":"`+f.bob+`"}`)
+	if now := append(was, worlds()...); len(slices.Compact(now)) != 1 {
+		t.Errorf("the answers hang on what is hidden: %v", now)
+	}
+
+	guess := func(n string) string {
+		code, got := f.try("ned.person", `{"key":"all","then":{"effect":"allow"}}`, `"action":"update","record_id":"`+cheap+`","new":{"amount":50,"code":"open","serial":`+n+`}`+trying("ned", ""))
+		return fmt.Sprint(code, say(got))
+	}
+	// (the database of this test numbers nothing, so the right guess is null)
+	if right, wrong := guess("null"), guess("7"); right != wrong || !strings.HasPrefix(right, "422") || !strings.Contains(right, `"/new/serial"`) {
+		t.Errorf("a guess of the serial number:\nright %s\nwrong %s", right, wrong)
+	}
+}
+
+// All that the table reads is said, and nothing else: each thing that is missing is listed at its place, at once, so a form can be made of the answer.
+// Law: Trial.nothing_unsaid
+func TestATrialSaysWhatIsMissing(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	const rows = `{"name":"age","value":{"ref":"$request.auth_age"}},{"name":"half","value":{"/":[{"ref":"$old.amount"},2]}}|` +
+		`{"key":"a","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$actor.owner","eq":false},{"field":"$input.half","lte":50},{"field":"$input.age","lte":60},{"field":"$request.writers","lacks":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}},` +
+		`{"key":"b","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.kind","eq":"person"},{"field":"memo","ne":null}]},"then":{"effect":"allow"}}`
+	places := func(body string) (int, string) {
+		t.Helper()
+		code, got := f.try(lan, rows, body)
+		var out []string
+		items, _ := got["errors"].([]any)
+		for _, x := range items {
+			m := x.(map[string]any)
+			out = append(out, fmt.Sprint(m["field"], " ", m["code"]))
+		}
+		slices.Sort(out)
+		return code, strings.Join(out, ", ")
+	}
+	bill := f.make(boo, "/payslips", `{"amount":50}`)
+	for name, c := range map[string]struct {
+		body, want string
+		status     int
+	}{
+		"a step, and nothing said":     {`"action":"approve","record":{}` + trying(f.bob, ""), "/facts/$actor.owner required, /facts/$request.auth_age required, /facts/$request.writers required, /record/amount required, /record/status required", 400},
+		"another action, other facts":  {`"action":"patch","record":{},"new":{"memo":"x"}` + trying(f.bob, `,"$actor.owner":false`), "/facts/$actor.owner not_read, /facts/$request.kind required, /record/memo required", 400},
+		"whole":                        {`"action":"approve","record":{"amount":80,"status":"new"}` + trying(f.bob, `,"$actor.owner":false,"$request.auth_age":5,"$request.writers":[]`), "", 200},
+		"whole, and written by cal":    {`"action":"approve","record":{"amount":80,"status":"new"}` + trying(f.bob, `,"$actor.owner":false,"$request.auth_age":5,"$request.writers":["cal"]`), "", 200},
+		"who wrote a stored one":       {`"action":"approve","record_id":"` + bill + `"`, "/facts/$request.writers required", 400},
+		"a fact that the trial sets":   {`"action":"approve","record":{}` + trying(f.bob, `,"$request.action":"get"`), "/facts/$request.action unknown_fact", 400},
+		"a body for an update":         {`"action":"update","record":{}` + trying(f.bob, ""), "/new required", 400},
+		"a body for a create":          {`"action":"create"` + trying(f.bob, ""), "/new required", 400},
+		"a create by the write's code": {`"action":"create","new":{"amount":"x","nope":1}` + trying(f.bob, ""), "/new/amount wrong_type, /new/nope unknown_field", 400},
+		"a stamp that is none":         {`"action":"approve","record":{"created_at":"soon","version":"x","id":"7"}` + trying(f.bob, ""), "/record/created_at wrong_type, /record/id wrong_type, /record/version wrong_type", 400},
+		"a field of no record":         {`"action":"approve","record":{"amout":1}` + trying(f.bob, ""), "/record/amout unknown_field", 400},
+		"what is hidden from him":      {`"action":"patch","record":{"memo":"m","code":"a"},"new":{"code":"b"}` + trying(f.bob, `,"$request.kind":"person"`), "/new/code unknown_field", 400},
+		"an input that the step lacks": {`"action":"approve","record":{},"new":{"amount":1}` + trying(f.bob, ""), "/new/amount unknown_field", 400},
+	} {
+		if code, got := places(c.body); code != c.status || got != c.want {
+			t.Errorf("%s: %d %q, want %d %q", name, code, got, c.status, c.want)
+		}
+	}
+}
+
+// What every write is held to after the rules is said too, of the fields that the request sets alone.
+func TestATrialIsHeldToTheFieldsOfTheWrite(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	const rows = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
+	bill := f.make(boo, "/payslips", `{"amount":50,"code":"a","pin":"1"}`)
+	for name, c := range map[string]struct {
+		sends, says string
+		status      int
+	}{
+		"a field that is set once":     {`"action":"patch","new":{"code":"b"}`, `"/new/code"`, 400},
+		"the same value":               {`"action":"patch","new":{"code":"a"}`, `"effect":"allow"`, 200},
+		"a step made by hand":          {`"action":"patch","new":{"status":"approved"}`, `"effect":"allow"`, 200},
+		"an update that leaves it out": {`"action":"update","new":{"amount":1,"status":"new"}`, `"/new/code"`, 400},
+		"one with no amount":           {`"action":"update","new":{"code":"a","status":"new"}`, `"/new/amount"`, 400},
+		"one that keeps the secret":    {`"action":"update","new":{"amount":1,"code":"a","status":"new"}`, `"effect":"allow"`, 200},
+		"one that sets the secret":     {`"action":"update","new":{"amount":1,"code":"a","status":"new","pin":"2"}`, `"field":"/new/pin"`, 422},
+	} {
+		if code, got := f.try(lan, rows, `"record_id":"`+bill+`",`+c.sends); code != c.status || !strings.Contains(say(got), c.says) {
+			t.Errorf("%s: %d %s, want %d with %s", name, code, say(got), c.status, c.says)
+		}
+	}
+	if _, b := f.do(boo, "GET", "/payslips/"+bill, ""); !strings.Contains(b, `"version":1`) {
+		t.Errorf("a trial wrote: %s", b)
+	}
+	gone := f.make(boo, "/payslips", `{"amount":50,"code":"a"}`)
+	if code, b := f.do(boo, "DELETE", "/payslips/"+gone, "", "If-Match", `"1"`); code/100 != 2 {
+		t.Fatalf("delete: %d %s", code, b)
+	}
+	for _, c := range []struct {
+		action, id string
+		status     int
+	}{{"restore", gone, 200}, {"erase", gone, 200}, {"restore", bill, 404}, {"get", gone, 404}, {"delete", bill, 200}} {
+		if code, got := f.try(lan, rows, `"record_id":"`+c.id+`","action":"`+c.action+`"`); code != c.status {
+			t.Errorf("%s: %d %v, want %d", c.action, code, got, c.status)
+		}
+	}
+}
+
+// A row that asks for an approval is told of with the votes put in, to whoever may not list the votes either: none is cited, so none is read.
+// Law: Trial.uncited_votes_are_not_read
+func TestATrialSaysThatItWaits(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	const rows = `{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"by_author","eq":false}]}}}}|` +
+		`{"key":"asks","when":{"all":[{"field":"$request.action","eq":"approve"},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}},` +
+		`{"key":"small","when":{"field":"amount","lte":100},"then":{"effect":"allow"}}`
+	for _, c := range []struct {
+		amount int
+		waits  any
+	}{{50, true}, {500, nil}} {
+		code, got := f.try(lan, rows, fmt.Sprintf(`"action":"approve","record":{"amount":%d,"status":"new"}`, c.amount)+trying(f.bob, `,"$request.approval_request":null`))
+		if code != 200 || got["effect"] != "deny" || got["row"] != "asks" || got["approvable"] != c.waits {
+			t.Errorf("%d: %d %v, want it to wait: %v", c.amount, code, got, c.waits)
+		}
+	}
+	if code, got := f.try(lan, rows, `"action":"approve","record":{"amount":50,"status":"new"}`+trying(f.bob, `,"$request.approval_request":"`+f.bob+`"`)); code != 422 || got["code"] != "not_shown" {
+		t.Errorf("a request that is cited is counted, and lan lists no votes: %d %v", code, got)
+	}
+	// Votes that are compared with who made the bill, which mai is not shown: of one that she made and one that she did not, she is told the same, and not that it waits.
+	const by = `{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"},{"field":"created_by","eq":{"ref":"$record.created_by"}}]}}}}|` +
+		`{"key":"asks","when":{"all":[{"field":"$request.action","eq":"approve"},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}},` +
+		`{"key":"all","when":{"field":"$request.action","eq":"approve"},"then":{"effect":"allow"}}`
+	hers, others := f.make(mai, "/payslips", `{"amount":1,"code":"open"}`), f.make(boo, "/payslips", `{"amount":1,"code":"open"}`)
+	for _, c := range []struct {
+		name, tok, of string
+		waits         any
+	}{
+		{"hers", mai, `"record_id":"` + hers + `"`, nil},
+		{"another's", mai, `"record_id":"` + others + `"`, nil},
+		{"one that she makes up", mai, `"record":{"status":"new","created_by":"n-alice"}`, true},
+		{"one that she makes up as her own", mai, `"record":{"status":"new","created_by":"mai"}`, nil},
+		{"one whose maker is shown", lan, `"record_id":"` + others + `"`, true},
+	} {
+		code, got := f.try(c.tok, by, `"action":"approve",`+c.of+trying(strings.TrimSuffix(c.tok, ".person"), `,"$request.approval_request":null`))
+		if code != 200 || got["effect"] != "deny" || got["row"] != "asks" || got["approvable"] != c.waits {
+			t.Errorf("%s: %d %v, want it to wait: %v", c.name, code, got, c.waits)
+		}
+	}
+}
+
+// The eyes are the token's too: an assistant with the scope to evaluate and none for the list that the rule counts, or for the record, is told no more than anybody without.
+func TestATrialIsAskedWithTheTokenOfTheCaller(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	bill := f.make(boo, "/payslips", `{"amount":50}`)
+	const counts = `{"name":"all","value":{"count":{"resource":"payslip"}}}|{"key":"few","when":{"field":"$input.all","lt":9},"then":{"effect":"allow"}}`
+	const base = "lan.agent#decisions:evaluate decisions:read decision_versions:create decision_versions:read"
+	made := `"action":"approve","record":{"status":"new"}`
+	for name, c := range map[string]struct {
+		scopes, rows, body string
+		status             int
+	}{
+		"no list":              {" payslips:read colleagues:read", counts, made, 422},
+		"a list":               {" payslips:list", counts, made, 200},
+		"no get of the record": {" payslips:list", `{"key":"all","then":{"effect":"allow"}}`, `"action":"approve","record_id":"` + bill + `"`, 404},
+		"no get of Bob":        {" payslips:read", `{"key":"all","then":{"effect":"allow"}}`, `"action":"approve","record_id":"` + bill + `"` + trying(f.bob, ""), 404},
+		"every one":            {" payslips:read colleagues:read", `{"key":"all","then":{"effect":"allow"}}`, `"action":"approve","record_id":"` + bill + `"` + trying(f.bob, ""), 200},
+	} {
+		if code, got := f.try(strings.NewReplacer("#", "~", " ", "~", ":", "/").Replace(base+c.scopes), c.rows, c.body); code != c.status {
+			t.Errorf("%s: %d %v, want %d", name, code, got, c.status)
+		}
+	}
+	if code, got := f.try("lan.agent~decisions/evaluate", counts, made); code != 403 {
+		t.Errorf("a token that saves no version tries no table: %d %v", code, got)
+	}
+}
+
+// A table that is not saved is for whoever may save it, and has the faults of its save, at the same places. One in force that the caller does not read answers for them as it
+// did, and is tried by nobody.
+func TestATableIsTriedByWhoeverMaySaveIt(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	const cat = "cat.person"
+	const ok = `{"key":"all","when":{"field":"$request.action","ne":null},"then":{"effect":"allow"}}`
+	if code, got := f.try(cat, ok, `"action":"get","record":{}`); code != 403 || got["code"] != "forbidden" {
+		t.Errorf("who saves no version: %d %v", code, got)
+	}
+	if code, got := f.try(cat, "", `"action":"get","record":{}`); code != 403 {
+		t.Errorf("a rule that the caller does not read, on a record made up: %d %v", code, got)
+	}
+	bad := `{"key":"all","when":{"field":"amout","lt":5},"then":{"effect":"allow"}}`
+	code, got := f.try(lan, bad, `"action":"get","record":{}`)
+	saved, b := f.do(lan, "POST", "/decision_versions", `{"decision_id":"`+f.rule+`","table":`+permTable(bad)+`}`)
+	var save map[string]any
+	_ = json.Unmarshal([]byte(b), &save)
+	if code != saved || code != 422 || !reflect.DeepEqual(got, save) || !strings.Contains(b, `"/table/rows/0/when`) {
+		t.Errorf("the faults of a table that is tried: %d %v\nand saved: %d %v", code, got, saved, save)
+	}
+	if _, b := f.do(lan, "GET", "/decision_versions?decision_id="+f.rule, ""); strings.Count(b, `"decision_id"`) != 1 {
+		t.Errorf("a trial saved something: %s", b)
+	}
+	if code, got := f.try(lan, ok, `"action":"get","record":{}`); code != 200 || got["version_id"] != nil {
+		t.Errorf("a table with no version: %d %v", code, got)
+	}
+}
+
+// A table of values takes the inputs that have a type and computes the others, by the version in force, a saved one or one that is not saved: the last two for whoever could
+// read what they count.
+func TestATableOfValuesIsTriedToo(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	d := f.make(boo, "/decisions", `{"name":"prices"}`)
+	table := func(of string) string {
+		return `{"hit":"PRIORITY","inputs":[{"name":"n","type":"int"},{"name":"many","value":{"count":{"resource":"` + of + `"}}}],"outputs":[{"name":"level","values":["high","low"]}],"default":{"level":"low"},` +
+			`"rows":[{"key":"boss","when":{"field":"$actor.owner","eq":true},"then":{"level":"high"}},{"key":"some","when":{"all":[{"field":"$input.n","gt":1},{"field":"$input.many","gte":1}]},"then":{"level":"high"}}]}`
+	}
+	f.make(boo, "/payslips", `{"amount":1}`)
+	f.make(boo, "/controllers", `{"user_id":"`+f.bob+`"}`)
+	version := f.make(boo, "/decision_versions", `{"decision_id":"`+d+`","table":`+table("controller")+`}`)
+	if code, b := f.do(boo, "POST", "/decisions/"+d+"/activate", `{"active_version_id":"`+version+`"}`, "If-Match", `"1"`); code/100 != 2 {
+		t.Fatalf("activate: %d %s", code, b)
+	}
+	for name, c := range map[string]struct {
+		body   string
+		status int
+		says   string
+	}{
+		"in force, which is the application's to tell": {`{"inputs":{"n":2}}`, 200, `"row":"some"`},
+		"the same, tried for somebody":                 {`{"inputs":{"n":2},"facts":{"$actor.id":"x","$actor.owner":true}}`, 422, `"not_shown"`},
+		"a saved one":                                  {`{"version_id":"` + version + `","inputs":{"n":2}}`, 422, `"field":"/rows/1/when/all/1"`},
+		"one that is not saved":                        {`{"table":` + table("payslip") + `,"inputs":{"n":2},"facts":{"$actor.id":"x","$actor.owner":false}}`, 200, `"level":"high"`},
+		"its default":                                  {`{"table":` + table("payslip") + `,"inputs":{"n":1},"facts":{"$actor.id":"x","$actor.owner":false}}`, 200, `"level":"low"`},
+		"an owner":                                     {`{"table":` + table("payslip") + `,"inputs":{"n":1},"facts":{"$actor.id":"x","$actor.owner":true}}`, 200, `"row":"boss"`},
+		"a fact that is missing":                       {`{"table":` + table("payslip") + `,"inputs":{"n":1},"facts":{"$actor.id":"x"}}`, 400, `"/facts/$actor.owner"`},
+		"an input that is computed":                    {`{"inputs":{"n":1,"many":4}}`, 400, "inputs/many"},
+		"an input that is missing":                     {`{"inputs":{}}`, 400, `"/inputs/n"`},
+	} {
+		if code, b := f.do(lan, "POST", "/decisions/"+d+"/evaluate", c.body); code != c.status || !strings.Contains(b, c.says) {
+			t.Errorf("%s: %d %s, want %d with %s", name, code, b, c.status, c.says)
+		}
+	}
+}
+
+// TripTicket has a step that takes any value beside one that ends in a value of its own: the first with that value is judged as the second, by what is stored.
+type TripTicket struct{ Schema }
+
+func (TripTicket) Fields() []Field {
+	return []Field{Int("price"), Enum("state").Values("open", "held", "closed").Default("open")}
+}
+
+func (TripTicket) Actions() []Action {
+	return []Action{Act("move").Sets("state"), Act("close").Sets("state", "closed").From("open")}
+}
+
+// A step is tried as every step that it may be judged as: the rows of the other one read a price that the caller may not see, so she is told so, and not what the price is;
+// and where she may not see the state either, not whether it is the other one.
+// Law: Trial.trial_tells_only_seen
+func TestATrialForeseesTheStepThatItIsJudgedAs(t *testing.T) {
+	t.Parallel()
+	opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com"), seedOf(firstTableOf("trip_ticket", `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`,
+		`{"key":"mai","when":{"all":[{"field":"$actor.id","eq":"mai"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":["state"]}}`,
+		`{"key":"lan","when":{"all":[{"field":"$actor.id","eq":"lan"},{"field":"$request.action","in":["get","list"]}]},"then":{"effect":"allow","fields":["price"]}}`))}
+	a, err := newEnv(envOf("Z0_OWNER", "n-alice"), []Interface{TripTicket{}}, append([]Option{pgStore(t, []Interface{TripTicket{}}, opts...)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after(t, a.Close)
+	f := &apFix{t, a}
+	const readers = `[{"key":"all","when":{"field":"$request.action","in":["get","list","create","activate"%s]},"then":{"effect":"allow"}}]`
+	activate(t, a, boo, decisionVersion{}, strings.Replace(fmt.Sprintf(readers, ""), `,"activate"`, "", 1))
+	activate(t, a, boo, decision{}, fmt.Sprintf(readers, `,"evaluate"`))
+	var ds struct{ Items []struct{ ID string } }
+	if _, b := f.do(boo, "GET", "/decisions?resource=trip_ticket", ""); json.Unmarshal([]byte(b), &ds) != nil || len(ds.Items) != 1 {
+		t.Fatalf("the rule of the tickets: %s", b)
+	}
+	const rows = `{"key":"moves","when":{"field":"$request.action","in":["move","patch"]},"then":{"effect":"allow"}},` +
+		`{"key":"cheap","when":{"all":[{"field":"$request.action","eq":"close"},{"field":"price","lte":100}]},"then":{"effect":"allow"}}`
+	try := func(tok, id, body string) string {
+		t.Helper()
+		code, b := f.do(tok, "POST", "/decisions/"+ds.Items[0].ID+"/evaluate", `{"record_id":"`+id+`",`+body+`,"table":`+permTable(rows)+`}`)
+		return fmt.Sprint(code, b)
+	}
+	make1 := func(price int, state string) string {
+		return f.make(boo, "/trip_tickets", fmt.Sprintf(`{"price":%d,"state":%q}`, price, state))
+	}
+	cheap, dear, held := make1(50, "open"), make1(5000, "open"), make1(50, "held")
+	for name, c := range map[string]struct {
+		tok, body, field string
+		worlds           []string
+	}{
+		"the price, by the step that takes any value": {mai, `"action":"move","new":{"state":"closed"}`, "/rows/1/when/all/1", []string{cheap, dear, held}},
+		"the price, by a patch":                       {mai, `"action":"patch","new":{"state":"closed"}`, "/rows/1/when/all/1", []string{cheap, dear, held}},
+		"the state":                                   {lan, `"action":"move","new":{"state":"closed"}`, "/new/state", []string{cheap, held}},
+	} {
+		first := try(c.tok, c.worlds[0], c.body)
+		if !strings.HasPrefix(first, "422") || !strings.Contains(first, `"field":"`+c.field+`"`) {
+			t.Errorf("%s: %s, want a 422 of %s", name, first, c.field)
+		}
+		for _, id := range c.worlds[1:] {
+			if got := try(c.tok, id, c.body); got != first {
+				t.Errorf("%s hangs on what is stored:\n%s\n%s", name, first, got)
+			}
+		}
+	}
+	if got := try(mai, cheap, `"action":"move","new":{"state":"held"}`); !strings.HasPrefix(got, "200") || !strings.Contains(got, `"row":"moves"`) {
+		t.Errorf("to another value it is no other step: %s", got)
+	}
+}
+
+// Whoever may ask a rule and not read it is told of their own request what it would meet, and by no refusal what the rule reads: neither a name, nor a place, nor which of
+// the reasons it is.
+func TestARuleThatIsNotReadIsNotTold(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	const cat = "cat.person"
+	bill := f.make(boo, "/payslips", `{"amount":70,"code":"open"}`)
+	action := func(name string) string { return `{"field":"$request.action","eq":"` + name + `"}` }
+	activateTable(t, f.a, boo, Payslip{}, map[string]any{"hit": "PRIORITY", "outputs": json.RawMessage(`[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}]`), "default": map[string]any{"effect": "deny"},
+		"inputs": json.RawMessage(`[{"name":"secretly","value":{"count":{"resource":"controller"}}}]`),
+		"rows": json.RawMessage(`[{"key":"owners","when":{"all":[{"field":"$actor.id","eq":"n-alice"}]},"then":{"effect":"allow"}},{"key":"see","when":{"all":[{"field":"$actor.id","eq":"cat"},` + action("get") + `]},"then":{"effect":"allow","fields":["status","memo"]}},` +
+			`{"key":"wrote","when":{"all":[` + action("approve") + `,{"field":"$request.writers","has":"cat"}]},"then":{"effect":"allow"}},` +
+			`{"key":"rich","when":{"all":[` + action("patch") + `,{"field":"amount","gt":60}]},"then":{"effect":"allow"}},` +
+			`{"key":"many","when":{"all":[` + action("delete") + `,{"field":"$input.secretly","gt":3}]},"then":{"effect":"allow"}}]`)})
+	inside := regexp.MustCompile(`\$|amount|secretly|controller|writers|wrote|rich|many|/rows|near|not_shown|field|condition|list`)
+	var first string
+	for _, c := range []struct{ name, body string }{
+		{"who wrote it", `{"record_id":"` + bill + `","action":"approve","new":{}}`},
+		{"a field that is hidden", `{"record_id":"` + bill + `","action":"patch","new":{"memo":"x"}}`},
+		{"a list", `{"record_id":"` + bill + `","action":"delete"}`},
+		{"a field that is hidden and sent", `{"record_id":"` + bill + `","action":"patch","new":{"amount":70}}`},
+	} {
+		code, b := f.do(cat, "POST", "/decisions/"+f.rule+"/evaluate", c.body)
+		if code != 422 || !strings.Contains(b, `"undetermined"`) || inside.MatchString(b) {
+			t.Errorf("%s: %d %s", c.name, code, b)
+		}
+		if first == "" {
+			first = b
+		}
+		if b != first {
+			t.Errorf("%s is told from the first: %s, and %s", c.name, b, first)
+		}
+	}
+	own := `"record_id":"` + bill + `","action":"get"`
+	if code, b := f.do(cat, "POST", "/decisions/"+f.rule+"/evaluate", "{"+own+"}"); code != 200 || !strings.Contains(b, `"effect":"allow"`) || strings.Contains(b, "near") {
+		t.Errorf("a request that is told: %d %s", code, b)
+	}
+	version := f.get(boo, "/decisions/"+f.rule)["active_version_id"].(string)
+	refused := map[string]bool{}
+	for name, body := range map[string]string{
+		"the version by its id": `{"version_id":"` + version + `",` + own + `}`,
+		"facts":                 `{` + own + trying(f.bob, "") + `}`,
+		"facts that are none":   `{` + own + `,"facts":{"nope":1}}`,
+		"a record made up":      `{"action":"approve","new":{},"record":{}}`,
+		"a table":               `{` + own + `,"table":` + permTable(`{"key":"x","then":{"effect":"allow"}}`) + `}`,
+		"a table with a fault":  `{` + own + `,"table":{}}`,
+	} {
+		code, b := f.do(cat, "POST", "/decisions/"+f.rule+"/evaluate", body)
+		if code != 403 && (name != "the version by its id" || code != 404) || inside.MatchString(b) {
+			t.Errorf("%s: %d %s", name, code, b)
+		}
+		refused[b] = true
+	}
+	if len(refused) > 3 { // no such version, a version that is not read, a table that is not saved
+		t.Errorf("the refusals differ by the body: %v", refused)
+	}
+}

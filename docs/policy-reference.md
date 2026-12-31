@@ -238,32 +238,57 @@ A version written by hand or saved before this field existed has no such choice.
 ### Trying a table: evaluate
 
 `POST /decisions/{id}/evaluate` computes a table and writes nothing. It needs a token. Who may ask is a row of the table of `decision` on the action `evaluate`; a token whose scopes are checked needs `decisions:evaluate`.
-
-| The body | What is computed |
-|---|---|
-| no `version_id`: `{"record_id", "action"}` for a permission table, `{"inputs"}` for a value table | the version in force |
-| a `version_id` | that version, on what the body gives (`action`, `record`, `old`, `new`, `inputs`, `facts`); it reads no data |
-
-The answer is `{"effect", "version_id", "row"}`, or `{"outputs", ...}` for a value table. `row` is the key that decided, or `default`. A table that cannot be computed is 422 `undetermined`. The writers of a stored record are not read: `$request.writers` is empty for the version in force.
-
-Without `facts` whoever sends it is whoever asks. To try a version for somebody else, say who asks by the names the table has: Bob, who is no owner, approves an invoice of 80:
+Bob, who is no owner, approves an invoice of 150, by a rule that is not saved yet:
 
 ```json
-{"version_id": "<id>", "action": "approve", "record": {"amount": 80, "status": "approved"}, "old": {"amount": 80, "status": "new"},
- "facts": {"$actor.id": "<the id of Bob>", "$actor.owner": false, "$request.kind": "person"}}
+{"table": {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}],
+           "rows": [{"key": "small", "when": {"all": [{"field": "$actor.owner", "eq": false}, {"field": "amount", "lte": 200}]}, "then": {"effect": "allow"}}]},
+ "action": "approve", "record_id": "<id>",
+ "facts": {"$actor.id": "<the id of Bob>", "$actor.owner": false}}
 ```
 
-- `record` is the record as the action leaves it, and `old` as it was. A decimal is a number or a text: 80 or `"80.00"`. `inputs` has a value for each input of the table, a computed one too: `{"approvals": 1}`.
-- `facts` takes `$actor.id` (`null` for nobody), `$actor.owner`, `$actor.via`, `$request.kind`, `$request.token`, `$request.scopes`, `$request.amr`, `$request.auth_age` (seconds), `$request.anonymous`, `$request.handler`, `$request.approval_request` and `$request.writers`.
-  Nobody is a visitor, whom only a row marked `anonymous` lets in; with a `$request.handler` it is that module as itself.
-  In an app with no sign-in nobody is no visitor: say `"$request.anonymous": false`.
-  `$actor.id` and each that a row reads have to be there: a 400 `invalid_body` names the one that is missing, and shows all of them. So no answer is of Bob with the rights of whoever tries it.
-- **Whoever may not read a rule may not try it.** With a `version_id` the caller's read of that version has to show its `table` ([the fields a read shows](#the-fields-a-read-shows)): else a 403, and a 404 for a version they may not get at all.
-  With core's own tables whoever gets a version gets its table.
-- Without a `version_id` there are no `facts`: the version in force is asked on stored data, for whoever asks. Name it by its `version_id` to try it for somebody else.
-- The control `evaluate` of a decision has both bodies in its `description`, a refusal says the one that fits, and a 422 of a version names what the row reads that the body has not.
+| Part | Members |
+|---|---|
+| The table | none for the one in force, `version_id` for a saved version, or `table` for one that is not saved |
+| The record, as it is before the request | `record_id` for a stored one, or `record` for one that you make up; a `create` has neither |
+| The request | `action` (every operation but `list`, and the actions of the resource), `new` (its body), `facts` (who makes it); of a value table `inputs` and `facts` |
 
-**Grant `evaluate` only to who may learn the outputs**: the computed inputs read data as the real request does, and an answer can tell something of records the caller cannot get.
+**The answer** is what the rows say of the real request, judged by the code that judges it:
+
+| Member | |
+|---|---|
+| `effect` | `allow` or `deny` |
+| `row`, `row_title` | the key of the row that decided, or `default`, and its title |
+| `version_id` | absent for a `table` |
+| `near` | of a refusal that no deny row made, the allow row nearest and which of its conditions are not met, as [the 403 has it](#which-condition-to-repair-near) |
+| `approvable` | `true` where the request passes once others have approved it ([approvals](#approvals)); absent where it does not, and where the votes are compared with a field that you may not see |
+| `state` | the record is in a state that the action does not start from: `{"field", "value", "from"}` |
+| `fields` | the fields of the record that a get by the same subject shows |
+
+A value table answers `outputs` in the place of `effect` and what follows it. A table that cannot be computed is 422 `undetermined`: the real request would be refused.
+
+`allow` says that the rows let the request through, and no more. A Hook, a value that is taken, the scopes of a token or an action that a module keeps for itself may refuse it still, and the record may be another by then.
+
+- **`new` is the body that the request sends,** and is checked as that is. A create, an `update`, a `patch` and an action with an input take one, `{}` too; without it the answer is 400. An `update` empties what it leaves out, but a Secret; a `patch` keeps it.
+- **A record that you make up** has each field that the table reads or the request sets, `null` where it is empty. A decimal is a number or a text: 80 or `"80.00"`. It is not among the records that a rule counts.
+- **`facts` are who asks**, in place of you: `$actor.id` (`null` for nobody), `$actor.owner`, `$actor.via`,
+  `$request.kind`, `$request.token`, `$request.scopes`, `$request.amr`, `$request.auth_age` (seconds), `$request.anonymous`, `$request.handler`, `$request.approval_request` and `$request.writers`.
+
+  Without `facts` it is you. Nobody is a visitor, whom only a row marked `anonymous` lets in; with a `$request.handler` it is that module as itself.
+  In an app with no sign-in nobody is no visitor: say `"$request.anonymous": false`.
+- **All that the table reads is said, and nothing else.** A 400 `invalid_body` lists in `errors` each thing that is missing (`required`), and each fact that nothing reads for this action (`not_read`).
+  Each stands at its place in the body: `/facts/$actor.owner`, `/record/amount`. So no answer is of Bob with the rights of whoever tries it.
+
+- **The eyes are yours.** What the table reads of a stored record has to be a field that your own get shows you on every record, by the rules in force and with your token, and what it counts a list that you could make.
+
+  Else nothing is computed: 422 `not_shown`, whose `field` is the condition in the table (`/rows/0/when/all/2`) or the member of the body. It is said before any record is read. Try it on a record that you make up. A list that you may not see is not helped by that.
+- **Somebody else is tried on a stored record** by whoever may get their own record: a user, a key, a flow. One who is hidden and one who is not there are the same 404. Somebody who signs in elsewhere and has no record here is tried on a record that you make up.
+- **Whoever may not read a rule may not try it.** A `version_id` whose `table` your read does not show ([the fields a read shows](#the-fields-a-read-shows)) is a 403, and one you may not get at all a 404. A `table` is for whoever may save a version of this rule, and its faults are those of the save, under `/table`.
+  The version in force that you may not read answers you about your own request on a stored record, as the request itself does, with no `near`.
+  Where it would read what you may not see, or who wrote the record, that answer is `undetermined`, and does not say why.
+- The control `evaluate` of a decision has the bodies in its `description`, and a refusal says the one that fits.
+
+**A value table in force is a function of the application.** For whoever may ask it, it is computed on all the records that it counts, whether or not they may see them. **Grant `evaluate` only to who may learn its outputs.** A version, a `table`, and one with `facts` read no more than you could.
 
 ### A value table
 

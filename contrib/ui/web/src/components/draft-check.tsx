@@ -18,7 +18,7 @@ function keepLocal(event: React.KeyboardEvent<HTMLInputElement>) {
   if (event.key === 'Enter') event.preventDefault()
 }
 
-function Trial({ probe, flow }: { probe: Probe; flow: boolean }) {
+function Trial({ probe }: { probe: Probe }) {
   const [samples, setSamples] = useState<Record<string, string>>({})
   const [result, setResult] = useState<ReturnType<Probe['trySample']>>()
   const run = () => {
@@ -30,7 +30,7 @@ function Trial({ probe, flow }: { probe: Probe; flow: boolean }) {
   }
   return (
     <div className="space-y-2">
-      <p>{t(flow ? 'trial.sample' : 'trial.policy')}</p>
+      <p>{t('trial.sample')}</p>
       {probe.sources.map(key => (
         <label key={key} className="block wrap-anywhere">
           <code>{key}</code>
@@ -41,7 +41,7 @@ function Trial({ probe, flow }: { probe: Probe; flow: boolean }) {
         </label>
       ))}
       <Button type="button" variant="outline" onClick={run}>{t('trial.run')}</Button>
-      <output className="block">{result !== undefined && t(result === 'invalid' && !flow ? 'trial.number' : 'trial.' + result)}</output>
+      <output className="block">{result !== undefined && t('trial.' + result)}</output>
     </div>
   )
 }
@@ -72,32 +72,28 @@ function Rename({ review, apply }: { review: Review; apply: (value: string) => v
   )
 }
 
-function Checks({ flow, text, slot, change }: { flow: boolean; text: string; slot: Slot; change: (text: string) => void }) {
+function Checks({ text, slot, change }: { text: string; slot: Slot; change: (text: string) => void }) {
   const [undo, setUndo] = useState<{ before: string; after: string }>()
   if (!keepsNumbers || text.length > 65536) return null
   const draft = read(slot, text).value
-  if (!isObject(draft)) return null
-  const rows: unknown = flow ? draft['steps'] : draft['rows']
-  if (!Array.isArray(rows)) return null
-  const review = flow ? inspectFlowDraft(text) : undefined
-  if (flow ? !review : !Array.isArray(draft['inputs'])) return null
-  const trials = rows.flatMap((row: unknown, index) => {
-    if (!isObject(row) || row['when'] === undefined) return []
-    const probe = inspectCondition(row['when'], flow ? undefined : draft['inputs'])
-    return probe ? [{ at: (flow ? '/steps/' : '/rows/') + String(index) + '/when', probe }] : []
+  const review = inspectFlowDraft(text)
+  if (!isObject(draft) || !Array.isArray(draft['steps']) || !review) return null
+  const trials = draft['steps'].flatMap((step: unknown, index) => {
+    if (!isObject(step) || step['when'] === undefined) return []
+    const probe = inspectCondition(step['when'])
+    return probe ? [{ at: '/steps/' + String(index) + '/when', probe }] : []
   })
-  if (!review && trials.length === 0) return null
   return (
     <details className="space-y-3 text-sm wrap-anywhere">
       <summary className="cursor-pointer font-medium">{t('trial.summary')}</summary>
       <p>{t('trial.local')}</p>
-      {review && <Rename key={text} review={review} apply={after => { setUndo({ before: text, after }); change(after) }} />}
+      <Rename key={text} review={review} apply={after => { setUndo({ before: text, after }); change(after) }} />
       {undo?.after === text && <Button type="button" variant="outline" onClick={() => { change(undo.before); setUndo(undefined) }}>{t('trial.undo')}</Button>}
       <div key={text} className="space-y-2">
         {trials.map(({ at, probe }) => (
           <details key={at}>
             <summary className="cursor-pointer">{at}</summary>
-            <Trial flow={flow} probe={probe} />
+            <Trial probe={probe} />
           </details>
         ))}
       </div>
@@ -105,9 +101,9 @@ function Checks({ flow, text, slot, change }: { flow: boolean; text: string; slo
   )
 }
 
+/** The draft of a flow, looked at where it is typed. (A rule is tried by the service, on its page.) */
 export function DraftCheck({ collection, slot, text, change }: { collection: string; slot: Slot; text: string; change: (text: string) => void }) {
   const me = use(MeContext)
-  const flow = collection.endsWith('/flow_versions') && slot.field.name === 'definition'
-  if (!flow && !(collection.endsWith('/decision_versions') && slot.field.name === 'table')) return null
-  return <Checks key={me.id} flow={flow} slot={slot} text={text} change={change} />
+  if (!collection.endsWith('/flow_versions') || slot.field.name !== 'definition') return null
+  return <Checks key={me.id} slot={slot} text={text} change={change} />
 }

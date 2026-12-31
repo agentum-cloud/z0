@@ -23,28 +23,14 @@ type Plan struct {
 	owner  bool   // a row reads $actor.owner: the judge asks it anew for each request ([credentialFor]); its answer is never part of a plan
 	cited  citedBy
 
-	rec   map[string]any // the record in hand, which every row is bound on (evaluate, see [Plan.on]); nil: none (a body with no record)
-	bound bool           // [Plan.on] was called: evaluate's plan, with or without a record
-}
-
-// on is p judging the one record rec in hand, as evaluate asks it (not [model.HoldsOn] of the unbound filter: that would judge the aggregate
-// part of a move on the fields of the left record, uncorrelated): each row is bound with rec as its subject, so a condition folds to a
-// constant but for what reads data. inputs (nil: those of the table) replace the table's: the values the body gave.
-func (p *Plan) on(rec map[string]any, inputs []condition.Input) *Plan {
-	q := *p
-	q.rec, q.bound = rec, true
-	q.rows = slices.Clone(p.rows)
-	if inputs != nil {
-		for i := range q.rows {
-			q.rows[i].inputs = inputs
-		}
-	}
-	return &q
+	// hand says a request is judged on the record that it holds and not on the one that is stored: a trial's may be stored nowhere.
+	hand bool
 }
 
 // planRow is a row as parsed once: its condition (none: every request) and the inputs of its table.
 type planRow struct {
 	key string
+	at  int // its place in the table, which a plan of some of the rows keeps
 	// title is for a person alone: nothing that judges or compares rows reads it.
 	title string
 	then  Then
@@ -221,9 +207,6 @@ func (p *Plan) boundRows(env condition.Env) (as, ds []match, err error) {
 
 // bindNode is the condition n (a row's, or one conjunct of it) bound in env, with the inputs of its table.
 func (p *Plan) bindNode(env condition.Env, inputs []condition.Input, n *condition.Node) (model.Cond, error) {
-	if p.bound {
-		inHand(env, p.res, p.rec)
-	}
 	env = withRelated(env, p.cat, inputs)
 	env.Inputs = inputs
 	return n.Bind(env)
@@ -319,10 +302,8 @@ func (p *Plan) Gather(req model.Request, cr Credential) (as, ds []match, changed
 			m.always = constantly && (v == model.TriTrue || v == model.TriUnknown && r.then.Effect == deny)
 			// never TRUE for this request: a constant that is not always, or an allow row with a NULL or FALSE atom of the request alone
 			// (the binder does not fold an all[] that holds a NULL). A NULL of another fact the request leaves stays: the row cannot be judged
-			// (undetermined). So does a NULL of the record in hand, as evaluate has always judged it: a plan on a record keeps every row that
-			// is not FALSE and says "cannot be judged" of it, where the judge's plan of a scope drops a constant NULL.
-			unjudged := p.bound && (!constantly || v == model.TriUnknown)
-			if !m.always && !unjudged && (constantly || r.then.Effect == allow && !p.certain(fa, r.when)) {
+			// (undetermined).
+			if !m.always && (constantly || r.then.Effect == allow && !p.certain(fa, r.when)) {
 				continue
 			}
 		}
@@ -375,8 +356,8 @@ func (p *Plan) parse(t Table) error {
 			return err
 		}
 	}
-	for _, r := range t.Rows {
-		row := planRow{key: r.Key, title: r.Title, then: r.Then, anonymous: r.Anonymous, inputs: inputs}
+	for i, r := range t.Rows {
+		row := planRow{key: r.Key, at: i, title: r.Title, then: r.Then, anonymous: r.Anonymous, inputs: inputs}
 		if r.When != nil {
 			c, err := parseWhen(r.When)
 			if err != nil {

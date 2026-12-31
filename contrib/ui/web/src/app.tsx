@@ -149,7 +149,8 @@ function trailOf(route: Exclude<Route, { kind: 'page' }>, own: ReadonlySet<strin
       return { title: listTitle(route.plural) }
     case 'record':
     case 'new':
-    case 'edit': {
+    case 'edit':
+    case 'try': {
       const { under = route.plural } = viewsOf(route.plural, own)
       return { title: record ?? t(route.kind === 'new' ? 'form.new-short' : 'record.untitled'), parent: { path: `/${under}`, ...last.get(`/${under}`), title: listTitle(under) } }
     }

@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -122,10 +123,10 @@ func TestSeedOneOwnerRunsTheApp(t *testing.T) {
 	a.want(403, "POST", "/refunds", `{"amount":1}`) // no table yet: closed, even to the owner
 	d := a.decision("refunds-access", "refund")
 	v := a.version("ann", d, permTable("", row("all", "allow", actionIn(crud))))
-	if status, got := a.evaluated("bob", d, `{"version_id":"`+v+`","action":"create"}`); status != 403 && status != 404 {
+	if status, got := a.evaluated("bob", d, `{"version_id":"`+v+`","action":"create","new":{"amount":1}}`); status != 403 && status != 404 {
 		t.Errorf("evaluate by another: %d %v", status, got)
 	}
-	if status, got := a.evaluated("ann", d, `{"version_id":"`+v+`","action":"create"}`); status != 200 || got["effect"] != "allow" {
+	if status, got := a.evaluated("ann", d, `{"version_id":"`+v+`","action":"create","new":{"amount":1}}`); status != 200 || got["effect"] != "allow" {
 		t.Errorf("evaluate by the owner: %d %v", status, got)
 	}
 	a.activate(200, "/decision_versions/"+v)
@@ -182,15 +183,16 @@ func TestRefundJourneys(t *testing.T) {
 		row("large", "allow", `{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.approvals","gte":2}]}`)+","+
 		row("needs-two-approvals", "deny", `{"all":[{"field":"$request.action","eq":"approve"},{"field":"amount","gt":500},{"field":"$input.approvals","lt":2}]}`))
 
-	// the author: drafts, tries the draft on given data, another approves it, it is activated
+	// the author: drafts, tries the draft on a refund made up, another approves it, it is activated
 	d := a.decision("refunds-access", "refund")
 	v := a.version("ann", d, refunds)
-	if status, got := a.evaluated("ann", d, `{"version_id":"`+v+`","action":"approve","record":{"amount":100},"old":{"version":1},"inputs":{"approvals":1}}`); status != 200 || got["row"] != "small" {
-		t.Fatalf("evaluate the draft: %d %v", status, got)
-	}
-	a.activate(200, "/decision_versions/"+v)
 	approvals := a.version("ann", a.decision("refund-approvals-access", "refund_approval"), permTable("", row("all", "allow", actionIn(`"get","list","create"`))))
 	a.activate(200, "/decision_versions/"+approvals)
+	status, got := a.evaluated("ann", d, `{"version_id":"`+v+`","action":"approve","record":{"id":"11111111-1111-4111-8111-111111111111","amount":100,"status":"pending","version":1}}`)
+	if near, _ := got["near"].(map[string]any); status != 200 || got["effect"] != "deny" || near["row"] != "small" || !reflect.DeepEqual(near["failed"], []any{"/rows/1/when/all/2"}) {
+		t.Fatalf("the draft on a refund that nobody approved: %d %v", status, got)
+	}
+	a.activate(200, "/decision_versions/"+v)
 
 	// the one who waits
 	id := a.by("cal", 201, "POST", "/refunds", `{"amount":800}`)["id"].(string)

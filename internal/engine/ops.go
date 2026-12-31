@@ -464,14 +464,13 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 				return nil, nil, false, fault(err)
 			}
 		}
-		keepDigest(r, old, rec)                // the engine alone makes the digest and the hint: whatever the hook left in them goes
-		req.Action = derived(ctx, r, old, rec) // after the hook, so the rule sees the action of the record the hook left
-		for name, n := range rd.named {        // a hidden field the Hook changed is changed by the write: the Hook is the module's own
+		keepDigest(r, old, rec)         // the engine alone makes the digest and the hint: whatever the hook left in them goes
+		for name, n := range rd.named { // a hidden field the Hook changed is changed by the write: the Hook is the module's own
 			if f, _ := r.Field(name); !n && !model.SameValue(f, made[name], rec[name]) {
 				rd.named[name] = true
 			}
 		}
-		req = model.Named(req, rd.named)
+		req = asMade(ctx, r, req, rec, rd) // after the hook, so the rule sees the action of the record the hook left
 	}
 	in, err := admits(ctx, rd, r, req, old, rec)
 	if _, refused := errors.AsType[*model.Refusal](err); refused {
@@ -489,17 +488,24 @@ func target(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id 
 	return old, rec, true, nil
 }
 
+// asMade is req, a write of the record req.Old that leaves rec, as the rule is asked of it: by the action that the two make, and with the provenance of the
+// fields that the client cannot see.
+func asMade(ctx context.Context, r model.Resource, req model.Request, rec model.Record, rd *reader) model.Request {
+	req.Action = derived(ctx, r, req.Old, rec)
+	return model.Named(req, rd.named)
+}
+
 // finish is the one body of an update, a patch, a delete and a restore: the record, the hook and the rule (target), the If-Match test,
 // then the guards that compare a value with the stored one (checkActions, with the client's body, nil for none), then end, what each does
 // with the record it found and what target left of it (nil for a delete and a restore), and the field mask of the decision (end gets the
 // reader the rule asked, which keeps it). mk makes the new record through clientWrite, which refuses first a body that names a field outside
 // the caller's write and gives mk the caller's mask; the guards come after the rule and the version (defence in depth).
-func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(old model.Record, hidden map[string]bool) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
+func finish(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk maker, end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
 	return finishIn(ctx, &reader{tx: tx, peers: r.Peers}, r, op, id, ifMatch, body, mk, end)
 }
 
 // finishIn is finish whose rule reads through rd (a member of a set reads through the memo of the set: WriteWhere).
-func finishIn(ctx context.Context, rd *reader, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk func(old model.Record, hidden map[string]bool) (model.Record, error), end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
+func finishIn(ctx context.Context, rd *reader, r model.Resource, op model.Op, id string, ifMatch int64, body model.Record, mk maker, end func(old, rec model.Record, rd *reader) (model.Record, bool, error)) (model.Record, bool, error) {
 	if !r.Changes(op) { // the catalogue has no such row, so no route reaches here (Resource.Changes): z0.Do and a Hook's Writer do
 		return nil, false, notChanged(r)
 	}
@@ -546,7 +552,15 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 	}
 	// Law: RefScope.token_read_through_body_edges
 	ctx = withBody(begin(ctx, by), named)
-	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, func(old model.Record, hidden map[string]bool) (model.Record, error) {
+	return finish(ctx, tx, r, model.OpUpdate, id, ifMatch, rec, replacing(r, rec, by), stored(ctx, tx, r, model.OpUpdate, by))
+}
+
+// maker makes the record that a client's body leaves of old, of which hidden are the fields that their mask hides ([clientWrite]).
+type maker func(old model.Record, hidden map[string]bool) (model.Record, error)
+
+// replacing is the maker of a replace by rec ([OpUpdate]).
+func replacing(r model.Resource, rec model.Record, by model.Stamp) maker {
+	return func(old model.Record, hidden map[string]bool) (model.Record, error) {
 		out := outsideOf(r, hidden)
 		full := maps.Clone(rec) // a copy: rec stays the client's body, which finish judges
 		for _, f := range r.Fields {
@@ -566,7 +580,7 @@ func OpUpdate(ctx context.Context, tx model.Tx, r model.Resource, id string, rec
 			return nil, newInvalid(errs)
 		}
 		return keepSecrets(r, old, model.StampUpdate(old, full, by), out), nil
-	}, stored(ctx, tx, r, model.OpUpdate, by))
+	}
 }
 
 // LateDefault says a replace's body that leaves f empty gets its Default from OpUpdate, by the caller's mask, and not from PrepareReplace: f is
@@ -579,12 +593,17 @@ func LateDefault(r model.Resource, f model.Field) bool {
 // is tested by Check, the way a whole record is; its error is an *Invalid.
 func OpPatch(ctx context.Context, tx model.Tx, r model.Resource, id string, patch model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
 	ctx = withBody(begin(ctx, by), NamesOf(patch))
-	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, patch, func(old model.Record, hidden map[string]bool) (model.Record, error) {
+	return finish(ctx, tx, r, model.OpPatch, id, ifMatch, patch, patching(r, patch, by), stored(ctx, tx, r, model.OpPatch, by))
+}
+
+// patching is the maker of a merge patch ([OpPatch]).
+func patching(r model.Resource, patch model.Record, by model.Stamp) maker {
+	return func(old model.Record, hidden map[string]bool) (model.Record, error) {
 		if errs := madeFaults(r, patch); errs != nil { // with any value: no stored value is read
 			return nil, newInvalid(errs)
 		}
 		return mergeChecked(r, old, patch, by, hidden)
-	}, stored(ctx, tx, r, model.OpPatch, by))
+	}
 }
 
 // mergeChecked is old with patch merged in, tested by Check the way a whole record is, and stamped: the one body of a patch and of the

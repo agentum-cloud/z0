@@ -32,85 +32,13 @@ func (r onlyTables) Get(resource, id string) (map[string]any, bool, error) {
 	case resource == "decision_version" && id == r.version["id"]:
 		return r.version, true, nil
 	}
-	r.t.Errorf("read of %s %s: a version that is not in force reads no data", resource, id)
+	r.t.Errorf("read of %s %s: this table reads no data", resource, id)
 	return nil, false, errors.New("no data")
 }
 
 func (r onlyTables) List(resource string, _ int, _ ...z0.Filter) ([]map[string]any, error) {
-	r.t.Errorf("list of %s: a version that is not in force reads no data", resource)
+	r.t.Errorf("list of %s: this table reads no data", resource)
 	return nil, errors.New("no data")
-}
-
-// A version that is not in force is computed from the body alone: aggregates, values and path included; an input the body lacks is
-// undetermined, never computed.
-func TestEvaluateDraftReadsNothing(t *testing.T) {
-	t.Parallel()
-	schemas, opts, err := decisions([]z0.Interface{Refund{}, RefundApproval{}, Folder{}})
-	if err != nil {
-		t.Fatal(err)
-	}
-	app, j, err := assemble(schemas, append(opts, pgFor(t, schemas, opts...))...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(app.Close)
-	mine := `{"field":"refund_id","eq":{"ref":"$record.id"}}`
-	table := permTable(`[
-		{"name":"approvals","value":{"count":{"resource":"refund_approval","where":`+mine+`}}},
-		{"name":"last","value":{"ref":"$record.created_at"}},
-		{"name":"approved","value":{"values":{"resource":"refund_approval","field":"refund_id","where":`+mine+`}}},
-		{"name":"above","value":{"path":{"resource":"folder","edge":"parent_id","from":{"ref":"$actor.id"}}}}]`,
-		row("frozen", "deny", `{"field":"id","in":{"ref":"$input.above"}}`)+","+
-			row("stale", "deny", `{"field":"$input.last","lt":{"now":"-72h"}}`)+","+
-			row("twice", "allow", `{"all":[{"field":"$input.approvals","gte":2},{"field":"id","in":{"ref":"$input.approved"}},{"field":"amount","lte":500}]}`))
-	var doc any
-	if err := json.Unmarshal([]byte(table), &doc); err != nil {
-		t.Fatal(err)
-	}
-	rd := onlyTables{t, map[string]any{"id": "d1", "name": "refunds", "resource": "refund"},
-		map[string]any{"id": "v1", "decision_id": "d1", "status": "draft", "table": doc}}
-	const id, other = "11111111-1111-4111-8111-111111111111", "22222222-2222-4222-8222-222222222222"
-	run := func(inputs string) (int, map[string]any) {
-		t.Helper()
-		var body decision.EvaluateBody
-		d := json.NewDecoder(strings.NewReader(`{"version_id":"v1","action":"delete","record":{"id":"` + id + `","amount":100},"inputs":` + inputs + `}`))
-		d.UseNumber()
-		if err := d.Decode(&body); err != nil {
-			t.Fatal(err)
-		}
-		status, answer, err := j.Evaluate(context.Background(), rd, z0.Request{Actor: "ann", At: time.Now()}, "d1", body)
-		if err != nil {
-			t.Fatal(err)
-		}
-		return status, answer
-	}
-	now := time.Now().UTC().Format(time.RFC3339)
-	given := func(approvals, last, approved, above string) string {
-		return `{"approvals":` + approvals + `,"last":"` + last + `","approved":[` + approved + `],"above":[` + above + `]}`
-	}
-	for _, c := range []struct {
-		name, inputs, effect, row string
-		status                    int
-	}{
-		{"allowed", given("2", now, `"`+id+`"`, ""), "allow", "twice", 200},
-		{"the count given", given("1", now, `"`+id+`"`, ""), "deny", "default", 200},
-		{"an empty values list", given("2", now, "", ""), "deny", "default", 200},
-		{"the path given", given("2", now, `"`+id+`"`, `"`+id+`","`+other+`"`), "deny", "frozen", 200},
-		{"the max given", given("2", "2020-01-01T00:00:00Z", `"`+id+`"`, ""), "deny", "stale", 200},
-		{"no count", `{"last":"` + now + `","approved":[],"above":[]}`, "", "twice", 422},
-		{"no path", `{"approvals":2,"last":"` + now + `","approved":[]}`, "", "frozen", 422},
-		{"no input at all", `{}`, "", "twice", 422},
-		{"not an input", `{"nope":1}`, "", "", 400},
-		{"a wrong kind", given(`"two"`, now, "", ""), "", "", 400},
-		{"a count that is not whole", given("4.5", now, `"`+id+`"`, ""), "", "", 400},
-	} {
-		status, got := run(c.inputs)
-		effect, _ := got["effect"].(string)
-		r, _ := got["row"].(string)
-		if status != c.status || effect != c.effect || r != c.row {
-			t.Errorf("%s: %d %v, want %d %q %q", c.name, status, got, c.status, c.effect, c.row)
-		}
-	}
 }
 
 // evaluated posts an evaluation and returns the status and the body.
@@ -163,6 +91,9 @@ func TestEvaluateActiveIsRequest(t *testing.T) {
 	_, tables := a.engineTables(versions)
 	var refunds string
 	a.opened(func() { refunds = a.decision("refunds-access", "refund") })
+	a.opened(func() {
+		a.put(a.decision("approvals-access", "refund_approval"), "seed", permTable("", row("all", "allow", actionIn(`"get","list"`))))
+	})
 	mine := `[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"field":"refund_id","eq":{"ref":"$record.id"}}}}}]`
 	a.put(refunds, "seed", permTable(mine,
 		row("make", "allow", actionIn(`"create","list"`))+","+
@@ -190,15 +121,15 @@ func TestEvaluateActiveIsRequest(t *testing.T) {
 		{"600", 1, "deny", "never-the-large"},
 	} {
 		id := refund(c.amount, c.approvals)
-		status, got := a.evaluated("ann", refunds, `{"record_id":"`+id+`","action":"patch"}`)
-		if status != 200 || got["effect"] != c.effect || got["row"] != c.row || got["version_id"] != a.versionOf(refunds) || len(got) != 3 {
+		status, got := a.evaluated("ann", refunds, `{"record_id":"`+id+`","action":"patch","new":{}}`)
+		if status != 200 || got["effect"] != c.effect || got["row"] != c.row || got["version_id"] != a.versionOf(refunds) {
 			t.Errorf("%s with %d: %d %v, want %s %s", c.amount, c.approvals, status, got, c.effect, c.row)
 		}
 		a.same(t, "PATCH", "/refunds/"+id, c.effect, c.row)
 	}
 
 	unseen := refund("1000", 0)
-	if status, got := a.evaluated("ann", refunds, `{"record_id":"`+unseen+`","action":"patch"}`); status != 404 || got["effect"] != nil || got["row"] != nil {
+	if status, got := a.evaluated("ann", refunds, `{"record_id":"`+unseen+`","action":"patch","new":{}}`); status != 404 || got["effect"] != nil || got["row"] != nil {
 		t.Errorf("a record the caller cannot get: %d %v", status, got)
 	}
 	for name, c := range map[string]struct {
@@ -215,10 +146,12 @@ func TestEvaluateActiveIsRequest(t *testing.T) {
 		"a create has no record":    {"ann", refunds, `{"record_id":"` + unseen + `","action":"create"}`, 400},
 		"not an action":             {"ann", refunds, `{"record_id":"` + unseen + `","action":"fly"}`, 400},
 		"an unknown member":         {"ann", refunds, `{"actor":"bob"}`, 400},
-		"a record with a version":   {"ann", refunds, `{"version_id":"x","record_id":"y","action":"get"}`, 400},
+		"two records":               {"ann", refunds, `{"record":{},"record_id":"y","action":"get"}`, 400},
 		"a version not of this":     {"ann", refunds, `{"version_id":"44444444-4444-4444-8444-444444444444","action":"get"}`, 404},
 		"a field the app has not":   {"ann", refunds, `{"version_id":"` + a.versionOf(refunds) + `","action":"get","record":{"amout":1}}`, 400},
-		"a value of the wrong kind": {"ann", refunds, `{"version_id":"` + a.versionOf(refunds) + `","action":"get","record":{"amount":"x"},"inputs":{"approvals":0}}`, 400},
+		"a value of the wrong kind": {"ann", refunds, `{"version_id":"` + a.versionOf(refunds) + `","action":"get","record":{"amount":"x"}}`, 400},
+		"a patch that says nothing": {"ann", refunds, `{"record_id":"` + unseen + `","action":"patch"}`, 400},
+		"the record before it":      {"ann", refunds, `{"record_id":"` + unseen + `","action":"get","old":{}}`, 400},
 	} {
 		if status, got := a.evaluated(c.tok, c.decision, c.body); status != c.status {
 			t.Errorf("%s: %d %v, want %d", name, status, got, c.status)
@@ -295,7 +228,7 @@ func TestEvaluateValueTable(t *testing.T) {
 		if o, ok := m["outputs"].(map[string]any); ok {
 			out = o["level"]
 		}
-		if got != status || status != 400 && m["row"] != row || !reflect.DeepEqual(out, level) {
+		if got != status || row != "" && m["row"] != row || !reflect.DeepEqual(out, level) {
 			t.Errorf("%s: %d %v, want %d %s %v", name, got, m, status, row, level)
 		}
 	}
@@ -306,8 +239,11 @@ func TestEvaluateValueTable(t *testing.T) {
 	check("an input missing", `{"inputs":{"amount":8}}`, 400, "", nil)
 	check("a computed input given", `{"inputs":{"amount":8,"region":"x","asked":1}}`, 400, "", nil)
 	check("a wrong type", `{"inputs":{"amount":"8","region":"x"}}`, 400, "", nil)
-	check("an old version, from the body", `{"version_id":"`+first+`","inputs":{"amount":8,"region":"south","asked":4}}`, 200, "repeat", 2.0)
-	check("a null input cannot be judged", `{"version_id":"`+first+`","inputs":{"amount":8,"region":"south","asked":null}}`, 422, "repeat", nil)
+	check("a saved version, computed as the one in force", `{"version_id":"`+first+`","inputs":{"amount":7,"region":"south"}}`, 422, "", nil) // ann lists no refunds by the rows, and is told nothing of how many there are
+	a.opened(func() {
+		a.put(a.decision("refunds-access", "refund"), "readers", permTable("", row("all", "allow", actionIn(`"get","list"`))))
+	})
+	check("the same, once she may list them", `{"version_id":"`+first+`","inputs":{"amount":7,"region":"south"}}`, 200, "repeat", 2.0)
 
 	ranked := `{"name":"level","values":["high","mid","low"]}`
 	value := func(key, when, v string) string {
@@ -318,9 +254,6 @@ func TestEvaluateValueTable(t *testing.T) {
 		value("repeat", `{"field":"$input.asked","gte":1}`, "mid")))
 	check("the value that ranks first", `{"inputs":{"amount":7,"region":"north"}}`, 200, "north", "high")
 	check("no row, no default", `{"inputs":{"amount":80,"region":"south"}}`, 422, "default", nil)
-	v := a.versionOf(d)
-	check("an unjudged row that would rank first", `{"version_id":"`+v+`","inputs":{"amount":8,"region":"south","asked":null}}`, 422, "repeat", nil)
-	check("an unjudged row that would not", `{"version_id":"`+v+`","inputs":{"amount":8,"region":"north","asked":null}}`, 200, "north", "high")
 }
 
 // A version_id is computed only for a caller who may get that version: one hidden from them answers as one that is not there.
@@ -428,14 +361,14 @@ func TestEvaluateIsInTheOpenAPI(t *testing.T) {
 		t.Fatalf("/openapi.json: %d %v", status, err)
 	}
 	op := string(doc.Security) + string(doc.Paths["/decisions/{id}/evaluate"]["post"])
-	for _, want := range []string{`"bearer"`, "decision_evaluate_in_force", "decision_evaluate_version", "decision_evaluation"} {
+	for _, want := range []string{`"bearer"`, "decision_evaluate_request", "decision_evaluate_values", "decision_evaluation"} {
 		if !strings.Contains(op, want) {
 			t.Errorf("the operation lacks %s: %s", want, op)
 		}
 	}
 	// the schemas name every member the route reads, and no other
 	var named []string
-	for _, n := range []string{"decision_evaluate_in_force", "decision_evaluate_version"} {
+	for _, n := range []string{"decision_evaluate_request", "decision_evaluate_values"} {
 		var s struct {
 			Properties map[string]any `json:"properties"`
 		}
@@ -478,6 +411,9 @@ func tryOut(t *testing.T) (a ruledApp, refunds, version, refund string) {
 	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
 	a.opened(func() { refunds = a.decision("refunds-access", "refund") })
 	a.put(refunds, "seed", permTable("", row("all", "allow", actionIn(`"get","list","create","approve"`))))
+	a.opened(func() {
+		a.put(a.decision("approvals-access", "refund_approval"), "seed", permTable("", row("all", "allow", actionIn(`"get","list"`))))
+	})
 	approves := func(more string) string { return `{"all":[{"field":"$request.action","eq":"approve"},` + more + `]}` }
 	draft := permTable(`[{"name":"approvals","value":{"count":{"resource":"refund_approval","where":{"field":"refund_id","eq":{"ref":"$record.id"}}}}}]`,
 		row("only-an-owner-or-bob", "deny", approves(`{"field":"$actor.owner","eq":false},{"field":"$actor.id","ne":"bob"}`))+","+
@@ -488,6 +424,7 @@ func tryOut(t *testing.T) (a ruledApp, refunds, version, refund string) {
 	a.opened(func() {
 		version = strings.TrimPrefix(a.draft(refunds, "bob approves up to 100", draft), "/decision_versions/")
 		refund = a.want(201, "POST", "/refunds", `{"amount":80}`)["id"].(string)
+		a.want(201, "POST", "/refund_approvals", `{"refund_id":"`+refund+`","refund_version":1}`)
 	})
 	return a, refunds, version, refund
 }
@@ -534,7 +471,7 @@ func TestEvaluateIsLearntFromTheWordsAlone(t *testing.T) {
 	if status, got, _ := say(stored); status != 200 || got["effect"] != "allow" {
 		t.Errorf("the body of the document for a stored record: %d %v", status, got)
 	}
-	find("the document", said, "version_id")
+	find("the document", said, "record")
 	// a list of decisions has it on none: it would be most of the page
 	_, text, _ = send(t, "ann", "GET", a.url+"/decisions", "", "Accept", "application/vnd.z0+json")
 	if !strings.Contains(text, `"evaluate":{`) || strings.Contains(text, "Says what the table answers") {
@@ -552,40 +489,29 @@ func TestEvaluateIsLearntFromTheWordsAlone(t *testing.T) {
 	if !strings.Contains(detail, `"input"`) {
 		t.Errorf("a member that is none is not named: %q", detail)
 	}
-	find("the refusal of a member that is none", detail, "version_id")
-	_, _, detail = say(map[string]any{"version_id": version, "record_id": refund, "action": "approve"})
-	body := find("the refusal of a version with a record", detail, "version_id")
+	body := find("the refusal of a member that is none", detail, "record")
 	if _, has := body["facts"]; !has {
-		t.Errorf("the body of a version does not say who asks: %v", body)
+		t.Errorf("the body of a trial does not say who asks: %v", body)
 	}
 
-	// who asks is put where the inputs are, as an AI did: the refusal says where it goes, and what the table reads of it
-	body = map[string]any{"version_id": version, "action": "approve", "record": map[string]any{"amount": 80, "status": "approved"},
-		"inputs": map[string]any{"$actor.id": "bob", "$actor.owner": false, "$request.kind": "person"}}
-	status, _, detail := say(body)
-	if status != 400 {
-		t.Errorf("facts among the inputs: %d %s", status, detail)
-	}
-	facts, _ := find("the refusal of a fact among the inputs", detail, "facts")["facts"].(map[string]any)
-	if got := slices.Sorted(maps.Keys(facts)); !slices.Equal(got, []string{"$actor.id", "$actor.owner", "$request.kind"}) {
-		t.Fatalf("the facts that the table reads: %v", got)
-	}
-	delete(body, "inputs")
-	facts["$actor.id"], facts["$actor.owner"], facts["$request.kind"] = "bob", false, "person"
-	body["facts"] = facts
-	// one thing is missing after the other, and each is named
-	record := map[string]any{"amount": 80, "status": "pending"}
-	for _, missing := range []struct {
-		says string
-		add  func()
-	}{
-		{"inputs/approvals", func() { body["inputs"] = map[string]any{"approvals": 1} }},
-		{"old/amount", func() { body["old"] = record }},
-	} {
-		if status, _, detail = say(body); status != 422 || !strings.Contains(detail, missing.says) {
-			t.Fatalf("%d %q, want a 422 that names %s", status, detail, missing.says)
+	// what the table reads and the body does not say is listed at once, each at its place: who asks, and the record as it was
+	record, facts := map[string]any{}, map[string]any{"$actor.id": "bob"}
+	body = map[string]any{"version_id": version, "action": "approve", "record": record, "facts": facts}
+	knows := map[string]any{"/facts/$actor.owner": false, "/facts/$request.kind": "person", "/record/amount": 80, "/record/id": refund, "/record/status": "pending"}
+	status, got, _ := say(body)
+	items, _ := got["errors"].([]any)
+	var asked []string
+	for _, x := range items {
+		at, _ := x.(map[string]any)["field"].(string)
+		asked = append(asked, at)
+		if name, isFact := strings.CutPrefix(at, "/facts/"); isFact {
+			facts[name] = knows[at]
+		} else {
+			record[strings.TrimPrefix(at, "/record/")] = knows[at]
 		}
-		missing.add()
+	}
+	if slices.Sort(asked); status != 400 || !slices.Equal(asked, slices.Sorted(maps.Keys(knows))) {
+		t.Fatalf("what is missing: %d %v", status, got)
 	}
 	for _, c := range []struct {
 		name, effect, row string
@@ -605,37 +531,36 @@ func TestEvaluateIsLearntFromTheWordsAlone(t *testing.T) {
 }
 
 // The facts of a body are whole: one that the table reads and the body leaves out is asked for, so that nothing is answered of bob with what the caller is. They are
-// of a version that a version_id names alone; with none given, the caller asks.
+// of the version in force too; with none given, the caller asks.
 func TestTheFactsOfAnEvaluateAreWhole(t *testing.T) {
 	t.Parallel()
 	a, refunds, version, refund := tryOut(t)
 	given := func(facts string) string {
-		return `{"version_id":"` + version + `","action":"approve","record":{"amount":80},"old":{"amount":80},"inputs":{"approvals":1}` + facts + `}`
+		return `{"version_id":"` + version + `","action":"approve","record":{"id":"` + refund + `","amount":80,"status":"pending"}` + facts + `}`
 	}
 	const bob = `"$actor.id":"bob","$actor.owner":false,"$request.kind":"person"`
 	for name, c := range map[string]struct {
 		body, says string
 		status     int
 	}{
-		"whole":                      {given(`,"facts":{` + bob + `}`), "", 200},
-		"the caller":                 {given(""), "", 200},
-		"whether an owner":           {given(`,"facts":{"$actor.id":"bob","$request.kind":"person"}`), "$actor.owner", 400},
-		"nobody named":               {given(`,"facts":{"$actor.owner":true,"$request.kind":"person"}`), "$actor.id", 400},
-		"an empty object":            {given(`,"facts":{}`), "$request.kind", 400},
-		"a fact there is not":        {given(`,"facts":{` + bob + `,"$actor.role":"boss"}`), "$actor.role", 400},
-		"a kind there is not":        {given(`,"facts":{"$actor.id":"bob","$actor.owner":false,"$request.kind":"human"}`), "person", 400},
-		"an owner in words":          {given(`,"facts":{"$actor.id":"bob","$actor.owner":"no","$request.kind":"person"}`), "true or false", 400},
-		"the action":                 {given(`,"facts":{` + bob + `,"$request.action":"get"}`), "action", 400},
-		"through whom, in one text":  {given(`,"facts":{` + bob + `,"$actor.via":"bot"}`), "list", 400},
-		"how long ago, below nought": {given(`,"facts":{` + bob + `,"$request.auth_age":-1}`), "seconds", 400},
-		"more than the table reads": {given(`,"facts":{` + bob + `,"$actor.via":["bot"],"$request.token":"oauth","$request.scopes":["refunds:read"],"$request.amr":["pwd"],` +
-			`"$request.auth_age":60,"$request.anonymous":false,"$request.handler":"","$request.approval_request":null,"$request.writers":["cal"]}`), "", 200},
+		"whole":                       {given(`,"facts":{` + bob + `}`), "", 200},
+		"the caller":                  {given(""), "", 200},
+		"whether an owner":            {given(`,"facts":{"$actor.id":"bob","$request.kind":"person"}`), "$actor.owner", 400},
+		"nobody named":                {given(`,"facts":{"$actor.owner":true,"$request.kind":"person"}`), "$actor.id", 400},
+		"an empty object":             {given(`,"facts":{}`), "$actor.id", 400},
+		"a fact there is not":         {given(`,"facts":{` + bob + `,"$actor.role":"boss"}`), "$actor.role", 400},
+		"a kind there is not":         {given(`,"facts":{"$actor.id":"bob","$actor.owner":false,"$request.kind":"human"}`), "person", 400},
+		"an owner in words":           {given(`,"facts":{"$actor.id":"bob","$actor.owner":"no","$request.kind":"person"}`), "true or false", 400},
+		"the action":                  {given(`,"facts":{` + bob + `,"$request.action":"get"}`), "action", 400},
+		"through whom, in one text":   {given(`,"facts":{` + bob + `,"$actor.via":"bot"}`), "list", 400},
+		"how long ago, below nought":  {given(`,"facts":{` + bob + `,"$request.auth_age":-1}`), "seconds", 400},
+		"more than the table reads":   {given(`,"facts":{` + bob + `,"$actor.via":["bot"]}`), "nothing here reads it", 400},
 		"no object":                   {given(`,"facts":null`), "facts", 400},
 		"a kind of nobody knows what": {given(`,"facts":{"$actor.id":"bob","$actor.owner":false,"$request.kind":null}`), "person, agent", 400},
 		"bob as a visitor":            {given(`,"facts":{` + bob + `,"$request.anonymous":true}`), "$request.anonymous", 400},
 		"a text for an object":        {`{"version_id":"` + version + `","action":"approve","record":"x"}`, `"record" is an object, and a text was sent`, 400},
 		"a number for a text":         {`{"record_id":5,"action":"approve"}`, `"record_id" is a text, and a number was sent`, 400},
-		"the version in force":        {`{"record_id":"` + refund + `","action":"approve","facts":{` + bob + `}}`, "version_id", 400},
+		"the version in force":        {`{"record_id":"` + refund + `","action":"approve","facts":{"$actor.id":"bob"}}`, "record that you make up", 404},
 	} {
 		status, got := a.evaluated("ann", refunds, c.body)
 		detail, _ := got["detail"].(string)
@@ -650,7 +575,7 @@ func TestTheFactsOfAnEvaluateAreWhole(t *testing.T) {
 			t.Errorf("%s: %v, want the row %s", name, got, want)
 		}
 	}
-	// who it is is asked for where no row reads it, and a table of values that is asked with no version_id takes no facts either
+	// who it is is asked for where no row reads it, and a table of values takes facts too
 	var level, owners string
 	a.opened(func() {
 		level = a.decision("level", "")
@@ -663,7 +588,8 @@ func TestTheFactsOfAnEvaluateAreWhole(t *testing.T) {
 	}{
 		"an owner, and not who":        {refunds, `{"version_id":"` + owners + `","action":"get","record":{},"facts":{"$actor.owner":true}}`, "$actor.id", 400},
 		"an owner, and who":            {refunds, `{"version_id":"` + owners + `","action":"get","record":{},"facts":{"$actor.id":"bob","$actor.owner":true}}`, "", 200},
-		"values in force, with facts":  {level, `{"inputs":{"score":9},"facts":{` + bob + `}}`, "facts", 400},
+		"values in force, with facts":  {level, `{"inputs":{"score":9},"facts":{` + bob + `}}`, "nothing here reads it", 400},
+		"values in force, for bob":     {level, `{"inputs":{"score":9},"facts":{"$actor.id":"bob"}}`, "", 200},
 		"values in force, and no more": {level, `{"inputs":{"score":9}}`, "", 200},
 	} {
 		status, got := a.evaluated("ann", c.decision, c.body)
@@ -689,6 +615,10 @@ func TestAFactOfAnEvaluateIsWhatTheRowReads(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(app.Close)
+	a := newJudged(t)
+	a.engineTables(permTable("", row("editors", "allow", actionIn(versionActions))))
+	var refunds string
+	a.opened(func() { refunds = a.decision("refunds-access", "refund") })
 	for when, facts := range map[string][2]string{ // each condition with the fact that makes it true, and one that does not
 		`{"field":"$actor.id","eq":"bob"}`:                     {`"$actor.id":"bob"`, `"$actor.id":"cal"`},
 		`{"field":"$actor.id","eq":null}`:                      {`"$actor.id":null`, `"$actor.id":"cal"`},
@@ -703,22 +633,20 @@ func TestAFactOfAnEvaluateIsWhatTheRowReads(t *testing.T) {
 		`{"field":"$request.handler","eq":"mail"}`:             {`"$actor.id":"bob","$request.handler":"mail"`, `"$actor.id":"bob","$request.handler":""`},
 		`{"field":"$request.approval_request","ne":null}`:      {`"$actor.id":"bob","$request.approval_request":"11111111-1111-4111-8111-111111111111"`, `"$actor.id":"bob","$request.approval_request":null`},
 		`{"not":{"field":"$request.anonymous","eq":true}}`:     {`"$actor.id":"bob","$request.anonymous":false`, `"$actor.id":null,"$request.anonymous":true`},
-		`{"field":"$input.asker","eq":{"ref":"$actor.id"}}`:    {`"$actor.id":"bob"`, `"$actor.id":"cal"`},
+		`{"field":"$input.asker","eq":"bob"}`:                  {`"$actor.id":"bob"`, `"$actor.id":"cal"`},
 		`{"field":"$request.action","in":["approve","patch"]}`: {`"$actor.id":"bob"`, ``},
 		// (a module that writes as itself has no id, and is no visitor)
-		`{"all":[{"field":"$request.action","in":["approve"]},{"field":"$request.handler","eq":"mail"}]}`: {`"$actor.id":null,"$request.handler":"mail"`, `"$actor.id":null,"$request.handler":""`},
+		`{"all":[{"field":"$request.action","in":["approve"]},{"field":"$request.handler","eq":"z0_flow"}]}`: {`"$actor.id":null,"$request.handler":"z0_flow"`, `"$actor.id":null,"$request.handler":""`},
 		// (one that asks as a visitor is both)
 		`{"all":[{"field":"$request.handler","eq":"mail"},{"field":"$request.anonymous","eq":true}]}`: {`"$actor.id":null,"$request.handler":"mail","$request.anonymous":true`, `"$actor.id":null,"$request.handler":"mail","$request.anonymous":false`},
 		`{"field":"$request.at","gt":{"now":"-1h"}}`:                                                  {`"$actor.id":null`, ``},
-		`{"all":[{"field":"status","eq":"pending"}]}`:                                                 {`"$actor.id":"bob"`, ``},
+		`{"all":[{"field":"$old.status","eq":"pending"}]}`:                                            {`"$actor.id":"bob"`, ``},
 		`{"any":[{"field":"$actor.owner","eq":true},{"field":"amount","gt":5}]}`:                      {`"$actor.id":"bob","$actor.owner":null`, ``},
 	} {
 		table := `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"default":{"n":0},"rows":[{"key":"asked","when":` + when + `,"then":{"n":1}}]}`
 		decisionOf := map[string]any{"id": "d1", "name": "asks"}
-		inputs := `{}`
 		if strings.Contains(when, "$input.") {
 			table = strings.Replace(table, `"rows"`, `"inputs":[{"name":"asker","value":{"ref":"$actor.id"}}],"rows"`, 1)
-			inputs = `{"asker":"bob"}`
 		}
 		perm := strings.Contains(when, "$request.action") || strings.Contains(when, "status") || strings.Contains(when, "amount")
 		if perm {
@@ -737,12 +665,15 @@ func TestAFactOfAnEvaluateIsWhatTheRowReads(t *testing.T) {
 			if facts == "" {
 				continue
 			}
-			action := ""
-			if perm {
-				action = `,"action":"approve","record":{"amount":10,"status":"pending"}`
+			if perm { // the engine asks the rows of a request
+				status, got := a.evaluated("ann", refunds, `{"table":`+table+`,"action":"approve","record":{"amount":10,"status":"pending"},"facts":{`+facts+`}}`)
+				if want := i == 0; status == 200 && (got["row"] == "asked") != want || status != 200 && want {
+					t.Errorf("%s with %s: %d %v, want the row to hold: %v", when, facts, status, got, want)
+				}
+				continue
 			}
 			var body decision.EvaluateBody
-			d := json.NewDecoder(strings.NewReader(`{"version_id":"v1"` + action + `,"inputs":` + inputs + `,"facts":{` + facts + `}}`))
+			d := json.NewDecoder(strings.NewReader(`{"version_id":"v1","facts":{` + facts + `}}`))
 			d.UseNumber()
 			if err := d.Decode(&body); err != nil {
 				t.Fatal(err)
@@ -788,7 +719,7 @@ func TestAnEvaluateOfAVersionIsForWhoeverReadsItsTable(t *testing.T) {
 	if status, text, _ := send(t, "ann", "GET", a.url+"/decision_versions/"+version, ""); status != 200 || strings.Contains(text, `"table"`) || !strings.Contains(text, `"reason"`) {
 		t.Fatalf("ann gets the version without its table: %d %s", status, text)
 	}
-	const whole = `,"action":"approve","record":{"amount":80},"old":{"amount":80},"inputs":{"approvals":1}`
+	whole := `,"action":"approve","record":{"id":"` + refund + `","amount":80,"status":"pending"}`
 	var first map[string]any
 	for name, c := range map[string]struct {
 		decision, version, more string
@@ -797,8 +728,8 @@ func TestAnEvaluateOfAVersionIsForWhoeverReadsItsTable(t *testing.T) {
 		"as oneself":                   {refunds, version, whole, 200},
 		"with facts":                   {refunds, version, whole + `,"facts":{"$actor.id":"bob","$actor.owner":false,"$request.kind":"person"}`, 200},
 		"facts that are not whole":     {refunds, version, whole + `,"facts":{}`, 400},
-		"an input there is not":        {refunds, version, `,"action":"approve","inputs":{"nope":1}`, 400},
-		"no input":                     {refunds, version, `,"action":"approve","record":{"amount":80}`, 422},
+		"an input":                     {refunds, version, `,"action":"approve","inputs":{"nope":1}`, 400},
+		"a record that is not whole":   {refunds, version, `,"action":"approve","record":{"amount":80}`, 400},
 		"a field there is not":         {refunds, version, `,"action":"approve","record":{"nope":80}`, 400},
 		"no action":                    {refunds, version, `,"action":"fly"`, 400},
 		"a table of values":            {level, limits, `,"inputs":{"score":9}`, 200},
@@ -882,7 +813,7 @@ func (Priced) Fields() []z0.Field {
 	return []z0.Field{z0.Decimal("amount", 10, 2), z0.Int("lines").Optional(), z0.Date("due").Optional()}
 }
 
-// A number is taken for a decimal, as a condition takes one, and a value of another form is refused with where it stands and the form that works.
+// A number is taken for a decimal of a record that is made up, as a condition takes one, and a value of another form is refused with where it stands and the form that works.
 func TestAnEvaluateTakesANumberForADecimal(t *testing.T) {
 	t.Parallel()
 	a := newJudgedBy(t, verify, Priced{})
@@ -894,15 +825,15 @@ func TestAnEvaluateTakesANumberForADecimal(t *testing.T) {
 			row("lines", "deny", `{"field":"lines","gt":5}`)+","+row("late", "deny", `{"field":"due","lt":"2026-01-01"}`))), "/decision_versions/")
 	})
 	for name, c := range map[string]struct {
-		record, old, effect, says string
+		record, sends, effect, says string
 	}{
-		"numbers":           {`"amount":80`, `"amount":80.5`, "allow", ""},
-		"texts":             {`"amount":"80.00"`, `"amount":"80"`, "allow", ""},
-		"a number over it":  {`"amount":100.01`, `"amount":80`, "deny", ""},
-		"a word":            {`"amount":"much"`, `"amount":80`, "", `record/amount is not a decimal number in a string, such as "12.50"`},
-		"of the old record": {`"amount":80`, `"amount":true`, "", "old/amount is not"},
-		"a day":             {`"amount":80,"due":"soon"`, `"amount":80`, "", "record/due is not a calendar day, such as 2026-11-28"},
-		"a whole number":    {`"amount":80,"lines":1.5`, `"amount":80`, "", "record/lines is not a whole number"},
+		"a number":               {`"amount":80.5`, `"amount":"80"`, "allow", ""},
+		"texts":                  {`"amount":"80.00"`, `"amount":"80"`, "allow", ""},
+		"a number over it":       {`"amount":100.01`, `"amount":"80"`, "deny", ""},
+		"a word":                 {`"amount":"much"`, `"amount":"80"`, "", `record/amount is not a decimal number in a string, such as "12.50"`},
+		"what the request sends": {`"amount":80`, `"amount":80.5`, "", `field "amount" must be a decimal number in a string`},
+		"a day":                  {`"amount":80,"due":"soon"`, `"amount":"80"`, "", "record/due is not a calendar day, such as 2026-11-28"},
+		"a whole number":         {`"amount":80,"lines":1.5`, `"amount":"80"`, "", "record/lines is not a whole number"},
 	} {
 		filled := func(of string) string {
 			for _, more := range []string{`"lines":1`, `"due":"2026-06-01"`} {
@@ -912,7 +843,7 @@ func TestAnEvaluateTakesANumberForADecimal(t *testing.T) {
 			}
 			return of
 		}
-		status, got := a.evaluated("ann", priced, `{"version_id":"`+version+`","action":"patch","record":{`+filled(c.record)+`},"old":{`+filled(c.old)+`}}`)
+		status, got := a.evaluated("ann", priced, `{"version_id":"`+version+`","action":"patch","record":{`+filled(c.record)+`},"new":{`+c.sends+`}}`)
 		detail, _ := got["detail"].(string)
 		if c.says == "" && (status != 200 || got["effect"] != c.effect) || c.says != "" && (status != 400 || !strings.Contains(detail, c.says)) {
 			t.Errorf("%s: %d %v, want %s %s", name, status, got, c.effect, c.says)

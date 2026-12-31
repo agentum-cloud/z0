@@ -209,6 +209,98 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
   })
 }
 
+for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % zoom', { width: 640, height: 400 }]] as const) {
+  test(`a changed rule is tried as Bob before it is saved, by the keyboard alone, at ${where}, and then Bob does what was told`, async ({ page, browser, watch }) => {
+    test.setTimeout(150_000)
+    watch.forgive(/40[03]|422/) // (what the page is told is missing, and what Bob is refused)
+    await page.setViewportSize(size)
+    await go(page, 'lan', '/decisions')
+    await expect(main(page)).toBeVisible()
+    type Rule = { readonly id: string; readonly version: number; readonly active_version_id: string }
+    const read = async () => ((await call(page, 'GET', '/decisions?resource=invoice')).body['items'] as Rule[])[0] as Rule
+    const activate = async (to: string) => {
+      const { id, version } = await read()
+      expect((await call(page, 'POST', `/decisions/${id}/activate`, { active_version_id: to }, version)).status).toBe(200)
+    }
+    const { id: rule, active_version_id: original } = await read()
+    const bob = ((await call(page, 'GET', '/accounts')).body['items'] as { id: string; name: string }[]).find(({ name }) => name === 'Bob')?.id
+    const { table } = (await call(page, 'GET', `/decision_versions/${original}`)).body as { table: { rows: { key: string }[] } }
+    const small = { key: 'small', title: 'Small invoices', when: { all: [{ field: '$actor.id', eq: bob }, { field: '$request.action', in: ['approve', 'get'] }, { field: 'amount', lte: 100 }] }, then: { effect: 'allow' } }
+    const begun = String((await call(page, 'POST', '/decision_versions', { decision_id: rule, table: { ...table, rows: [...table.rows, small] } })).body['id'])
+    await activate(begun)
+    const customer = `Tailor ${where}`
+    const invoice = (await call(page, 'POST', '/invoices', { customer, amount: '150.00' })).body as { id: string; version: number }
+
+    // she makes 100 to 200 and saves nothing
+    await go(page, 'lan', `/decision_versions/new?decision_id=${rule}#row-small`)
+    const line = main(page).getByRole('region', { name: 'Small invoices' })
+    await line.getByRole('button', { name: 'Change 100, the amount' }).press('Enter')
+    await expect(page.getByRole('textbox', { name: 'Instead of 100' })).toBeFocused()
+    await page.keyboard.type('200')
+    await page.keyboard.press('Enter')
+    await expect(main(page)).toContainText('1 line changed, not saved')
+    await main(page).getByRole('link', { name: 'Try it as…' }).press('Enter')
+    await expect(heading(page, 'Try “Invoices” as somebody')).toBeVisible()
+
+    // Bob, by a letter of his name, and the invoice of 150
+    await main(page).getByRole('combobox', { name: 'Who', exact: true }).selectOption({ label: 'Somebody of the list “Accounts”' })
+    const whoever = main(page).getByRole('combobox', { name: 'Their name' })
+    await whoever.focus()
+    await page.keyboard.press('B')
+    await expect(page.getByRole('option', { name: 'Bob' })).toHaveAttribute('aria-selected', 'true')
+    await expect(page.getByRole('listbox')).toHaveAttribute('aria-busy', 'false')
+    await page.keyboard.press('Enter')
+    await expect(whoever).toHaveText('Bob')
+    await main(page).getByRole('combobox', { name: 'What they do' }).selectOption({ label: 'Approve' })
+    await main(page).getByRole('combobox', { name: 'The record' }).selectOption({ label: `${customer} · made by you` })
+    const answer = main(page).getByRole('region', { name: 'What the rules say' })
+    const owner = main(page).getByRole('group', { name: 'Suppose that Bob is an owner of the app?' })
+    await expect(owner).toBeVisible()
+    await expect(owner.getByRole('button', { pressed: true })).toHaveCount(0) // the app does not know it, and does not say
+    await expect(answer).not.toContainText(/Allowed|Refused/)
+    await owner.getByRole('button', { name: 'No' }).press('Enter')
+    const wrote = main(page).getByRole('group', { name: 'Suppose that Bob made or changed this record?' })
+    if ((await wrote.count()) > 0) await wrote.getByRole('button', { name: 'No' }).press('Enter')
+    const [now, changed] = [answer.getByRole('region', { name: 'In force' }), answer.getByRole('region', { name: 'Your change' })]
+    await expect(now).toContainText('Refused')
+    await expect(now).toContainText(/The line that comes nearest: Small invoices.*amount is 100 or less/i)
+    await expect(changed).toContainText('Allowed')
+    await expect(changed).toContainText('By the line Small invoices')
+    await looksRight(page)
+
+    // another one who asks: the old answer is gone at once
+    await main(page).getByRole('button', { name: 'Through an AI' }).press('Enter')
+    await expect(changed.getByText('Allowed', { exact: true })).toHaveCount(0)
+    await main(page).getByRole('button', { name: 'In person' }).press('Enter')
+    await expect(changed).toContainText('Allowed')
+
+    // back to the line, with the change as it was; saved and put in force, Bob gets what was told
+    await main(page).getByRole('link', { name: 'Back' }).press('Enter')
+    await expect(line.getByRole('button', { name: 'Change 200, the amount' })).toBeVisible()
+    const other = await (await browser.newContext({ viewport: size, locale: 'en-GB', reducedMotion: 'reduce', ignoreHTTPSErrors: true })).newPage()
+    await go(other, 'bob', '/invoices')
+    await expect(main(other)).toBeVisible()
+    expect((await call(other, 'POST', `/invoices/${invoice.id}/approve`, {}, invoice.version)).status).not.toBe(200)
+    await main(page).getByRole('button', { name: 'Save as a new version' }).press('Enter')
+    await expect(page).toHaveURL(/\/app\/decision_versions\/[0-9a-f-]{36}$/)
+    const saved = new URL(page.url()).pathname.replace(/^.*\//, '')
+    await expect(main(page).getByRole('link', { name: 'Try it as…' })).toBeVisible()
+    await activate(saved)
+    expect((await call(other, 'POST', `/invoices/${invoice.id}/approve`, {}, invoice.version)).status).toBe(200)
+
+    // and from the record itself: it is approved by now, and no step begins there
+    await go(page, 'lan', `/invoices/${invoice.id}`)
+    await main(page).getByRole('link', { name: 'Try as…' }).press('Enter')
+    await expect(main(page).getByRole('combobox', { name: 'The record' })).toHaveValue(invoice.id)
+    await expect(answer).toContainText('Status is Approved, and this step begins from: New.')
+    await looksRight(page)
+
+    await other.context().close()
+    await activate(original)
+    for (const made of [saved, begun]) expect((await call(page, 'DELETE', `/decision_versions/${made}`, undefined, 1)).status).toBe(204)
+  })
+}
+
 test('the people in a list stand for everybody, where only an owner may write the list', async ({ page, browser, watch }) => {
   test.setTimeout(180_000)
   watch.forgive(/403/)

@@ -11,8 +11,17 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - A flow comparing a skipped output or an absent starting record with null now gets an undetermined answer for both equality and inequality.
 - A table whose input reads other records for each record judged, with no index for it, is refused where the read stands inside an operation too, as `100 - sum(...)`. It was saved before. The refusal names the index to declare.
 
+- `POST /decisions/{id}/evaluate` asks one question in one way: what the rows say of a request, judged as the request is. `old` is gone. `record` and `record_id` are the record **before** the request, and `new` is its body, which a create, an `update`, a `patch` and an action with an input have to say. The inputs of a permission table are computed and no longer given.
+  A fact that nothing reads for the action is a 400, as one that is missing is. A permission table that reads what the caller may not see, on every record and by the rules in force, answers 422 `not_shown`; it answered before. A table that reads `$request.writers` asks for it.
+- A saved version of a value table, and one that is asked for somebody else, computes its inputs from the records, and only where the caller could list them. Give the inputs that have a type alone.
+- The step `evaluate_decision` of a flow says in `new` what an `update`, a `patch` or an action with an input would send. A save without it is refused.
+- `@agentum-cloud/z0-sdk`: `inspectCondition` takes a guard of a flow alone, with no `inputs`. A rule is tried with `evaluate`.
+
 ### Added
 
+- A rule is tried as somebody else before it is in force: `evaluate` takes a `table` that is not saved, a record that is made up, and `facts` with the version in force too. It answers `near`, `approvable`, `state` and `fields` beside the row, and a 400 lists all that is missing.
+- z0 UI: "Try it as…" on a rule, on a version and where a rule is changed, and "Try as…" on a record. The rule in force and the change stand side by side, with the line that decides and what is not met.
+- `@agentum-cloud/z0-sdk`: `evaluate` is typed for a permission table and for a value table. `Problem` has `near`, `version_id` and `field`.
 - A save warns of an allow row that opens nothing. A version shows whose answers may change, by action and field.
 - `GET /catalogue.json?view=rule&resource=` lists the names a permission row of the resource can read and the comparisons each takes. The page of the resource and the compact view link it.
 - z0 UI says before a rule is put in force whom the change touches, and shows an allow line that opens nothing with the lines that are why.

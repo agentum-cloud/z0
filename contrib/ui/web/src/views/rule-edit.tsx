@@ -15,6 +15,7 @@ import { Notice } from '../components/notice'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { Bars, Called, DifferenceOf, ICONS, Line, Notes, Sentence, hashNow, onHash, rowId, useDifference, useTerms } from '../components/rule'
 import { type Changing, ChangingContext, type Typing } from '../components/rule-value'
+import { TryIt, mayTry, trialOfRule } from '../components/try-it'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
 import { Button } from '../components/ui/button'
@@ -328,6 +329,8 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     }
   }
   const why = useId()
+  /** The line that is open, which the page of a trial leads back to. */
+  const here = useSyncExternalStore(onHash, () => window.location.hash)
   const maySave = dirty && other === undefined && !saving
   const saying = notice ?? (seen ? undefined : opened)
   const versionName = (doc: Doc) => titleOfVersion(name, read.versions?.find(({ id }) => id === idOf(doc)))
@@ -347,6 +350,9 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
               <Button variant="ghost" aria-disabled={saving} className={IDLE} onClick={back}>
                 {t('edit.back')}
               </Button>
+            )}
+            {mayTry(read.rule) && resource !== undefined && (
+              <TryIt to={`${trialOfRule(rule, { from: idOf(now.from), ...(dirty ? { draft: '1' as const } : {}) })}${here}`} onLeave={() => { overRef.current = keptRef.current }} />
             )}
             <Button variant="outline" aria-disabled={checked?.state === 'busy'} className={IDLE} onClick={() => { if (checked?.state !== 'busy') void check() }}>
               {t('edit.check')}

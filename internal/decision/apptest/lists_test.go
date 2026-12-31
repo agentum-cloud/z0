@@ -205,12 +205,6 @@ func TestListsValuesAndPathAreJudgedOnBothStores(t *testing.T) {
 							if err != nil {
 								return model.Deny(), fmt.Errorf("eval: %v", err)
 							}
-							// evaluate's answer on the stored record, through the plan with the record bound, is Eval's: an aggregate asks rd
-							effect, row, determined, err := decision.Permission(cat, doc, rd, req, decision.Credential{}, rec)
-							// (a row that cannot be judged is undetermined for evaluate, a refusal for Eval: no effect, not an allow)
-							if err != nil || determined != (effect != "") || (effect == "allow") != a.Allow || a.Allow && !slices.Contains(a.Rows, row) {
-								return model.Deny(), fmt.Errorf("evaluate answers %q by row %q (determined %v, %v) on %v, Eval %+v", effect, row, determined, err, rec["title"], a)
-							}
 							if a.Allow {
 								evaled = append(evaled, fmt.Sprint(rec["title"]))
 							}

@@ -11,14 +11,14 @@ export const KNOWN_CODES = [
   'invalid_record', 'invalid_batch', 'invalid_operation', 'not_found', 'forbidden', 'undetermined', 'insufficient_scope', 'precondition_failed',
   'precondition_required', 'unique_conflict', 'referenced', 'approval_refused', 'contention', 'outcome_unknown', 'timeout', 'too_many_parameters',
   'key_reused', 'unauthorized', 'insufficient_user_authentication', 'invalid_host', 'invalid_origin', 'hook_refused', 'database_refused',
-  'internal_error', 'unknown_reference', 'in_use', 'action_refused', 'stale', 'last_owner',
+  'internal_error', 'unknown_reference', 'not_shown', 'in_use', 'action_refused', 'stale', 'last_owner',
 ] as const
 
 /** The codes of one fault of `errors`: those of a field, then the codes of a problem (an operation of a batch). */
 export const KNOWN_FIELD_CODES = [
   'required', 'wrong_type', 'unknown_field', 'too_short', 'too_long', 'not_in_enum', 'too_small', 'too_large', 'forbidden_character', 'invalid_id',
   'immutable', 'generated', 'too_deep',
-  'unknown_operation', 'no_target', 'no_input', 'in_past', 'request_closed', 'one_vote', ...KNOWN_CODES,
+  'not_read', 'unknown_fact', 'unknown_operation', 'no_target', 'no_input', 'in_past', 'request_closed', 'one_vote', ...KNOWN_CODES,
 ] as const
 
 // A code is a string: a module of the app may add its own, and the known ones are only a hint to the editor.
@@ -33,6 +33,22 @@ export interface FieldProblem {
   readonly field?: string
   readonly index?: number
   readonly status?: number
+}
+
+/** The line of a rule that a refused request came nearest to, and the conditions of it that were not met: JSON Pointers into the table (`/rows/0/when/all/2`). */
+export interface Near {
+  readonly row: string
+  readonly row_title?: string
+  /** The version that the pointers are of; absent for a table that is not saved. */
+  readonly version_id?: string
+  readonly failed: readonly string[]
+}
+
+/** The member `near` of a refusal or of a trial; undefined for what is none. */
+export function nearOf(value: unknown): Near | undefined {
+  if (!isRecord(value) || typeof value.row !== 'string' || !Array.isArray(value.failed) || !value.failed.every((at) => typeof at === 'string')) return undefined
+  const [title, version] = [text(value.row_title), text(value.version_id)]
+  return { row: value.row, failed: value.failed, ...(title === undefined ? {} : { row_title: title }), ...(version === undefined ? {} : { version_id: version }) }
 }
 
 /**
@@ -51,6 +67,12 @@ export interface Problem {
   readonly row?: string
   /** The title of that row, for a person; absent where it has none. A program reads the key. */
   readonly row_title?: string
+  /** The version of the table that has the row, where the problem names one. */
+  readonly version_id?: string
+  /** Of a refusal that no deny row made: the allow row nearest to the request, for whoever may read the table. */
+  readonly near?: Near
+  /** With `not_shown`: the condition of the table that reads what this person may not see, or the member of the body, as a JSON Pointer. */
+  readonly field?: string
   /** With them: the same request passes once others have approved it (`_approvable` of the document says the same). */
   readonly approvable?: true
   /** With `insufficient_scope`: the scopes the token lacks. */
@@ -96,6 +118,9 @@ export function parseProblem(status: number, statusText: string, contentType: st
         const decision = text(parsed.decision)
         const row = text(parsed.row)
         const rowTitle = text(parsed.row_title)
+        const version = text(parsed.version_id)
+        const near = nearOf(parsed.near)
+        const field = text(parsed.field)
         const scope = text(parsed.scope)
         const acrValues = text(parsed.acr_values)
         const maxAge = nonNegativeInt(parsed.max_age)
@@ -109,6 +134,9 @@ export function parseProblem(status: number, statusText: string, contentType: st
           ...(decision === undefined ? {} : { decision }),
           ...(row === undefined ? {} : { row }),
           ...(rowTitle === undefined ? {} : { row_title: rowTitle }),
+          ...(version === undefined ? {} : { version_id: version }),
+          ...(near === undefined ? {} : { near }),
+          ...(field === undefined ? {} : { field }),
           ...(parsed.approvable === true ? { approvable: true as const } : {}),
           ...(scope === undefined ? {} : { scope }),
           ...(acrValues === undefined ? {} : { acr_values: acrValues }),

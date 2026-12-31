@@ -64,6 +64,10 @@ export function RoutePage({ route, config, pages, menus, own, listTitle, oneOf }
     }
     case 'edit':
       return <Edit key={route.id} plural={route.plural} id={route.id} title={listTitle(route.plural)} />
+    case 'try': {
+      const { trial: Own } = viewsOf(route.plural, own)
+      return Own === undefined ? <Missing /> : <Own key={route.id} id={route.id} />
+    }
     case 'page': {
       const Own = Object.hasOwn(pages, route.path) ? pages[route.path] : undefined
       if (Own === undefined) return <Missing /> // (`start` has looked: no app is drawn with a page that has no screen)

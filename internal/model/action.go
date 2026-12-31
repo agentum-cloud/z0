@@ -117,6 +117,27 @@ func (r Resource) Derive(old, new map[string]any, want string) (string, error) {
 	return "", err
 }
 
+// Derivable are the names that [Resource.Derive] may give a write that a route calls want and that ends with these values of the fields it sets, whatever is stored: "" is none.
+// The first is want. A route whose action ends in a value of its own is that action wherever it starts from the record, and no other, for no two actions share a field, a
+// start and an end; from any other state the write is refused as no step. An action with Any is the step that another has declared between the same two values, or none
+// where the value stays.
+// Law: Actions.engine_legal
+func (r Resource) Derivable(want string, ends map[string]any) []string {
+	names := []string{want}
+	if w, named := r.ActionByName(want); want != "" && (!named || !w.Any) { // (one that is not declared is core's own, which ends in no value)
+		return names
+	}
+	for _, m := range r.Actions {
+		if v, set := ends[m.Field].(string); set && m.Name != want && (m.Any || m.To == v) {
+			names = append(names, m.Name)
+		}
+	}
+	if want != "" {
+		names = append(names, "")
+	}
+	return names
+}
+
 // StrictFault says where, and why, a write of old to rec (old nil for a create) breaks a Strict field. A create holds every Strict field
 // at its start, the Default or none for an Optional field with none, compared by SameValue over the field's type. A later write changes a
 // field an action sets only by a legal step: the value kept, an edge of a declared action, or, from a value that is no longer in Values,

@@ -60,6 +60,7 @@ type ReadOp struct {
 	Comment string
 	// Body and Answer are the OpenAPI schemas of the object read and of the answer; Schemas the components they name.
 	Body, Answer, Schemas map[string]any
+	Outcomes              []Outcome // its own, beside those that every one has
 	// Run is the answer for rec: rd reads the snapshot, req is the request of the caller (actor, kind, instant, id), ask asks the rules
 	// in the same snapshot. An *Answer is answered as it is; any other error as a write's.
 	Run func(ctx context.Context, rd Reader, req Request, ask Asks, rec, body Record) (Record, error)
@@ -72,6 +73,34 @@ type Review func(context.Context, Reader, Request, Asks, Record) Record
 type Asks struct {
 	Allowed func(Request) error                                        // as z0.Allowed does
 	Hidden  func(resource string, rec Record) (map[string]bool, error) // the fields that a get of the stored record rec leaves out for them
+	// Get is the record of that id as it is stored, a deleted one too, where a get of theirs, with their token, shows it.
+	Get func(resource, id string) (Record, bool, error)
+	// Try judges a request that nobody makes, as the write of it would be.
+	Try func(resource string, t Trial) (Tried, error)
+}
+
+// A Trial is a request on a resource that is judged and not made: by a rule that need not be in force, for somebody who need not be the caller.
+type Trial struct {
+	Op     Op
+	Action string // of a patch: the declared action it is, or a read-only operation of the resource
+	New    Record // the body of the request, nil for one that takes none
+	By     Actor  // who makes it
+	Judge  JudgeFunc
+	Waits  WaitsFunc
+	// Reads is asked before any data is read: actions are those the request may be judged as, whatever is stored, and sets the fields it sets, one that a
+	// replace leaves out too and none that it keeps. Its error stops the trial.
+	Reads func(actions, sets []string) error
+	// Record is asked after it: the record that the request finds, with the set of its writers. Its error stops the trial.
+	Record func() (Record, error)
+}
+
+// Tried is what the rule says of a [Trial].
+type Tried struct {
+	Refusal *Refusal // nil: the rule lets it through
+	Asked   Request  // the first question that the rule was asked
+	Stuck   bool     // the record is in a state that the action does not start from
+	Shown   bool     // a get by the subject shows the record found, or the one that a create leaves
+	Hidden  map[string]bool
 }
 
 // An Answer is an answer of a ReadOp that is not its success: the status, the code, the detail and the members beside them.
@@ -208,10 +237,11 @@ func Catalogue(r Resource) []Operation {
 		rows = append(rows, actionRow(r, m))
 	}
 	for _, q := range r.Reads {
+		outcomes := append([]Outcome{{400, TextInvalid, Always, CodeInvalidBody}, {404, TextNotFound, Always, CodeNotFound}, {422, "the answer cannot be computed", Always, CodeUndetermined}}, q.Outcomes...)
 		rows = append(rows, Operation{
 			Name: q.Name, Op: OpPatch, ID: q.Name + "_" + r.Name, Method: "POST", Path: "/{id}/" + q.Name, Summary: q.Summary, On: OnRecord, Read: &q,
 			Needs: StateLive, Body: BodyRead, Result: ResultRecord, Success: 200, SuccessMsg: q.Name,
-			Outcomes: []Outcome{{400, TextInvalid, Always, CodeInvalidBody}, {404, TextNotFound, Always, CodeNotFound}, {422, "the answer cannot be computed", Always, CodeUndetermined}},
+			Outcomes: outcomes,
 		})
 	}
 	for _, f := range r.FileFields() {

@@ -461,7 +461,7 @@ const worldOwner = "ann"
 
 // ownerScopes are the scopes the owner of a world's tables holds to put one in force: read the decision, create a version, activate it (the
 // action of the decision, which moves its pointer).
-var ownerScopes = []string{"decisions:read", "decisions:list", "decisions:update", "decisions:patch", "decisions:activate", "decision_versions:read", "decision_versions:list", "decision_versions:create"}
+var ownerScopes = []string{"decisions:read", "decisions:list", "decisions:update", "decisions:patch", "decisions:activate", "decisions:evaluate", "decision_versions:read", "decision_versions:list", "decision_versions:create"}
 
 // seedAllow is the option that has every request of the resources res allowed when a world starts, and a decision for each, which Put finds.
 func seedAllow(res ...string) z0.Option {

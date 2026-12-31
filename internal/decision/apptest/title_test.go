@@ -64,7 +64,7 @@ func TestEvaluateNamesTheTitleOfItsRow(t *testing.T) {
 	if got := ask(200, `{"amount":50}`); got["row"] != "all" || got["row_title"] != nil {
 		t.Errorf("a row with no title: %v", got)
 	}
-	if got := ask(422, `{}`); got["row"] != "over" || got["row_title"] != title {
+	if got := ask(422, `{"amount":null}`); got["row"] != "over" || got["row_title"] != title {
 		t.Errorf("a row that cannot be computed: %v", got)
 	}
 }

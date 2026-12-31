@@ -653,6 +653,8 @@ const (
 	CodeUnknownOperation = "unknown_operation" // an approval request for an operationId that is no write of the app
 	CodeNoTarget         = "no_target"         // an approval request for an operation with a target, with no record_id
 	CodeNoInput          = "no_input"          // an approval request for an operation that takes no body, with an input
+	CodeNotRead          = "not_read"          // a trial of a table is told what nothing in it reads
+	CodeUnknownFact      = "unknown_fact"      // a trial of a table is told a fact that no table knows
 	CodeInPast           = "in_past"           // an approval request that expires before it is made
 	CodeRequestClosed    = "request_closed"    // a vote on an approval request that is not open, or has expired
 	CodeOneVote          = "one_vote"          // a vote of an account that already has a live vote on the request
@@ -666,4 +668,4 @@ const CodeUnknownReference = "unknown_reference"
 const CodeContention = "contention"
 
 // FieldCodes lists the codes of a field's fault that are never the answer's own, for the OpenAPI document.
-var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, CodeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbiddenCharacter, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeUnknownOperation, CodeNoTarget, CodeNoInput, CodeInPast, CodeRequestClosed, CodeOneVote}
+var FieldCodes = []string{CodeRequired, CodeWrongType, CodeUnknownField, CodeTooShort, CodeTooLong, CodeNotInEnum, CodeTooSmall, CodeTooLarge, CodeForbiddenCharacter, CodeInvalidID, CodeImmutable, CodeGenerated, CodeFileUnavailable, CodeTooDeep, CodeUnknownOperation, CodeNoTarget, CodeNoInput, CodeInPast, CodeRequestClosed, CodeOneVote, CodeNotRead, CodeUnknownFact}

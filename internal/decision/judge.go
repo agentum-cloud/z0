@@ -6,9 +6,11 @@ package decision
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log/slog"
 	"maps"
+	"net/http"
 	"slices"
 	"sync"
 
@@ -131,14 +133,19 @@ func (j *Judge) Deploy(r model.Resource) {
 	j.seen = nil
 }
 
-// Evaluate is POST /decisions/{id}/evaluate of body asked on rd as req, past the questions of who may ask it: its status and answer.
+// Evaluate is POST /decisions/{id}/evaluate of body asked on rd as req, with no rules asked of who may: its status and answer.
 func (j *Judge) Evaluate(ctx context.Context, rd model.Reader, req model.Request, id string, body EvaluateBody) (int, map[string]any, error) {
-	ev := &Evaluation{id: id, body: body}
-	if err := j.find(rd, ev); err != nil {
+	dec, found, err := rd.Get(model.ResDecision, id)
+	if err != nil || !found {
 		return 0, nil, err
 	}
-	err := j.run(ctx, rd, req, ev)
-	return ev.status, ev.answer, err
+	ans, err := j.evaluate(ctx, rd, req, model.Asks{}, dec, body)
+	if a, ok := errors.AsType[*model.Answer](err); ok {
+		out := map[string]any{"code": a.Code, "detail": a.Detail}
+		maps.Copy(out, a.Members)
+		return a.Status, out, nil
+	}
+	return http.StatusOK, ans, err
 }
 
 // credentialFrom is the credential of the token of the request of ctx; the zero Credential without a token.
@@ -422,13 +429,18 @@ func (p *Plan) answerNaming(rd model.Reader, in source, req model.Request, cr Cr
 		return d, nil
 	}
 	var holds func(model.Cond) (bool, error)
+	hand, inHand := rd.(handReader)
 	if req.Op != model.OpRestore && req.Op != model.OpErase { // the Reader lists live records only
-		if id := versionlife.Str(req.Old, "id"); id != "" {
+		if id := versionlife.Str(req.Old, "id"); p.hand {
+			if inHand && req.Old != nil {
+				holds = func(c model.Cond) (bool, error) { return hand.HoldsOn(req.Resource, req.Old, c) }
+			}
+		} else if id != "" {
 			holds = onStored(rd, req.Resource, id)
 		}
 	}
 	would := holds // of a create the record it would make, for the re-ask alone: a refusal for who asks tells nothing that a row says of that record
-	if hand, ok := rd.(handReader); ok && req.Op == model.OpCreate && req.New != nil {
+	if inHand && req.Op == model.OpCreate && req.New != nil {
 		would = func(c model.Cond) (bool, error) { return hand.HoldsOn(req.Resource, req.New, c) }
 	}
 	return p.refuse(in, req, cr, holds, would, name)

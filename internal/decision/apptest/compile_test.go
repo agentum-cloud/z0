@@ -188,8 +188,7 @@ func TestCompileTheAnswerCarriesTheDecidingRowKeys(t *testing.T) {
 
 // An allow row that holds a NULL the request leaves (here the amr of a token that says nothing of its login) beside a test of the record is
 // kept: only an atom the request alone decides ([Plan.certain]) drops a row, so every evaluator says the same of it: the
-// plan names it in the trace, evaluate cannot judge it on a record that passes its other test (undetermined, not the default deny), the
-// reference evaluator refuses, and the list is refused.
+// plan names it in the trace, the reference evaluator refuses, and the list is refused.
 //
 //testhygiene:serial t.Setenv: the environment is the process's
 func TestAnAllowRowOnANullOfTheRequestIsKeptAndUndetermined(t *testing.T) {
@@ -216,21 +215,15 @@ func TestAnAllowRowOnANullOfTheRequestIsKeptAndUndetermined(t *testing.T) {
 		name         string
 		doc          decision.Table
 		label        string
-		effect, row  string
-		determined   bool
 		listsAllowed bool
 	}{
-		{"amr NULL and the record's label true", doc, "a", "", "mfa", false, false},
-		{"amr NULL and the record's label false", doc, "b", "deny", "default", true, false},
-		{"status NULL", onStatus, "d", "", "new", false, false},
-		{"status false", onStatus, "b", "deny", "default", true, false},
-		{"status true", onStatus, "a", "allow", "new", true, true},
+		{"amr NULL and the record's label true", doc, "a", false},
+		{"amr NULL and the record's label false", doc, "b", false},
+		{"status NULL", onStatus, "d", false},
+		{"status false", onStatus, "b", false},
+		{"status true", onStatus, "a", true},
 	} {
 		i := slices.IndexFunc(w.Recs, func(r map[string]any) bool { return r["label"] == tc.label })
-		effect, row, determined, err := decision.Permission(w.Cat, tc.doc, nil, req, cr, w.Recs[i])
-		if err != nil || effect != tc.effect || row != tc.row || determined != tc.determined {
-			t.Errorf("evaluate, %s: %q %q %v %v", tc.name, effect, row, determined, err)
-		}
 		if a, err := Eval(tc.doc, w.Cat, nil, req, cr, w.Recs[i]); err != nil || a.Allow != tc.listsAllowed {
 			t.Errorf("Eval, %s: %+v %v", tc.name, a, err)
 		}

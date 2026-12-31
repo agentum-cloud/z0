@@ -179,25 +179,37 @@ func hiddenOn(ctx context.Context, tx model.Tx, r model.Resource, old model.Reco
 	if r.Judge == nil || named(ctx, r, old) != "" || outerFrom(ctx) != nil || model.InternalFrom(ctx) != "" {
 		return nil, nil
 	}
+	hidden, shows, err := getHides(ctx, tx, r, old)
+	if err != nil || shows {
+		return hidden, err
+	}
+	return everyField(r), nil
+}
+
+// getHides is what a get of the record rec, as it is in hand, leaves out by the rows alone, and whether they show it at all.
+func getHides(ctx context.Context, tx model.Tx, r model.Resource, rec model.Record) (hidden map[string]bool, shows bool, err error) {
 	rd := &reader{tx: tx, peers: r.Peers}
 	fs, err := ruleScope(ctx, rd, r, request(ctx, r, model.OpGet))
-	shows := err == nil
-	if _, refused := errors.AsType[*model.Refusal](err); err != nil && !refused {
-		return nil, err
+	if _, refused := errors.AsType[*model.Refusal](err); refused {
+		return nil, false, nil
 	}
-	if shows {
-		if shows, err = model.Matches(tx, fs, old); err != nil {
-			return nil, err
-		}
+	if err != nil {
+		return nil, false, err
 	}
-	if shows {
-		return failing(tx, r, rd.mask, old)
+	if shows, err = model.Matches(tx, fs, rec); err != nil || !shows {
+		return nil, false, err
 	}
+	hidden, err = failing(tx, r, rd.mask, rec)
+	return hidden, true, err
+}
+
+// everyField names every field of r.
+func everyField(r model.Resource) map[string]bool {
 	all := make(map[string]bool, len(r.Fields))
 	for _, f := range r.Fields {
 		all[f.Name] = true
 	}
-	return all, nil
+	return all
 }
 
 // outsideOf is the guarded fields of hidden: outside the caller's write. A body that names one answers unknown_field (unknownOutside), and the
@@ -239,7 +251,7 @@ func unknownOutside(r model.Resource, body model.Record, hidden map[string]bool)
 // it, since a PUT writes each such field with the body's value, its Default or null; an unsent Secret or z0-made field (Field.ServerSet: a
 // digest, its hint, previous digest and window end) is kept as stored (keepSecrets), so it is no edit.
 // Law: MaskWrite.write_noninterference
-func clientWrite(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, body model.Record, rd *reader, mk func(old model.Record, hidden map[string]bool) (model.Record, error)) (model.Record, error) {
+func clientWrite(ctx context.Context, tx model.Tx, r model.Resource, op model.Op, old, body model.Record, rd *reader, mk maker) (model.Record, error) {
 	hidden, err := hiddenOn(ctx, tx, r, old)
 	if err != nil {
 		return nil, err

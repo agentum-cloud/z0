@@ -1818,38 +1818,63 @@ export interface components {
             /** Format: int64 */
             readonly version?: number;
         };
-        /** @description The version in force on stored data, for whoever asks: record_id and action for a permission table, inputs for a value table. */
-        decision_evaluate_in_force: {
-            /** @description an operation or an action of the resource; not list, create, restore or erase */
-            action?: string;
-            /** @description the inputs of a value table that have a type, all of them */
-            inputs?: Record<string, never>;
-            record_id?: string;
-        };
-        /** @description A version on what the body gives, every input; no data is read. A value table takes version_id, inputs and facts only. */
-        decision_evaluate_version: {
-            /** @description an operation or an action of the resource */
-            action?: string;
-            /** @description who asks, in place of the caller, by the names the table has: $actor.id (null: nobody), $actor.owner, $actor.via (a list), $request.kind (person, agent, service, unknown), $request.token, $request.scopes, $request.amr, $request.auth_age, $request.anonymous, $request.handler, $request.approval_request, $request.writers. Each that the rows read is given, and $actor.id always */
+        /** @description A permission table about one request: action on record_id or on record (a create on neither), with new, for the caller or for whoever facts says. */
+        decision_evaluate_request: {
+            /** @description an operation or an action of the resource; not list */
+            action: string;
+            /** @description who asks, in place of the caller, by the names the table has: $actor.id (null: nobody), $actor.owner, $actor.via (a list), $request.kind (person, agent, service, unknown), $request.token, $request.scopes, $request.amr, $request.auth_age, $request.anonymous, $request.handler, $request.approval_request, $request.writers. Each that the table reads for this action is given and no other, and $actor.id always */
             facts?: Record<string, never>;
-            /** @description a value for each input of the table, a computed one too: nothing is computed */
-            inputs?: Record<string, never>;
-            /** @description the fields that a row reads as $new */
+            /** @description the fields that the request sends: an update empties what it leaves out, a patch keeps it */
             new?: Record<string, never>;
-            /** @description the fields as they were before, which a row reads as $old */
-            old?: Record<string, never>;
-            /** @description the fields of the record as the action leaves it */
+            /** @description a record that you make up, as it is before the request: each field that the table reads or the request sets. It is not among the records that a rule counts */
             record?: Record<string, never>;
-            version_id: string;
+            /** @description a stored record that you can get; for a restore and an erase a deleted one */
+            record_id?: string;
+            /** @description a table that is not saved, for whoever may save it: checked as a save checks it */
+            table?: Record<string, never>;
+            /** @description a saved version; without it and without table it is the one in force */
+            version_id?: string;
         };
-        /** @description effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id; a body that does not fit, a 400 invalid_body. */
+        /** @description A value table on its inputs. */
+        decision_evaluate_values: {
+            /** @description who asks, in place of the caller, by the names the table has: $actor.id (null: nobody), $actor.owner, $actor.via (a list), $request.kind (person, agent, service, unknown), $request.token, $request.scopes, $request.amr, $request.auth_age, $request.anonymous, $request.handler, $request.approval_request, $request.writers. Each that the table reads for this action is given and no other, and $actor.id always */
+            facts?: Record<string, never>;
+            /** @description the inputs of the table that have a type, all of them; the others are computed */
+            inputs?: Record<string, never>;
+            /** @description a table that is not saved, for whoever may save it: checked as a save checks it */
+            table?: Record<string, never>;
+            /** @description a saved version; without it and without table it is the one in force */
+            version_id?: string;
+        };
+        /** @description effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. An effect allow says that the rules let the request through, and no more: a check of the application, a value that is taken or the scopes of a token may refuse it still. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id: the real request would be refused. A body that does not fit is a 400 invalid_body, a table that no save keeps a 422 hook_refused. */
         decision_evaluation: {
+            /**
+             * @description the request passes once others have approved it; absent too where that would tell of a field that is not shown to the caller
+             * @enum {boolean}
+             */
+            approvable?: true;
             /** @enum {string} */
             effect?: "allow" | "deny";
+            /** @description the fields of the record that a get by the subject shows */
+            fields?: string[];
+            /** @description of a refusal that no deny row made: the allow row that the request came nearest to, and the conditions of it that are not met, as JSON Pointers into the table */
+            near?: {
+                failed: string[];
+                row: string;
+                row_title?: string;
+                version_id?: string;
+            };
             outputs?: Record<string, never>;
             row: string;
             row_title?: string;
-            version_id: string;
+            /** @description the record is in a state that the action does not start from, whatever the rules say */
+            state?: {
+                field: string;
+                from: string[];
+                value: string | null;
+            };
+            /** @description left out for a table that is not saved */
+            version_id?: string;
         };
         decision_patch: {
             /**
@@ -3590,7 +3615,7 @@ export interface components {
              * @description which failure; stable, for a client to branch on
              * @enum {string}
              */
-            code: "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "action_refused" | "stale" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+            code: "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "not_shown" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "action_refused" | "stale" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
             /** @description with the code forbidden or undetermined, when a decision table refused: the name of the decision table that refused */
             decision?: string;
             detail?: string;
@@ -3600,7 +3625,7 @@ export interface components {
                  * @description the fault of a field, or the problem code of the operation
                  * @enum {string}
                  */
-                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "unknown_operation" | "no_target" | "no_input" | "in_past" | "request_closed" | "one_vote" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "action_refused" | "stale" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "unknown_operation" | "no_target" | "no_input" | "in_past" | "request_closed" | "one_vote" | "not_read" | "unknown_fact" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "not_shown" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "action_refused" | "stale" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
                 detail: string;
                 /** @description a JSON Pointer (RFC 6901) to the member at fault */
                 field?: string;
@@ -5886,7 +5911,7 @@ export interface operations {
                         /** @constant */
                         resource: "decisions";
                     } | {
-                        body: components["schemas"]["decision_evaluate_in_force"] | components["schemas"]["decision_evaluate_version"];
+                        body: components["schemas"]["decision_evaluate_request"] | components["schemas"]["decision_evaluate_values"];
                         /** Format: uuid */
                         id: string;
                         /** @constant */
@@ -8985,7 +9010,7 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["decision_evaluate_in_force"] | components["schemas"]["decision_evaluate_version"];
+                "application/json": components["schemas"]["decision_evaluate_request"] | components["schemas"]["decision_evaluate_values"];
             };
         };
         responses: {
@@ -9046,7 +9071,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the answer cannot be computed */
+            /** @description the answer cannot be computed; or it would read what the caller may not see; or the table is not one that a save keeps */
             422: {
                 headers: {
                     [name: string]: unknown;

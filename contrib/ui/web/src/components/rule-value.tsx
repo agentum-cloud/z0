@@ -61,16 +61,22 @@ function RefBox({ list, literal, label, onTake }: { list: string } & Pick<BoxPro
   return <RefList key={list} one label={label} from={useMemo(() => ({ href: list, value: 'id' }), [list])} chosen={[id]} nameOf={(one) => labels.get(list)?.get(one) ?? t('ref.unavailable')} onChoose={(ids) => { onTake(ids.find((one) => one !== id) ?? id) }} />
 }
 
-/** Whoever may act in this app is in several lists: its people, its flows. The one that has who is there now is shown first. */
-function WhoBox(of: Pick<BoxProps, 'literal' | 'label' | 'onTake'>) {
+/** The lists of those who may act in this app, as far as this person may open them: its people, its flows. Undefined until it is known which there are. */
+export function useActorLists(): readonly { readonly path: string; readonly title: string }[] | undefined {
   const { lists } = use(MeContext)
   const facts = use(FactsContext)
   const catalogue = useCatalogue()
+  if (catalogue === undefined) return undefined
+  return catalogue === 'failed' ? [] : [...catalogue.resources].filter(([, { actor, path }]) => actor && lists.has(path)).map(([resource, { path }]) => ({ path, title: titleOf(facts, resource) }))
+}
+
+/** Whoever may act in this app is in several lists. The one that has who is there now is shown first. */
+function WhoBox(of: Pick<BoxProps, 'literal' | 'label' | 'onTake'>) {
+  const all = useActorLists()
   const known = namesOf(useHypermedia()).get()
   const id = useId()
   const [picked, setPicked] = useState<string>()
-  if (catalogue === undefined) return <output className="block p-3 text-sm text-muted-foreground">{t('list.loading')}</output>
-  const all = catalogue === 'failed' ? [] : [...catalogue.resources].filter(([, { actor, path }]) => actor && lists.has(path)).map(([resource, { path }]) => ({ path, title: titleOf(facts, resource) }))
+  if (all === undefined) return <output className="block p-3 text-sm text-muted-foreground">{t('list.loading')}</output>
   const list = picked ?? (all.find(({ path }) => known.get(path)?.get(String(of.literal)) !== undefined) ?? all[0])?.path
   if (list === undefined) return <p className="p-3 text-sm">{t('edit.no-list')}</p>
   return (

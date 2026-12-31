@@ -33,13 +33,9 @@ func (p *Plan) nearest(req model.Request, cr Credential, changed []string, holds
 			r.then.HasFields && slices.ContainsFunc(changed, func(c string) bool { return !slices.Contains(r.then.Fields, c) }) {
 			continue
 		}
-		ptr := fmt.Sprintf("/rows/%d/when", i)
-		conj, at := []condition.Node{*r.when}, func(int) string { return ptr }
-		if r.when.Op == model.All {
-			conj, at = r.when.Subs, func(k int) string { return fmt.Sprintf("%s/%s/%d", ptr, model.All, k) }
-		}
 		var failed []model.Failed
-		for k, c := range conj {
+		for _, part := range r.parts() {
+			c := part.node
 			ok, err := told(&c, r.inputs)
 			if err != nil {
 				return nil, err
@@ -62,7 +58,7 @@ func (p *Plan) nearest(req model.Request, cr Credential, changed []string, holds
 				}
 			}
 			if v != model.TriTrue {
-				failed = append(failed, model.Failed{Pointer: at(k)})
+				failed = append(failed, model.Failed{Pointer: part.at})
 			}
 		}
 		if best == nil || len(failed) < len(best.Failed) {
@@ -72,22 +68,60 @@ func (p *Plan) nearest(req model.Request, cr Credential, changed []string, holds
 	return best, nil
 }
 
+// A part is a top-level conjunct of the condition of a row, with its JSON Pointer into the table.
+type part struct {
+	node condition.Node
+	at   string
+}
+
+// parts are those of the row: none of one with no condition.
+func (r *planRow) parts() (out []part) {
+	if r.when == nil {
+		return nil
+	}
+	ptr := fmt.Sprintf("/rows/%d/when", r.at)
+	if r.when.Op != model.All {
+		return []part{{*r.when, ptr}}
+	}
+	for k, n := range r.when.Subs {
+		out = append(out, part{n, fmt.Sprintf("%s/%s/%d", ptr, model.All, k)})
+	}
+	return out
+}
+
 // certain says an allow row may match the request, knowing only the atoms the request alone decides ([known]); any other atom counts as
-// holding, so it names no value the caller may not see. [Plan.Gather] drops a row by it too: a row on a NULL of another fact the request
+// holding, and so does its negation, so it names no value the caller may not see. [Plan.Gather] drops a row by it too: a row on a NULL of another fact the request
 // leaves (amr, scopes, auth_age, $old, $new) is kept and cannot be judged, as every evaluator answers.
 func (p *Plan) certain(f Facts, n *condition.Node) bool {
-	switch {
-	case n == nil:
+	if n == nil {
 		return true // no condition
-	case n.Op == model.All:
-		return !slices.ContainsFunc(n.Subs, func(k condition.Node) bool { return !p.certain(f, &k) })
-	case n.Op == model.Any:
-		return slices.ContainsFunc(n.Subs, func(k condition.Node) bool { return p.certain(f, &k) })
-	case n.Op == model.Not:
-		return true // a negation of what the request decides may still hold: never ruled out here
 	}
-	v, known := known(f.asking(), *n)
-	return !known || v == model.TriTrue // a NULL never lets an allow row hold
+	may, _ := mayBe(f.asking(), n)
+	return may
+}
+
+// mayBe says whether the atoms that the request alone decides leave n true, and whether they leave it something else. A NULL is something else, and so may the negation of
+// one be: only what is TRUE for sure is false for sure under a not.
+func mayBe(env condition.Env, n *condition.Node) (holds, fails bool) {
+	switch n.Op {
+	case model.All, model.Any:
+		all := n.Op == model.All
+		holds, fails = all, !all
+		for i := range n.Subs {
+			h, f := mayBe(env, &n.Subs[i])
+			if all {
+				holds, fails = holds && h, fails || f
+			} else {
+				holds, fails = holds || h, fails && f
+			}
+		}
+		return holds, fails
+	case model.Not:
+		h, f := mayBe(env, &n.Subs[0])
+		return f, h
+	}
+	v, known := known(env, *n)
+	return !known || v == model.TriTrue, !known || v != model.TriTrue
 }
 
 // known is an atom the request alone decides, judged: on the action, the kind, the token's kind, anonymous, the handler or the
@@ -177,8 +211,9 @@ func readsOf(n *condition.Node, inputs []condition.Input, op model.Op) (own []st
 // their list, and a get of it shows them each of fields (nil: every field of an answer). The rows in force say so alone, by what where says of each record it picks
 // ([Plan.given]), and never a record: that a read is not told would else tell whom the list hides. With once there is a second way, by decision and by no theorem:
 // the whole list, where a fact of the caller gives it (a count of their own memberships, [ownTest]). That the word is missing then tells whether that fact holds (Controls.whole_by_a_fact_tells).
+// The values that where compares with are those of the facts of, which are not the caller's own when somebody else is tried.
 // Law: Controls.told_read_same
-func (p *Plan) shows(ctx context.Context, rd model.Reader, req model.Request, where *condition.Node, fields []string, once bool) (bool, error) {
+func (p *Plan) shows(ctx context.Context, rd model.Reader, req model.Request, of *Facts, where *condition.Node, fields []string, once bool) (bool, error) {
 	if slices.ContainsFunc(fields, func(name string) bool { return unshown(p.res, name) }) {
 		return false, nil
 	}
@@ -186,7 +221,11 @@ func (p *Plan) shows(ctx context.Context, rd model.Reader, req model.Request, wh
 	if err != nil {
 		return false, err
 	}
-	if ok, err := p.showsBy(rd, req, cr, p.given(req, cr, where), fields, false); err != nil || ok || !once {
+	if of == nil {
+		own := FactsOf(p.res, req, cr)
+		of = &own
+	}
+	if ok, err := p.showsBy(rd, req, cr, p.given(*of, where), fields, false); err != nil || ok || !once {
 		return ok, err
 	}
 	return p.showsBy(rd, req, cr, nil, fields, true)
@@ -298,14 +337,14 @@ func ownTest(res model.Resource, where *condition.Node) string {
 	return ""
 }
 
-// given is what where, the condition of a read of the records of p by the caller of req, says that each record it picks holds: the values of the fields that a
+// given is what where, the condition of a read of the records of p by the values of the facts of, says that each record it picks holds: the values of the fields that a
 // conjunct of it [fixes].
-func (p *Plan) given(req model.Request, cr Credential, where *condition.Node) model.Record {
+func (p *Plan) given(of Facts, where *condition.Node) model.Record {
 	rec := model.Record{}
 	if where == nil {
 		return rec
 	}
-	env := FactsOf(p.res, req, cr).env(p.res)
+	env := of.env(p.res)
 	conj := conjuncts(where)
 	for _, a := range conj {
 		if !fixes(p.res, conj, a) {
@@ -362,6 +401,11 @@ type sight struct {
 	// is then what it shows, and the mask is never asked of the one that a step leaves. A condition of the mask that reads a field it hides would say "shown" of an
 	// empty value that is not empty ([sight.showsEmpty]).
 	probed model.Record
+	// tried, when not nil, is the subject of a trial, whom the caller speaks for: a field is told when the rows in force show it to the caller on every record
+	// (what is stored says nothing), and the values of a read are the subject's. The rows in force are p, nil or closed when there are none to show anything.
+	// Law: Trial.premise_by_data_tells
+	tried  *Facts
+	made   bool // the record is the caller's own words, so each field of it is told
 	masked bool
 	mask   map[string]model.Cond
 	shown  map[string]bool // by field
@@ -371,7 +415,7 @@ type sight struct {
 // load asks the get mask of the caller, once.
 func (s *sight) load() (err error) {
 	if !s.masked {
-		s.masked, s.shown, s.listed = true, map[string]bool{}, map[string]bool{}
+		s.masked, s.shown = true, map[string]bool{}
 		s.mask, err = s.p.Mask(s.req, s.cr)
 	}
 	return err
@@ -379,7 +423,10 @@ func (s *sight) load() (err error) {
 
 // hidden says no answer of get shows field to the caller: z0 cuts a Secret from every answer, whatever the mask says (model.Hide).
 func (s *sight) hidden(field string) (bool, error) {
-	if f, _ := s.p.res.Field(field); f.Secret {
+	if s.tried != nil && (s.p == nil || s.p.Closed != "") {
+		return true, nil
+	}
+	if f, _ := s.p.res.Field(field); f.Secret || s.tried != nil && unshown(s.p.res, field) {
 		return true, nil
 	}
 	if err := s.load(); err != nil {
@@ -388,6 +435,9 @@ func (s *sight) hidden(field string) (bool, error) {
 	c, ok := s.mask[field]
 	if !ok {
 		return false, nil
+	}
+	if s.tried != nil {
+		return s.p.judgedBy(nil, c) != model.TriTrue, nil
 	}
 	if s.probed != nil {
 		if s.probed[field] != nil {
@@ -430,13 +480,13 @@ func readsShown(fs []model.Where, rec model.Record) bool {
 
 // whole says the caller's list of res is all of it, and no field of it is hidden from them.
 func (s *sight) whole(res string) (bool, error) {
-	if err := s.load(); err != nil {
-		return false, err
-	}
 	if v, ok := s.listed[res]; ok {
 		return v, nil
 	}
 	v, err := s.reads(res, nil, nil)
+	if s.listed == nil {
+		s.listed = map[string]bool{}
+	}
 	s.listed[res] = v
 	return v, err
 }
@@ -457,7 +507,7 @@ func (s *sight) reads(res string, where *condition.Node, fields []string) (bool,
 	if err != nil || other == nil || other.Closed != "" {
 		return false, err
 	}
-	return other.shows(s.ctx, s.rd, list, where, fields, s.once)
+	return other.shows(s.ctx, s.rd, list, s.tried, where, fields, s.once)
 }
 
 // name is the [nameFn] of the judge: it sets Near of the refusal w of req by the table in force p (the version in) when the caller could have

@@ -242,16 +242,20 @@ func PrepareReplace(r model.Resource, rec model.Record) (named Names, err error)
 // (outsideOf), set as old has it.
 func keepSecrets(r model.Resource, old, rec model.Record, outside map[string]bool) model.Record {
 	for _, f := range r.Fields {
-		kept := f.Generated || outside[f.Name]
-		if _, sent := rec[f.Name]; (f.Secret || f.HookSet || f.ServerSet()) && !sent || kept {
+		if _, sent := rec[f.Name]; keeps(f, sent, outside) {
 			if v, ok := old[f.Name]; ok {
 				rec[f.Name] = v
-			} else if kept {
+			} else {
 				delete(rec, f.Name) // none stored: what the body held goes
 			}
 		}
 	}
 	return rec
+}
+
+// keeps says a replace leaves f as it is stored, whether its body sends it or not: outside are the fields outside the caller's write.
+func keeps(f model.Field, sent bool, outside map[string]bool) bool {
+	return f.Generated || outside[f.Name] || (f.Secret || f.HookSet || f.ServerSet()) && !sent
 }
 
 // Check holds rec to the declared fields: no unknown key, required present, types

@@ -272,7 +272,7 @@ func OpRead(ctx context.Context, tx model.Tx, r model.Resource, q model.ReadOp, 
 	if err != nil {
 		return nil, false, err
 	}
-	rec, err := q.Run(ctx, rd, req, questions(ctx, tx, r), old, body)
+	rec, err := q.Run(asking(ctx, rd), rd, req, questions(ctx, tx, r), old, body)
 	return rec, err == nil, err
 }
 
@@ -282,21 +282,34 @@ func questions(ctx context.Context, tx model.Tx, r model.Resource) model.Asks {
 		Hidden: func(resource string, rec model.Record) (map[string]bool, error) {
 			return hiddenOn(ctx, tx, r.Peers[resource], rec)
 		},
+		Get: func(resource, id string) (model.Record, bool, error) {
+			return getDeletedAs(ctx, &reader{tx: tx, peers: r.Peers}, resource, id)
+		},
+		Try: func(resource string, t model.Trial) (model.Tried, error) { return try(ctx, tx, r.Peers[resource], t) },
 	}
 }
 
 // OpAction makes the action m of r on the live record id: the Input fields of body and the value m ends in, as one patch that must be
 // that action, so the hook, the rule, the version and the outbox see what a PATCH of the same fields would be.
 func OpAction(ctx context.Context, tx model.Tx, r model.Resource, m model.Action, id string, body model.Record, by model.Stamp, ifMatch int64) (model.Record, bool, error) {
+	patch, err := actionPatch(m, body)
+	if err != nil {
+		return nil, false, err
+	}
+	return OpPatch(withAction(ctx, r, id, m.Name), tx, r, id, patch, by, ifMatch)
+}
+
+// actionPatch is the patch that the action m makes with body: its Input and the value it ends in.
+func actionPatch(m model.Action, body model.Record) (model.Record, error) {
 	patch := model.Record{}
 	for k, v := range body {
 		if !slices.Contains(m.Input, k) && (k != m.Field || !m.Any) {
-			return nil, false, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, m.Name)}})
+			return nil, newInvalid([]FieldError{{Field: "/" + k, Code: model.CodeUnknownField, Detail: fmt.Sprintf("field %q is not an input of the action %q", k, m.Name)}})
 		}
 		patch[k] = v
 	}
 	if !m.Any && m.Field != "" { // an action with no Field writes its Input alone
 		patch[m.Field] = m.To
 	}
-	return OpPatch(withAction(ctx, r, id, m.Name), tx, r, id, patch, by, ifMatch)
+	return patch, nil
 }

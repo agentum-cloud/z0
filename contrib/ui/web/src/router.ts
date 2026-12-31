@@ -12,6 +12,7 @@ export type Route =
   | { readonly kind: 'new'; readonly plural: string }
   | { readonly kind: 'record'; readonly plural: string; readonly id: string }
   | { readonly kind: 'edit'; readonly plural: string; readonly id: string }
+  | { readonly kind: 'try'; readonly plural: string; readonly id: string }
   | { readonly kind: 'page'; readonly path: string }
   | { readonly kind: 'missing' }
   /** A page of the application that is not this person's: the server says so of the address that was asked for. */
@@ -36,7 +37,7 @@ export function matchRoute(path: string, pages: readonly string[]): Route {
   if (id === 'new' && tail === undefined) return { kind: 'new', plural }
   if (!NAME.test(id)) return { kind: 'missing' }
   if (tail === undefined) return { kind: 'record', plural, id }
-  return tail === 'edit' ? { kind: 'edit', plural, id } : { kind: 'missing' }
+  return tail === 'edit' || tail === 'try' ? { kind: tail, plural, id } : { kind: 'missing' }
 }
 
 // What the URL parser of a browser drops or reads as something else: a C0 control, a space, DEL and a backslash (a slash to the parser).

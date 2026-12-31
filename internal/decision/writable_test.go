@@ -72,8 +72,7 @@ func TestWritablePlanAgreesEval(t *testing.T) {
 		p := Compile(cat, res, checked.Table)
 		for _, rec := range recs {
 			req := model.Request{Resource: "w", Op: model.OpPatch, Old: rec, New: rec, At: at, Actor: "a", Kind: "person"}
-			effect, _, determined, err := Permission(cat, checked.Table, nil, req, Credential{}, rec)
-			if err != nil || effect != allow || !determined {
+			if passes, err := p.passes(req, Credential{}, model.HoldsOn(res, nil, rec)); err != nil || !passes {
 				continue
 			}
 			compared++

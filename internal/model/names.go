@@ -11,6 +11,7 @@ import "slices"
 const (
 	CodeForbidden                      = "forbidden"                        // a refusal of a decision table ([Refuse]) by a deny row or the default
 	CodeUndetermined                   = "undetermined"                     // a refusal of a decision table ([Refuse]) whose rows cannot be computed
+	CodeNotShown                       = "not_shown"                        // a trial of a table (evaluate) that would read what the caller could not read by themselves
 	CodeNoSuchPath                     = "no_such_path"                     // a path no resource has
 	CodeMethodNotAllowed               = "method_not_allowed"               // a method the path does not take
 	CodeInvalidQuery                   = "invalid_query"                    // a query parameter that is unknown, repeated or has a bad value

@@ -13,12 +13,15 @@ import { RuleChoice } from './views/rule-choice'
 import { RunView, RunsView } from './views/flow-run'
 import { RuleVersionView, RuleView, RulesView } from './views/rule'
 import { SettingsView } from './views/settings'
+import { TrialView } from './views/trial'
 
 interface Views {
   readonly list?: ComponentType<{ plural: string; title: string }>
   readonly record?: ComponentType<{ plural: string; id: string; title: string }>
   /** The page of a new one, in place of the form. */
   readonly fresh?: ComponentType<{ plural: string; title: string; one: string }>
+  /** The page on which one of them is tried, with nothing written. */
+  readonly trial?: ComponentType<{ id: string }>
   /** The list a person comes to its records from, when it is not its own: the versions of a rule stand on the page of the rule. */
   readonly under?: string
   /**
@@ -31,7 +34,7 @@ interface Views {
 const VIEWS: Readonly<Record<string, Views>> = {
   approval_requests: { list: ApprovalsView, record: ApprovalView },
   approvals: { under: 'approval_requests', only: true },
-  decisions: { list: RulesView, record: RuleView, fresh: RuleChoice },
+  decisions: { list: RulesView, record: RuleView, fresh: RuleChoice, trial: TrialView },
   decision_versions: { record: RuleVersionView, fresh: RuleEdit, under: 'decisions' },
   flows: { list: FlowsView, record: FlowView },
   flow_versions: { record: RuleVersionView, under: 'flows' },

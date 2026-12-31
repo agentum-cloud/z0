@@ -209,10 +209,32 @@ Use the ordinary version controls and let the server validate the complete docum
   direct values. Try `rename("ask", "quote")` on the result. Review the returned edits before replacing the draft with its `text`.
   A collision, unsupported shape, missing step output or unsupported number codec leaves the rename unavailable. Literals, JSON keys,
   extractor paths and the spelling of numbers are preserved. The local limit is 65,536 UTF-16 code units.
-- `inspectCondition(when, inputs)` checks a single numeric condition of a table. Omit `inputs` for a Flow guard. Its `trySample` takes
-  numbers by full reference, or null for a nullable sample. It distinguishes true, false, unknown and invalid samples. Numeric constants
-  in a table come from the draft. A trial supplies hypothetical values and cannot verify a resource schema or select a winning row.
+- `inspectCondition(when)` checks the numeric guard of a step of a flow. Its `trySample` takes
+  numbers by full reference, or null for a nullable sample. It distinguishes true, false, unknown and invalid samples.
+  A trial supplies hypothetical values and cannot verify a resource schema. A rule is tried by the service, with `evaluate`.
   It covers comparisons, null tests, all, any, not and the four basic arithmetic operators. Unsupported shapes return undefined.
+
+### A rule, tried as somebody else
+
+`evaluate` asks what a rule says of a request that nobody makes. Nothing is written. Pass the control `evaluate` of the rule's decision, and the
+request: the action, a stored record or one that is made up, as it is before, and who asks.
+
+```ts
+const trial = await z0.evaluate?.(control, {
+  table, // a rule that is not saved; `version_id` for a saved one, and neither for the one in force
+  action: 'approve',
+  record_id: invoice.id,
+  facts: { '$actor.id': bob, '$actor.owner': false, '$request.kind': 'person' },
+})
+```
+
+A success has the `effect`, the `row` that decided, `near` (the line that comes nearest, and the pointers of the conditions that are not met),
+`approvable`, `state` and the `fields` that Bob would see.
+`allow` says that the rules let it through, and no more: the service may refuse the write for another reason.
+
+- A 400 lists in `problem.errors` what the rule reads and the body does not say, each at its place: ask the person, and send it again.
+- A 422 `not_shown` names in `problem.field` the condition that reads what they may not see: make a `record` up.
+- Without `facts` the caller is tried.
 
 ### A numeric result in a value table
 
@@ -227,7 +249,9 @@ Other kinds of expression need their own declarations. It grants no right to cre
 To try the saved table, call the Hypermedia client's `evaluate` when present, with the offered control and
 `{version_id: version.id, inputs: {total: 21}}`. The server checks the caller again. The client checks the returned version, row and output count.
 Pass `{requiredOutputs: ['price']}` as the third argument to check that every named column is present. Take these names from the version you read.
-Only the version ID and input values go to the server. Check the output types against that version before using them.
+Only the version ID and input values go to the server, and only the inputs that have a type: the others are computed.
+
+Check the output types against that version before using them.
 Keep raw JSON numbers intact across draft changes with `parseJson(JSON.stringify(value))`. A JavaScript structured clone may lose them.
 
 ### Scope descriptions

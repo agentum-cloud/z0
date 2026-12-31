@@ -405,7 +405,7 @@ func (w *word) blind(env condition.Env, r *planRow, n *condition.Node) (f model.
 // told says the caller could compute the atom n by reads they may already make, or that it speaks of them alone.
 func (w *word) told(n *condition.Node) (bool, error) {
 	if n.Field == "$request.writers" {
-		return ofOwn(*n), nil
+		return w.tried != nil || ofOwn(*n), nil
 	}
 	if ok, err := w.name(n.Field); err != nil || !ok {
 		return false, err
@@ -441,8 +441,11 @@ func (w *word) ref(slot, f string) (bool, error) {
 	case "actor":
 		return true, nil
 	case "request":
-		return f != "writers", nil
+		return f != "writers" || w.tried != nil, nil // (in a trial they are said, as every fact is)
 	case "new", "old", condition.RecordSlot:
+		if w.made {
+			return true, nil
+		}
 		if slot != "old" && slices.Contains(w.given, f) {
 			return false, nil
 		}
@@ -462,7 +465,7 @@ func (w *word) input(name string) (bool, error) {
 	if v, asked := w.inputs[name]; asked {
 		return v, nil
 	}
-	for _, in := range w.p.rows[0].inputs {
+	for _, in := range w.run.rows[0].inputs {
 		if in.Name == name {
 			ok, err := w.value(in.Value)
 			w.inputs[name] = ok
@@ -513,7 +516,7 @@ func (w *word) value(v condition.Value) (bool, error) {
 				}
 			}
 		})
-		if err != nil || !ok || pinned(w.p.cat.Resources[v.Resource], v) {
+		if err != nil || !ok || w.once && pinned(w.run.cat.Resources[v.Resource], v) {
 			return ok && err == nil, err
 		}
 	}

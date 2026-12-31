@@ -302,9 +302,19 @@ Choose a line, then press a value in it: a number, a text, one of a closed list,
 - **Nothing else of the rule is changed,** but that a number may lose the zeros at its end: 1.50 is 1.5, and says the same.
 - **What has no words is shown as it is written** and stays so. A formula is read here. That of a table of values is changed on the page of the table, and "New version" there is the form in which its lines are written.
 - **Check** asks the service what a save would answer, and keeps nothing. A fault leads to its value or its line. "It can be saved" says no more than that: read what it changes on the page of the version.
+- **"Try it as…"** asks what the change does before it is saved, as below.
 - **Save as a new version** leads to that page. The new version is not in force.
 - **What you changed stays in the tab**, for each rule, through a reload, a lost session and a visit to another page, until you save it, throw it away or sign out. Where the browser cannot keep it, the page says that it is lost before you leave.
 - **Somebody else may put another version in force meanwhile.** The page then says who changed the rule and when, shows what is different, and lets you go on with yours or start again from theirs. It never puts the two together.
+
+**A rule is tried as somebody else.** "Try it as…" stands on the page of a rule, on that of a version and where a rule is changed, and "Try as…" on a record, for whoever may [`evaluate`](policy-reference.md#trying-a-table-evaluate). Nothing is written.
+
+- On the left you say who asks, whether in person, through an AI or a program, what they do, and with which record: one that is there, or one that you make up. The page asks for what the rule reads, and for nothing else.
+- **What the app does not know it asks**: "Suppose that Bob is an owner of the app?" begins without an answer.
+- On the right stand the rule in force and your change side by side: allowed, refused, waiting for the approval of others, or not to be told, because the real request would be refused. Each names the line that decides, and what of the nearest line is not so.
+- Where a condition reads what you may not see, the page says which, and offers to make a record up. Where a line counts records, that one is not among them.
+- "Allowed" says that the rules allow it. A check of the app, a value that is taken or what a sign-in may be used for can still refuse it.
+- "Back" leads to the line that was open, with your change as it was. What you typed to try it stays in the tab too.
 
 - **A new version changes nothing until it is put in force.** Until then it says "Not in force", and its rule, the list of the rules and the menu say that a newer version is not in force.
 - That is said of every version that is newer than the one in force. One that was in force and was left is said so too, but to whoever may read [the audit trail](audit.md), which tells the page which those are.

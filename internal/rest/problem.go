@@ -51,6 +51,7 @@ var problemTable = []Problem{
 	{model.CodeNotFound, 404, "no", "Use the id of a record that exists and is not deleted."},
 	{model.CodeForbidden, 403, "no", "The actor may not do this: ask for the permission, or act as someone who has it."},
 	{model.CodeUndetermined, 403, "no", "The permission could not be computed: report the decision and row members to who owns the table."},
+	{model.CodeNotShown, 422, "no", "Try it on a record that you make up (record in place of record_id): the condition that field names reads what you may not see."},
 	{model.CodeInsufficientScope, 403, "no", "Get a token with the scope the answer names, then send the request again."},
 	{model.CodePreconditionFailed, 412, "after_read", "Read the record for its current version, check the change still makes sense, then send with the new If-Match."},
 	{model.CodePreconditionRequired, 428, "no", "Read the record and send its version as If-Match (in a batch, if_match). No option turns this off, and * is not accepted."},
@@ -344,11 +345,7 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 			status, code, detail = http.StatusUnauthorized, model.CodeInsufficientUserAuthentication, textStepUp
 			maps.Copy(extra, stepUpLogin(w, req, ref.Why.AcrValues, ref.Why.MaxAge))
 		} else if n := ref.Why.Near; n != nil { // the allow row nearest, by the pointers into its version only (no value)
-			failed := make([]string, len(n.Failed))
-			for i, f := range n.Failed {
-				failed[i] = f.Pointer
-			}
-			extra["near"] = titled(map[string]any{"row": n.Row, "version_id": n.Version, "failed": failed}, n.RowTitle)
+			extra["near"] = n.Members()
 		}
 		if ref.Approvable { // others may approve it: an approval_request for this very write, once it has the votes the rule asks for
 			extra["approvable"] = true

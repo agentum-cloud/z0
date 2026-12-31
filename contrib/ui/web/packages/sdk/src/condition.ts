@@ -1,7 +1,7 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { calculate, integer, numeric, type Decimal } from './expression.ts'
+import { calculate, numeric, type Decimal } from './expression.ts'
 import { isRecord, pointer } from './json.ts'
 
 export interface ReadSite {
@@ -98,44 +98,21 @@ function predicate(node: unknown, path: string, visit: Visit, depth = 0): Predic
   }
 }
 
-/** Local numeric sample only. A missing or malformed sample is distinct from a valid unknown result.
- * Constant arithmetic inputs of a policy are evaluated from the draft and cannot be overridden. */
-export function inspectCondition(when: unknown, inputs?: unknown) {
+/** The guard of a step of a flow, tried on numbers alone. A missing or malformed sample is distinct from a valid unknown result. */
+export function inspectCondition(when: unknown) {
   try {
     const reads: ReadSite[] = []
     const test = predicate(when, '', site => { reads.push(site) })
     const names = [...new Set(reads.map(site => site.name))]
-    const fixed = new Map<string, Value>()
-    const integers = new Set<string>()
-    if (inputs !== undefined) {
-      if (!Array.isArray(inputs)) return
-      const declared = new Set<string>()
-      for (const input of inputs) {
-        if (!isRecord(input) || typeof input.name !== 'string') return
-        const name = '$input.' + input.name
-        if (declared.has(name)) return
-        declared.add(name)
-        if (!names.includes(name)) continue
-        if (Object.keys(input).length !== 2) return
-        if (Object.hasOwn(input, 'value')) {
-          fixed.set(name, term(input.value, '', () => { throw new SyntaxError() }, 0)(new Map()))
-        } else if (input.type === 'int') integers.add(name)
-        else if (input.type !== 'decimal') return
-      }
-      if (names.some(name => !declared.has(name))) return
-    }
     return {
-      reads, sources: names.filter(name => !fixed.has(name)),
+      reads, sources: names,
       trySample(sample: Readonly<Record<string, unknown>>): Truth | 'invalid' {
         try {
-          const values = new Map(fixed)
+          const values = new Map<string, Value>()
           for (const name of names) {
-            if (values.has(name)) continue
             if (!Object.hasOwn(sample, name)) return 'invalid'
             const raw = sample[name]
-            const value = raw === null ? null : numeric(raw, name, 'sample')
-            if (inputs !== undefined && (value === null || (integers.has(name) && (!integer(value) || value.fractionalLiteral)))) return 'invalid'
-            values.set(name, value)
+            values.set(name, raw === null ? null : numeric(raw, name, 'sample'))
           }
           return test(values)
         } catch {

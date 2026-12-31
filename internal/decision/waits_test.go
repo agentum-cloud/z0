@@ -122,18 +122,18 @@ func TestAListIsWholeByAFactOfTheCaller(t *testing.T) {
 		"a row that asks nothing":               {`{"key":"all","then":{"effect":"allow"}}`, false, false, true},
 		"a deny row reads a field of the clerk": {clerks + `,{"key":"no-lead","when":{"field":"lead","eq":true},"then":{"effect":"deny"}}`, true, true, false},
 	} {
-		if got, err := plan(c.row).shows(t.Context(), callerFacts{holds: c.holds}, req, nil, nil, c.once); err != nil || got != c.want {
+		if got, err := plan(c.row).shows(t.Context(), callerFacts{holds: c.holds}, req, nil, nil, nil, c.once); err != nil || got != c.want {
 			t.Errorf("%s: the list is whole: %v %v, want %v", name, got, err, c.want)
 		}
 	}
 	secret := plan(`{"key":"all","then":{"effect":"allow"}}`)
 	secret.res.Fields = []model.Field{{Name: "who", Type: model.String}, {Name: "pin", Type: model.String, Secret: true}}
 	for field, want := range map[string]bool{"who": true, "pin": false, model.WritersName: false} {
-		if got, err := secret.shows(t.Context(), noRecords{}, req, nil, []string{field}, true); err != nil || got != want {
+		if got, err := secret.shows(t.Context(), noRecords{}, req, nil, nil, []string{field}, true); err != nil || got != want {
 			t.Errorf("a read of %s, in a list open to everybody: told %v %v, want %v", field, got, err, want)
 		}
 	}
-	if got, err := plan(clerks).shows(t.Context(), noRecords{}, req, nil, nil, true); err != nil || got {
+	if got, err := plan(clerks).shows(t.Context(), noRecords{}, req, nil, nil, nil, true); err != nil || got {
 		t.Errorf("a Reader that judges no fact of the caller: the list is whole: %v %v, want false", got, err)
 	}
 }

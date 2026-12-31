@@ -6,6 +6,7 @@ import type { Draft } from './draft.ts'
 import { type CollectionDoc, type Control, type Controls, type Doc, type FieldDoc, type WriteMethod, link } from './documents.ts'
 import { canonicalJson, isRecord, parseJson } from './json.ts'
 import { type Result, failure, isSignInResponse, success, unreadable, wasNotDone } from './result.ts'
+import { type Near, nearOf } from './problem.ts'
 import { type Transport, resolveHref } from './transport.ts'
 
 const MEDIA_TYPE = 'application/vnd.z0+json'
@@ -95,6 +96,57 @@ export interface BatchResult {
   readonly record?: Readonly<Record<string, unknown>>
 }
 
+type Members = Readonly<Record<string, unknown>>
+
+/** The table that `evaluate` computes: the one in force, a saved version, or one that is not saved, for whoever may save it. */
+type Tried = { readonly version_id?: string; readonly table?: never } | { readonly version_id?: never; readonly table: Members }
+
+/**
+ * A request that is tried by a permission table, and not made. The record is as it is before the request: a stored one, or one that is made up, with every field
+ * that the table reads. `new` is the body of the request: an `update` empties what it leaves out, a `patch` keeps it. `facts` say who asks, by the names of the
+ * table (`$actor.id`, `$actor.owner`, `$request.kind`); without them it is the caller. A 400 lists in `problem.errors` all that the table reads and the body does
+ * not say (`required`), and what it says and nothing reads (`not_read`).
+ */
+export type PermissionTrial = Tried & { readonly action: string; readonly new?: Members; readonly facts?: Members; readonly inputs?: never } & (
+    | { readonly record_id: string; readonly record?: never }
+    | { readonly record: Members; readonly record_id?: never }
+    | { readonly action: 'create'; readonly record?: never; readonly record_id?: never }
+  )
+
+/** A table of values is tried on its inputs; one that has a type is given, and the others are computed. */
+export type ValueTrial = Tried & { readonly inputs?: Members; readonly facts?: Members; readonly action?: never; readonly record?: never; readonly record_id?: never; readonly new?: never }
+
+interface TrialAnswer {
+  /** The key of the row that decided, or `default`, and its title when it has one. */
+  readonly row: string
+  readonly row_title?: string
+  /** Absent for a table that is not saved. */
+  readonly version_id?: string
+}
+
+/** What a permission table says of a request. `allow` says that the rules let it through: a check of the application, a value that is taken or a scope may refuse it still. */
+export interface PermissionAnswer extends TrialAnswer {
+  readonly effect: 'allow' | 'deny'
+  /** Of a refusal that no deny row made: the allow row nearest, and which of its conditions are not met. */
+  readonly near?: Near
+  /** It passes once others have approved it. */
+  readonly approvable?: true
+  /** The record is in a state that the action does not start from, whatever the rules say. */
+  readonly state?: { readonly field: string; readonly value: string | null; readonly from: readonly string[] }
+  /** The fields of the record that the subject sees. */
+  readonly fields: readonly string[]
+}
+
+export interface ValueAnswer extends TrialAnswer {
+  readonly outputs: Members
+}
+
+/** Asks what a table says, with nothing written (docs/policy-reference.md). `requiredOutputs`: the columns that an answer without which is none. */
+interface Evaluate {
+  (control: Control<WriteMethod>, body: PermissionTrial, options?: CallOptions): Promise<Result<PermissionAnswer>>
+  (control: Control<WriteMethod>, body: ValueTrial, options?: CallOptions & { readonly requiredOutputs?: readonly string[] }): Promise<Result<ValueAnswer>>
+}
+
 export interface Hypermedia {
   /**
    * Send several writes as one: all of them are done or none is. The control is `batch` of the entry. With `dry_run` the service runs every check, says what it
@@ -103,8 +155,8 @@ export interface Hypermedia {
    * those one by one.
    */
   batch: (control: Control<WriteMethod>, operations: readonly BatchOperation[], options: BatchOptions) => Promise<Result<readonly BatchResult[]>>
-  /** Ask a saved value table with sample inputs. Older clients may not expose this method. */
-  evaluate?: (control: Control<WriteMethod>, body: { readonly version_id: string; readonly inputs: Readonly<Record<string, unknown>> }, options?: CallOptions & { readonly requiredOutputs?: readonly string[] }) => Promise<Result<unknown>>
+  /** Try a rule, or a table of values, with the control `evaluate` of its decision: nothing is written. Older clients may not expose this method. */
+  evaluate?: Evaluate
   /** Read a saved flow version's requirements. The report is JSON, with no record envelope or write key. */
   requirements: (control: Control<WriteMethod>, options?: CallOptions) => Promise<Result<{ readonly requirements: readonly unknown[]; readonly next?: string }>>
   /** GET a document: the entry, a record or a collection page. `href` is a path the service gave. */
@@ -187,6 +239,20 @@ function settle<T>(response: Response, text: string, isT: (value: unknown) => va
 export interface HypermediaOptions {
   /** Called once for every call the service answered with a 401 that is no step-up: no session, or one that ended. Send the person to sign in. */
   readonly onUnauthorized?: () => void
+}
+
+const isText = (value: unknown): value is string => typeof value === 'string'
+const isTexts = (value: unknown): boolean => Array.isArray(value) && value.every(isText)
+const isState = (value: unknown): boolean => value === undefined || (isRecord(value) && isText(value.field) && (value.value === null || isText(value.value)) && isTexts(value.from))
+
+/** Whether an answer is one of this trial: of its table, and of the kind that was asked for. */
+function isAnswerTo(body: PermissionTrial | ValueTrial, required: readonly string[], v: unknown): boolean {
+  if (!isRecord(v) || !isText(v.row) || v.row === '' || (body.version_id !== undefined && v.version_id !== body.version_id) || (body.table !== undefined && v.version_id !== undefined)) return false
+  if (body.action !== undefined) return !('outputs' in v) && (v.effect === 'allow' || v.effect === 'deny') && isTexts(v.fields) && isState(v.state) && (v.near === undefined || nearOf(v.near) !== undefined)
+  const { outputs } = v
+  if ('effect' in v || !isRecord(outputs)) return false
+  const count = Object.keys(outputs).length
+  return count > 0 && count <= 16 && required.every((name) => Object.hasOwn(outputs, name))
 }
 
 export function createHypermedia(transport: Transport, hooks: HypermediaOptions = {}): Hypermedia {
@@ -298,21 +364,18 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
     return settle(response, text, isStoredFile)
   }
 
+  async function evaluate(control: Control<WriteMethod>, body: PermissionTrial, options?: CallOptions): Promise<Result<PermissionAnswer>>
+  async function evaluate(control: Control<WriteMethod>, body: ValueTrial, options?: CallOptions & { readonly requiredOutputs?: readonly string[] }): Promise<Result<ValueAnswer>>
+  async function evaluate(control: Control<WriteMethod>, body: PermissionTrial | ValueTrial, options: CallOptions & { readonly requiredOutputs?: readonly string[] } = {}): Promise<Result<PermissionAnswer | ValueAnswer>> {
+    if (control.method !== 'POST' || control.high_impact === true || !/\/decisions\/[^/?#]+\/evaluate$/.test(control.href)) throw new UnsupportedMethodError(control.method)
+    const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' })
+    const { response, text } = await send('POST', resolveHref(transport.baseUrl, control.href), headers, JSON.stringify(body), options)
+    return seen(settle(response, text, (v): v is PermissionAnswer | ValueAnswer => isAnswerTo(body, options.requiredOutputs ?? [], v)))
+  }
+
   return {
     get: async <R extends object>(href: string, call?: GetOptions) => seen(await get<R>(href, call)),
-    evaluate: async (control, body, call = {}) => {
-      if (control.method !== 'POST' || control.high_impact === true || !/\/decisions\/[^/?#]+\/evaluate$/.test(control.href) || !body.version_id) throw new UnsupportedMethodError(control.method)
-      const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' })
-      const raw = JSON.stringify({ version_id: body.version_id, inputs: body.inputs })
-      const { response, text } = await send('POST', resolveHref(transport.baseUrl, control.href), headers, raw, call)
-      return seen(settle(response, text, (v): v is Record<string, unknown> => {
-        if (!isRecord(v) || v.version_id !== body.version_id || 'effect' in v || typeof v.row !== 'string' || !v.row) return false
-        const outputs = v.outputs
-        if (!isRecord(outputs)) return false
-        const count = Object.keys(outputs).length
-        return count > 0 && count <= 16 && (call.requiredOutputs ?? []).every(name => Object.hasOwn(outputs, name))
-      }))
-    },
+    evaluate,
     batch: async (control, operations, call) => seen(await batch(control, operations, call)),
     requirements: async (control, call = {}) => {
       if (control.method !== 'POST' || control.high_impact === true || !/\/flow_versions\/[^/?#]+\/requirements$/.test(control.href)) throw new UnsupportedMethodError(control.method)

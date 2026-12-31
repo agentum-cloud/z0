@@ -155,8 +155,8 @@ func TestTheProblemTableIsWhatTheServerAnswers(t *testing.T) {
 			t.Errorf("%s: the server answers %v, the row says %d", code, statuses, p.Status)
 		}
 	}
-	// this world has no approval_request (TestRunRefusals of the root answers it) and no outbox (TestABulkRequeueIsABatchOfRetries of the root answers both)
-	elsewhere := []string{"invalid_host", "invalid_origin", "approval_refused", "action_refused", "stale"}
+	// this world has no decision to try (TestATrialTellsNothingThatIsHidden of the root answers not_shown), no approval_request (TestRunRefusals of the root answers it) and no outbox (TestABulkRequeueIsABatchOfRetries of the root answers both)
+	elsewhere := []string{"invalid_host", "invalid_origin", "approval_refused", "action_refused", "stale", "not_shown"}
 	for code := range table {
 		if _, ok := seen[code]; !ok && !slices.Contains(elsewhere, code) {
 			t.Errorf("the table has a row for %s, and no request made the server answer it", code)

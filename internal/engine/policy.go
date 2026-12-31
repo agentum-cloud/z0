@@ -171,7 +171,11 @@ func readUnder(ctx context.Context, r model.Resource, reqs ...model.Request) con
 // order. The write (target) and the probe of the controls (denies) both call it, so a control offered is a write accepted. A scope
 // that fails, and a rec the scope leaves out, are a *model.Refusal; an old the scope leaves out is (false, nil); old is nil for a create.
 func admits(ctx context.Context, rd *reader, r model.Resource, req model.Request, old, rec model.Record) (bool, error) {
-	asks := asksOf(r, req, old, rec)
+	return admitsAll(ctx, rd, r, asksOf(r, req, old, rec), old, rec)
+}
+
+// admitsAll is admits with the questions asks.
+func admitsAll(ctx context.Context, rd *reader, r model.Resource, asks []model.Request, old, rec model.Record) (bool, error) {
 	fs, err := scopeWith(ctx, rd, r, asks...)
 	if err != nil {
 		return false, err

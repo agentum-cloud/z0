@@ -29,15 +29,15 @@ import (
 //go:embed evaluate_openapi.json
 var evaluateDocs []byte
 
-// POST /decisions/{id}/evaluate computes a table and writes nothing. Without version_id it is the version in force, on stored data: a
-// permission table takes record_id and action, a value table inputs. With version_id it is that version on what the body gives (action,
-// record, old, new, every input): no data is read. Facts are then who asks, in place of the caller ([Evaluator.given]).
+// EvaluateBody is what POST /decisions/{id}/evaluate takes. It computes a table and writes nothing. The table is the one in force, a saved version
+// (version_id), or one that is not saved (table). A permission table is asked about a request: action, on the record that is stored (record_id) or on one that
+// is made up (record), with the body that the request sends (new); a table of values takes inputs. facts are who asks, in place of the caller.
 type EvaluateBody struct {
-	RecordID  string         `json:"record_id"`
-	Action    string         `json:"action"`
 	VersionID string         `json:"version_id"`
+	Table     any            `json:"table"`
+	RecordID  string         `json:"record_id"`
 	Record    map[string]any `json:"record"`
-	Old       map[string]any `json:"old"`
+	Action    string         `json:"action"`
 	New       map[string]any `json:"new"`
 	Inputs    map[string]any `json:"inputs"`
 	Facts     map[string]any `json:"facts"`
@@ -45,30 +45,14 @@ type EvaluateBody struct {
 
 // The bodies of an evaluate, as a refusal says them to a caller who has read nothing else.
 const (
-	bodyInForce = `{"record_id": "<id>", "action": "<action>"}`
-	bodyVersion = `{"version_id": "<id>", "action": "<action>", "record": {"<field>": "<value>"}, "old": {"<field>": "<value>"}, "inputs": {"<input>": "<value>"}, ` +
-		`"facts": {"$actor.id": "<id>", "$actor.owner": false, "$request.kind": "person"}}`
-	bodyHow = "the version in force is asked for you, on a stored record: " + bodyInForce + "; any other version on what you give, with no data read: " + bodyVersion +
-		"; a table of values takes inputs, and a version_id for a version not in force"
+	bodyStored = `{"record_id": "<id>", "action": "<action>"}`
+	bodyMadeUp = `{"action": "<action>", "record": {"<field>": "<value>"}, "new": {"<field>": "<value>"}, "facts": {"$actor.id": "<id>", "$actor.owner": false, "$request.kind": "person"}}`
+	bodyHow    = "a permission table is asked about a request, on a stored record: " + bodyStored + "; or on one that you make up, and for somebody else: " + bodyMadeUp +
+		`; a table of values takes {"inputs": {"<input>": "<value>"}}; either is the one in force, or with "version_id" a saved version, or with "table" one that is not saved`
 )
 
-// An Evaluation is one evaluate of a decision, found and computed in one snapshot.
-type Evaluation struct {
-	id   string
-	body EvaluateBody
-
-	decision map[string]any // nil: no such decision
-	resource string         // of record
-	record   map[string]any // the stored record evaluated, which the caller must be able to get
-	version  map[string]any // the version a version_id names, which the caller must be able to get
-	judged   map[string]any // the version computed: that one, else the one in force; nil: there is none
-	status   int
-	answer   map[string]any
-}
-
-// Read is evaluate, core's read-only operation of decision: core asks the table of decision for the action evaluate on the decision first,
-// then the body is read, the version a version_id names and a stored record are asked as gets, and the table is computed, all in one
-// snapshot.
+// Read is evaluate, core's read-only operation of decision: core asks the table of decision for the action evaluate on the decision first, then the body is read,
+// the table that it names is found, and asked, all in one snapshot.
 func (j *Judge) Read() model.ReadOp {
 	var docs struct {
 		Comment               string
@@ -78,18 +62,23 @@ func (j *Judge) Read() model.ReadOp {
 		panic(err) // embedded
 	}
 	return model.ReadOp{Name: "evaluate", Summary: "Compute a decision table and write nothing", Comment: docs.Comment, Body: docs.Body, Answer: docs.Answer, Schemas: docs.Schemas,
-		Run: j.evaluate}
+		Outcomes: []model.Outcome{{Status: 422, Text: "it would read what the caller may not see", Code: model.CodeNotShown}, {Status: 422, Text: "the table is not one that a save keeps", Code: model.CodeHookRefused}},
+		Run: func(ctx context.Context, rd model.Reader, req model.Request, ask model.Asks, dec, raw model.Record) (model.Record, error) {
+			body, err := evaluateBody(raw)
+			if err != nil {
+				return nil, err
+			}
+			return j.evaluate(ctx, rd, req, ask, dec, body)
+		}}
 }
 
-// evaluate is the Run of [Judge.Read].
-func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request, ask model.Asks, dec, raw model.Record) (model.Record, error) {
-	ev := &Evaluation{id: versionlife.Str(dec, "id")}
+func evaluateBody(raw model.Record) (body EvaluateBody, err error) {
 	b, err := json.Marshal(raw)
 	d := json.NewDecoder(bytes.NewReader(b))
 	d.UseNumber()
 	d.DisallowUnknownFields()
 	if err == nil {
-		err = d.Decode(&ev.body)
+		err = d.Decode(&body)
 	}
 	if err != nil {
 		wrong := "the body is one JSON object with the members of an evaluation"
@@ -98,330 +87,286 @@ func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request
 		} else if typed, ok := errors.AsType[*json.UnmarshalTypeError](err); ok && typed.Field != "" {
 			wrong = fmt.Sprintf("%q is %s, and %s was sent", typed.Field, map[bool]string{true: "a text", false: "an object"}[typed.Type.Kind() == reflect.String], sentAs(typed.Value))
 		}
-		return nil, &model.Answer{Status: http.StatusBadRequest, Code: model.CodeInvalidBody, Detail: wrong + ": " + bodyHow}
+		return body, bad("%s: %s", wrong, bodyHow)
 	}
-	if v, sent := raw["facts"]; sent && v == nil {
-		return nil, &model.Answer{Status: http.StatusBadRequest, Code: model.CodeInvalidBody, Detail: "facts is null: an object is required, or leave it out to ask as yourself"}
+	for _, name := range []string{"facts", "record", "new", "table"} {
+		if v, sent := raw[name]; sent && v == nil {
+			return body, bad("%s is null: an object is required, or leave it out: %s", name, bodyHow)
+		}
 	}
-	if err := j.find(rd, ev); err != nil {
+	return body, nil
+}
+
+// bad is the refusal of a body that says something else than an evaluation.
+func bad(format string, args ...any) error {
+	return &model.Answer{Status: http.StatusBadRequest, Code: model.CodeInvalidBody, Detail: fmt.Sprintf(format, args...)}
+}
+
+// faulty is the refusal of a body for its faults, each at its place in the body.
+func faulty(fs []model.FieldError) error {
+	return &model.Answer{Status: http.StatusBadRequest, Code: model.CodeInvalidBody, Detail: fs[0].Detail, Members: map[string]any{"errors": itemsOf(fs)}}
+}
+
+// itemsOf is the member errors of an answer.
+func itemsOf(fs []model.FieldError) []map[string]any {
+	items := make([]map[string]any, len(fs))
+	for i, f := range fs {
+		items[i] = map[string]any{"field": f.Field, "code": f.Code, "detail": f.Detail}
+	}
+	return items
+}
+
+// maxSaid is the most faults of a table that an answer lists, as a refusal of its save does.
+const maxSaid = 20
+
+// An evaluation is one evaluate of a decision, computed in one snapshot.
+type evaluation struct {
+	j    *Judge
+	ctx  context.Context
+	rd   model.Reader
+	req  model.Request // of the caller
+	ask  model.Asks
+	body EvaluateBody
+
+	decision, resource string
+	vid                string // the version that is computed: "" for a table that is not saved
+	read               bool   // the caller reads the table that is computed
+	t                  DecisionTable
+	written, p         *Plan // the table, and the same with no value for what reads the request that a write cites, where none is cited
+
+	eyes    *word         // what the application shows the caller of every record: nil of a record that they made up
+	subject model.Request // who asks, as the body says it, else the caller
+	cr      Credential
+	found   model.Record // the record that the request finds, once it was read
+	unvoted bool         // a count of votes compares them with a field that is not shown to the caller: whether others could approve is not said
+}
+
+// evaluate is the Run of [Judge.Read]. What is asked of the caller comes in one order, whatever is stored: whether they may read the table, or save one; whether the
+// body says a request, and all that the rows read of who makes it; whether they could read by themselves what the rows read of the records; and the records at last.
+// Law: Trial.trial_tells_only_seen
+func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request, ask model.Asks, dec model.Record, body EvaluateBody) (model.Record, error) {
+	e := &evaluation{j: j, ctx: ctx, rd: rd, req: req, ask: ask, body: body, decision: versionlife.Str(dec, "name"), resource: versionlife.Str(dec, "resource")}
+	table, err := e.table(dec)
+	if err != nil {
 		return nil, err
 	}
-	if ev.decision == nil {
-		return nil, model.ErrNotFound
+	if err := e.shape(); err != nil {
+		return nil, err
 	}
-	hidden := func(asked model.Request) (bool, error) {
-		err := ask.Allowed(asked)
-		if errors.Is(err, model.ErrForbidden) {
-			return true, nil
-		}
-		return false, err
+	if table == nil {
+		return nil, e.undetermined(defaultRow, ": no version is in force")
 	}
-	if ev.version != nil { // hidden from the caller, it answers as one that is not there
-		if no, err := hidden(model.Request{Resource: model.ResDecisionVersion, Op: model.OpGet, Old: ev.version}); err != nil || no {
-			noVersion(ev)
-			return nil, cmp.Or(err, ev.problem())
-		}
-		masked, err := ask.Hidden(model.ResDecisionVersion, ev.version)
-		if err != nil {
-			return nil, err
-		}
-		if masked["table"] { // a rule is tried by whoever may read it
-			return nil, &model.Answer{Status: http.StatusForbidden, Code: model.CodeForbidden, Detail: "a version is tried by whoever may read its table"}
-		}
-	}
-	if ev.record != nil {
-		if no, err := hidden(model.Request{Resource: ev.resource, Op: model.OpGet, Old: ev.record}); err != nil || no {
-			return nil, cmp.Or(err, model.ErrNotFound)
-		}
-	}
-	if ev.status == 0 { // the body fits what was found
-		if err := j.run(ctx, rd, req, ev); err != nil {
-			return nil, err
-		}
-	}
-	return ev.answer, ev.problem()
-}
-
-// problem is ev's answer when it is not a 200, else nil.
-func (ev *Evaluation) problem() error {
-	if ev.status == http.StatusOK {
-		return nil
-	}
-	a := &model.Answer{Status: ev.status, Members: map[string]any{}}
-	for k, v := range ev.answer {
-		switch k {
-		case "code":
-			a.Code, _ = v.(string)
-		case "detail":
-			a.Detail, _ = v.(string)
-		case "status", "title":
-		default:
-			a.Members[k] = v
-		}
-	}
-	return a
-}
-
-func problemBody(status int, code, detail string, more map[string]any) map[string]any {
-	b := map[string]any{"title": http.StatusText(status), "status": status, "code": code, "detail": detail}
-	maps.Copy(b, more)
-	return b
-}
-
-func (ev *Evaluation) refuse(status int, code, format string, args ...any) {
-	ev.status, ev.answer = status, problemBody(status, code, fmt.Sprintf(format, args...), nil)
-}
-
-func noVersion(ev *Evaluation) {
-	ev.refuse(http.StatusNotFound, model.CodeNotFound, "the decision has no such version")
-}
-
-func (ev *Evaluation) bad(format string, args ...any) {
-	ev.refuse(http.StatusBadRequest, model.CodeInvalidBody, format, args...)
-}
-
-// named is the answer b with the row that decided it, as the 403 names one.
-func named(b map[string]any, row model.RowName) map[string]any {
-	b["row"] = row.Key
-	if row.Title != "" {
-		b["row_title"] = row.Title
-	}
-	return b
-}
-
-// undetermined answers that the row cannot be computed; why, when it is known, is what the body lacks.
-func (ev *Evaluation) undetermined(row model.RowName, version, why string) {
-	name := versionlife.Str(ev.decision, "name")
-	slog.Warn("evaluate: undetermined", "decision", name, "row", row.Key, "version_id", version)
-	ev.status = http.StatusUnprocessableEntity
-	ev.answer = problemBody(ev.status, model.CodeUndetermined, "the table cannot be computed"+why,
-		named(map[string]any{"decision": name, "version_id": version}, row))
-}
-
-// find reads what ev names and says what its body lacks; it computes nothing. The error is the database's.
-func (j *Judge) find(rd model.Reader, ev *Evaluation) error {
-	b := ev.body
-	dec, found, err := rd.Get(model.ResDecision, ev.id)
-	if err != nil || !found {
-		return err
-	}
-	ev.decision = dec
-	resource, vid := versionlife.Str(dec, "resource"), b.VersionID
-	inForce := vid == ""
-	switch {
-	case resource != "" && inForce && (b.RecordID == "" || b.Action == "" || b.Record != nil || b.Old != nil || b.New != nil || b.Inputs != nil || b.Facts != nil):
-		ev.bad("the version in force of a permission table is evaluated with record_id and action, for whoever asks: %s", bodyHow)
-	case resource != "" && !inForce && (b.RecordID != "" || b.Action == ""):
-		ev.bad("a version_id is evaluated with action, record, old, new, inputs and facts: no record is read: %s", bodyVersion)
-	case resource == "" && (inForce && b.Facts != nil || b.RecordID != "" || b.Action != "" || b.Record != nil || b.Old != nil || b.New != nil):
-		ev.bad("a value table is evaluated with inputs, and with a version_id and facts for one that is not in force")
-	}
-	if ev.status != 0 {
-		return nil
-	}
-	if inForce {
-		if vid = versionlife.Str(dec, "active_version_id"); vid == "" {
-			return nil
-		}
-	}
-	v, found, err := rd.Get(model.ResDecisionVersion, vid)
+	raw, err := json.Marshal(table)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	if e.t, err = checkSavedTable(j.cat, e.resource, raw); err != nil { // its bytes were measured at save: Marshal may write more of them
+		slog.WarnContext(ctx, "evaluate: the table is not valid", "decision", e.decision, "version_id", e.vid)
+		return nil, e.undetermined(defaultRow, "")
+	}
+	res := j.cat.Resources[e.resource]
+	if e.resource == "" {
+		res = model.Resource{Name: "value table"}
+	}
+	if e.p = Compile(j.cat, res, e.t.Table); e.p.Closed != "" {
+		return nil, e.undetermined(defaultRow, "")
+	}
+	e.p.hand = true
+	if err := e.who(); err != nil {
+		return nil, err
+	}
+	e.uncited()
+	if e.resource == "" {
+		return e.value(dec, table)
+	}
+	return e.permission()
+}
+
+// table is the table that the body names, nil for a decision with no version in force.
+func (e *evaluation) table(dec model.Record) (any, error) {
+	b := e.body
+	if b.Table != nil {
+		if b.VersionID != "" {
+			return nil, bad("version_id and table are each a table to compute: send one")
+		}
+		e.read = true
+		return e.unsaved(dec)
+	}
+	vid := cmp.Or(b.VersionID, versionlife.Str(dec, "active_version_id"))
+	if vid == "" {
+		return nil, nil
+	}
+	v, found, err := e.rd.Get(model.ResDecisionVersion, vid)
+	if err != nil {
+		return nil, err
+	}
+	none := &model.Answer{Status: http.StatusNotFound, Code: model.CodeNotFound, Detail: "the decision has no such version"}
 	if !found || v["decision_id"] != dec["id"] {
-		noVersion(ev)
-		return nil
+		return nil, none
 	}
-	ev.judged = v
-	if !inForce {
-		ev.version = v
-		return nil
-	}
-	// a value table, a resource the app has not, or an action that is refused whatever the record: no record is read
-	if res, known := j.cat.Resources[resource]; !known || !evaluable(res, b.Action, true) {
-		return nil
-	}
-	rec, found, err := rd.Get(resource, b.RecordID)
+	e.vid = vid
+	seen, err := e.sees(v)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	if found {
-		ev.resource, ev.record = resource, rec
+	if e.read = seen == versionTable; e.read {
+		return v["table"], nil
 	}
-	return nil
-}
-
-// run computes the answer of ev, on what find found. q is the request core built for the caller (actor, kind, instant, id); rd reads one
-// snapshot. The error is the database's or a fault of z0 itself; what the caller did wrong is a status of ev.
-func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *Evaluation) error {
-	b, v := ev.body, ev.judged
-	resource, vid, inForce := versionlife.Str(ev.decision, "resource"), versionlife.Str(v, "id"), b.VersionID == ""
-	if v == nil {
-		ev.undetermined(defaultRow, "", ": no version is in force")
-		return nil
-	}
-	raw, err := json.Marshal(v["table"])
-	if err != nil {
-		return err
-	}
-	cat := j.cat
-	t, err := checkSavedTable(cat, resource, raw) // its bytes were measured at save: Marshal may write more of them
-	if err != nil {
-		slog.Warn("evaluate: the table is not valid", "decision", versionlife.Str(ev.decision, "name"), "version_id", vid, "error", err)
-		ev.undetermined(defaultRow, vid, "")
-		return nil
-	}
-	// who asks is a fact of the request, for a version_id too, but where the body says it
-	cr, err := credentialFor(ctx, rd, q.Actor, b.Facts == nil && readsOwner(t.Table))
-	if err != nil {
-		return err
-	}
-	e := &Evaluator{cat: cat, t: t, res: model.Resource{Name: "value table"}, anchor: model.ResDecisionVersion, req: q, cr: cr}
-	if resource != "" {
-		e.res, e.anchor = cat.Resources[resource], resource
-	}
-	if !e.asks(ev, resource, inForce) || !e.given(ev) {
-		return nil
-	}
-	var records []map[string]any // the records the rows are judged on, in the order core judges them
-	if inForce {
-		if !e.inputs(ev) {
-			return nil
-		}
-		e.rd, e.vid = rd, vid
-		if resource != "" {
-			if records = j.stored(e, ev, resource); records == nil {
-				return nil
-			}
-		}
-	} else {
-		if !e.known(ev) || !e.supplied(ev, vid) {
-			return nil
-		}
-		e.req.Old, e.req.New = e.decimals(b.Old), e.decimals(b.New)
-		records = []map[string]any{e.decimals(b.Record)}
-	}
-
-	var verdict map[string]any
-	var row model.RowName
-	var determined bool
-	if resource == "" {
-		verdict, row, determined, err = e.value()
-	} else {
-		verdict, row, determined, err = e.permission(records)
-	}
+	// the version in force answers the caller of their own request on a record that is there, as the request itself does; anything else is a trial of a rule
 	switch {
-	case err != nil && !inForce: // what the body gave does not fit the table; nothing was read
-		if wrong := e.wrong(ev); wrong != "" {
-			ev.bad("%s", wrong)
-			return nil
-		}
-		ev.bad("%v", err)
-	case err != nil:
-		return err
-	case !determined:
-		ev.undetermined(row, vid, e.lacks(ev, row.Key))
-	default:
-		if resource == "" && inForce {
-			versionlife.Evaluated(ctx, ev.id, vid, v["table"])
-		}
-		verdict["version_id"] = vid
-		ev.status, ev.answer = http.StatusOK, named(verdict, row)
+	case b.VersionID != "" && seen == versionHidden: // it answers as one that is not there
+		return nil, none
+	case b.VersionID != "" || b.Facts != nil || b.Record != nil:
+		return nil, &model.Answer{Status: http.StatusForbidden, Code: model.CodeForbidden, Detail: "a version is tried by whoever may read its table"}
 	}
+	return v["table"], nil
+}
+
+// What a get of a version shows the caller.
+const (
+	versionHidden = iota
+	versionBare   // without its table
+	versionTable
+)
+
+func (e *evaluation) sees(v model.Record) (int, error) {
+	if e.ask.Allowed == nil { // (a test's: nobody's rules)
+		return versionTable, nil
+	}
+	if err := e.ask.Allowed(model.Request{Resource: model.ResDecisionVersion, Op: model.OpGet, Old: v}); errors.Is(err, model.ErrForbidden) {
+		return versionHidden, nil
+	} else if err != nil {
+		return versionHidden, err
+	}
+	masked, err := e.ask.Hidden(model.ResDecisionVersion, v)
+	if err != nil || masked["table"] {
+		return versionBare, err
+	}
+	return versionTable, nil
+}
+
+// unsaved is the table of the body as a save of it would keep it, for a caller who may save one. Its faults are those of the save.
+func (e *evaluation) unsaved(dec model.Record) (any, error) {
+	rec := model.StampCreate(model.Record{"decision_id": dec["id"], "table": model.NormalizeJSON(e.body.Table)}, model.StampOf(e.ctx))
+	create := model.Request{Resource: model.ResDecisionVersion, Op: model.OpCreate, New: rec}
+	if err := e.ask.Allowed(create); errors.Is(err, model.ErrForbidden) {
+		return nil, &model.Answer{Status: http.StatusForbidden, Code: model.CodeForbidden, Detail: "a table that is not saved is tried by whoever may save it: a version of this decision"}
+	} else if err != nil {
+		return nil, err
+	}
+	create.At = e.req.At
+	set, err := e.j.spec().Check(model.WithHooked(e.ctx, &model.Hooked{Reader: e.rd}), create, dec, rec)
+	if err != nil {
+		a := &model.Answer{Status: http.StatusUnprocessableEntity, Code: model.CodeHookRefused, Detail: err.Error()}
+		if said := model.FieldErrors(err); len(said) > 0 {
+			a.Detail, a.Members = said[0].Detail, map[string]any{"errors": itemsOf(said[:min(len(said), maxSaid)]), "errors_truncated": len(said) > maxSaid}
+			if len(said) > 1 {
+				a.Detail = fmt.Sprintf("%d fields are refused; see errors", len(said))
+			}
+		}
+		return nil, a
+	}
+	if made, changed := set["table"]; changed {
+		return made, nil
+	}
+	return rec["table"], nil
+}
+
+// shape says whether the body has what an evaluation of its table takes, whatever the table says.
+func (e *evaluation) shape() error {
+	b := e.body
+	if e.resource == "" {
+		if b.RecordID != "" || b.Record != nil || b.Action != "" || b.New != nil {
+			return bad("a value table is evaluated with inputs, and with facts for somebody else")
+		}
+		return nil
+	}
+	res, known := e.j.cat.Resources[e.resource]
+	if !known {
+		return e.undetermined(defaultRow, "")
+	}
+	may := slices.DeleteFunc(actions(res), func(a string) bool { return a == string(model.OpList) }) // (what a list shows is the get's to say)
+	switch {
+	case b.Inputs != nil:
+		return bad("the inputs of a permission table are computed: %s", bodyHow)
+	case b.Action == "":
+		return bad("action is required: %s", bodyHow)
+	case !slices.Contains(may, b.Action):
+		return bad("action: not an action that can be evaluated here: one of %s", strings.Join(may, ", "))
+	case b.Action == string(model.OpCreate) && (b.RecordID != "" || b.Record != nil):
+		return bad(`a create finds no record: {"action": "create", "new": {"<field>": "<value>"}}`)
+	case b.Action != string(model.OpCreate) && (b.RecordID == "") == (b.Record == nil):
+		return bad("either record_id or record is required, the record as it is before the request: %s", bodyHow)
+	}
+	m, declared := res.ActionByName(b.Action)
+	switch op := model.Op(b.Action); {
+	case op == model.OpCreate || op == model.OpUpdate || op == model.OpPatch || declared && (m.Any || len(m.Input) > 0):
+		if b.New == nil {
+			return faulty([]model.FieldError{{Field: "/new", Code: model.CodeRequired, Detail: "new: " + b.Action + ` takes what the request sends: {"new": {"<field>": "<value>"}}. An update empties what it leaves out, a patch keeps it`}})
+		}
+	case b.New != nil && !declared:
+		return bad("new: %s takes nothing", b.Action)
+	}
+	return e.known()
+}
+
+// known makes the record that is made up as a stored one is: a value that is none of its field, and a member that is no field, are faults.
+func (e *evaluation) known() error {
+	if e.body.Record == nil {
+		return nil
+	}
+	res := e.j.cat.Resources[e.resource]
+	rec, faults := model.Record{}, []model.FieldError(nil)
+	for _, name := range slices.Sorted(maps.Keys(e.body.Record)) {
+		v := e.body.Record[name]
+		typ, known := typeOf(res, name)
+		switch {
+		case strings.HasPrefix(name, "_"): // of a document that was read: its links, its controls
+			continue
+		case !known:
+			faults = append(faults, model.FieldError{Field: "/record/" + model.PointerToken(name), Code: model.CodeUnknownField, Detail: fmt.Sprintf("%q is not a field of %s", name, e.resource)})
+			continue
+		case v == nil:
+			rec[name] = v
+			continue
+		}
+		if n, isNumber := v.(json.Number); isNumber && typ == model.Decimal { // a condition takes a number for one too
+			v = n.String()
+		}
+		if text, isText := v.(string); isText && typ != model.Int && typ != model.Bool { // one that a write would bring into the form
+			if made, ok := model.ParamValue(typ, text); ok {
+				v = made
+			}
+		}
+		if rec[name] = v; !model.Types[typ].Check(v) {
+			faults = append(faults, model.FieldError{Field: "/record/" + name, Code: model.CodeWrongType, Detail: fmt.Sprintf("record/%s is not %s", name, model.Types[typ].Form)})
+		}
+	}
+	if faults != nil {
+		return faulty(faults)
+	}
+	e.body.Record = rec
 	return nil
 }
 
-// evaluable says a permission table of res can be asked about action; the version in force needs a stored record.
-func evaluable(res model.Resource, action string, inForce bool) bool {
-	if inForce {
-		return slices.Contains(res.EvaluateVocab(), action)
+// typeOf is the type of a field of res, or of a system field.
+func typeOf(res model.Resource, name string) (model.Type, bool) {
+	if f, declared := res.Field(name); declared {
+		return f.Type, true
 	}
-	return slices.Contains(actions(res), action)
-}
-
-// asks sets what the request of the rows asks: the action of a permission table, as core would name it (an operation, or a declared action).
-func (e *Evaluator) asks(ev *Evaluation, resource string, inForce bool) bool {
-	action := ev.body.Action
-	e.req.Resource, e.req.Op, e.req.Action, e.req.IncludeDeleted = e.res.Name, model.OpPatch, "evaluate", false
-	e.req.Old, e.req.New = nil, nil
-	if resource == "" {
-		return true
+	if name == "id" {
+		return model.Ref, true
 	}
-	if !evaluable(e.res, action, inForce) {
-		all := slices.DeleteFunc(actions(e.res), func(a string) bool { return !evaluable(e.res, a, inForce) })
-		ev.bad("action: not an action that can be evaluated here: one of %s", strings.Join(all, ", "))
-		return false
+	i := slices.IndexFunc(FieldsOf(res), func(f condition.Field) bool { return f.Name == name })
+	if !isSystem(name) || i < 0 {
+		return 0, false
 	}
-	switch op := model.Op(action); op {
-	case model.OpGet, model.OpList, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore, model.OpErase:
-		e.req.Op, e.req.Action = op, ""
-	default:
-		e.req.Action = action
-	}
-	return true
-}
-
-// stored is what the rows are judged on for the record the request names: for a write, the record it leaves (nothing changed but what the
-// action sets) and the stored one. nil: no such record.
-func (j *Judge) stored(e *Evaluator, ev *Evaluation, resource string) []map[string]any {
-	rec := ev.record
-	if rec == nil {
-		ev.refuse(http.StatusNotFound, model.CodeNotFound, "no such record")
-		return nil
-	}
-	switch e.req.Op {
-	case model.OpGet:
-		return []map[string]any{rec}
-	case model.OpDelete, model.OpErase:
-		e.req.Old = rec
-		return []map[string]any{rec}
-	}
-	left := rec
-	for _, m := range j.cat.Resources[resource].Actions {
-		if m.Name == e.req.Action && !m.Any && m.To != "" {
-			left = maps.Clone(rec)
-			left[m.Field] = m.To
+	for t, of := range model.Types {
+		if of.Name == FieldsOf(res)[i].Kind {
+			return t, true
 		}
 	}
-	e.req.Old, e.req.New = rec, left
-	return []map[string]any{left, rec}
-}
-
-// decimals is a record of the body with each number that stands for a decimal as the text a record holds it by: a condition takes a number for one too.
-func (e *Evaluator) decimals(rec map[string]any) map[string]any {
-	out := maps.Clone(rec)
-	for name, v := range rec {
-		if n, isNumber := v.(json.Number); isNumber {
-			if f, _ := e.res.Field(name); f.Type == model.Decimal {
-				if text, ok := model.ParamValue(model.Decimal, n.String()); ok {
-					out[name] = text
-				}
-			}
-		}
-	}
-	return out
-}
-
-// wrong names the first value of the records of the body that is none of its field, and the form that is, "" when each is one.
-func (e *Evaluator) wrong(ev *Evaluation) string {
-	for _, of := range []struct {
-		name string
-		rec  map[string]any
-	}{{"record", ev.body.Record}, {"old", ev.body.Old}, {"new", ev.body.New}} {
-		rec := e.decimals(of.rec)
-		for _, name := range slices.Sorted(maps.Keys(rec)) {
-			f, declared := e.res.Field(name)
-			v := rec[name]
-			ok := !declared || v == nil || model.Types[f.Type].Check(v)
-			if text, isText := v.(string); isText && !ok && f.Type != model.Int && f.Type != model.Bool {
-				_, ok = model.ParamValue(f.Type, text) // (one that a write would bring into the form)
-			}
-			if !ok {
-				return fmt.Sprintf("%s/%s is not %s", of.name, name, model.Types[f.Type].Form)
-			}
-		}
-	}
-	return ""
+	return 0, false
 }
 
 // sentAs is what a JSON value is called by its kind, as the decoder names it.
@@ -437,24 +382,23 @@ func sentAs(kind string) string {
 	return "a " + kind
 }
 
-// known says the records of the body have no member the resource has not (a typo would be read as empty).
-func (e *Evaluator) known(ev *Evaluation) bool {
-	for _, rec := range []map[string]any{ev.body.Record, ev.body.Old, ev.body.New} {
-		for k := range rec {
-			if _, ok := e.res.Field(k); !ok && !isSystem(k) && !strings.HasPrefix(k, "_") {
-				ev.bad("%q is not a field of %s", k, e.res.Name)
-				return false
-			}
-		}
-	}
-	return true
+// undetermined answers that the row cannot be computed; why, when it is known, is what is missing.
+func (e *evaluation) undetermined(row model.RowName, why string) error {
+	slog.WarnContext(e.ctx, "evaluate: undetermined", "decision", e.decision, "row", row.Key, "version_id", e.vid)
+	return &model.Answer{Status: http.StatusUnprocessableEntity, Code: model.CodeUndetermined, Detail: "the table cannot be computed" + why,
+		Members: e.named(map[string]any{"decision": e.decision}, row)}
 }
 
-func inputNames(list []condition.Input) (names []string) {
-	for _, in := range list {
-		names = append(names, in.Name)
+// named is the answer b with the row that decided it, as the 403 names one, and the version that has the row.
+func (e *evaluation) named(b map[string]any, row model.RowName) map[string]any {
+	b["row"] = row.Key
+	if row.Title != "" {
+		b["row_title"] = row.Title
 	}
-	return names
+	if e.vid != "" {
+		b["version_id"] = e.vid
+	}
+	return b
 }
 
 // A fact is one that a body may give of who asks: its example, for a refusal that asks for it, what it takes, and how it is put in the request the rows are
@@ -505,7 +449,11 @@ var facts = []fact{
 		return ok || v == nil
 	}},
 	{"$actor.via", "[]", "a list of the ids of the agents and the apps between, empty for none", texts(func(q *model.Request, _ *Credential, l []string) { q.Via = model.Chain(l...) })},
-	{"$request.kind", `"person"`, "one of " + strings.Join(Kinds, ", "), text(func(q *model.Request, _ *Credential, s string) { q.Kind = model.Kind(s) }, Kinds...)},
+	{"$request.kind", `"person"`, "one of " + strings.Join(Kinds, ", "), text(func(q *model.Request, _ *Credential, s string) {
+		if q.Kind = model.Kind(s); s == kindUnknown {
+			q.Kind = model.KindUnknown
+		}
+	}, Kinds...)},
 	{"$request.token", `"access"`, "one of " + strings.Join(TokenKinds, ", ") + ", or null for none", orNull(text(func(_ *model.Request, cr *Credential, s string) { cr.Kind, cr.Held = s, true }, TokenKinds...))},
 	{"$request.scopes", "[]", "a list of scopes", texts(func(_ *model.Request, cr *Credential, l []string) { cr.Scopes, cr.Held = l, true })},
 	{"$request.amr", "[]", "a list of the methods of the sign-in", texts(func(_ *model.Request, cr *Credential, l []string) { cr.AMR = l })},
@@ -531,123 +479,514 @@ var facts = []fact{
 	})},
 }
 
-// factsRead are the facts that the rows of the table read: a row of its own asks what an input that is given does not. $actor.present is whether there is an id.
-func (e *Evaluator) factsRead() (out []fact) {
-	read := map[string]bool{"$actor.id": true} // (with nobody there is no owner: who it is is always said)
-	for _, r := range e.t.Rows {
-		if r.When != nil {
-			n, _ := condition.ParseNode(r.When) // checked
-			eachName(n, func(name string, _ bool) { read[name] = true })
-		}
-	}
-	for _, f := range facts {
-		if read[f.name] {
-			out = append(out, f)
-		}
-	}
-	return out
-}
-
 // example is the facts that the table reads, as a body gives them.
-func (e *Evaluator) example() string {
+func example(read map[string]bool) string {
 	var members []string
-	for _, f := range e.factsRead() {
-		members = append(members, fmt.Sprintf("%q: %s", f.name, f.example))
+	for _, f := range facts {
+		if read[f.name] || f.name == "$actor.id" {
+			members = append(members, fmt.Sprintf("%q: %s", f.name, f.example))
+		}
 	}
 	return "{" + strings.Join(members, ", ") + "}"
 }
 
-// given puts who asks, as the facts of the body say it, in the place of the caller: nothing of the caller is left, and each fact that the rows read is given, so that
-// no answer is of one person with the rights of another. Without facts the caller asks.
-// Law: Sources.sources_exact
-func (e *Evaluator) given(ev *Evaluation) bool {
-	said := ev.body.Facts
-	if said == nil {
-		return true
+// who is the subject of the evaluation: who asks, as the facts of the body say it, in the place of the caller. Nothing of the caller is left then. Without facts the
+// caller asks. That every fact that is read is said, and no other, is [evaluation.whole].
+func (e *evaluation) who() (err error) {
+	c := e.req
+	if e.body.Facts == nil {
+		e.subject = model.Request{Actor: c.Actor, Via: c.Via, Kind: c.Kind, Anonymous: c.Anonymous, Handler: c.Handler, At: c.At, ID: c.ID}
+		e.cr, err = credentialFor(e.ctx, e.rd, c.Actor, e.p.owner)
+		return err
 	}
+	q, cr, faults := model.Request{At: c.At, ID: c.ID}, Credential{}, []model.FieldError(nil)
+	said := e.body.Facts
 	for _, name := range slices.Sorted(maps.Keys(said)) {
 		if !slices.ContainsFunc(facts, func(f fact) bool { return f.name == name }) {
-			ev.bad("facts/%s: no fact of who asks (the action is a member of its own, action, and the instant is now): this table reads %s", name, e.example())
-			return false
+			faults = append(faults, model.FieldError{Field: "/facts/" + model.PointerToken(name), Code: model.CodeUnknownFact,
+				Detail: fmt.Sprintf("facts/%s: no fact of who asks (the action is a member of its own, action, and the instant is now)", name)})
 		}
 	}
-	for _, f := range e.factsRead() {
-		if _, ok := said[f.name]; !ok {
-			ev.bad(`facts/%s: %s is required: this table reads {"facts": %s}`, f.name, f.takes, e.example())
-			return false
-		}
-	}
-	q, cr := model.Request{Resource: e.req.Resource, Op: e.req.Op, Action: e.req.Action, At: e.req.At, ID: e.req.ID}, Credential{}
 	for _, f := range facts {
 		if v, ok := said[f.name]; ok && !f.put(&q, &cr, v) {
-			ev.bad("facts/%s: %s is required", f.name, f.takes)
-			return false
+			faults = append(faults, model.FieldError{Field: "/facts/" + f.name, Code: model.CodeWrongType, Detail: fmt.Sprintf("facts/%s: %s is required", f.name, f.takes)})
 		}
 	}
 	if q.Anonymous && q.Actor != "" {
-		ev.bad("facts/$request.anonymous: it is true of a visitor, whose $actor.id is null, and of nobody else")
-		return false
+		faults = append(faults, model.FieldError{Field: "/facts/$request.anonymous", Code: model.CodeWrongType,
+			Detail: "facts/$request.anonymous: it is true of a visitor, whose $actor.id is null, and of nobody else"})
+	}
+	if faults != nil {
+		return faulty(faults)
 	}
 	// nobody is a visitor, whom only a row marked for them lets in, but a module that writes as itself, or where the body says that they are none (an app with no sign-in)
 	if _, ok := said["$request.anonymous"]; !ok {
 		q.Anonymous = q.Actor == "" && q.Handler == ""
 	}
-	e.req, e.cr = q, cr
-	return true
+	e.subject, e.cr = q, cr
+	return nil
 }
 
-// lacks says what the row key of a version reads that the body gives no value for, "" when it is another reason, or a stored record that has none.
-func (e *Evaluator) lacks(ev *Evaluation, key string) string {
-	b := ev.body
-	if b.VersionID == "" {
-		return ""
+// uncited puts no value in the place of each input that reads the request that a write cites, where none is cited: it has none for the write either, and nobody
+// needs to see the votes for that.
+// Law: Trial.uncited_votes_are_not_read
+func (e *evaluation) uncited() {
+	e.written = e.p
+	if e.subject.Approval != "" || len(e.p.cited.inputs) == 0 {
+		return
 	}
-	var names []string
-	for _, r := range e.t.Rows {
-		if r.Key != key || r.When == nil {
+	inputs := slices.Clone(e.p.rows[0].inputs)
+	for i, in := range inputs {
+		if e.p.cited.inputs[in.Name] {
+			inputs[i].Value = condition.Value{Kind: condition.Nil}
+		}
+	}
+	blank := *e.p
+	blank.rows = slices.Clone(e.p.rows)
+	for i := range blank.rows {
+		blank.rows[i].inputs = inputs
+	}
+	e.p = &blank
+}
+
+// inputs are those that a row is judged with, none for a table of no row.
+func (e *evaluation) inputs() []condition.Input {
+	if len(e.p.rows) == 0 {
+		return nil
+	}
+	return e.p.rows[0].inputs
+}
+
+// reached are the rows that may judge one of the actions, or the get that shows the record; every row of a table of values.
+func (e *evaluation) reached(actions []string) (rows []int) {
+	actions = append(slices.Clone(actions), string(model.OpGet))
+	for i := range e.p.rows {
+		if e.resource == "" || slices.ContainsFunc(actions, func(a string) bool { may, _ := actionIs(e.p.rows[i].when, a); return may }) {
+			rows = append(rows, i)
+		}
+	}
+	return rows
+}
+
+// reads are the facts, by their names, and the fields of the record that the rows read, through the inputs that they reach too.
+func (e *evaluation) reads(rows []int) (said, fields map[string]bool) {
+	said, fields = map[string]bool{}, map[string]bool{}
+	seen, inputs := map[string]bool{}, e.declared()
+	var name func(name string, top bool)
+	name = func(n string, top bool) {
+		slot, field, bound := strings.Cut(strings.TrimPrefix(n, "$"), ".")
+		switch {
+		case !bound:
+			if top { // (else a field of the records that a list reads)
+				fields[n] = true
+			}
+		case n == "$actor.present":
+			said["$actor.id"] = true
+		case slot == "request" && field == handlerRef:
+			said["$request.handler"] = true
+		case slot == "actor" || slot == "request":
+			said[n] = true
+		case slot == condition.InputSlot:
+			if i := slices.IndexFunc(inputs, func(in condition.Input) bool { return in.Name == field }); i >= 0 && !seen[field] {
+				seen[field] = true
+				eachValueName(inputs[i].Value, name)
+			}
+		default: // old, new, record
+			fields[field] = true
+		}
+	}
+	for _, i := range rows {
+		if r := e.p.rows[i]; r.when != nil {
+			eachName(*r.when, name)
+		}
+		if e.resource == "" {
+			for _, v := range e.t.Values[i] {
+				if term, isTerm := v.(condition.Value); isTerm {
+					eachValueName(term, name)
+				}
+			}
+		}
+	}
+	return said, fields
+}
+
+// declared are the inputs of the table as they are written.
+func (e *evaluation) declared() []condition.Input {
+	return (&Evaluator{t: e.t}).declared()
+}
+
+// whole is the faults of a body that leaves out what the rows read, or says of who asks what they do not: so that no answer is of one person with the rights of another,
+// and none seems to hang on what it does not. sets are the fields that the request writes: whether one changes is read of the record too.
+// Law: Trial.nothing_unsaid
+func (e *evaluation) whole(rows []int, sets []string) error {
+	read, fields := e.reads(rows)
+	var faults []model.FieldError
+	if e.body.Facts != nil {
+		for _, f := range facts {
+			_, said := e.body.Facts[f.name]
+			who := f.name == "$actor.id" || f.name == "$request.anonymous" && e.subject.Actor == "" // who it is is always said, and nobody is a visitor or none
+			switch at := "/facts/" + f.name; {
+			case !said && (read[f.name] || f.name == "$actor.id"):
+				faults = append(faults, model.FieldError{Field: at, Code: model.CodeRequired, Detail: fmt.Sprintf(`facts/%s: %s is required: this table reads {"facts": %s}`, f.name, f.takes, example(read))})
+			case said && !read[f.name] && !who:
+				faults = append(faults, model.FieldError{Field: at, Code: model.CodeNotRead, Detail: fmt.Sprintf(`facts/%s: nothing here reads it: this table reads {"facts": %s}`, f.name, example(read))})
+			}
+		}
+	} else if e.resource != "" && read["$request.writers"] && e.body.Action != string(model.OpCreate) { // no get shows who wrote a record
+		faults = append(faults, model.FieldError{Field: "/facts/$request.writers", Code: model.CodeRequired,
+			Detail: fmt.Sprintf(`facts/$request.writers: who wrote the record is shown to nobody, so say it: {"facts": %s}`, example(read))})
+	}
+	if e.body.Record != nil {
+		for _, f := range sets {
+			fields[f] = true
+		}
+		for _, f := range slices.Sorted(maps.Keys(fields)) {
+			if _, said := e.body.Record[f]; !said {
+				faults = append(faults, model.FieldError{Field: "/record/" + f, Code: model.CodeRequired, Detail: fmt.Sprintf("record/%s is required, null where it is empty: the table reads it, or the request sets it", f)})
+			}
+		}
+	}
+	if faults != nil {
+		return faulty(faults)
+	}
+	return nil
+}
+
+// shown is the premise of a trial: all that it reads of the records is what the caller says, a field that their own get shows on every record, or a list that they could
+// make, by the rows in force. It is asked of the rows and of the facts alone, before any record is read, so the refusal says nothing of one.
+// Law: Trial.stop_in_every_world
+func (e *evaluation) shown(rows []int, sets []string) error {
+	of := FactsOf(e.p.res, model.Request{Actor: e.subject.Actor, Via: e.subject.Via, Kind: e.subject.Kind, Anonymous: e.subject.Anonymous, Handler: e.subject.Handler,
+		Approval: e.subject.Approval, Writers: e.subject.Writers, At: e.subject.At}, e.cr)
+	w := &word{sight: sight{j: e.j, ctx: e.ctx, rd: e.rd, tried: &of, req: model.Request{Actor: e.req.Actor, Via: e.req.Via, Kind: e.req.Kind, Anonymous: e.req.Anonymous, Handler: e.req.Handler,
+		At: e.req.At, ID: e.req.ID, Resource: e.resource, Op: model.OpGet}, made: e.body.RecordID == ""}, run: e.p, inputs: map[string]bool{}}
+	if e.resource != "" && !w.made {
+		var err error
+		if _, w.p, err = e.j.inForce(e.rd, e.resource); err != nil {
+			return err
+		}
+		if w.cr, err = credentialFor(e.ctx, e.rd, e.req.Actor, w.p != nil && w.p.owner); err != nil {
+			return err
+		}
+	}
+	if !w.made {
+		e.eyes = w
+	}
+	for _, i := range rows {
+		type read struct {
+			at   string
+			told func(w *word) (bool, error)
+		}
+		var reads []read
+		for _, part := range e.p.rows[i].parts() {
+			reads = append(reads, read{part.at, func(w *word) (ok bool, err error) {
+				ok = true
+				part.node.Atoms(func(a *condition.Node) {
+					if ok && err == nil {
+						ok, err = w.told(a)
+					}
+				})
+				return ok, err
+			}})
+		}
+		if e.resource == "" {
+			for _, o := range e.t.Outputs {
+				if term, isTerm := e.t.Values[i][o.Name].(condition.Value); isTerm {
+					reads = append(reads, read{fmt.Sprintf("/rows/%d/then/%s", i, model.PointerToken(o.Name)), func(w *word) (bool, error) { return w.value(term) }})
+				}
+			}
+		}
+		for _, r := range reads {
+			ok, err := r.told(w)
+			if err != nil {
+				return err
+			}
+			if ok {
+				continue
+			}
+			mine := *w // the same with a record of the caller's own words: what still stops it is a list
+			mine.made, mine.inputs = true, map[string]bool{}
+			if ok, err = r.told(&mine); err != nil {
+				return err
+			}
+			if ok {
+				return e.hides(r.at, "a condition of this table reads a field that the application does not show you on every record: give a sample, a record that you make up (record)")
+			}
+			return e.hides(r.at, "a condition of this table reads a list of records that you may not see whole, so nobody can tell you what it says: a sample does not help")
+		}
+	}
+	if w.made {
+		return nil
+	}
+	if e.resource != "" { // what the votes are compared with, which no condition of e.p reads: it stops no answer but the word that others could approve
+		for _, i := range rows {
+			if when := e.written.rows[i].when; when != nil {
+				own, _, _ := readsOf(when, e.written.rows[i].inputs, model.OpGet)
+				for _, f := range own {
+					no, err := w.hidden(f)
+					if err != nil {
+						return err
+					}
+					e.unvoted = e.unvoted || no
+				}
+			}
+		}
+	}
+	for _, f := range sets {
+		if no, err := w.hidden(f); err != nil {
+			return err
+		} else if no {
+			at := "/new"
+			if _, sent := e.body.New[f]; sent {
+				at += "/" + f
+			}
+			return e.hides(at, "the request sets a field that the application does not show you on every record, and whether it changes would tell what is in it: give a sample, a record that you make up (record)")
+		}
+	}
+	return nil
+}
+
+// only leaves the rows in the plan, which were asked about, and no other: none of the rest may match the request, and nothing is read for it.
+// Law: Trial.trial_tells_only_seen
+func (e *evaluation) only(rows []int) {
+	of := func(p *Plan) *Plan {
+		some := *p
+		some.rows = make([]planRow, len(rows))
+		for k, i := range rows {
+			some.rows[k] = p.rows[i]
+		}
+		some.cited.reads = citations(some.rows).reads
+		return &some
+	}
+	e.p, e.written = of(e.p), of(e.written)
+}
+
+// hides is the refusal of a trial that would read what the caller may not: at is the condition in the table, or the member of the body.
+func (e *evaluation) hides(at, detail string) error {
+	return &model.Answer{Status: http.StatusUnprocessableEntity, Code: model.CodeNotShown, Detail: detail, Members: map[string]any{"field": at}}
+}
+
+// untold is err, a refusal that says what the table reads, as whoever may not read the table is told of it: that it cannot be computed for them, and not why.
+func (e *evaluation) untold(err error) error {
+	if _, says := errors.AsType[*model.Answer](err); says && !e.read {
+		return e.undetermined(defaultRow, "")
+	}
+	return err
+}
+
+// person says the caller sees who is tried on a stored record: themselves, nobody, or somebody whose own record, in a resource whose records act, a get of theirs
+// shows. A hidden one and one there is not answer alike.
+func (e *evaluation) person() error {
+	id := e.subject.Actor
+	if e.body.Facts == nil || e.body.RecordID == "" || id == "" || id == e.req.Actor {
+		return nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(e.j.cat.Resources)) {
+		if !e.j.cat.Resources[name].Actor {
 			continue
 		}
-		n, _ := condition.ParseNode(r.When) // checked
-		eachName(n, func(name string, top bool) {
-			slot, field, isSlot := strings.Cut(strings.TrimPrefix(name, "$"), ".")
-			if !isSlot { // a bare name is of the record, but in the where of a read
-				if !top {
-					return
-				}
-				slot, field = condition.RecordSlot, name
-			}
-			var has map[string]any
-			switch slot {
-			case condition.RecordSlot:
-				has = b.Record
-			case "old":
-				has = b.Old
-			case "new":
-				has = b.New
-			case condition.InputSlot:
-				slot, has = "inputs", b.Inputs
-			default:
-				if field, has = name, FactsOf(e.res, e.req, e.cr).env(e.res).Slots[slot].Rec; has[strings.TrimPrefix(name, "$"+slot+".")] != nil {
-					return
-				}
-				slot, has = "facts", nil
-			}
-			at := slot + "/" + field
-			if _, null := b.Facts[field]; null && slot == "facts" {
-				at += " (it is null)"
-			}
-			if has[field] == nil && !slices.Contains(names, at) {
-				names = append(names, at)
-			}
-		})
+		rec, found, err := e.ask.Get(name, id)
+		if err != nil {
+			return err
+		}
+		if found && model.IsLive(rec) {
+			return nil
+		}
 	}
-	if len(names) == 0 {
-		return ""
-	}
-	return ": the body gives no value for " + strings.Join(names, ", ")
+	return &model.Answer{Status: http.StatusNotFound, Code: model.CodeNotFound, Members: map[string]any{"field": "/facts/$actor.id"},
+		Detail: "facts/$actor.id: nobody that you may see has this id: try it on a record that you make up (record)"}
 }
 
-// An Evaluator judges the rows of one table for one request.
+// record is the record that the request finds: the one made up, or the stored one that a get of the caller shows, with nothing in it that the application does not show them on
+// every record. What is judged is this copy, so what the premise forgot would make an answer wrong, and tell nothing.
+// Law: Trial.trial_tells_only_seen
+func (e *evaluation) record() (model.Record, error) {
+	if rec := e.body.Record; rec != nil {
+		if rec["id"] == nil {
+			rec["id"] = model.NewID()
+		}
+		e.found = rec
+		return rec, nil
+	}
+	if e.p.res.Unstored { // no record of it is anywhere
+		return nil, model.ErrNotFound
+	}
+	rec, found, err := e.ask.Get(e.resource, e.body.RecordID)
+	if err != nil {
+		return nil, err
+	}
+	gone := e.body.Action == string(model.OpRestore) || e.body.Action == string(model.OpErase) // they find a deleted one
+	if !found || model.IsLive(rec) == gone {
+		return nil, model.ErrNotFound
+	}
+	e.found = model.Record{}
+	for name, v := range rec {
+		no := name == model.WritersField
+		if !no && name != "id" {
+			if no, err = e.eyes.hidden(name); err != nil {
+				return nil, err
+			}
+		}
+		if !no {
+			e.found[name] = v
+		}
+	}
+	return e.found, nil
+}
+
+// permission is what the table says of the request of the body: the judge of the engine is asked as every write asks it, with this table in the place of the one in force.
+func (e *evaluation) permission() (model.Record, error) {
+	b, res := e.body, e.p.res
+	as := func(q model.Request) model.Request { // the request as the subject makes it
+		s := e.subject
+		q.Actor, q.Via, q.Kind, q.Anonymous, q.Handler, q.Approval, q.At, q.ID = s.Actor, s.Via, s.Kind, s.Anonymous, s.Handler, s.Approval, s.At, s.ID
+		if b.Facts != nil {
+			q.Writers = s.Writers
+		}
+		return q
+	}
+	in := source{decision: e.decision, version: e.vid}
+	t := model.Trial{Op: model.OpPatch, New: b.New, By: model.Actor{ID: e.subject.Actor, Via: e.subject.Via, Kind: e.subject.Kind, Anonymous: e.subject.Anonymous, Handler: e.subject.Handler},
+		Judge: func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
+			req = as(req)
+			return e.p.answerNaming(rd, in, req, e.cr, false, func(w *model.Why, holds func(model.Cond) (bool, error)) error { return e.name(rd, req, w, holds) })
+		},
+		Waits: func(_ context.Context, _ model.Reader, req model.Request, rec model.Record, _ string, holds func(model.Cond) (bool, error)) (bool, error) {
+			req = as(req)
+			if e.unvoted || req.Actor == "" || req.Anonymous || !e.p.cited.reads || e.p.cited.odd {
+				return false, nil
+			}
+			// (made: each field that the votes are compared with was told to the caller, by e.unvoted)
+			w := &word{sight: sight{p: e.written, req: req, cr: e.cr, holds: holds, made: true}, rec: rec, inputs: map[string]bool{}}
+			if err := w.approved(); err != nil {
+				return false, err
+			}
+			return w.run.passes(w.runs, e.cr, holds)
+		},
+		Reads: func(actions, sets []string) error {
+			rows := e.reached(actions)
+			if err := e.untold(e.whole(rows, sets)); err != nil {
+				return err
+			}
+			if err := e.untold(e.shown(rows, sets)); err != nil {
+				return err
+			}
+			e.only(rows)
+			return e.person()
+		},
+		Record: e.record}
+	switch op := model.Op(b.Action); op {
+	case model.OpGet, model.OpCreate, model.OpUpdate, model.OpPatch, model.OpDelete, model.OpRestore, model.OpErase:
+		t.Op = op
+	default:
+		t.Action = b.Action
+	}
+	out, err := e.ask.Try(e.resource, t)
+	if err != nil {
+		return nil, err
+	}
+	ans, row := model.Record{"effect": allow}, defaultRow
+	if ref := out.Refusal; ref != nil {
+		ans["effect"] = deny
+		why := ref.Why
+		if why != nil {
+			row = model.RowName{Key: why.Row, Title: why.RowTitle}
+		}
+		if ref.Cause != nil || why != nil && why.Code == model.CodeUndetermined {
+			return nil, e.undetermined(row, "")
+		}
+		if why != nil && why.Near != nil && e.read {
+			ans["near"] = why.Near.Members()
+		}
+		if ref.Approvable {
+			ans["approvable"] = true
+		}
+	} else if row, err = e.winner(as(out.Asked)); err != nil {
+		return nil, err
+	}
+	if m, _ := res.ActionByName(b.Action); out.Stuck {
+		ans["state"] = map[string]any{"field": m.Field, "value": e.found[m.Field], "from": m.From}
+	}
+	fields := []string{}
+	for _, name := range e.p.maskNames() {
+		if out.Shown && !out.Hidden[name] && !unshown(res, name) {
+			fields = append(fields, name)
+		}
+	}
+	ans["fields"] = fields
+	return e.named(ans, row), nil
+}
+
+// winner is the allow row that lets the request through, on the record that it leaves, else on the one that it finds.
+func (e *evaluation) winner(req model.Request) (model.RowName, error) {
+	return e.p.firstAllow(req, e.cr, on(e.rd, req.Resource, e.inHand(req)))
+}
+
+// inHand is the record that req leaves, else the one that it finds.
+func (e *evaluation) inHand(req model.Request) model.Record {
+	if req.New != nil {
+		return req.New
+	}
+	return e.found
+}
+
+// on judges a condition on the record rec in hand, nil for a reader that cannot.
+func on(rd model.Reader, resource string, rec model.Record) func(model.Cond) (bool, error) {
+	hand, ok := rd.(handReader)
+	if !ok || rec == nil {
+		return nil
+	}
+	return func(c model.Cond) (bool, error) { return hand.HoldsOn(resource, rec, c) }
+}
+
+// name names the allow row that the request came nearest to, as [Judge.name] does for a 403. All that the rows read was told to the caller before ([evaluation.shown]), so every
+// condition is judged. A request that is refused before its record is looked at is told of that record too.
+func (e *evaluation) name(rd model.Reader, req model.Request, w *model.Why, holds func(model.Cond) (bool, error)) error {
+	if holds == nil {
+		holds = on(rd, req.Resource, e.inHand(req))
+	}
+	near, err := e.p.nearest(req, e.cr, FactsOf(e.p.res, req, e.cr).changed, holds, func(*condition.Node, []condition.Input) (bool, error) { return true, nil })
+	if near != nil {
+		near.Version = e.vid
+	}
+	w.Near = near
+	return err
+}
+
+// value is what a table of values gives. The one in force is a function of the application that its owners let the caller ask, so what it counts is its own to
+// tell; any other table, and one asked for somebody else, reads only what the caller could.
+func (e *evaluation) value(dec model.Record, table any) (model.Record, error) {
+	v := &Evaluator{cat: e.j.cat, t: e.t, res: e.p.res, anchor: model.ResDecisionVersion, req: e.subject, cr: e.cr, rd: e.rd, vid: e.vid}
+	v.req.Resource, v.req.Op, v.req.Action = v.res.Name, model.OpPatch, "evaluate"
+	if err := v.inputs(e.inputs(), e.body.Inputs); err != nil {
+		return nil, err
+	}
+	rows := e.reached(nil)
+	if e.body.Facts != nil {
+		if err := e.whole(rows, nil); err != nil {
+			return nil, err
+		}
+	}
+	function := e.body.VersionID == "" && e.body.Table == nil && e.body.Facts == nil
+	if !function {
+		if err := e.shown(rows, nil); err != nil {
+			return nil, err
+		}
+	}
+	ans, row, determined, err := v.value()
+	switch {
+	case err != nil:
+		return nil, err
+	case !determined:
+		return nil, e.undetermined(row, "")
+	}
+	if e.body.VersionID == "" && e.body.Table == nil {
+		versionlife.Evaluated(e.ctx, versionlife.Str(dec, "id"), e.vid, table)
+	}
+	return e.named(ans, row), nil
+}
+
+// An Evaluator judges the rows of one table of values for one request.
 type Evaluator struct {
 	cat    App
 	t      DecisionTable
@@ -658,7 +997,7 @@ type Evaluator struct {
 	vid    string       // that record for a value table, which has none of its own
 	rd     model.Reader // nil: no data is read
 
-	computed []condition.Input // the inputs the caller gives, in place of the table's: a literal for each, a list of literals for a list
+	computed []condition.Input // the inputs of the table, with a literal in the place of each that the caller gives
 }
 
 // declared are the inputs of the table, in order, as written (no reference bound).
@@ -683,28 +1022,6 @@ func literal(typ string, v any) condition.Value {
 	return condition.Value{Kind: condition.Nil}
 }
 
-// inputValue is what the body gives for an input of the kind typ: a list of literals for a list kind. The error says the body gave no list,
-// or a member that is no scalar (a NULL, an object, a list): a list holds values.
-func inputValue(typ string, v any) (condition.Value, error) {
-	member, isList := strings.CutPrefix(typ, "[]")
-	if !isList {
-		return literal(typ, v), nil
-	}
-	l, ok := v.([]any)
-	if !ok {
-		return condition.Value{}, errors.New("a list is required")
-	}
-	out := condition.Value{Kind: condition.Items, Typ: member}
-	for _, x := range l {
-		m := literal(member, x)
-		if m.Kind == condition.Nil {
-			return condition.Value{}, errors.New("a list holds scalars, no NULL")
-		}
-		out.Args = append(out.Args, m)
-	}
-	return out, nil
-}
-
 // kinds are the kinds the inputs list computes, read as the table's rows read them (the slots of the request of the resource, and the
 // resources the inputs aggregate); an error says an input is not a value of its kind.
 func (e *Evaluator) kinds(list []condition.Input) (map[string]string, error) {
@@ -724,108 +1041,31 @@ func article(typ string) string {
 	return "a " + typ
 }
 
-// inputs prepares the inputs of the version in force: the caller gives exactly the inputs of the table that have a type.
-func (e *Evaluator) inputs(ev *Evaluation) bool {
-	list := e.declared()
-	for name := range ev.body.Inputs {
+// inputs puts what the caller gives in the inputs list of the table: exactly those that have a type.
+func (e *Evaluator) inputs(list []condition.Input, given map[string]any) error {
+	for _, name := range slices.Sorted(maps.Keys(given)) {
 		if _, ok := e.t.Params[name]; !ok {
-			ev.bad("inputs/%s: not an input the caller gives", name)
-			return false
+			return bad("inputs/%s: not an input the caller gives", name)
 		}
 	}
+	list = slices.Clone(list)
 	for i, in := range list {
 		if typ, param := e.t.Params[in.Name]; param {
-			v, given := ev.body.Inputs[in.Name]
-			if !given || !model.FitsParam(typ, v) {
-				ev.bad("inputs/%s: %s is required", in.Name, article(typ))
-				return false
+			v, sent := given[in.Name]
+			if !sent || !model.FitsParam(typ, v) {
+				return faulty([]model.FieldError{{Field: "/inputs/" + in.Name, Code: model.CodeRequired, Detail: fmt.Sprintf("inputs/%s: %s is required", in.Name, article(typ))}})
 			}
 			list[i].Value = literal(kindOf(typ), v)
 		}
 	}
 	if len(list) == 0 {
-		return true
+		return nil
 	}
 	if _, err := e.kinds(list); err != nil { // the table was checked: only a literal of the caller's can fail
-		ev.bad("%v", err)
-		return false
+		return bad("%v", err)
 	}
 	e.computed = list
-	return true
-}
-
-// supplied puts every input of the table as the body gives it in place of the computed one: nothing is computed from data.
-func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
-	list := e.declared()
-	for name := range ev.body.Inputs {
-		if !slices.ContainsFunc(list, func(in condition.Input) bool { return in.Name == name }) {
-			if strings.HasPrefix(name, "$actor.") || strings.HasPrefix(name, "$request.") {
-				ev.bad(`inputs/%s: not an input of the table: who asks is in facts, beside inputs: {"facts": %s}`, name, e.example())
-				return false
-			}
-			ev.bad("inputs/%s: not an input of the table: %s", name, cmp.Or(strings.Join(inputNames(list), ", "), "it has none"))
-			return false
-		}
-	}
-	kinds, err := e.kinds(list) // of what each input computes: the declared inputs read nothing of the body
-	if err != nil {
-		ev.bad("%v", err)
-		return false
-	}
-	for i, in := range list {
-		name := in.Name
-		typ, param := e.t.Params[name]
-		if !param {
-			typ = kinds[name]
-			if in.Value.Kind == condition.Aggregate && model.Agg(in.Value.Fn) == model.AggCount {
-				typ = "int" // a count is whole
-			}
-		}
-		v, given := ev.body.Inputs[name]
-		switch {
-		case !given && param:
-			ev.bad("inputs/%s: %s is required", name, article(typ))
-			return false
-		case !given:
-			ev.undetermined(e.readerOf(name), vid, fmt.Sprintf(": inputs/%s, %s, is not given", name, cmp.Or(strings.Replace(typ, "[]", "a list of ", 1), "a value")))
-			return false
-		}
-		val, err := inputValue(kindOf(typ), v)
-		switch {
-		case err != nil:
-			ev.bad("inputs/%s: %v", name, err)
-			return false
-		case (param || typ == "int" && v != nil) && !model.FitsParam(typ, v): // a count may be NULL (undetermined), never fractional
-			ev.bad("inputs/%s: %s is required", name, article(typ))
-			return false
-		}
-		if val.Kind == condition.Items {
-			val.Field = in.Value.Field // a given list is read as the one it stands for: who wrote records, or ids
-		}
-		list[i].Value = val
-	}
-	if _, err := e.kinds(list); err != nil { // a value that is not of the kind the table computes
-		ev.bad("%v", err)
-		return false
-	}
-	e.computed = list
-	return true
-}
-
-// readerOf is the first row that reads the input, else the default.
-func (e *Evaluator) readerOf(name string) model.RowName {
-	for _, r := range e.t.Rows {
-		found := false
-		if r.When != nil {
-			n, _ := condition.ParseNode(r.When) // checked
-			n.Atoms(func(a *condition.Node) { found = found || a.Field == "$input."+name })
-			n.EachValue(func(v *condition.Value) { found = found || v.Kind == condition.Ref && v.RefText() == "$input."+name })
-		}
-		if found {
-			return r.name()
-		}
-	}
-	return defaultRow
+	return nil
 }
 
 // env is what a row reads of the record rec: the facts of the request, the record in hand, the inputs and the resources they read.
@@ -837,8 +1077,22 @@ func (e *Evaluator) env(rec map[string]any) condition.Env {
 	return env
 }
 
-// row judges one row on rec.
+// row judges one row on rec. A row that reads records is asked of the version of the table, which is stored, or of no record at all for a table that is not saved.
 func (e *Evaluator) row(r Row, rec map[string]any) (model.Tri, error) {
+	if holds := on(e.rd, e.anchor, model.Record{}); e.vid == "" && r.When != nil && holds != nil {
+		when, err := parseWhen(r.When)
+		if err != nil {
+			return model.TriUnknown, err
+		}
+		c, err := when.Bind(e.env(rec))
+		if err != nil {
+			return model.TriUnknown, err
+		}
+		if v, ok := model.ConstOf(c); ok {
+			return v, nil
+		}
+		return triOn(holds, c)
+	}
 	anchor := rec
 	if e.vid != "" && e.res.Fields == nil {
 		anchor = map[string]any{"id": e.vid}
@@ -891,64 +1145,6 @@ func (e *Evaluator) outputs(i int) (map[string]any, bool, error) {
 		out[o.Name] = v
 	}
 	return out, true, nil
-}
-
-// Permission is the answer evaluate gives of the permission table t on the records, asked as req with the token cr: the
-// effect ("" when undetermined), the row that decided, and whether it was determined. A row that reads data is judged on the stored record
-// rd lists (nil: no data is read). The property tests compare it with the reference evaluator and the plan.
-func Permission(cat App, t Table, rd model.Reader, req model.Request, cr Credential, records ...map[string]any) (effect, row string, determined bool, err error) {
-	e := &Evaluator{cat: cat, t: DecisionTable{Table: t}, res: cat.Resources[t.Resource], anchor: t.Resource, req: req, cr: cr, rd: rd}
-	v, by, determined, err := e.permission(records)
-	effect, _ = v["effect"].(string)
-	return effect, by.Key, determined, err
-}
-
-// permission is the plan of the table asked of each record in turn, as core judges a write on the record it leaves and the stored one: the
-// verdict loop of the judge ([Plan.refusal], then [Plan.allows]) with the record bound in the plan: a true deny row; else a deny row that
-// cannot be judged (undetermined); else a true allow row, whose fields cover what changed; else an allow row that cannot be judged
-// (undetermined); else the default, deny.
-func (e *Evaluator) permission(records []map[string]any) (map[string]any, model.RowName, bool, error) {
-	var none, winner model.RowName
-	p := Compile(e.cat, e.res, e.t.Table)
-	if p.Closed != "" {
-		return nil, none, false, errors.New(p.Closed)
-	}
-	denied := func(row model.RowName) (map[string]any, model.RowName, bool, error) {
-		return map[string]any{"effect": deny}, row, true, nil
-	}
-	for _, rec := range records {
-		pr, id := p.on(rec, e.computed), versionlife.Str(rec, "id")
-		holds := func(c model.Cond) (bool, error) { // what is left of a row once the record is bound reads data: the stored record is asked
-			if v, ok := model.ConstOf(c); ok { // a row that reads no data (a constant NULL kept, see [Plan.Gather]) is answered as it stands
-				return v == model.TriTrue, nil
-			}
-			if e.rd == nil || id == "" {
-				return false, errors.New("policy: an aggregate is judged on a stored record, with a reader")
-			}
-			return onStored(e.rd, e.anchor, id)(c)
-		}
-		row, code, _, nearable, err := pr.refusal(e.req, e.cr, holds)
-		switch {
-		case err != nil:
-			return nil, none, false, err
-		case !nearable && code == model.CodeForbidden:
-			return denied(row)
-		case !nearable || code == model.CodeUndetermined:
-			return nil, row, false, nil
-		}
-		ok, err := pr.allows(e.req, e.cr, holds)
-		switch {
-		case err != nil:
-			return nil, none, false, err
-		case !ok:
-			return denied(defaultRow)
-		case winner == none:
-			if winner, err = pr.firstAllow(e.req, e.cr, holds); err != nil {
-				return nil, none, false, err
-			}
-		}
-	}
-	return map[string]any{"effect": allow}, winner, true, nil
 }
 
 // value is a value table. FIRST: the first row that is true, and no row before it may be unjudgeable. PRIORITY: the true row whose value

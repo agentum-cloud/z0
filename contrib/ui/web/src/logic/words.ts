@@ -732,6 +732,9 @@ export function sentence(place: Place, node: unknown, nested = false): Phrase {
   return nested && one.op !== 'not' && one.of.length > 1 ? brackets(said) : said
 }
 
+/** One condition of a table, or one term of it, as a sentence that stands alone. */
+export const conditionWords = (table: unknown, node: unknown, resource: string | undefined, terms: Terms): Phrase => sentence({ terms, resource: resource ?? '', ruled: resource ?? '', counted: false, inputs: inputsIn(table) }, node)
+
 /** Which of the records of a resource: " whose status is Draft, where …". `plural`: of several, or of one. */
 function relative(inside: Place, parts: readonly unknown[], plural: boolean): Phrase {
   const [that, whose, others]: [Phrase[], Phrase[], Phrase[]] = [[], [], []]

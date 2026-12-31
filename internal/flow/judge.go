@@ -317,7 +317,7 @@ func Value(x any, decimal bool, env condition.Env) (value any, ok bool) {
 }
 
 // Values are the values vals of a call of operation (its parameters, its requestBody, an each's filters) bound in env by Value, each as the
-// field it goes to takes it; the inputs of an evaluate are an object of values, the operation's shape, never a term. ok is false when one of
+// field it goes to takes it; the inputs and the new of an evaluate are each an object of values, the operation's shape, never a term. ok is false when one of
 // them cannot be computed.
 func (o Ops) Values(operation string, vals map[string]any, env condition.Env) (map[string]any, bool) {
 	_, res, _ := o.Find(operation)
@@ -325,8 +325,8 @@ func (o Ops) Values(operation string, vals map[string]any, env condition.Env) (m
 	for k, x := range vals {
 		var v any
 		var ok bool
-		if in, isObject := x.(map[string]any); isObject && operation == EvaluateID && k == "inputs" {
-			v, ok = o.Values("", in, env)
+		if in, isObject := x.(map[string]any); isObject && operation == EvaluateID && slices.Contains(evaluateObjects, k) {
+			v, ok = o.evaluateObject(k, in, env)
 		} else {
 			f, _ := filtered(res, k) // an each's range filter goes as its field takes a value
 			v, ok = Value(x, f.Type == model.Decimal, env)
@@ -335,6 +335,25 @@ func (o Ops) Values(operation string, vals map[string]any, env condition.Env) (m
 			return nil, false
 		}
 		out[k] = v
+	}
+	return out, true
+}
+
+// evaluateObject is the object in, the member k of the body of an evaluate, with its values. A direct reference in new goes as it is stored, the text of a decimal too,
+// for it is the body of a request.
+// ponytail: a term goes as a number, which a decimal field of new does not take: the resource of the table is not known here. Resolve it when a flow needs one.
+func (o Ops) evaluateObject(k string, in map[string]any, env condition.Env) (map[string]any, bool) {
+	if k != "new" {
+		return o.Values("", in, env)
+	}
+	out := make(map[string]any, len(in))
+	for name, x := range in {
+		_, direct := x.(string)
+		v, ok := Value(x, direct, env)
+		if !ok {
+			return nil, false
+		}
+		out[name] = v
 	}
 	return out, true
 }

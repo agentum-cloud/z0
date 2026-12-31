@@ -81,7 +81,7 @@ export function numeric(value: unknown, at: string, phase: 'definition' | 'sampl
   return { ...decimal(n, places, at, phase), fractionalLiteral: places > 0 }
 }
 
-export function integer(value: Decimal): boolean {
+function integer(value: Decimal): boolean {
   return value.scale === 0 && BigInt.asIntN(64, value.n) === value.n
 }
 

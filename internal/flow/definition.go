@@ -21,6 +21,10 @@ import (
 // catalogue of the resources. The step names the table by its name; the save writes its id.
 const EvaluateID = "evaluate_decision"
 
+// evaluateObjects are the members of an evaluate's body that are objects of values: what a table of values is given, and what the request sends that a permission table is
+// asked about.
+var evaluateObjects = []string{"inputs", "new"}
+
 // catalogue is what a definition may name: the resources of the app and the operations of each, by operationId.
 type catalogue struct {
 	res    map[string]model.Resource

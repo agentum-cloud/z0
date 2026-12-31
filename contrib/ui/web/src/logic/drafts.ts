@@ -75,6 +75,7 @@ let signingOut = false
 export function dropDraftForGood(): void {
   dropDraft()
   dropRuleDraftsOfOthers(undefined)
+  dropTrialsOfOthers(undefined)
   signingOut = true
   const stays = () => {
     signingOut = false
@@ -89,6 +90,7 @@ export function dropDraftForGood(): void {
 export function dropDraftOfOthers(person: string): void {
   if (readKept()?.person !== person) dropDraft()
   dropRuleDraftsOfOthers(person)
+  dropTrialsOfOthers(person)
 }
 
 /** What this person had typed in this form when the page went away, if they had. */
@@ -191,5 +193,33 @@ export function keepRuleDraft(person: string, rule: string, draft: RuleDraft | u
 function dropRuleDraftsOfOthers(person: string | undefined): void {
   storage((store) => {
     if (person === undefined || Object.keys(ruleDrafts(person)).length === 0) store.removeItem(RULES_KEY)
+  })
+}
+
+// ---- What was chosen and typed to try a rule: of the rule that was tried last, and never in the place of the draft of the rule itself
+
+const TRIAL_KEY = 'z0.trial'
+
+function trialKept(): { readonly person: string; readonly rule: string; readonly text: string } | undefined {
+  const kept = storage((store) => JSON.parse(store.getItem(TRIAL_KEY) ?? 'null') as unknown)
+  return typeof kept === 'object' && kept !== null ? { person: textIn(kept, 'person'), rule: textIn(kept, 'rule'), text: textIn(kept, 'text') } : undefined
+}
+
+export function trialOf(person: string, rule: string): string | undefined {
+  const kept = trialKept()
+  return kept?.person === person && kept.rule === rule ? kept.text : undefined
+}
+
+export function keepTrial(person: string, rule: string, text: string): void {
+  if (signingOut) return
+  storage((store) => {
+    store.setItem(TRIAL_KEY, JSON.stringify({ person, rule, text }))
+  })
+}
+
+function dropTrialsOfOthers(person: string | undefined): void {
+  if (person !== undefined && trialKept()?.person === person) return
+  storage((store) => {
+    store.removeItem(TRIAL_KEY)
   })
 }

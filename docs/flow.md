@@ -141,6 +141,13 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   of their own, each with its instant, and an each's join keeps the instant of its list.
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
   `record_id` and `action`, values checked at the save as a parameter is (`record_id` of the kind of an id, `action` a text). A literal action must belong to the resource of the permission table.
+
+  - An `update`, a `patch` and an action with an input ask for `new` too, an object whose members are values: what the request would send.
+    A reference goes as it is stored, and a term as a number, which a decimal field does not take.
+  - The answer is of the flow's own request, by the version in force.
+  - The rows read only what a get by the flow shows: a field that is hidden from it, or a list that it may not make, is a 422 `not_shown`.
+    A rule that reads who wrote the record is a 400.
+
   A value table asks for `inputs`, an object whose members are values, read like parameters. Its outputs are kept as
   `$response.body#/outputs/<name>`. Use a text column for a text expression. A direct reference forwards the value as received.
 

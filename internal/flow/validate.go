@@ -811,7 +811,7 @@ func (v *checker) body(at string, x any, op operation, args map[string]string) {
 			return
 		}
 	}
-	allowed := []string{"record_id", "action", "inputs"}
+	allowed := []string{"record_id", "action", "new", "inputs"}
 	b, ok := x.(map[string]any)
 	if !ok {
 		v.fail(at, faultWrongType, "allowed: an object of field: value")
@@ -825,6 +825,8 @@ func (v *checker) body(at string, x any, op operation, args map[string]string) {
 				v.fail(p, condition.FaultUnknownPath, "allowed: "+strings.Join(allowed, " "))
 			case k == "inputs":
 				v.inputs(p, b[k], args)
+			case k == "new":
+				v.inputs(p, b[k], nil)
 			default:
 				v.value(p, b[k], evaluateFields(v.c.fieldsOf(op.resource.Name)), k)
 			}
@@ -845,14 +847,14 @@ func (v *checker) body(at string, x any, op operation, args map[string]string) {
 	}
 }
 
-// evaluateFields are the members of an evaluate's body besides inputs, as values: record_id names a record, so it is of the kind of the id
+// evaluateFields are the members of an evaluate's body besides its objects, as values: record_id names a record, so it is of the kind of the id
 // in of (the fields of decision), and action is a text.
 func evaluateFields(of []condition.Field) []condition.Field {
 	i := slices.IndexFunc(of, func(f condition.Field) bool { return f.Name == "id" })
 	return []condition.Field{{Name: "record_id", Kind: of[i].Kind}, {Name: "action", Kind: model.Types[model.String].Name}}
 }
 
-// inputs checks what an evaluate is given as the inputs of a table: an object whose members are literals (the table checks their type),
+// inputs checks what an evaluate is given as the inputs of a table, or as the new of a request: an object whose members are literals (the table checks their type),
 // references that name what the step can read, or terms over it; the object itself is the operation's shape, never a term.
 func (v *checker) inputs(at string, x any, args map[string]string) {
 	m, ok := x.(map[string]any)

@@ -335,6 +335,22 @@ type Near struct {
 	Failed                 []Failed
 }
 
+// Members is the near of an answer: the row, its version and the pointers into that version (no value).
+func (n *Near) Members() map[string]any {
+	failed := make([]string, len(n.Failed))
+	for i, f := range n.Failed {
+		failed[i] = f.Pointer
+	}
+	m := map[string]any{"row": n.Row, "failed": failed}
+	if n.Version != "" { // (a table that is not saved has none)
+		m["version_id"] = n.Version
+	}
+	if n.RowTitle != "" {
+		m["row_title"] = n.RowTitle
+	}
+	return m
+}
+
 // Failed is one conjunct the caller may be told of that was not true: its JSON Pointer into the table of the version.
 type Failed struct {
 	Pointer string

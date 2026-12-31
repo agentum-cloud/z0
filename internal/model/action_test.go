@@ -7,6 +7,7 @@ import (
 	"go/ast"
 	"go/parser"
 	"go/token"
+	"maps"
 	"slices"
 	"testing"
 )
@@ -55,5 +56,65 @@ func TestEditsLeaveOutTheMovesOwnAndAHookSetField(t *testing.T) {
 		if got := r.Edits(m, old, rec, named); !slices.Equal(got, []string{"note"}) {
 			t.Errorf("named %v: %v, want note alone", named, got)
 		}
+	}
+}
+
+// Whatever is stored, a write is judged as an action that was foretold of it, or its record is in no state that the route's action starts from: every pair of a stored
+// and a sent value, of steps that share an end, one that takes any value, two fields with steps, and an edit that names no action.
+func TestAnActionIsForetold(t *testing.T) {
+	t.Parallel()
+	states, seals := []string{"new", "sent", "approved", "void"}, []string{"wax", "ink"}
+	r := Resource{Name: "deed", Fields: []Field{{Name: "status", Type: String, Enum: states}, {Name: "seal", Type: String, Enum: seals}}, Actions: []Action{
+		{Name: "set", Field: "status", Any: true}, // before those with an end, which a write is all the same
+		{Name: "approve", Field: "status", From: []string{"new"}, To: "approved"},
+		{Name: "force", Field: "status", From: []string{"sent", "void"}, To: "approved"},
+		{Name: "send", Field: "status", From: []string{"new"}, To: "sent"},
+		{Name: "press", Field: "seal", From: []string{"ink"}, To: "wax"},
+		{Name: "note"},
+	}}
+	pairs, others := 0, 0
+	for _, want := range []string{"", "set", "approve", "force", "send", "press", "note", "activate"} {
+		m, named := r.ActionByName(want)
+		for _, was := range append([]string{""}, states...) {
+			for _, wasSeal := range append([]string{""}, seals...) {
+				for _, status := range append([]string{""}, states...) {
+					for _, seal := range append([]string{""}, seals...) {
+						ends := map[string]any{}
+						if status != "" {
+							ends["status"] = status
+						}
+						if seal != "" {
+							ends["seal"] = seal
+						}
+						if named && !m.Any && m.Field != "" { // the route puts the end in
+							ends = map[string]any{m.Field: m.To}
+						}
+						old := map[string]any{"status": was, "seal": wasSeal}
+						left := maps.Clone(old)
+						maps.Copy(left, ends)
+						got, _ := r.Derive(old, left, want)
+						if named && !m.Offered(old) || want == "activate" {
+							continue // it is refused as no step; and what core does itself is no step of a field
+						}
+						pairs++
+						if got != want {
+							others++
+						}
+						if may := r.Derivable(want, ends); !slices.Contains(may, got) {
+							t.Errorf("%q from %v with %v is judged as %q, and was foretold as %q", want, old, ends, got, may)
+						}
+					}
+				}
+			}
+		}
+	}
+	if pairs < 500 || others < 50 {
+		t.Errorf("the draw is too thin: %d pairs, %d judged as another", pairs, others)
+	}
+	if may := r.Derivable("approve", map[string]any{"status": "approved"}); !slices.Equal(may, []string{"approve"}) {
+		t.Errorf("an approval is foretold as %q: only its own rows are read", may)
+	}
+	if may := r.Derivable("activate", nil); !slices.Equal(may, []string{"activate"}) {
+		t.Errorf("core's own action is foretold as %q", may)
 	}
 }

@@ -89,11 +89,6 @@ func propAgrees(t *testing.T, store string, trials int) {
 					if a.Allow {
 						want = append(want, rec["id"].(string))
 					}
-					// evaluate's answer is Eval's: allow when it allows, by one of the rows that decided
-					effect, row, determined, err := decision.Permission(w.Cat, ed, nil, req, decision.Credential{}, rec)
-					if err != nil || (effect == "allow") != a.Allow || determined != (effect != "") || len(a.Rows) > 0 && !slices.Contains(a.Rows, row) {
-						t.Fatalf("%s: %q, record %v: evaluate answers %q by row %q (determined %v, %v), Eval %+v\n%s", at(trial), tok, rec["label"], effect, row, determined, err, a, text)
-					}
 				}
 				slices.Sort(want)
 				got := w.ListIDs(tok) // every record this world holds, on the one page

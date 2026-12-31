@@ -60,11 +60,10 @@ it('distinguishes null tests, null reads, invalid samples and exact comparisons'
   expect(inspectCondition({ any: [] })).toBeUndefined()
 })
 
-it('keeps arithmetic faults distinct from nullable values in derived policy inputs', () => {
-  const bad = { '/': [1, 0] }
-  const terms = [bad, { '/': [1, null] }, { '/': [null, 0] }, { '*': [null, bad] }]
-  expect(terms.map(value => inspectCondition({ field: '$input.x', eq: null }, [{ name: 'x', value }])
-    ?.trySample({ '$input.x': null }))).toEqual(['unknown', 'true', 'unknown', 'unknown'])
+it('keeps arithmetic faults distinct from nullable values', () => {
+  const bad = { '/': [1, { ref: min }] }
+  expect(inspectCondition({ field: price, gt: bad })?.trySample({ [price]: 5, [min]: 0 })).toBe('unknown')
+  expect(inspectCondition({ field: min, eq: null })?.trySample({ [min]: null })).toBe('true')
 })
 
 it('keeps all nine pairs for both groups and all three negations', () => {
@@ -80,15 +79,4 @@ it('keeps all nine pairs for both groups and all three negations', () => {
 it('keeps an incomplete or oversized rewrite out of the draft', () => {
   expect(inspectFlowDraft(flow({}).replace('ask.price', 'ask.other'))).toBeUndefined()
   expect(inspectFlowDraft(flow({}).padEnd(65536))?.rename('ask', 'longer')).toBeUndefined()
-})
-
-it('requires a matching numeric declaration when testing a policy row', () => {
-  const when = { field: min, eq: 1 }
-  const column = { name: 'min', type: 'int' }
-  for (const inputs of [[], [column, column], [{ ...column, type: 'bool' }], [{ ...column, value: 1 }]]) {
-    expect(inspectCondition(when, inputs)).toBeUndefined()
-  }
-  const probe = inspectCondition(when, [column])
-  expect(probe?.trySample({ [min]: 1 })).toBe('true')
-  for (const v of [null, 1.2, 1e30]) expect(probe?.trySample({ [min]: v })).toBe('invalid')
 })
