@@ -7,7 +7,7 @@ import { INPUTS, type Json, generator } from '../__fixtures__/grammar'
 import { documents } from '../__fixtures__/shipped'
 import { canonicalJson, parseJson } from '../sdk'
 import { numberText, spaced, words } from './fields'
-import { BLANK, addCondition, changedLines, copyCondition, copyLine, foundIn, groupIn, heldOf, insertAt, isTooDeep, isUnsaid, linesAt, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, sameTable, spotsIn, spotsOf, stillSaid, takeAt, taken, withActions, withEffect, withFields, withoutBlanks, wrapAt } from './rule-edit'
+import { BLANK, addCondition, changedLines, copyCondition, copyLine, foundIn, groupIn, heldOf, insertAt, isTooDeep, isUnsaid, linesAt, literalAt, mayNest, newLine, partsOfLine, piecesIn, putAt, regroupAt, sameTable, saysWho, settled, spotsIn, spotsOf, stillSaid, takeAt, taken, unfinishedIn, withActions, withEffect, withFields, withoutBlanks, wrapAt } from './rule-edit'
 import { type Phrase, type Spot, type Terms, placesOf, seconds, duration, tableWords } from './words'
 
 const FIELDS = [{ name: 'status', type: 'string', options: ['draft', 'approved'] }, { name: 'amount', type: 'decimal' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'day', type: 'date' }, { name: 'text', type: 'string' }, { name: 'open', type: 'bool' }]
@@ -169,7 +169,9 @@ describe('a value that is changed', () => {
   it('is read as its kind, and stays of it', () => {
     expect(got({ is: 'number' }, '200', 100)).toBe('200')
     expect(got({ is: 'number' }, '1,250.50', 100)).toBe('1250.5')
-    expect(got({ is: 'number', type: 'int' }, '12345678901234567890', 100)).toBe('12345678901234567890')
+    expect(got({ is: 'number', type: 'int' }, '9223372036854775807', 100)).toBe('9223372036854775807')
+    for (const wide of ['9223372036854775808', '-9223372036854775809']) expect(got({ is: 'number', type: 'int' }, wide, 100), wide).toMatch(/^Not (more|less) than/) // (no field holds it)
+    expect(got({ is: 'time' }, '0000-12-31T23:59', '2026-12-25T07:00:00Z')).toMatch(/whole day/)
     expect(got({ is: 'number', type: 'int' }, '1.5', 100)).toMatch(/whole/)
     expect(got({ is: 'number' }, '1.234', 100)).toBe('1.234')
     for (const wrong of ['', 'ten', '1e3']) expect(got({ is: 'number' }, wrong, 100), wrong).toMatch(/\D\s/)
@@ -225,6 +227,18 @@ describe('the conditions of a line', () => {
     expect(whenOf(takeAt(takeAt(one, `${WHEN}/all/1/not/any/0`), `${WHEN}/all/0`))).toBeUndefined()
     expect(canonicalJson(takeAt(table([row('a', small), row('b', open)]), '/rows/0'))).toBe(canonicalJson(table([row('b', open)])))
     expect(literalAt(takeAt(table([row('a', small)]), '/rows/0'), '/rows')).toEqual([])
+  })
+
+  it('are what they were where only something that nobody has written came and went, and alone with no group around them', () => {
+    for (const when of [undefined, small, { any: [small, mine] }, { all: [act('get'), small] }, { all: [small] }]) {
+      const of = table([{ key: 'a', ...(when === undefined ? {} : { when }), then: {} }])
+      const more = addCondition(of, 0)
+      const at = partsOfLine(more, 0).conditions.at(-1) ?? ''
+      for (const left of [more, takeAt(more, at), of, ...partsOfLine(of, 0).conditions.slice(0, 1).map((one) => wrapAt(of, one))]) expect(canonicalJson(settled(left, of, 0)), JSON.stringify(when)).toBe(canonicalJson(of))
+    }
+    const alone = table([row('a', small)])
+    expect(whenOf(settled(putAt(takeAt(addCondition(alone, 0), `${WHEN}/all/1`), `${WHEN}/all/0`, mine), alone, 0))).toEqual(mine)
+    expect(whenOf(settled(addCondition(alone, 0, mine), alone, 0))).toEqual({ all: [small, mine] })
   })
 
   it('that nobody has written yet are told, and go when nothing was written', () => {
@@ -296,6 +310,34 @@ describe('a line', () => {
     const denies = withEffect(some, 0, 'deny')
     expect(literalAt(denies, '/rows/0')).toEqual({ key: 'a', title: 'A', when: { field: 'amount', lte: 100 }, then: { effect: 'deny' } })
     expect(literalAt(withEffect(denies, 0, 'allow'), '/rows/0/then')).toEqual({ effect: 'allow' })
+  })
+
+  it('allows again just what it allowed before it refused, until something else of it is changed', () => {
+    const [first, some] = [of, withFields(of, 0, ['amount'])]
+    const denies = withEffect(some, 0, 'deny')
+    expect(literalAt(withEffect(denies, 0, 'allow', [some, first]), '/rows/0')).toEqual(literalAt(some, '/rows/0'))
+    expect(literalAt(withEffect(withEffect(first, 0, 'deny'), 0, 'allow', [first, some]), '/rows/0')).toEqual(literalAt(first, '/rows/0')) // (the last there was)
+    const other = putAt(denies, '/rows/0/title', 'B')
+    expect(literalAt(withEffect(other, 0, 'allow', [some, first]), '/rows/0')).toEqual({ ...(literalAt(other, '/rows/0') as Json), then: { effect: 'allow' } })
+    expect(literalAt(withEffect(takeAt(denies, '/rows/1'), 0, 'allow', [putAt(some, '/rows/0/key', 'z')]), '/rows/0/then')).toEqual({ effect: 'allow' })
+  })
+
+  it('that is new is for nobody, does nothing, and is not finished before both are said', () => {
+    const { table: next, key } = newLine(of, 'New line')
+    expect(unfinishedIn(next)).toEqual([key])
+    expect(partsOfLine(next, 2)).toMatchObject({ acts: { names: [] }, conditions: ['/rows/2/when/all/1'] })
+    const does = withActions(next, 2, ['get'])
+    expect(unfinishedIn(does)).toEqual([key])
+    expect(unfinishedIn(putAt(does, '/rows/2/when/all/1/eq', ID))).toEqual([])
+    expect(unfinishedIn(putAt(next, '/rows/2/when/all/1/eq', ID))).toEqual([key])
+    expect(saysWho(next, 2)).toBe(true)
+  })
+
+  it('says who it is for by whoever asks, by who wrote it and by what it counts, and else it is for everybody', () => {
+    const mine = { name: 'mine', value: { count: { resource: 'team', where: { field: 'user_id', eq: { ref: '$actor.id' } } } } }
+    const says = (when: unknown) => saysWho(table([{ key: 'a', ...(when === undefined ? {} : { when }), then: { effect: 'allow' } }], [mine]), 0)
+    for (const when of [{ field: '$actor.id', eq: ID }, { field: 'created_by', eq: { ref: '$actor.id' } }, { any: [{ field: 'amount', gt: 1 }, { field: '$request.kind', eq: 'person' }] }, { field: '$input.mine', gte: 1 }]) expect(says(when), JSON.stringify(when)).toBe(true)
+    for (const when of [undefined, { field: '$request.action', eq: 'get' }, { field: 'amount', gt: 1 }, { field: '$request.at', gt: { now: '-1h' } }]) expect(says(when), JSON.stringify(when)).toBe(false)
   })
 
   it('is copied behind itself under a key that says nothing, and the key of the first stays', () => {

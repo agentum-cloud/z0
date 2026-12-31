@@ -52,6 +52,9 @@ func RuleCatalogue(cat App) func(string) any {
 
 func ruleNames(cat App, r model.Resource) (out []ruleName) {
 	decl := declOf(cat, r, nil)
+	if r.Private { // its rows read no record ([checkPrivate])
+		decl[condition.Subject] = nil
+	}
 	for _, field := range decl[condition.Subject] {
 		n := ruleName{Name: field.Name, Kind: field.Kind, Enum: field.Values, Empty: nullable(r, field.Name)}
 		cmps := map[string][]string{}
@@ -87,6 +90,9 @@ func ruleNames(cat App, r model.Resource) (out []ruleName) {
 	for _, slot := range []string{"actor", "request"} {
 		for _, field := range decl[slot] {
 			n := ruleName{Name: "$" + slot + "." + field.Name, Kind: field.Kind}
+			if r.Private && !ofRequest(n.Name) {
+				continue
+			}
 			n.Enum = closedValues(cat, r, n.Name)
 			n.Empty = !slices.Contains([]string{"$actor.present", "$request.anonymous", "$request.action", "$request.kind", "$request.handler", "$request.at"}, n.Name)
 			if n.Cmps, _ = comparisons(cat, r, decl, n.Name, n); len(n.Cmps) > 0 {

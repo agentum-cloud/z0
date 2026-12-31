@@ -5,10 +5,10 @@
 // `view=rule`); what the rule works out itself, its inputs, is read here. Nothing is offered that a save refuses. A comparison that cannot be said with what is
 // offered is not opened (`openedOf`), and stays as it is written.
 import { t } from '../i18n'
-import type { Readable } from './catalogue'
+import type { Operation, Readable } from './catalogue'
 import { UUID, spaced, words } from './fields'
 import { refOptions } from './refs'
-import { NO_TIME, UNSAID, sameTable } from './rule-edit'
+import { NO_TIME, UNSAID, literalAt, partsOfLine, rowAt, sameTable } from './rule-edit'
 import { type Atom, type Kind, type Place, type Spot, type Terms, comparisonWords, duration, inputsIn, inputsOf, isObject, label, operand, plain, reference, shape } from './words'
 
 /** Where a name comes from: the record, as it is, before the change and after it; whoever asks; the way they ask; and what the rule works out. */
@@ -28,6 +28,8 @@ export interface Name {
   readonly refused: readonly string[]
 }
 
+const WROTE = /(^|\.)(created|updated)_by$/
+const MAKERS = '[]maker'
 const PLACES: Readonly<Record<string, readonly [From, string]>> = { bare: ['record', ''], old: ['old', '$old.'], new: ['new', '$new.'] }
 const ORDERED = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte']
 const NUMBERS: ReadonlySet<string> = new Set(['int', 'decimal'])
@@ -43,8 +45,9 @@ function kindOfInput(value: unknown, terms: Terms, kinds: ReadonlyMap<string, st
   if (name === 'count') return 'int'
   if (name === 'path') return '[]ref'
   const read = isObject(of) ? { resource: String(of['resource']), field: String(of['field']) } : undefined
-  const kind = read === undefined ? undefined : ['created_by', 'updated_by'].includes(read.field) ? 'string' : read.field === 'id' ? 'ref' : terms.fieldsOf(read.resource).find((one) => one.name === read.field)?.type
-  if (name === 'values') return kind === undefined ? undefined : `[]${kind}`
+  const kind = read === undefined ? undefined : WROTE.test(read.field) ? 'string' : read.field === 'id' ? 'ref' : terms.fieldsOf(read.resource).find((one) => one.name === read.field)?.type
+  // (a list of who wrote records goes with ids, though each of them is a text)
+  if (name === 'values') return kind === undefined ? undefined : read !== undefined && WROTE.test(read.field) ? MAKERS : `[]${kind}`
   if (['sum', 'mean', 'median'].includes(name) || (read === undefined && ['+', '-', '*', '/', 'round', 'abs', 'length', 'min', 'max', 'size'].includes(name))) return 'decimal'
   return name === 'min' || name === 'max' ? kind : undefined
 }
@@ -71,8 +74,6 @@ export function namesIn(readables: readonly Readable[], table: unknown, terms: T
   }
   return [...ofRequest, ...counted]
 }
-/** Those of a resource that nobody reads, as a credential of the sign-in: its lines read who asks, and nothing of a record (docs/policy-reference.md has the rule in "What a policy does not do"). */
-export const withoutRecord = (names: readonly Name[]): readonly Name[] => names.filter(({ from, field }) => (from === 'who' || from === 'how') && field !== '$request.writers')
 export const nameOf = (names: readonly Name[], field: string): Name | undefined => names.find((one) => one.field === field)
 
 /** The names that the conditions of a line read, on either side. */
@@ -95,6 +96,8 @@ export function calledName(place: Place, { field, from }: Name): string {
   const said = label(place, place.ruled, name, true)
   return said.charAt(0).toLocaleUpperCase() + said.slice(1)
 }
+/** The same where no heading stands over it: "Amount, before the change". */
+export const calledAlone = (place: Place, name: Name): string => (name.from === 'old' || name.from === 'new' ? t(`read.in-${name.from}`, { name: calledName(place, name) }) : calledName(place, name))
 /** The same inside a sentence: "its amount", "the one who asks". */
 export const saidName = (place: Place, { field }: Name): string => plain(field.startsWith('$') ? reference(place, field) : [t('words.its', { field: label(place, place.ruled, field) })])
 
@@ -146,12 +149,11 @@ export function wayWords(place: Place, { field, kind }: Name, way: Way): string 
 /** What stands on the other side: a value, several of them, another name, or a moment that is so long ago or from now. */
 export type Other = 'value' | 'values' | 'name' | 'ago' | 'ahead'
 
-const WROTE = /(^|\.)(created|updated)_by$/
 /** The name of a field without its place. */
 export const bareOf = (field: string): string => field.replace(/^\$(old|new)\./, '')
 /** The names that may stand on the other side of a comparison: of numbers and days any other of the kind; of the rest the same field in another place, and whoever asks. */
 export function otherNames(name: Name, op: string, names: readonly Name[]): readonly Name[] {
-  if (isList(op)) return name.kind === 'ref' || WROTE.test(name.field) ? names.filter(({ from, kind }) => from === 'counted' && (kind === '[]ref' || kind === '[]string')) : []
+  if (isList(op)) return name.kind === 'ref' || WROTE.test(name.field) ? names.filter(({ from, kind }) => from === 'counted' && (kind === '[]ref' || kind === MAKERS)) : []
   if (name.kind.startsWith('[]')) return []
   return names.filter((one) => {
     if (one.from === 'record' || one.field === name.field || one.from === 'how') return false
@@ -273,6 +275,37 @@ export function emptiesIn(node: unknown, names: readonly Name[]): readonly Name[
   if (atom === undefined || !('slot' in atom) || atom.right === null) return []
   const [ref] = isObject(atom.right) ? Object.values(atom.right) : []
   return names.filter((name) => name.empty && ['record', 'old', 'new', 'counted'].includes(name.from) && (name.field === fieldOf(atom) || name.field === ref))
+}
+
+// ---- What is never so
+
+/** The actions that find no record, or change none: what they are judged on is one record, and not one before and one after. */
+const ONE_RECORD: ReadonlySet<string> = new Set(['get', 'list', 'create', 'delete', 'restore', 'erase'])
+export const isChange = (action: string): boolean => !ONE_RECORD.has(action)
+const HAS_NONE_BEFORE: ReadonlySet<string> = new Set(['get', 'list', 'create'])
+
+/** Why a condition is so for nobody who takes a step: the step writes the very field that it compares. */
+export interface Never {
+  readonly field: string
+  readonly steps: readonly { readonly name: string; readonly to: string }[]
+  /** The same comparison with the record before the change; absent where an action of the line has none. */
+  readonly before?: unknown
+}
+/**
+ * A write is judged on the record as it is and as it will be, and a field by its bare name has to fit on both. So "status is New" is never so of the step that makes it
+ * Approved. Undefined where that is not certain, and of a line that refuses, for which one of the two is enough.
+ */
+export function neverIn(node: unknown, table: unknown, i: number, actions: readonly string[], operations: ReadonlyMap<string, Operation>): Never | undefined {
+  const atom = shape(node)
+  if (atom === undefined || !('slot' in atom) || atom.slot !== '' || literalAt(table, `${rowAt(i)}/then/effect`) !== 'allow') return undefined
+  const { name, op, right } = atom
+  const values: readonly unknown[] = Array.isArray(right) ? (right as unknown[]) : [right]
+  if (!['eq', 'ne', 'in', 'not_in'].includes(op) || !values.every((one) => typeof one === 'string' || one === null)) return undefined
+  const { acts, elsewhere } = partsOfLine(table, i)
+  const mine = acts?.names ?? (elsewhere ? [] : actions)
+  const steps = [...operations.values()].flatMap((step) => (mine.includes(step.name) && step.sets === name && step.to !== undefined && values.includes(step.to) === (op === 'ne' || op === 'not_in') ? [{ name: step.name, to: step.to }] : []))
+  if (steps.length === 0) return undefined
+  return { field: name, steps, ...(mine.some((one) => HAS_NONE_BEFORE.has(one)) ? {} : { before: atomWith(`$old.${name}`, op, right) }) }
 }
 
 /** The names under their headings, those that have what is looked for in what they are called or in the grammar. */

@@ -7,8 +7,8 @@ import { Plus, X } from 'lucide-react'
 import { use, useId, useState } from 'react'
 import { t } from '../i18n'
 import { MeContext } from '../logic/actors'
-import { FROM, type Name, type Opened, type Other, type Way, atomWith, bareOf, beginWith, calledName, comparedIn, isSameWay, nameOf, nameTurned, namesRead, openedOf, otherNames, othersOf, saidName, valueOf, valueWords, wayTurned, wayWords, waysOf } from '../logic/condition'
-import { UNSAID, heldOf, taken } from '../logic/rule-edit'
+import { FROM, type Name, type Opened, type Other, type Way, atomWith, bareOf, beginWith, calledAlone, comparedIn, isSameWay, nameOf, nameTurned, namesRead, openedOf, otherNames, othersOf, saidName, valueOf, valueWords, wayTurned, wayWords, waysOf } from '../logic/condition'
+import { UNSAID, heldOf, sameTable, taken } from '../logic/rule-edit'
 import { type Place, besideOf, isObject, operand, plain } from '../logic/words'
 import { useNamed } from './actor'
 import { Several } from './choices'
@@ -119,12 +119,15 @@ interface OpenProps {
   place: Place
   /** Whether the actions of the line can read a name. */
   mayRead: (name: Name) => boolean
-  onChange: (node: unknown) => void
+  /** The line is about a change: the record is meant as it is and as it will be. */
+  isOfChange: boolean
+  /** `isTyped`: one more letter of a value. */
+  onChange: (node: unknown, isTyped?: boolean) => void
 }
 
-function OtherSide({ of: { name, way, other, right }, names, place, onChange }: { of: Opened } & Omit<OpenProps, 'node' | 'mayRead'>) {
+function OtherSide({ of: { name, way, other, right }, names, place, onChange }: { of: Opened } & Omit<OpenProps, 'node' | 'mayRead' | 'isOfChange'>) {
   const spot = valueOf(name, place)
-  const take = (value: unknown) => { onChange(atomWith(name.field, way.op, value)) }
+  const take = (value: unknown) => { onChange(atomWith(name.field, way.op, value), other !== 'values' && other !== 'name' && spot !== undefined && !['who', 'record', 'choice'].includes(spot.is)) }
   if (other === undefined) return null
   if (other === 'name') {
     const some = otherNames(name, way.op, names)
@@ -141,7 +144,8 @@ function OtherSide({ of: { name, way, other, right }, names, place, onChange }: 
 }
 
 /** The boxes of a comparison: its name, how it is compared, and what with. One that has no name yet has the first alone. */
-export function OpenCondition({ node, names, place, mayRead, onChange }: OpenProps) {
+export function OpenCondition({ node, names, place, mayRead, isOfChange, onChange }: OpenProps) {
+  const named = useNamed()
   const opened = openedOf(node, names, place)
   const compared = comparedIn(names, place)
   // (what stands on the other side has to be read by the actions of the line too)
@@ -149,7 +153,18 @@ export function OpenCondition({ node, names, place, mayRead, onChange }: OpenPro
   const said = (kind: Other): string => t(`box.other-${kind}`)
   const others = opened === undefined || opened.other === undefined ? [] : othersOf(opened.name, opened.way.op, beside, place)
   const ways: readonly Way[] = opened === undefined ? [] : waysOf(opened.name, beside, place)
+  /** The values there were, of which one alone was kept: they are back when several are asked for again. */
+  const [many, setMany] = useState<readonly unknown[]>([])
+  const turn = (way: Way) => {
+    if (opened === undefined) return
+    const held = Array.isArray(opened.right) ? (opened.right as unknown[]) : undefined
+    const isOfMany = held === undefined && many.length > 0 && sameTable(many[0], opened.right)
+    if (held !== undefined && held.length > 1) setMany(held)
+    onChange(wayTurned(isOfMany ? { ...opened, way: { op: 'in' }, right: many } : opened, way, beside, place))
+  }
+  const left = opened !== undefined && !Array.isArray(opened.right) && many.length > 1 && sameTable(many[0], opened.right) ? many.slice(1) : []
   return (
+    <>
     <div className="flex min-w-0 flex-wrap items-start gap-2 *:max-w-full">
       <NativeSelect
         data-compared
@@ -164,15 +179,15 @@ export function OpenCondition({ node, names, place, mayRead, onChange }: OpenPro
         {FROM.map((from) => {
           const some = compared.filter((name) => name.from === from)
           return some.length === 0 ? null : (
-            <NativeSelectOptGroup key={from} label={t(`read.from-${from}`)}>
-              {some.map((name) => <NativeSelectOption key={name.field} value={name.field} disabled={!mayRead(name)}>{calledName(place, name)}</NativeSelectOption>)}
+            <NativeSelectOptGroup key={from} label={t(from === 'record' && isOfChange ? 'read.from-both' : `read.from-${from}`)}>
+              {some.map((name) => <NativeSelectOption key={name.field} value={name.field} disabled={!mayRead(name)}>{calledAlone(place, name)}</NativeSelectOption>)}
             </NativeSelectOptGroup>
           )
         })}
       </NativeSelect>
       {opened !== undefined && (
         <>
-          <NativeSelect data-way aria-label={t('box.way')} value={String(ways.findIndex((way) => isSameWay(way, opened.way)))} onChange={(event) => { const way = ways[Number(event.target.value)]; if (way !== undefined) onChange(wayTurned(opened, way, beside, place)) }}>
+          <NativeSelect data-way aria-label={t('box.way')} value={String(ways.findIndex((way) => isSameWay(way, opened.way)))} onChange={(event) => { const way = ways[Number(event.target.value)]; if (way !== undefined) turn(way) }}>
             {ways.map((way, i) => <NativeSelectOption key={`${way.op} ${JSON.stringify(way.whole)}`} value={String(i)}>{wayWords(place, opened.name, way)}</NativeSelectOption>)}
           </NativeSelect>
           {others.length > 1 && (
@@ -184,5 +199,7 @@ export function OpenCondition({ node, names, place, mayRead, onChange }: OpenPro
         </>
       )}
     </div>
+    {left.length > 0 && opened !== undefined && <p className="text-xs text-muted-foreground">{t('box.one-value', { values: left.map((value) => plain(operand(place, place.ruled, value, besideOf(place, place.ruled, bareOf(opened.name.field))), (id) => named(id).text)).join(', ') })}</p>}
+    </>
   )
 }

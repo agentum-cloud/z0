@@ -529,6 +529,26 @@ func TestRuleCatalogueMatchesSaves(t *testing.T) {
 	}
 }
 
+// The rows of a Private resource read who asks and no record, so nothing of a record is listed; and each name that is, a save of its table takes.
+func TestThePageOfAPrivateResourceListsNoRecord(t *testing.T) {
+	t.Parallel()
+	cat := AppOf([]model.Resource{{Name: "secret_key", Plural: "secret_keys", Private: true, Writers: true, Fields: []model.Field{{Name: "label", Type: model.String}}}})
+	names := ruleNames(cat, cat.Resources["secret_key"])
+	seen := map[string]bool{}
+	for _, n := range names {
+		seen[n.Name] = true
+		if n.Places != nil || !strings.HasPrefix(n.Name, "$") {
+			t.Errorf("%s is of the record", n.Name)
+		}
+		if _, err := saved(CheckDecisionTable(cat, "secret_key", oneRow(deny, `{"field":"`+n.Name+`","eq":null}`))); err != nil {
+			t.Errorf("%s is listed and refused: %v", n.Name, err)
+		}
+	}
+	if !seen["$actor.id"] || !seen["$request.kind"] || seen["$request.writers"] {
+		t.Error(names)
+	}
+}
+
 func TestTableGrammarUsesDeclaredKinds(t *testing.T) {
 	t.Parallel()
 	var doc struct {

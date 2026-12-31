@@ -339,7 +339,8 @@ export function read(slot: Slot, held: Held | undefined): Read {
       return startOf(held) === undefined ? formOf('date') : { value: held }
     case 'time': {
       const date = new Date(held)
-      return Number.isNaN(date.getTime()) ? formOf('time') : { value: instant(date) }
+      // (an instant is of the years 1 to 9999, by the clock of the service)
+      return Number.isNaN(date.getTime()) || !/^(?!0000)\d{4}-/.test(date.toISOString()) ? formOf('time') : { value: instant(date) }
     }
     default:
       return { value: held }

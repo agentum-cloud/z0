@@ -32,6 +32,7 @@ import { fieldLabel, hasMember, isTold, member, spaced, textOf, words } from '..
 import type { Slot } from '../logic/form'
 import { useLoad } from '../logic/load'
 import { displayValue, nameOfRecord } from '../logic/names'
+import type { When } from '../logic/is-it-so'
 import { literalAt, sameTable } from '../logic/rule-edit'
 import { type EditRead, RULES, RULE_VERSIONS, editOfRule, readEdit } from '../logic/rule-read'
 import { CAME, HOWS, MAKERS, NO_ASKS, QUESTIONS, type Asks, type Said, type Table, type Tried, actionsIn, beginningOf, findsNone, givenIn, goesWithout, isNamedIn, isWhole, onRecord, questionsIn, saidIn, sendsOf, slotFor, tryOut, turned, wrongIn } from '../logic/trial'
@@ -74,7 +75,7 @@ function OfRule({ id }: { id: string }) {
 
 /** One table that is asked, and where its lines stand. */
 export interface Side {
-  readonly key: 'now' | 'mine'
+  readonly key: 'now' | 'mine' | When
   readonly title: string
   readonly table: unknown
   /** The version that has the lines that stand here; undefined for a change that is not saved. */

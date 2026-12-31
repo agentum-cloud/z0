@@ -7,8 +7,8 @@
 import { t } from '../i18n'
 import { type FieldProblem, canonicalJson, parseJson } from '../sdk'
 import { numberText } from './fields'
-import { type Held, faultOf, read, slotOf, valuesOf } from './form'
-import { OPPOSITE, type Phrase, type RowWords, type Spot, type TableWords, inputsIn, inputsOf, isObject, rowsIn, shape } from './words'
+import { type Held, decimalOf, faultOf, read, slotOf, valuesOf } from './form'
+import { NEUTRAL, OPPOSITE, type Phrase, type RowWords, type Spot, type TableWords, inputsIn, inputsOf, isObject, rowsIn, shape } from './words'
 
 const stepsOf = (at: string): readonly string[] => at.split('/').slice(1).map((step) => step.replaceAll('~1', '/').replaceAll('~0', '~'))
 
@@ -57,6 +57,8 @@ const SPAN = { h: 3_600_000, m: 60_000, s: 1000 } as const
 /** The milliseconds of a length of time of the grammar, `-72h`, without its sign. */
 const spanOf = (text: string): number => [...text.matchAll(/(\d+)([hms])/g)].reduce((sum, [, n, unit]) => sum + Number(n) * SPAN[unit as keyof typeof SPAN], 0)
 
+/** The largest whole number that a field of one holds. */
+const LONGEST = 2n ** 63n - 1n
 /** The texts that have a form of their own. */
 const FORMS: ReadonlySet<string> = new Set(['email', 'phone', 'url', 'domain', 'ip', 'cidr'])
 const slotFor = ({ is, type = '', scale }: Spot) => slotOf({ name: 'value', type: is === 'number' ? (type === 'int' ? 'int' : 'decimal') : is === 'date' || is === 'time' ? is : FORMS.has(type) ? type : 'string', ...(scale === undefined ? {} : { scale }) })
@@ -87,6 +89,10 @@ export function taken(spot: Spot, held: string, literal: unknown): { readonly va
   const slot = slotFor(spot)
   const fault = held === '' ? t('check.required') : faultOf(slot, held, first)
   if (fault !== undefined) return { fault }
+  if (slot.kind === 'int') {
+    const whole = BigInt(decimalOf(held, true)?.text ?? '0')
+    if (BigInt.asIntN(64, whole) !== whole) return { fault: whole < 0n ? t('check.too-small', { min: numberText(String(-LONGEST - 1n)) }) : t('check.too-large', { max: numberText(String(LONGEST)) }) }
+  }
   if (spot.is !== 'number') return { value: spot.is === 'text' && slot.field.type === 'string' ? held : read(slot, held).value }
   try {
     // (by its digits, whatever the type of the field is: a number of JavaScript would not hold them all)
@@ -204,8 +210,8 @@ export function partsOfLine(table: unknown, i: number): LineParts {
   const acts = all.flatMap((place) => {
     const node = literalAt(table, place)
     if (!isObject(node) || node['field'] !== ACTION || Object.keys(node).length !== 2) return []
-    const names = 'eq' in node ? [node['eq']] : Array.isArray(node['in']) ? (node['in'] as unknown[]) : []
-    return names.length > 0 && names.every((name) => typeof name === 'string') ? [{ at: place, names }] : []
+    const names = 'eq' in node ? [node['eq']] : Array.isArray(node['in']) ? (node['in'] as unknown[]) : [undefined]
+    return names.every((name) => typeof name === 'string') ? [{ at: place, names }] : []
   })
   const [one] = acts.length === 1 ? acts : []
   const conditions = all.filter((place) => place !== one?.at)
@@ -234,6 +240,30 @@ export function withoutBlanks(table: unknown, i: number): unknown {
   return blank === undefined ? table : withoutBlanks(takeAt(table, blank.at), i)
 }
 
+/** A condition with no group in it that has one member, which says what that one says. */
+function flat(node: unknown): unknown {
+  const group = groupIn(node)
+  if (group === undefined) return node
+  const [one, more] = group.of
+  return group.how !== 'none' && one !== undefined && more === undefined ? flat(one) : grouped(group.how, group.of.map(flat))
+}
+/** The table as its box leaves it, `before` being the one it began with: what stood there is there again where nothing came to it but what nobody has written, and a condition that stands alone has no group around it that was not there. */
+export function settled(table: unknown, before: unknown, i: number): unknown {
+  const at = `${rowAt(i)}/when`
+  const left = withoutBlanks(table, i)
+  const [now, was] = [literalAt(left, at), literalAt(before, at)]
+  if (sameTable(flat(now), flat(was))) return putAt(left, at, was)
+  const root = groupIn(now)
+  return root?.how === 'all' && root.of.length === 1 && groupIn(was)?.how !== 'all' ? putAt(left, at, root.of[0]) : left
+}
+
+/** Whether a line says who it is for, by itself or by what it counts. One that does not is for everybody who signs in. */
+export function saysWho(table: unknown, i: number): boolean {
+  const nodes = partsOfLine(table, i).conditions.map((at) => literalAt(table, at))
+  const inputs = inputsIn(table)
+  return /"\$actor\.|"\$request\.(?!(?:action|at)")/.test(JSON.stringify([nodes, inputsOf(inputs, nodes).map((name) => inputs.get(name))]))
+}
+
 // ---- The line itself
 
 /** The table with these actions for a line, in the place that names them; undefined is anything that can be done. */
@@ -245,10 +275,19 @@ export function withActions(table: unknown, i: number, names: readonly string[] 
   return putAt(table, acts.at, { field: ACTION, ...(one ? { eq: names[0] } : { in: names }) })
 }
 
-/** The table with a line that allows, or that refuses. A refusal has no list of fields, and lets no visitor in. */
-export function withEffect(table: unknown, i: number, effect: 'allow' | 'deny'): unknown {
+/**
+ * The table with a line that allows, or that refuses. A refusal has no list of fields, and lets no visitor in. `earlier` are the tables there were, the last first: a line that
+ * refuses since one of them, and is otherwise as it was, allows again just what it allowed there.
+ */
+export function withEffect(table: unknown, i: number, effect: 'allow' | 'deny', earlier: readonly unknown[] = []): unknown {
   const turned = putAt(table, `${rowAt(i)}/then/effect`, effect)
-  return effect === 'allow' ? turned : putAt(putAt(turned, `${rowAt(i)}/then/fields`, undefined), `${rowAt(i)}/anonymous`, undefined)
+  if (effect === 'deny') return putAt(putAt(turned, `${rowAt(i)}/then/fields`, undefined), `${rowAt(i)}/anonymous`, undefined)
+  const row = literalAt(table, rowAt(i))
+  for (const before of earlier) {
+    const k = rowsIn(before).findIndex((one) => isObject(row) && one['key'] === row['key'])
+    if (k >= 0 && literalAt(before, `${rowAt(k)}/then/effect`) === 'allow' && sameTable(literalAt(withEffect(before, k, 'deny'), rowAt(k)), row)) return putAt(table, rowAt(i), again(literalAt(before, rowAt(k))))
+  }
+  return turned
 }
 
 const FIELDS = 'fields'
@@ -259,11 +298,9 @@ export function withFields(table: unknown, i: number, names: readonly string[] |
   return names === undefined || outputs.some((one) => isObject(one) && one['name'] === FIELDS) ? next : insertAt(next, '/outputs', outputs.length, { name: FIELDS, type: 'list' })
 }
 
-/** (no vowel, so that nobody reads a word in it) */
-const LETTERS = 'bcdfghjkmnpqrstvwxz'
 /** A key that no line of the table has, and that says nothing. */
 function newKey(table: unknown): string {
-  const key = `line-${[...crypto.getRandomValues(new Uint8Array(6))].map((n) => LETTERS[n % LETTERS.length] ?? '').join('')}`
+  const key = `line-${[...crypto.getRandomValues(new Uint8Array(6))].map((n) => NEUTRAL[n % NEUTRAL.length] ?? '').join('')}`
   return rowsIn(table).some((row) => row['key'] === key) ? newKey(table) : key
 }
 /** The table with a line two times, and the key of the second, which stands behind the first. */
@@ -271,6 +308,14 @@ export function copyLine(table: unknown, i: number, title: string): { readonly t
   const key = newKey(table)
   return { key, table: insertAt(table, '/rows', i + 1, { ...(again(literalAt(table, rowAt(i))) as object), key, title }) }
 }
+
+/** The table with one more line, the last. It allows nothing: who it is for and what they do is still to be said, and it is not saved before. */
+export function newLine(table: unknown, title: string): { readonly table: unknown; readonly key: string } {
+  const key = newKey(table)
+  return { key, table: insertAt(table, '/rows', rowsIn(table).length, { key, title, when: { all: [{ field: ACTION, in: [] }, { field: '$actor.id', eq: UNSAID }] }, then: { effect: 'allow' } }) }
+}
+/** The keys of the lines of which something is still to be said. */
+export const unfinishedIn = (table: unknown): readonly string[] => rowsIn(table).filter((row) => isUnsaid(row['when'])).map((row) => String(row['key']))
 
 /** How deep a condition nests: 0 for a comparison. */
 export const levels = (node: unknown): number => {

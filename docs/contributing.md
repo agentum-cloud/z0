@@ -101,7 +101,7 @@ Then the other examples are used:
 4. `examples/ui-page`, a page of an application's own, which is built first from the packed packages.
 5. A shop on its first day, whose owner chooses who may use what, on a desk and on a phone (`TestARuleIsChosenInABrowser` of `contrib/ui`).
    In another one she changes the lines of a rule and their conditions by the keyboard, and the others may then what they say (`TestALineIsChangedInABrowser`).
-   What the pages offer for a line is also asked of the service, for every resource of the shop and of the ERP, without a browser (`TestWhatIsOfferedForALineIsSaved`).
+   What the pages offer for a line is also asked of the service, for every resource of the shop, of `examples/orders` and of the ERP, without a browser (`TestWhatIsOfferedForALineIsSaved`).
 6. What `z0 init` makes, in Chromium: the owner's first sign-in by the code of the inbox, an invoice, an invitation, and a second person who is refused.
 
 `TestAStrangerStartsAnApplication` of `cmd/z0` runs the three commands of [start.md](start.md) from the archives of the modules, with Docker. `bin/check` asks for it (`Z0_TEST_DOCKER=1`).

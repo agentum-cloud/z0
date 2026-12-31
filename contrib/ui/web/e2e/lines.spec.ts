@@ -104,7 +104,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     for (const name of ['Create', 'Edit', 'Delete']) await turn(page, 'What they do', name, false)
     await expect(hers).toContainText('somebody asks to read an invoice')
     await hers.getByRole('button', { name: /^Take this condition away: / }).press('Enter')
-    await expect(hers).toContainText('Always.')
+    await expect(hers).toContainText('Always, for everybody who signs in.')
     await hers.getByRole('button', { name: 'Add a condition' }).press('Enter')
     await expect(box(page)).toBeVisible()
     await expect(box(page).getByRole('combobox', { name: 'What is compared' })).toBeFocused()
@@ -114,7 +114,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(box(page)).toHaveCount(0)
     await expect(hers.getByRole('button', { name: 'Add a condition' })).toBeFocused()
     await page.keyboard.press('Enter')
-    await box(page).getByRole('textbox', { name: 'Find a name' }).fill('who it is')
+    await box(page).getByRole('textbox', { name: 'Find what it may read' }).fill('who it is')
     await box(page).getByRole('button', { name: /^Who it is/ }).press('Enter')
     await expect(box(page).getByRole('combobox', { name: 'How it is compared' })).toBeFocused()
     // it cannot be put in the line before it is finished, and the keyboard goes to what is missing
@@ -150,7 +150,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await turn(page, 'What they do', 'Approve', false)
     await expect(small).toContainText('Bob asks to read an invoice whose amount is 100 or less')
     await small.getByRole('button', { name: /^Change: its amount is 100 or less/ }).press('Enter')
-    await box(page).getByRole('button', { name: /^This or another one: its amount/ }).press('Enter')
+    await box(page).getByRole('button', { name: /^Or another: its amount/ }).press('Enter')
     await box(page).getByRole('combobox', { name: 'What is compared' }).selectOption({ label: 'Whether they are an owner' })
     await expect(box(page).getByRole('combobox', { name: 'How it is compared' }).locator('option:checked')).toHaveText('is an owner of the app')
     await box(page).getByRole('button', { name: 'Change 100, the amount' }).press('Enter')
@@ -164,6 +164,7 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(answer).toContainText('Not so here') // (the line is about Bob)
     await looksRight(page)
     await look(page, 'group')
+    await expect(answer.getByText('All of the conditions of this line')).toBeInViewport({ ratio: 1 })
     // the head and the foot stay in sight, wherever the box is scrolled to
     await expect(box(page).getByRole('heading', { name: 'When “Small ones” counts' })).toBeInViewport({ ratio: 1 })
     await expect(box(page).getByRole('button', { name: 'Put it in the line' })).toBeInViewport({ ratio: 1 })
@@ -216,6 +217,93 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     for (const who of [bob, cara, dave]) await who.context().close()
   })
 }
+
+test('Dave approves what is New: the page says that this never holds, and compares it before the change; then his request ends as the page answers', async ({ page, browser, watch }) => {
+  test.setTimeout(120_000)
+  watch.forgive(/40[03]|422/)
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await go(page, 'lan', '/decisions')
+  await expect(main(page)).toBeVisible()
+  const { Dave } = await people(page)
+  const isNew = { field: 'status', eq: 'new' }
+  const rule = await begin(page, 'invoice', [OWNERS, row('reads', 'Reads', 'allow', [asks('get', 'list')]), row('dave', 'Dave approves', 'allow', [is(Dave), asks('approve')])])
+  const invoice = (await call(page, 'POST', '/invoices', { customer: 'Carpenter', amount: '40.00', issued: '2026-12-01' })).body as { id: string; version: number }
+  const dave = await as(browser, 'dave')
+  const approves = async () => (await call(dave, 'POST', `/invoices/${invoice.id}/approve`, {}, invoice.version)).status
+  const answer = box(page).getByRole('region', { name: 'Is it so?' })
+  const ask = async () => {
+    await answer.getByRole('combobox', { name: 'Who', exact: true }).selectOption({ label: 'Somebody of the list “Accounts”' })
+    await answer.getByRole('combobox', { name: 'Their name' }).press('ArrowDown')
+    await take(page, 'Dave')
+    await answer.getByRole('combobox', { name: 'The record' }).selectOption(invoice.id)
+  }
+  const save = async () => {
+    await box(page).getByRole('button', { name: 'Put it in the line' }).press('Enter')
+    await main(page).getByRole('button', { name: 'Save as a new version' }).press('Enter')
+    await expect(page).toHaveURL(/\/app\/decision_versions\/[0-9a-f-]{36}$/)
+    await putInForce(page)
+  }
+
+  await go(page, 'lan', `/decision_versions/new?decision_id=${rule}`)
+  await choose(page, 'Dave approves')
+  await line(page, 'Dave approves').getByRole('button', { name: 'Add a condition' }).press('Enter')
+  await box(page).getByRole('combobox', { name: 'What is compared' }).selectOption('status')
+  await box(page).getByRole('combobox', { name: 'The value' }).selectOption({ label: 'New' })
+  await expect(box(page).getByRole('note')).toContainText('Approve makes the status Approved, and a line has to be so before and after it: this is never so.')
+  await ask()
+  await expect(answer).toContainText('So before the change, not after it')
+  await expect(box(page).locator('[data-so]')).toHaveText(['So before the change, not after it', 'So here', 'So before the change, not after it'])
+  await looksRight(page)
+  await look(page, 'never')
+  await save()
+  expect((await activeOf(page, rule)).rows.at(-1)?.['when']).toEqual({ all: [is(Dave), asks('approve'), isNew] })
+  expect(await approves()).toBe(403)
+
+  await go(page, 'lan', `/decision_versions/new?decision_id=${rule}`)
+  await choose(page, 'Dave approves')
+  await line(page, 'Dave approves').getByRole('button', { name: /^Change: its status is New/ }).press('Enter')
+  await box(page).getByRole('button', { name: 'Compare it before the change' }).press('Enter')
+  await expect(box(page).getByRole('note')).toHaveCount(0)
+  await expect(box(page)).toContainText('its status was New')
+  await ask()
+  await expect(box(page).locator('[data-so]')).toHaveText(['So here', 'So here', 'So here'])
+  await save()
+  expect(await approves()).toBe(200)
+  await dave.context().close()
+})
+
+test('a new line is for nobody until somebody is chosen, and lets in nobody else', async ({ page, browser, watch }) => {
+  test.setTimeout(120_000)
+  watch.forgive(/40[03]|422/)
+  for (const size of [{ width: 640, height: 400 }, { width: 1280, height: 800 }]) {
+    await page.setViewportSize(size)
+    const rule = await begin(page, 'invoice', [OWNERS])
+    const invoice = (await call(page, 'POST', '/invoices', { customer: 'Mason', amount: '40.00', issued: '2026-12-01' })).body as { id: string }
+    await go(page, 'lan', `/decision_versions/new?decision_id=${rule}`)
+    await choose(page, 'Owners')
+    await main(page).getByRole('button', { name: 'A new line' }).press('Enter')
+    await expect(box(page).getByRole('combobox', { name: 'What is compared' })).toBeFocused()
+    await looksRight(page)
+    await page.keyboard.press('Escape')
+    const fresh = line(page, 'New line')
+    await expect(fresh).toContainText('Nobody yet: this line is not finished')
+    await looksRight(page)
+    await look(page, 'new-line')
+    await turn(page, 'What they do', 'Open', true)
+    await expect(main(page).getByRole('button', { name: 'Save as a new version' })).toHaveAttribute('aria-disabled', 'true')
+    await fresh.getByRole('button', { name: 'Change: Nobody yet' }).press('Enter')
+    await box(page).getByRole('combobox', { name: 'The value', exact: true }).press('ArrowDown')
+    await take(page, 'Bob')
+    await box(page).getByRole('button', { name: 'Put it in the line' }).press('Enter')
+    await expect(fresh).toContainText('Bob asks to open an invoice')
+    await main(page).getByRole('button', { name: 'Save as a new version' }).press('Enter')
+    await expect(page).toHaveURL(/\/app\/decision_versions\/[0-9a-f-]{36}$/)
+    await putInForce(page)
+    const [bob, dave] = [await as(browser, 'bob'), await as(browser, 'dave')]
+    expect([(await call(bob, 'GET', `/invoices/${invoice.id}`)).status, (await call(dave, 'GET', `/invoices/${invoice.id}`)).status]).toEqual([200, 403])
+    for (const who of [bob, dave]) await who.context().close()
+  }
+})
 
 test('a field that a line leaves out is not seen and not changed, and the others are as they were', async ({ page, browser, watch }) => {
   test.setTimeout(120_000)

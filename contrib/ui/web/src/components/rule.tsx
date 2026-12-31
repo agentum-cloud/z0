@@ -13,9 +13,10 @@ import { manyOf, useCatalogue, useFieldsOf } from '../logic/catalogue'
 import { FactsContext, manyIn, oneOf } from '../logic/facts'
 import { changeOfFlow } from '../logic/flow-change'
 import { useFlowTerms } from '../logic/flow-read'
+import { look } from '../logic/looks'
 import { type TableChange, changeOf, idsOfChange, idsOfTable, isRenamed, notesOfChange, once, pairOf, pairOfRest } from '../logic/rule'
 import { type Pair, type Shown, isVague, shownOf } from '../logic/shown'
-import { type IdPart, type Note, type Part, type Phrase, type RowWords, type TableWords, type Terms, plain, tableWords } from '../logic/words'
+import { type IdPart, type Note, type Part, type Phrase, type RowWords, type TableWords, type Terms, isNeutral, plain, tableWords } from '../logic/words'
 import { Actors, Id, Named } from './actor'
 import { useComing } from './coming'
 import { Exactly } from './exact'
@@ -156,12 +157,12 @@ const intoSight = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: 'center' })
 }
 
-/** What a line is called: its title, with its key in small under it, which is what a program and the notes of a save know it by. `children` stand behind the title. */
+/** What a line is called: its title, with its key in small under it, which is what a program knows it by, where that says something and something else. `children` stand behind the title. */
 export const Called = ({ row, children }: { row: RowWords; children?: ReactNode }) => (
   <>
     <bdi>{row.title ?? row.name}</bdi>
     {children}
-    {row.title !== undefined && <span className="block text-xs font-normal text-muted-foreground">{row.name}</span>}
+    {row.title !== undefined && !isNeutral(row.key) && look(row.title).toLocaleLowerCase() !== look(row.name).toLocaleLowerCase() && <span className="block text-xs font-normal text-muted-foreground">{row.name}</span>}
   </>
 )
 

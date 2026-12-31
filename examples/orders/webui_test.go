@@ -216,6 +216,24 @@ func TestTheExampleInABrowser(t *testing.T) {
 	}, "readme-pictures", "orders-webkit", "orders")
 }
 
+// TestWhatIsOfferedForALineIsSaved: whatever the page offers for a line of a rule is taken by the save, for each resource of the example
+// (contrib/ui/web/e2e/offered.test.ts, vitest). It needs no browser, but the packages of web, so `bin/check --web-e2e` runs it.
+func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
+	t.Parallel()
+	if os.Getenv("Z0_WEB_E2E") == "" {
+		t.Skip("it needs the packages of web: it runs under bin/check --web-e2e")
+	}
+	srv := httptest.NewServer(newTrial(t, "1").app)
+	defer srv.Close()
+	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "e2e/offered.test.ts")
+	cmd.Dir = webDir
+	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL, "Z0_E2E_TOKEN=alice")
+	cmd.Stdout, cmd.Stderr = io.Writer(os.Stdout), os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // inABrowser runs one of the Playwright projects pictures, webkit and chromium, the last of which may be several, on the addresses app gives as
 // variables of the environment.
 func inABrowser(t *testing.T, app func(*testing.T) []string, pictures, webkit string, chromium ...string) {

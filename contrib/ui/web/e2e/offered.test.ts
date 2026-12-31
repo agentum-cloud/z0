@@ -8,9 +8,9 @@
 import { describe, expect, it } from 'vitest'
 import { type Json, generator } from '../src/__fixtures__/grammar'
 import { type Catalogue, type Readable, catalogueOf, fieldsOf, manyOf, readablesOf } from '../src/logic/catalogue'
-import { type Name, type Other, type Way, atomWith, beginWith, comparedIn, nameTurned, namesIn, namesRead, othersOf, valueOf, wayTurned, openedOf, waysOf, withoutRecord } from '../src/logic/condition'
+import { type Name, type Other, type Way, atomWith, beginWith, comparedIn, nameTurned, namesIn, namesRead, othersOf, valueOf, wayTurned, openedOf, waysOf } from '../src/logic/condition'
 import { WHOLE, questionOf, soOf } from '../src/logic/is-it-so'
-import { addCondition, copyCondition, copyLine, isUnsaid, levels, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, takeAt, taken, withActions, withEffect, withFields, withoutBlanks, wrapAt } from '../src/logic/rule-edit'
+import { addCondition, copyCondition, copyLine, isUnsaid, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, takeAt, taken, withActions, withEffect, withFields, withoutBlanks, wrapAt } from '../src/logic/rule-edit'
 import { spaced } from '../src/logic/fields'
 import { type Place, type Terms, placeIn } from '../src/logic/words'
 import { type PermissionAnswer, parseJson } from '../src/sdk'
@@ -36,9 +36,14 @@ interface Ruled {
   readonly actions: readonly string[]
   readonly place: Place
 }
-const INPUTS = (resource: string) => [{ name: 'n', value: { count: { resource, where: { field: 'id', eq: { ref: '$record.id' } } } } }, { name: 'makers', value: { values: { resource, field: 'created_by' } } }, { name: 'limit', value: 100 }]
+/** A text field of each resource, whose values are no ids. */
+const TEXTS = new Map<string, string>()
+const listOf = (name: string, resource: string, field: string | undefined) => (field === undefined ? [] : [{ name, value: { values: { resource, field } } }])
+const INPUTS = (resource: string) => [{ name: 'n', value: { count: { resource, where: { field: 'id', eq: { ref: '$record.id' } } } } }, ...listOf('makers', resource, 'created_by'), ...listOf('ids', resource, 'id'), ...listOf('texts', resource, TEXTS.get(resource)), { name: 'limit', value: 100 }]
 // (no rule counts the messages of the outbox)
 const tableOf = (resource: string, rows: readonly unknown[], isPrivate = resource === 'outbox_message'): unknown => parseJson(JSON.stringify({ hit: 'PRIORITY', inputs: isPrivate ? [] : INPUTS(resource), outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows }))
+/** Whether the rows of a resource read no record at all: then nothing of one is listed. */
+const readsNone = (readables: readonly Readable[]): boolean => readables.every(({ name }) => name.startsWith('$'))
 
 async function rulesOf(): Promise<readonly Ruled[]> {
   const compact = await got('/catalogue.json?view=compact')
@@ -51,9 +56,11 @@ async function rulesOf(): Promise<readonly Ruled[]> {
       const fields = fieldsOf(catalogue)
       const terms: Terms = { one: spaced(resource), oneOf: spaced, fieldsOf: (name) => (name === resource ? fields : []), many: (name) => manyOf(all, name), listOf: (name) => all.resources.get(name)?.path, acts: (name) => all.resources.get(name)?.actor === true }
       const readables: readonly Readable[] = readablesOf(await got(`/catalogue.json?view=rule&resource=${resource}`))
-      const table = tableOf(resource, [], !catalogue.ruled.has.has('get') || resource === 'outbox_message')
+      const text = fields.find(({ type, options, writeOnly }) => type === 'string' && options === undefined && writeOnly !== true)
+      if (text !== undefined) TEXTS.set(resource, text.name)
+      const table = tableOf(resource, [], readsNone(readables) || resource === 'outbox_message')
       const decision = decisions.get(resource) ?? String((await call('POST', '/decisions', { name: `rule-of-${resource}`, resource })).body['id'])
-      return { resource, decision, catalogue, names: catalogue.ruled.has.has('get') ? namesIn(readables, table, terms) : withoutRecord(namesIn(readables, table, terms)), actions: readables.find(({ name }) => name === '$request.action')?.among ?? [], place: placeIn(table, resource, terms) }
+      return { resource, decision, catalogue, names: namesIn(readables, table, terms), actions: readables.find(({ name }) => name === '$request.action')?.among ?? [], place: placeIn(table, resource, terms) }
     }),
   )
 }
@@ -100,8 +107,8 @@ const othersFor = ({ actions }: Ruled) => [{ key: 'refuses', when: { field: '$re
 describe.skipIf(url === '')('for every resource of the application', async () => {
   const rules = url === '' ? [] : await rulesOf()
   it.each(rules.map((one) => [one.resource, one] as const))('each comparison that is offered of %s is saved, and what a line cannot read is refused', { timeout: 120_000 }, async (_, of) => {
-    const { names, actions, decision, resource, catalogue } = of
-    const isPrivate = !catalogue.ruled.has.has('get') || resource === 'outbox_message'
+    const { names, actions, decision, resource } = of
+    const isPrivate = !names.some(({ from }) => from === 'record') || resource === 'outbox_message'
     const rows: { readonly name: Name; readonly when: unknown }[] = comparedIn(names, of.place).flatMap((name) => {
       return made(name, of).map((node) => {
         // (a line of an action that can read both sides)
@@ -125,7 +132,7 @@ describe.skipIf(url === '')('for every resource of the application', async () =>
     }
   })
 
-  it.each(rules.filter(({ catalogue }) => catalogue.ruled.fields.length > 0).map((one) => [one.resource, one] as const))('whatever is done to a line of %s one after the other is saved, with every list of fields', { timeout: 120_000 }, async (_, of) => {
+  it.each(rules.filter(({ names }) => names.some(({ from }) => from === 'record')).map((one) => [one.resource, one] as const))('whatever is done to a line of %s one after the other is saved, with every list of fields', { timeout: 120_000 }, async (_, of) => {
     const { names, actions, decision, resource, catalogue: { ruled: { fields } }, place } = of
     const readable = comparedIn(names, place).filter(({ refused }) => refused.length === 0)
     const every = withFields(tableOf(resource, [{ key: 'one', then: { effect: 'allow' } }, ...othersFor(of)]), 0, fields.slice(0, 64))
@@ -176,11 +183,14 @@ describe.skipIf(url === '' || tried === undefined)('what “Is it so?” says', 
     const fields = fieldsOf(catalogue)
     const record = (empty: boolean): Json => ({ id: ID, version: 1, created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-02T00:00:00Z', created_by: empty ? null : ID, updated_by: ID, created_kind: 'person', created_via: null, ...Object.fromEntries(fields.map((field) => [field.name, empty && field.required !== true && field.default === undefined ? null : Array.isArray(field.options) ? (field.options as unknown[])[0] : ({ decimal: '7.00', date: '2026-12-25', int: 7, time: '2026-12-25T07:00:00Z', bool: true }[field.type] ?? 'x')])) })
     const facts: Json = { '$actor.id': ID, '$actor.owner': false, '$actor.via': [], '$request.kind': 'person', '$request.token': 'session', '$request.scopes': [], '$request.amr': ['pwd'], '$request.auth_age': 60, '$request.anonymous': false, '$request.handler': '', '$request.approval_request': null, '$request.writers': [ID] }
+    /** What a patch writes, and what the step makes of the record: each value is another before than after. */
+    const sends: Readonly<Record<string, Json>> = { patch: { new: { amount: '600.00', customer: 'other' } } }
+    const EDGES = [{ field: 'status', eq: 'new' }, { field: 'status', eq: 'approved' }, { field: 'status', ne: 'new' }, { field: 'status', in: ['approved', 'cancelled'] }, { field: 'amount', gt: 500 }, { field: 'amount', lte: 100 }, { field: 'customer', eq: 'x' }, { field: 'customer', eq: 'other' }]
     /** Asks a table, and says of who asks and of the record what it reads and nothing else. */
     const ask = async (table: unknown, action: string, empty: boolean): Promise<PermissionAnswer | undefined> => {
       const [said, kept] = [new Set(['$actor.id']), new Set<string>()]
       for (let round = 0; round < 4; round++) {
-        const { status, body } = await call('POST', `/decisions/${decision}/evaluate`, { table, action, record: Object.fromEntries([...kept].map((name) => [name, record(empty)[name] ?? null])), facts: Object.fromEntries([...said].map((name) => [name, facts[name]])) })
+        const { status, body } = await call('POST', `/decisions/${decision}/evaluate`, { table, action, ...sends[action], record: Object.fromEntries([...kept].map((name) => [name, record(empty)[name] ?? null])), facts: Object.fromEntries([...said].map((name) => [name, facts[name]])) })
         if (status === 200) return body as unknown as PermissionAnswer
         if (body['code'] === 'undetermined') return undefined
         const missing = ((body['errors'] as { code: string; field: string }[] | undefined) ?? expect.fail(JSON.stringify(body))).filter(({ code }) => code === 'required').map(({ field }) => field)
@@ -189,30 +199,38 @@ describe.skipIf(url === '' || tried === undefined)('what “Is it so?” says', 
       }
       return expect.fail('the service asks for what it was told')
     }
-    const atoms = comparedIn(names, of.place).filter(({ refused }) => !refused.includes('approve') && !refused.includes('get')).flatMap((name) => made(name, of))
-    const seen = { yes: 0, no: 0, unknown: 0, hidden: 0 }
+    /** A condition held against one of the two records of a change alone: each bare name says which. */
+    const on = (node: unknown, slot: string): unknown => (Array.isArray(node) ? node.map((one) => on(one, slot)) : typeof node !== 'object' || node === null ? node : Object.fromEntries(Object.entries(node).map(([name, value]) => [name, name === 'field' && !String(value).startsWith('$') ? slot + String(value) : ['all', 'any', 'not'].includes(name) ? on(value, slot) : value])))
+    type Is = 'yes' | 'no' | 'unknown'
+    /** What the engine makes of a condition: a line of it alone that allows does so where it is so, and one that refuses does so too where it cannot be told. */
+    const truth = async (nodes: readonly unknown[], action: string, empty: boolean): Promise<Is> => {
+      const allows = await ask(tableOf(resource, [{ key: 'one', when: { all: [{ field: '$request.action', eq: action }, ...nodes] }, then: { effect: 'allow' } }]), action, empty)
+      if (allows?.effect === 'allow') return 'yes'
+      const refuses = await ask(tableOf(resource, [{ key: 'one', when: nodes.length === 1 ? nodes[0] : { all: nodes }, then: { effect: 'deny' } }, { key: 'all', then: { effect: 'allow' } }]), action, empty)
+      return refuses?.effect === 'allow' ? 'no' : 'unknown'
+    }
+    const atoms = comparedIn(names, of.place).filter(({ refused }) => refused.length === 0).flatMap((name) => made(name, of))
+    const seen = { yes: 0, no: 0, before: 0, after: 0, unknown: 0, hidden: 0 }
     for (let seed = 1; seed <= 60; seed++) {
       const { next, pick } = generator(seed)
-      const some = () => Array.from({ length: 1 + next(3) }, () => pick(atoms))
-      const when = { all: [{ field: '$request.action', in: ['get', 'approve'] }, pick(atoms), pick([() => ({ any: some() }), () => ({ not: { any: some() } }), () => ({ any: [{ all: some() }, pick(atoms)] })])()] }
+      const one = (): unknown => pick([() => pick(atoms), () => pick(EDGES)])()
+      const some = () => Array.from({ length: 1 + next(2) }, one)
+      const when = { all: [{ field: '$request.action', in: ['get', 'approve', 'patch'] }, one(), pick([() => ({ any: some() }), one, () => ({ any: [...some(), one()] })])()] }
       const table = tableOf(resource, [{ key: 'one', when, then: { effect: 'allow' } }])
-      const [action, empty] = [pick(['get', 'approve']), next(2) === 0]
+      const [action, empty] = [pick(['get', 'approve', 'patch', 'approve', 'patch']), next(2) === 0]
       const question = questionOf(table, 0, action, new Set()) ?? expect.fail('nothing to ask')
-      const so = soOf(question, await ask(question.table, action, empty))
-      for (const at of [WHOLE, '/rows/0/when/all/1', '/rows/0/when/all/2', '/rows/0/when/all/2/any/0', '/rows/0/when/all/2/not/any/0']) {
-        const node = at === WHOLE ? { all: when.all.slice(1) } : literalAt(table, at)
-        if (node === undefined) continue
-        const only = { field: '$request.action', eq: action }
-        const allows = await ask(tableOf(resource, [{ key: 'one', when: { all: [only, ...(at === WHOLE ? when.all.slice(1) : [node])] }, then: { effect: 'allow' } }]), action, empty)
-        // (a line that refuses does so where its condition is so, and where it cannot be told)
-        // (beside another line it nests two deep at most, and one that is deeper is held against the first alone)
-        const isDeep = levels(node) > 2
-        const refuses = isDeep ? undefined : await ask(tableOf(resource, [{ key: 'one', when: node, then: { effect: 'deny' } }, { key: 'all', then: { effect: 'allow' } }]), action, empty)
-        const is = allows?.effect === 'allow' ? ['yes'] : isDeep ? ['no', 'unknown'] : [refuses?.effect === 'allow' ? 'no' : 'unknown']
-        expect(so.get(at), `${action} ${JSON.stringify(node)} on ${empty ? 'an empty' : 'a full'} record`).toBeOneOf(is)
-        seen[so.get(at) ?? 'hidden']++
+      const { before, after } = question.tables
+      const so = soOf(question, { before: await ask(before, action, empty), ...(after === undefined ? {} : { after: await ask(after, action, empty) }) })
+      for (const at of [WHOLE, '/rows/0/when/all/1', '/rows/0/when/all/2', '/rows/0/when/all/2/any/0']) {
+        const nodes = at === WHOLE ? when.all.slice(1) : [literalAt(table, at)]
+        if (nodes.includes(undefined)) continue
+        const was = await truth(action === 'get' ? nodes : nodes.map((node) => on(node, '$old.')), action, empty)
+        const will = action === 'get' ? was : await truth(nodes.map((node) => on(node, '$new.')), action, empty)
+        const is = was === will ? was : was === 'yes' && will === 'no' ? 'before' : was === 'no' && will === 'yes' ? 'after' : 'unknown'
+        expect(so.get(at), `${action} ${JSON.stringify(nodes)} on ${empty ? 'an empty' : 'a full'} record`).toBe(is)
+        seen[is]++
       }
     }
-    expect(Math.min(seen.yes, seen.no, seen.unknown), JSON.stringify(seen)).toBeGreaterThan(10)
+    expect(Math.min(seen.yes, seen.no, seen.before, seen.after, seen.unknown), JSON.stringify(seen)).toBeGreaterThan(5)
   })
 })

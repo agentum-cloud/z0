@@ -25,15 +25,15 @@ import { timeText } from '../components/waits'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { who } from '../logic/actors'
-import { useReadables, useResource } from '../logic/catalogue'
+import { type ResourcePage, useReadables, useResource } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
-import { type Name, namesIn, withoutRecord } from '../logic/condition'
+import { type Name, namesIn } from '../logic/condition'
 import { PersonContext, type RuleDraft, keepRuleDraft, ruleDraftOf } from '../logic/drafts'
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { isTold, member, textOf } from '../logic/fields'
 import { displayProblem, unreachable, useLoad } from '../logic/load'
 import { idsOfTable, warningsOf } from '../logic/rule'
-import { type Found, addCondition, changedLines, foundIn, linesAt, literalAt, partsOfLine, putAt, rowAt, sameTable } from '../logic/rule-edit'
+import { type Found, addCondition, changedLines, foundIn, linesAt, literalAt, partsOfLine, putAt, rowAt, sameTable, settled, unfinishedIn } from '../logic/rule-edit'
 import { type EditRead, RULES, type RuleRead, inForceNow, mayEdit, readEdit, unreadOf } from '../logic/rule-read'
 import { STAYS, type Sent, isAgain, runnerOf } from '../logic/run'
 import { type RowWords, type TableWords, isObject, placesOf, plain, rowsIn, tableWords } from '../logic/words'
@@ -43,7 +43,7 @@ import { type Boxed, ConditionBox } from './condition-box'
 import { useLeave } from './expression'
 import { New } from './record-form'
 import { Loading, Page, Warnings, titleOfVersion } from './rule'
-import { type Changes, ChangingLine, Chosen, Opens } from './rule-line'
+import { type Changes, ChangingLine, Chosen, NewLine, Opens } from './rule-line'
 
 /** A new version of a rule: the rule that the address names, whose values are changed; with none, the form of a version. */
 export function RuleEdit(of: { plural: string; title: string; one: string }) {
@@ -167,7 +167,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const [notice, setNotice] = useState<FormNotice>()
   const [fault, setFault] = useState<string>()
   /** The line that was taken away last, until something else is done. */
-  const [gone, setGone] = useState<string>()
+  const [gone, setGone] = useState<{ readonly key: string; readonly name: string }>()
   /** What has the focus again when the box of the conditions is closed. */
   const pressed = useRef<Element | null>(null)
 
@@ -175,7 +175,8 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const dirty = !sameTable(base, now.table)
   /** Something was typed in the box: one that was only opened is no change. */
   const isTyped = typing !== undefined && typing.held !== typing.first
-  const isBoxed = box !== undefined && !sameTable(box.table, now.table)
+  const boxedAt = box === undefined ? -1 : rowsIn(now.table).findIndex((row) => row['key'] === box.line)
+  const isBoxed = box !== undefined && !sameTable(settled(box.table, now.table, boxedAt), now.table)
   const holds = dirty || isTyped || isBoxed
   /** Whether the storage of the tab has taken it, which it may refuse. */
   const keptRef = useRef(true)
@@ -214,7 +215,13 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   }, [])
 
   const terms = useTerms(resource, useMemo(() => [base], [base]))
-  const words = useMemo(() => (terms === undefined ? undefined : tableWords(now.table, resource, terms, placesOf(now.table))), [now.table, resource, terms])
+  const unfinished = useMemo(() => unfinishedIn(now.table), [now.table])
+  const words = useMemo(() => {
+    if (terms === undefined) return undefined
+    const all = tableWords(now.table, resource, terms, placesOf(now.table))
+    // (a line that is not finished says nothing yet)
+    return unfinished.length === 0 ? all : { ...all, rows: all.rows.map((row) => (unfinished.includes(row.key) ? { ...row, words: [t('line.nobody-yet')], notes: [] } : row)) }
+  }, [now.table, resource, terms, unfinished])
   const changed = useMemo(() => changedLines(base, now.table), [base, now.table])
   const others = useMemo(() => (other === undefined ? [] : [who(textOf(other.rule, 'updated_by'))]), [other])
   const ids = useMemo(() => [...others, ...(words === undefined ? [] : idsOfTable(words))], [others, words])
@@ -222,10 +229,9 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const page = useResource(resource)
   const readables = useReadables(resource)
   const names = useMemo(() => {
-    if (terms === undefined || readables === undefined || page === undefined || page === 'failed') return undefined
-    const all = readables === 'failed' ? NO_NAMES : namesIn(readables, box?.table ?? now.table, terms)
-    return page.ruled.has.has('get') ? all : withoutRecord(all)
-  }, [terms, readables, page, box, now.table])
+    if (terms === undefined || readables === undefined) return undefined
+    return readables === 'failed' ? NO_NAMES : namesIn(readables, box?.table ?? now.table, terms)
+  }, [terms, readables, box, now.table])
   const actions = useMemo(() => (readables === undefined || readables === 'failed' ? undefined : readables.find((one) => one.name === '$request.action')?.among) ?? NONE, [readables])
 
   /** The place that was changed last: a title that is typed is one change, however many letters it has. */
@@ -267,9 +273,21 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             go({ ...now, table })
             if (line !== undefined) window.location.hash = encodeURIComponent(line)
           },
-          onTake: (table, line) => {
+          earlier: [...past.map(({ table }) => table).toReversed(), base],
+          onTake: (table, key, line) => {
+            // (the line that stood behind it is the next, and never the first of all under the same hand)
+            const drawn = EFFECTS.flatMap((effect) => (words?.rows ?? []).filter((row) => row.effect === effect).map((row) => row.key))
+            const at = drawn.indexOf(key)
+            const next = drawn[at + 1] ?? drawn[at - 1]
             go({ ...now, table })
-            setGone(line)
+            setGone({ key, name: line })
+            if (next !== undefined) window.location.hash = encodeURIComponent(rowId(next))
+          },
+          onNew: (table, key) => {
+            go({ ...now, table })
+            window.location.hash = encodeURIComponent(rowId(key))
+            pressed.current = null
+            setBox({ line: key, table, at: partsOfLine(table, rowsIn(table).length - 1).conditions[0] })
           },
           onBox: (line, at) => {
             if (saving) return
@@ -280,8 +298,6 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             setBox({ line, table, at: at ?? partsOfLine(table, i).conditions.at(-1) })
           },
         }
-  const boxedAt = box === undefined ? -1 : rowsIn(now.table).findIndex((row) => row['key'] === box.line)
-
   /** What a refusal says of the table, at its place; undefined when it says nothing of what was sent. */
   const faultsIn = (problem: Problem): Extract<Checked, { state: 'bad' }> | undefined =>
     problem.errors === undefined || problem.errors.length === 0 || words === undefined ? undefined : { state: 'bad', ...foundIn(problem.errors, now.table, words) }
@@ -289,6 +305,10 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   /** The table that was asked about last: an answer about another one, for it was changed meanwhile, says nothing of this one. */
   const asking = useRef<unknown>(undefined)
   async function check() {
+    if (unfinished.length > 0) {
+      setChecked({ state: 'bad', rest: [], found: unfinished.map((line) => ({ detail: t('line.unfinished-what'), line })) })
+      return
+    }
     setChecked({ state: 'busy' })
     const table = now.table
     asking.current = table
@@ -364,6 +384,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const undo = () => {
     const [before] = past.slice(-1)
     if (before === undefined || saving) return
+    if (gone !== undefined) window.location.hash = encodeURIComponent(rowId(gone.key)) // (it is there again)
     setGone(undefined)
     setPast(past.slice(0, -1))
     setNow(before)
@@ -391,14 +412,14 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const why = useId()
   /** The line that is open, which the page of a trial leads back to. */
   const here = useSyncExternalStore(onHash, () => window.location.hash)
-  const maySave = dirty && other === undefined && !saving
+  const maySave = dirty && other === undefined && !saving && unfinished.length === 0
   const saying = notice ?? (seen ? undefined : opened)
   const versionName = (doc: Doc) => titleOfVersion(name, read.versions?.find(({ id }) => id === idOf(doc)))
   return (
     <Actors ids={ids}>
       <Page
         name={t('edit.title', { name })}
-        about={<p id={why}>{`${t('edit.from', { version: versionName(now.from) })} · ${t(!dirty ? 'edit.unchanged' : changed.size === 0 ? 'edit.changed-else' : 'edit.changed', { count: changed.size })}`}</p>}
+        about={<p id={why}>{`${t('edit.from', { version: versionName(now.from) })} · ${t(!dirty ? 'edit.unchanged' : changed.size === 0 ? 'edit.changed-else' : 'edit.changed', { count: changed.size })}${unfinished.length === 0 ? '' : ` · ${t('line.unfinished', { names: unfinished.map((key) => `“${nameOf(key)}”`).join(', ') })}`}`}</p>}
         buttons={
           <>
             {/* (one that does nothing now keeps its place, and is reached by the keyboard: beside it stands why) */}
@@ -459,7 +480,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
         ) : (
           <ChangingContext value={changing}>
             <div inert={saving} className="min-w-0">
-              <Lines words={words} table={now.table} base={base} changed={changed} checked={checked} typedAt={box === undefined ? typing?.at : rowAt(boxedAt)} onTitle={put} changes={changes} gone={gone} onUndo={undo} />
+              <Lines words={words} table={now.table} base={base} changed={changed} checked={checked} typedAt={box === undefined ? typing?.at : rowAt(boxedAt)} onTitle={put} changes={changes} gone={gone?.name} onUndo={undo} />
             </div>
           </ChangingContext>
         )}
@@ -473,6 +494,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             resource={resource}
             names={names}
             actions={actions}
+            operations={page === undefined || page === 'failed' ? NO_OPERATIONS : page.operations}
             control={controlOf(read.rule)}
             linesOf={(at) => linesAt(box.table, at).map(nameOf)}
             onChange={setBox}
@@ -496,6 +518,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
 
 const NONE: readonly string[] = []
 const NO_NAMES: readonly Name[] = []
+const NO_OPERATIONS: ResourcePage['operations'] = new Map()
 const controlOf = (rule: Doc): Control<WriteMethod> | undefined => {
   const control = rule._controls?.['evaluate']
   return control !== undefined && isWrite(control) ? control : undefined
@@ -656,7 +679,7 @@ function Lines({ words, table, base, changed, checked, typedAt, onTitle, changes
           <Card className="min-w-0 has-[>section:focus-visible]:ring-2 has-[>section:focus-visible]:ring-ring">
             <section ref={panel} data-chosen tabIndex={-1} aria-label={chosen === undefined ? t(words.otherwise === undefined ? 'edit.lines' : 'rule.rest-default') : (chosen.title ?? chosen.name)} className="outline-none">
               {chosen === undefined ? (
-                <CardContent className="text-sm">{words.otherwise !== undefined ? <ChangingLine of={words.otherwise} /> : <p>{t('line.none-left')}</p>}</CardContent>
+                <CardContent className="text-sm">{words.otherwise !== undefined ? <ChangingLine of={words.otherwise} /> : <><p className="pb-3">{t('line.none-left')}</p>{changes !== undefined && <NewLine changes={changes} table={table} />}</>}</CardContent>
               ) : (
                 <Chosen key={chosen.key} row={chosen} table={table} base={base} onTitle={onTitle} idle={idle} changes={changes} />
               )}

@@ -300,8 +300,8 @@ Choose a line. Under its name and its sentence stands what makes it up:
 - **What it does**: it allows, or it refuses. A refusal wins over every line that allows.
 - **What they do**: the actions, each a button that is on or off. "Anything" takes in every action there is, and each that the app gets later.
 - **Which fields**, of a line that allows: every field, or only those that are chosen. By that line nobody sees or changes a field that is left out.
-- **When**: its conditions, one under the other. A line without one says "Always".
-- **"Copy this line"** makes a second one behind it, with a key of its own. **"Take this line away"** asks nothing: "Undo" brings it back.
+- **When**: its conditions, one under the other. A line that says nobody is for everybody who signs in, and says so.
+- **"Copy this line"** makes a second one behind it, with a key of its own. **"A new line"** is for nobody yet and does nothing: nothing can be saved before you say both. **"Take this line away"** asks nothing: "Undo" brings it back.
 
 An action that the rule names in another place, as under a `not` or in a group, stands among the conditions and has no button.
 
@@ -311,9 +311,11 @@ An action that the rule names in another place, as under a `not` or in a group, 
 - In the middle stand the conditions. Each is a name, a comparison, and a value, several values or another name. A group says "All of these", "Any of these" or "None of these".
   A rule nests [two levels deep](policy-reference.md#what-is-refused-when-the-document-is-read), and one where the line lists fields, so what would go deeper is not offered. Beside an action or another condition "None of these" is too deep: say the opposite of each there.
 - What the page has no boxes for, as a formula, is shown as it is written. It stays as it is until you take it away.
-- On the right you choose who asks for what on which record, as in a trial (below). **"Is it so?"** then says of each condition and each group "So here", "Not so here" or "It cannot be told here". The service says it, in one answer.
+- On the right you choose who asks for what on which record, as in a trial (below). **"Is it so?"** then says of each condition and each group "So here", "Not so here" or "It cannot be told here". The service says it.
+  A change is judged on the record as it is and as it will be, so it may be "So before the change, not after it". A line that allows has to be so on both, and one that refuses does so where one of them fits.
+- So "Status is New" never holds for the step that makes it Approved. The page says so before you try it, and changes it to the status before the change. Where the line has actions with no record before, as to open or to create, give the step a line of its own.
 - Where a value may be empty, the box says what a comparison with it comes to.
-- "Put it in the line" leads back. Nothing is saved by it, and the box asks before what you changed in it goes.
+- "Undo" takes back what was changed in the box, one by one. "Put it in the line" leads back. Nothing is saved by it, and the box asks before what you changed in it goes.
 
 **A value is changed where it is read.** Press it in its condition: a number, a text, one of a closed list, a person, a record, a day, a time or a length of time. Enter takes what you give, and Esc leaves it.
 

@@ -6,9 +6,9 @@
 // a real service by e2e/offered.test.ts.
 import { describe, expect, it } from 'vitest'
 import { INPUTS, type Json, generator, isObject } from '../__fixtures__/grammar'
-import { canonicalJson, parseJson } from '../sdk'
+import { type PermissionAnswer, canonicalJson, parseJson } from '../sdk'
 import type { Readable } from './catalogue'
-import { type Name, atomWith, beginWith, calledName, comparedIn, emptiesIn, nameOf, nameTurned, namesIn, openedOf, othersOf, sectionsOf, valueOf, wayTurned, wayWords, waysOf } from './condition'
+import { type Name, atomWith, beginWith, calledName, comparedIn, emptiesIn, nameOf, nameTurned, namesIn, neverIn, openedOf, otherNames, othersOf, sectionsOf, valueOf, wayTurned, wayWords, waysOf } from './condition'
 import { spaced } from './fields'
 import { WHOLE, questionOf, soOf, unseenIn } from './is-it-so'
 import { isUnsaid, literalAt, piecesIn } from './rule-edit'
@@ -142,6 +142,32 @@ describe('what the box offers', () => {
   })
 })
 
+describe('a comparison that is never so', () => {
+  const steps = new Map([['approve', { id: 'a', name: 'approve', resource: 'invoice', path: '/x', fields: [], takes: [], sets: 'verdict', to: 'approve' }], ['choose', { id: 'c', name: 'choose', resource: 'invoice', path: '/x', fields: [], takes: [], sets: 'verdict' }]])
+  const never = (node: Json, actions: readonly string[], effect = 'allow') => {
+    const of = parseJson(JSON.stringify({ rows: [{ key: 'a', when: { all: [{ field: '$request.action', in: actions }, node] }, then: { effect } }] }))
+    return neverIn(literalAt(of, '/rows/0/when/all/1'), of, 0, ['get', 'approve', 'choose'], steps)
+  }
+  it('is told where a step writes the field that it compares, and only where that is certain', () => {
+    const was = { field: 'verdict', eq: 'reject' }
+    expect(never(was, ['approve'])).toEqual({ field: 'verdict', steps: [{ name: 'approve', to: 'approve' }], before: { field: '$old.verdict', eq: 'reject' } })
+    expect(never(was, ['get', 'approve'])).toEqual({ field: 'verdict', steps: [{ name: 'approve', to: 'approve' }] }) // (a read has no record before)
+    for (const node of [{ field: 'verdict', in: ['reject', 'later'] }, { field: 'verdict', ne: 'approve' }, { field: 'verdict', not_in: ['approve', 'x'] }, { not: { field: 'verdict', eq: 'approve' } }, { field: 'verdict', eq: null }]) expect(never(node, ['approve']), JSON.stringify(node)).toBeDefined()
+    for (const node of [{ field: 'verdict', eq: 'approve' }, { field: 'verdict', in: ['reject', 'approve'] }, { field: 'verdict', ne: 'reject' }, { field: '$old.verdict', eq: 'reject' }, { field: 'text', eq: 'x' }, { field: 'verdict', eq: { ref: '$old.verdict' } }, { any: [was] }]) expect(never(node, ['approve']), JSON.stringify(node)).toBeUndefined()
+    expect(never(was, ['choose'])).toBeUndefined() // (nobody knows what it writes)
+    expect(never(was, ['get'])).toBeUndefined()
+    expect(never(was, ['approve'], 'deny')).toBeUndefined() // (a line that refuses does so where one of the two records fits)
+  })
+})
+
+describe('what stands beside an id', () => {
+  const lists = [{ name: 'texts', value: { values: { resource: 'invoice', field: 'text' } } }, { name: 'ids', value: { values: { resource: 'invoice', field: 'customer_id' } } }, { name: 'own', value: { values: { resource: 'invoice', field: 'id' } } }, { name: 'people', value: { values: { resource: 'invoice', field: 'created_by' } } }]
+  const all = namesIn(READABLES, parseJson(JSON.stringify({ inputs: lists, rows: [] })), terms)
+  it.each(['id', 'customer_id', 'created_by'])('is a list of ids, or of who wrote records, and no list of texts: %s', (of) => {
+    expect(otherNames(nameOf(all, of) ?? expect.fail(of), 'in', all).map((one) => one.field)).toEqual(['$input.ids', '$input.own', '$input.people'])
+  })
+})
+
 type Tri = boolean | undefined
 /** A condition in the three values of the engine, each comparison by a draw that its opposite shares. */
 function judge(node: unknown, draw: (atom: string) => Tri): Tri {
@@ -153,6 +179,7 @@ function judge(node: unknown, draw: (atom: string) => Tri): Tri {
   const [first] = Object.entries(rest)
   const [op, right] = first ?? ['']
   if (of === '$request.at' && canonicalJson(right) === '{"now":"1h"}') return false
+  if (of === 'version' && canonicalJson(right) === '{"ref":"$old.version"}') return draw('isBefore')
   if (of === '$request.action') return true
   const turned = ['ne', 'gt', 'gte', 'not_in', 'lacks'].includes(op)
   const is = draw(canonicalJson([of, turned ? OPPOSITE[op] : op, right]))
@@ -160,27 +187,39 @@ function judge(node: unknown, draw: (atom: string) => Tri): Tri {
 }
 
 describe('whether each condition is so', () => {
-  it('is read from one answer: each by itself, so, not so, or not to be told, as the engine has it', () => {
+  it('is read from an answer for the record as it is and one for what a change leaves: each by itself, as the engine has it on both', () => {
     let seen = 0
+    const kinds = new Set<string>()
     for (let seed = 1; seed <= 400; seed++) {
       const { condition, next } = generator(seed)
       const when = { all: [{ field: '$request.action', in: ['get', 'approve'] }, condition(1), condition(1)] }
       const draws = new Map<string, Tri>()
-      const draw = (atom: string): Tri => { if (!draws.has(atom)) draws.set(atom, [true, false, undefined][next(3)]); return draws.get(atom) }
+      // (a bare name is another on each record; `isBefore`: the record that is there has the version that it had)
+      const drawOn = (side: 'before' | 'after') => (atom: string): Tri => { const mark = atom.startsWith('["$') ? atom : `${side} ${atom}`; if (atom === 'isBefore') return side === 'before'; if (!draws.has(mark)) draws.set(mark, [true, false, undefined][next(3)]); return draws.get(mark) }
       const of = table(when)
-      const question = questionOf(of, 0, 'approve', new Set()) ?? expect.fail('nothing to ask')
-      const [{ when: asked } = {}] = question.table['rows'] as { when?: { all: unknown[] } }[]
-      const failed = (asked?.all ?? []).flatMap((one, i) => (judge(one, draw) === true ? [] : [`/rows/0/when/all/${String(i)}`]))
-      expect(failed, 'one always fails, so that there is always a line that is near').toContain('/rows/0/when/all/1')
-      const so = soOf(question, { effect: 'deny', row: 'default', fields: [], near: { row: 'line', failed } })
+      const action = seed % 2 === 0 ? 'approve' : 'get'
+      const question = questionOf(of, 0, action, new Set()) ?? expect.fail('nothing to ask')
+      expect(Object.keys(question.tables)).toEqual(action === 'get' ? ['before'] : ['before', 'after'])
+      /** As the engine answers: of the first record on which the line fails, the one that is there and then the one that is left. */
+      const answer = (asked: Json | undefined): PermissionAnswer => {
+        const [{ when: { all } } = { when: { all: [] } }] = (asked?.['rows'] ?? []) as { when: { all: unknown[] } }[]
+        const on = (side: 'before' | 'after') => all.flatMap((one, i) => (judge(one, drawOn(side)) === true ? [] : [`/rows/0/when/all/${String(i)}`]))
+        const failed = on('before').length > 0 ? on('before') : on('after')
+        expect(failed, 'one always fails, so that there is always a line that is near').toContain('/rows/0/when/all/1')
+        return { effect: 'deny', row: 'default', fields: [], near: { row: 'line', failed } }
+      }
+      const so = soOf(question, { before: answer(question.tables.before), ...(action === 'get' ? {} : { after: answer(question.tables.after) }) })
       for (const at of [WHOLE, ...['/rows/0/when/all/1', '/rows/0/when/all/2'].flatMap((root) => piecesIn(literalAt(of, root), root).map((piece) => piece.at))]) {
         const node = at === WHOLE ? { all: when.all.slice(1) } : literalAt(of, at)
-        const is = judge(node, draw)
-        expect(so.get(at), `${JSON.stringify(node)} in ${JSON.stringify(when)}`).toBe(is === undefined ? 'unknown' : is ? 'yes' : 'no')
+        const [was, will] = [judge(node, drawOn('before')), action === 'get' ? judge(node, drawOn('before')) : judge(node, drawOn('after'))]
+        const is = was === will ? (was === undefined ? 'unknown' : was ? 'yes' : 'no') : was === undefined || will === undefined ? 'unknown' : was ? 'before' : 'after'
+        expect(so.get(at), `${JSON.stringify(node)} in ${JSON.stringify(when)}`).toBe(is)
+        kinds.add(is)
         seen++
       }
     }
     expect(seen).toBeGreaterThan(1200)
+    expect(kinds.size).toBe(5)
   })
 
   it('asks nothing of what is still to be said, nor of what may not be seen, and the rest all the same', () => {
@@ -191,14 +230,21 @@ describe('whether each condition is so', () => {
     const mark = unseenIn(first, of, `/rows/0/when/all/${String(hides.is)}`) ?? expect.fail('no mark')
     const again = questionOf(of, 0, 'get', new Set([mark])) ?? expect.fail('nothing to ask')
     expect(again.asked.map(({ at }) => at).toSorted()).toEqual(['/rows/0/when/all/1/any/0', '/rows/0/when/all/2'])
-    const so = soOf(again, { effect: 'deny', row: 'default', fields: [], near: { row: 'line', failed: [] } })
+    const so = soOf(again, { before: { effect: 'deny', row: 'default', fields: [], near: { row: 'line', failed: [] } } })
     expect([so.get('/rows/0/when/all/1'), so.get('/rows/0/when/all/1/any/1'), so.get('/rows/0/when/all/2')]).toEqual(['hidden', 'hidden', 'yes'])
     expect(questionOf(table({ field: '$request.action', eq: 'get' }), 0, 'get', new Set())).toBeUndefined()
   })
 
+  it('says of a change that writes nothing what it says of the one record there is, and nothing before both answers are there', () => {
+    const question = questionOf(table({ field: 'text', eq: 'x' }), 0, 'approve', new Set()) ?? expect.fail('nothing to ask')
+    const near = { effect: 'deny', row: 'default', fields: [], near: { row: 'line', failed: ['/rows/0/when/all/1', '/rows/0/when/all/3'] } } as const
+    expect(soOf(question, { before: near }).size).toBe(0)
+    expect(soOf(question, { before: near, after: { effect: 'allow', row: 'line', fields: [] } }).get(WHOLE)).toBe('yes')
+  })
+
   it('takes the inputs along that the conditions read, and no other', () => {
     const of = table({ field: '$input.n', gt: 1 })
-    const { table: asked } = questionOf(of, 0, 'get', new Set()) ?? expect.fail('nothing to ask')
-    expect((asked['inputs'] as { name: string }[]).map((one) => one.name)).toEqual(['n'])
+    const { tables } = questionOf(of, 0, 'get', new Set()) ?? expect.fail('nothing to ask')
+    expect(tables.before?.['inputs']).toMatchObject([{ name: 'n' }])
   })
 })

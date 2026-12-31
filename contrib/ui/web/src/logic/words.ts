@@ -955,6 +955,11 @@ function notesOf(place: Place, said: Phrase): readonly Note[] {
   return [...notes.values()]
 }
 
+/** The letters of a key that the page makes: no vowel, so that nobody reads a word in it. */
+export const NEUTRAL = 'bcdfghjkmnpqrstvwxz'
+/** A key that the page made says nothing to anybody. */
+export const isNeutral = (key: string): boolean => new RegExp(`^line-[${NEUTRAL}]{6}$`).test(key)
+
 /** One row of a rule in words, with what the inputs are that it calls by their names. */
 function rowWords(row: Json, place: Place, resource: string | undefined, closed: Closed): RowWords {
   const { key, title: called, when, then, anonymous, ...others } = row
@@ -972,7 +977,7 @@ function rowWords(row: Json, place: Place, resource: string | undefined, closed:
     ...(Object.keys(more).length > 0 ? raw(more) : []),
     ...(Object.keys(rest).length > 0 ? raw(rest) : []),
   ]
-  return { key: text, name: words(text.replaceAll('-', '_')), ...(title === undefined || title === '' ? {} : { title: reveal(title) }), effect, words: sentences, notes: notesOf(place, sentences) }
+  return { key: text, name: isNeutral(text) ? t('rule.no-name') : words(text.replaceAll('-', '_')), ...(title === undefined || title === '' ? {} : { title: reveal(title) }), effect, words: sentences, notes: notesOf(place, sentences) }
 }
 
 /** The values that each output of a table can have, of those that have a closed list. */
@@ -986,7 +991,8 @@ export function tableWords(table: unknown, resource: string | undefined, terms: 
   const given = resource === undefined ? outputsWords(place, table, closed) : undefined
   const rows = rowsIn(table).map((row) => rowWords(row, place, resource, closed))
   // (two rows whose names are the same words have their keys behind them)
-  const apart = rows.map((row) => (rows.some((one) => one !== row && one.name === row.name) ? { ...row, name: `${row.name} (${row.key})` } : row))
+  const isAlike = (one: RowWords, row: RowWords) => one !== row && one.name === row.name && (!isNeutral(row.key) || (one.title === undefined && row.title === undefined))
+  const apart = rows.map((row) => (rows.some((one) => isAlike(one, row)) ? { ...row, name: `${row.name} (${row.key})` } : row))
   return { rows: apart, ...given, rest: isObject(table) ? [] : [raw(table)] }
 }
 

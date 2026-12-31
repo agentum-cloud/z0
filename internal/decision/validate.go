@@ -168,9 +168,6 @@ func checkPrivate(f *faults, t Table, tp string) {
 	if t.Inputs != nil {
 		f.add(tp+"/inputs", FaultKindMismatch, "the table of %s, a Private resource, reads nothing: no input", t.Resource)
 	}
-	principal := func(name string) bool {
-		return (strings.HasPrefix(name, "$actor.") || strings.HasPrefix(name, "$request.")) && name != "$request.writers"
-	}
 	for j, r := range t.Rows {
 		rp := fmt.Sprintf("%s/rows/%d", tp, j)
 		if len(r.Then.Fields) > 0 {
@@ -185,13 +182,13 @@ func checkPrivate(f *faults, t Table, tp string) {
 		}
 		var bad []string
 		c.Atoms(func(a *condition.Node) {
-			if !principal(a.Field) {
+			if !ofRequest(a.Field) {
 				bad = append(bad, a.Field)
 			}
 		})
 		c.EachValue(func(v *condition.Value) {
 			switch {
-			case v.Kind == condition.Ref && !principal(v.RefText()):
+			case v.Kind == condition.Ref && !ofRequest(v.RefText()):
 				bad = append(bad, v.RefText())
 			case v.Kind == condition.Aggregate || v.Kind == condition.Values || v.Kind == condition.Path:
 				bad = append(bad, v.Fn)
@@ -201,6 +198,11 @@ func checkPrivate(f *faults, t Table, tp string) {
 			f.add(rp+"/when", FaultKindMismatch, "the table of %s, a Private resource, reads the principal and the request alone, not %s", t.Resource, strings.Join(slices.Compact(bad), ", "))
 		}
 	}
+}
+
+// ofRequest says name is of the principal or of the request, and of no record: all that a row of a Private resource reads.
+func ofRequest(name string) bool {
+	return (strings.HasPrefix(name, "$actor.") || strings.HasPrefix(name, "$request.")) && name != "$request.writers"
 }
 
 // refuseDate refuses the function date in a table: a flow's when, end, criteria and until take it, a permission table

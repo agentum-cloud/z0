@@ -11,6 +11,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -242,6 +243,72 @@ func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestWhatTheCatalogueListsIsSaved: for every resource of the ERP and of its sign-in, each name that `view=rule` lists, in each of its places, is read by a line that a
+// save takes, for an action that is not among those it says cannot.
+func TestWhatTheCatalogueListsIsSaved(t *testing.T) {
+	t.Parallel()
+	w := erptest.New(t)
+	places := map[string]string{"bare": "", "old": "$old.", "new": "$new."}
+	decisions := map[any]any{}
+	for _, d := range w.Items(w.Owner(), "/decisions?limit=200") {
+		decisions[d["resource"]] = d["id"]
+	}
+	list := func(v any) (out []string) {
+		for _, one := range v.([]any) {
+			out = append(out, one.(string))
+		}
+		return out
+	}
+	seen := 0
+	for _, r := range w.Get(w.Owner(), "/catalogue.json?view=compact")["resources"].([]any) {
+		resource, _ := r.(map[string]any)["name"].(string)
+		if r.(map[string]any)["rule"] == nil {
+			continue
+		}
+		names := w.Get(w.Owner(), "/catalogue.json?view=rule&resource="+resource)["names"].([]any)
+		var actions []string
+		for _, n := range names {
+			if n := n.(map[string]any); n["name"] == "$request.action" {
+				actions = list(n["enum"])
+			}
+		}
+		var rows []string
+		for _, n := range names {
+			n := n.(map[string]any)
+			at := []string{"bare"}
+			if n["places"] != nil {
+				at = list(n["places"])
+			}
+			for _, place := range at {
+				var no []string
+				if refused, _ := n["refused"].(map[string]any); refused[place] != nil {
+					no = list(refused[place])
+				}
+				i := slices.IndexFunc(actions, func(a string) bool { return !slices.Contains(no, a) })
+				if i < 0 {
+					t.Errorf("%s: %s is listed %s and no action reads it", resource, n["name"], place)
+					continue
+				}
+				rows = append(rows, fmt.Sprintf(`{"key":"row-%d","when":{"all":[{"field":"$request.action","eq":%q},{"field":%q,"eq":null}]},"then":{"effect":"allow"}}`, len(rows), actions[i], places[place]+n["name"].(string)))
+			}
+		}
+		id := decisions[resource]
+		if id == nil {
+			id = w.Make(w.Owner(), "/decisions", fmt.Sprintf(`{"name":"rule-of-%s","resource":%q}`, resource, resource))
+		}
+		for some := range slices.Chunk(rows, 30) {
+			body := fmt.Sprintf(`{"dry_run":true,"operations":[{"resource":"decision_versions","op":"create","body":{"decision_id":%q,"table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[%s]}}}]}`, id, strings.Join(some, ","))
+			if code, out, _ := w.Do(w.Owner(), "POST", "/batch", body); code != http.StatusOK {
+				t.Errorf("%s: %d %v", resource, code, out["errors"])
+			}
+			seen += len(some)
+		}
+	}
+	if seen < 1000 {
+		t.Errorf("only %d names were asked for", seen)
 	}
 }
 

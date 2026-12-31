@@ -35,12 +35,13 @@ import { useHypermedia } from '../logic/client'
 import { FactsContext, allOf, choiceOfRule, oneOf, ruleName, titleOfRule } from '../logic/facts'
 import { clip, isTold, member, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
+import { reveal } from '../logic/looks'
 import { nameOfTable } from '../logic/people'
 import { type Version, type Warning, waitingOf, warningsOf } from '../logic/rule'
 import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, editOfRule, holderOf, mayEdit, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
-import { type Phrase, joined, phrase } from '../logic/words'
+import { type Phrase, isNeutral, joined, phrase, rowsIn } from '../logic/words'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
 import { Results, TableReview } from './expression'
 import { Gone } from './Record'
@@ -243,17 +244,23 @@ const Written = ({ version }: { version: Doc }) => (
   </>
 )
 
-const rowNames = (keys: readonly string[]): Phrase => joined(keys.map((key): Phrase => [{ kind: 'input', text: words(key.replaceAll('-', '_')), name: key }]), 'or')
+const rowNames = (keys: readonly string[], called: (key: string) => string): Phrase => joined(keys.map((key): Phrase => [{ kind: 'input', text: called(key), name: key }]), 'or')
+/** What a line is called by its key, for a note of the save: by its title, where it has one. */
+const calledIn = (table: unknown) => (key: string): string => {
+  const title = textOf(rowsIn(table).find((row) => row['key'] === key) ?? {}, 'title')
+  return title !== '' ? reveal(title) : isNeutral(key) ? t('rule.no-name') : words(key.replaceAll('-', '_'))
+}
 
 /** Why a line opens nothing: "“Small” opens nothing: “A person decides” refuses it." */
-function whyIdle({ row = '', idle: { denied, allowed } = { denied: [], allowed: [] } }: Warning): Phrase {
-  const places = { row: rowNames([row]), denied: rowNames(denied), allowed: rowNames(allowed) }
+function whyIdle({ row = '', idle: { denied, allowed } = { denied: [], allowed: [] } }: Warning, called: (key: string) => string): Phrase {
+  const places = { row: rowNames([row], called), denied: rowNames(denied, called), allowed: rowNames(allowed, called) }
   if (denied.length > 0) return allowed.length > 0 ? phrase('rule.idle-both', places) : phrase('rule.idle-refused', places)
   return allowed.length > 0 ? phrase('rule.idle-allowed', places) : phrase('rule.idle-never', places)
 }
 
 /** The lines that allow something and open nothing, each with the lines that are why: whoever wrote one has to know before it is put in force. */
-export function Idle({ all }: { all: readonly Warning[] }) {
+export function Idle({ all, table }: { all: readonly Warning[]; table: unknown }) {
+  const called = calledIn(table)
   return (
     <Alert role="note">
       <CircleAlert aria-hidden="true" />
@@ -262,7 +269,7 @@ export function Idle({ all }: { all: readonly Warning[] }) {
         <ul className="flex flex-col gap-1">
           {all.map((one) => (
             <li key={one.row}>
-              {whyIdle(one).map((part, i) =>
+              {whyIdle(one, called).map((part, i) =>
                 typeof part === 'string' ? part : part.kind !== 'input' ? part.text : (
                   <a key={`${part.name} ${String(i)}`} href={`#${encodeURIComponent(rowId(part.name))}`} className="inline-block py-0.5 font-medium underline underline-offset-4">
                     <bdi>{`“${part.text}”`}</bdi>
@@ -286,13 +293,13 @@ export function Warnings({ version, only }: { version: object; /** The lines tha
   const idle = found.filter((one) => one.idle !== undefined)
   return (
     <>
-      {only !== 'rest' && idle.length > 0 && <Idle all={idle} />}
-      {only !== 'idle' && <Notes all={found.filter((one) => one.idle === undefined)} />}
+      {only !== 'rest' && idle.length > 0 && <Idle all={idle} table={member(version, 'table')} />}
+      {only !== 'idle' && <Notes all={found.filter((one) => one.idle === undefined)} table={member(version, 'table')} />}
     </>
   )
 }
 
-function Notes({ all }: { all: readonly Warning[] }) {
+function Notes({ all, table }: { all: readonly Warning[]; table: unknown }) {
   if (all.length === 0) return null
   return (
     <Collapsible className="flex flex-col items-start gap-2 text-sm">
@@ -309,7 +316,7 @@ function Notes({ all }: { all: readonly Warning[] }) {
             <li key={`${row ?? ''} ${detail}`} className="wrap-anywhere">
               {row !== undefined && (
                 <a href={`#${encodeURIComponent(rowId(row))}`} className="mr-2 inline-block py-0.5 font-medium underline underline-offset-4">
-                  <bdi>{words(row.replaceAll('-', '_'))}</bdi>
+                  <bdi>{calledIn(table)(row)}</bdi>
                 </a>
               )}
               <bdi className="text-muted-foreground">{detail}</bdi>

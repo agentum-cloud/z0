@@ -16,12 +16,12 @@ import { Input } from '../components/ui/input'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import type { ResourcePage } from '../logic/catalogue'
-import { type Name, calledName, namesRead } from '../logic/condition'
+import { type Name, type Never, calledName, isChange, namesRead, neverIn } from '../logic/condition'
 import { textOfValue } from '../logic/exact'
 import { textOf, words as wordsOf } from '../logic/fields'
 import type { Warning } from '../logic/rule'
-import { copyLine, isTooDeep, literalAt, mayNest, partsOfLine, rowAt, spotsOf, stillSaid, takeAt, withActions, withEffect, withFields } from '../logic/rule-edit'
-import { type RowWords, type Terms, actionWords, fieldWord, inputsIn, inputsOf, placeIn, placesOf, plain, rowsIn, sentence } from '../logic/words'
+import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, newLine, partsOfLine, putAt, rowAt, saysWho, spotsOf, stillSaid, takeAt, withActions, withEffect, withFields } from '../logic/rule-edit'
+import { type Place, type RowWords, type Terms, actionWords, besideOf, fieldWord, inputsIn, inputsOf, operand, placeIn, placesOf, plain, rowsIn, sentence } from '../logic/words'
 import { Idle } from './rule'
 
 export function Opens({ label, children }: { label: string; children: ReactNode }) {
@@ -45,12 +45,16 @@ export interface Changes {
   readonly page: ResourcePage
   /** What a line may read; undefined where that could not be read, and then no condition is written. */
   readonly names: readonly Name[] | undefined
+  /** The tables there were, the last first: a line that is turned back has again what the turn took. */
+  readonly earlier: readonly unknown[]
   /** The actions that a line may name. */
   readonly actions: readonly string[]
   /** Another table; `line` is the one that is chosen then. */
   readonly onTable: (table: unknown, line?: string) => void
-  /** The line is taken away: its name. */
-  readonly onTake: (table: unknown, name: string) => void
+  /** The line is taken away: its key and its name. */
+  readonly onTake: (table: unknown, key: string, name: string) => void
+  /** One more line, whose box is opened. */
+  readonly onNew: (table: unknown, key: string) => void
   /** The box of the conditions of a line, by its key, at one of them; with none, a new one is begun. */
   readonly onBox: (line: string, at: string | undefined) => void
 }
@@ -102,7 +106,7 @@ export function Chosen({ row, table, base, onTitle, idle, changes }: ChosenProps
         </CardTitle>
       </CardHeader>
       <CardContent className="flex min-w-0 flex-col gap-5 pt-4 text-sm">
-        {idle !== undefined && <Idle all={[idle]} />}
+        {idle !== undefined && <Idle all={[idle]} table={table} />}
         <div className="flex flex-col gap-1">
           <label htmlFor={id} className="font-medium">
             {t('edit.line-title')}
@@ -171,14 +175,15 @@ function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
   const { conditions } = partsOfLine(table, i)
   const name = row.title ?? row.name
   const isDeep = isTooDeep(table, i)
+  const isNew = isUnsaid(literalAt(table, `${rowAt(i)}/when`))
   return (
     <>
       <Does {...props} />
       <Actions {...props} />
       <Fields {...props} />
-      <When changes={props.changes} table={table} line={row.key} conditions={conditions} />
+      <When {...props} line={row.key} conditions={conditions} />
       <div className="flex min-w-0 flex-wrap items-center gap-2 border-t pt-4">
-        {!isDeep && (
+        {!isDeep && !isNew && (
           <Button
             type="button"
             variant="outline"
@@ -194,7 +199,8 @@ function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
             {t('line.copy')}
           </Button>
         )}
-        <Button type="button" variant="outline" size="sm" onClick={() => { onTake(takeAt(table, rowAt(i)), name) }}>
+        <NewLine changes={props.changes} table={table} />
+        <Button type="button" variant="outline" size="sm" onClick={(event) => { if (event.detail < 2) onTake(takeAt(table, rowAt(i)), row.key, name) }}>
           <Trash2 aria-hidden="true" />
           {t('line.take')}
         </Button>
@@ -203,12 +209,59 @@ function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
   )
 }
 
-function Does({ changes: { onTable }, table, i }: PartProps) {
+/** One more line, which allows nothing until it is said who it is for and what they do. */
+export const NewLine = ({ changes: { onNew }, table }: Pick<PartProps, 'changes' | 'table'>) => (
+  <Button
+    type="button"
+    variant="outline"
+    size="sm"
+    onClick={() => {
+      const line = newLine(table, t('line.new-title'))
+      onNew(line.table, line.key)
+    }}
+  >
+    <Plus aria-hidden="true" />
+    {t('line.new')}
+  </Button>
+)
+
+/** Whether one of the actions of a line changes a record: what is read of it is then meant as it is and as it will be. */
+export const isOfChange = (table: unknown, i: number, actions: readonly string[]): boolean => (partsOfLine(table, i).acts?.names ?? actions).some(isChange)
+
+/** That a line which says nobody is for all who sign in: said wherever its conditions stand, for a rule is opened to everybody by one press too many. */
+export function Everybody({ table, i }: { table: unknown; i: number }) {
+  if (saysWho(table, i)) return null
+  const deny = literalAt(table, `${rowAt(i)}/then/effect`) === 'deny'
+  const isAlways = partsOfLine(table, i).conditions.length === 0
+  const everybody = t(deny ? 'line.everybody-deny' : literalAt(table, `${rowAt(i)}/anonymous`) === true ? 'line.everybody-too' : 'line.everybody')
+  return <p className="font-medium">{isAlways ? t('line.always', { who: everybody }) : `${capital(everybody)}.`}</p>
+}
+
+/** Why a condition is so for nobody who takes a step of this line, and the way to say what was meant. */
+export function NeverSo({ never, place, onBefore }: { never: Never | undefined; place: Place; onBefore: (node: unknown) => void }) {
+  if (never === undefined) return null
+  const { field, steps, before } = never
+  const value = (to: string) => plain(operand(place, place.ruled, to, besideOf(place, place.ruled, field)))
+  return (
+    <div role="note" className="flex min-w-0 flex-col items-start gap-2 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 wrap-anywhere">
+      {steps.map(({ name, to }) => <p key={name}>{t('line.never', { action: calledAction(name), field: fieldWord(place.terms.fieldsOf(place.ruled), field), value: value(to) })}</p>)}
+      {before === undefined ? (
+        <p>{t('line.own-line', { action: steps.map(({ name }) => calledAction(name)).join(', ') })}</p>
+      ) : (
+        <Button type="button" variant="outline" size="sm" className="bg-background" onClick={() => { onBefore(before) }}>
+          {t('line.compare-before')}
+        </Button>
+      )}
+    </div>
+  )
+}
+
+function Does({ changes: { onTable, earlier }, table, i }: PartProps) {
   const effect = literalAt(table, `${rowAt(i)}/then/effect`)
   const loses = effect === 'allow' && (literalAt(table, `${rowAt(i)}/then/fields`) !== undefined || literalAt(table, `${rowAt(i)}/anonymous`) !== undefined)
   return (
     <Part title={t('line.does')}>
-      <Choices label={t('line.does')} value={String(effect)} onPick={(next) => { if (next === 'allow' || next === 'deny') onTable(withEffect(table, i, next)) }} choices={['allow', 'deny'].map((value) => ({ value, label: t(`line.${value}`) }))} />
+      <Choices label={t('line.does')} value={String(effect)} onPick={(next) => { if (next === 'allow' || next === 'deny') onTable(withEffect(table, i, next, earlier)) }} choices={['allow', 'deny'].map((value) => ({ value, label: t(`line.${value}`) }))} />
       <Small>
         {t(`line.${String(effect)}-what`)}
         {loses && ` ${t('line.deny-loses')}`}
@@ -248,6 +301,7 @@ function Actions({ changes: { actions, names, page, onTable, terms, resource }, 
           else onTable(some(on ? [...chosen, value] : chosen.filter((name) => name !== value)))
         }}
       />
+      {acts?.names.length === 0 && <p>{t('line.choose-actions')}</p>}
       {acts === undefined && <Small>{t(steps.length === 0 ? 'line.anything-what' : 'line.anything-steps', { steps: steps.map(calledAction).join(', ') })}</Small>}
       {chosen.length === 1 && <Small id={`${id}-last`}>{t('line.last-action')}</Small>}
       {kept.length > 0 && <Small id={`${id}-cannot`}>{t('line.cannot-read', { names: kept.map((one) => `“${calledName(place, one)}”`).join(', ') })}</Small>}
@@ -263,12 +317,14 @@ const inOrder = (names: readonly string[]): readonly string[] => names.toSorted(
 /** (no action has this name: theirs have no space) */
 const ANY = 'any thing'
 
+const NO_FIELDS: readonly string[] = []
 /** The most fields that a line may list. */
 const MOST_FIELDS = 64
 
-function Fields({ changes: { page, onTable }, table, i }: PartProps) {
+function Fields({ changes: { page, names, onTable }, table, i }: PartProps) {
   const id = useId()
-  const every = page.ruled.fields
+  // (a line of a resource whose records nobody may read has none to give)
+  const every = names?.some(({ from }) => from === 'record') === true ? page.ruled.fields : NO_FIELDS
   const given = literalAt(table, `${rowAt(i)}/then/fields`)
   const isListed = Array.isArray(given)
   if (literalAt(table, `${rowAt(i)}/then/effect`) !== 'allow' || every.length === 0 || (given !== undefined && !isListed)) return null
@@ -302,20 +358,22 @@ function Fields({ changes: { page, onTable }, table, i }: PartProps) {
 }
 
 /** The conditions of the line, one under the other, each with the ways to change it. */
-function When({ changes: { resource, terms, names, onTable, onBox }, table, line, conditions }: Omit<PartProps, 'i'> & { line: string } & { conditions: readonly string[] }) {
+function When({ changes: { resource, terms, names, page, actions, onTable, onBox }, table, i, line, conditions }: PartProps & { line: string } & { conditions: readonly string[] }) {
   const place = useMemo(() => placeIn(table, resource, terms, placesOf(table)), [table, resource, terms])
   const called = useNamed()
   return (
     <Part title={t('line.when')}>
-      {conditions.length === 0 ? (
-        <p>{t('line.always')}</p>
-      ) : (
+      <Everybody table={table} i={i} />
+      {conditions.length > 0 && (
         <ul aria-label={t('line.when')} className="flex flex-col gap-2">
           {conditions.map((at) => {
-            const of = sentence(place, literalAt(table, at))
+            const node = literalAt(table, at)
+            const isOpen = isUnsaid(node)
+            const of = isOpen ? [t('line.nobody')] : sentence(place, node)
             const said = plain(of, (id) => called(id).text)
             return (
-              <li key={at} className="flex min-w-0 flex-wrap items-center justify-between gap-2 rounded-md border px-3 py-2">
+              <li key={at} className="flex min-w-0 flex-col gap-2 rounded-md border px-3 py-2">
+              <div className="flex min-w-0 flex-wrap items-center justify-between gap-2">
                 <div className="min-w-40 flex-1 leading-7 wrap-anywhere">
                   <Line of={of} />
                 </div>
@@ -326,10 +384,14 @@ function When({ changes: { resource, terms, names, onTable, onBox }, table, line
                       {t('line.change')}
                     </Button>
                   )}
-                  <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`${t('line.take-condition')}: ${said}`} onClick={() => { onTable(takeAt(table, at)) }}>
-                    <Trash2 aria-hidden="true" />
-                  </Button>
+                  {!isOpen && (
+                    <Button type="button" variant="ghost" size="icon" className="size-8" aria-label={`${t('line.take-condition')}: ${said}`} onClick={(event) => { if (event.detail < 2) onTable(takeAt(table, at)) }}>
+                      <Trash2 aria-hidden="true" />
+                    </Button>
+                  )}
                 </div>
+              </div>
+              <NeverSo never={neverIn(node, table, i, actions, page.operations)} place={place} onBefore={(before) => { onTable(putAt(table, at, before)) }} />
               </li>
             )
           })}

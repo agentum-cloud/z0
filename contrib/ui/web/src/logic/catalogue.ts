@@ -84,9 +84,8 @@ function operationOf(row: Readonly<Record<string, unknown>>): Operation {
 /** What every answer shows of a record, whatever a line gives. */
 const ALWAYS: ReadonlySet<string> = new Set(['id', 'version', 'created_at', 'updated_at', 'created_kind', 'created_via'])
 
-/** The names a condition may have, and those of the forms, where a file is and no secret; none of a resource that nobody reads. (The kind of what only a count reads, who wrote a record, is a list.) */
+/** The names a condition may have, and those of the forms, where a file is and no secret. (The kind of what only a count reads, who wrote a record, is a list.) */
 function maskedIn(page: unknown, operations: readonly Operation[]): readonly string[] {
-  if (!operations.some(({ name }) => name === 'get')) return []
   const read = listOf(listOf(page, 'resources')[0], 'fields').filter((field) => !text(field['kind']).startsWith('[]')).map((field) => text(field['name']))
   const typed = operations.filter(({ name }) => name === 'create' || name === 'update' || name === 'patch').flatMap(({ fields }) => fields.filter(({ writeOnly }) => writeOnly !== true).map(({ name }) => name))
   const all = new Set([...read, ...typed].filter((name) => !ALWAYS.has(name)))

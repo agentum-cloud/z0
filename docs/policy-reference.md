@@ -216,7 +216,8 @@ Changing the order or the keys alone changes no answer.
 Its `scope` is always `visible`. A failed scan gives `flows: null`. A short list gives no assurance about hidden work. A ready-made rule also replaces the whole table.
 
 `GET /catalogue.json?view=rule&resource=invoice` gives what a row may read. The page of the resource and the compact view have its address in `rule`.
-Its `names` have one entry for each field of the record and for each name of the actor and the request, as `$actor.id`:
+Its `names` have one entry for each field of the record and for each name of the actor and the request, as `$actor.id`.
+Of a [private table](schema.md#private-resources) of a module they have the second alone, and not `$request.writers`: its rows read no record. An entry has:
 
 - `kind`, whether it can be `empty`, the closed values in `enum` where there are any, and in `cmps` the comparisons it takes.
 - `places`, of a field: `bare` (`amount`), `old` (`$old.amount`) and `new` (`$new.amount`). `empty` is said of `bare`. The other two are empty wherever there is no record before or after.
