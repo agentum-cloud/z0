@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { type ReactNode, use, useMemo } from 'react'
+import { useComing } from '../components/coming'
 import { Link } from '../components/link'
 import { Button } from '../components/ui/button'
 import { timeText } from '../components/waits'
@@ -53,6 +54,7 @@ function EffectiveRule({ id }: { id: string }) {
   const path = `/decision_versions/${id}`
   const facts = use(FactsContext)
   const loaded = useLoad(path, readVersion)
+  useComing(loaded.state === 'loading')
   const of = loaded.state === 'ready' ? loaded.data.of : undefined
   const number = of?.versions?.find((version) => version.id === id)?.number
   const title = of === undefined ? t('review.rule') : titleOfRule(of.rule, facts)
@@ -190,7 +192,9 @@ function Touched({ report, resource }: { report: object; resource: string | unde
   const ids = useMemo(() => all.filter((row) => row['who'] === 'named').map((row) => who(textOf(row, 'actor'))), [all])
   const label = useNames(ids)
   const withFields = useMemo(() => (resource !== undefined && all.some((row) => items(row, wire.fields).length > 0) ? [resource] : NONE), [all, resource])
-  const labelled = useFieldsOf(withFields)?.get(resource ?? '') ?? NONE
+  const fieldsIn = useFieldsOf(withFields)
+  const labelled = fieldsIn?.get(resource ?? '') ?? NONE
+  useComing(fieldsIn === undefined || ids.some((id) => label(id).state === 'pending'))
   if (!Array.isArray(member(report, 'touched')) || textOf(report, wire.verdict) === 'unknown') return <p>{t('review.unchecked')}</p>
   const isNamed = all.some((row) => row['who'] === 'named')
   const lines = new Map<string, Line>()

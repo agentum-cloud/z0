@@ -17,6 +17,7 @@ import { type TableChange, changeOf, idsOfChange, idsOfTable, isRenamed, notesOf
 import { type Pair, type Shown, isVague, shownOf } from '../logic/shown'
 import { type IdPart, type Note, type Part, type Phrase, type RowWords, type TableWords, type Terms, plain, tableWords } from '../logic/words'
 import { Actors, Id, Named } from './actor'
+import { useComing } from './coming'
 import { Exactly } from './exact'
 import { ValueOf } from './rule-value'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
@@ -247,6 +248,7 @@ export function Rule({ table, resource }: { table: unknown; resource: string | u
   const terms = useTerms(resource, useMemo(() => [table], [table]))
   const words = useMemo(() => (terms === undefined ? undefined : tableWords(table, resource, terms)), [table, resource, terms])
   const ids = useMemo(() => (words === undefined ? NONE : idsOfTable(words)), [words])
+  useComing(words === undefined)
   if (words === undefined) return <Bars />
   return (
     <Actors ids={ids}>

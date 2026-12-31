@@ -6,6 +6,7 @@
 import { UserCheck } from 'lucide-react'
 import { type ReactNode, use, useMemo, useState } from 'react'
 import { t } from '../i18n'
+import { cn } from '../lib/cn'
 import { type Action, actionsOf } from '../logic/actions'
 import { MeContext } from '../logic/actors'
 import { type Asked, REQUESTS, askAction, askedOf, createOf, isFor, isOpen, labelOfWaiting, waitsOf } from '../logic/approvals'
@@ -15,6 +16,7 @@ import { useLoad } from '../logic/load'
 import type { changeOfVersion } from '../logic/rule-read'
 import { type Target, runnerOf } from '../logic/run'
 import { type Approvable, type Control, type Doc, type Hypermedia, type WriteMethod, isWrite, link } from '../sdk'
+import { COMING, useIsComing } from './coming'
 import { Link } from './link'
 import { Alert, AlertDescription, AlertTitle } from './ui/alert'
 import { Button } from './ui/button'
@@ -41,11 +43,13 @@ function AskButton({ target, waits, body, create, again }: Omit<OneProps, 'act'>
   const { press } = runnerOf(useHypermedia())
   const [now] = useState(() => Date.now())
   const action = askAction(waits, { create, doc: target.doc, body, then: again, now })
+  const isComing = useIsComing()
   return (
     <Button
-      className="h-auto min-h-9 max-w-full whitespace-normal"
+      className={cn('h-auto min-h-9 max-w-full whitespace-normal', COMING)}
+      aria-disabled={isComing}
       onClick={(event) => {
-        if (event.detail < 2) press(target, action, event.currentTarget)
+        if (event.detail < 2 && !isComing) press(target, action, event.currentTarget)
       }}
     >
       <bdi>{action.asks ? t('action.asks', { action: action.label }) : action.label}</bdi>
@@ -67,6 +71,7 @@ const Said = ({ title, children }: { title: string; children: ReactNode }) => (
 /** A request that is open: that it waits, or the button that does it, once the record offers it to whoever cites the request. */
 function Requested({ target, waits, act, asked }: OneProps & { asked: Asked }) {
   const { press } = runnerOf(useHypermedia())
+  const isComing = useIsComing()
   const cited = useLoad(`${link(target.doc, 'self') ?? ''}#${asked.id}`, readCited)
   const control = cited.state === 'ready' ? cited.data._controls?.[waits.name] : undefined
   const see = (
@@ -95,8 +100,10 @@ function Requested({ target, waits, act, asked }: OneProps & { asked: Asked }) {
       </p>
       {action !== undefined && (
         <Button
+          aria-disabled={isComing}
+          className={COMING}
           onClick={(event) => {
-            if (event.detail < 2) press({ ...target, doc }, action, event.currentTarget)
+            if (event.detail < 2 && !isComing) press({ ...target, doc }, action, event.currentTarget)
           }}
         >
           <bdi>{t('action.asks', { action: action.label })}</bdi>

@@ -14,6 +14,7 @@ import { partsOf } from '../logic/people'
 import { readInForce } from '../logic/rule-read'
 import { type Step, type Whole, staysOpen, useTemplates } from '../logic/templates'
 import { joined, plain } from '../logic/words'
+import { useComing } from './coming'
 import { Link } from './link'
 import { Alert, AlertDescription } from './ui/alert'
 
@@ -31,6 +32,7 @@ export function PartsApart({ resource }: { resource: string }) {
   const page = useResource(resource)
   const isDecided = page !== undefined && page !== 'failed' && page.ruled.steps.length > 0
   const catalogue = useCatalogue(isDecided)
+  useComing(page === undefined || (isDecided && catalogue === undefined))
   const names = useMemo(() => {
     const others = catalogue === undefined || catalogue === 'failed' ? undefined : namingOthers(catalogue)
     return others === undefined ? [] : allOf(facts).flatMap((one) => (one.resource !== resource && others.has(one.resource) ? [one.resource] : []))
@@ -41,6 +43,7 @@ export function PartsApart({ resource }: { resource: string }) {
 function Parts({ names, resource }: { names: readonly string[]; resource: string }) {
   const pages = useResources(names)
   const rules = useLoad('/decisions#in-force', readInForce)
+  useComing(pages === undefined || rules.state === 'loading')
   if (pages === undefined || rules.state === 'loading') return null
   return [...pages].filter(([, { ruled }]) => ruled.parts.includes(resource)).map(([name]) => (
     <Part key={name} resource={resource} name={name} known={rules.state === 'ready'} active={rules.state === 'ready' && rules.data.has(name)} version={rules.state === 'ready' ? rules.data.get(name) : undefined} />
@@ -50,6 +53,7 @@ function Parts({ names, resource }: { names: readonly string[]; resource: string
 function Part({ name, resource, known, active, version }: { name: string; resource: string; known: boolean; active: boolean; version: object | undefined }) {
   const facts = use(FactsContext)
   const view = useTemplates(name)
+  useComing(view.state === 'loading')
   if (view.state !== 'ready') return null
   return view.data.parts.filter((one) => one.whole === resource && one.changes_after !== undefined).map((whole) => {
     const state = !known ? 'unsure' : active ? partsOf(whole, member(version ?? {}, 'table'), member(version ?? {}, 'template')) : 'closed'

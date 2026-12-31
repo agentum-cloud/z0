@@ -8,6 +8,7 @@ import { useFlowTerms } from '../logic/flow-read'
 import { type StepWords, flowWords } from '../logic/flow-words'
 import { idsOfNotes } from '../logic/rule'
 import { Actors } from './actor'
+import { useComing } from './coming'
 import { Notes, Sentence } from './rule'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Skeleton } from './ui/skeleton'
@@ -44,6 +45,7 @@ export function Flow({ definition }: { definition: unknown }) {
   const terms = useFlowTerms(useMemo(() => [definition], [definition]))
   const words = useMemo(() => (terms === undefined ? undefined : flowWords(definition, terms)), [definition, terms])
   const ids = useMemo(() => (words === undefined ? [] : idsOfNotes([...words.notes, ...words.steps.flatMap((step) => [step, ...step.steps]).flatMap(({ notes }) => notes)])), [words])
+  useComing(words === undefined)
   if (words === undefined) return <Skeleton className="h-44 w-full rounded-xl" />
   return (
     <Actors ids={ids}>

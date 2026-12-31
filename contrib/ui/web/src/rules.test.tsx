@@ -146,6 +146,12 @@ const heading = (name: string | RegExp) => screen.findByRole('heading', { level:
 const part = async (title: string | RegExp) => (await screen.findByRole('heading', { level: 2, name: title })).closest<HTMLElement>('[data-slot="card"], section') ?? document.body
 const names = (within_: HTMLElement) => within(within_).getAllByRole('term').map((term) => term.textContent)
 const main = () => document.querySelector('[data-home]')?.textContent ?? ''
+/** Presses the button that waits for all that is said before it. */
+const pressOnceReady = async (name: string) => {
+  const ready = await screen.findByRole('button', { name })
+  await waitFor(() => { expect(ready.getAttribute('aria-disabled')).toBe('false') })
+  fireEvent.click(ready)
+}
 const agree = async (name: string | RegExp, role = 'alertdialog') => {
   const box = await screen.findByRole(role)
   const yes = within(box).getByRole('button', { name })
@@ -508,7 +514,7 @@ describe('a version', () => {
     await screen.findByText(/original\. Before: never\. Now: maybe/)
     expect(screen.getByText('Nobody else who signs in is touched.')).toBeTruthy()
     expect(screen.getByText('The effect on modules could not be checked.')).toBeTruthy()
-    fireEvent.click(await screen.findByRole('button', { name: 'Put in force…' }))
+    await pressOnceReady('Put in force…')
     await screen.findByRole('alertdialog')
     revision = 'changed'
     await agree('Put in force')
@@ -521,7 +527,7 @@ describe('a version', () => {
 
   it('is put in force after the difference was shown, with the version of the rule that was read', async () => {
     const { writes } = open(`/decision_versions/${THIRD}`, { rule: rule({ _controls: { activate } }), versions: VERSIONS, write: () => ({ body: { ...rule({ version: 8, active_version_id: THIRD }), _links: { self: { href: `/decisions/${RULE}` } }, _fields: [] } }) })
-    fireEvent.click(await screen.findByRole('button', { name: 'Put in force…' }))
+    await pressOnceReady('Put in force…')
     const box = await screen.findByRole('alertdialog')
     expect(box.textContent).toContain('Put “Quote, version 3” in force?')
     await waitFor(() => { expect(box.textContent).toContain('is above 15') })
@@ -532,7 +538,7 @@ describe('a version', () => {
 
   it('that is older than the one in force is gone back to', async () => {
     open(`/decision_versions/${FIRST}`, { rule: rule({ _controls: { activate } }), versions: VERSIONS })
-    fireEvent.click(await screen.findByRole('button', { name: 'Go back to this…' }))
+    await pressOnceReady('Go back to this…')
     expect((await screen.findByRole('alertdialog')).textContent).toContain('Go back to “Quote, version 1”?')
   })
 
@@ -1096,17 +1102,21 @@ describe('what this person is not told is not nothing', () => {
     }
   })
 
-  it('the question before a version is put in force takes no yes until what would change is there', async () => {
+  it('a version is not asked to be put in force until what would change is there, and the question has it', async () => {
     let give: () => void = () => undefined
     const asked = new Promise<undefined>((settle) => { give = () => { settle(undefined) } })
     // (the names of the fields, which the words are made with, are on their way)
     const answers = (a: Asked) => (a.path === '/catalogue.json' ? asked.then(() => ({ body: CATALOGUE })) : undefined)
     open(`/decision_versions/${THIRD}`, { rule: rule({ _controls: { activate } }), versions: VERSIONS, answers })
-    fireEvent.click(await screen.findByRole('button', { name: 'Put in force…' }))
-    const yes = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Put in force' })
-    await new Promise((settle) => { setTimeout(settle, 800) }) // (longer than a dialog waits to be read)
-    expect(yes.getAttribute('aria-disabled')).toBe('true')
+    const button = await screen.findByRole('button', { name: 'Put in force…' })
+    await new Promise((settle) => { setTimeout(settle, 300) }) // (no time makes up for what has not come)
+    expect(button.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(button)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
     give()
+    await waitFor(() => { expect(button.getAttribute('aria-disabled')).toBe('false') })
+    fireEvent.click(button)
+    const yes = within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Put in force' })
     await waitFor(() => { expect(yes.getAttribute('aria-disabled')).toBe('false') })
     expect(screen.getByRole('alertdialog').textContent).toContain('is above 15')
   })

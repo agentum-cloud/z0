@@ -6,9 +6,10 @@
 // pages are these too, with its steps where a rule has its lines.
 import { FlowReview, Replacement } from './version-review'
 import { ChevronRight, CircleAlert, FileClock, Pencil } from 'lucide-react'
-import { type ReactNode, use, useMemo, useSyncExternalStore } from 'react'
+import { Fragment, type ReactNode, use, useMemo, useSyncExternalStore } from 'react'
 import { RecordActions } from '../components/actions'
 import { Actors, Maker } from '../components/actor'
+import { Arriving, Behind, COMING, useComing, useIsComing } from '../components/coming'
 import { Link } from '../components/link'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { Rows } from '../components/rows'
@@ -491,8 +492,7 @@ function Activation({ version, of, holder, name, again, current }: { current?: (
   const rule = useKnown(of.rule)
   const { own, closed, shut } = use(FactsContext)
   const id = textOf(version, 'id')
-  const pending = of.active === undefined && holder.resource === 'decision' && isTold(version, holder.holds)
-  const comparison = useDifference(pending ? { resource: ruled(of.rule), before: undefined, after: member(version, holder.holds) } : undefined)
+  const isComing = useIsComing()
   if (rule === undefined) return null
   if (textOf(rule, 'active_version_id') === id) {
     const list = own.find(({ resource }) => resource === ruled(rule))
@@ -524,9 +524,10 @@ function Activation({ version, of, holder, name, again, current }: { current?: (
     return (
       <div>
         <Button
-          disabled={pending && comparison === undefined}
+          aria-disabled={isComing}
+          className={COMING}
           onClick={(event) => {
-            if (event.detail < 2) runner.press(target, act(control), event.currentTarget)
+            if (event.detail < 2 && !isComing) runner.press(target, act(control), event.currentTarget)
           }}
         >
           {t('action.asks', { action: t(back ? 'rule.go-back' : 'rule.activate') })}
@@ -541,6 +542,7 @@ function Activation({ version, of, holder, name, again, current }: { current?: (
 /** What the version would change, under how much that is. */
 function Changes(change: RuleChange) {
   const of = useDifference(change)
+  useComing(of === undefined || of.shown.state === 'pending')
   return (
     <Card>
       <CardHeader>
@@ -553,7 +555,22 @@ function Changes(change: RuleChange) {
   )
 }
 
-function WholeVersion({ version: first, of, holder, title, again }: { version: Doc; of: RuleRead | undefined; holder: Holder; title: string; again: () => void }) {
+interface VersionProps {
+  readonly version: Doc
+  readonly of: RuleRead | undefined
+  readonly holder: Holder
+  readonly title: string
+  readonly again: () => void
+}
+
+/** A version, whose button takes no press until all that is said before it has come. */
+const WholeVersion = (props: VersionProps) => (
+  <Arriving>
+    <VersionPage {...props} />
+  </Arriving>
+)
+
+function VersionPage({ version: first, of, holder, title, again }: VersionProps) {
   const hm = useHypermedia()
   const version = useKnown(first)
   const phone = useIsMobile()
@@ -575,6 +592,8 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
   const before = member(version, '_replacement')
   /** It takes the place of another rule: whom that touches and the button stand after the difference, before the whole of it, which is long. */
   const isJudged = holder.resource === 'decision' && typeof change === 'object' && active !== undefined && active.id !== id
+  /** The whole of it stands behind the button where it is judged by its difference, and else before it. */
+  const Whole = isJudged ? Behind : Fragment
   const current = async () => {
     const reloaded = await hm.get(`${holder.versions}/${id}`)
     return reloaded.ok && JSON.stringify(member(reloaded.data, '_replacement')) === JSON.stringify(before)
@@ -629,14 +648,16 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
             {activate(before === undefined ? undefined : current)}
           </>
         )}
-        <Warnings version={version} {...(isJudged ? { only: 'rest' } : {})} />
-        {said && (
-          <>
-            <h2 className="mt-2 text-lg font-semibold">{t('rule.whole')}</h2>
-            {of !== undefined && resource === undefined && <Results read={of} version={version} />}
-            <Held holder={holder} version={version} resource={resource} />
-          </>
-        )}
+        <Whole>
+          <Warnings version={version} {...(isJudged ? { only: 'rest' } : {})} />
+          {said && (
+            <>
+              <h2 className="mt-2 text-lg font-semibold">{t('rule.whole')}</h2>
+              {of !== undefined && resource === undefined && <Results read={of} version={version} />}
+              <Held holder={holder} version={version} resource={resource} />
+            </>
+          )}
+        </Whole>
         {holder.resource === 'flow' ? <FlowReview version={version} active={active === undefined || of === undefined ? undefined : { id: active.id, title: titleOfVersion(titleOfRule(of.rule, facts), active) }} again={again} activate={activate} /> : !isJudged && (
           <>
             <Replacement version={version} resource={resource} />

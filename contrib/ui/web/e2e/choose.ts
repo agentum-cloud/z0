@@ -44,7 +44,9 @@ export async function readIt(page: Page): Promise<string> {
  * rule" stood, and a click there within 300 ms is the second one of a double click, which the page passes over.
  */
 export async function putInForce(page: Page): Promise<void> {
-  await main(page).getByRole('button', { name: 'Put in force…' }).press('Enter')
+  const asks = main(page).getByRole('button', { name: 'Put in force…' })
+  await expect(asks).toBeEnabled() // (a key does not wait, as a click does, for what is said before the button)
+  await asks.press('Enter')
   const yes = page.getByRole('alertdialog').getByRole('button', { name: 'Put in force', exact: true })
   await expect(yes).toHaveAttribute('aria-disabled', 'false')
   await expect(page.getByRole('alertdialog')).not.toContainText('What the page has no words for') // of a rule that the page wrote itself

@@ -293,3 +293,25 @@ func TestOutputsOfAStepThatExpects(t *testing.T) {
 		}
 	}
 }
+
+// A refusal is kept with the title of its row where the row has one: a title that is empty, that is no text or that stands with no row is none that was stored.
+func TestARefusalIsKeptWithTheTitleOfItsRow(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		more map[string]any
+		want bool
+	}{
+		"no row":              {nil, true},
+		"a row with no title": {map[string]any{"row": "locked"}, true},
+		"a row and its title": {map[string]any{"row": "locked", RowTitleKey: "Đã khóa"}, true},
+		"an empty title":      {map[string]any{"row": "locked", RowTitleKey: ""}, false},
+		"a title of no text":  {map[string]any{"row": "locked", RowTitleKey: 7}, false},
+		"a title with no row": {map[string]any{RowTitleKey: "Đã khóa"}, false},
+	} {
+		no := map[string]any{"status": 403, "code": IncidentNotAllowed}
+		maps.Copy(no, c.more)
+		if got := endedAtCreate(map[string]any{"status": StepFailed, "outcome": map[string]any{"no": no}}); got != c.want {
+			t.Errorf("%s: %t, want %t", name, got, c.want)
+		}
+	}
+}

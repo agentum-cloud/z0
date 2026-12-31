@@ -284,7 +284,9 @@ describe('the name of a line', () => {
     const [was, will] = [permission([LARGE]), permission([{ ...LARGE, title: 'Ai cũng duyệt\u200b được' }])]
     const activate = { method: 'POST', href: `/decisions/${RULE}/activate`, type: 'application/json' }
     show(world({ rules: [rule(RULE, FIRST, { _controls: { activate } })], versions: [version(FIRST, RULE, was), version(SECOND, RULE, will)] }), `/decision_versions/${SECOND}`)
-    await press('Put in force…')
+    const asked = await button('Put in force…')
+    await waitFor(() => { expect(asked.getAttribute('aria-disabled')).toBe('false') })
+    fireEvent.click(asked)
     const question = await screen.findByRole('alertdialog')
     await waitFor(() => { expect(question.textContent).toContain('Ai cũng duyệt⟨U+200B⟩ được') })
     for (const place of [question, document.body]) {
@@ -621,6 +623,71 @@ describe('the page of a version that takes the place of another', () => {
     const places = orderOf(HEADS)
     expect(places).not.toContain(-1)
     expect(places).toEqual(places.toSorted((a, b) => a - b))
+  })
+
+  /** A rule that lets in the people of a list, and what touches Bob by his name: the note and the name come after the page. */
+  const STAFF = { name: 'staff', value: { count: { resource: 'staff_member', where: { field: 'user_id', eq: { ref: '$actor.id' } } } } }
+  const staffed = permission([LARGE, row('staff', 'allow', { all: [asks('approve'), { field: '$input.staff', gte: 1 }] })], [STAFF])
+  const bobs = { scope: 'visible', visitors: false, handlers: [], flows: [], touched: [{ who: 'named', actor: BOB, owner: false, kind: 'person', actions: ['approve'], before: 'denied', after: 'unknown', fields: [] }] }
+  const NOTE = 'are let in by this version'
+
+  /** The page of a version whose answers at `path` are held back until they are let go; the first version of its rule without `active`. */
+  function holding(path: string, active: boolean) {
+    const waiting: ((answer: Answer | undefined) => void)[] = []
+    const held = (a: Asked) => `${a.path}${a.query.get('resource') === 'staff_member' ? '#staff' : ''}`
+    const patch = { method: 'PATCH', href: `/decisions/${RULE}`, type: 'application/merge-patch+json' }
+    const service = world({
+      rules: [rule(RULE, active ? FIRST : '', { _controls: { activate, patch }, ...(active ? {} : { active_version_id: undefined }) })],
+      versions: [...(active ? [version(FIRST, RULE, permission([LARGE]))] : []), version(SECOND, RULE, staffed, active ? { _replacement: bobs } : {})],
+      answers: (a) => {
+        if (held(a) === path) return new Promise<Answer>((answer) => waiting.push((given) => { answer(given ?? usual(a)) }))
+        return a.path === '/catalogue.json' && a.query.get('resource') === 'staff_member' ? usual(a) : undefined
+      },
+    })
+    const usual = (a: Asked): Answer => (a.path === '/users' ? collectionOf('/users', [{ name: 'name', type: 'string', title: true }], [{ id: BOB, name: 'Bob' }, { id: ME, name: 'Lan' }]) : { body: { resources: [{ name: 'staff_member' }], operations: [{ id: 'list_staff_members', name: 'list', resource: 'staff_member', path: '/staff_members' }] } })
+    show(service, `/decision_versions/${SECOND}`)
+    return { waiting, letGo: (answer?: Answer) => { for (const one of waiting.splice(0)) one(answer) } }
+  }
+  const UNREAD: Answer = { status: 503, body: { status: 503, title: 'Unavailable', code: 'timeout' } }
+
+  it.each([
+    ['the note comes', '/catalogue.json#staff', true, undefined, NOTE],
+    ['the note cannot be read', '/catalogue.json#staff', true, UNREAD, 'Put in force…'],
+    ['a name comes', '/users', true, undefined, 'Bob in person, not an owner: approve.'],
+    ['a name cannot be read', '/users', true, UNREAD, 'Somebody you may not see'],
+    ['the note of a first version comes', '/catalogue.json#staff', false, undefined, NOTE],
+    ['the note of a first version cannot be read', '/catalogue.json#staff', false, UNREAD, 'Put in force…'],
+  ])('takes no press of its button until %s', async (_, path, active, answer, said) => {
+    const { waiting, letGo } = holding(path, active)
+    const yes = await button('Put in force…')
+    await waitFor(() => { expect(waiting.length).toBeGreaterThan(0) })
+    await waitFor(() => { expect(main()).toContain('The whole version') })
+    expect(yes.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(yes)
+    expect(screen.queryByRole('alertdialog')).toBeNull()
+    letGo(answer)
+    await waitFor(() => { letGo(answer); expect(yes.getAttribute('aria-disabled')).toBe('false') })
+    expect(main()).toContain(said)
+    fireEvent.click(yes)
+    expect(await screen.findByRole('alertdialog')).toBeTruthy()
+  })
+
+  it('takes no press of the button that asks others for their yes, either', async () => {
+    const asking = { create: { method: 'POST', href: '/approval_requests', type: 'application/json', fields: [] } }
+    const lists: UIConfig = { ...config, lists: [...(config.lists ?? []), link('/approval_requests', 'Approvals', 'request for approval')] }
+    let letGo: (() => void) | undefined
+    const service = world({
+      rules: [rule(RULE, FIRST, { _approvable: [{ name: 'activate', operation: 'activate_decision' }] })],
+      versions: [version(FIRST, RULE, permission([LARGE])), version(SECOND, RULE, staffed, { _replacement: bobs })],
+      answers: (a) => (a.path === '/approval_requests' ? collectionOf('/approval_requests', [], [], undefined, asking) : a.path === '/users' && letGo === undefined ? new Promise<Answer>((answer) => { letGo = () => { answer(UNREAD) } }) : undefined),
+    })
+    show(service, `/decision_versions/${SECOND}`, lists)
+    const ask = await button(/^Ask for approval/)
+    expect(ask.getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(ask)
+    expect(service.asked.filter(({ init }) => init.method === 'POST')).toEqual([])
+    letGo?.()
+    await waitFor(() => { expect(ask.getAttribute('aria-disabled')).toBe('false') })
   })
 
   it('keeps its order where nothing was in force before it', async () => {

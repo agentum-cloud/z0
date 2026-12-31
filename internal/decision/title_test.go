@@ -97,3 +97,13 @@ func TestTheDefaultHasNoTitle(t *testing.T) {
 		t.Errorf("%+v, %v, want the default with no title", row, err)
 	}
 }
+
+// A deny row that is true decides: nothing about the refusal is left open, and it names no row nearest.
+func TestADenyRowThatIsTrueDecides(t *testing.T) {
+	t.Parallel()
+	p := gridPlan(t, titledRow("no-bob", `"Not Bob"`, "deny", `{"field":"$actor.id","eq":"bob"}`)+","+titledRow("all", "", "allow", `{"field":"$request.kind","eq":"person"}`))
+	row, code, undecided, nearable, err := p.refusal(model.Request{Resource: "bill", Op: model.OpGet, Actor: "bob", At: time.Unix(1, 0)}, Credential{}, nil)
+	if want := (model.RowName{Key: "no-bob", Title: "Not Bob"}); err != nil || row != want || code != model.CodeForbidden || undecided || nearable {
+		t.Errorf("%+v %q, undecided %t, nearable %t, %v: want %+v, which decides", row, code, undecided, nearable, err, want)
+	}
+}

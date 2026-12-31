@@ -8,6 +8,7 @@ import { cn } from '../lib/cn'
 import { type Names, isAgent, isOfAService, makerOf, throughOf, useNames, who } from '../logic/actors'
 import type { IdPart } from '../logic/words'
 import type { Doc } from '../sdk'
+import { useComing } from './coming'
 
 const NamesContext = createContext<Names>(() => ({ state: 'pending', text: t('actor.pending'), start: t('actor.pending') }))
 
@@ -15,7 +16,9 @@ const NamesContext = createContext<Names>(() => ({ state: 'pending', text: t('ac
 export const Named = ({ by, children }: { by: Names; children: ReactNode }) => <NamesContext value={by}>{children}</NamesContext>
 
 export function Actors({ ids, children }: { ids: readonly IdPart[]; children: ReactNode }) {
-  return <Named by={useNames(ids)}>{children}</Named>
+  const names = useNames(ids)
+  useComing(ids.some((id) => names(id).state === 'pending'))
+  return <Named by={names}>{children}</Named>
 }
 
 /** What an id is called here, for a sentence that hangs on it. */

@@ -714,6 +714,13 @@ func TestAnOwnerChecksARuleAndSavesIt(t *testing.T) {
 	if code, b := check(table("", "1.5")); code != 422 || !strings.Contains(b, `"field":"/table/rows/0/title"`) || !strings.Contains(b, `"field":"/table/rows/0/then/fee"`) || !strings.Contains(b, `"index":0`) {
 		t.Errorf("a check of what cannot be saved: %d %s", code, b)
 	}
+	// the longest title there may be, and one more
+	if code, b := check(table(strings.Repeat("ộ", 120), "200")); code != 200 {
+		t.Errorf("a title of 120 characters: %d %s", code, b)
+	}
+	if code, b := check(table(strings.Repeat("ộ", 121), "200")); code != 422 || !strings.Contains(b, `"field":"/table/rows/0/title"`) {
+		t.Errorf("a title of 121 characters: %d %s", code, b)
+	}
 	if dump(t, w.u) != before {
 		t.Error("a check keeps something")
 	}

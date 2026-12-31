@@ -137,6 +137,12 @@ const whole = async () => {
   await waitFor(() => { expect(main()).not.toMatch(/Loading|…,/) })
 }
 const button = (name: string | RegExp) => screen.queryByRole('button', { name })
+/** Presses the button that waits for all that is said before it. */
+async function pressOnceReady(name: string) {
+  const ready = await screen.findByRole('button', { name })
+  await waitFor(() => { expect(ready.getAttribute('aria-disabled')).toBe('false') })
+  fireEvent.click(ready)
+}
 async function agree(name: string) {
   const box = await screen.findByRole('alertdialog')
   const yes = within(box).getByRole('button', { name })
@@ -604,7 +610,7 @@ describe('what a version of a flow needs', () => {
       return checks === 2 ? promise.then(() => answer) : answer
     })
     await says('Allowed by the current rule')
-    fireEvent.click(await screen.findByRole('button', { name: 'Put in force…' }))
+    await pressOnceReady('Put in force…')
     await agree('Put in force')
     expect(screen.getByRole('alertdialog')).toBeTruthy()
     await act(async () => { resolve(); await promise })

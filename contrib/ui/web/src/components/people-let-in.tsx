@@ -13,6 +13,7 @@ import { useLoad } from '../logic/load'
 import { type Writers, listsOf, writersOf } from '../logic/people'
 import { readInForce } from '../logic/rule-read'
 import { joined, plain } from '../logic/words'
+import { useComing } from './coming'
 import { Alert, AlertDescription } from './ui/alert'
 import { Skeleton } from './ui/skeleton'
 
@@ -27,7 +28,8 @@ export function PeopleLetIn({ table, resource }: { table: unknown; resource: str
   const leaning = useMemo(() => (inForce === undefined ? NONE : [...inForce].filter(([other, its]) => other !== resource && listsOf(member(its ?? {}, 'table')).includes(resource)).map(([other]) => other)), [inForce, resource])
   const names = useMemo(() => [...new Set([...lists, ...(leaning.length === 0 ? [] : [resource])])], [lists, leaning, resource])
   const pages = useResources(names)
-  const catalogue = useCatalogue(names.length + leaning.length > 0)
+  const catalogue = useCatalogue(names.length > 0)
+  useComing(loaded.state === 'loading' || pages === undefined || (names.length > 0 && catalogue === undefined))
   if (lists.length > 0 && (loaded.state === 'loading' || pages === undefined)) return <Skeleton className="h-16 w-full rounded-xl" />
 
   const called = (name: string): string => facts.called.get(name)?.label ?? manyOf(catalogue, name)

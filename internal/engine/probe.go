@@ -297,7 +297,10 @@ func refusedStep(ctx context.Context, rd *reader, r model.Resource, ref *model.R
 		row = cmp.Or(row, its)
 		return told, err
 	})
-	if err != nil || !told || row.Key == "" {
+	if err != nil { //mutant:equivalent drop-cond askAgain says no with every error, and a no returns the same err
+		return nil, err
+	}
+	if !told || row.Key == "" {
 		return nil, err
 	}
 	return &Step{Table: ref.Why.Table, Row: row.Key, RowTitle: row.Title}, nil
