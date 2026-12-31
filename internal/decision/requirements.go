@@ -27,10 +27,12 @@ func (p *Plan) access(f Facts, fields []string) string {
 	if f.present && p.owner && f.owner == nil {
 		return uncertain
 	}
-	return p.matchesFor(f, nil).access(fields)
+	return p.possible(f.question(nil)).access(fields)
 }
 
 func (m possibleRows) access(fields []string) string {
+	// The bounds of a caller with no id say "never" of every record too.
+	// Law: Untouched.never_where_empty
 	_, all, ok, _ := scopeOf(m.allows, m.denies, fields)
 	switch {
 	case !ok:
@@ -52,7 +54,9 @@ func (r review) required(p *Plan, flow string, n model.Requirement) string {
 		return uncertain
 	}
 	f := Facts{actor: flow, present: true, kind: string(model.KindService), owner: cr.Owner, action: n.Operation}
-	if n.Phase != "before" {
+	if n.Phase == "before" { // no run is there yet to have a token
+		f.unasked = []string{"$request.token"}
+	} else {
 		f.held = true
 		f.token = TokenRun
 	}

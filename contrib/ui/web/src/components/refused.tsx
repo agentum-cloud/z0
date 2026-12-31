@@ -58,10 +58,11 @@ function useRecordWord(doc: Doc | undefined) {
   return onesOf(hm).get(listIn(href)) ?? t('form.one')
 }
 
-const byDefault = (action: string, record: string) => t('kept.default', { action: action.toLowerCase(), record })
+/** A step that no row allows. One plain word is a verb of the sentence, and any other label is quoted as its button has it. */
+const byDefault = (action: string, record: string) => (/^\p{L}\p{Ll}*$/u.test(action) ? t('kept.default', { action: action.toLowerCase(), record }) : t('kept.default-step', { action, record }))
 
 /** Why the service refused a write, in words for the person who asked; a refusal this page has no words for is said in the service's own (the text of a Hook is one). */
-export function Refused({ problem, doc, action, asked = true }: { problem: Problem; action?: string; doc?: Doc | undefined; /** The approval of others can be asked for on the record. */ asked?: boolean }) {
+export function Refused({ problem, doc, action, asked = true }: { problem: Problem; /** The label of the step that was refused. */ action?: string | undefined; doc?: Doc | undefined; /** The approval of others can be asked for on the record. */ asked?: boolean }) {
   const record = useRecordWord(doc)
   switch (problem.code) {
     case 'referenced':
@@ -83,7 +84,7 @@ export function Refused({ problem, doc, action, asked = true }: { problem: Probl
         <>
           {row !== NO_ROW && <p>{t('trouble.forbidden')}</p>}
           {/* the key of a deny row is named for what the person has to do ("needs-two-approvals", docs/policy.md), so it is said in words */}
-          {row !== '' && <p>{row === NO_ROW ? (action === undefined ? t('trouble.rule-default') : byDefault(action, record)) : t('trouble.rule', { rule: rowText(row) })}</p>}
+          {row !== '' && <p>{row === NO_ROW ? `${action === undefined ? t('trouble.rule-default') : byDefault(action, record)} ${t('kept.ask')}` : t('trouble.rule', { rule: rowText(row) })}</p>}
           {approvable === true && <p>{t(asked ? 'trouble.approvable' : 'trouble.approvable-edit')}</p>}
           {row !== '' && decision !== '' && (
             <p>
@@ -109,6 +110,7 @@ export function KeptSteps({ doc }: { doc: Doc }) {
   const mayRead = use(MeContext).lists.has(RULES) // (whoever may not is not made to ask for it)
   const record = useRecordWord(doc)
   const kept = keptToSay(doc)
+  const unallowed = kept.filter(({ row }) => row === undefined).length
   if (kept.length === 0) return null
   return (
     <Alert role="note">
@@ -119,10 +121,11 @@ export function KeptSteps({ doc }: { doc: Doc }) {
           {kept.map(({ label, decision, row }) => (
             <li key={label}>
               <bdi>{row === undefined ? byDefault(label, record) : t('kept.row', { action: label, rule: rowText(row) })}</bdi>
-              {mayRead && row !== undefined && (
+              {row === undefined && unallowed === 1 && ` ${t('kept.ask')}`}
+              {mayRead && (
                 <>
                   {' '}
-                  <ToRule of={{ name: decision }} row={row}>
+                  <ToRule of={{ name: decision }} row={row ?? NO_ROW}>
                     {t('trouble.rule-look')}
                   </ToRule>
                 </>
@@ -130,6 +133,7 @@ export function KeptSteps({ doc }: { doc: Doc }) {
             </li>
           ))}
         </ul>
+        {unallowed > 1 && <p>{t('kept.ask')}</p>}
       </AlertDescription>
     </Alert>
   )

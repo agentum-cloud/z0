@@ -201,7 +201,9 @@ func shorter(r reply) (way string, more map[string]any) {
 	}
 	page := root + "/catalogue.json?"
 	asked, _ := url.ParseQuery(query)
-	if one := asked.Get("resource"); one != "" {
+	if one := asked.Get("resource"); one != "" && asked.Get("view") != "" {
+		return "this document has no shorter form", nil
+	} else if one != "" {
 		return "open " + page + "view=compact&resource=" + url.QueryEscape(one) + ", the same operations with the names of what they take and no schema", nil
 	}
 	resources, _ := doc["resources"].([]any)

@@ -359,7 +359,7 @@ func TestAnUnknownHandlerIsRefusedAtSaveAndWarnedAtStart(t *testing.T) {
 	_, err := checkVersionTable(cat, parent, rec(handler("z0_identty")))
 	typo := fault(err)
 	_, err = checkVersionTable(cat, parent, rec(`{"all":[{"field":"$request.scopes","has":"nope:read"},{"field":"$request.action","eq":"create"}]}`))
-	if scope := fault(err); typo.Code != scope.Code || typo.Code != FaultUnknownName || typo.Field != scope.Field || !strings.Contains(typo.Detail, "z0_identty") {
+	if scope := fault(err); typo.Code != scope.Code || typo.Code != FaultUnknownName || typo.Field != "/rows/0/when/all/0/eq" || scope.Field != "/rows/0/when/all/0/has" || !strings.Contains(typo.Detail, "z0_identty") {
 		t.Errorf("the typo's fault %+v is not the unknown scope's shape %+v", typo, scope)
 	}
 	if _, err := checkVersionTable(cat, parent, rec(handler("z0_identity"))); err != nil {

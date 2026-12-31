@@ -60,21 +60,25 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 				f.add(fmt.Sprintf("%s/then/fields/%d", rp, k), FaultUnknownName, "%q is no field of %s a row may give", name, t.Resource)
 			}
 		}
-		if r.When == nil {
-			continue
+		if r.When != nil {
+			checkWhen(f, cat, res, r.When, decl, inputs, rp+"/when")
 		}
-		c, err := condition.ParseNode(r.When)
-		if err == nil {
-			err = c.Check(decl, inputs...)
-		}
-		if err != nil {
-			outputFaults(f, rp+"/when", err)
-		}
-		c.Atoms(func(a *condition.Node) { checkAtom(f, cat, res, *a, rp+"/when") })
-		c.EachValue(func(v *condition.Value) { refuseDate(f, v, rp+"/when") })
-		if field, action := readsGenerated(res, inputs, &c); field != "" {
-			f.add(rp+"/when", FaultKindMismatch, "%s", generatedFault(field, action))
-		}
+	}
+}
+
+// checkWhen is the check of the condition of one row, at the pointer ptr.
+func checkWhen(f *faults, cat App, res model.Resource, when []byte, decl map[string][]condition.Field, inputs []condition.Input, ptr string) {
+	c, err := condition.ParseNode(when)
+	if err == nil {
+		err = c.Check(decl, inputs...)
+	}
+	if err != nil {
+		outputFaults(f, ptr, err)
+	}
+	c.AtomsAt(ptr, func(a *condition.Node, at string) { checkAtom(f, cat, res, a, at) })
+	c.EachValue(func(v *condition.Value) { refuseDate(f, v, ptr) })
+	if field, action := readsGenerated(res, inputs, &c); field != "" {
+		f.add(ptr, FaultKindMismatch, "%s", generatedFault(field, action))
 	}
 }
 
@@ -91,7 +95,12 @@ var storedWrites = []string{string(model.OpDelete), string(model.OpErase), strin
 func readsGenerated(res model.Resource, inputs []condition.Input, when *condition.Node) (field, action string) {
 	gen := map[string]bool{}
 	for _, fl := range res.Fields {
-		gen[fl.Name] = fl.Generated
+		if fl.Generated {
+			gen[fl.Name] = true
+		}
+	}
+	if len(gen) == 0 {
+		return "", ""
 	}
 	for _, o := range model.Catalogue(res) { // the writes: create, update, patch, each action, activate, regenerate; a read (get, list, evaluate) changes nothing
 		if may, _ := actionIs(when, o.Name); may && o.Effect != model.EffectRead && !slices.Contains(storedWrites, o.Name) {
@@ -227,7 +236,7 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lis
 		v := in.Value
 		correlated[in.Name] = reads(v, correlated)
 		lists[in.Name] = !correlated[in.Name] && (v.Kind == condition.Values || v.Kind == condition.Path)
-		v.Each(func(x *condition.Value) {
+		v.Walk(fmt.Sprintf("%s/inputs/%d/value", tp, i), func(x *condition.Value, at string) {
 			if x.Kind == condition.Path && x.Key != "" && !joinPair(cat.Resources[x.Resource], x.Key, x.Field) {
 				edge := func(s string) string { return strings.TrimSuffix(s, "_id") }
 				f.add(fmt.Sprintf("%s/inputs/%d", tp, i), FaultKindMismatch, "a path with a key walks a resource that declares the unique pair of its "+
@@ -243,7 +252,7 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lis
 			if res.Narrowed(ws) {
 				return
 			}
-			p := fmt.Sprintf("%s/inputs/%d", tp, i)
+			p, judged := strings.TrimSuffix(at, "/value"), reads(v, correlated) // (the read, not the input around it)
 			detail := fmt.Sprintf("the read of %s by %s finds its records by no index: declare one, z0.Fields(%q) in Indexes() of %s", v.Resource, field, field, v.Resource)
 			if i := slices.IndexFunc(ws, func(w model.Where) bool { return res.Indexed(w.Field) }); i >= 0 { // it is there, and another one would not help
 				// (short: an answer cuts a long detail)
@@ -252,11 +261,11 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lis
 				if j := slices.IndexFunc(ws, func(w model.Where) bool { _, ok := model.Narrow(w); return ok }); j >= 0 { // (Narrowed was false, so its field leads none)
 					detail += fmt.Sprintf("; with z0.Fields(%q) in Indexes() of %s, %s does", ws[j].Field, v.Resource, ws[j].Field)
 				}
-				if correlated[in.Name] {
+				if judged {
 					detail += "; or list by who asks first, then count by a field of the record with `eq` (docs/policy-reference.md, \"A list by who asks, then the count\")"
 				}
 			}
-			if correlated[in.Name] {
+			if judged {
 				f.add(p, condition.FaultUnindexedRead, "%s; it names the record judged, so it would run once for each record", detail)
 				return
 			}
@@ -371,7 +380,7 @@ func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (war
 		ptr := fmt.Sprintf("/rows/%d/when", j)
 		var person, token, handler, action bool
 		var acts, cols, wrote []string
-		c.Atoms(func(a *condition.Node) {
+		c.AtomsAt(ptr, func(a *condition.Node, at string) {
 			if a.Op == model.In && len(a.Vals) == 1 && a.Vals[0].Kind == condition.Ref && a.Vals[0].Slot == condition.InputSlot &&
 				lists[a.Vals[0].Field] && !strings.HasPrefix(a.Field, "$") {
 				switch {
@@ -396,10 +405,10 @@ func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (war
 				action, acts = true, append(acts, lits...)
 			case "$request.handler":
 				handler = true
-				for _, h := range lits {
-					if cat.Handlers != nil && !slices.Contains(cat.Handlers, h) {
-						detail := fmt.Sprintf("%q is no value of $request.handler (%s)", h, strings.Join(cat.Handlers, ", "))
-						warns = append(warns, Warning{WarnUnknownHandler, ptr, detail, nil})
+				for i, v := range a.Vals {
+					if cat.Handlers != nil && v.Kind == condition.Literal && v.Str && !slices.Contains(cat.Handlers, v.Text) {
+						detail := fmt.Sprintf("%q is no value of $request.handler (%s)", v.Text, strings.Join(cat.Handlers, ", "))
+						warns = append(warns, Warning{WarnUnknownHandler, a.Operand(at, i), detail, nil})
 					}
 				}
 			}
@@ -755,17 +764,15 @@ func comparison(w model.Where) string {
 
 // checkAtom is what the shared check does not know: the closed domains and names of the app. A name outside them would leave a deny row
 // that never fires.
-func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr string) {
-	field := a.Field
-	refs, setValue := []string{field}, false
-	a.EachValue(func(v *condition.Value) { // a ref inside a set value too
-		if v.Kind == condition.Ref {
-			refs = append(refs, v.RefText())
-		}
-		setValue = setValue || v.Kind == condition.SetVal && v.Fn != "size"
-	})
-	if !res.Writers && slices.Contains(refs, "$request.writers") {
-		f.add(ptr, FaultUnknownName, "%s keeps no writers", res.Name)
+func checkAtom(f *faults, cat App, res model.Resource, a *condition.Node, ptr string) {
+	field, setValue := a.Field, false
+	a.EachValue(func(v *condition.Value) { setValue = setValue || v.Kind == condition.SetVal && v.Fn != "size" })
+	if !res.Writers {
+		a.Reads(ptr, func(read condition.ReadSite) { // a ref inside a set value too
+			if read.Name == "$request.writers" {
+				f.add(read.Pointer, FaultUnknownName, "%s keeps no writers", res.Name)
+			}
+		})
 	}
 	domain := closedValues(cat, res, field)
 	if field == "$request.handler" || domain == nil && field != "$request.scopes" {
@@ -775,19 +782,19 @@ func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr str
 	if a.Op == "has" || a.Op == "lacks" || a.Op.IsSetCmp() || setValue && (a.Op == model.Eq || a.Op == model.Ne) { // a scope is a name of the app
 		code = FaultUnknownName
 	}
-	var member func(v condition.Value) // the members of a set value are of the field's domain too
-	member = func(v condition.Value) {
+	var member func(v condition.Value, at string) // the members of a set value are of the field's domain too
+	member = func(v condition.Value, at string) {
 		if v.Kind == condition.Literal && v.Str && !slices.Contains(domain, v.Text) {
-			f.add(ptr, code, "%q is no value of %s (%s)", v.Text, field, strings.Join(domain, ", "))
+			f.add(at, code, "%q is no value of %s (%s)", v.Text, field, strings.Join(domain, ", "))
 		}
 		if v.Kind == condition.SetVal && v.Fn != "size" {
-			for _, m := range v.Args {
-				member(m)
+			for i, m := range v.Args {
+				member(m, fmt.Sprintf("%s/%s/%d", at, v.Fn, i))
 			}
 		}
 	}
-	for _, v := range a.Vals {
-		member(v)
+	for i, v := range a.Vals {
+		member(v, a.Operand(ptr, i))
 	}
 }
 

@@ -6,6 +6,7 @@ package decision
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"math/rand/v2"
 	"slices"
 	"strings"
@@ -22,17 +23,82 @@ func gridApp() App {
 
 const gridTable = `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"rows":[`
 
-func BenchmarkCheckTwoHundredRows(b *testing.B) {
-	cat := gridApp()
+// wideApp is gridApp with a bill of n fields.
+func wideApp(n int) App {
+	r := gridApp().Resources["bill"]
+	for i := len(r.Fields); i < n; i++ {
+		r.Fields = append(r.Fields, model.Field{Name: fmt.Sprintf("field_%d", i), Type: model.String})
+	}
+	return AppOf(model.Link([]model.Resource{r}))
+}
+
+// manyRows is a table of 200 rows that name ten people.
+func manyRows() []byte {
 	var rows []string
 	for i := range 200 {
 		rows = append(rows, fmt.Sprintf(`{"key":"r%d","when":{"all":[{"field":"$actor.id","eq":"person%d"},{"field":"$request.action","eq":"%s"},{"field":"amount","lte":%d}]},"then":{"effect":"allow"}}`, i, i%10, []string{"approve", "get", "list", "patch"}[i/10%4], i))
 	}
-	raw := []byte(gridTable + strings.Join(rows, ",") + `]}`)
-	for b.Loop() {
-		if _, err := CheckDecisionTable(cat, "bill", raw); err != nil {
-			b.Fatal(err)
+	return []byte(gridTable + strings.Join(rows, ",") + `]}`)
+}
+
+// idleRows is a table of n rows of which all but the first open nothing.
+func idleRows(n int) []byte {
+	rows := []string{`{"key":"no","then":{"effect":"deny"}}`}
+	for i := 1; i < n; i++ {
+		rows = append(rows, fmt.Sprintf(`{"key":"r%d","then":{"effect":"allow"}}`, i))
+	}
+	return []byte(gridTable + strings.Join(rows, ",") + `]}`)
+}
+
+func BenchmarkSave(b *testing.B) {
+	for _, c := range []struct {
+		name   string
+		fields int
+		table  []byte
+	}{{"200 rows, 3 fields", 3, manyRows()}, {"200 rows, 25 fields", 25, manyRows()}, {"200 rows, 60 fields", 60, manyRows()}, {"1000 idle rows", 3, idleRows(1000)}} {
+		cat := wideApp(c.fields)
+		b.Run(c.name, func(b *testing.B) {
+			for b.Loop() {
+				if _, err := CheckDecisionTable(cat, "bill", c.table); err != nil {
+					b.Fatal(err)
+				}
+			}
+		})
+		p := PlanOf(cat, "bill", c.table)
+		b.Run(c.name+", the warning alone", func(b *testing.B) {
+			for b.Loop() {
+				p.idle()
+			}
+		})
+	}
+}
+
+// A save pays for the warning no more than this, however wide the resource
+// is and however many rows open nothing.
+//
+//testhygiene:serial it measures the time of the processor, which a test beside it would take
+func TestWhatTheWarningCostsASave(t *testing.T) {
+	for _, c := range []struct {
+		fields int
+		table  []byte
+		most   time.Duration
+		told   int
+	}{{3, manyRows(), 50 * time.Millisecond, 0}, {60, manyRows(), 50 * time.Millisecond, 0}, {3, idleRows(1000), 100 * time.Millisecond, idleTold}, {3, idleRows(1001), time.Millisecond, 0}} {
+		p, best := PlanOf(wideApp(c.fields), "bill", c.table), time.Hour
+		for range 5 { // the best of five: another program may take the processor for a while
+			start := time.Now()
+			if got := p.idle(); len(got) != c.told {
+				t.Fatalf("%d rows: %d warnings", len(p.rows), len(got))
+			}
+			best = min(best, time.Since(start))
 		}
+		if best > c.most*raceScale {
+			t.Errorf("%d rows on %d fields: %v", len(p.rows), c.fields, best)
+		}
+	}
+	p := PlanOf(gridApp(), "bill", idleRows(1001))
+	if p.Closed != "" || touched(p, p, nil) != nil {
+		t.Error("a table over the bound is compared")
 	}
 }
 
@@ -73,14 +139,14 @@ func TestGridControls(t *testing.T) {
 	}{
 		{empty, plan(bob), "named", "bob", certainNo, uncertain, 8},
 		{plan(bob), plan(strings.Replace(bob, "100", "200", 1)), "named", "bob", uncertain, uncertain, 8},
-		{empty, plan(absent), "no_actor", "", certainNo, certainYes, 4},
+		{empty, plan(absent), "no_actor", "", certainNo, certainYes, 1},
 		{empty, plan(except), "others", "", certainNo, certainYes, 8},
-		{plan(public), plan(public, denyCarol), "visitor", "", certainYes, certainNo, 16},
-		{plan(all), plan(public), "visitor", "", certainNo, certainYes, 16},
-		{plan(carol), plan(carol, all), "named", "carol", certainYes, certainYes, 20},
-		{empty, plan(strings.Replace(bob, `{"field":"$actor.id","eq":"bob"},`, "", 1)), "others", "", certainNo, uncertain, 12},
-		{empty, plan(strings.Replace(carol, `"$actor.id","eq":"carol"`, `"$request.handler","ne":"mail"`, 1)), "others", "", certainNo, uncertain, 12},
-		{empty, plan(strings.Replace(carol, `"$actor.id","eq":"carol"`, `"$request.token","eq":null`, 1)), "no_actor", "", certainNo, uncertain, 12},
+		{plan(public), plan(public, denyCarol), "visitor", "", certainYes, certainNo, 10},
+		{plan(all), plan(public), "visitor", "", certainNo, certainYes, 1},
+		{plan(carol), plan(carol, all), "others", "", certainNo, certainYes, 9}, // (and carol may do what she could)
+		{empty, plan(strings.Replace(bob, `{"field":"$actor.id","eq":"bob"},`, "", 1)), "others", "", certainNo, uncertain, 9},
+		{empty, plan(strings.Replace(carol, `"$actor.id","eq":"carol"`, `"$request.handler","ne":"mail"`, 1)), "others", "", certainNo, uncertain, 9},
+		{empty, plan(strings.Replace(carol, `"$actor.id","eq":"carol"`, `"$request.token","eq":null`, 1)), "no_actor", "", certainNo, uncertain, 9},
 		{empty, plan(strings.Replace(carol, `"carol"},"then"`, `{"ref":"$request.kind"}},"then"`, 1)), "named", "unknown", certainNo, certainYes, 8},
 	} {
 		got := touched(c.old, c.next, nil)
@@ -100,11 +166,61 @@ func TestGridControls(t *testing.T) {
 	if got := touched(plan(all, carol), plan(strings.Replace(carol, "carol", "new", 1), all), nil); got == nil || len(got) > 0 {
 		t.Fatal(got)
 	}
-	for _, rows := range []string{strings.Replace(carol, `"eq":"carol"`, `"in":["0","1","2","3","4","5","6","7","8","9","10"]`, 1), strings.Replace(carol, `"$actor.id","eq":"carol"`, `"member","eq":{"ref":"$actor.id"}`, 1)} {
+	many := func(n int) string {
+		return strings.Replace(carol, `"eq":"carol"`, `"in":["`+strings.Join(strings.Split("0123456789A"[:n], ""), `","`)+`"]`, 1)
+	}
+	for _, rows := range []string{many(11), strings.Replace(carol, `"$actor.id","eq":"carol"`, `"$request.kind","eq":{"ref":"$actor.id"}`, 1), strings.Replace(carol, `"eq":"carol"`, `"eq":{"ref":"$actor.id"}`, 1)} {
 		p := plan(all, rows)
 		if touched(empty, p, nil) != nil || len(p.idle()) != 0 {
 			t.Fatal("unbounded grid", rows)
 		}
+	}
+	if touched(empty, plan(many(10)), nil) == nil {
+		t.Error("ten names are asked")
+	}
+	// Bob beside a rule by who made the record. For him alone a step opens, and
+	// what he could read of his own he may now read of others too.
+	mine := `{"key":"mine","when":{"all":[{"field":"$request.kind","in":["person","agent"]},{"field":"$request.action","in":["get","list"]},{"field":"member","eq":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	reads := strings.Replace(bob, `"eq":"approve"`, `"in":["get","list","approve"]`, 1)
+	person := `{"key":"persons","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$request.kind","ne":"person"}]},"then":{"effect":"deny"}}`
+	for _, v := range touched(plan(person, mine), plan(person, mine, reads), []string{"amount", "stage"}) {
+		want := []string{certainNo, uncertain}
+		if !slices.Contains(v.Actions, "approve") && (v.Kind == "person" || v.Kind == "agent") {
+			want[0] = uncertain
+		}
+		if v.Actor != "bob" || v.Before != want[0] || v.After != want[1] || len(v.Fields) > 0 || slices.Contains(v.Actions, "approve") && v.Kind != "person" {
+			t.Errorf("own and bob: %+v", v)
+		}
+	}
+	// Somebody with no id has no kind, and made nothing.
+	byKind := `{"key":"kind","when":{"field":"$request.kind","in":["person","agent"]},"then":{"effect":"allow"}}`
+	own := `{"key":"own","anonymous":true,"when":{"any":[{"field":"member","eq":{"ref":"$actor.id"}},{"field":"stage","ne":{"ref":"$actor.id"}}]},"then":{"effect":"allow"}}`
+	for _, v := range append(touched(empty, plan(byKind), nil), touched(empty, plan(own), nil)...) {
+		if v.Who != "named" && v.Who != "others" {
+			t.Errorf("no id: %+v", v)
+		}
+	}
+	if got := plan(byKind, strings.Replace(strings.Replace(byKind, `"kind"`, `"visitors"`, 1), `"key"`, `"anonymous":true,"key"`, 1)).idle(); len(got) != 1 {
+		t.Errorf("no visitor has a kind: %+v", got)
+	}
+	// Who may do all by one row may be told fields apart by another. A field
+	// open on both sides may have changed there.
+	stage := strings.Replace(all, `"allow"`, `"allow","fields":["stage"]`, 1)
+	upTo := func(n string) string {
+		return `{"key":"up","when":{"field":"amount","lte":` + n + `},"then":{"effect":"allow"}}`
+	}
+	for _, v := range touched(plan(stage, upTo("100")), plan(stage, upTo("200")), []string{"stage", "member"}) {
+		if v.Before != certainYes || v.After != certainYes || !slices.Equal(v.Fields, []string{"member"}) {
+			t.Errorf("a field behind a limit: %+v", v)
+		}
+	}
+	if len(touched(plan(stage, upTo("100")), plan(stage, upTo("200")), []string{"stage", "member"})) == 0 {
+		t.Error("a limit lifted beside a list of fields is left out")
+	}
+	// What a request does not say is no unknown: only what was not asked is.
+	noMail := plan(`{"key":"mail","when":{"field":"$request.handler","eq":"mail"},"then":{"effect":"deny"}}`, all)
+	if got := noMail.access(FactsOf(noMail.res, model.Request{Actor: "bob", Kind: model.KindPerson, Op: model.OpGet}, Credential{Held: true}), nil); got != certainYes {
+		t.Errorf("a request through no module: %s", got)
 	}
 	if _, err := CheckDecisionTable(gridApp(), "bill", oneRow(allow, `{"field":"$actor.id","lt":"x"}`)); err == nil {
 		t.Error("an order on ids")
@@ -134,9 +250,12 @@ func TestGridAgainstRowJudge(t *testing.T) {
 	t.Parallel()
 	rng := rand.New(rand.NewPCG(71, 43))
 	cat := gridApp()
-	atoms := []string{`{"field":"$actor.id","eq":"bob"}`, `{"field":"$actor.id","ne":"carol"}`, `{"field":"$actor.present","eq":false}`, `{"field":"$request.token","eq":null}`, `{"field":"$request.action","in":["approve","get"]}`, `{"field":"$actor.owner","eq":true}`, `{"field":"$request.handler","ne":"mail"}`, `{"field":"amount","lte":100}`, `{"field":"$request.anonymous","eq":true}`, `{"field":"$request.kind","eq":"unknown"}`}
+	atoms := []string{`{"field":"$actor.id","eq":"bob"}`, `{"field":"$actor.id","ne":"carol"}`, `{"field":"$actor.present","eq":false}`, `{"field":"$request.token","eq":null}`, `{"field":"$request.action","in":["approve","get"]}`, `{"field":"$actor.owner","eq":true}`, `{"field":"$request.handler","ne":"mail"}`, `{"field":"amount","lte":100}`, `{"field":"$request.anonymous","eq":true}`, `{"field":"$request.kind","eq":"unknown"}`,
+		`{"field":"member","eq":{"ref":"$actor.id"}}`, `{"field":"created_by","ne":{"ref":"$actor.id"}}`, `{"field":"$input.word","eq":"a"}`, `{"field":"$input.me","eq":"bob"}`}
 	pick := func() string { return atoms[rng.IntN(len(atoms))] }
-	for trial := range 1000 {
+	head := strings.Replace(gridTable, `"rows"`, `"inputs":[{"name":"word","value":"a"},{"name":"me","value":{"ref":"$actor.id"}}],"rows"`, 1)
+	fields, compared := []string{"amount", "stage", "member"}, 0
+	for trial := 0; compared < 1000; trial++ {
 		var rows []string
 		for i := range 2 + rng.IntN(5) {
 			when := pick()
@@ -148,64 +267,81 @@ func TestGridAgainstRowJudge(t *testing.T) {
 			case 3:
 				when = `{"any":[` + when + "," + pick() + `]}`
 			}
-			effect, mark := "allow", ""
-			if rng.IntN(3) == 0 {
-				effect = "deny"
-			} else if rng.IntN(2) == 0 {
-				mark = `"anonymous":true,`
+			then, mark := `"deny"`, ""
+			if rng.IntN(3) > 0 {
+				then = []string{`"allow"`, `"allow","fields":["stage"]`, `"allow","fields":["member","amount"]`}[rng.IntN(3)]
+				if rng.IntN(2) == 0 {
+					mark = `"anonymous":true,`
+				}
 			}
-			rows = append(rows, fmt.Sprintf(`{"key":"r%d",%s"when":%s,"then":{"effect":"%s"}}`, i, mark, when, effect))
+			rows = append(rows, fmt.Sprintf(`{"key":"r%d",%s"when":%s,"then":{"effect":%s}}`, i, mark, when, then))
 		}
-		d, err := CheckDecisionTable(cat, "bill", []byte(gridTable+strings.Join(rows, ",")+`]}`))
-		if err != nil {
+		d, err := CheckDecisionTable(cat, "bill", []byte(head+strings.Join(rows, ",")+`]}`))
+		if f, _ := faultOf(err); f.Code == FaultTooMany { // three lists of fields join too deep
+			continue
+		} else if err != nil {
 			t.Fatal(err)
 		}
-		old := d.Table
-		old.Rows = old.Rows[:len(old.Rows)-1]
-		a, b := Compile(cat, cat.Resources["bill"], old), Compile(cat, cat.Resources["bill"], d.Table)
-		changes := touched(a, b, nil)
+		compared++
+		// A row more, a row less, or another row in the place of one.
+		before, after, kept := d.Table, d.Table, d.Table
+		at := rng.IntN(len(d.Rows))
+		other := d.Rows[(at+1)%len(d.Rows)]
+		other.Key, other.Then, other.Anonymous = "other", Then{Effect: allow}, false
+		switch trial % 3 {
+		case 0:
+			before.Rows = d.Rows[:len(d.Rows)-1]
+		case 1:
+			after.Rows = slices.Delete(slices.Clone(d.Rows), at, at+1)
+		case 2:
+			after.Rows = slices.Clone(d.Rows)
+			after.Rows[at] = other
+		}
+		kept.Rows = nil
+		for i, r := range d.Rows {
+			if !slices.ContainsFunc(d.Warnings, func(w Warning) bool { return w.Code == "row_idle" && w.Field == fmt.Sprintf("/rows/%d", i) }) {
+				kept.Rows = append(kept.Rows, r)
+			}
+		}
+		a, b := Compile(cat, cat.Resources["bill"], before), Compile(cat, cat.Resources["bill"], after)
+		changes := touched(a, b, fields)
 		for i, id := range []string{"bob", "carol", "dave", "", ""} {
 			owner := id != "" && rng.IntN(2) == 0
-			req := model.Request{Actor: id, Kind: model.Kind(Kinds[rng.IntN(len(Kinds))]), Anonymous: i == 3, Op: model.OpGet, At: time.Unix(1, 0)}
-			if rng.IntN(2) == 0 {
-				req.Action = "approve"
+			req := model.Request{Actor: id, Anonymous: i == 3, Op: []model.Op{model.OpGet, model.OpList, model.OpPatch}[rng.IntN(3)], At: time.Unix(1, 0)}
+			if id != "" {
+				req.Kind = model.Kind(Kinds[rng.IntN(len(Kinds))])
+			}
+			if rng.IntN(3) == 0 {
+				req.Op, req.Action = model.OpPatch, "approve"
 			}
 			if rng.IntN(2) == 0 {
 				req.Handler = "mail"
 			}
-			cr := Credential{Owner: &owner, Held: true, Kind: "session"}
-			judge, _, err := RowJudge(cat, d.Table, nil, req, cr, model.Record{"amount": rng.IntN(201)})
+			cr := Credential{Owner: &owner, Held: true, Kind: []string{"session", ""}[rng.IntN(2)]}
+			judge, _, err := RowJudge(cat, d.Table, nil, req, cr, model.Record{"amount": rng.IntN(201), "member": []any{"bob", "erin", nil}[rng.IntN(3)], "created_by": "carol"})
 			if err != nil {
 				t.Fatal(err)
 			}
-			yes, no := 0, 0
-			was, idleGave := false, false
-			for i, r := range d.Rows {
-				if i == len(old.Rows) {
-					was = yes > 0 && no == 0
-				}
-				if req.Anonymous && r.Then.Effect == allow && !r.Anonymous {
-					continue
-				}
-				v, e := judge(r)
-				if e != nil {
-					t.Fatal(e)
-				}
-				if r.Then.Effect == deny && v != model.TriFalse {
-					no++
-				}
-				if r.Then.Effect == allow && v == model.TriTrue {
-					yes++
-					idleGave = idleGave || slices.ContainsFunc(d.Warnings, func(w Warning) bool { return w.Code == "row_idle" && w.Field == fmt.Sprintf("/rows/%d", i) })
+			values := map[string]model.Tri{}
+			for _, r := range append(slices.Clone(d.Rows), other) {
+				if values[r.Key], err = judge(r); err != nil {
+					t.Fatal(err)
 				}
 			}
-			answer := yes > 0 && no == 0
+			allows := func(table Table, field string) (yes bool) {
+				for _, r := range table.Rows {
+					switch v := values[r.Key]; {
+					case r.Then.Effect == deny && v != model.TriFalse:
+						return false
+					case r.Then.Effect == allow && v == model.TriTrue && (!req.Anonymous || r.Anonymous):
+						yes = yes || field == "" || !r.Then.HasFields || slices.Contains(r.Then.Fields, field)
+					}
+				}
+				return yes
+			}
 			facts := FactsOf(b.res, req, cr)
 			wrong := func(word string, actual bool) bool {
 				return word == certainYes && !actual || word == certainNo && actual
-			}
-			if got := b.access(facts, nil); wrong(got, answer) || answer && yes == 1 && idleGave {
-				t.Fatalf("%d %v %v %s %+v", trial, req, rows, got, d.Warnings)
 			}
 			who := "others"
 			ids, _ := callers(a, b)
@@ -216,11 +352,26 @@ func TestGridAgainstRowJudge(t *testing.T) {
 			} else if id == "" {
 				who = "no_actor"
 			}
-			at := slices.IndexFunc(changes, func(c touch) bool {
+			cell := slices.IndexFunc(changes, func(c touch) bool {
 				return c.Who == who && (who != "named" || c.Actor == id) && c.Owner == owner && c.Kind == facts.kind && slices.Contains(c.Actions, facts.action)
 			})
-			if at < 0 && was != answer || at >= 0 && (wrong(changes[at].Before, was) || wrong(changes[at].After, answer)) {
-				t.Fatalf("%d %v %v %v", trial, req, rows, changes)
+			for _, field := range append([]string{""}, fields...) {
+				var asked []string
+				if field != "" {
+					asked = []string{field}
+				}
+				was, is := allows(before, field), allows(after, field)
+				bad := wrong(a.access(facts, asked), was) || wrong(b.access(facts, asked), is) || allows(d.Table, field) != allows(kept, field)
+				if cell < 0 {
+					bad = bad || was != is
+				} else if c := changes[cell]; field == "" {
+					bad = bad || wrong(c.Before, was) || wrong(c.After, is)
+				} else if c.Before == certainYes && c.After == certainYes && !slices.Contains(c.Fields, field) {
+					bad = bad || was != is
+				}
+				if bad {
+					t.Fatalf("%d %q %+v %v\nwarned %+v\ntouched %+v", trial, field, req, rows, d.Warnings, changes)
+				}
 			}
 		}
 	}
@@ -228,47 +379,93 @@ func TestGridAgainstRowJudge(t *testing.T) {
 
 func TestNestedInputChecks(t *testing.T) {
 	t.Parallel()
-	for _, value := range []string{`"somebody"`, `{"ref":"$record.member"}`} {
-		raw := strings.Replace(gridTable, `"rows"`, `"inputs":[{"name":"rest","value":{"-":[100,{"sum":{"resource":"bill","field":"amount","where":{"field":"member","eq":`+value+`}}}]}}],"rows"`, 1) + `{"key":"test","when":{"field":"$input.rest","gt":0},"then":{"effect":"allow"}}]}`
+	const sum = `{"sum":{"resource":"bill","field":"amount","where":{"field":"member","eq":%s}}}`
+	for _, c := range []struct{ rest, value, refused string }{
+		{"100", `"somebody"`, ""},
+		{"100", `{"ref":"$record.member"}`, "/inputs/0/value/-/1"},
+		// The sum runs once a request, whatever stands beside it.
+		{`{"ref":"$record.amount"}`, `{"ref":"$actor.id"}`, ""},
+		{`{"min":[` + fmt.Sprintf(sum, `{"ref":"$record.member"}`) + `,1]}`, `"somebody"`, "/inputs/0/value/-/0/min/0"},
+	} {
+		raw := strings.Replace(gridTable, `"rows"`, `"inputs":[{"name":"rest","value":{"-":[`+c.rest+`,`+fmt.Sprintf(sum, c.value)+`]}}],"rows"`, 1) + `{"key":"test","when":{"field":"$input.rest","gt":0},"then":{"effect":"allow"}}]}`
 		d, err := CheckDecisionTable(gridApp(), "bill", []byte(raw))
-		if strings.Contains(value, "ref") {
-			if err == nil || !strings.Contains(err.Error(), "unindexed_read") {
-				t.Error(err)
+		if c.refused != "" {
+			if f, ok := faultOf(err); !ok || f.Code != "unindexed_read" || f.Field != c.refused {
+				t.Errorf("%s: %v", raw, err)
 			}
-		} else if err != nil || !slices.Contains(codes(d), "unindexed_read") || !slices.ContainsFunc(d.Warnings, func(w Warning) bool { return w.Code == "null_unguarded" && w.Field == "/inputs/0/value/-/1/sum/where" }) {
-			t.Error(err, d.Warnings)
+		} else if err != nil || !slices.ContainsFunc(d.Warnings, func(w Warning) bool { return w.Code == "unindexed_read" && w.Field == "/inputs/0/value/-/1" }) ||
+			!slices.ContainsFunc(d.Warnings, func(w Warning) bool {
+				return w.Code == "null_unguarded" && w.Field == "/inputs/0/value/-/1/sum/where"
+			}) {
+			t.Error(raw, err, d.Warnings)
 		}
 	}
 }
 
+// What the page of a rule lists is saved, and what it does not is refused, by
+// the save itself of a table of one row.
 func TestRuleCatalogueMatchesSaves(t *testing.T) {
 	t.Parallel()
-	cat := gridApp()
+	// What a field of each kind takes, and what $old and $new take beside it.
+	const equal, listed, ordered = "eq ne", "in not_in", "gt gte lt lte"
+	kinds := map[string][2]string{
+		"string": {equal + " " + listed + " intersects subset superset"}, "email": {equal + " " + listed}, "ref": {equal + " " + listed},
+		"int": {equal + " " + ordered, listed}, "decimal": {equal + " " + ordered, listed}, "time": {equal + " " + ordered, listed}, "date": {equal + " " + ordered, listed},
+		"text": {equal, listed}, "bool": {equal, listed}, "phone": {equal, listed}, "url": {equal, listed}, "domain": {equal, listed}, "ip": {equal, listed}, "cidr": {equal, listed},
+		"json": {}, "file": {}, "strings": {},
+	}
+	fields := []model.Field{{Name: "total", Type: model.Int, Generated: true}, {Name: "secret", Type: model.String, Secret: true}, {Name: "stage", Type: model.String, Enum: []string{"new", "done"}}}
+	for _, kind := range slices.Sorted(maps.Keys(model.Types)) {
+		fields = append(fields, model.Field{Name: "of_" + model.Types[kind].Name, Type: kind, Optional: true, Target: "bill"})
+	}
+	cat := AppOf(model.Link([]model.Resource{{Name: "bill", Plural: "bills", Fields: fields, Actions: []model.Action{{Name: "approve", Field: "stage", To: "done"}}}}))
 	r := cat.Resources["bill"]
-	r.Fields = append(r.Fields, model.Field{Name: "total", Type: model.Int, Generated: true}, model.Field{Name: "secret", Type: model.String, Secret: true})
-	cat.Resources["bill"] = r
-	seen := map[string]ruleField{}
-	for _, f := range ruleFields(cat, r) {
-		seen[f.Name] = f
-		for _, op := range condition.Comparisons() {
-			for _, a := range actions(r) {
-				want := slices.Contains(f.Cmps, string(op)) && !slices.Contains(f.Refused, a)
-				if cat.accepts(r.Name, f.Name, string(op), f.sample(op), a) != want {
-					t.Errorf("%s %s %s: want %t", f.Name, op, a, want)
+	saves := func(name, op string, value any, action string) bool {
+		when, _ := json.Marshal(model.Record{"all": []any{model.Record{"field": "$request.action", "eq": action}, model.Record{"field": name, op: value}}})
+		_, err := saved(CheckDecisionTable(cat, "bill", oneRow(deny, string(when))))
+		return err == nil
+	}
+	seen := map[string]ruleName{}
+	for _, n := range ruleNames(cat, r) {
+		if _, twice := seen[n.Name]; twice {
+			t.Errorf("%s stands twice", n.Name)
+		}
+		seen[n.Name] = n
+		places := n.Places
+		if len(places) == 0 {
+			places = []string{"bare"}
+		}
+		for _, place := range places {
+			for _, op := range condition.Comparisons() {
+				for _, a := range actions(r) {
+					want := (slices.Contains(n.Cmps, string(op)) || slices.Contains(n.Also[place], string(op))) && !slices.Contains(n.Refused[place], a)
+					if saves(fieldPlaces[place]+n.Name, string(op), n.sample(op), a) != want {
+						t.Errorf("%s %s %s %s: want %t", place, n.Name, op, a, want)
+					}
 				}
 			}
 		}
 	}
-	for _, name := range []string{"amount", "$old.member", "$new.total", "$request.approval_request", "$request.kind", "$actor.id", "$request.handler"} {
+	for _, one := range model.Types {
+		n, want := seen["of_"+one.Name], kinds[one.Name]
+		words := func(ops []string) string { return strings.Join(slices.Sorted(slices.Values(ops)), " ") }
+		sorted := func(ops string) string { return words(strings.Fields(ops)) }
+		if _, known := kinds[one.Name]; !known || n.Kind != "" && n.Kind != one.Name || words(n.Cmps) != sorted(want[0]) || words(n.Also["old"]) != sorted(want[1]) || words(n.Also["new"]) != sorted(want[1]) || n.Also["bare"] != nil {
+			t.Errorf("%s: %+v, want %q", one.Name, n, want)
+		}
+	}
+	for _, name := range []string{"created_by", "$actor.id", "$actor.via", "$request.approval_request", "$request.kind", "$request.handler"} {
 		if len(seen[name].Cmps) == 0 {
 			t.Error("missing", name)
 		}
 	}
-	if !seen["member"].Empty || seen["amount"].Empty || !slices.Contains(seen["total"].Refused, "patch") || slices.Contains(seen["total"].Refused, "get") || !slices.Equal(seen["$request.kind"].Enum, Kinds) {
+	total := seen["total"]
+	if !seen["of_int"].Empty || total.Empty || !slices.Contains(total.Refused["bare"], "patch") || !slices.Contains(total.Refused["new"], "patch") || slices.Contains(total.Refused["bare"], "get") || total.Refused["old"] != nil ||
+		!slices.Equal(seen["$request.kind"].Enum, Kinds) || !slices.Equal(seen["stage"].Enum, []string{"new", "done"}) {
 		t.Fatal(seen)
 	}
-	for _, name := range []string{"secret", "$new.secret", "$request.handler_ref", "$request.writers", "$actor.nobody"} {
-		if _, ok := seen[name]; ok || cat.accepts(r.Name, name, "eq", nil, "get") {
+	for _, name := range []string{"secret", "$request.handler_ref", "$request.writers", "$actor.nobody"} {
+		if _, ok := seen[name]; ok || saves(name, "eq", nil, "get") || saves("$new."+name, "eq", nil, "get") {
 			t.Error(name)
 		}
 	}

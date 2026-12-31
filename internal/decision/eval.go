@@ -130,6 +130,7 @@ type Facts struct {
 	authTime            time.Time // zero is NULL
 	changed             []string
 	old, new            map[string]any // $old and $new: the record before and after the write
+	unasked             []string       // the names a question about many requests leaves open: UNKNOWN there, never empty ([Facts.asked])
 }
 
 // FactsOf is the facts of a request: the sources $actor.*, $request.* and $old, $new that a row reads.
@@ -163,9 +164,19 @@ func FactsOf(res model.Resource, req model.Request, cr Credential) Facts {
 // Not the set of writers: a body that names it is not a field of the resource, as before (Evaluator.known).
 func isSystem(name string) bool { return model.IsSystem(name) && name != model.WritersField }
 
-// env is what the binder reads of the request: the fields of the record asked, and the slots actor and request. A key that is absent is
-// NULL. $old and $new are the record before and after the write.
+// env is what the binder reads of the request: the fields of the record asked, and the slots actor and request. $old and $new are the record before and
+// after the write.
 func (f Facts) env(res model.Resource) condition.Env {
+	env := f.asking()
+	env.Fold = res.FoldOf()
+	fields := FieldsOf(res)
+	env.Slots[condition.Subject] = condition.Slot{Fields: fields}
+	env.Slots["old"], env.Slots["new"] = condition.Slot{Fields: fields, Rec: f.old}, condition.Slot{Fields: fields, Rec: f.new}
+	return env
+}
+
+// asking is the slots actor and request alone. A key that is absent is NULL.
+func (f Facts) asking() condition.Env {
 	actor := map[string]any{"present": f.present}
 	request := map[string]any{"action": f.action, "kind": f.kind, "anonymous": f.anonymous, "handler": f.handler} // the handler is "" for a request through none, as the kind is "unknown": a value, so a deny row on one handler leaves a person alone
 	if f.handler != "" {                                                                                          // the reference is NULL for none
@@ -207,11 +218,8 @@ func (f Facts) env(res model.Resource) condition.Env {
 		}
 	}
 	field := func(name, kind string) condition.Field { return condition.Field{Name: name, Kind: kind} }
-	return condition.Env{At: at, Fold: res.FoldOf(), Slots: map[string]condition.Slot{
-		condition.Subject: {Fields: FieldsOf(res)},
-		"old":             {Fields: FieldsOf(res), Rec: f.old},
-		"new":             {Fields: FieldsOf(res), Rec: f.new},
-		"actor":           {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("owner", "bool"), field("via", "[]string")}},
+	return condition.Env{At: at, Slots: map[string]condition.Slot{
+		"actor": {Rec: actor, Fields: []condition.Field{field("id", "string"), field("present", "bool"), field("owner", "bool"), field("via", "[]string")}},
 		"request": {Rec: request, Fields: []condition.Field{field("action", "string"), field("kind", "string"), field("anonymous", "bool"),
 			field("handler", "string"), field(handlerRef, "string"), field("token", "string"), field("at", "time"), field("scopes", "[]string"),
 			field("writers", "[]string"), field("amr", "[]string"), field("auth_age", "int"), field("approval_request", "ref")}}, // the id of a record: a vote's approval_request_id is compared with it

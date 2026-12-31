@@ -23,25 +23,37 @@ func (n *Node) Reads(at string, visit func(ReadSite)) {
 }
 
 func (n *Node) reads(at string, top bool, visit func(ReadSite)) {
+	n.AtomsAt(at, func(a *Node, at string) {
+		if a.Field != "" {
+			visit(ReadSite{Pointer: at + "/field", Name: a.Field, Tested: true, Top: top})
+		}
+		for i := range a.Vals {
+			a.Vals[i].Reads(a.Operand(at, i), visit)
+		}
+	})
+}
+
+// AtomsAt is Atoms with the JSON pointer of each, the condition being at the pointer at.
+func (n *Node) AtomsAt(at string, visit func(atom *Node, at string)) {
 	switch n.Op {
 	case model.All, model.Any:
 		for i := range n.Subs {
-			n.Subs[i].reads(at+"/"+string(n.Op)+"/"+strconv.Itoa(i), top, visit)
+			n.Subs[i].AtomsAt(at+"/"+string(n.Op)+"/"+strconv.Itoa(i), visit)
 		}
 	case model.Not:
-		n.Subs[0].reads(at+"/not", top, visit)
+		n.Subs[0].AtomsAt(at+"/not", visit)
 	default:
-		if n.Field != "" {
-			visit(ReadSite{Pointer: at + "/field", Name: n.Field, Tested: true, Top: top})
-		}
-		for i := range n.Vals {
-			p := at + "/" + gram(n.Op)
-			if isList(n.Op) && !n.Vals[i].List {
-				p += "/" + strconv.Itoa(i)
-			}
-			n.Vals[i].Reads(p, visit)
-		}
+		visit(n, at)
 	}
+}
+
+// Operand is the pointer of the value i of the atom n, which is at the pointer at.
+func (n *Node) Operand(at string, i int) string {
+	at += "/" + gram(n.Op)
+	if isList(n.Op) && !n.Vals[i].List {
+		at += "/" + strconv.Itoa(i)
+	}
+	return at
 }
 
 // Reads visits the references in a term. String literals and names of columns never introduce a reference.

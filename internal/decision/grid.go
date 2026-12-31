@@ -12,6 +12,14 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
+// The bounds of the grid, whose cost is its cells times the rows. Past them
+// a save is silent and a comparison is null.
+const (
+	gridNames = 10
+	gridRows  = 1000
+	idleTold  = 100
+)
+
 // Bounds in FALSE < NULL < TRUE. A fact not asked spans all three.
 // An empty id gives NULL on a comparison with a name, even under not.
 type bounds struct{ low, high model.Tri }
@@ -23,24 +31,34 @@ type atomKey struct {
 	value any
 }
 
-// fixed keeps only facts common to the requests being described. Cache
-// comparisons with literals by their one argument, for this grid alone.
+// A question is what the requests being described have in common, bound
+// once. The cache holds comparisons with literals by their one argument,
+// for the questions of one grid.
+type question struct {
+	Facts
+	env   condition.Env
+	cache map[atomKey]bounds
+}
+
+func (f Facts) question(cache map[atomKey]bounds) question { return question{f, f.asking(), cache} }
+
+// bounds keeps only facts common to those requests.
 // Law: Controls.known_sound
-func (p *Plan) fixed(f Facts, n *condition.Node, cache map[atomKey]bounds) bounds {
+func (q question) bounds(n *condition.Node) bounds {
 	if n == nil {
 		return bounds{model.TriTrue, model.TriTrue}
 	}
 	switch n.Op {
 	case model.Not:
-		b := p.fixed(f, &n.Subs[0], cache)
+		b := q.bounds(&n.Subs[0])
 		return bounds{model.TriTrue - b.high, model.TriTrue - b.low}
 	case model.All, model.Any:
-		b := p.fixed(f, &n.Subs[0], cache)
+		b := q.bounds(&n.Subs[0])
 		for i := 1; i < len(n.Subs); i++ {
 			if n.Op == model.All && b.high == model.TriFalse || n.Op == model.Any && b.low == model.TriTrue {
 				break
 			}
-			x := p.fixed(f, &n.Subs[i], cache)
+			x := q.bounds(&n.Subs[i])
 			if n.Op == model.All {
 				b = bounds{min(b.low, x.low), min(b.high, x.high)}
 			} else {
@@ -49,14 +67,18 @@ func (p *Plan) fixed(f Facts, n *condition.Node, cache map[atomKey]bounds) bound
 		}
 		return b
 	}
-	value, ok := f.stable(n.Field)
+	if q.actor == "" && (n.Op == model.Eq || n.Op == model.Ne) && n.Vals[0].Kind == condition.Ref && n.Vals[0].RefText() == "$actor.id" {
+		return bounds{model.TriUnknown, model.TriUnknown} // nothing is equal to an id that is not there, nor unequal
+	}
+	value, ok := q.asked(n.Field)
 	if !ok {
 		return openBounds
 	}
+	cache := q.cache
 	for _, x := range n.Vals {
 		switch x.Kind {
 		case condition.Ref:
-			if _, ok := f.stable(x.RefText()); !ok {
+			if _, ok := q.asked(x.RefText()); !ok {
 				return openBounds
 			}
 			cache = nil
@@ -69,7 +91,7 @@ func (p *Plan) fixed(f Facts, n *condition.Node, cache map[atomKey]bounds) bound
 	if b, ok := cache[key]; ok {
 		return b
 	}
-	v, ok := p.known(f, *n)
+	v, ok := known(q.env, *n)
 	if !ok {
 		return openBounds
 	}
@@ -80,8 +102,12 @@ func (p *Plan) fixed(f Facts, n *condition.Node, cache map[atomKey]bounds) bound
 	return b
 }
 
+// asked gives a fact that holds for every request being described.
 // Law: Untouched.defaulted_fact_breaks
-func (f Facts) stable(name string) (any, bool) {
+func (f Facts) asked(name string) (any, bool) {
+	if slices.Contains(f.unasked, name) {
+		return nil, false
+	}
 	switch name {
 	case "$actor.id":
 		return f.actor, true
@@ -101,84 +127,90 @@ func (f Facts) stable(name string) (any, bool) {
 	case "$request.anonymous":
 		return f.anonymous, true
 	case "$request.handler":
-		return f.handler, f.handler != ""
+		return f.handler, true
 	case "$request.token":
-		return f.token, f.token != ""
+		return f.token, true
 	}
 	return nil, false
 }
 
-type possibleRows struct{ allows, denies []match }
-
+// counting visits the rows that may count, by their index, and says of each
+// whether it counts whatever the record.
 // Law: Untouched.untouched_where_empty
-func (p *Plan) matchesFor(f Facts, cache map[atomKey]bounds) (out possibleRows) {
+func (p *Plan) counting(q question, visit func(i int, sure bool)) {
 	for i := range p.rows {
 		r := &p.rows[i]
-		if f.anonymous && r.then.Effect == allow && !r.anonymous {
+		if q.anonymous && r.then.Effect == allow && !r.anonymous {
 			continue
 		}
-		b := p.fixed(f, r.when, cache)
+		b := q.bounds(r.when)
 		if r.then.Effect == deny {
 			if b.high != model.TriFalse {
-				out.denies = append(out.denies, match{row: r, always: b.low != model.TriFalse})
+				visit(i, b.low != model.TriFalse)
 			}
 		} else if b.high == model.TriTrue {
-			out.allows = append(out.allows, match{row: r, always: b.low == model.TriTrue})
+			visit(i, b.low == model.TriTrue)
 		}
 	}
+}
+
+type possibleRows struct{ allows, denies []match }
+
+func (p *Plan) possible(q question) (out possibleRows) {
+	p.counting(q, func(i int, sure bool) {
+		m := match{row: &p.rows[i], always: sure}
+		if m.row.then.Effect == deny {
+			out.denies = append(out.denies, m)
+		} else {
+			out.allows = append(out.allows, m)
+		}
+	})
 	return out
 }
 
 // Ask the names in both whole tables, including unchanged rows. The
-// stranger must differ from every name, even a fact used as a name.
+// stranger must differ from every name, even a fact used as a name. An id
+// beside a field of the record stays open for everybody. One beside another
+// fact that is asked cannot be told by names.
 // Law: Untouched.one_stranger_is_enough
 func callers(plans ...*Plan) ([]string, bool) {
 	names := map[string]bool{}
-	valid := true
+	told := true
+	add := func(more []string) {
+		for _, name := range more {
+			names[name] = true
+		}
+	}
 	for _, p := range plans {
-		if p == nil || p.Closed != "" {
+		if p == nil || p.Closed != "" || len(p.rows) > gridRows {
 			return nil, false
 		}
-		check := func(x *condition.Value) {
-			if x.Kind == condition.Ref && x.RefText() == "$actor.id" {
-				valid = false
-			}
-		}
-		if len(p.rows) > 0 {
-			for _, in := range p.rows[0].inputs {
-				in.Value.Each(check)
-			}
-		}
-		for _, r := range p.rows {
-			if r.when == nil {
+		for i := range p.rows {
+			if p.rows[i].when == nil {
 				continue
 			}
-			r.when.EachValue(check)
-			r.when.Atoms(func(n *condition.Node) {
-				if n.Field != "$actor.id" {
+			p.rows[i].when.Atoms(func(n *condition.Node) {
+				isID := n.Field == "$actor.id"
+				if !isID && n.Field != "$request.kind" && n.Field != "$request.action" {
 					return
 				}
 				for _, v := range n.Vals {
-					if v.Kind == condition.Literal && v.Str && v.Text != "" {
+					switch {
+					case v.Kind == condition.Ref && v.RefText() == "$actor.id":
+						told = false
+					case !isID:
+					case v.Kind == condition.Ref && v.RefText() == "$request.action":
+						add(actions(p.res))
+					case v.Kind == condition.Ref && v.RefText() == "$request.kind":
+						add(Kinds)
+					case v.Kind == condition.Literal && v.Str && v.Text != "":
 						names[v.Text] = true
-					}
-					if v.Kind == condition.Ref {
-						switch v.RefText() {
-						case "$request.action":
-							for _, a := range actions(p.res) {
-								names[a] = true
-							}
-						case "$request.kind":
-							for _, k := range Kinds {
-								names[k] = true
-							}
-						}
 					}
 				}
 			})
 		}
 	}
-	if !valid || len(names) > 10 {
+	if !told || len(names) > gridNames {
 		return nil, false
 	}
 	other := "other"
@@ -195,90 +227,103 @@ type caller struct {
 	Kind  string `json:"kind"`
 }
 
+// A request with no id has no kind either.
 // Law: Untouched.untouched_for_everybody
-func (p *Plan) grid(ids []string, visit func(caller, Facts)) {
-	ops := actions(p.res)
-	for i, id := range append(slices.Clone(ids), "", "") {
-		who := "named"
-		switch i {
-		case len(ids) - 1:
-			who = "others"
-		case len(ids):
-			who = "visitor"
-		case len(ids) + 1:
-			who = "no_actor"
+func (p *Plan) grid(ids []string, visit func(caller, question)) {
+	ops, cache := actions(p.res), map[atomKey]bounds{}
+	ask := func(c caller, id string) {
+		for _, op := range ops {
+			visit(c, Facts{actor: id, present: id != "", owner: &c.Owner, kind: c.Kind, anonymous: c.Who == "visitor", action: op,
+				unasked: []string{"$request.handler", "$request.token"}}.question(cache))
 		}
+	}
+	for i, id := range ids {
 		for _, owner := range []bool{false, true} {
-			if id == "" && owner {
-				continue
-			}
 			for _, kind := range Kinds {
-				c := caller{Who: who, Kind: kind, Owner: owner}
-				if who == "named" {
-					c.Actor = id
-				}
-				for _, op := range ops {
-					visit(c, Facts{actor: id, present: id != "", owner: &owner, kind: kind, anonymous: who == "visitor", action: op})
+				if i == len(ids)-1 {
+					ask(caller{Who: "others", Owner: owner, Kind: kind}, id)
+				} else {
+					ask(caller{Who: "named", Actor: id, Owner: owner, Kind: kind}, id)
 				}
 			}
 		}
 	}
+	ask(caller{Who: "visitor", Kind: kindUnknown}, "")
+	ask(caller{Who: "no_actor", Kind: kindUnknown}, "")
 }
 
+// idle warns of the allow rows that can go, one at a time from the last, so
+// the first of two equal rows is kept.
 // Law: Untouched.idle_sound
-func (p *Plan) idle() []Warning {
-	if !slices.ContainsFunc(p.rows, func(r planRow) bool { return r.then.Effect == allow }) {
-		return nil
-	}
+func (p *Plan) idle() (warnings []Warning) {
 	ids, ok := callers(p)
 	if !ok {
 		return nil
 	}
+	// Of each cell, a row that refuses whatever the record, and two that give
+	// every field whatever the record: the first, and the last one kept. -1 is none.
+	type cell struct{ refuses, first, kept int }
+	// Where an allow row may count, and whether it covers the others there.
+	type place struct {
+		cell   int
+		covers bool
+	}
+	var cells []cell
+	places := make([][]place, len(p.rows))
 	// Law: Untouched.idle_for_everybody
-	cache := map[atomKey]bounds{}
-	cells := []possibleRows{}
-	p.grid(ids, func(_ caller, f Facts) { cells = append(cells, p.matchesFor(f, cache)) })
-	// Remove one at a time, keeping the first of two identical grants.
-	removed := map[*planRow]bool{}
-	var warnings []Warning
-rows:
+	p.grid(ids, func(_ caller, q question) {
+		c := cell{-1, -1, -1}
+		p.counting(q, func(i int, sure bool) {
+			then := p.rows[i].then
+			if then.Effect == deny {
+				if sure && c.refuses < 0 {
+					c.refuses = i
+				}
+				return
+			}
+			covers := sure && !then.HasFields
+			if covers && c.first < 0 {
+				c.first = i
+			}
+			places[i] = append(places[i], place{len(cells), covers})
+		})
+		cells = append(cells, c)
+	})
 	for i := len(p.rows) - 1; i >= 0; i-- {
-		r := &p.rows[i]
-		if r.then.Effect != allow {
+		if p.rows[i].then.Effect == deny {
 			continue
 		}
-		by := map[string]bool{}
-		for _, cell := range cells {
-			if !slices.ContainsFunc(cell.allows, func(m match) bool { return m.row == r }) {
-				continue
+		by := map[int]bool{}
+		// Law: Untouched.idle_where_empty
+		opens := slices.ContainsFunc(places[i], func(at place) bool {
+			switch c := cells[at.cell]; {
+			case c.refuses >= 0:
+				by[c.refuses] = true
+			case c.kept >= 0:
+				by[c.kept] = true
+			case c.first >= 0 && c.first < i:
+				by[c.first] = true
+			default:
+				return true
 			}
-			// Law: Untouched.idle_where_empty
-			blocked := false
-			for _, m := range cell.denies {
-				if m.always {
-					by[m.row.key] = true
-					blocked = true
+			return false
+		})
+		if opens {
+			for _, at := range places[i] {
+				if at.covers {
+					cells[at.cell].kept = i
 				}
 			}
-			if !blocked {
-				for _, m := range cell.allows {
-					if m.row != r && !removed[m.row] && m.always && !m.row.then.HasFields {
-						by[m.row.key] = true
-						blocked = true
-						break
-					}
-				}
-			}
-			if !blocked {
-				continue rows
-			}
+			continue
 		}
-		removed[r] = true
-		keys := slices.Sorted(maps.Keys(by))
-		warnings = append(warnings, Warning{Code: "row_idle", Field: fmt.Sprintf("/rows/%d", i), Detail: "This allow row opens nothing. Check its conditions and the other rows.", By: append([]string{}, keys...)})
+		keys := []string{}
+		for _, row := range slices.Sorted(maps.Keys(by)) {
+			keys = append(keys, p.rows[row].key)
+		}
+		warnings = append(warnings, Warning{Code: "row_idle", Field: fmt.Sprintf("/rows/%d", i), Detail: "This allow row opens nothing. Check its conditions and the other rows.", By: keys})
 	}
 	slices.Reverse(warnings)
-	return warnings
+	return warnings[:min(len(warnings), idleTold)]
 }
 
 type touch struct {
@@ -313,6 +358,8 @@ func (p *Plan) rowKeys() map[*planRow]string {
 	return keys
 }
 
+// touched leaves out what is refused before and after, and what is allowed
+// before and after with every field alike.
 func touched(before, after *Plan, fields []string) []touch {
 	ids, ok := callers(before, after)
 	if !ok {
@@ -332,22 +379,28 @@ func touched(before, after *Plan, fields []string) []touch {
 	mark(a, b)
 	mark(b, a)
 	counts := func(m match) bool { return changed[m.row] }
+	limits := func(m match) bool { return m.row.then.HasFields }
 	out := []touch{}
-	cache := map[atomKey]bounds{}
-	before.grid(ids, func(c caller, f Facts) {
-		x, y := before.matchesFor(f, cache), after.matchesFor(f, cache)
+	before.grid(ids, func(c caller, q question) {
+		x, y := before.possible(q), after.possible(q)
 		if !slices.ContainsFunc(x.allows, counts) && !slices.ContainsFunc(x.denies, counts) && !slices.ContainsFunc(y.allows, counts) && !slices.ContainsFunc(y.denies, counts) {
 			return
 		}
-		t := touch{caller: c, Before: x.access(nil), After: y.access(nil), Fields: []string{}, Actions: []string{f.action}}
-		for _, field := range fields {
-			if x.access([]string{field}) != y.access([]string{field}) {
-				t.Fields = append(t.Fields, field)
+		t := touch{caller: c, Before: x.access(nil), After: y.access(nil), Fields: []string{}, Actions: []string{q.action}}
+		if t.Before == t.After && (slices.ContainsFunc(x.allows, limits) || slices.ContainsFunc(y.allows, limits)) {
+			for _, field := range fields {
+				// Beside "allowed" a field that is open on both sides may have changed too.
+				if one := x.access([]string{field}); one != y.access([]string{field}) || one == uncertain && t.Before == certainYes {
+					t.Fields = append(t.Fields, field)
+				}
 			}
+		}
+		if t.Before == t.After && (t.Before == certainNo || t.Before == certainYes && len(t.Fields) == 0) {
+			return
 		}
 		for i := len(out) - 1; i >= 0 && out[i].caller == c; i-- {
 			if out[i].Before == t.Before && out[i].After == t.After && slices.Equal(out[i].Fields, t.Fields) {
-				out[i].Actions = append(out[i].Actions, f.action)
+				out[i].Actions = append(out[i].Actions, q.action)
 				return
 			}
 		}

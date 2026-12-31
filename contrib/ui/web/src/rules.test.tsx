@@ -8,6 +8,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { toast } from 'sonner'
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import golden from '../../testdata/config.golden.json'
+import oneMoreRow from './__fixtures__/one-more-row.json'
 import { standInForABrowser } from './__fixtures__/browser'
 import { INPUTS, generator, isObject, neighbours } from './__fixtures__/grammar'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
@@ -397,6 +398,75 @@ describe('a version', () => {
     await waitFor(() => { expect(screen.getByRole('alertdialog').textContent).toContain('Not done: Delete Quote, version 3') })
   })
 
+  /** What the section on access says of this answer, line by line. */
+  const lines = async (replacement: object, more: Partial<Service> = {}) => {
+    const path = `/decision_versions/${THIRD}`
+    open(path, { rule: rule(), versions: VERSIONS, ...more, answers: (a) => more.answers?.(a) ?? (a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { visitors: false, flows: [], handlers: [], ...replacement } } } : undefined) })
+    const section = await part('Who this change could affect')
+    await waitFor(() => { expect(section.textContent).not.toContain('Loading') })
+    return () => [...section.querySelectorAll('p')].slice(1).map((line) => line.textContent)
+  }
+  const cell = (more: object) => ({ who: 'others', owner: false, kind: 'person', actions: ['get'], before: 'denied', after: 'allowed', fields: [], ...more })
+  const everyKind = (more: object) => [false, true].flatMap((owner) => ['person', 'agent', 'service', 'unknown'].map((kind) => cell({ ...more, owner, kind })))
+
+  // (the answer of the app itself, which TestOneMoreRowForBob of contrib/ui keeps)
+  it('says in three lines what one row more for Bob does beside “Each their own”', async () => {
+    const told = await lines(oneMoreRow)
+    await waitFor(() => {
+      expect(told()).toEqual([
+        'Bob (a person, not an owner): approve, before never, now it may be allowed. The same for open, list (a program or a caller of an unknown kind, not an owner).',
+        'Bob (a person or an AI, not an owner): open, list. It may be allowed, before and now. The conditions differ.',
+        'Nobody else who signs in is touched.',
+      ])
+    })
+  })
+
+  it('names nobody where nothing changes, and says no “else” where nobody was named', async () => {
+    expect((await lines({ touched: [] }))()).toEqual(['Nobody’s access changes.'])
+    cleanup()
+    const visitor = cell({ who: 'visitor', kind: 'unknown' })
+    expect((await lines({ touched: [visitor] }))()).toEqual(['This changes what visitors may do, and this app takes none.'])
+    cleanup()
+    expect((await lines({ touched: [visitor], visitors: true }))()).toEqual(['Visitors: open, before never, now always.', 'Nobody who signs in is touched.'])
+    cleanup()
+    expect((await lines({ touched: everyKind({ actions: ['patch', 'mark_sent'] }) }))()).toEqual(['Everybody who signs in: edit, mark sent, before never, now always.'])
+    cleanup()
+    const told = await lines({ touched: [...everyKind({ who: 'named', actor: BOB, after: 'unknown' }), ...everyKind({}).filter(({ owner }) => owner), cell({ kind: 'agent' })] })
+    await waitFor(() => { expect(told()).toEqual(['Bob: open, before never, now it may be allowed.', 'Everybody else who signs in (an AI, not an owner; an owner): open, before never, now always.']) })
+  })
+
+  it('names a field by its label, and takes a flow for a program', async () => {
+    const [FLOW, fields] = [uuid(61), ['created_by', 'discount_pct', 'customer_id']]
+    const told = await lines({ touched: everyKind({ before: 'allowed', fields }) })
+    await waitFor(() => { expect(told()).toEqual(['Everybody who signs in: open. Always allowed, before and now. Another answer for these fields: maker, discount pct, customer.']) })
+    cleanup()
+    const catalogue = { ...CATALOGUE, resources: [...CATALOGUE.resources, { name: 'flow', actor: true }], operations: [...CATALOGUE.operations, { id: 'list_flows', name: 'list', resource: 'flow', path: '/flows' }] }
+    const app: UIConfig = { ...config, lists: [...(config.lists ?? []), { path: '/flows', label: 'Flows', one: 'flow' }] }
+    const path = `/decision_versions/${THIRD}`
+    open(path, {
+      rule: rule(), versions: VERSIONS,
+      answers: (a) => (a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched: everyKind({ who: 'named', actor: FLOW }), flows: [], handlers: [] } } }
+        : a.path === '/catalogue.json' ? { body: { ...catalogue, operations: catalogue.operations.filter(({ resource }) => [null, resource].includes(a.query.get('resource'))) } }
+          : a.path === '/flows' ? collectionOf('/flows', [{ name: 'name', type: 'string', title: true }], [{ id: FLOW, name: 'nightly' }]) : undefined),
+    }, false, app)
+    await screen.findByText(/^The flow .*nightly.*: open, before never, now always\.$/i)
+  })
+
+  it('shows a line that opens nothing in the open, with the lines that are why', async () => {
+    const path = `/decision_versions/${THIRD}`
+    const table = tableOf(deny('a-person-decides', asks('approve')), allow('small', asks('approve')), allow('all', {}), allow('again', {}), allow('nobody', {}))
+    const idle = (n: number, ...by: string[]) => ({ code: 'row_idle', field: `/rows/${String(n)}`, detail: 'This allow row opens nothing.', by })
+    open(path, { rule: rule(), versions: [version(THIRD, NOW, table, { warnings: [idle(1, 'a-person-decides'), idle(3, 'a-person-decides', 'all'), idle(4), { code: 'null_unguarded', field: '/rows/0/when', detail: 'look' }] }), ...VERSIONS.slice(1)] })
+    const box = (await screen.findByText('3 lines that open nothing')).closest<HTMLElement>('[role="note"]') ?? document.body
+    expect(within(box).getAllByRole('listitem').map((item) => item.textContent)).toEqual([
+      '“Small” opens nothing: “A person decides” refuses it.',
+      '“Again” opens nothing: “A person decides” refuses it, or “All” already allows it.',
+      '“Nobody” opens nothing: nobody can meet its conditions.',
+    ])
+    expect(within(box).getAllByRole('link', { name: '“A person decides”' })[0]?.getAttribute('href')).toBe('#row-a-person-decides')
+    expect(main()).toContain('For the next version there is a note.')
+  })
+
   it.each([true, false])('shows visitors only in an app that has them (%s)', async (visitors) => {
     const path = `/decision_versions/${THIRD}`
     const touched = ['visitor', 'no_actor', 'others'].map((who) => ({ who, owner: false, kind: 'unknown', actions: ['list'], before: 'allowed', after: 'denied', fields: [] }))
@@ -405,6 +475,7 @@ describe('a version', () => {
       answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched, visitors, handlers: [], flows: null } } } : undefined,
     })
     await screen.findByText('A module acting by itself: list, before always, now never.')
+    expect(screen.getByText('Everybody who signs in (a caller of an unknown kind, not an owner): list, before always, now never.')).toBeTruthy()
     expect(screen.queryByText(/Visitors: list/) !== null).toBe(visitors)
     expect(screen.queryByText('Nobody else who signs in is touched.')).toBeNull()
     expect(screen.getByText('The effect on flows could not be checked.')).toBeTruthy()
@@ -425,12 +496,11 @@ describe('a version', () => {
     let revision = 'original'
     const { writes } = open(path, {
       rule: rule({ _controls: { activate } }), versions: VERSIONS,
-      answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched: [{ who: 'named', actor: 'Bob', owner: false, kind: 'person', actions: [revision], before: 'denied', after: 'unknown', fields: ['stage'] }], handlers: null, flows: [] } } } : undefined,
+      answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched: [{ who: 'named', actor: 'Bob', owner: false, kind: 'person', actions: [revision], before: 'denied', after: 'unknown', fields: [] }], handlers: null, flows: [] } } } : undefined,
     })
     await screen.findByText(/original, before never, now it may be allowed/)
     expect(screen.getByText('Nobody else who signs in is touched.')).toBeTruthy()
     expect(screen.getByText('The effect on modules could not be checked.')).toBeTruthy()
-    expect(screen.getByText(/Fields with a different answer · stage/)).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: 'Put in force…' }))
     await screen.findByRole('alertdialog')
     revision = 'changed'
@@ -1243,6 +1313,27 @@ describe('a refusal', () => {
     expect((await refused({ row: 'default' })).textContent).toContain('The rules do not let you approve this quote now. If you need it, ask whoever runs the app.')
     cleanup()
     expect((await refused({ row: 'discount-over', approvable: true })).textContent).toContain('It can be done once others have approved it.')
+  })
+
+  it('of a step that asks for something names the step as its button does', async () => {
+    const send = { send_to_customer: { method: 'POST', href: `/quotes/${QUOTE}/send`, type: 'application/json', headers: { 'If-Match': '"7"' }, fields: [{ name: 'note', type: 'string' }] } }
+    open(`/quotes/${QUOTE}`, { rule: rule(), quote: quote({ _controls: send }), write: () => ({ status: 403, body: { status: 403, title: 'Forbidden', code: 'forbidden', decision: 'quote', row: 'default' } }) })
+    fireEvent.click(await screen.findByRole('button', { name: 'Send to customer…' }))
+    const box = await screen.findByRole('dialog')
+    fireEvent.change(within(box).getByLabelText(/Note/), { target: { value: 'Hello' } })
+    await agree(/^Send to customer/, 'dialog')
+    await waitFor(() => { expect(box.textContent).toContain('The rules do not let you do “Send to customer” on this quote now. If you need it, ask whoever runs the app.') })
+  })
+
+  it('of several steps says once whom to ask, and leads whoever may read the rule to it', async () => {
+    const kept = (name: string) => ({ name, sets: 'status', decision: 'quote', row: 'default' })
+    open(`/quotes/${QUOTE}`, { rule: rule(), quote: quote({ _refused: [kept('approve'), kept('sync_api'), kept('API')] }) })
+    const note = await screen.findByRole('note')
+    await waitFor(() => { expect(within(note).getAllByRole('link', { name: 'Read the rule' }).map((link) => link.getAttribute('href'))).toEqual(Array.from({ length: 3 }, () => `/app/decisions/${RULE}`)) })
+    expect(within(note).getAllByRole('listitem').map((item) => item.textContent.replace(' Read the rule', ''))).toEqual([
+      'The rules do not let you approve this quote now.', 'The rules do not let you do “Sync API” on this quote now.', 'The rules do not let you do “API” on this quote now.',
+    ])
+    expect(note.textContent).toMatch(/If you need it, ask whoever runs the app\.$/)
   })
 })
 

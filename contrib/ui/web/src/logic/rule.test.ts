@@ -131,5 +131,7 @@ describe('the versions of a rule', () => {
   it('have their warnings, each at its row', () => {
     const version = doc('a', '', { table: table([row('a', 1), row('b', 2)]), warnings: [{ field: '/rows/1/when', detail: 'x' }, { field: '/inputs/0', detail: 'y' }, { field: '/rows/9', detail: 'z' }, 'no warning'] })
     expect(warningsOf(version)).toEqual([{ detail: 'x', row: 'b' }, { detail: 'y' }, { detail: 'z' }])
+    const rows = [{ ...row('no', 1), then: { effect: 'deny' } }, { ...row('all', 1), then: { effect: 'allow' } }]
+    expect(warningsOf(doc('a', '', { table: table(rows), warnings: [{ code: 'row_idle', field: '/rows/1', detail: 'x', by: ['no', 'all'] }] }))).toEqual([{ detail: 'x', row: 'all', idle: { denied: ['no'], allowed: ['all'] } }])
   })
 })

@@ -161,8 +161,8 @@ type resourceDoc struct {
 	Name    string             `json:"name"`
 	Actor   bool               `json:"actor,omitempty"` // a record of it acts: its id is what created_by, updated_by and the authors of a request hold
 	Actions []string           `json:"actions"`         // the names a policy row uses: every operation
-	Rule    any                `json:"rule,omitempty"`
-	Fields  []model.FieldVocab `json:"fields"` // the fields a Where accepts, with the comparisons each takes
+	Rule    string             `json:"rule"`            // the address of what a policy row may read (viewRule)
+	Fields  []model.FieldVocab `json:"fields"`          // the fields a Where accepts, with the comparisons each takes
 }
 
 // compactDoc is ?view=compact: the rows of the operations with no schema, and the way to each resource's full page.
@@ -175,26 +175,30 @@ type compactResource struct {
 	Name  string `json:"name"`
 	Actor bool   `json:"actor,omitempty"` // as in resourceDoc
 	Href  string `json:"href"`
+	Rule  string `json:"rule"` // as in resourceDoc
 }
 
-// viewTemplates is the view of what may be chosen as the rule of a resource.
-const viewTemplates = "templates"
+// viewTemplates is the view of what may be chosen as the rule of a resource, and viewRule of the names that a row of its rule may read.
+const (
+	viewTemplates = "templates"
+	viewRule      = "rule"
+)
 
 // CataloguePage serves GET /catalogue.json: ops, the operations of rs in the order given (resourceOf names the resource of one, "" for
 // the batch), the problem codes, and the vocabulary of every resource. ?resource=<name> keeps one resource's rows and vocabulary; an
 // unknown name, a repeated parameter or another parameter is 400 invalid_query. ?view=compact answers instead the
 // rows compact makes of ops and, of each resource, its name and the href of its full page under base (WithBasePath): the list that
-// fits an MCP answer. ?view=templates answers what templates says of the one resource that is named with it. It is served as /openapi.json is, beside the routes, so the same access rule meets it; the entry links the
-// compact view (WithLink).
+// fits an MCP answer. ?view=templates and ?view=rule answer what templates and rule say of the one resource that is named with
+// them. It is served as /openapi.json is, beside the routes, so the same access rule meets it; the entry links the compact view (WithLink).
 func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) string, compact func(T) map[string]any, templates func(resource string) any, rule func(string) any, base string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query()
 		name := q.Get("resource")
 		_, byView := q["view"]
 		_, byName := q["resource"]
-		ofTemplates := q.Get("view") == viewTemplates
-		if len(q["resource"]) > 1 || len(q["view"]) > 1 || len(q) != len(q["resource"])+len(q["view"]) || byView && !ofTemplates && q.Get("view") != "compact" || ofTemplates && !byName {
-			problem(w, http.StatusBadRequest, model.CodeInvalidQuery, "the parameters of the catalogue are resource and view, each once: view=compact, or view=templates with a resource")
+		ofOne := map[string]func(string) any{viewTemplates: templates, viewRule: rule}[q.Get("view")]
+		if len(q["resource"]) > 1 || len(q["view"]) > 1 || len(q) != len(q["resource"])+len(q["view"]) || byView && ofOne == nil && q.Get("view") != "compact" || ofOne != nil && !byName {
+			problem(w, http.StatusBadRequest, model.CodeInvalidQuery, "the parameters of the catalogue are resource and view, each once: view=compact, or view=templates or view=rule with a resource")
 			return
 		}
 		doc := struct {
@@ -207,11 +211,14 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			return
 		}
 		var out any = &doc
-		if ofTemplates {
-			out = templates(name)
+		page := func(query, resource string) string {
+			return strings.TrimRight(Root(base, req), "/") + "/catalogue.json?" + query + "resource=" + url.QueryEscape(resource)
+		}
+		const ruleQuery = "view=" + viewRule + "&"
+		if ofOne != nil {
+			out = ofOne(name)
 		} else if byView {
 			cd := compactDoc{Operations: []map[string]any{}, Resources: []compactResource{}}
-			root := strings.TrimRight(Root(base, req), "/")
 			for _, op := range ops {
 				if !byName || resourceOf(op) == name {
 					cd.Operations = append(cd.Operations, compact(op))
@@ -219,7 +226,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			}
 			for _, r := range rs {
 				if !byName || r.Name == name {
-					cd.Resources = append(cd.Resources, compactResource{r.Name, r.Actor, root + "/catalogue.json?resource=" + url.QueryEscape(r.Name)})
+					cd.Resources = append(cd.Resources, compactResource{r.Name, r.Actor, page("", r.Name), page(ruleQuery, r.Name)})
 				}
 			}
 			out = cd
@@ -231,11 +238,7 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			}
 			for _, r := range rs {
 				if !byName || r.Name == name {
-					entry := resourceDoc{Name: r.Name, Actor: r.Actor, Actions: r.ActionVocab(), Fields: r.Vocabulary()}
-					if byName && rule != nil {
-						entry.Rule = rule(name)
-					}
-					doc.Resources = append(doc.Resources, entry)
+					doc.Resources = append(doc.Resources, resourceDoc{Name: r.Name, Actor: r.Actor, Actions: r.ActionVocab(), Rule: page(ruleQuery, r.Name), Fields: r.Vocabulary()})
 				}
 			}
 		}

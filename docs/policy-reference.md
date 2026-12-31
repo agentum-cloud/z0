@@ -194,14 +194,23 @@ Changing the order or the keys alone changes no answer.
 
 - `who` is `named` (with the id in `actor`), `others` (all other ids), `visitor` or `no_actor` (a module acting by itself). `visitors` says whether the app takes visitors.
 - For each `owner` and `kind`, the `actions` listed have the same `before` and `after`. Each is `denied` (never), `allowed` (always) or `unknown` (it may be allowed). Even two `unknown` answers can mean a change, for example a limit lifted from 100 to 200.
-- The answer is about one question to the table. A change of state may ask two. `fields` lists the fields whose answers differ when asked one at a time.
-- `touched: null` means the comparison could not be made. This includes a hidden table or field, more than ten named ids, or a reference to `$actor.id` on the right.
+  A caller with no id has the kind `unknown` and is no owner. What is denied before and after is left out, and so is what is allowed before and after in every field.
+- `fields` has something only where `before` and `after` are the same word: the fields whose own answer is another one or, beside `allowed`, may be.
+- The answer is about one question to the table. A change of state may ask two.
+- `touched: null` means the comparison could not be made: a table or a field that you may not see, more than ten named ids, over 1,000 rows in a table, or `{"ref": "$actor.id"}` as the value that `$actor.id`, `$request.kind` or `$request.action` is compared with.
+  A `Secret()` field is never compared, for no answer shows it.
 
 Its `scope` is always `visible`. A failed scan gives `flows: null`. A short list gives no assurance about hidden work. A ready-made rule also replaces the whole table.
 
-`GET /catalogue.json?resource=invoice` gives the vocabulary of a rule in `rule` beside the list filters in `fields`.
-Each entry gives a `name`, its `kind`, whether it can be `empty`, the comparisons in `cmps`, the closed values in `enum` where there are any, and any actions `refused` for that name.
-Use the names in `actions`. To read one record use `get`, to read a list use `list`.
+`GET /catalogue.json?view=rule&resource=invoice` gives what a row may read. The page of the resource and the compact view have its address in `rule`.
+Its `names` have one entry for each field of the record and for each name of the actor and the request, as `$actor.id`:
+
+- `kind`, whether it can be `empty`, the closed values in `enum` where there are any, and in `cmps` the comparisons it takes.
+- `places`, of a field: `bare` (`amount`), `old` (`$old.amount`) and `new` (`$new.amount`). `empty` is said of `bare`. The other two are empty wherever there is no record before or after.
+- `also`, by place: the comparisons it takes there beside `cmps`, as `in` of `$old.amount`.
+- `refused`, by place: the actions whose rows cannot read it, as a generated field on a write.
+
+The closed values of `$request.action` are the actions a row may name. To read one record use `get`, to read a list use `list`.
 
 ### A ready-made rule
 
@@ -863,8 +872,9 @@ With that index the first way is saved too, for its `created_by` narrows then; i
 
 These are warnings only:
 
-- **`row_idle`** means removing this allow row leaves access unchanged. The warning gives its `field` in the table, a `detail` and the keys of the rows that refuse or already allow it in `by`.
-  Two identical rows give one warning. Where the check cannot tell, it stays silent. A dry run of `/batch` gives the warnings too.
+- **`row_idle`** means removing this allow row leaves access unchanged. The warning gives its `field` in the table, a `detail` and in `by` the keys of the rows that are why: for each caller and action, one that refuses or one that already allows it. With none in `by`, nobody can meet its conditions.
+  Two identical rows give one warning. A save gives at most 100 of them, and a dry run of `/batch` gives them too.
+  Where the check cannot tell, it stays silent: over ten named ids or 1,000 rows, and where `touched` would be `null` for a reference to `$actor.id`.
 
 - **`null_unguarded`**: a field that can be empty, compared with anything but `eq null` or `ne null`, with nothing beside it that decides the empty case (`F ne null` in an `all` around it, `F eq null` in an `any`).
   - Such a field is an `Optional()` one with no `Default`, or a system column such as `created_via`.
@@ -899,7 +909,7 @@ So any `$request.token` atom, whatever it tests, silences `person_not_direct`: i
 ### What is refused when the document is read
 
 **A flow** that is refused has every fault, up to 20, in the `errors` of its 422 `hook_refused`: the code, and the JSON Pointer of the member at fault.
-**A table** also gives `errors`. A fault in a reference in a row's `when` keeps its code and points to the operand at fault, for example `/table/rows/0/when/eq/ref`. The following faults prevent a save.
+**A table** also gives `errors`. A fault in a row's `when` keeps its code and points to the operand at fault, for example `/table/rows/0/when/eq/ref`. The following faults prevent a save.
 
 - a document that is not JSON, or over 256 KiB, and a repeated member name;
 - two operators in one node, and an unknown member (`unknown_key`): `neq`, `nin`, `nor` (a `not` takes one condition), and `exists` (the node is gone);
@@ -998,7 +1008,7 @@ A condition is TRUE, FALSE or NULL, as in SQL, and a get, a list or a flow keeps
 
 | | Answers |
 |---|---|
-| a comparison with an empty field or a NULL value | NULL (`eq null` and `ne null` are never NULL) |
+| a comparison with an empty field or a NULL value | NULL. `eq null` and `ne null` are TRUE or FALSE, but in a flow NULL for the output of a step that did not run, and for `$old` or `$new` where the start has none |
 | `all` | FALSE if one part is, TRUE if all are, else NULL |
 | `any` | TRUE if one part is, FALSE if all are, else NULL |
 | `not` | of TRUE FALSE, of FALSE TRUE, of NULL NULL (as `NOT` in SQL) |

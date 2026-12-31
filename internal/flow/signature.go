@@ -108,8 +108,8 @@ func (v *checker) signature(at string, o map[string]any, out []condition.Field) 
 			if wrapper, ok := b["action"].(map[string]any); ok {
 				action, literal = wrapper["literal"].(string)
 			}
-			if literal && !slices.Contains(v.c.res[resource].ActionVocab(), action) {
-				v.fail(at+"/requestBody/action", faultSchema, fmt.Sprintf("%q is no action of %s", action, resource))
+			if literal && !slices.Contains(v.c.res[resource].EvaluateVocab(), action) {
+				v.fail(at+"/requestBody/action", faultSchema, fmt.Sprintf("%q is no action that the table of %s is asked about for a stored record", action, resource))
 			}
 			if _, hasInputs := b["inputs"]; hasInputs {
 				v.fail(at+"/requestBody/inputs", faultSchema, "a permission table takes record_id and action")

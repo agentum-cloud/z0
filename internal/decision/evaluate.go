@@ -322,9 +322,12 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	return nil
 }
 
-// evaluable says a permission table of res can be asked about action; the version in force has no stored record for list, create and restore.
+// evaluable says a permission table of res can be asked about action; the version in force needs a stored record.
 func evaluable(res model.Resource, action string, inForce bool) bool {
-	return action != "read" && slices.Contains(actions(res), action) && (!inForce || !slices.Contains([]string{"list", "create", "restore", "erase"}, action))
+	if inForce {
+		return slices.Contains(res.EvaluateVocab(), action)
+	}
+	return slices.Contains(actions(res), action)
 }
 
 // asks sets what the request of the rows asks: the action of a permission table, as core would name it (an operation, or a declared action).

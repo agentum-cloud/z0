@@ -74,12 +74,10 @@ func (w *walker) setLeft(n Node, ctx string, member bool) (fld Field, left *mode
 			left = read(&model.Expr{Op: model.ExprOuter, Type: typeOfKind[fld.Kind], Field: n.Field})
 		}
 	case w.isInput(slot) || w.recordOuter(slot):
-		w.f.push("field")
 		var o operand
-		if o, ok = w.expr(Value{Kind: Ref, Slot: slot, Field: name}, Field{}); ok {
+		if o, ok = w.leftRef(slot, name); ok {
 			fld, left = Field{Name: n.Field, Kind: o.kind}, read(o.e)
 		}
-		w.f.pop()
 	default:
 		var v any
 		fld, v, ok = w.left(n.Field)

@@ -971,11 +971,28 @@ func TestOneMoreRowForBob(t *testing.T) {
 	s := newShop(t, "shop")
 	table := s.choose("invoice", `{"name":"own"}`).(map[string]any)
 	table["rows"] = append(table["rows"].([]any), json.RawMessage(`{"key":"small","when":{"all":[{"field":"$actor.id","eq":"`+s.ids["bob"]+`"},{"field":"$request.action","in":["get","list","approve"]},{"field":"amount","lte":100}]},"then":{"effect":"allow"}}`))
-	raw, err := json.Marshal(table)
+	// What the review says of it is drawn by the page in web/src/rules.test.tsx. Z0_UI_FIXTURES=1 writes it anew.
+	rule, version := s.save("invoice", table)
+	id := version["id"].(string)
+	seen := s.want(200, shopOwner, "GET", "/decision_versions/"+id, "", 0)
+	if seen["warnings"] != nil {
+		t.Errorf("the row is saved with %v", seen["warnings"])
+	}
+	review, err := json.MarshalIndent(seen["_replacement"], "", " ")
 	if err != nil {
 		t.Fatal(err)
 	}
-	s.put("invoice", raw)
+	review = append(bytes.ReplaceAll(bytes.ReplaceAll(review, []byte(s.ids["bob"]), []byte("00000002-0000-4000-8000-000000000000")),
+		[]byte(rule["active_version_id"].(string)), []byte("00000012-0000-4000-8000-000000000000")), '\n')
+	const file = "web/src/__fixtures__/one-more-row.json"
+	if os.Getenv("Z0_UI_FIXTURES") != "" {
+		if err := os.WriteFile(file, review, 0o644); err != nil {
+			t.Fatal(err)
+		}
+	} else if want, err := os.ReadFile(file); err != nil || !bytes.Equal(want, review) {
+		t.Errorf("%s is not what the app answers, which Z0_UI_FIXTURES=1 writes: %v\n%s", file, err, review)
+	}
+	s.want(200, shopOwner, "POST", "/decisions/"+rule["id"].(string)+"/activate", `{"active_version_id":"`+id+`"}`, int(rule["version"].(float64)))
 	invoice := func(amount string) string {
 		return "/invoices/" + s.want(201, shopOwner, "POST", "/invoices", `{"customer":"Shop","amount":"`+amount+`"}`, 0)["id"].(string)
 	}

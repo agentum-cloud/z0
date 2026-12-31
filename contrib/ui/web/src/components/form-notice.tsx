@@ -35,6 +35,8 @@ interface NoticeOfFormProps {
   name: string
   /** The button that sends the form. */
   word: string
+  /** The label of the step that the form is of; none for a record that is made or edited. */
+  step: string | undefined
   isNew: boolean
   doc: Doc | undefined
   /** Every field the record is shown with. */
@@ -62,7 +64,7 @@ export function NoticeOfForm(props: NoticeOfFormProps) {
   )
 }
 
-function saying({ notice, name, word, isNew, doc, shown, labelOf, onStartOver, onField }: NoticeOfFormProps): { readonly title: string; readonly body?: ReactNode } {
+function saying({ notice, name, word, step, isNew, doc, shown, labelOf, onStartOver, onField }: NoticeOfFormProps): { readonly title: string; readonly body?: ReactNode } {
   switch (notice.kind) {
     case 'nothing':
       return { title: t('form.unchanged') }
@@ -143,7 +145,7 @@ function saying({ notice, name, word, isNew, doc, shown, labelOf, onStartOver, o
           ),
         }
       }
-      const why = now === 'gone' ? <p>{t('trouble.gone')}</p> : kind === 'changed' ? <p>{t('form.changed-unread')}</p> : <Refused problem={problem} doc={doc} asked={false} />
+      const why = now === 'gone' ? <p>{t('trouble.gone')}</p> : kind === 'changed' ? <p>{t('form.changed-unread')}</p> : <Refused problem={problem} doc={doc} action={step} asked={false} />
       return { title: t('form.not-done'), body: notice.rest.length > 0 ? notice.rest.map((one) => <p key={one}>{one}</p>) : why }
     }
   }

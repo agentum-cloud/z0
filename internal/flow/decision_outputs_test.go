@@ -97,7 +97,7 @@ func TestDecisionSignature(t *testing.T) {
 	c := testCatalogue()
 	ctx := t.Context()
 	pointer := map[string]any{"id": "d", "active_version_id": "v"}
-	visible := false
+	visible, broken := false, false
 	c.read = func(_ context.Context, r, id string, run map[string]any) (map[string]any, bool, error) {
 		if r == model.ResDecision && id == "d" && run == nil {
 			return pointer, true, nil
@@ -108,6 +108,9 @@ func TestDecisionSignature(t *testing.T) {
 		row := map[string]any{"decision_id": "d"}
 		if visible {
 			row["table"] = map[string]any{"outputs": []any{map[string]any{"name": "cost", "type": "decimal"}, map[string]any{"name": "unused", "type": "int"}}}
+		}
+		if broken {
+			row["table"] = "none"
 		}
 		return row, true, nil
 	}
@@ -123,10 +126,15 @@ func TestDecisionSignature(t *testing.T) {
 		return string(doc)
 	}
 	check(def, "unknown_decision")
+	visible, broken = true, true
+	check(def, "unknown_decision") // a version whose table declares nothing that can be read
+	visible, broken = false, false
 	pointer["resource"] = "payout"
 	const ask = `{"steps":[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"d"},"requestBody":{"action":"get","record_id":"$input.id"}}],"trigger":{"type":"payout.create"}}`
 	check(ask, "")
-	check(strings.Replace(ask, `"get"`, `"missing"`, 1), faultSchema)
+	for _, action := range []string{"missing", "read", "list", "create", "restore", "erase"} { // those of a stored record alone
+		check(strings.Replace(ask, `"get"`, `"`+action+`"`, 1), faultSchema)
+	}
 	check(strings.Replace(ask, `"get"`, `{"literal":"missing"}`, 1), faultSchema)
 	check(def, faultSchema)
 	check(`{"steps":[{"stepId":"loop","each":{"operationId":"list_payouts"},"steps":[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"d"},"outputs":{"price":"$response.body#/outputs/cost"}}]}]}`, faultSchema)

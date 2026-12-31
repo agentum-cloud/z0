@@ -13,21 +13,34 @@ import (
 	"github.com/agentum-cloud/z0/internal/model"
 )
 
-type ruleField struct {
-	Name    string   `json:"name"`
-	Kind    string   `json:"kind"`
-	Enum    []string `json:"enum,omitempty"`
-	Empty   bool     `json:"empty"`
-	Cmps    []string `json:"cmps"`
-	Refused []string `json:"refused,omitempty"`
+// The places a field of the record is read in: by its name, as $old.f and
+// as $new.f.
+var fieldPlaces = map[string]string{"bare": "", "old": "$old.", "new": "$new."}
+
+// A ruleName is a name that a row may read. A field stands once, with its
+// places. Another name begins with $ and has none.
+type ruleName struct {
+	Name    string              `json:"name"`
+	Places  []string            `json:"places,omitempty"`
+	Kind    string              `json:"kind"`
+	Enum    []string            `json:"enum,omitempty"`
+	Empty   bool                `json:"empty"` // of a field: read bare
+	Cmps    []string            `json:"cmps"`  // in every place
+	Also    map[string][]string `json:"also,omitempty"`
+	Refused map[string][]string `json:"refused,omitempty"` // the actions that cannot read it, by place
+}
+
+type ruleView struct {
+	Resource string     `json:"resource"`
+	Names    []ruleName `json:"names"`
 }
 
 // RuleCatalogue builds only the requested pages, once per application.
 // No record or decision in force is read.
 func RuleCatalogue(cat App) func(string) any {
-	pages := map[string]func() []ruleField{}
+	pages := map[string]func() ruleView{}
 	for name, r := range cat.Resources {
-		pages[name] = sync.OnceValue(func() []ruleField { return ruleFields(cat, r) })
+		pages[name] = sync.OnceValue(func() ruleView { return ruleView{name, ruleNames(cat, r)} })
 	}
 	return func(name string) any {
 		if page := pages[name]; page != nil {
@@ -37,66 +50,93 @@ func RuleCatalogue(cat App) func(string) any {
 	}
 }
 
-func ruleFields(cat App, r model.Resource) []ruleField {
+func ruleNames(cat App, r model.Resource) (out []ruleName) {
 	decl := declOf(cat, r, nil)
-	var out []ruleField
-	for _, slot := range []string{condition.Subject, "old", "new", "actor", "request"} {
-		for _, field := range decl[slot] {
-			if field.Secret || field.Name == model.WritersName && slot != "request" {
+	for _, field := range decl[condition.Subject] {
+		n := ruleName{Name: field.Name, Kind: field.Kind, Enum: field.Values, Empty: nullable(r, field.Name)}
+		cmps := map[string][]string{}
+		for _, place := range []string{"bare", "old", "new"} {
+			found, refused := comparisons(cat, r, decl, fieldPlaces[place]+field.Name, n)
+			if len(found) == 0 {
 				continue
 			}
-			f := ruleField{Name: field.Name, Kind: field.Kind, Enum: field.Values, Empty: nullable(r, field.Name)}
-			if slot != condition.Subject {
-				f.Name = "$" + slot + "." + field.Name
-				f.Empty = true
-			}
-			if slot == "actor" || slot == "request" {
-				f.Enum = closedValues(cat, r, f.Name)
-				switch f.Name {
-				case "$actor.present", "$request.anonymous", "$request.action", "$request.kind", "$request.handler", "$request.at":
-					f.Empty = false
+			n.Places, cmps[place] = append(n.Places, place), found
+			if len(refused) > 0 {
+				if n.Refused == nil {
+					n.Refused = map[string][]string{}
 				}
+				n.Refused[place] = refused
 			}
-			// A generated field, for example, can only be read on some actions.
-			action := ""
-			if !cat.accepts(r.Name, f.Name, "eq", nil, action) {
-				for _, a := range actions(r) {
-					if cat.accepts(r.Name, f.Name, "eq", nil, a) {
-						action = a
-					} else {
-						f.Refused = append(f.Refused, a)
-					}
+		}
+		if len(n.Places) == 0 {
+			continue
+		}
+		n.Cmps = slices.DeleteFunc(slices.Clone(cmps[n.Places[0]]), func(op string) bool {
+			return slices.ContainsFunc(n.Places, func(place string) bool { return !slices.Contains(cmps[place], op) })
+		})
+		for _, place := range n.Places {
+			if more := slices.DeleteFunc(cmps[place], func(op string) bool { return slices.Contains(n.Cmps, op) }); len(more) > 0 {
+				if n.Also == nil {
+					n.Also = map[string][]string{}
 				}
-				if action == "" {
-					continue
-				}
+				n.Also[place] = more
 			}
-			for _, op := range condition.Comparisons() {
-				if cat.accepts(r.Name, f.Name, string(op), f.sample(op), action) {
-					f.Cmps = append(f.Cmps, string(op))
-				}
-			}
-			if len(f.Cmps) > 0 {
-				out = append(out, f)
+		}
+		out = append(out, n)
+	}
+	for _, slot := range []string{"actor", "request"} {
+		for _, field := range decl[slot] {
+			n := ruleName{Name: "$" + slot + "." + field.Name, Kind: field.Kind}
+			n.Enum = closedValues(cat, r, n.Name)
+			n.Empty = !slices.Contains([]string{"$actor.present", "$request.anonymous", "$request.action", "$request.kind", "$request.handler", "$request.at"}, n.Name)
+			if n.Cmps, _ = comparisons(cat, r, decl, n.Name, n); len(n.Cmps) > 0 {
+				out = append(out, n)
 			}
 		}
 	}
 	return out
 }
 
-func (cat App) accepts(resource, name, op string, value any, action string) bool {
-	when := model.Record{"field": name, op: value}
-	if action != "" {
-		when = model.Record{"all": []any{model.Record{"field": "$request.action", "eq": action}, when}}
+// comparisons asks the check of a save about a row that reads name: which
+// operators it takes, and for which actions it takes none. A generated field,
+// for example, is read on some actions alone.
+func comparisons(cat App, r model.Resource, decl map[string][]condition.Field, name string, n ruleName) (cmps, refused []string) {
+	accepts := func(op model.Cmp, value any, action string) bool {
+		when := model.Record{"field": name, string(op): value}
+		if action != "" {
+			when = model.Record{"all": []any{model.Record{"field": "$request.action", "eq": action}, when}}
+		}
+		raw, _ := json.Marshal(when)
+		var f faults
+		checkWhen(&f, cat, r, raw, decl, nil, "")
+		_, err := saved(DecisionTable{Warnings: checkRows(cat, r, Table{Rows: []Row{{When: raw, Then: Then{Effect: deny}}}}, nil)}, f.err())
+		return err == nil
 	}
-	raw, _ := json.Marshal(when)
-	_, err := saved(CheckDecisionTable(cat, resource, []byte(`{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"rows":[{"key":"check","then":{"effect":"deny"},"when":`+string(raw)+`}]}`)))
-	return err == nil
+	action := ""
+	if !accepts(model.Eq, nil, action) {
+		for _, a := range actions(r) {
+			if accepts(model.Eq, nil, a) {
+				action = a
+			} else {
+				refused = append(refused, a)
+			}
+		}
+		if action == "" {
+			return nil, nil
+		}
+	}
+	for _, op := range condition.Comparisons() {
+		if accepts(op, n.sample(op), action) {
+			cmps = append(cmps, string(op))
+		}
+	}
+	return cmps, refused
 }
 
-func (f ruleField) sample(op model.Cmp) any {
+// sample is a value of the kind of n for the right side of op.
+func (n ruleName) sample(op model.Cmp) any {
 	var value any = "x"
-	switch f.Kind {
+	switch strings.TrimPrefix(n.Kind, "[]") {
 	case "int", "decimal":
 		value = 1
 	case "bool":
@@ -120,13 +160,13 @@ func (f ruleField) sample(op model.Cmp) any {
 	case "time":
 		value = "2026-01-01T00:00:00Z"
 	}
-	if len(f.Enum) > 0 {
-		value = f.Enum[0]
+	if len(n.Enum) > 0 {
+		value = n.Enum[0]
 	}
-	if op.IsSetCmp() || strings.HasPrefix(f.Kind, "[]") && (op == model.Eq || op == model.Ne) {
+	if op.IsSetCmp() || strings.HasPrefix(n.Kind, "[]") && (op == model.Eq || op == model.Ne) {
 		return model.Record{"set": []any{value}}
 	}
-	if slices.Contains([]model.Cmp{model.In, model.NotIn}, op) {
+	if op == model.In || op == model.NotIn {
 		return []any{value}
 	}
 	return value

@@ -50,6 +50,8 @@ A read whose result is over 40,000 characters, or whose document is over 4 MiB, 
 | `/openapi.json`, `/catalogue.json` | `/catalogue.json?resource=<name>`, and the `href` of each where the document has them |
 | `/catalogue.json?resource=<name>` | `/catalogue.json?view=compact&resource=<name>` |
 
+What a row of a rule may read is on a page of its own, `/catalogue.json?view=rule&resource=<name>`, which the other two name in `rule`.
+
 The rows of one resource are first tried without the schemas of the answers and the table of the problems, and `cut` names both. What an operation takes stays: for a rule and a flow, the whole grammar.
 
 ### `run` (destructive, not idempotent, not open-world)

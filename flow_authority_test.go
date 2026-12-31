@@ -2737,6 +2737,50 @@ func TestReplacementNamesAffectedFlowsAndHandlers(t *testing.T) {
 	})
 }
 
+// Who a change touches is told, by name and field, to whoever a get shows every
+// field that a get can show, and to nobody else.
+func TestTheReviewTellsWhomAChangeTouches(t *testing.T) {
+	t.Parallel()
+	onPostgres(t, func(t *testing.T, mk appMaker) {
+		w := worldOf(t, mk, []Interface{Refund{}, Receipt{}}, owned, withOpenFlowRules(), asTestActor)
+		const small = `,{"key":"small","when":{"all":[{"field":"$actor.id","eq":"bob"},{"field":"$request.action","eq":"get"},{"field":"amount","lte":100}]},"then":{"effect":"allow"}}]`
+		table := func(rows string) map[string]any {
+			doc := tableOf(rows)
+			doc["outputs"] = append(doc["outputs"].([]any), map[string]any{"name": "fields", "type": "list"})
+			return doc
+		}
+		touched := func(rows string) any {
+			t.Helper()
+			activateTable(t, w.app, "", Receipt{}, table(rows+"]"))
+			c, b := w.saveTable("receipt", table(rows+small))
+			if c != 201 {
+				t.Fatal(c, b)
+			}
+			c, _, b = w.as(tableOwnerActor, "GET", "/decision_versions/"+idOfBody(t, b), "")
+			var version struct {
+				Replacement map[string]any `json:"_replacement"`
+			}
+			if err := json.Unmarshal([]byte(b), &version); c != 200 || err != nil || version.Replacement["handlers"] == nil {
+				t.Fatal(c, b, err)
+			}
+			return version.Replacement["touched"]
+		}
+		const reader = `[{"key":"reader","when":{"field":"$actor.id","eq":"` + tableOwner + `"},"then":{"effect":"allow"`
+		if got := touched(reader + `,"fields":["amount","due_at","due_date","plain_at"]}}`); got != nil { // (not the note)
+			t.Errorf("one who is not shown the note is told %v", got)
+		}
+		var want []any
+		for _, owner := range []bool{false, true} {
+			for _, kind := range []string{"person", "agent", "service", "unknown"} {
+				want = append(want, map[string]any{"who": "named", "actor": "bob", "owner": owner, "kind": kind, "actions": []any{"get"}, "before": "denied", "after": "unknown", "fields": []any{}})
+			}
+		}
+		if got := touched(reader + `}}`); !reflect.DeepEqual(got, any(want)) { // (the pin is Secret, and no reason to say nothing)
+			t.Errorf("told %v, want %v", got, want)
+		}
+	})
+}
+
 func TestRequirementsDoNotPromiseConditionalOrHiddenAccess(t *testing.T) {
 	t.Parallel()
 	onPostgres(t, func(t *testing.T, mk appMaker) {

@@ -15,6 +15,7 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -91,6 +92,9 @@ func (f form) rules(more ...string) []byte {
 	}
 	for _, t := range tables {
 		table := t["table"].(map[string]any)
+		if slices.Contains(more, anything) { // it covers every other allow row, and a save says so
+			table["rows"] = slices.DeleteFunc(table["rows"].([]any), func(row any) bool { return row.(map[string]any)["then"].(map[string]any)["effect"] == "allow" })
+		}
 		for _, row := range more {
 			table["rows"] = append(table["rows"].([]any), json.RawMessage(row))
 		}

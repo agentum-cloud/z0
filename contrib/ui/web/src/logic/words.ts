@@ -235,6 +235,9 @@ export function label(place: Place, resource: string, name: string, alone = fals
   return fields.some((one) => one.name !== name && look(lowered(fieldLabel(one))) === look(lowered(own))) ? `${said} (${name})` : said
 }
 
+/** What a rule calls a field of the record it rules. */
+export const fieldWord = (fields: readonly FieldDoc[], name: string): string => label({ ...NOWHERE, terms: { ...NOWHERE.terms, fieldsOf: () => fields } }, '', name, true)
+
 /** A field of the record that is judged, from where it is spoken of: "its amount", or, in a count, "the amount of the quote". */
 function ofRecord(place: Place, resource: string, name: string): string {
   const field = label(place, resource, name)
@@ -761,6 +764,8 @@ function verbs(op: string, right: unknown): Phrase | undefined {
   const taken = new Set(ORDER.map((name) => t(`words.action-${name}`)))
   return joined([...own.map(bold), ...[...left].map((name) => (taken.has(spaced(name)) || reveal(name) !== name ? quoted(spaced(name)) : bold(spaced(name))))], 'or')
 }
+/** What a rule calls an action: z0's own by its word, "open" for a get, and one of the application by its name. */
+export const actionWord = (name: string): string => (OPERATION.has(name) ? t(`words.action-${name}`) : spaced(name))
 /** The operations every resource has, and the two that are said of a pair of them, in the order a person thinks of them. */
 const PAIRS = [['read', 'get', 'list'], ['change', 'update', 'patch']] as const
 const OPERATION: ReadonlySet<string> = new Set(['read', 'get', 'list', 'create', 'update', 'patch', 'delete', 'restore', 'erase', 'evaluate'])

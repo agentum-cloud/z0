@@ -195,11 +195,11 @@ func TestSetValuesAreCheckedAtSave(t *testing.T) {
 	cat := catalogue(t)
 	row := func(cells string) string { return TableJSON("", RowJSON("r", "allow", cells)) }
 	get := `{"field":"$request.action","eq":"get"},`
-	refusedOn(t, "tag", row(get+`{"field":"label","in":{"set":[{"ref":"$request.writers"}]}}`), cat, decision.FaultUnknownName, "/rows/0/when")
-	refusedOn(t, "tag", row(get+`{"field":"$actor.via","intersects":{"union":[{"set":[]},{"ref":"$request.writers"}]}}`), cat, decision.FaultUnknownName, "/rows/0/when")
-	refusedOn(t, "order", row(get+`{"field":"$request.kind","in":{"set":["person","alien"]}}`), cat, decision.FaultBadValue, "/rows/0/when")
-	refusedOn(t, "order", row(get+`{"field":"$request.scopes","intersects":{"set":["no:such"]}}`), cat, decision.FaultUnknownName, "/rows/0/when")
-	refusedOn(t, "order", row(get+`{"field":"$request.scopes","subset":{"union":[{"set":["no:such"]},{"set":[]}]}}`), cat, decision.FaultUnknownName, "/rows/0/when")
+	refusedOn(t, "tag", row(get+`{"field":"label","in":{"set":[{"ref":"$request.writers"}]}}`), cat, decision.FaultUnknownName, "/rows/0/when/all/1/in/set/0/ref")
+	refusedOn(t, "tag", row(get+`{"field":"$actor.via","intersects":{"union":[{"set":[]},{"ref":"$request.writers"}]}}`), cat, decision.FaultUnknownName, "/rows/0/when/all/1/intersects/union/1/ref")
+	refusedOn(t, "order", row(get+`{"field":"$request.kind","in":{"set":["person","alien"]}}`), cat, decision.FaultBadValue, "/rows/0/when/all/1/in/set/1")
+	refusedOn(t, "order", row(get+`{"field":"$request.scopes","intersects":{"set":["no:such"]}}`), cat, decision.FaultUnknownName, "/rows/0/when/all/1/intersects/set/0")
+	refusedOn(t, "order", row(get+`{"field":"$request.scopes","subset":{"union":[{"set":["no:such"]},{"set":[]}]}}`), cat, decision.FaultUnknownName, "/rows/0/when/all/1/subset/union/0/set/0")
 	for _, ok := range []string{
 		get + `{"field":"$request.kind","in":{"set":["person","agent"]}}`,
 		get + `{"field":"$request.writers","intersects":` + myIDs + `}`,

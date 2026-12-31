@@ -289,10 +289,8 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 		column = n.Field
 		fld, ok = w.tested(n.Field, ctx)
 	case w.isInput(slot) || w.recordOuter(slot):
-		w.f.push("field")
 		var o operand
-		o, ok = w.expr(Value{Kind: Ref, Slot: slot, Field: name}, Field{})
-		w.f.pop()
+		o, ok = w.leftRef(slot, name)
 		fld, left = Field{Name: n.Field, Kind: o.kind, Scale: model.MaxDecimalDigits}, o.e
 	default:
 		var v any
@@ -520,6 +518,19 @@ func (w *walker) computed(v Value, want Field) (operand, bool) {
 	}
 	x, _, ok := w.value(v, want)
 	return operand{e: constant(want.Kind, x), kind: want.Kind}, ok
+}
+
+// leftRef reads an input, or a field of the record judged, that stands on the left of an atom: the text of "field" there, with no member "ref" to point to.
+func (w *walker) leftRef(slot, name string) (operand, bool) {
+	w.f.push("field")
+	defer w.f.pop()
+	before := len(w.f.list)
+	o, ok := w.expr(Value{Kind: Ref, Slot: slot, Field: name}, Field{})
+	for i := range w.f.list[before:] {
+		fault := &w.f.list[before+i]
+		fault.Field = strings.TrimSuffix(fault.Field, "/ref")
+	}
+	return o, ok
 }
 
 func (w *walker) exprRef(v Value, want Field) (operand, bool) {

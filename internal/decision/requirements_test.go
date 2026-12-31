@@ -40,6 +40,24 @@ func TestRequirementsLeaveMembershipAndDerivedActionsOpen(t *testing.T) {
 	check(`{"field":"$request.action","eq":"finish"}`, "patch", "member", uncertain)
 }
 
+// A step of a flow comes through no module, which is known. The kind of token
+// that reads before there is a run is not.
+func TestRequirementsKnowWhatAFlowHasNot(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct{ when, phase, want string }{
+		{`{"field":"$request.handler","eq":"mail"}`, "step", certainNo},
+		{`{"field":"$request.handler","eq":"mail"}`, "before", certainNo},
+		{`{"field":"$request.handler","ne":"mail"}`, "step", certainYes},
+		{`{"field":"$request.token","eq":"run"}`, "step", certainYes},
+		{`{"field":"$request.token","eq":"run"}`, "before", uncertain},
+	} {
+		p := gridPlan(t, `{"key":"r","when":`+c.when+`,"then":{"effect":"allow"}}`)
+		if got := (review{ctx: t.Context()}).required(p, "account", model.Requirement{Operation: "get", Phase: c.phase}); got != c.want {
+			t.Errorf("%s in the phase %s: %s, want %s", c.when, c.phase, got, c.want)
+		}
+	}
+}
+
 func TestReplacementComparesMasksAndMembership(t *testing.T) {
 	t.Parallel()
 	before := gridPlan(t, `{"key":"same","then":{"effect":"allow","fields":["stage"]}}`)

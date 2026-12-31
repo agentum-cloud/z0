@@ -5,7 +5,7 @@
 // versions there have been; and of one version what it would change, before it is put in force. A flow is held as a rule is (`flow`, `flow_version`), so its
 // pages are these too, with its steps where a rule has its lines.
 import { FlowReview, Replacement } from './version-review'
-import { ChevronRight, FileClock, Pencil } from 'lucide-react'
+import { ChevronRight, CircleAlert, FileClock, Pencil } from 'lucide-react'
 import { type ReactNode, use, useMemo, useSyncExternalStore } from 'react'
 import { RecordActions } from '../components/actions'
 import { Actors, Maker } from '../components/actor'
@@ -34,10 +34,11 @@ import { FactsContext, allOf, choiceOfRule, oneOf, ruleName, titleOfRule } from 
 import { clip, isTold, member, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { nameOfTable } from '../logic/people'
-import { type Version, waitingOf, warningsOf } from '../logic/rule'
+import { type Version, type Warning, waitingOf, warningsOf } from '../logic/rule'
 import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, holderOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
+import { type Phrase, joined, phrase } from '../logic/words'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
 import { Results, TableReview } from './expression'
 import { Gone } from './Record'
@@ -263,9 +264,56 @@ const Written = ({ version, made: { isKnown, nameOf } }: { version: Doc; made: R
   </>
 )
 
-/** What the save found in the table, which it kept all the same: it is for whoever writes the rule, in the service's own words, and closed until they open it. */
+const rowNames = (keys: readonly string[]): Phrase => joined(keys.map((key): Phrase => [{ kind: 'input', text: words(key.replaceAll('-', '_')), name: key }]), 'or')
+
+/** Why a line opens nothing: "“Small” opens nothing: “A person decides” refuses it." */
+function whyIdle({ row = '', idle: { denied, allowed } = { denied: [], allowed: [] } }: Warning): Phrase {
+  const places = { row: rowNames([row]), denied: rowNames(denied), allowed: rowNames(allowed) }
+  if (denied.length > 0) return allowed.length > 0 ? phrase('rule.idle-both', places) : phrase('rule.idle-refused', places)
+  return allowed.length > 0 ? phrase('rule.idle-allowed', places) : phrase('rule.idle-never', places)
+}
+
+/** The lines that allow something and open nothing, each with the lines that are why: whoever wrote one has to know before it is put in force. */
+function Idle({ all }: { all: readonly Warning[] }) {
+  return (
+    <Alert role="note">
+      <CircleAlert aria-hidden="true" />
+      <AlertTitle className="line-clamp-none">{t('rule.idle', { count: all.length })}</AlertTitle>
+      <AlertDescription className="wrap-anywhere">
+        <ul className="flex flex-col gap-1">
+          {all.map((one) => (
+            <li key={one.row}>
+              {whyIdle(one).map((part, i) =>
+                typeof part === 'string' ? part : part.kind !== 'input' ? part.text : (
+                  <a key={`${part.name} ${String(i)}`} href={`#${encodeURIComponent(rowId(part.name))}`} className="inline-block py-0.5 font-medium underline underline-offset-4">
+                    <bdi>{`“${part.text}”`}</bdi>
+                  </a>
+                ),
+              )}
+            </li>
+          ))}
+        </ul>
+      </AlertDescription>
+    </Alert>
+  )
+}
+
+/**
+ * What the save found in the table, which it kept all the same: a line that opens nothing in the open, and the rest, for whoever writes the rule, in the service's own
+ * words and closed until they open it.
+ */
 function Warnings({ version }: { version: Doc }) {
-  const all = warningsOf(version)
+  const found = warningsOf(version)
+  const idle = found.filter((one) => one.idle !== undefined)
+  return (
+    <>
+      {idle.length > 0 && <Idle all={idle} />}
+      <Notes all={found.filter((one) => one.idle === undefined)} />
+    </>
+  )
+}
+
+function Notes({ all }: { all: readonly Warning[] }) {
   if (all.length === 0) return null
   return (
     <Collapsible className="flex flex-col items-start gap-2 text-sm">
@@ -573,7 +621,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
         )}
         {holder.resource === 'flow' ? <FlowReview version={version} active={active === undefined || of === undefined ? undefined : { id: active.id, title: titleOfVersion(titleOfRule(of.rule, facts), active) }} again={again} activate={activate} /> : (
           <>
-            <Replacement version={version} />
+            <Replacement version={version} resource={resource} />
             {activate(before === undefined ? undefined : current)}
           </>
         )}

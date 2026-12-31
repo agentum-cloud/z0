@@ -101,7 +101,11 @@ func TestSchemaOfEveryCall(t *testing.T) {
 	if seen["flow"] != 1 {
 		t.Error("flow reference")
 	}
-	for _, name := range functions() {
+	names := []string{FnDate, FnFold}
+	for _, fn := range model.Functions() {
+		names = append(names, string(fn))
+	}
+	for _, name := range names {
 		in, _, _ := sig(name)
 		raw, _ := json.Marshal(map[string]any{name: make([]int, len(in))})
 		if _, err := ParseValue(raw); err != nil || seen[name] != len(in) {

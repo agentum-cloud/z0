@@ -57,7 +57,7 @@ func TestInputOrder(t *testing.T) {
 
 	_, err := CheckDecisionTable(cat, "", doc(`{"name":"qty","value":{"ref":"$input.absent"}}`))
 	v, ok := errors.AsType[*condition.Error](err)
-	if !ok || len(v.Faults) == 0 || v.Faults[0].Code != FaultBadValue || !strings.Contains(v.Faults[0].Detail, "unknown_path at /inputs/0/value/ref") {
+	if !ok || len(v.Faults) == 0 || v.Faults[0].Code != condition.FaultUnknownPath || v.Faults[0].Field != "/inputs/0/value/ref" {
 		t.Errorf("unknown name: %v", err)
 	}
 }

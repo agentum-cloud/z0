@@ -1255,7 +1255,7 @@ A write on its route that also makes another action's edge is judged as that act
 **`Comment(text)`** says what the action is for: `z0.Act(...).Sets(...).Comment("Mark the order as paid")` (the same with no target), one to 500 characters, refused at start when empty or longer.
 It becomes the `description` of the action's OpenAPI operation, of its row of the catalogue and of its control. z0 UI and an agent read it to the person before the action is done, **so write what happens to whom** ("The customer is told, and the goods go back").
 
-**`ScopeDescription(text)`** (Experimental) explains an action to the person considering a grant. The action name already determines both identifiers.
+**`ScopeDescription(text)`** explains an action to the person considering a grant. The action name already determines both identifiers.
 
 ```text
 func (Invoice) Actions() []z0.Action {
@@ -1899,14 +1899,16 @@ There is no hypermedia document and no MCP tool of it: an agent reads it with `o
 |---|---|
 | none | the whole list, which an app of any size has far over the MCP answer limit |
 | `?resource=order` | the rows of one resource, so a client that reads in pieces gets each under a size limit |
-| `?view=compact` | short rows, below: the only view |
+| `?view=compact` | short rows, below |
+| `?view=rule&resource=order` | what a row of the [rule](policy-reference.md) of one resource may read |
+| `?view=templates&resource=order` | the ready-made rules that fit one resource |
 
-The two combine, each once. An unknown name, a repeated parameter or another parameter is a 400 `invalid_query`.
+The two parameters combine, each once. An unknown name, a repeated parameter or another parameter is a 400 `invalid_query`.
 
 **The compact view** (the entry's `catalogue` link, relation `catalogue`) answers `{"operations": [...], "resources": [...]}`, with no schema and no `problems`.
 
 - **A row** is `id`, `resource`, `name`, `method`, `path`, `effect`, `input` and `query` (the names of the fields of the form and of the search control), `from` and `to`. A member is left out when it is empty.
-- **A resource** is its `name`, `actor: true` when its records act (`Actor()`: their ids are those of `created_by`; the full page says it too), and the `href` of its full page (`/catalogue.json?resource=<name>`).
+- **A resource** is its `name`, `actor: true` when its records act (`Actor()`: their ids are those of `created_by`; the full page says it too), the `href` of its full page (`/catalogue.json?resource=<name>`), and `rule`, the address of what its rule may read.
   That is an address a document gives, so an agent that never builds one reaches the full rows.
 
 **`problems`** has one entry for each problem code z0 answers with: `code`, `status`, `retry` and `fix`.
@@ -1924,7 +1926,8 @@ A test makes the server answer every code and checks each against its row. `inva
 
 **`resources`** has, for each resource:
 
-- `actions`, the names a policy row uses: the name of every row, and `read` for a get and a list together;
+- `actions`, the names a policy row uses: the name of every row, as `get` and `list`;
+- `rule`, the address of what such a row may read;
 - `fields`, what a condition may name: every declared field but a Secret, and the system columns `id`, `version`, `created_at`, `updated_at`, `created_by`, `updated_by`, `created_kind` and `created_via`. Each has:
   - its `name`, its `kind`, and the values of an Enum in `enum`;
   - `cmps`, the comparisons its type takes: `eq`, `in`, and `gt`, `gte`, `lt`, `lte` for an Int, a Time, a Date and a Decimal. `eq` and `in` stand for `ne` and `not_in` too, and a JSON field is listed with none, for no condition reads it;

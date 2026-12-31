@@ -72,7 +72,7 @@ func (p *Plan) nearest(req model.Request, cr Credential, changed []string, holds
 	return best, nil
 }
 
-// certain says an allow row may match the request, knowing only the atoms the request alone decides ([Plan.known]); any other atom counts as
+// certain says an allow row may match the request, knowing only the atoms the request alone decides ([known]); any other atom counts as
 // holding, so it names no value the caller may not see. [Plan.Gather] drops a row by it too: a row on a NULL of another fact the request
 // leaves (amr, scopes, auth_age, $old, $new) is kept and cannot be judged, as every evaluator answers.
 func (p *Plan) certain(f Facts, n *condition.Node) bool {
@@ -86,15 +86,14 @@ func (p *Plan) certain(f Facts, n *condition.Node) bool {
 	case n.Op == model.Not:
 		return true // a negation of what the request decides may still hold: never ruled out here
 	}
-	v, known := p.known(f, *n)
+	v, known := known(f.asking(), *n)
 	return !known || v == model.TriTrue // a NULL never lets an allow row hold
 }
 
 // known is an atom the request alone decides, judged: on the action, the kind, the token's kind, anonymous, the handler or the
 // actor and its chain, against literals or references that are not NULL. ok is false for another one, and for whether the actor is an owner when
 // that cannot be said: the row then cannot be judged.
-func (p *Plan) known(f Facts, atom condition.Node) (v model.Tri, ok bool) {
-	env := f.env(p.res)
+func known(env condition.Env, atom condition.Node) (v model.Tri, ok bool) {
 	slot, name, _ := strings.Cut(strings.TrimPrefix(atom.Field, "$"), ".")
 	if atom.Field == ownerSource && env.Slots["actor"].Rec["owner"] == nil {
 		return model.TriUnknown, false

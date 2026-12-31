@@ -138,6 +138,7 @@ function ActionFormDialog({ job }: { job: Job }) {
           control={action.control}
           again={(now) => actionsOf(now).find((one) => one.name === action.name)?.control}
           word={verb(action, name)}
+          step={action.label}
           makes={action.makes}
           away={action.label === dismiss ? t('action.back') : dismiss}
           inDialog

@@ -7,22 +7,26 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 ### Breaking
 
 - Version review replaces `lost_rows`, `changed_masks` and `lost_inputs` with `touched`. Check for `null` when a comparison is unavailable.
-- The action list in the catalogue drops `read`. Use `get` or `list`. A flow that asks a permission table about an unknown literal action is refused at save.
+- The action list in the catalogue drops `read`. Use `get` or `list`. A flow that asks a permission table about a literal action that the resource has not, or that has no stored record (`list`, `create`, `restore`, `erase`), is refused at save.
 - A flow comparing a skipped output or an absent starting record with null now gets an undetermined answer for both equality and inequality.
+- A table whose input reads other records for each record judged, with no index for it, is refused where the read stands inside an operation too, as `100 - sum(...)`. It was saved before. The refusal names the index to declare.
 
 ### Added
 
 - A save warns of an allow row that opens nothing. A version shows whose answers may change, by action and field.
-- The catalogue of one resource lists the names and comparisons its permission rows can use.
+- `GET /catalogue.json?view=rule&resource=` lists the names a permission row of the resource can read and the comparisons each takes. The page of the resource and the compact view link it.
+- z0 UI says before a rule is put in force whom the change touches, and shows an allow line that opens nothing with the lines that are why.
 
 ### Changed
 
 - Ready-made rules leave steps closed by default. A new allow row can give someone a step without removing an owner restriction. The other deny rows still apply.
 - The record page and a refused press explain a step that no row allows, even when another step is open.
+- A fault in the condition of a permission table keeps its own code, as `unknown_path` where it was `unknown_name` and `kind_mismatch` where it was `bad_value`, and points to the operand, as `/table/rows/0/when/all/1/eq` where it was `/table/rows/0/when`.
+- `Action.ScopeDescription` and `ScopeDescriptions()` are Promised.
 
 ### Fixed
 
-- Nested reads in inputs get the same index and null checks as direct reads. A fault in a permission condition points to the operand and keeps its code.
+- A read inside an operation of an input is checked for its index and for empty fields as one that stands alone, and the fault points to it.
 - The JSON schemas describe the functions, flow references and input kinds accepted at save.
 
 ## v0.14.1 - 2026-12-31

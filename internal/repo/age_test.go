@@ -198,7 +198,8 @@ func TestAnExperimentalRowIsSettledWithinTwoMinors(t *testing.T) {
 	major, _ := strconv.Atoi(m[1])
 	minor, _ := strconv.Atoi(m[2])
 	now := read(t, "docs/stability.md")
-	if n := strings.Count(now, "| Experimental |"); len(experimentalRows(now)) != n { // (none is a fine number: every row is settled)
+	// (none may be left, so the rows are known to be read by those of the other words)
+	if n := strings.Count(now, "| Experimental |"); strings.Count(now, "| Promised |") == 0 || len(experimentalRows(now)) != n {
 		t.Fatalf("found %d Experimental rows of %d: a row the test cannot parse", len(experimentalRows(now)), n)
 	}
 	newest := docs[slices.Max(slices.Collect(maps.Keys(docs)))]

@@ -63,7 +63,7 @@ func golden(rows string) string {
 
 var goldenDoc = golden(rows)
 
-// refused says the table of order is refused with a fault of code at a pointer that starts with ptr.
+// refused says the table of order is refused with a fault of code at the pointer ptr.
 func refused(t *testing.T, doc string, cat decision.App, code, ptr string) {
 	t.Helper()
 	refusedOn(t, "order", doc, cat, code, ptr)
@@ -78,7 +78,7 @@ func refusedOn(t *testing.T, res, doc string, cat decision.App, code, ptr string
 		t.Fatalf("want a %s fault at %s, got %v", code, ptr, err)
 	}
 	for _, f := range pe.Faults {
-		if f.Code == code && strings.HasPrefix(f.Field, ptr) {
+		if f.Code == code && f.Field == ptr {
 			return
 		}
 	}
@@ -103,25 +103,24 @@ func TestDocumentGoldenIsValid(t *testing.T) {
 func TestDocumentStrictDecoder(t *testing.T) {
 	t.Parallel()
 	cat := catalogue(t)
-	when := "/rows/0/when"
 	for name, c := range map[string]struct{ doc, code, ptr string }{
 		"unknown at the top":         {replace(`"hit":"PRIORITY"`, `"hit":"PRIORITY","x":1`), condition.FaultUnknownKey, "/x"},
 		"unknown in a row":           {replace(`"key":"own",`, `"key":"own","colour":"red",`), condition.FaultUnknownKey, "/rows/0/colour"},
-		"unknown in a value":         {replace(`{"ref":"$actor.id"}`, `{"ref":"$actor.id","x":1}`), condition.FaultNotScalar, when},
+		"unknown in a value":         {replace(`{"ref":"$actor.id"}`, `{"ref":"$actor.id","x":1}`), condition.FaultNotScalar, "/rows/0/when/all/0/eq"},
 		"repeated member":            {replace(`"key":"own",`, `"key":"own","key":"again",`), condition.FaultDuplicateKey, "/rows/0/key"},
-		"not json":                   {`{"hit":`, condition.FaultInvalidJSON, ""},
+		"not json":                   {`{"hit":`, condition.FaultInvalidJSON, "/hit"},
 		"data after the document":    {goldenDoc + ` {}`, condition.FaultInvalidJSON, ""},
-		"an atom with two operators": {replace(`{"field":"created_by","eq":{"ref":"$actor.id"}}`, `{"field":"created_by","eq":"a","in":["b"]}`), condition.FaultTwoOperators, when},
-		"an atom with like":          {replace(`{"field":"created_by","eq":{"ref":"$actor.id"}}`, `{"field":"created_by","like":"a%"}`), condition.FaultUnknownKey, when},
-		"an atom with is_null":       {replace(`{"field":"created_by","eq":{"ref":"$actor.id"}}`, `{"field":"created_by","is_null":true}`), condition.FaultUnknownKey, when},
-		"a field of no resource":     {replace(`"field":"created_by"`, `"field":"nobody"`), condition.FaultUnknownPath, when},
+		"an atom with two operators": {replace(`{"field":"created_by","eq":{"ref":"$actor.id"}}`, `{"field":"created_by","eq":"a","in":["b"]}`), condition.FaultTwoOperators, "/rows/0/when/all/0"},
+		"an atom with like":          {replace(`{"field":"created_by","eq":{"ref":"$actor.id"}}`, `{"field":"created_by","like":"a%"}`), condition.FaultUnknownKey, "/rows/0/when/all/0/like"},
+		"an atom with is_null":       {replace(`{"field":"created_by","eq":{"ref":"$actor.id"}}`, `{"field":"created_by","is_null":true}`), condition.FaultUnknownKey, "/rows/0/when/all/0/is_null"},
+		"a field of no resource":     {replace(`"field":"created_by"`, `"field":"nobody"`), condition.FaultUnknownPath, "/rows/0/when/all/0/field"},
 		"mode on a row":              {replace(`{"key":"own",`, `{"key":"own","mode":"audit",`), condition.FaultUnknownKey, "/rows/0/mode"},
 		"fields on a deny row":       {replace(`{"field":"$request.kind","ne":"person"}]},"then":{"effect":"deny"}`, `{"field":"$request.kind","ne":"person"}]},"then":{"effect":"deny","fields":["note"]}`), decision.FaultBadValue, "/rows/2/then/fields"},
 		"a row key twice":            {replace(`"key":"small"`, `"key":"own"`), condition.FaultDuplicateKey, "/rows/1/key"},
 		"a bad key":                  {replace(`"key":"own"`, `"key":"Own One"`), decision.FaultBadValue, "/rows/0/key"},
 		"an effect of maybe":         {replace(`"then":{"effect":"allow"}},`, `"then":{"effect":"maybe"}},`), decision.FaultBadValue, "/rows/0/then/effect"},
-		"an in of no value":          {replace(`["get","list","update"]`, `[]`), condition.FaultEmptyList, "/rows/1/when"},
-		"a list as a value":          {replace(`"eq":"pay"`, `"eq":["pay"]`), condition.FaultNotScalar, "/rows/2/when"},
+		"an in of no value":          {replace(`["get","list","update"]`, `[]`), condition.FaultEmptyList, "/rows/1/when/all/0/in"},
+		"a list as a value":          {replace(`"eq":"pay"`, `"eq":["pay"]`), condition.FaultNotScalar, "/rows/2/when/all/0/eq"},
 		"no outputs":                 {replace(`"outputs":`, `"outs":`), decision.FaultRequired, "/outputs"},
 		"another hit policy":         {replace(`"hit":"PRIORITY"`, `"hit":"FIRST"`), decision.FaultBadValue, "/hit"},
 	} {
@@ -134,11 +133,11 @@ func TestDocumentNamesAreThoseOfTheRunningCatalogue(t *testing.T) {
 	cat := catalogue(t)
 	refusedOn(t, "nothing", goldenDoc, cat, decision.FaultUnknownName, "") // a resource
 	for name, c := range map[string]struct{ doc, code, ptr string }{
-		"a record field":       {replace(`"field":"amount"`, `"field":"nothing"`), condition.FaultUnknownPath, "/rows/1/when"},
-		"a request field":      {replace(`"$request.kind"`, `"$request.nothing"`), condition.FaultUnknownPath, "/rows/2/when"},
-		"an action":            {replace(`["get","list","update"]`, `["get","list","explode"]`), decision.FaultBadValue, "/rows/1/when"},
-		"a kind":               {replace(`"ne":"person"`, `"ne":"robot"`), decision.FaultBadValue, "/rows/2/when"},
-		"a value of an enum":   {replace(`{"field":"$request.kind","ne":"person"}`, `{"field":"$request.kind","eq":"person"},{"field":"status","in":["shipped"]}`), decision.FaultBadValue, "/rows/2/when"},
+		"a record field":       {replace(`"field":"amount"`, `"field":"nothing"`), condition.FaultUnknownPath, "/rows/1/when/all/1/field"},
+		"a request field":      {replace(`"$request.kind"`, `"$request.nothing"`), condition.FaultUnknownPath, "/rows/2/when/all/1/field"},
+		"an action":            {replace(`["get","list","update"]`, `["get","list","explode"]`), decision.FaultBadValue, "/rows/1/when/all/0/in/2"},
+		"a kind":               {replace(`"ne":"person"`, `"ne":"robot"`), decision.FaultBadValue, "/rows/2/when/all/1/ne"},
+		"a value of an enum":   {replace(`{"field":"$request.kind","ne":"person"}`, `{"field":"$request.kind","eq":"person"},{"field":"status","in":["shipped"]}`), decision.FaultBadValue, "/rows/2/when/all/2/in"},
 		"a field to patch":     {replace(`"fields":["note"]`, `"fields":["nothing"]`), decision.FaultUnknownName, "/rows/1/then/fields/0"},
 		"a system field patch": {replace(`"fields":["note"]`, `"fields":["created_at"]`), decision.FaultUnknownName, "/rows/1/then/fields/0"}, // a stamp may be listed
 	} {
@@ -151,13 +150,13 @@ func TestDocumentAtomsSuitTheirFields(t *testing.T) {
 	cat := catalogue(t)
 	own := `{"field":"created_by","eq":{"ref":"$actor.id"}}`
 	for name, c := range map[string]struct{ doc, code, ptr string }{
-		"lt on text":                    {replace(own, `{"field":"created_by","lt":"a"}`), condition.FaultKindMismatch, "/rows/0/when"},
-		"gte on an enum":                {replace(`{"field":"$request.kind","ne":"person"}`, `{"field":"status","gte":"a"}`), condition.FaultKindMismatch, "/rows/2/when"},
-		"a reference of the wrong kind": {replace(`{"field":"amount","gte":0}`, `{"field":"amount","eq":{"ref":"$actor.id"}}`), condition.FaultKindMismatch, "/rows/1/when"},
-		"a literal of the wrong kind":   {replace(`{"field":"amount","gte":0}`, `{"field":"amount","eq":"many"}`), condition.FaultKindMismatch, "/rows/1/when"},
+		"lt on text":                    {replace(own, `{"field":"created_by","lt":"a"}`), condition.FaultKindMismatch, "/rows/0/when/all/0/lt"},
+		"gte on an enum":                {replace(`{"field":"$request.kind","ne":"person"}`, `{"field":"status","gte":"a"}`), condition.FaultKindMismatch, "/rows/2/when/all/1/gte"},
+		"a reference of the wrong kind": {replace(`{"field":"amount","gte":0}`, `{"field":"amount","eq":{"ref":"$actor.id"}}`), condition.FaultKindMismatch, "/rows/1/when/all/1/eq/ref"},
+		"a literal of the wrong kind":   {replace(`{"field":"amount","gte":0}`, `{"field":"amount","eq":"many"}`), condition.FaultKindMismatch, "/rows/1/when/all/1/eq"},
 		"an unknown reference":          {replace(`"$actor.id"`, `"$actor.nothing"`), condition.FaultUnknownPath, "/rows/0/when/all/0/eq/ref"},
-		"has off a set":                 {replace(own, `{"field":"created_by","has":"a"}`), condition.FaultKindMismatch, "/rows/0/when"},
-		"eq on the writers":             {replace(own, `{"field":"$request.writers","eq":"a"}`), condition.FaultKindMismatch, "/rows/0/when"},
+		"has off a set":                 {replace(own, `{"field":"created_by","has":"a"}`), condition.FaultKindMismatch, "/rows/0/when/all/0/has"},
+		"eq on the writers":             {replace(own, `{"field":"$request.writers","eq":"a"}`), condition.FaultKindMismatch, "/rows/0/when/all/0/eq"},
 	} {
 		t.Run(name, func(t *testing.T) { refused(t, c.doc, cat, c.code, c.ptr) })
 	}
@@ -166,7 +165,7 @@ func TestDocumentAtomsSuitTheirFields(t *testing.T) {
 func TestDocumentTheWritersAreOnAResourceThatKeepsWriters(t *testing.T) {
 	t.Parallel()
 	row := `[{"key":"r","when":{"field":"$request.writers","has":{"ref":"$actor.id"}},"then":{"effect":"deny"}}]`
-	refusedOn(t, "tag", golden(row), catalogue(t), decision.FaultUnknownName, "/rows/0/when")
+	refusedOn(t, "tag", golden(row), catalogue(t), decision.FaultUnknownName, "/rows/0/when/field")
 }
 
 // goldenIn is golden with the inputs of its table.

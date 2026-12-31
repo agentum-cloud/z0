@@ -6,6 +6,7 @@ package decision
 import (
 	"context"
 	"encoding/json"
+	"slices"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
@@ -39,7 +40,8 @@ func (j *Judge) Replacement(walk func(any) []model.Requirement, needs map[string
 			out["verdict"] = uncertain
 			return out
 		}
-		fields := before.maskNames()
+		// No answer shows these and no row gives them.
+		fields := slices.DeleteFunc(before.maskNames(), func(name string) bool { return unshown(before.res, name) })
 		if r.sees(before, fields) {
 			out["touched"] = touched(before, after, fields)
 		}

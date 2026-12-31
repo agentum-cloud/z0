@@ -256,7 +256,7 @@ func TestAnOutputTermIsComputedOnceItWins(t *testing.T) {
 func TestHandlerRefIsNoName(t *testing.T) {
 	t.Parallel()
 	doc := outputDoc(`{"name":"p","type":"int"}`, `{"name":"n","type":"int"}`, `{"n":0}`, `{"key":"r","when":{"field":"$request.handler_ref","eq":"x"},"then":{"n":1}}`)
-	if f, ok := faultOf(func() error { _, err := CheckDecisionTable(AppOf([]model.Resource{meter}), "", doc); return err }()); !ok || f.Field != "/rows/0/when" {
+	if f, ok := faultOf(func() error { _, err := CheckDecisionTable(AppOf([]model.Resource{meter}), "", doc); return err }()); !ok || f.Code != condition.FaultUnknownPath || f.Field != "/rows/0/when/field" {
 		t.Errorf("a row that names handler_ref: %+v %v, want refused", f, ok)
 	}
 }
@@ -318,7 +318,7 @@ func TestTimeDateAndIdInputs(t *testing.T) {
 		}
 	}
 	lt := outputDoc(`{"name":"who","type":"id"}`, `{"name":"n","type":"int"}`, `{"n":0}`, `{"key":"r","when":{"field":"$input.who","lt":"x"},"then":{"n":1}}`)
-	if f, ok := faultOf(func() error { _, err := CheckDecisionTable(cat, "", lt); return err }()); !ok || f.Field != "/rows/0/when" {
-		t.Errorf("an id under lt: %+v %v, want refused at the row", f, ok)
+	if f, ok := faultOf(func() error { _, err := CheckDecisionTable(cat, "", lt); return err }()); !ok || f.Code != condition.FaultKindMismatch || f.Field != "/rows/0/when/lt" {
+		t.Errorf("an id under lt: %+v %v, want refused at the comparison", f, ok)
 	}
 }

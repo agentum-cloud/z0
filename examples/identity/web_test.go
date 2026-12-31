@@ -53,7 +53,14 @@ func webRules(integrator string, but ...string) []byte {
 		if slices.Contains(but, resource) {
 			continue
 		}
-		out = append(out, `{"name":"test-`+resource+`","resource":"`+resource+`","extend":true,"table":{"rows":`+rows+`}}`)
+		replaces := ""
+		switch resource { // every person does here what an owner may, so the row of the owners covers nothing more
+		case "flow_run":
+			replaces = `"replaces":["owners-mend-a-stopped-run"],`
+		case "user":
+			replaces = `"replaces":["owners-offboard"],`
+		}
+		out = append(out, `{"name":"test-`+resource+`","resource":"`+resource+`","extend":true,`+replaces+`"table":{"rows":`+rows+`}}`)
 	}
 	return []byte("[" + strings.Join(out, ",") + "]")
 }

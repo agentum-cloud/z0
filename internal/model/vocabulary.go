@@ -21,6 +21,14 @@ func (r Resource) ActionVocab() []string {
 	return out
 }
 
+// EvaluateVocab are those of ActionVocab that the permission table in force of r can be asked about, on a stored record: a list, a create, a restore and an
+// erase have none.
+func (r Resource) EvaluateVocab() []string {
+	return slices.DeleteFunc(r.ActionVocab(), func(name string) bool {
+		return slices.Contains([]string{string(OpList), string(OpCreate), string(OpRestore), string(OpErase)}, name)
+	})
+}
+
 // FieldVocab is a field a Where of r accepts, and the comparisons it takes. Query says the list's query string takes it too (never for a
 // Private resource, which has no list).
 type FieldVocab struct {

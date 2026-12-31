@@ -86,6 +86,22 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
   await putInForce(page)
   const [rule] = (await call(page, 'GET', '/decisions?resource=invoice')).body['items'] as { active_version_id: string }[]
   expect(rule?.active_version_id).toBe(version)
+
+  // one row more, for one helper: the page says in three lines whom it touches, and the draft goes again
+  const bob = ((await call(page, 'GET', '/accounts')).body['items'] as { id: string; name: string }[]).find(({ name }) => name === 'Bob')?.id
+  const { table, decision_id } = (await call(page, 'GET', `/decision_versions/${version}`)).body as { table: { rows: object[] }; decision_id: string }
+  const small = { key: 'small', when: { all: [{ field: '$actor.id', eq: bob }, { field: '$request.action', in: ['get', 'list', 'approve'] }, { field: 'amount', lte: 100 }] }, then: { effect: 'allow' } }
+  const draft = `/decision_versions/${String((await call(page, 'POST', '/decision_versions', { decision_id, table: { ...table, rows: [...table.rows, small] } })).body['id'])}`
+  await go(page, 'lan', draft)
+  await expect(page.locator('section', { has: heading(page, 'Who this change could affect', 2) }).getByRole('paragraph')).toHaveText([
+    /^Each answer is for one action\./,
+    'Bob (a person, not an owner): approve, before never, now it may be allowed. The same for open, list (a program or a caller of an unknown kind, not an owner).',
+    'Bob (a person or an AI, not an owner): open, list. It may be allowed, before and now. The conditions differ.',
+    'Nobody else who signs in is touched.',
+  ])
+  await looksRight(page)
+  expect((await call(page, 'DELETE', draft, undefined, 1)).status).toBe(204)
+  await go(page, 'lan', `/decision_versions/${version}`)
   await main(page).getByRole('link', { name: 'Go to Invoices' }).click()
   await main(page).getByRole('link', { name: 'New invoice' }).last().click()
   await field(page, 'Customer').fill('Florist')

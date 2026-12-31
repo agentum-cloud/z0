@@ -374,7 +374,21 @@ func TestTheMembersOfTheCatalogueAreSpelled(t *testing.T) {
 	has("the compact row of an action", rows["close_docket"], "id resource name method path effect from to")
 	has("the compact row of a create", rows["create_docket"], "input")
 	has("the compact row of a list", rows["list_dockets"], "query")
-	has("a compact resource", compact["resources"][0], "name href")
+	has("a compact resource", compact["resources"][0], "name href rule")
+	var view struct {
+		Resource string
+		Names    []map[string]any
+	}
+	_, _, body := hdo(t, "GET", ts.URL+"/catalogue.json?view=rule&resource=docket", "")
+	if err := json.Unmarshal([]byte(body), &view); err != nil || view.Resource != "docket" {
+		t.Fatalf("view=rule: %v %.200s", err, body)
+	}
+	names := map[any]map[string]any{}
+	for _, n := range view.Names {
+		names[n["name"]] = n
+	}
+	has("a field of a rule", names["state"], "name places kind enum empty cmps")
+	has("what a request says", names["$request.action"], "name kind enum empty cmps")
 
 	// what the app serves is there whole, core's outbox_message too, which Operations of the schemas leaves out
 	if ops := get("?resource=outbox_message")["operations"]; len(ops) == 0 {
@@ -475,7 +489,7 @@ func TestTheCompactCatalogueFiltersAndRefuses(t *testing.T) {
 			t.Errorf("the filter kept %s of %s", o.ID, o.Resource)
 		}
 	}
-	for _, q := range []string{"?view=other", "?view=", "?view=compact&view=compact", "?view=compact&view=compact&other=1", "?view=compact&other=1", "?view=compact&resource=nothing", "?resource=docket&view=compact&view=other"} {
+	for _, q := range []string{"?view=other", "?view=rule", "?view=rule&resource=nothing", "?view=", "?view=compact&view=compact", "?view=compact&view=compact&other=1", "?view=compact&other=1", "?view=compact&resource=nothing", "?resource=docket&view=compact&view=other"} {
 		code, _, b := hdo(t, "GET", ts.URL+"/catalogue.json"+q, "")
 		if code != 400 || !strings.Contains(b, `"invalid_query"`) {
 			t.Errorf("%s: %d %.120s", q, code, b)
@@ -530,24 +544,59 @@ func TestTheEntryLinksTheCompactCatalogue(t *testing.T) {
 	}
 }
 
-// TestTheCatalogueOverMCPFitsTheAnswerLimit: open with no href, the catalogue link, then a resource's href: both answers are returned; the
-// whole page is still refused as too long; the instructions and the description of open name the link.
-type WideCatalogue struct{ Schema }
+// Cabinet and Archive have 25 and 45 fields as an application has them: a set of words, an amount, an instant and a text, each a filter of the list.
+type (
+	Cabinet struct{ Schema }
+	Archive struct{ Schema }
+)
 
-func (WideCatalogue) Fields() (out []Field) {
-	for i := range 25 {
-		out = append(out, String(fmt.Sprintf("item_%d", i)).MaxLen(50))
+func (Cabinet) Fields() []Field { return manyFields(25) }
+func (Archive) Fields() []Field { return manyFields(45) }
+
+func manyFields(n int) (out []Field) {
+	for i := range n {
+		name := fmt.Sprintf("item_%d", i)
+		out = append(out, []Field{Enum(name).Values("draft", "submitted", "approved", "rejected").Default("draft").Filter(), Decimal(name, 12, 2).Filter().Sort(),
+			Time(name).Filter().Sort(), String(name).MaxLen(50).Optional().Filter()}[i%4])
 	}
 	return out
 }
 
+// TestTheCatalogueOverMCPFitsTheAnswerLimit: open with no href, the catalogue link, then a resource's href: both answers are returned; the
+// whole page is still refused as too long; the instructions and the description of open name the link. What a rule may read has a page of its own, which both name.
 func TestTheCatalogueOverMCPFitsTheAnswerLimit(t *testing.T) {
 	t.Parallel()
-	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}, Purchase{}, Docket{}, WideCatalogue{}}))
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}, Purchase{}, Docket{}}))
 	after(t, ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
-	if text, bad := tool(t, cs, "open", map[string]any{"href": "/catalogue.json?resource=wide_catalogue"}); bad || len(text) > 40000 || !strings.Contains(text, `"$old.item_24"`) || !strings.Contains(text, `"$request.approval_request"`) {
-		t.Errorf("wide catalogue: %d %.200s", len(text), text)
+	wide := httptest.NewServer(handlerFor(t, []Interface{Cabinet{}, Archive{}}))
+	after(t, wide.Close)
+	of := mcpSession(t, wide.URL+"/mcp")
+	var page struct {
+		Document struct {
+			Operations []any
+			Resources  []struct{ Name, Href, Rule string }
+		}
+	}
+	text, isErr := tool(t, of, "open", map[string]any{"href": "/catalogue.json?resource=cabinet"})
+	if err := json.Unmarshal([]byte(text), &page); isErr || err != nil || len(page.Document.Operations) == 0 || page.Document.Resources[0].Rule != "/catalogue.json?view=rule&resource=cabinet" {
+		t.Errorf("the page of 25 fields: %d %v %.300s", len(text), err, text)
+	}
+	for _, name := range []string{"cabinet", "archive"} {
+		var rule struct {
+			Document struct {
+				Resource string
+				Names    []struct {
+					Name string
+					Cmps []string
+				}
+			}
+		}
+		text, isErr = tool(t, of, "open", map[string]any{"href": "/catalogue.json?view=rule&resource=" + name})
+		if err := json.Unmarshal([]byte(text), &rule); isErr || err != nil || rule.Document.Resource != name || len(rule.Document.Names) < 25 || len(rule.Document.Names[0].Cmps) == 0 || !strings.Contains(text, `"$request.approval_request"`) {
+			t.Errorf("what a rule of %s may read: %d %v %.300s", name, len(text), err, text)
+		}
+		t.Logf("%s: %d characters", name, len(text))
 	}
 	var entry struct {
 		Document struct {
@@ -556,7 +605,7 @@ func TestTheCatalogueOverMCPFitsTheAnswerLimit(t *testing.T) {
 			} `json:"_links"`
 		}
 	}
-	text, isErr := tool(t, cs, "open", nil)
+	text, isErr = tool(t, cs, "open", nil)
 	if err := json.Unmarshal([]byte(text), &entry); isErr || err != nil || entry.Document.Links.Catalogue.Href == "" {
 		t.Fatalf("the entry: %v %v %.300s", isErr, err, text)
 	}
@@ -564,13 +613,13 @@ func TestTheCatalogueOverMCPFitsTheAnswerLimit(t *testing.T) {
 	if isErr || len(text) > 30000 {
 		t.Fatalf("the compact catalogue: %v, %d characters: %.200s", isErr, len(text), text)
 	}
-	var page struct {
-		Document compactCatalogue
-	}
 	if err := json.Unmarshal([]byte(text), &page); err != nil || len(page.Document.Resources) == 0 {
 		t.Fatalf("the compact catalogue: %v %.300s", err, text)
 	}
 	for _, r := range page.Document.Resources {
+		if r.Rule != "/catalogue.json?view=rule&resource="+r.Name {
+			t.Errorf("the rule of %s: %s", r.Name, r.Rule)
+		}
 		if r.Name != "docket" {
 			continue
 		}
@@ -1651,7 +1700,7 @@ func TestAFormAsksForWhatTheInputSchemaTakes(t *testing.T) {
 	h := handlerFor(t, []Interface{Dossier{}, DossierOwner{}}, WithBasePath("/api"))
 	w := httptest.NewRecorder()
 	h.ServeHTTP(w, httptest.NewRequest("GET", "/catalogue.json?resource=dossier", nil))
-	if b := w.Body.String(); w.Code != 200 || !strings.Contains(b, `"options":{"href":"/dossier_owners"`) || strings.Contains(b, `"/api/`) {
+	if b := w.Body.String(); w.Code != 200 || !strings.Contains(b, `"options":{"href":"/dossier_owners"`) || strings.Contains(b, `"href":"/api/`) || !strings.Contains(b, `"rule":"/api/catalogue.json?view=rule`) {
 		t.Errorf("the href of a choice under a base path: %d %.300s", w.Code, b)
 	}
 }

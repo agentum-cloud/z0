@@ -177,7 +177,7 @@ The document names the lists of a record and not whether its records go with it,
 
 **A refused step is explained** where the person looks for its button. A deny row gives its name as the reason. Where no row allows the step, the page says "The rules do not let you approve this invoice now. If you need it, ask whoever runs the app."
 
-- It is said of an action that moves a field (`Sets`), when the record is in a state that takes it, and in the form of an edit beside that field. The page says it even when another step is open or the person may approve other invoices.
+- It is said of an action that moves a field (`Sets`), when the record is in a state that takes it, and in the form of an edit beside that field. The page says it even when another step is open or the person may approve other invoices. Whoever may read the rules has a link to the rule beside it.
 - **A step whose reason the person may not see is not said**, nor is one that what they give decides: there is no button then, and no word ([policy-reference.md](policy-reference.md#the-steps-that-somebody-else-takes)).
 
 **An action that was not done says why, and what to do next:**
@@ -297,6 +297,10 @@ A module whose release changes the rule of its own resource saves one too, at th
 - **A new version changes nothing until it is put in force.** Until then it says "Not in force", and its rule, the list of the rules and the menu say that a newer version is not in force.
 - That is said of every version that is newer than the one in force. One that was in force and was left is said so too, but to whoever may read [the audit trail](audit.md), which tells the page which those are.
 - **Read what it would change, then press "Put in force…"** on its page. An AI needs [the yes of a person](policy.md#approvals) for that.
+- **"Who this change could affect"** says it by name before you press: "Bob (a person, not an owner): approve, before never, now it may be allowed."
+  "Never" and "always" hold for every record. "It may be allowed" hangs on the record or on the sign-in. "Nobody else who signs in is touched" is said only where it is so for everybody that no line names.
+  Below it stand the flows and the modules that would lose a step. Where one of these could not be checked, the page says so.
+- **A line that opens nothing is said in the open**, with the lines that refuse what it would allow, or already allow it.
 - **"Written by" names the agent** where it had a token of its own. "Through a program" is said of whatever else used the sign-in of a person, an AI too: z0 cannot tell them apart ([auth.md](auth.md#who-is-calling-the-kind)). It is not said of one of the five rules, which the page itself writes.
 
 **A new version is judged by its difference.** Its page shows each row that is new, taken away or changed, as it is now and as it would be, and counts those that stay.

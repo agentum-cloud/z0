@@ -51,6 +51,8 @@ interface FormProps {
   /** The button that sends it, and the one that sends it and begins the next (of a new record). */
   word: string
   another?: string
+  /** The label of the step it is of, when it is of one. */
+  step?: string
   /** What is sent is another record, which holds what the form asks (a request for an approval). */
   makes?: Action['makes']
   /** The button that puts it away. */
@@ -137,7 +139,7 @@ function FoldedPart({ label, typed, wrong, children }: { label: string; typed: b
 
 const clashesOf = (theirs: Values, mine: Values): Readonly<Record<string, Clash>> => Object.fromEntries(Object.entries(theirs).map(([name, held]) => [name, { theirs: held, mine: mine[name] ?? '' }]))
 
-export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, begins: proposed, doc, shown = fields, control, again, word, another, makes, away, inDialog = false, onDone, onAway, children }: FormProps) {
+export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, begins: proposed, doc, shown = fields, control, again, word, another, step, makes, away, inDialog = false, onDone, onAway, children }: FormProps) {
   const runner = runnerOf(useHypermedia())
   const person = use(PersonContext)
   const phone = useIsMobile()
@@ -457,6 +459,7 @@ export function Form({ draft, operation, name = '', fields, groups = NO_GROUPS, 
                 notice={notice}
                 name={name}
                 word={word}
+                step={step}
                 isNew={operation === 'create'}
                 doc={at.doc}
                 shown={shown}

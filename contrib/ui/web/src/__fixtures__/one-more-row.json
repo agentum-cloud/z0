@@ -1,0 +1,73 @@
+{
+ "active_version_id": "00000012-0000-4000-8000-000000000000",
+ "flows": [],
+ "handlers": [],
+ "scope": "visible",
+ "touched": [
+  {
+   "actions": [
+    "approve"
+   ],
+   "actor": "00000002-0000-4000-8000-000000000000",
+   "after": "unknown",
+   "before": "denied",
+   "fields": [],
+   "kind": "person",
+   "owner": false,
+   "who": "named"
+  },
+  {
+   "actions": [
+    "get",
+    "list"
+   ],
+   "actor": "00000002-0000-4000-8000-000000000000",
+   "after": "unknown",
+   "before": "unknown",
+   "fields": [],
+   "kind": "person",
+   "owner": false,
+   "who": "named"
+  },
+  {
+   "actions": [
+    "get",
+    "list"
+   ],
+   "actor": "00000002-0000-4000-8000-000000000000",
+   "after": "unknown",
+   "before": "unknown",
+   "fields": [],
+   "kind": "agent",
+   "owner": false,
+   "who": "named"
+  },
+  {
+   "actions": [
+    "get",
+    "list"
+   ],
+   "actor": "00000002-0000-4000-8000-000000000000",
+   "after": "unknown",
+   "before": "denied",
+   "fields": [],
+   "kind": "service",
+   "owner": false,
+   "who": "named"
+  },
+  {
+   "actions": [
+    "get",
+    "list"
+   ],
+   "actor": "00000002-0000-4000-8000-000000000000",
+   "after": "unknown",
+   "before": "denied",
+   "fields": [],
+   "kind": "unknown",
+   "owner": false,
+   "who": "named"
+  }
+ ],
+ "visitors": false
+}

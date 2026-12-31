@@ -197,6 +197,8 @@ export interface Warning {
   readonly detail: string
   /** The key of the row it is of, when it is of one. */
   readonly row?: string | undefined
+  /** Of an allow row that opens nothing: the rows that refuse what it would allow, and those that allow it already. */
+  readonly idle?: { readonly denied: readonly string[]; readonly allowed: readonly string[] }
 }
 
 export function warningsOf(version: Doc): readonly Warning[] {
@@ -206,6 +208,9 @@ export function warningsOf(version: Doc): readonly Warning[] {
     if (typeof one !== 'object' || one === null || !('detail' in one)) return []
     const at = /^\/rows\/(\d+)/.exec('field' in one ? String(one.field) : '')?.[1]
     const key = at === undefined ? undefined : rows[Number(at)]?.['key']
-    return [{ detail: String(one.detail), ...(typeof key === 'string' ? { row: key } : {}) }]
+    const by = 'by' in one && Array.isArray(one.by) ? (one.by as unknown[]).map(String) : []
+    const refuses = (name: string) => rows.some((row) => row['key'] === name && textOf(isObject(row['then']) ? row['then'] : {}, 'effect') === 'deny')
+    const idle = 'code' in one && one.code === 'row_idle' ? { idle: { denied: by.filter(refuses), allowed: by.filter((name) => !refuses(name)) } } : {}
+    return [{ detail: String(one.detail), ...(typeof key === 'string' ? { row: key } : {}), ...idle }]
   })
 }

@@ -1,18 +1,19 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-import { type ReactNode, use } from 'react'
+import { type ReactNode, use, useMemo } from 'react'
 import { Link } from '../components/link'
 import { Button } from '../components/ui/button'
 import { timeText } from '../components/waits'
 import { t } from '../i18n'
+import { useFieldsOf } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
 import { MeContext, useNames, who } from '../logic/actors'
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { readVersion } from '../logic/rule-read'
 import { member, spaced, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { isObject } from '../logic/words'
+import { actionWord, fieldWord, isObject, joined, plain } from '../logic/words'
 import type { Doc, Hypermedia } from '../sdk'
 
 const runList = '/flow_runs'
@@ -133,47 +134,96 @@ function answer(value: string) {
   return t(value === 'denied' ? 'review.never' : value === 'allowed' ? 'review.always' : 'review.may')
 }
 
-function Touched({ report }: { report: object }) {
-  const rows = items(report, 'touched').filter(isObject)
-  const label = useNames(rows.filter((row) => row['who'] === 'named').map((row) => who(textOf(row, 'actor'))))
-  if (!Array.isArray(member(report, 'touched')) || textOf(report, wire.verdict) === 'unknown') return <p>{t('review.unchecked')}</p>
-  const groups = new Map<string, { line: string; fields: string; contexts: string[]; count: number }>()
-  for (const row of rows) {
-    const caller = row['who']
-    if (caller === 'visitor' && member(report, 'visitors') !== true) continue
-    const id = textOf(row, 'actor')
-    const name = caller === 'named' ? label(who(id)).start : t(caller === 'visitor' ? 'review.visitor' : caller === 'no_actor' ? 'review.module' : 'review.others')
-    const kind = textOf(row, 'kind')
-    const by = t(kind === 'person' || kind === 'agent' || kind === 'service' ? `review.${kind}` : 'review.unspecified')
-    const signed = caller === 'named' || caller === 'others'
-    const context = signed ? [by, t(row['owner'] === true ? 'review.owner' : 'review.non-owner')].join(' · ') : by
-    const line = t('review.touched', { who: name, actions: spaced(names(row, 'actions')), before: answer(textOf(row, wire.before)), after: answer(textOf(row, wire.after)) })
-    const fields = spaced(names(row, wire.fields))
-    const key = JSON.stringify([caller, id, line, fields])
-    const entry = groups.get(key)
-    if (entry === undefined) groups.set(key, { line, fields, contexts: [context], count: signed ? 8 : 4 })
-    else entry.contexts.push(context)
-  }
-  return <>
-    {[...groups].map(([key, { line, fields, contexts, count }]) => (
-      <div key={key}>
-        <p><bdi>{line}</bdi></p>
-        {contexts.length < count && <p>{contexts.join(', ')}</p>}
-        {fields !== '' && <p>{t('review.fields', { fields })}</p>}
-      </div>
-    ))}
-    {!rows.some((row) => row['who'] === 'others') && <p>{t('review.no-others')}</p>}
-  </>
+/** One kind of caller, as an owner of the app or not. */
+interface As {
+  readonly kind: string
+  readonly owner: boolean
 }
 
-export function Replacement({ version }: { version: Doc }) {
+const KINDS = ['person', 'agent', 'service', 'unknown']
+
+/** "a person or an AI, not an owner": who of `every` these are; nothing where they are all of them. */
+function asText(some: readonly As[], every: number): string {
+  if (some.length === every) return ''
+  const kindsOf = (owner: boolean) => KINDS.filter((kind) => some.some((one) => one.owner === owner && one.kind === kind))
+  const text = (kinds: readonly string[]) => (kinds.length === KINDS.length ? '' : plain(joined(kinds.map((kind) => [t(`words.kind-${kind}`)]), 'or')))
+  const [others, owners] = [kindsOf(false), kindsOf(true)]
+  if (others.join() === owners.join()) return text(others)
+  const part = (kinds: readonly string[], word: string) => (kinds.length === 0 ? [] : [[text(kinds), t(word)].filter(Boolean).join(', ')])
+  return [...part(others, 'review.non-owner'), ...part(owners, 'review.owner')].join('; ')
+}
+
+interface Line {
+  readonly name: string
+  readonly before: string
+  readonly after: string
+  readonly fields: string
+  /** How many callers there are of this one: a flow is a program and no owner, and nobody without an id has a kind. */
+  readonly every: number
+  /** Who may do what, by what that is. */
+  readonly parts: Map<string, As[]>
+}
+
+function said({ name, before, after, fields, every, parts }: Line): string {
+  const [[actions, some] = ['', []], ...more] = parts
+  const as = asText(some, every)
+  const places = { who: as === '' ? name : t('review.of', { who: name, as }), actions, before: answer(before), after: answer(after) }
+  return [
+    t(before !== after ? 'review.touched' : after === 'allowed' ? 'review.touched-always' : 'review.touched-may', places),
+    ...(fields === '' ? [] : [t('review.fields', { fields })]),
+    ...more.map(([others, one]) => t('review.touched-too', { actions: others, as: asText(one, every) })),
+  ].join(' ')
+}
+
+const NONE: readonly never[] = []
+
+/** Whom the change touches: a line for everybody whose answer goes from one word to another, and one that nobody else is. */
+function Touched({ report, resource }: { report: object; resource: string | undefined }) {
+  const all = useMemo(() => items(report, 'touched').filter(isObject), [report])
+  const ids = useMemo(() => all.filter((row) => row['who'] === 'named').map((row) => who(textOf(row, 'actor'))), [all])
+  const label = useNames(ids)
+  const withFields = useMemo(() => (resource !== undefined && all.some((row) => items(row, wire.fields).length > 0) ? [resource] : NONE), [all, resource])
+  const labelled = useFieldsOf(withFields)?.get(resource ?? '') ?? NONE
+  if (!Array.isArray(member(report, 'touched')) || textOf(report, wire.verdict) === 'unknown') return <p>{t('review.unchecked')}</p>
+  const isNamed = all.some((row) => row['who'] === 'named')
+  const lines = new Map<string, Line>()
+  for (const row of all) {
+    const [caller, id] = [textOf(row, 'who'), textOf(row, 'actor')]
+    const called = caller === 'named' ? label(who(id)) : undefined
+    const as: As = { kind: KINDS.find((kind) => kind === row['kind']) ?? 'unknown', owner: row['owner'] === true }
+    if ((caller === 'visitor' && member(report, 'visitors') !== true) || (called?.isFlow === true && (as.owner || as.kind !== 'service'))) continue
+    const [before, after] = [textOf(row, wire.before), textOf(row, wire.after)]
+    const fields = items(row, wire.fields).map((name) => fieldWord(labelled, String(name))).join(', ')
+    const key = JSON.stringify([caller, id, before, after, fields])
+    const line = lines.get(key) ?? {
+      name: called?.start ?? t(caller === 'visitor' ? 'review.visitor' : caller === 'no_actor' ? 'review.module' : isNamed ? 'review.others' : 'review.everybody'),
+      before, after, fields, every: called?.isFlow === true || !['named', 'others'].includes(caller) ? 1 : 2 * KINDS.length, parts: new Map<string, As[]>(),
+    }
+    const actions = items(row, 'actions').map((name) => actionWord(String(name))).join(', ')
+    line.parts.set(actions, [...(line.parts.get(actions) ?? []), as])
+    lines.set(key, line)
+  }
+  if (lines.size === 0) return <p>{t(all.some((row) => row['who'] === 'visitor') ? 'review.no-visitors' : 'review.nobody')}</p>
+  return (
+    <>
+      {[...lines].map(([key, line]) => (
+        <p key={key}>
+          <bdi>{said(line)}</bdi>
+        </p>
+      ))}
+      {!all.some((row) => row['who'] === 'others') && <p>{t(isNamed ? 'review.no-others' : 'review.nobody-signed')}</p>}
+    </>
+  )
+}
+
+export function Replacement({ version, resource }: { version: Doc; /** What its rule is of. */ resource: string | undefined }) {
   const report = member(version, '_replacement')
   if (!isObject(report)) return null
   return (
     <section className="flex flex-col gap-2 text-sm wrap-anywhere">
       <h2 className="text-lg font-semibold">{t('review.loss')}</h2>
       <p>{t('review.limits')}</p>
-      <Touched report={report} />
+      <Touched report={report} resource={resource} />
       {dependencies.map((part) => {
         if (!Array.isArray(member(report, part))) return <p key={part}>{t(`review.unchecked-${part}`)}</p>
         const rows = items(report, part).filter(isObject)

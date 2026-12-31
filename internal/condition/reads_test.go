@@ -21,6 +21,19 @@ func TestReadsOfParsedTerms(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Fatalf("reads: %+v", got)
 	}
+	// the arguments of an operation, of a function and of a path, one in another
+	inputs, err = ParseInputs([]byte(`[{"name":"x","value":{"-":[{"ref":"$record.limit"},{"round":[{"ref":"$input.spent"},2]}]}},{"name":"y","value":{"path":{"resource":"unit","edge":"parent_id","from":{"ref":"$actor.id"}}}}]`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got = nil
+	for _, in := range inputs {
+		in.Value.Reads("", func(site ReadSite) { got = append(got, site) })
+	}
+	want = []ReadSite{{Pointer: "/-/0/ref", Name: "$record.limit"}, {Pointer: "/-/1/round/0/ref", Name: "$input.spent"}, {Pointer: "/path/from/ref", Name: "$actor.id"}}
+	if !slices.Equal(got, want) {
+		t.Fatalf("arguments: %+v", got)
+	}
 }
 
 func TestScalarReadHasNoListIndex(t *testing.T) {
