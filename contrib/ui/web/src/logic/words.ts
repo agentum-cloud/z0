@@ -19,8 +19,9 @@ export interface Spot {
   readonly is: Kind
   /** What it is a value of, "amount", where the sentence says it. */
   readonly of?: string | undefined
-  /** The type of the field it is compared with. */
+  /** The type of the field it is compared with, and how many digits that has after the point. */
   readonly type?: string | undefined
+  readonly scale?: number | undefined
   /** The values of the closed list. */
   readonly among?: readonly string[] | undefined
 }
@@ -211,7 +212,7 @@ export interface FlowNames {
 const TENSES: Readonly<Record<string, string>> = { $old: 'was', $new: 'will' }
 const SIDES: ReadonlySet<string> = new Set(['eq', 'ne', 'gt', 'gte', 'lt', 'lte', 'in', 'not_in', 'has', 'lacks', 'intersects', 'subset', 'superset'])
 /** The other way round of a comparison, for a `not` over one: both are unknown together. */
-const OPPOSITE: Readonly<Record<string, string>> = { eq: 'ne', ne: 'eq', gt: 'lte', lte: 'gt', lt: 'gte', gte: 'lt', in: 'not_in', not_in: 'in', has: 'lacks', lacks: 'has', intersects: 'apart', subset: 'not-subset', superset: 'not-superset' }
+export const OPPOSITE: Readonly<Record<string, string>> = { eq: 'ne', ne: 'eq', gt: 'lte', lte: 'gt', lt: 'gte', gte: 'lt', in: 'not_in', not_in: 'in', has: 'lacks', lacks: 'has', intersects: 'apart', subset: 'not-subset', superset: 'not-superset' }
 
 export interface Atom {
   readonly slot: string
@@ -321,7 +322,7 @@ export function reference(place: Place, ref: string): Phrase {
 /** A value of the grammar, beside the field it is compared with. `at` is its place, when it is one that can be changed. */
 export function operand(place: Place, resource: string, value: unknown, beside: Beside = {}, at?: string): Phrase {
   const { field } = beside
-  const spot = (is: Kind, among = beside.among): Spot | undefined => (at === undefined ? undefined : { at, is, ...(beside.of === undefined ? {} : { of: beside.of }), ...(field === undefined ? {} : { type: field.type }), ...(among === undefined ? {} : { among }) })
+  const spot = (is: Kind, among = beside.among): Spot | undefined => (at === undefined ? undefined : { at, is, ...(beside.of === undefined ? {} : { of: beside.of }), ...(field === undefined ? {} : { type: field.type, ...(field.scale === undefined ? {} : { scale: field.scale }) }), ...(among === undefined ? {} : { among }) })
   const within = (...names: readonly string[]) => (at === undefined ? undefined : at + pointer(...names))
   const number = numberOf(value)
   if (number !== undefined) return bold(field !== undefined && isNumberOfRecord(field) ? number : numberText(number), spot('number')) // (as far as the place says which field it is beside)
@@ -410,11 +411,17 @@ function wordsOfOp({ op, right }: Atom, { field }: Beside): string {
 }
 
 /** `left op right` as a sentence, `is` being the tense of the verb. */
-function compared(place: Place, resource: string, left: Phrase, atom: Atom, beside: Beside, tense = 'is'): Phrase {
+function compared(place: Place, resource: string, left: Phrase, atom: Atom, beside: Beside, tense = 'is', side?: Phrase): Phrase {
   const { op, right } = atom
   const tensed = { is: t(`words.${tense}`), isnt: t(`words.${tense}-not`), has: t(`words.${tense}-has`), lacks: t(`words.${tense}-lacks`) }
   if (right === null && (op === 'eq' || op === 'ne')) return phrase(op === 'eq' ? 'words.op-empty' : 'words.op-filled', { left, ...tensed })
-  return phrase(`words.op-${wordsOfOp(atom, beside)}`, { left, right: rightSide(place, resource, atom, beside), ...tensed })
+  return phrase(`words.op-${wordsOfOp(atom, beside)}`, { left, right: side ?? rightSide(place, resource, atom, beside), ...tensed })
+}
+
+/** What a comparison says without what it compares: "is … or less", "is empty", "is an owner of the app". One that has its right side already (`whole`) says that too. `type`: of what is compared. */
+export function comparisonWords(place: Place, atom: Atom, type: string, whole: boolean): string {
+  const said = whole ? (ofCaller(place, place.resource, atom) ?? ofMark(place, atom)?.alone) : undefined
+  return plain(said ?? compared(place, place.resource, [], atom, { field: { name: atom.name, type } }, TENSES[atom.slot], whole ? undefined : ['…'])).trim()
 }
 
 /** A set that is compared with itself has something in it. */
@@ -699,7 +706,7 @@ function groupOf(node: Json): Group | undefined {
 }
 
 /** A condition with its `not` over a comparison taken into it, which says the same. */
-function shape(node: unknown): Atom | Group | undefined {
+export function shape(node: unknown): Atom | Group | undefined {
   if (!isObject(node)) return undefined
   const group = groupOf(node)
   if (group?.op !== 'not') return group ?? atomOf(node)
@@ -732,8 +739,11 @@ export function sentence(place: Place, node: unknown, nested = false): Phrase {
   return nested && one.op !== 'not' && one.of.length > 1 ? brackets(said) : said
 }
 
+/** The place of the conditions of the lines of a table. */
+export const placeIn = (table: unknown, resource: string | undefined, terms: Terms, places?: Places): Place => ({ terms, resource: resource ?? '', ruled: resource ?? '', counted: false, inputs: inputsIn(table), places })
+
 /** One condition of a table, or one term of it, as a sentence that stands alone. */
-export const conditionWords = (table: unknown, node: unknown, resource: string | undefined, terms: Terms): Phrase => sentence({ terms, resource: resource ?? '', ruled: resource ?? '', counted: false, inputs: inputsIn(table) }, node)
+export const conditionWords = (table: unknown, node: unknown, resource: string | undefined, terms: Terms): Phrase => sentence(placeIn(table, resource, terms), node)
 
 /** Which of the records of a resource: " whose status is Draft, where …". `plural`: of several, or of one. */
 function relative(inside: Place, parts: readonly unknown[], plural: boolean): Phrase {
@@ -971,7 +981,7 @@ const closedIn = (table: unknown): Closed => new Map((isObject(table) ? listOf(t
 
 /** Every row of a rule in words. The order of the rows of a permission says nothing: a refusal wins. With the `places` of the table, what can be changed says where it is. */
 export function tableWords(table: unknown, resource: string | undefined, terms: Terms, places?: Places): TableWords {
-  const place: Place = { terms, resource: resource ?? '', ruled: resource ?? '', counted: false, inputs: inputsIn(table), places }
+  const place = placeIn(table, resource, terms, places)
   const closed = closedIn(table)
   const given = resource === undefined ? outputsWords(place, table, closed) : undefined
   const rows = rowsIn(table).map((row) => rowWords(row, place, resource, closed))
@@ -997,7 +1007,7 @@ function outputsWords(place: Place, table: unknown, closed: Closed): Pick<TableW
 
 /** What an input is, by its name. */
 export function inputNamed(inputs: ReadonlyMap<string, unknown>, name: string, resource: string | undefined, terms: Terms): Phrase {
-  return [...input(name), ': ', ...inputWords({ terms, resource: resource ?? '', ruled: resource ?? '', counted: false, inputs }, inputs.get(name))]
+  return [...input(name), ': ', ...inputWords({ ...NOWHERE, terms, resource: resource ?? '', ruled: resource ?? '', inputs }, inputs.get(name))]
 }
 
 /** What the lines of a table can give: the name of each output with its type, or with the values it can have. */

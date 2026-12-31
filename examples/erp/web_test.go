@@ -226,6 +226,25 @@ func TestTheRulesInABrowser(t *testing.T) {
 	}
 }
 
+// TestWhatIsOfferedForALineIsSaved: whatever the page offers for a line of a rule is taken by the save, for each resource of the ERP
+// (contrib/ui/web/e2e/offered.test.ts, vitest). It needs no browser, but the packages of web, so `bin/check --web-e2e` runs it.
+func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
+	if os.Getenv("Z0_WEB_E2E") == "" {
+		t.Skip("it needs the packages of web: it runs under bin/check --web-e2e")
+	}
+	t.Parallel()
+	w := erptest.New(t)
+	srv := httptest.NewServer(w.App)
+	defer srv.Close()
+	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "e2e/offered.test.ts")
+	cmd.Dir = "../../contrib/ui/web"
+	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL, "Z0_E2E_TOKEN="+w.Owner())
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
 // The pages are in front of the ERP: with no session the app leads to the sign-in.
 func TestTheERPOpensItsScreens(t *testing.T) {
 	t.Parallel()

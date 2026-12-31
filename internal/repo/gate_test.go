@@ -327,7 +327,7 @@ func TestTheDocsPartRunsWhatReadsADocument(t *testing.T) {
 	}
 }
 
-// TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app, the example of the README, the sign-in, the rules, a page of an app's own and a rule that is chosen are tested in
+// TestTheBrowserGateRunsInEachBrowser runs the real bin/check --web-e2e with stubs: with no browser named, the app, the example of the README, the sign-in, the rules, a page of an app's own, a rule that is chosen and a line that is changed are tested in
 // Chromium and in WebKit, and what only Chromium can do in it; with one, in that one, and only it has to be installed. Each go test has the time limit of the other tests, said, and not
 // the ten minutes of go. The parts CI runs on machines of their own (check.yml) are, together, every test in both browsers, once each.
 func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
@@ -350,10 +350,13 @@ func TestTheBrowserGateRunsInEachBrowser(t *testing.T) {
 			b + " 7m examples/erp ^(TestTheRulesInABrowser)$",
 			b + " 7m examples/ui-page ^(TestTheBoardInABrowser)$",
 			b + " 7m contrib/ui ^(TestARuleIsChosenInABrowser)$",
+			b + " 7m contrib/ui ^(TestALineIsChangedInABrowser)$",
 		}
 	}
+	// what the pages offer for a line of a rule is asked of the service, with no browser, once
+	offered := []string{"chromium 7m contrib/ui ^(TestWhatIsOfferedForALineIsSaved)$", "chromium 7m examples/erp ^(TestWhatIsOfferedForALineIsSaved)$"}
 	// what z0 init makes is served over http://localhost, from which WebKit keeps no Secure cookie; and WebKit has no authenticator for the passkeys after a move
-	chromium := append(slices.Insert(calls("chromium"), 5, "chromium 7m examples/identity ^(TestThePasskeysAfterAMoveInABrowser)$"), "chromium 7m cmd/z0 ^(TestTheFirstMinutesInABrowser)$")
+	chromium := append(append(slices.Insert(calls("chromium"), 5, "chromium 7m examples/identity ^(TestThePasskeysAfterAMoveInABrowser)$"), offered...), "chromium 7m cmd/z0 ^(TestTheFirstMinutesInABrowser)$")
 	both := append(append([]string{"node chromium webkit", built}, chromium[2:]...), calls("webkit")[2:]...)
 	// WebKit is the slower, so CI has it on two machines: the application of examples/orders, and everything else
 	webkit := calls("webkit")

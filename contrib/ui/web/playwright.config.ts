@@ -55,6 +55,9 @@ export default defineConfig({
     { name: 'choose', testMatch: /\/choose\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'choose-webkit', testMatch: /\/choose\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
     { name: 'choose-pictures', testMatch: /choose-pictures\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    // The lines of a rule and their conditions, changed on its page: TestALineIsChangedInABrowser of contrib/ui.
+    { name: 'lines', testMatch: /\/lines\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    { name: 'lines-webkit', testMatch: /\/lines\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
     // What `z0 init` makes, over http://localhost: TestTheFirstMinutesInABrowser of cmd/z0.
     { name: 'first', testMatch: /\/first\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'first-pictures', testMatch: /first-pictures\.spec\.ts$/, use: { ...devices['Desktop Chrome'], deviceScaleFactor: 2 } },

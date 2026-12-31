@@ -73,7 +73,7 @@ function OfRule({ id }: { id: string }) {
 }
 
 /** One table that is asked, and where its lines stand. */
-interface Side {
+export interface Side {
   readonly key: 'now' | 'mine'
   readonly title: string
   readonly table: unknown
@@ -156,7 +156,19 @@ interface WholeProps extends Moving {
   record: string
 }
 
-function Whole({ rule, resource, control, sides, record, ...moving }: WholeProps) {
+/** What is tried of a rule: what was chosen and typed last, which the tab keeps, and what the documents say that there is to choose; undefined while those are on their way. */
+export interface OnTrial {
+  readonly said: Said
+  readonly say: (next: Partial<Said>) => void
+  readonly me: string
+  readonly slots: readonly Slot[]
+  readonly fields: readonly FieldDoc[]
+  readonly actions: readonly string[]
+  readonly path: string | undefined
+  readonly without: readonly FieldDoc[]
+}
+/** `only`: the actions there are to choose from, where not every one of the resource is. */
+export function useTried(rule: string, resource: string | undefined, record: string, only?: readonly string[]): OnTrial | undefined {
   const person = use(PersonContext)
   const me = use(MeContext).id
   const page = useResource(resource)
@@ -168,15 +180,23 @@ function Whole({ rule, resource, control, sides, record, ...moving }: WholeProps
   const say = (next: Partial<Said>) => {
     setSaid((one) => turned(one, next))
   }
-  if (resource !== undefined && (page === undefined || catalogue === undefined)) return <Loading />
+  if (resource !== undefined && (page === undefined || catalogue === undefined)) return undefined
   const known = page === undefined || page === 'failed' ? undefined : page
-  const actions = known === undefined ? [] : actionsIn(known)
+  const every = known === undefined ? [] : actionsIn(known)
+  const some = only === undefined ? every : every.filter((name) => only.includes(name))
+  const actions = some.length > 0 ? some : every
   const now: Said = resource === undefined ? said : { ...said, action: actions.includes(said.action) ? said.action : (actions[0] ?? 'get'), ...(findsNone(said.action) ? { made: true } : {}) }
   const slots = known === undefined ? [] : sendsOf(known, now.action)
   const path = resource === undefined || catalogue === undefined || catalogue === 'failed' ? undefined : catalogue.resources.get(resource)?.path
+  return { said: now, say, me, slots, fields: known?.fields ?? NO_FIELDS, actions, path, without: known === undefined ? NO_FIELDS : goesWithout(known, now.action) }
+}
+
+function Whole({ rule, resource, control, sides, record, ...moving }: WholeProps) {
+  const tried = useTried(rule, resource, record)
+  if (tried === undefined) return <Loading />
   return (
-    <Actors ids={[who(now.who), who(me)]}>
-      <Columns {...moving} without={known === undefined ? NO_FIELDS : goesWithout(known, now.action)} said={now} say={say} me={me} control={control} sides={sides} resource={resource} slots={slots} fields={known?.fields ?? NO_FIELDS} actions={actions} path={path} />
+    <Actors ids={[who(tried.said.who), who(tried.me)]}>
+      <Columns {...moving} {...tried} control={control} sides={sides} resource={resource} />
     </Actors>
   )
 }
@@ -233,21 +253,13 @@ const allAsks = (answers: Answers): Asks => {
 /** The version that an answer is by. */
 const versionOf = ({ outcome }: Tried): string | undefined => (outcome.state === 'said' ? outcome.answer.version_id : outcome.state === 'refused' ? outcome.problem.version_id : undefined)
 
-function Columns({ actions, say, without: missing, moved, onMoved, ...asked }: Asked & Moving & { say: (next: Partial<Said>) => void; actions: readonly string[]; without: readonly FieldDoc[] }) {
-  const { said, sides, resource, fields, slots } = asked
+/** What the service says of what is tried, and what it asks for meanwhile. `isOther`: it answers by another version than the one that stands here. */
+export function useAsked(asked: Asked) {
+  const { said, sides, fields, slots } = asked
   const found = useAnswers(asked)
   // (the places that an answer names are of the version that it is by: with the lines of another one they would say what is not so)
   const isOther = found !== undefined && sides.some((side) => { const by = versionOf(found.answers.get(side.key) ?? NOTHING); return by !== undefined && side.version !== undefined && by !== side.version })
   const answers = isOther ? undefined : found?.answers
-  const move = useEffectEvent(onMoved)
-  useEffect(() => {
-    if (isOther) move()
-  }, [isOther])
-  const which = useRef<HTMLDivElement>(null)
-  const makeOne = () => {
-    say({ made: true })
-    which.current?.querySelector<HTMLButtonElement>('button:last-of-type')?.focus() // (the button that was pressed goes with its answer)
-  }
   // (what was asked for stays while its answer is typed, until it is known what is asked for now)
   const [last, setLast] = useState<{ readonly answers: Answers | undefined; readonly asks: Asks; readonly looked: Looked | undefined }>({ answers: undefined, asks: NO_ASKS, looked: undefined })
   if (answers !== undefined && answers !== last.answers) {
@@ -257,6 +269,36 @@ function Columns({ actions, say, without: missing, moved, onMoved, ...asked }: A
   }
   // (it stays while the next answer about the same record is on its way, so that nothing moves under the hand)
   const looked = last.looked !== undefined && textOf(last.looked.doc, 'id') === said.record && isWhole(said, slots) ? last.looked : undefined
+  return { answers, isOther, asks: last.asks, looked }
+}
+
+/** The part of the page on which it is said who asks for what on which record. */
+export function WhatIsTried({ of, resource, tables, asks, looked, which }: { of: OnTrial; resource: string | undefined; tables: readonly unknown[]; asks: Asks; looked: Looked | undefined; which: RefObject<HTMLDivElement | null> }) {
+  const { said, say } = of
+  return (
+    <>
+      <Who said={said} say={say} />
+      {resource === undefined ? <Inputs said={said} say={say} tables={tables} /> : <Request {...of} asks={asks} looked={looked} which={which} />}
+      <Questions said={said} say={say} asks={asks} />
+    </>
+  )
+}
+
+/** Has a record made up, from the answer that offers it. */
+export function makeUp(say: OnTrial['say'], which: RefObject<HTMLDivElement | null>): void {
+  say({ made: true })
+  which.current?.querySelector<HTMLButtonElement>('button:last-of-type')?.focus() // (the button that was pressed goes with its answer)
+}
+
+function Columns({ moved, onMoved, control, sides, resource, ...tried }: OnTrial & Moving & Pick<Asked, 'control' | 'sides' | 'resource'>) {
+  const { said, say, fields, slots } = tried
+  const { answers, isOther, asks, looked } = useAsked({ ...tried, control, sides, resource })
+  const move = useEffectEvent(onMoved)
+  useEffect(() => {
+    if (isOther) move()
+  }, [isOther])
+  const which = useRef<HTMLDivElement>(null)
+  const makeOne = () => { makeUp(say, which) }
   const tables = useMemo(() => sides.map(({ table }) => table), [sides])
   const terms = useTerms(resource, tables)
   return (
@@ -269,14 +311,12 @@ function Columns({ actions, say, without: missing, moved, onMoved, ...asked }: A
             </CardTitle>
           </CardHeader>
           <CardContent className="flex min-w-0 flex-col gap-5 text-sm">
-            <Who said={said} say={say} />
-            {resource === undefined ? <Inputs said={said} say={say} tables={tables} /> : <Request {...asked} say={say} actions={actions} asks={last.asks} looked={looked} without={missing} which={which} />}
-            <Questions said={said} say={say} asks={last.asks} />
+            <WhatIsTried of={tried} resource={resource} tables={tables} asks={asks} looked={looked} which={which} />
           </CardContent>
         </Card>
         <section aria-label={t('try.answer')} aria-live="polite" className="flex min-w-0 flex-col gap-4">
           {moved && <p className="text-sm">{t('try.moved')}</p>}
-          {answers === undefined && <p className="text-sm text-muted-foreground">{t(resource === undefined || isWhole(said, asked.slots) ? 'try.asking' : 'try.choose')}</p>}
+          {answers === undefined && <p className="text-sm text-muted-foreground">{t(resource === undefined || isWhole(said, slots) ? 'try.asking' : 'try.choose')}</p>}
           {sides.map((side) => (
             <Verdict key={side.key} side={side} of={(answers ?? EMPTY).get(side.key)} said={said} resource={resource} fields={fields} terms={terms} onMake={makeOne} />
           ))}
@@ -682,7 +722,7 @@ function Gives({ side, answer }: Omit<VerdictProps, 'of'> & { answer: ValueAnswe
 }
 
 /** Why nothing is said: the request itself would be refused, or this person may not see what a condition reads, or what they gave is none. */
-function NoAnswer({ side, problem, said, resource, fields, terms, onMake }: Omit<VerdictProps, 'of'> & { problem: Problem }) {
+export function NoAnswer({ side, problem, said, resource, fields, terms, onMake }: Omit<VerdictProps, 'of'> & { problem: Problem }) {
   const make = !said.made && said.action !== 'create' && resource !== undefined && (
     <div>
       <Button type="button" variant="outline" size="sm" onClick={onMake}>

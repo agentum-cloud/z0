@@ -3,10 +3,11 @@
 
 // The first day of a shop in which nobody may use anything yet (choice_test.go of contrib/ui): lan owns it, and bob, cara and dave help her. What its tests
 // (choose.spec.ts) and its pictures (choose-pictures.spec.ts) share.
+import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { call, expect } from './page'
+import { call, expect, geometry } from './page'
 
-type Who = 'lan' | 'lan-ai' | 'lan-other' | 'bob' | 'dave'
+type Who = 'lan' | 'lan-ai' | 'lan-other' | 'bob' | 'cara' | 'dave'
 export async function go(page: Page, who: Who, path: string): Promise<void> {
   await page.goto(`/login?as=${who}&return=${encodeURIComponent(`/app${path}`)}`)
 }
@@ -14,6 +15,21 @@ export async function go(page: Page, who: Who, path: string): Promise<void> {
 export const main = (page: Page) => page.getByRole('main')
 export const heading = (page: Page, name: string, level = 1) => page.getByRole('heading', { level, name, exact: true })
 export const choice = (page: Page, name: string) => main(page).getByRole('radio', { name: new RegExp(`^${name}`) })
+
+/** What only somebody who knows how it is built would understand. */
+const INSIDE = /\b(polic(y|ies)|decisions?|deny|denied|rows?|scopes?|undefined|null)\b/i
+
+/** Nothing that axe finds, nothing over anything or out of the window, and no word of the inside; `names` are of what z0 has rules of itself, on the page that lists them. */
+export async function looksRight(page: Page, names = false): Promise<void> {
+  // (an open box is what there is to be read and reached, and the page behind it was looked at before: as looks.ts has it)
+  const box = page.getByRole('dialog')
+  const axe = new AxeBuilder({ page })
+  const { violations } = await ((await box.count()) === 0 ? axe : axe.include('[role="dialog"]').disableRules(['region', 'landmark-one-main', 'page-has-heading-one'])).analyze()
+  expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => node.html).join(' | ')}`)).toEqual([])
+  await expect.poll(() => geometry(page)).toEqual([])
+  // (the words for an AI lead to the page of the documents that is called policy.md)
+  if (!names) expect((await main(page).innerText()).replace(/https:\S+\/docs\/\S+/g, '')).not.toMatch(INSIDE)
+}
 
 /** Ticks an answer with the keyboard. (The pointer of a test is quicker than a hand, and what it presses at one place within 300 ms is one double click to the page.) */
 export async function tick(page: Page, name: string | RegExp): Promise<void> {

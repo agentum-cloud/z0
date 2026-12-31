@@ -3,29 +3,13 @@
 
 // The owner of a new app opens it: she is told that nobody may use her invoices, chooses who may, reads what that says, puts it in force and makes one. The steps
 // stand on each other, so this is one way through one shop, in the window that the Go test names.
-import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
-import { addMember, choice, chooseFor, go, heading, main, openTo, putInForce, readIt, tick } from './choose'
-import { call, expect, field, geometry, send, test } from './page'
+import { addMember, choice, chooseFor, go, heading, looksRight, main, openTo, putInForce, readIt, tick } from './choose'
+import { call, expect, field, send, test } from './page'
 
 const [width = 1440, height = 900] = (process.env['Z0_E2E_WINDOW'] ?? '').split('x').map(Number)
 test.use({ viewport: { width, height } })
 test.describe.configure({ mode: 'serial' })
-
-/** What only somebody who knows how it is built would understand. */
-const INSIDE = /\b(polic(y|ies)|decisions?|deny|denied|rows?|scopes?|undefined|null)\b/i
-
-/** Nothing that axe finds, nothing over anything or out of the window, and no word of the inside; `names` are of what z0 has rules of itself, on the page that lists them. */
-async function looksRight(page: Page, names = false): Promise<void> {
-  // (an open box is what there is to be read and reached, and the page behind it was looked at before: as looks.ts has it)
-  const box = page.getByRole('dialog')
-  const axe = new AxeBuilder({ page })
-  const { violations } = await ((await box.count()) === 0 ? axe : axe.include('[role="dialog"]').disableRules(['region', 'landmark-one-main', 'page-has-heading-one'])).analyze()
-  expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => node.html).join(' | ')}`)).toEqual([])
-  await expect.poll(() => geometry(page)).toEqual([])
-  // (the words for an AI lead to the page of the documents that is called policy.md)
-  if (!names) expect((await main(page).innerText()).replace(/https:\S+\/docs\/\S+/g, '')).not.toMatch(INSIDE)
-}
 
 const menu = async (page: Page) => {
   if (width < 768) await page.getByRole('button', { name: 'Open or close the menu' }).click()
@@ -161,7 +145,9 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(line).toBeFocused()
     await looksRight(page)
     for (const next of [line.getByRole('textbox', { name: 'What this line is called' }), line.getByRole('button', { name: 'Change Bob' }), line.getByRole('button', { name: 'Change 100, the amount' })]) {
-      await page.keyboard.press('Tab')
+      // (between them stand the choices of what the line does, and the buttons of each condition)
+      const isThere = () => next.evaluate((element) => element === document.activeElement)
+      for (let tabs = 0; tabs < 30 && !(await isThere()); tabs++) await page.keyboard.press('Tab')
       await expect(next).toBeFocused()
     }
     // Esc leaves it as it was, and Enter takes it

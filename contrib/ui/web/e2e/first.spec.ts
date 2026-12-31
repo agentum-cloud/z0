@@ -92,7 +92,6 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await system.click()
   await menu(page).getByRole('link', { name: 'Rules 1 has a newer version that is not in force' }).click()
   await expect(main(page).getByRole('list', { name: 'Waits to be put in force' }).getByRole('listitem')).toHaveText([/^Invoice/])
-  await expect(main(page)).toContainText('The values of a rule are changed on its page. A new line comes from an AI that is connected to this app, or with one of the ready-made rules.')
   await main(page).getByRole('link', { name: 'Invoices', exact: true }).click()
   await expect(main(page)).toContainText('The rule “Who may use invoices”')
   await expect(main(page).getByRole('note')).toContainText('Version 2 is newer, and not in force')

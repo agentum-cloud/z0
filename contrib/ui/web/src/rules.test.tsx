@@ -299,7 +299,7 @@ describe('a rule', () => {
     const said = await screen.findByRole('note')
     expect(said.textContent).toContain('Version 3 is newer, and not in force')
     expect(within(said).getByRole('link').getAttribute('href')).toBe(`/app/decision_versions/${THIRD}`)
-    expect(main()).toContain('The values of a rule are changed on its page. A new line comes from an AI that is connected to this app, or with one of the ready-made rules.')
+    expect(main()).not.toContain('an AI that is connected') // (a line is written on the page of editing)
     cleanup()
     open(`/decision_versions/${THIRD}`, service())
     await waitFor(() => { expect(main()).toContain('Not in force') })

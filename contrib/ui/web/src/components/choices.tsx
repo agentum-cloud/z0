@@ -19,11 +19,22 @@ interface ChoicesProps {
 }
 
 /** A few words of which one is chosen, all in sight: Yes, No and Empty; the last 7 days. */
-export function Choices({ label, choices, value, onPick, className }: ChoicesProps) {
+export function Choices({ value, onPick, ...some }: ChoicesProps) {
+  return <Several {...some} chosen={value === undefined ? [] : [value]} onPick={(one, on) => { onPick(on ? one : undefined) }} />
+}
+
+interface SeveralProps extends Pick<ChoicesProps, 'label' | 'className'> {
+  choices: readonly (Choice & { /** It takes no press: `id` is of the words that say why. */ readonly why?: string | undefined })[]
+  chosen: readonly string[]
+  onPick: (value: string, on: boolean) => void
+}
+
+/** The same, of which any number is chosen. */
+export function Several({ label, choices, chosen, onPick, className }: SeveralProps) {
   return (
     <fieldset aria-label={label} className={cn('flex min-w-0 flex-wrap gap-2', className)}>
       {choices.map((choice) => {
-        const on = choice.value === value
+        const on = chosen.includes(choice.value)
         return (
           <Button
             key={choice.value}
@@ -31,9 +42,11 @@ export function Choices({ label, choices, value, onPick, className }: ChoicesPro
             size="sm"
             variant={on ? 'default' : 'outline'}
             aria-pressed={on}
-            className="pointer-coarse:h-11"
+            aria-disabled={choice.why === undefined ? undefined : true}
+            aria-describedby={choice.why}
+            className="pointer-coarse:h-11 aria-disabled:cursor-default aria-disabled:opacity-50"
             onClick={() => {
-              onPick(on ? undefined : choice.value)
+              if (choice.why === undefined) onPick(choice.value, !on)
             }}
           >
             {choice.label}

@@ -186,6 +186,49 @@ func (cancelled) Actions() []z0.Action {
 }
 func (cancelled) Writers() bool { return true }
 
+// Estate has much to choose from: a field of nearly every kind, one that no line reads and one that no answer shows among them, and three steps.
+type Estate struct{ z0.Schema }
+
+func (Estate) Fields() []z0.Field {
+	return []z0.Field{
+		z0.String("street").MaxLen(200).Title().Search().Filter(),
+		z0.String("city").MaxLen(100).Filter(),
+		z0.String("postcode").MaxLen(20).Optional(),
+		z0.Enum("kind").Values("flat", "house", "office").Default("flat").Filter(),
+		z0.Enum("stage").Values("draft", "offered", "reserved", "sold").Default("draft").Strict().Filter(),
+		z0.Decimal("price", 12, 2).Label("Asking price").Filter(),
+		z0.Decimal("lowest_price", 12, 2).Optional(),
+		z0.Decimal("area", 8, 1).Optional(),
+		z0.Int("rooms").Optional(),
+		z0.Int("floor").Optional(),
+		z0.Int("built_in").Optional(),
+		z0.Bool("furnished").Default(false),
+		z0.Bool("lift").Optional(),
+		z0.Date("listed_on").Optional(),
+		z0.Date("free_from").Optional(),
+		z0.Time("viewed_at").Optional(),
+		z0.Email("contact").Optional(),
+		z0.Phone("contact_phone").Optional(),
+		z0.URL("website").Optional(),
+		z0.Domain("site").Optional(),
+		z0.IP("camera").Optional(),
+		z0.CIDR("network").Optional(),
+		z0.Text("description").Optional(),
+		z0.Text("remarks").Optional(),
+		z0.JSON("extras").Optional(),
+		z0.File("plan").Accept("image/png").MaxSize(1 << 20).Optional(),
+		z0.String("door_code").MaxLen(20).Secret().Optional(),
+	}
+}
+
+func (Estate) Edges() []z0.Edge { return []z0.Edge{z0.To("agent", Account{}).Optional()} }
+func (Estate) Actions() []z0.Action {
+	to := func(name, state, from string) z0.Action {
+		return z0.Act(name).Sets("stage", state).From(from)
+	}
+	return []z0.Action{to("offer", "offered", "draft"), to("reserve", "reserved", "offered"), to("sell", "sold", "reserved")}
+}
+
 // shops are the applications of these tests, each the shop with something beside.
 type dueInvoice struct{ z0.Schema }
 
@@ -214,6 +257,7 @@ var shops = map[string][]z0.Interface{
 	"papers":  append(slices.Clone(shopSchemas), Paper{}),
 	"deeds":   append(slices.Clone(shopSchemas), Deed{}, DeedLine{}, DeedMark{}),
 	"gadgets": append(slices.Clone(shopSchemas), gadgetBefore()),
+	"offered": {Account{}, invoiceOfTheStart(), Estate{}, Member{}, Product{}, Shift{}, Deed{}, DeedLine{}, DeedMark{}},
 }
 
 const shopOwner = "lan"
@@ -963,6 +1007,56 @@ func TestARuleIsChosenInABrowser(t *testing.T) {
 		if err != nil {
 			t.Fatalf("the browser tests, %s: %v", window, err)
 		}
+	}
+}
+
+// TestWhatIsOfferedForALineIsSaved: whatever the page offers for a line of a rule is taken by the save, for each resource of the shop, and what it says of a condition is
+// what the engine says (web/e2e/offered.test.ts, vitest). It needs no browser, but the packages of web, so `bin/check --web-e2e` runs it.
+//
+//testhygiene:serial newShop sets Z0_OWNER
+func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
+	if os.Getenv("Z0_WEB_E2E") == "" {
+		t.Skip("it needs the packages of web: it runs under bin/check --web-e2e")
+	}
+	s := newShop(t, "offered")
+	s.choose("invoice", `{"name":"owners"}`) // (or nobody could be told what a count of the invoices says)
+	srv := httptest.NewServer(s.app)
+	defer srv.Close()
+	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "e2e/offered.test.ts")
+	cmd.Dir = "web"
+	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL, "Z0_E2E_TOKEN="+shopOwner, "Z0_E2E_TRIED=invoice")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestALineIsChangedInABrowser: the owner changes the lines of a rule and their conditions by the keyboard, and those whom she lets in may then what the page said
+// (web/e2e/lines.spec.ts, Playwright). It is run as [TestARuleIsChosenInABrowser] is; Z0_WEB_E2E may be a part of the title of its tests, and with
+// Z0_UI_PICTURES=<folder> it leaves a picture of a line and of its box there on the way.
+//
+//testhygiene:serial newShop sets Z0_OWNER
+func TestALineIsChangedInABrowser(t *testing.T) {
+	only := os.Getenv("Z0_WEB_E2E")
+	if only == "" {
+		t.Skip("the browser tests run under bin/check --web-e2e")
+	}
+	project := "lines"
+	if os.Getenv("Z0_WEB_BROWSER") == "webkit" {
+		project = "lines-webkit"
+	}
+	args := []string{"exec", "playwright", "test", "--project=" + project}
+	if only != "1" {
+		args = append(args, "--grep", only)
+	}
+	srv := httptest.NewTLSServer(newShop(t, "offered").app)
+	defer srv.Close()
+	cmd := exec.CommandContext(t.Context(), "pnpm", args...)
+	cmd.Dir = "web"
+	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL)
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatalf("the browser tests: %v", err)
 	}
 }
 

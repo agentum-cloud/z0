@@ -7,7 +7,7 @@ import { INPUTS, type Json, generator } from '../__fixtures__/grammar'
 import { documents } from '../__fixtures__/shipped'
 import { canonicalJson, parseJson } from '../sdk'
 import { numberText, spaced, words } from './fields'
-import { changedLines, foundIn, heldOf, linesAt, literalAt, putAt, spotsIn, spotsOf, stillSaid, taken } from './rule-edit'
+import { BLANK, addCondition, changedLines, copyCondition, copyLine, foundIn, groupIn, heldOf, insertAt, isTooDeep, isUnsaid, linesAt, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, sameTable, spotsIn, spotsOf, stillSaid, takeAt, taken, withActions, withEffect, withFields, withoutBlanks, wrapAt } from './rule-edit'
 import { type Phrase, type Spot, type Terms, placesOf, seconds, duration, tableWords } from './words'
 
 const FIELDS = [{ name: 'status', type: 'string', options: ['draft', 'approved'] }, { name: 'amount', type: 'decimal' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'day', type: 'date' }, { name: 'text', type: 'string' }, { name: 'open', type: 'bool' }]
@@ -193,6 +193,130 @@ describe('a value that is changed', () => {
   })
 })
 
+describe('the conditions of a line', () => {
+  const act = (...names: string[]) => ({ field: '$request.action', in: names })
+  const [small, mine, open] = [{ field: 'amount', lte: 100 }, { field: 'created_by', eq: { ref: '$actor.id' } }, { field: 'open', eq: true }]
+  const whenOf = (of: unknown, i = 0) => literalAt(of, `/rows/${String(i)}/when`)
+  const WHEN = '/rows/0/when'
+
+  it('are added, taken away, copied and put together, and whatever stands beside them is as it was', () => {
+    const of = table([row('a', { all: [act('get'), small] }), row('b', open)])
+    expect(whenOf(addCondition(of, 0, mine))).toEqual({ all: [act('get'), small, mine] })
+    expect(whenOf(addCondition(of, 1, mine), 1)).toEqual({ all: [open, mine] })
+    expect(whenOf(addCondition(table([{ key: 'a', then: {} }]), 0, mine))).toEqual(mine)
+    expect(whenOf(copyCondition(of, 0, `${WHEN}/all/1`))).toEqual({ all: [act('get'), small, small] })
+    expect(whenOf(copyCondition(of, 1, '/rows/1/when'), 1)).toEqual({ all: [open, open] })
+    expect(whenOf(wrapAt(of, `${WHEN}/all/1`))).toEqual({ all: [act('get'), { any: [small, BLANK] }] })
+    expect(whenOf(insertAt(of, `${WHEN}/all`, 1, mine))).toEqual({ all: [act('get'), mine, small] })
+    const any = table([row('a', { all: [act('get'), { any: [small, mine] }] })])
+    expect(whenOf(regroupAt(any, `${WHEN}/all/1`, 'none'))).toEqual({ all: [act('get'), { not: { any: [small, mine] } }] })
+    expect(sameTable(regroupAt(regroupAt(any, `${WHEN}/all/1`, 'none'), `${WHEN}/all/1`, 'any'), any)).toBe(true)
+    expect(whenOf(regroupAt(any, `${WHEN}/all/1`, 'all'))).toEqual({ all: [act('get'), { all: [small, mine] }] })
+    // (no object is in two places, or the words would not know which of them is pressed)
+    const twice = copyCondition(of, 0, `${WHEN}/all/1`)
+    expect(literalAt(twice, `${WHEN}/all/1`)).not.toBe(literalAt(twice, `${WHEN}/all/2`))
+  })
+
+  it('leave a group with one member as it is, and take one that is left empty with them', () => {
+    const of = table([row('a', { all: [act('get'), { not: { any: [small, mine] } }] })])
+    const one = takeAt(of, `${WHEN}/all/1/not/any/0`)
+    expect(whenOf(one)).toEqual({ all: [act('get'), { not: { any: [mine] } }] })
+    expect(whenOf(takeAt(one, `${WHEN}/all/1/not/any/0`))).toEqual({ all: [act('get')] })
+    expect(whenOf(takeAt(takeAt(one, `${WHEN}/all/1/not/any/0`), `${WHEN}/all/0`))).toBeUndefined()
+    expect(canonicalJson(takeAt(table([row('a', small), row('b', open)]), '/rows/0'))).toBe(canonicalJson(table([row('b', open)])))
+    expect(literalAt(takeAt(table([row('a', small)]), '/rows/0'), '/rows')).toEqual([])
+  })
+
+  it('that nobody has written yet are told, and go when nothing was written', () => {
+    const of = table([row('a', { all: [act('get'), { any: [small, BLANK] }, BLANK] })])
+    expect(isUnsaid(whenOf(of))).toBe(true)
+    expect(whenOf(withoutBlanks(of, 0))).toEqual({ all: [act('get'), { any: [small] }] })
+    for (const node of [{ field: 'amount', lte: {} }, { field: 'status', in: [] }, { not: { field: 'text', eq: {} } }, { field: 'due_at', lt: { now: '-' } }]) expect(isUnsaid(node), JSON.stringify(node)).toBe(true)
+    for (const node of [small, { field: '$request.writers', eq: { set: [] } }, { field: 'text', eq: '' }, { field: 'text', eq: null }, { field: 'due_at', lt: { now: '-1h' } }]) expect(isUnsaid(node), JSON.stringify(node)).toBe(false)
+  })
+
+  it('lose nothing and gain nothing, whatever is done beside them: a member nobody knows, a group in a group, a number of 30 digits', () => {
+    const digits = parseJson('123456789012345678901234567890')
+    for (let seed = 1; seed <= 300; seed++) {
+      const { condition, next } = generator(seed)
+      const strange = { field: 'amount', sounds_like: digits, '~a/b': { '': [1] } }
+      const of = parseJson(JSON.stringify({ hit: 'PRIORITY', outputs: [{ name: 'effect', values: ['deny', 'allow'] }], rows: [row('a', { all: [act('get', 'approve'), { not: { all: [{ any: [strange, condition(1)] }] } }, condition(2)] }), row('b', condition(2))], unheard_of: 1 }))
+      const texts = (value: unknown) => piecesIn(literalAt(value, WHEN), WHEN).filter(({ node }) => groupIn(node) === undefined).map(({ node }) => canonicalJson(node))
+      const before = texts(of)
+      const places = partsOfLine(of, 0).conditions.flatMap((at) => piecesIn(literalAt(of, at), at))
+      const { at, node } = places[next(places.length)] ?? expect.fail('no condition')
+      const gone = piecesIn(node, at).filter((one) => groupIn(one.node) === undefined).map((one) => canonicalJson(one.node))
+      const kept = [...before]
+      for (const one of gone) kept.splice(kept.indexOf(one), 1)
+      expect(texts(takeAt(of, at)).toSorted()).toEqual(kept.toSorted())
+      expect(texts(copyCondition(of, 0, at)).toSorted()).toEqual([...before, ...gone].toSorted())
+      expect(texts(wrapAt(of, at)).toSorted()).toEqual([...before, '{}'].toSorted())
+      for (const how of ['all', 'any', 'none'] as const) expect(texts(regroupAt(of, at, how))).toEqual(before)
+      for (const changed of [takeAt(of, at), copyCondition(of, 0, at), wrapAt(of, at), regroupAt(of, at, 'none')]) expect(partsOfLine(changed, 0).acts?.names).toEqual(['get', 'approve'])
+      const fewer = withActions(of, 0, ['get'])
+      expect(texts(fewer).slice(1)).toEqual(before.slice(1))
+      for (const changed of [takeAt(of, at), copyCondition(of, 0, at), wrapAt(of, at), regroupAt(of, at, 'none'), fewer]) expect(canonicalJson(putAt(changed, WHEN, 0))).toBe(canonicalJson(putAt(of, WHEN, 0)))
+    }
+  })
+})
+
+describe('what a line is about', () => {
+  const actions = (when: unknown) => partsOfLine(table([row('a', when)]), 0)
+  const small = { field: 'amount', lte: 100 }
+  it('is the one place that names its actions, and any other way to name them is a condition', () => {
+    expect(actions({ all: [small, { field: '$request.action', eq: 'get' }] })).toEqual({ acts: { at: '/rows/0/when/all/1', names: ['get'] }, elsewhere: false, conditions: ['/rows/0/when/all/0'] })
+    expect(actions({ field: '$request.action', in: ['get', 'list'] })).toEqual({ acts: { at: '/rows/0/when', names: ['get', 'list'] }, elsewhere: false, conditions: [] })
+    expect(actions(undefined)).toEqual({ elsewhere: false, conditions: [] })
+    for (const when of [{ not: { field: '$request.action', eq: 'delete' } }, { field: '$request.action', ne: 'delete' }, { any: [{ field: '$request.action', eq: 'get' }, small] }, { all: [{ field: '$request.action', eq: 'get' }, { field: '$request.action', in: ['get', 'list'] }] }])
+      expect([actions(when).acts, actions(when).elsewhere, actions(when).conditions.length > 0], JSON.stringify(when)).toEqual([undefined, true, true])
+    expect(actions({ all: [{ field: '$request.action', in: ['get'] }, { not: { field: '$request.action', eq: 'list' } }] })).toMatchObject({ acts: { names: ['get'] }, elsewhere: true })
+  })
+
+  it('is changed there, and the others of it stay; anything is no list of them', () => {
+    const of = table([row('a', { all: [{ field: '$request.action', in: ['get', 'list', 'approve'] }, small] })])
+    const when = (value: unknown) => literalAt(value, '/rows/0/when')
+    expect(when(withActions(of, 0, ['get', 'list']))).toEqual({ all: [{ field: '$request.action', in: ['get', 'list'] }, small] })
+    const any = withActions(of, 0, undefined)
+    expect(when(any)).toEqual({ all: [small] })
+    expect(when(withActions(any, 0, ['approve']))).toEqual({ all: [{ field: '$request.action', eq: 'approve' }, small] })
+    expect(when(withActions(table([row('a', small)]), 0, ['get', 'list']))).toEqual({ all: [{ field: '$request.action', in: ['get', 'list'] }, small] })
+    expect(when(withActions(table([row('a', { field: '$request.action', eq: 'get' })]), 0, undefined))).toBeUndefined()
+    expect(when(withActions(table([row('a', { field: '$request.action', eq: 'get' })]), 0, ['get', 'list']))).toEqual({ field: '$request.action', in: ['get', 'list'] })
+  })
+})
+
+describe('a line', () => {
+  const of = table([{ ...row('a', { field: 'amount', lte: 100 }), anonymous: true, title: 'A' }, row('b', { field: 'open', eq: true })])
+  it('that turns to a refusal has no list of fields and no visitor, and the first list of a table says that there may be one', () => {
+    const some = withFields(of, 0, ['amount'])
+    expect(literalAt(some, '/outputs')).toEqual([{ name: 'effect', values: ['deny', 'allow'] }, { name: 'fields', type: 'list' }])
+    expect(literalAt(withFields(some, 1, ['text']), '/outputs')).toEqual(literalAt(some, '/outputs'))
+    expect(literalAt(some, '/rows/0/then')).toEqual({ effect: 'allow', fields: ['amount'] })
+    expect(literalAt(withFields(some, 0, undefined), '/rows/0/then')).toEqual({ effect: 'allow' })
+    const denies = withEffect(some, 0, 'deny')
+    expect(literalAt(denies, '/rows/0')).toEqual({ key: 'a', title: 'A', when: { field: 'amount', lte: 100 }, then: { effect: 'deny' } })
+    expect(literalAt(withEffect(denies, 0, 'allow'), '/rows/0/then')).toEqual({ effect: 'allow' })
+  })
+
+  it('is copied behind itself under a key that says nothing, and the key of the first stays', () => {
+    const { table: next, key } = copyLine(of, 0, 'A (copy)')
+    expect(key).toMatch(/^line-[bcdfghjkmnpqrstvwxz]{6}$/)
+    expect((literalAt(next, '/rows') as Json[]).map((one) => one['key'])).toEqual(['a', key, 'b'])
+    expect(literalAt(next, '/rows/1')).toEqual({ ...(literalAt(of, '/rows/0') as Json), key, title: 'A (copy)' })
+    expect(literalAt(next, '/rows/1/when')).not.toBe(literalAt(next, '/rows/0/when'))
+    expect([...changedLines(of, takeAt(of, '/rows/0'))]).toEqual(['a'])
+  })
+
+  it('nests as deep as a save takes it beside other lines, and one level less where it lists fields', () => {
+    const deep = table([row('a', { all: [{ any: [{ field: 'amount', lte: 1 }, { field: 'open', eq: true }] }] })])
+    expect(isTooDeep(deep, 0)).toBe(false)
+    expect(isTooDeep(withFields(deep, 0, ['amount']), 0)).toBe(true)
+    expect(mayNest(deep, wrapAt(deep, '/rows/0/when/all/0/any/0'), 0)).toBe(false)
+    const deeper = wrapAt(deep, '/rows/0/when/all/0/any/0')
+    expect(mayNest(deeper, takeAt(deeper, '/rows/0/when/all/0/any/1'), 0)).toBe(true) // (one that is there already is not made worse)
+  })
+})
+
 describe('a name that says the old number', () => {
   const was = table([row('up-to-100', { all: [{ field: 'amount', lte: 1000 }, { field: '$old.amount', gt: 5 }] })])
   const now = putAt(was, '/rows/0/when/all/0/lte', 2000)
@@ -210,7 +334,7 @@ describe('a fault that the service found', () => {
   it('leads to the longest place that is there: the value, the line, or the first line that reads the input', () => {
     expect(at('/table/rows/1/when/gt').found).toEqual([{ detail: 'd', line: 'b', spot: '/rows/1/when/gt' }])
     expect(at('/table/rows/0/when/all/1/lt').found).toEqual([{ detail: 'd', line: 'a', spot: '/rows/0/when/all/1/lt/now' }])
-    expect(at('/table/rows/0/when/all/0/gt').found).toEqual([{ detail: 'd', line: 'a', spot: undefined }])
+    expect(at('/table/rows/0/when/all/0/gt').found).toEqual([{ detail: 'd', line: 'a', spot: undefined, piece: '/rows/0/when/all/0' }])
     expect(at('/table/rows/0').found).toEqual([{ detail: 'd', line: 'a', spot: undefined }])
     expect(at('/table/inputs/0/value').found).toEqual([{ detail: 'd', line: 'a', spot: '/inputs/0/value' }])
     expect(at('/table/hit').found).toEqual([{ detail: 'd', line: undefined, spot: undefined }])

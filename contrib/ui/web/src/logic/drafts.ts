@@ -148,6 +148,8 @@ export interface RuleDraft {
   readonly reason: string
   /** What stands in the box of a value that is open: its place, and what was typed. */
   readonly typing?: { readonly at: string; readonly held: string }
+  /** What stands in the box of the conditions of a line, which is open: the line, the condition that is open in it, and the table with what was changed there. */
+  readonly box?: { readonly line: string; readonly at: string; readonly table: string }
   readonly sent?: Sent
 }
 
@@ -168,8 +170,9 @@ export function ruleDraftOf(person: string, rule: string): RuleDraft | undefined
   const kept = Object.hasOwn(all, rule) ? all[rule] : undefined
   if (typeof kept !== 'object' || kept === null || textIn(kept, 'table') === '') return undefined
   const typing = 'typing' in kept && typeof kept.typing === 'object' && kept.typing !== null ? { at: textIn(kept.typing, 'at'), held: textIn(kept.typing, 'held') } : undefined
+  const box = 'box' in kept && typeof kept.box === 'object' && kept.box !== null ? { line: textIn(kept.box, 'line'), at: textIn(kept.box, 'at'), table: textIn(kept.box, 'table') } : undefined
   const sent = 'sent' in kept ? sentIn(kept.sent) : undefined
-  return { from: textIn(kept, 'from'), inForce: textIn(kept, 'inForce'), table: textIn(kept, 'table'), reason: textIn(kept, 'reason'), ...(typing === undefined ? {} : { typing }), ...(sent === undefined ? {} : { sent }) }
+  return { from: textIn(kept, 'from'), inForce: textIn(kept, 'inForce'), table: textIn(kept, 'table'), reason: textIn(kept, 'reason'), ...(typing === undefined ? {} : { typing }), ...(box === undefined ? {} : { box }), ...(sent === undefined ? {} : { sent }) }
 }
 
 /**

@@ -290,18 +290,38 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 
 A rule stands under the title of the list it is of, as the menu has it, and the page says the name that whoever wrote it gave it: an AI speaks of its rule by that.
 
-"Choose another rule" on its page, as above; "Name and description" changes that name. For a new line ask an AI that is [connected to this app](mcp.md#an-ai-that-operates-an-application): "Bob may approve invoices up to 100". It saves a new version, and you read it here.
-Or write one [by hand](by-hand.md#3-change-a-rule-while-the-app-runs): [policy.md](policy.md) says what a rule is made of.
+"Choose another rule" on its page, as above; "Name and description" changes that name. "Edit the rule" changes its lines, as below.
+An AI that is [connected to this app](mcp.md#an-ai-that-operates-an-application) may write a version too, "Bob may approve invoices up to 100", and you read it here. So may you [by hand](by-hand.md#3-change-a-rule-while-the-app-runs): [policy.md](policy.md) says what a rule is made of.
 A module whose release changes the rule of its own resource saves one too, at the next start.
 
-**A value is changed in its sentence.** "Edit the rule" stands on the page of a rule, and "Go on from this one" on that of a version that is not in force, for whoever may read the whole rule and write a version.
-Choose a line, then press a value in it: a number, a text, one of a closed list, a person, a record, a day, a time or a length of time. Enter takes what you give, and Esc leaves it.
+**A line is changed on the page of its rule.** "Edit the rule" stands on the page of a rule, and "Go on from this one" on that of a version that is not in force, for whoever may read the whole rule and write a version.
+Choose a line. Under its name and its sentence stands what makes it up:
+
+- **What it does**: it allows, or it refuses. A refusal wins over every line that allows.
+- **What they do**: the actions, each a button that is on or off. "Anything" takes in every action there is, and each that the app gets later.
+- **Which fields**, of a line that allows: every field, or only those that are chosen. By that line nobody sees or changes a field that is left out.
+- **When**: its conditions, one under the other. A line without one says "Always".
+- **"Copy this line"** makes a second one behind it, with a key of its own. **"Take this line away"** asks nothing: "Undo" brings it back.
+
+An action that the rule names in another place, as under a `not` or in a group, stands among the conditions and has no button.
+
+**The box of a condition** opens with "Change" and "Add a condition".
+
+- On the left stands what a condition may read, with a search: the record, as it is, before the change and after it; who asks, and how; and what the rule counts. What the actions of the line cannot read says so and takes no press.
+- In the middle stand the conditions. Each is a name, a comparison, and a value, several values or another name. A group says "All of these", "Any of these" or "None of these".
+  A rule nests [two levels deep](policy-reference.md#what-is-refused-when-the-document-is-read), and one where the line lists fields, so what would go deeper is not offered. Beside an action or another condition "None of these" is too deep: say the opposite of each there.
+- What the page has no boxes for, as a formula, is shown as it is written. It stays as it is until you take it away.
+- On the right you choose who asks for what on which record, as in a trial (below). **"Is it so?"** then says of each condition and each group "So here", "Not so here" or "It cannot be told here". The service says it, in one answer.
+- Where a value may be empty, the box says what a comparison with it comes to.
+- "Put it in the line" leads back. Nothing is saved by it, and the box asks before what you changed in it goes.
+
+**A value is changed where it is read.** Press it in its condition: a number, a text, one of a closed list, a person, a record, a day, a time or a length of time. Enter takes what you give, and Esc leaves it.
 
 - **A person or a record is chosen from its list**, and no id is typed. A value in something that several lines count with says so first: "This changes 3 lines", with their names.
 - **The box over the sentence is the name of the line.** Whoever a deny line refuses reads it. It takes any language and 120 characters, and the key stays as it was. It is not changed with a value: where it still says the old number, the page says that.
 - **Nothing else of the rule is changed,** but that a number may lose the zeros at its end: 1.50 is 1.5, and says the same.
-- **What has no words is shown as it is written** and stays so. A formula is read here. That of a table of values is changed on the page of the table, and "New version" there is the form in which its lines are written.
-- **Check** asks the service what a save would answer, and keeps nothing. A fault leads to its value or its line. "It can be saved" says no more than that: read what it changes on the page of the version.
+- **What has no words is shown as it is written** and stays so. A formula is read here. That of a table of values is changed on the page of the table, and "New version" there is the form in which its lines are written: they have no box of conditions.
+- **Check** asks the service what a save would answer, and keeps nothing. A fault leads to its value, its condition or its line. A line that opens nothing says so where it stands, with the lines that are why. "It can be saved" says no more than that: read what it changes on the page of the version.
 - **"Try it as…"** asks what the change does before it is saved, as below.
 - **Save as a new version** leads to that page. The new version is not in force.
 - **What you changed stays in the tab**, for each rule, through a reload, a lost session and a visit to another page, until you save it, throw it away or sign out. Where the browser cannot keep it, the page says that it is lost before you leave.

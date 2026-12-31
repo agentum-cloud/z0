@@ -17,6 +17,7 @@ import { useNamed } from './actor'
 import { Fault } from './fault'
 import { DurationInput } from './form-field'
 import { RefList } from './ref-list'
+import { RefPicker } from './ref-picker'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { NativeSelect, NativeSelectOption } from './ui/native-select'
@@ -71,13 +72,45 @@ export function useActorLists(): readonly { readonly path: string; readonly titl
 }
 
 /** Whoever may act in this app is in several lists. The one that has who is there now is shown first. */
-function WhoBox(of: Pick<BoxProps, 'literal' | 'label' | 'onTake'>) {
+function useListOf(id: string) {
   const all = useActorLists()
   const known = namesOf(useHypermedia()).get()
-  const id = useId()
   const [picked, setPicked] = useState<string>()
+  return { all, setPicked, list: picked ?? (all?.find(({ path }) => known.get(path)?.get(id) !== undefined) ?? all?.[0])?.path }
+}
+
+/** One record of a list, chosen beside other controls, with a name for a screen reader. */
+export function RecordPicker({ list, value, label, onChange }: { list: string; value: string; label: string; onChange: (id: string) => void }) {
+  const id = useId()
+  return (
+    <div className="min-w-0">
+      <label htmlFor={id} className="sr-only">{label}</label>
+      <RefPicker id={id} field={{ name: 'value', type: 'ref', label, options: { href: list, value: 'id' } }} value={value} empty={false} onChange={onChange} />
+    </div>
+  )
+}
+
+/** Somebody, chosen beside other controls: the list, where there are several, and one of it by a part of their name. */
+export function WhoPicker({ value, label, onChange }: { value: string; label: string; onChange: (id: string) => void }) {
+  const { all, list, setPicked } = useListOf(value)
+  if (all === undefined) return <output className="text-sm text-muted-foreground">{t('list.loading')}</output>
+  if (list === undefined) return <p className="text-sm">{t('edit.no-list')}</p>
+  return (
+    <div className="flex min-w-0 flex-col gap-2">
+      {all.length > 1 && (
+        <NativeSelect aria-label={t('edit.from-list')} value={list} onChange={(event) => { setPicked(event.target.value) }}>
+          {all.map(({ path, title }) => <NativeSelectOption key={path} value={path}>{title}</NativeSelectOption>)}
+        </NativeSelect>
+      )}
+      <RecordPicker list={list} value={value} label={label} onChange={onChange} />
+    </div>
+  )
+}
+
+function WhoBox(of: Pick<BoxProps, 'literal' | 'label' | 'onTake'>) {
+  const id = useId()
+  const { all, list, setPicked } = useListOf(String(of.literal))
   if (all === undefined) return <output className="block p-3 text-sm text-muted-foreground">{t('list.loading')}</output>
-  const list = picked ?? (all.find(({ path }) => known.get(path)?.get(String(of.literal)) !== undefined) ?? all[0])?.path
   if (list === undefined) return <p className="p-3 text-sm">{t('edit.no-list')}</p>
   return (
     <>
@@ -98,7 +131,7 @@ function WhoBox(of: Pick<BoxProps, 'literal' | 'label' | 'onTake'>) {
   )
 }
 
-const inApp = (list: string): string => list.slice(list.lastIndexOf('/'))
+export const inApp = (list: string): string => list.slice(list.lastIndexOf('/'))
 
 function RecordBox({ list, ...of }: { list: string } & Pick<BoxProps, 'literal' | 'label' | 'onTake'>) {
   const { lists } = use(MeContext)
@@ -106,7 +139,7 @@ function RecordBox({ list, ...of }: { list: string } & Pick<BoxProps, 'literal' 
 }
 
 /** The input of a value that is typed or picked, by its kind. */
-function Typed({ spot: { is, among = [] }, held, label, onHold, wrong }: Omit<BoxProps, 'literal' | 'onTake'> & { wrong: string | undefined }) {
+export function Typed({ spot: { is, among = [] }, held, label, onHold, wrong }: { spot: Omit<Spot, 'at'> } & Pick<BoxProps, 'held' | 'label' | 'onHold'> & { wrong: string | undefined }) {
   const named = { 'aria-label': label, ...(wrong === undefined ? {} : { 'aria-describedby': wrong }) }
   const said = { ...named, 'aria-invalid': wrong !== undefined }
   if (is === 'choice' || is === 'yes') {

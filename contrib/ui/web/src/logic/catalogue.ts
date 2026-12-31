@@ -14,6 +14,8 @@ export interface Ruled {
   readonly has: ReadonlySet<string>
   readonly steps: readonly { name: string }[]
   readonly parts: readonly string[]
+  /** The fields that a line may give or keep back: all that some answer shows, but the stamps that every answer has. */
+  readonly fields: readonly string[]
 }
 
 /** One thing that can be done, by the `operation` a request names. */
@@ -79,7 +81,20 @@ function operationOf(row: Readonly<Record<string, unknown>>): Operation {
   }
 }
 
-function catalogueOf(page: unknown): Catalogue {
+/** What every answer shows of a record, whatever a line gives. */
+const ALWAYS: ReadonlySet<string> = new Set(['id', 'version', 'created_at', 'updated_at', 'created_kind', 'created_via'])
+
+/** The names a condition may have, and those of the forms, where a file is and no secret; none of a resource that nobody reads. (The kind of what only a count reads, who wrote a record, is a list.) */
+function maskedIn(page: unknown, operations: readonly Operation[]): readonly string[] {
+  if (!operations.some(({ name }) => name === 'get')) return []
+  const read = listOf(listOf(page, 'resources')[0], 'fields').filter((field) => !text(field['kind']).startsWith('[]')).map((field) => text(field['name']))
+  const typed = operations.filter(({ name }) => name === 'create' || name === 'update' || name === 'patch').flatMap(({ fields }) => fields.filter(({ writeOnly }) => writeOnly !== true).map(({ name }) => name))
+  const all = new Set([...read, ...typed].filter((name) => !ALWAYS.has(name)))
+  return [...[...all].filter((name) => !MAKERS.includes(name)), ...MAKERS]
+}
+const MAKERS = ['created_by', 'updated_by']
+
+export function catalogueOf(page: unknown): Catalogue {
   const operations = listOf(page, 'operations').map(operationOf)
   const lists = new Map(operations.filter(({ name }) => name === 'list').map(({ resource, path }) => [resource, path]))
   return {
@@ -92,35 +107,59 @@ function catalogueOf(page: unknown): Catalogue {
       has: new Set(operations.map(({ name }) => name)),
       steps: listOf(page, 'operations').filter((one) => one['op'] === 'patch' && one['effect'] !== 'read' && one['name'] !== 'patch').map((one) => ({name: text(one['name'])})),
       parts: listOf(listOf(page, 'resources')[0], 'fields').map((field) => text(field['part'])).filter(Boolean),
+      fields: maskedIn(page, operations),
     },
   }
 }
 
-/** The pages of the catalogue that were asked for: that of all resources by the empty name, that of one with its forms by its own. */
-const pagesOf = perClient((hm: Hypermedia) => {
-  const store = createStore<ReadonlyMap<string, Read<Catalogue>>>(new Map())
-  const put = (name: string, page: Read<Catalogue>) => {
-    store.set(new Map(store.get()).set(name, page))
-  }
-  return {
-    ...store,
-    ask(name: string) {
-      if (store.get().has(name)) return
-      put(name, undefined)
-      void hm
-        .json(`/catalogue.json?${name === '' ? 'view=compact' : new URLSearchParams({ resource: name }).toString()}`)
-        .then((page) => {
-          put(name, page.ok ? catalogueOf(page.data) : 'failed')
-        })
-        .catch(() => {
-          put(name, 'failed')
-        })
-    },
-  }
-})
+/** The pages of the catalogue that were asked for, by a name. */
+const askedOnce = <T>(queryOf: (name: string) => string, read: (page: unknown) => T) =>
+  perClient((hm: Hypermedia) => {
+    const store = createStore<ReadonlyMap<string, Read<T>>>(new Map())
+    const put = (name: string, page: Read<T>) => {
+      store.set(new Map(store.get()).set(name, page))
+    }
+    return {
+      ...store,
+      ask(name: string) {
+        if (store.get().has(name)) return
+        put(name, undefined)
+        void hm
+          .json(`/catalogue.json?${queryOf(name)}`)
+          .then((page) => {
+            put(name, page.ok ? read(page.data) : 'failed')
+          })
+          .catch(() => {
+            put(name, 'failed')
+          })
+      },
+    }
+  })
 
-function usePage(name: string | undefined): Read<Catalogue> {
-  const pages = pagesOf(useHypermedia())
+/** That of all resources by the empty name, that of one with its forms by its own. */
+const pagesOf = askedOnce((name) => (name === '' ? 'view=compact' : new URLSearchParams({ resource: name }).toString()), catalogueOf)
+
+/** What a line of a rule may read of the record or of whoever asks (docs/policy-reference.md, "Changing a table"). */
+export interface Readable {
+  readonly name: string
+  readonly kind: string
+  /** Of a field: read as it is, as it was before the change and as it will be. */
+  readonly places: readonly string[]
+  readonly among?: readonly string[]
+  readonly empty: boolean
+  readonly cmps: readonly string[]
+  /** More comparisons in one place, and the actions whose lines cannot read it there. */
+  readonly also: Readonly<Record<string, readonly string[]>>
+  readonly refused: Readonly<Record<string, readonly string[]>>
+}
+const textsIn = (value: unknown): readonly string[] => (Array.isArray(value) ? value.filter((one) => typeof one === 'string') : [])
+const byPlace = (value: unknown): Readonly<Record<string, readonly string[]>> => (isObject(value) ? Object.fromEntries(Object.entries(value).map(([place, texts]) => [place, textsIn(texts)])) : {})
+export const readablesOf = (page: unknown): readonly Readable[] =>
+  listOf(page, 'names').map((row) => ({ name: text(row['name']), kind: text(row['kind']), places: textsIn(row['places']), ...(Array.isArray(row['enum']) ? { among: textsIn(row['enum']) } : {}), empty: row['empty'] === true, cmps: textsIn(row['cmps']), also: byPlace(row['also']), refused: byPlace(row['refused']) }))
+const readablesFor = askedOnce((name) => new URLSearchParams({ view: 'rule', resource: name }).toString(), readablesOf)
+
+function usePage<T>(pagesFor: ReturnType<typeof askedOnce<T>>, name: string | undefined): Read<T> {
+  const pages = pagesFor(useHypermedia())
   useEffect(() => {
     if (name !== undefined) pages.ask(name)
   }, [pages, name])
@@ -129,10 +168,13 @@ function usePage(name: string | undefined): Read<Catalogue> {
 }
 
 /** Every resource and operation of the service, with no form; undefined until it is there. With `wanted` false it is not asked for. */
-export const useCatalogue = (wanted = true): Read<Catalogue> => usePage(wanted ? '' : undefined)
+export const useCatalogue = (wanted = true): Read<Catalogue> => usePage(pagesOf, wanted ? '' : undefined)
+
+/** What the lines of the rule of a resource may read; undefined until it is there, and for a table that rules none. */
+export const useReadables = (resource: string | undefined): Read<readonly Readable[]> => usePage(readablesFor, resource)
 
 /** The fields of a resource, each once, as the form of a new record or of an edit has it, before what an action takes. */
-function fieldsOf(page: Catalogue): readonly FieldDoc[] {
+export function fieldsOf(page: Catalogue): readonly FieldDoc[] {
   const forms = [...page.operations.values()].toSorted((a, b) => Number(b.name === 'create') - Number(a.name === 'create'))
   return [...new Map(forms.toReversed().flatMap((one) => one.fields.map((field) => [field.name, field] as const))).values()]
 }

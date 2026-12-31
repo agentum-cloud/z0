@@ -127,16 +127,6 @@ async function readRules(hm: Hypermedia, address: string, signal: AbortSignal) {
   return read.ok ? { ...read, data: { ...read.data, waiting: waiting ?? new Set<string>() } } : read
 }
 
-/** How a rule comes to say something else: nobody finds a button for it, and whoever looks for one is told here, and where it is written. */
-const HowToChange = () => (
-  <p className="text-sm text-muted-foreground">
-    {t('rule.how')}{' '}
-    <a href={`${use(FactsContext).docs}ui.md#how-a-rule-is-changed`} target="_blank" rel="noreferrer" className="inline-block py-0.5 underline underline-offset-4 hover:text-primary">
-      {t('rule.how-more')}
-    </a>
-  </p>
-)
-
 /** The rules of one kind, by what they are called. */
 function Kind({ title, rules, mark }: { title: string; rules: readonly Doc[]; mark?: string }) {
   const facts = use(FactsContext)
@@ -192,10 +182,7 @@ export function RulesView({ plural, title }: { plural: string; title: string }) 
   const own = ofRecords.filter(isOwn)
   return (
     <div data-home tabIndex={-1} className="flex w-full max-w-3xl min-w-0 flex-1 flex-col gap-6 outline-none">
-      <div className="flex flex-col gap-1">
-        <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
-        <HowToChange />
-      </div>
+      <h1 className="text-2xl font-semibold tracking-tight">{title}</h1>
       {loaded.state === 'loading' && <Loading />}
       {loaded.state === 'failed' && <ProblemPanel problem={loaded.problem} />}
       {loaded.state === 'ready' && items.length === 0 && <p className="text-sm text-muted-foreground">{t('rule.no-rules')}</p>}
@@ -266,7 +253,7 @@ function whyIdle({ row = '', idle: { denied, allowed } = { denied: [], allowed: 
 }
 
 /** The lines that allow something and open nothing, each with the lines that are why: whoever wrote one has to know before it is put in force. */
-function Idle({ all }: { all: readonly Warning[] }) {
+export function Idle({ all }: { all: readonly Warning[] }) {
   return (
     <Alert role="note">
       <CircleAlert aria-hidden="true" />
@@ -446,7 +433,6 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
             {!isFlow && resource === undefined && <Results read={{ ...read, rule: known }} version={active.doc} />}
             <Held holder={holder} version={active.doc} resource={resource} />
             <Warnings version={active.doc} />
-            {!isFlow && resource !== undefined && <HowToChange />}
           </>
         )}
         {versions !== undefined && versions.length > 0 && <Versions versions={versions} active={active} waiting={waiting} holder={holder} />}
