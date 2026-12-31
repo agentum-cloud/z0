@@ -4,7 +4,7 @@
 // A rule tried as somebody else, before it is in force: on the left who asks for what on which record, on the right what the rule in force says of it and what the changed
 // one would. The service computes both and writes nothing. What a rule reads is not known here: the service names it, and the page asks for it then.
 import { ArrowLeft, Ban, Check, CircleHelp, Lock, Users } from 'lucide-react'
-import { type ReactNode, use, useEffect, useEffectEvent, useId, useMemo, useState } from 'react'
+import { type ReactNode, type RefObject, use, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
 import { Actors, Id, useNamed } from '../components/actor'
 import { Choices } from '../components/choices'
 import { Fault } from '../components/fault'
@@ -15,6 +15,7 @@ import { ProblemPanel, ProblemScreen } from '../components/problem'
 import { RefPicker } from '../components/ref-picker'
 import { Line, rowId, useTerms } from '../components/rule'
 import { useActorLists } from '../components/rule-value'
+import { Value as Shown } from '../components/value'
 import { Button } from '../components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../components/ui/card'
 import { Input } from '../components/ui/input'
@@ -27,13 +28,13 @@ import { useCatalogue, useResource } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
 import { PersonContext, keepTrial, ruleDraftOf, trialOf } from '../logic/drafts'
 import { FactsContext, oneOf, titleOfRule } from '../logic/facts'
-import { UUID, fieldLabel, isTold, member, spaced, textOf, words } from '../logic/fields'
+import { fieldLabel, hasMember, isTold, member, spaced, textOf, words } from '../logic/fields'
 import type { Slot } from '../logic/form'
 import { useLoad } from '../logic/load'
-import { nameOfRecord } from '../logic/names'
+import { displayValue, nameOfRecord } from '../logic/names'
 import { literalAt, sameTable } from '../logic/rule-edit'
 import { type EditRead, RULES, RULE_VERSIONS, editOfRule, readEdit } from '../logic/rule-read'
-import { HOWS, MAKERS, NO_ASKS, QUESTIONS, type Asks, type Said, type Table, type Tried, actionsIn, beginningOf, findsNone, givenIn, isWhole, questionsIn, saidIn, sendsOf, slotFor, tryOut, wrongIn } from '../logic/trial'
+import { CAME, HOWS, MAKERS, NO_ASKS, QUESTIONS, type Asks, type Said, type Table, type Tried, actionsIn, beginningOf, findsNone, givenIn, goesWithout, isWhole, onRecord, questionsIn, saidIn, sendsOf, slotFor, tryOut, turned, wrongIn } from '../logic/trial'
 import { type Terms, actionWords, conditionWords, isObject, plain, rowsIn } from '../logic/words'
 import { useLocation } from '../router'
 import { type Control, type Doc, type FieldDoc, type Hypermedia, type PermissionAnswer, type Problem, type ValueAnswer, type WriteMethod, canonicalJson, isWrite, parseJson } from '../sdk'
@@ -43,9 +44,10 @@ export function TrialView({ id }: { id: string }) {
   const query = new URLSearchParams(useLocation().split('?')[1])
   const from = query.get('from') ?? ''
   const loaded = useLoad(`${RULES}/${id}#${from}`, readEdit)
+  const [moved, setMoved] = useState(false)
   if (loaded.state === 'loading') return <Loading />
   if (loaded.state === 'failed') return <ProblemScreen problem={loaded.problem} again={loaded.again} />
-  return <Trying read={loaded.data} from={from} isDraft={query.get('draft') !== null} record={query.get('record') ?? ''} />
+  return <Trying read={loaded.data} from={from} isDraft={query.get('draft') !== null} record={query.get('record') ?? ''} moved={moved} onMoved={() => { setMoved(true); loaded.again() }} />
 }
 
 /** One table that is asked, and where its lines stand. */
@@ -53,6 +55,8 @@ interface Side {
   readonly key: 'now' | 'mine'
   readonly title: string
   readonly table: unknown
+  /** The version that has the lines that stand here; undefined for a change that is not saved. */
+  readonly version?: string
   readonly asked: Table
   readonly page: string
 }
@@ -60,10 +64,10 @@ interface Side {
 function sidesOf({ read, from: docs }: EditRead, from: string, draft: unknown, nameOf: (doc: Doc) => string): readonly Side[] {
   const rule = textOf(read.rule, 'id')
   const active = read.active !== undefined && isTold(read.active.doc, 'table') ? read.active.doc : undefined
-  const now: readonly Side[] = active === undefined ? [] : [{ key: 'now', title: t('rule.in-force'), table: member(active, 'table'), asked: {}, page: `${RULES}/${rule}` }]
+  const now: readonly Side[] = active === undefined ? [] : [{ key: 'now', title: t('rule.in-force'), table: member(active, 'table'), version: textOf(active, 'id'), asked: {}, page: `${RULES}/${rule}` }]
   if (isObject(draft)) return active !== undefined && sameTable(draft, member(active, 'table')) ? now : [...now, { key: 'mine', title: t('try.change'), table: draft, asked: { table: draft }, page: editOfRule(rule, from === '' ? undefined : from) }]
   const version = from === '' || from === read.active?.id ? undefined : docs.get(from)
-  return version === undefined ? now : [...now, { key: 'mine', title: nameOf(version), table: member(version, 'table'), asked: { version_id: from }, page: `${RULE_VERSIONS}/${from}` }]
+  return version === undefined ? now : [...now, { key: 'mine', title: nameOf(version), table: member(version, 'table'), version: from, asked: { version_id: from }, page: `${RULE_VERSIONS}/${from}` }]
 }
 
 function draftIn(text: string | undefined): unknown {
@@ -74,7 +78,14 @@ function draftIn(text: string | undefined): unknown {
   }
 }
 
-function Trying({ read: all, from, isDraft, record }: { read: EditRead; from: string; isDraft: boolean; record: string }) {
+interface Moving {
+  /** Somebody has put another version in force while the page was open. */
+  moved: boolean
+  /** The service answers by another version than the one that stands here. */
+  onMoved: () => void
+}
+
+function Trying({ read: all, from, isDraft, record, ...moving }: { read: EditRead; from: string; isDraft: boolean; record: string } & Moving) {
   const { read } = all
   const person = use(PersonContext)
   const facts = use(FactsContext)
@@ -103,12 +114,17 @@ function Trying({ read: all, from, isDraft, record }: { read: EditRead; from: st
   }
   return (
     <Page name={t('try.title', { name })} about={<p>{t('try.about')}</p>} buttons={button}>
-      <Whole rule={rule} resource={resource === '' ? undefined : resource} control={control} sides={sides} record={record} />
+      {isDraft && !isObject(draft) && (
+        <p role="note" className="text-sm">
+          {t('try.change-gone')} <Link to={back} className="font-medium underline underline-offset-4 hover:text-primary">{t('try.to-editor')}</Link>
+        </p>
+      )}
+      <Whole {...moving} rule={rule} resource={resource === '' ? undefined : resource} control={control} sides={sides} record={record} />
     </Page>
   )
 }
 
-interface WholeProps {
+interface WholeProps extends Moving {
   rule: string
   /** Undefined for a table of values. */
   resource: string | undefined
@@ -118,20 +134,17 @@ interface WholeProps {
   record: string
 }
 
-function Whole({ rule, resource, control, sides, record }: WholeProps) {
+function Whole({ rule, resource, control, sides, record, ...moving }: WholeProps) {
   const person = use(PersonContext)
   const me = use(MeContext).id
   const page = useResource(resource)
   const catalogue = useCatalogue()
-  const [said, setSaid] = useState<Said>(() => {
-    const kept = saidIn(trialOf(person, rule) ?? '') ?? beginningOf(me)
-    return record === '' || record === kept.record ? kept : { ...kept, made: false, record }
-  })
+  const [said, setSaid] = useState<Said>(() => onRecord(saidIn(trialOf(person, rule) ?? '') ?? beginningOf(me), record))
   useEffect(() => {
     keepTrial(person, rule, JSON.stringify(said))
   }, [person, rule, said])
   const say = (next: Partial<Said>) => {
-    setSaid((one) => ({ ...one, ...next }))
+    setSaid((one) => turned(one, next))
   }
   if (resource !== undefined && (page === undefined || catalogue === undefined)) return <Loading />
   const known = page === undefined || page === 'failed' ? undefined : page
@@ -141,7 +154,7 @@ function Whole({ rule, resource, control, sides, record }: WholeProps) {
   const path = resource === undefined || catalogue === undefined || catalogue === 'failed' ? undefined : catalogue.resources.get(resource)?.path
   return (
     <Actors ids={[who(now.who), who(me)]}>
-      <Columns said={now} say={say} me={me} control={control} sides={sides} resource={resource} slots={slots} fields={known?.fields ?? NO_FIELDS} actions={actions} path={path} />
+      <Columns {...moving} without={known === undefined ? NO_FIELDS : goesWithout(known, now.action)} said={now} say={say} me={me} control={control} sides={sides} resource={resource} slots={slots} fields={known?.fields ?? NO_FIELDS} actions={actions} path={path} />
     </Actors>
   )
 }
@@ -178,17 +191,33 @@ function useAnswers({ said, me, control, sides, resource, slots, fields }: Asked
 }
 
 const EMPTY: Answers = new Map()
+const NOTHING: Tried = { asks: NO_ASKS, outcome: { state: 'asks' } }
 const allAsks = (answers: Answers): Asks => {
   const all = [...answers.values()].map(({ asks }) => asks)
-  return { facts: [...new Set(all.flatMap(({ facts }) => facts))], record: [...new Set(all.flatMap(({ record }) => record))] }
+  return { facts: [...new Set(all.flatMap(({ facts }) => facts))], record: [...new Set(all.flatMap(({ record }) => record))], sends: [...new Set(all.flatMap(({ sends }) => sends))] }
 }
 
-function Columns({ actions, path, say, ...asked }: Asked & { say: (next: Partial<Said>) => void; actions: readonly string[]; path: string | undefined }) {
+/** The version that an answer is by. */
+const versionOf = ({ outcome }: Tried): string | undefined => (outcome.state === 'said' ? outcome.answer.version_id : outcome.state === 'refused' ? outcome.problem.version_id : undefined)
+
+function Columns({ actions, path, say, without: missing, moved, onMoved, ...asked }: Asked & Moving & { say: (next: Partial<Said>) => void; actions: readonly string[]; path: string | undefined; without: readonly FieldDoc[] }) {
   const { said, sides, resource, fields } = asked
-  const answers = useAnswers(asked)
+  const found = useAnswers(asked)
+  // (the places that an answer names are of the version that it is by: with the lines of another one they would say what is not so)
+  const isOther = found !== undefined && sides.some((side) => { const by = versionOf(found.get(side.key) ?? NOTHING); return by !== undefined && side.version !== undefined && by !== side.version })
+  const answers = isOther ? undefined : found
+  const move = useEffectEvent(onMoved)
+  useEffect(() => {
+    if (isOther) move()
+  }, [isOther])
+  const which = useRef<HTMLDivElement>(null)
+  const makeOne = () => {
+    say({ made: true })
+    which.current?.querySelector<HTMLButtonElement>('button:last-of-type')?.focus() // (the button that was pressed goes with its answer)
+  }
   // (what was asked for stays while its answer is typed, until it is known what is asked for now)
-  const [last, setLast] = useState<{ readonly answers: Answers | undefined; readonly asks: Asks }>({ answers: undefined, asks: NO_ASKS })
-  if (answers !== undefined && answers !== last.answers) setLast({ answers, asks: allAsks(answers) })
+  const [last, setLast] = useState<{ readonly answers: Answers | undefined; readonly asks: Asks; readonly reads: readonly string[] }>({ answers: undefined, asks: NO_ASKS, reads: [] })
+  if (answers !== undefined && answers !== last.answers) setLast({ answers, asks: allAsks(answers), reads: [...new Set([...answers.values()].flatMap(({ reads = [] }) => reads))] })
   const tables = useMemo(() => sides.map(({ table }) => table), [sides])
   const terms = useTerms(resource, tables)
   return (
@@ -202,16 +231,17 @@ function Columns({ actions, path, say, ...asked }: Asked & { say: (next: Partial
           </CardHeader>
           <CardContent className="flex min-w-0 flex-col gap-5 text-sm">
             <Who said={said} say={say} />
-            {resource === undefined ? <Inputs said={said} say={say} tables={tables} /> : <Request {...asked} say={say} actions={actions} path={path} asks={last.asks} />}
+            {resource === undefined ? <Inputs said={said} say={say} tables={tables} /> : <Request {...asked} say={say} actions={actions} path={path} asks={last.asks} reads={last.reads} without={missing} which={which} />}
             <Questions said={said} say={say} asks={last.asks} />
           </CardContent>
         </Card>
         <section aria-label={t('try.answer')} aria-live="polite" className="flex min-w-0 flex-col gap-4">
+          {moved && <p className="text-sm">{t('try.moved')}</p>}
           {answers === undefined && <p className="text-sm text-muted-foreground">{t(resource === undefined || isWhole(said, asked.slots) ? 'try.asking' : 'try.choose')}</p>}
           {sides.map((side) => (
-            <Verdict key={side.key} side={side} of={(answers ?? EMPTY).get(side.key)} said={said} resource={resource} fields={fields} terms={terms} onMake={() => { say({ made: true }) }} />
+            <Verdict key={side.key} side={side} of={(answers ?? EMPTY).get(side.key)} said={said} resource={resource} fields={fields} terms={terms} onMake={makeOne} />
           ))}
-          {resource !== undefined && [...(answers ?? EMPTY).values()].some(({ outcome }) => outcome.state === 'said' && 'effect' in outcome.answer && outcome.answer.effect === 'allow') && <p className="text-sm text-muted-foreground">{t('try.no-more')}</p>}
+          {resource !== undefined && [...(answers ?? EMPTY).values()].some(({ outcome }) => outcome.state === 'said' && 'effect' in outcome.answer && outcome.answer.effect === 'allow' && outcome.answer.state === undefined) && <p className="text-sm text-muted-foreground">{t('try.no-more')}</p>}
         </section>
       </div>
     </div>
@@ -240,9 +270,8 @@ function Who({ said, say }: Saying) {
   const me = use(MeContext).id
   const names = useNamed()
   const lists = useActorLists()
-  const [picked, setPicked] = useState<string>()
   if (lists === undefined) return <output className="text-muted-foreground">{t('list.loading')}</output>
-  const list = picked ?? (said.who === me ? MYSELF : UUID.test(said.who) ? (lists[0]?.path ?? ELSEWHERE) : ELSEWHERE)
+  const list = said.list === '' ? MYSELF : lists.some(({ path }) => path === said.list) ? said.list : ELSEWHERE
   return (
     <div className="flex min-w-0 flex-col gap-3">
       <Labelled label={t('try.who')}>
@@ -251,8 +280,7 @@ function Who({ said, say }: Saying) {
             id={id}
             value={list}
             onChange={(event) => {
-              setPicked(event.target.value)
-              say({ who: event.target.value === MYSELF ? me : '' })
+              say(event.target.value === MYSELF ? { list: '', who: me } : { list: event.target.value, who: '' })
             }}
           >
             <NativeSelectOption value={MYSELF}>{t('try.me')}</NativeSelectOption>
@@ -272,12 +300,23 @@ function Who({ said, say }: Saying) {
   )
 }
 
-function Request({ said, say, actions, slots, fields, path, asks }: Saying & Pick<Asked, 'slots' | 'fields'> & { actions: readonly string[]; path: string | undefined; asks: Asks }) {
+interface RequestProps extends Saying, Pick<Asked, 'slots' | 'fields'> {
+  actions: readonly string[]
+  path: string | undefined
+  asks: Asks
+  /** The fields of the stored record that were looked at. */
+  reads: readonly string[]
+  /** What the request needs and is not asked for here. */
+  without: readonly FieldDoc[]
+  which: RefObject<HTMLDivElement | null>
+}
+
+function Request({ said, say, actions, slots, fields, path, asks, reads, without: missing, which }: RequestProps) {
   const isNew = said.action === 'create'
-  const made = asks.record.flatMap((name) => {
+  const made = [...new Map(asks.record.flatMap((name) => {
     const slot = slotFor(name, fields)
-    return slot === undefined ? [] : [slot]
-  })
+    return slot === undefined ? [] : [[slot.field.name, slot] as const]
+  })).values()]
   return (
     <>
       <Labelled label={t('try.does')}>
@@ -294,9 +333,12 @@ function Request({ said, say, actions, slots, fields, path, asks }: Saying & Pic
       {!isNew && (
         <div className="flex min-w-0 flex-col gap-3">
           {!findsNone(said.action) && path !== undefined && (
-            <Choices label={t('try.which')} value={said.made ? 'made' : 'there'} onPick={(next) => { say({ made: next === undefined ? said.made : next === 'made' }) }} choices={[{ value: 'there', label: t('try.there') }, { value: 'made', label: t('try.made') }]} />
+            <div ref={which} className="flex min-w-0 flex-col gap-2">
+              <p className="font-medium">{t('try.which')}</p>
+              <Choices label={t('try.which')} value={said.made ? 'made' : 'there'} onPick={(next) => { say({ made: next === undefined ? said.made : next === 'made' }) }} choices={[{ value: 'there', label: t('try.there') }, { value: 'made', label: t('try.made') }]} />
+            </div>
           )}
-          {!said.made && path !== undefined && <Stored path={path} said={said} say={say} />}
+          {!said.made && path !== undefined && <Stored path={path} said={said} say={say} reads={reads} />}
           {said.made && (
             <fieldset className="flex min-w-0 flex-col gap-3">
               <legend className="pb-2 font-medium">{t('try.as-it-is')}</legend>
@@ -314,10 +356,11 @@ function Request({ said, say, actions, slots, fields, path, asks }: Saying & Pic
           <legend className="pb-2 font-medium">{t(isNew ? 'try.new-record' : 'try.sends')}</legend>
           <p className="text-xs text-muted-foreground">{t(said.action === 'update' ? 'try.empties' : isNew ? 'try.left-empty' : 'try.keeps')}</p>
           {slots.map((slot) => (
-            <Value key={slot.field.name} slot={slot} held={said.sends[slot.field.name]} onHold={(held) => { say({ sends: { ...said.sends, [slot.field.name]: held } }) }} />
+            <Value key={slot.field.name} slot={slot} held={said.sends[slot.field.name]} isOpen={asks.sends.includes(slot.field.name) && (said.sends[slot.field.name] ?? '') === ''} onHold={(held) => { say({ sends: { ...said.sends, [slot.field.name]: held } }) }} />
           ))}
         </fieldset>
       )}
+      {missing.length > 0 && <p className="text-xs text-muted-foreground">{t('try.goes-without', { fields: missing.map(fieldLabel).join(', ') })}</p>}
     </>
   )
 }
@@ -335,7 +378,7 @@ async function readNewest(hm: Hypermedia, address: string, signal: AbortSignal) 
   return one.ok ? { ...read, data: { ...read.data, items: [one.data, ...read.data.items] } } : read
 }
 
-function Stored({ path, said, say }: Saying & { path: string }) {
+function Stored({ path, said, say, reads }: Saying & { path: string; reads: readonly string[] }) {
   const [first] = useState(said.record)
   const loaded = useLoad(`${path}#${first}`, readNewest)
   const docs = loaded.state === 'ready' ? loaded.data.items : NO_DOCS
@@ -345,46 +388,63 @@ function Stored({ path, said, say }: Saying & { path: string }) {
   if (docs.length === 0) return <p>{t('try.no-records')}</p>
   return (
     <Actors ids={makers}>
-      <Records docs={docs} fields={loaded.data.fields} said={said} say={say} />
+      <Records docs={docs} fields={loaded.data.fields} said={said} say={say} reads={reads} />
     </Actors>
   )
 }
 const NO_DOCS: readonly Doc[] = []
 
-function Records({ docs, fields, said, say }: Saying & { docs: readonly Doc[]; fields: readonly FieldDoc[] }) {
+function Records({ docs, fields, said, say, reads }: Saying & { docs: readonly Doc[]; fields: readonly FieldDoc[]; reads: readonly string[] }) {
   const hm = useHypermedia()
   const names = useNamed()
+  const chosen = docs.find((doc) => textOf(doc, 'id') === said.record)
+  const looked = chosen === undefined ? [] : fields.filter(({ name }) => reads.includes(name) && hasMember(chosen, name))
   return (
-    <Labelled label={t('try.record')}>
-      {(id) => (
-        <NativeSelect id={id} value={docs.some((doc) => textOf(doc, 'id') === said.record) ? said.record : ''} onChange={(event) => { say({ record: event.target.value }) }}>
-          <NativeSelectOption value="">{t('form.choose')}</NativeSelectOption>
-          {docs.map((doc) => (
-            <NativeSelectOption key={textOf(doc, 'id')} value={textOf(doc, 'id')}>
-              {t('try.made-by', { record: nameOfRecord(hm, fields, doc).text, name: names(who(textOf(doc, 'created_by'))).text })}
-            </NativeSelectOption>
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <Labelled label={t('try.record')}>
+        {(id) => (
+          <NativeSelect id={id} value={said.record} onChange={(event) => { say({ record: event.target.value }) }}>
+            <NativeSelectOption value="">{t('form.choose')}</NativeSelectOption>
+            {said.record !== '' && chosen === undefined && <NativeSelectOption value={said.record}>{t('try.record-gone')}</NativeSelectOption>}
+            {docs.map((doc) => (
+              <NativeSelectOption key={textOf(doc, 'id')} value={textOf(doc, 'id')}>
+                {t('try.made-by', { record: nameOfRecord(hm, fields, doc).text, name: names(who(textOf(doc, 'created_by'))).text })}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        )}
+      </Labelled>
+      {looked.length > 0 && chosen !== undefined && (
+        <dl aria-label={t('try.looked')} className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+          {looked.map((field) => (
+            <div key={field.name} className="flex items-center gap-x-1">
+              <dt>{fieldLabel(field)}</dt>
+              <dd className="font-medium text-foreground">
+                <Shown field={field} value={displayValue(hm, chosen, field)} />
+              </dd>
+            </div>
           ))}
-        </NativeSelect>
+        </dl>
       )}
-    </Labelled>
+    </div>
   )
 }
 
 /** One value that is said: of the record that is made up, of what is sent, of an input. `none`: whether it is said to have no value, which is asked where that matters. */
-function Value({ slot, held, onHold, none, onNone }: { slot: Slot; held: string | undefined; onHold: (held: string) => void; none?: boolean; onNone?: (none: boolean) => void }) {
+function Value({ slot, held, onHold, none, onNone, isOpen = false }: { slot: Slot; held: string | undefined; onHold: (held: string) => void; none?: boolean; onNone?: (none: boolean) => void; /** The request needs it. */ isOpen?: boolean }) {
   const { field, kind } = slot
   const id = useId()
   const names = useNamed()
   const label = fieldLabel(field)
   const wrong = wrongIn(slot, held)
-  const said = { id, 'aria-invalid': wrong !== undefined, ...(wrong === undefined ? {} : { 'aria-describedby': `${id}-fault` }) }
+  const said = { id, 'aria-invalid': wrong !== undefined, ...(wrong === undefined && !isOpen ? {} : { 'aria-describedby': `${id}-${wrong === undefined ? 'open' : 'fault'}` }) }
   const now = held ?? ''
   const options = MAKERS.has(field.name) ? ['yes', 'no'] : kind === 'bool' ? ['true', 'false'] : Array.isArray(field.options) ? (field.options as readonly unknown[]).map(String) : undefined
-  const sayOption = (one: string): string => MAKERS.has(field.name) ? (one === 'yes' ? t('try.maker-they') : t('try.maker-else')) : kind === 'bool' ? t(one === 'true' ? 'value.yes' : 'value.no') : words(one)
+  const sayOption = (one: string): string => field.name === CAME ? t(`try.how-${one}`) : MAKERS.has(field.name) ? (one === 'yes' ? t('try.maker-they') : t('try.maker-else')) : kind === 'bool' ? t(one === 'true' ? 'value.yes' : 'value.no') : words(one)
   return (
     <div className="flex min-w-0 flex-col gap-1.5">
       <label htmlFor={id} className="wrap-anywhere">
-        <bdi>{MAKERS.has(field.name) ? t(`try.${field.name === 'created_by' ? 'maker' : 'changer'}`, { name: names(who('')).text }) : label}</bdi>
+        <bdi>{field.name === CAME ? t('try.came') : MAKERS.has(field.name) ? t(`try.${field.name === 'created_by' ? 'maker' : 'changer'}`, { name: names(who('')).text }) : label}</bdi>
       </label>
       {options !== undefined ? (
         <NativeSelect {...said} value={now} onChange={(event) => { onHold(event.target.value) }}>
@@ -405,9 +465,10 @@ function Value({ slot, held, onHold, none, onNone }: { slot: Slot; held: string 
         <Input {...said} type={kind === 'date' ? 'date' : kind === 'time' ? 'datetime-local' : 'text'} inputMode={kind === 'int' || kind === 'decimal' ? 'decimal' : undefined} autoComplete="off" value={now} onChange={(event) => { onHold(event.currentTarget.value) }} />
       )}
       {wrong !== undefined && <Fault id={`${id}-fault`}>{wrong}</Fault>}
+      {isOpen && wrong === undefined && <p id={`${id}-open`} className="text-xs text-muted-foreground">{t('try.open')}</p>}
       {onNone !== undefined && options === undefined && (
         <label className="flex items-center gap-2 text-muted-foreground">
-          <input type="checkbox" checked={none === true} onChange={(event) => { onNone(event.currentTarget.checked) }} />
+          <input type="checkbox" aria-label={`${t('try.none-of-it')}: ${label}`} className="size-6" checked={none === true} onChange={(event) => { onNone(event.currentTarget.checked) }} />
           {t('try.none-of-it')}
         </label>
       )}
@@ -504,13 +565,23 @@ function ToLine({ side: { table, page }, row, title }: { side: Side; row: string
 function Said({ side, answer, asks, said, resource, fields, terms }: Omit<VerdictProps, 'of'> & { answer: PermissionAnswer; asks: Asks }) {
   const facts = use(FactsContext)
   const waits = answer.effect === 'deny' && answer.approvable === true
+  const names = useNamed()
   const { near, state } = answer
+  const hers = names(who(said.who)).text
+  const by = answer.row === 'default' ? t('try.by-none') : <>{t('try.by')} <ToLine side={side} row={answer.row} title={answer.row_title} /></>
   const labels = answer.fields.map((name) => fields.find((one) => one.name === name)).filter((one) => one !== undefined).map(fieldLabel)
   return (
     <>
-      {answer.effect === 'allow' ? <Word icon={Check} className="text-success">{t('try.allowed')}</Word> : waits ? <Word icon={Users}>{t('try.waits')}</Word> : <Word icon={Ban} className="text-destructive">{t('try.refused')}</Word>}
-      {state !== undefined && <p>{t('try.state', { field: labelOf(fields, state.field), value: state.value === null ? t('value.none') : words(state.value), from: state.from.map(words).join(', ') })}</p>}
-      {answer.row === 'default' ? <p>{t('try.by-none')}</p> : <p>{t('try.by')} <ToLine side={side} row={answer.row} title={answer.row_title} /></p>}
+      {state !== undefined ? <Word icon={Ban}>{t('try.not-now')}</Word> : answer.effect === 'allow' ? <Word icon={Check} className="text-success">{t('try.allowed')}</Word> : waits ? <Word icon={Users}>{t('try.waits')}</Word> : <Word icon={Ban} className="text-destructive">{t('try.refused')}</Word>}
+      {state === undefined ? <p>{by}</p> : (
+        <>
+          <p>{t('try.state', { field: labelOf(fields, state.field), value: state.value === null ? t('value.none') : words(state.value), from: state.from.map(words).join(', ') })}</p>
+          <p className="text-muted-foreground">
+            {t(answer.effect === 'allow' ? 'try.rules-would' : waits ? 'try.rules-wait' : 'try.rules-would-not', { name: hers })} {by}
+          </p>
+        </>
+      )}
+      <FillsIn names={answer.hook_set} fields={fields} />
       {answer.effect === 'deny' && !waits && asks.facts.includes('$request.approval_request') && <p>{t('try.waits-unsaid')}</p>}
       {near !== undefined && (
         <div className="flex flex-col gap-1">
@@ -542,6 +613,11 @@ const labelOf = (fields: readonly FieldDoc[], name: string): string => {
   return field === undefined ? words(name) : fieldLabel(field)
 }
 
+/** What the app writes by itself, which a trial does not know. */
+function FillsIn({ names, fields }: { names: readonly string[] | undefined; fields: readonly FieldDoc[] }) {
+  return names === undefined || names.length === 0 ? null : <p>{t('try.fills-in', { fields: names.map((name) => labelOf(fields, name)).join(', ') })}</p>
+}
+
 /** A condition of the table by its place, as a sentence. */
 function Condition({ at, table, resource, terms }: { at: string; table: unknown; resource: string | undefined; terms: Terms | undefined }) {
   const node = literalAt(table, at)
@@ -558,7 +634,7 @@ function Gives({ side, answer }: Omit<VerdictProps, 'of'> & { answer: ValueAnswe
               <bdi>{words(name)}</bdi>
             </dt>
             <dd className="font-semibold">
-              <bdi>{typeof value === 'string' ? value : JSON.stringify(value)}</bdi>
+              <bdi>{typeof value === 'string' ? value : typeof value === 'boolean' ? t(value ? 'value.yes' : 'value.no') : JSON.stringify(value)}</bdi>
             </dd>
           </div>
         ))}
@@ -569,7 +645,7 @@ function Gives({ side, answer }: Omit<VerdictProps, 'of'> & { answer: ValueAnswe
 }
 
 /** Why nothing is said: the request itself would be refused, or this person may not see what a condition reads, or what they gave is none. */
-function NoAnswer({ side, problem, said, resource, terms, onMake }: Omit<VerdictProps, 'of'> & { problem: Problem }) {
+function NoAnswer({ side, problem, said, resource, fields, terms, onMake }: Omit<VerdictProps, 'of'> & { problem: Problem }) {
   const make = !said.made && said.action !== 'create' && resource !== undefined && (
     <div>
       <Button type="button" variant="outline" size="sm" onClick={onMake}>
@@ -581,7 +657,8 @@ function NoAnswer({ side, problem, said, resource, terms, onMake }: Omit<Verdict
     case 'undetermined':
       return (
         <>
-          <Word icon={CircleHelp}>{t(resource === undefined ? 'try.no-value' : 'try.cannot-tell')}</Word>
+          {problem.approvable === true ? <Word icon={Users}>{t('try.waits')}</Word> : <Word icon={CircleHelp}>{t(resource === undefined ? 'try.no-value' : 'try.cannot-tell')}</Word>}
+          <FillsIn names={problem.hook_set} fields={fields} />
           {problem.row !== undefined && problem.row !== 'default' && <p>{t('try.because')} <ToLine side={side} row={problem.row} title={problem.row_title} /></p>}
         </>
       )
@@ -589,8 +666,16 @@ function NoAnswer({ side, problem, said, resource, terms, onMake }: Omit<Verdict
       return (
         <>
           <Word icon={Lock}>{t('try.hidden')}</Word>
-          {problem.field?.startsWith('/rows/') === true ? <Condition at={problem.field} table={side.table} resource={resource} terms={terms} /> : <p>{t('try.hidden-sent', { field: spaced(problem.field?.split('/')[2] ?? '') })}</p>}
+          {problem.field?.startsWith('/rows/') === true ? <Condition at={problem.field} table={side.table} resource={resource} terms={terms} /> : <p>{problem.field === '/new' ? t('try.hidden-left') : t('try.hidden-sent', { field: spaced(problem.field?.split('/')[2] ?? '') })}</p>}
           {make}
+        </>
+      )
+    case 'list_not_shown':
+      return (
+        <>
+          <Word icon={Lock}>{t('try.hidden-list')}</Word>
+          <Condition at={problem.field ?? ''} table={side.table} resource={resource} terms={terms} />
+          <p>{t('try.hidden-list-why')}</p>
         </>
       )
     case 'not_found':

@@ -351,7 +351,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
                 {t('edit.back')}
               </Button>
             )}
-            {mayTry(read.rule) && resource !== undefined && (
+            {mayTry(read.rule) && (
               <TryIt to={`${trialOfRule(rule, { from: idOf(now.from), ...(dirty ? { draft: '1' as const } : {}) })}${here}`} onLeave={() => { overRef.current = keptRef.current }} />
             )}
             <Button variant="outline" aria-disabled={checked?.state === 'busy'} className={IDLE} onClick={() => { if (checked?.state !== 'busy') void check() }}>

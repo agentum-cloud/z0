@@ -220,20 +220,30 @@ Use the ordinary version controls and let the server validate the complete docum
 request: the action, a stored record or one that is made up, as it is before, and who asks.
 
 ```ts
-const trial = await z0.evaluate?.(control, {
-  table, // a rule that is not saved; `version_id` for a saved one, and neither for the one in force
-  action: 'approve',
-  record_id: invoice.id,
-  facts: { '$actor.id': bob, '$actor.owner': false, '$request.kind': 'person' },
-})
+export async function wouldApprove(z0: Hypermedia, rule: string, table: Record<string, unknown>, invoice: string, bob: string): Promise<string> {
+  const decision = await z0.get(rule)
+  if (!decision.ok) throw new Error(explain(decision))
+  const control = decision.data._controls?.evaluate
+  if (control === undefined || !isWrite(control) || z0.evaluate === undefined) throw new Error('you may not try this rule')
+  const trial = await z0.evaluate(control, {
+    table, // a rule that is not saved; `version_id` for a saved one, and neither for the one in force
+    action: 'approve',
+    record_id: invoice,
+    facts: { '$actor.id': bob, '$actor.owner': false, '$request.kind': 'person' },
+  })
+  if (trial.ok) return `${trial.data.effect}: ${trial.data.row}`
+  return [trial.problem.code, trial.problem.field, ...(trial.problem.errors ?? []).map(({ field }) => field)].filter(Boolean).join(' ')
+}
 ```
 
 A success has the `effect`, the `row` that decided, `near` (the line that comes nearest, and the pointers of the conditions that are not met),
-`approvable`, `state` and the `fields` that Bob would see.
+`approvable`, `state`, `hook_set` and the `fields` that Bob would see.
 `allow` says that the rules let it through, and no more: the service may refuse the write for another reason.
 
 - A 400 lists in `problem.errors` what the rule reads and the body does not say, each at its place: ask the person, and send it again.
-- A 422 `not_shown` names in `problem.field` the condition that reads what they may not see: make a `record` up.
+- A 422 `not_shown` names in `problem.field` the condition that reads a field they are not shown: make a `record` up.
+  `list_not_shown` names one that reads a list they may not see whole: a `record` does not help, and nobody can tell them.
+- A 422 `undetermined` is a rule that cannot be computed: the real request would be refused, unless the application itself fills in what is missing (`hook_set`).
 - Without `facts` the caller is tried.
 
 ### A numeric result in a value table

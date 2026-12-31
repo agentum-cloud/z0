@@ -1082,7 +1082,7 @@
         "type": "object"
       },
       "decision_evaluation": {
-        "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. An effect allow says that the rules let the request through, and no more: a check of the application, a value that is taken or the scopes of a token may refuse it still. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id: the real request would be refused. A body that does not fit is a 400 invalid_body, a table that no save keeps a 422 hook_refused.",
+        "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. An effect allow says that the rules let the request through, and no more: a check of the application, a value that is taken or the scopes of a token may refuse it still. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id, and approvable and hook_set as here: the real request would be refused, unless the application itself fills in what is missing. A body that does not fit is a 400 invalid_body, a table that no save keeps a 422 hook_refused.",
         "properties": {
           "approvable": {
             "description": "the request passes once others have approved it; absent too where that would tell of a field that is not shown to the caller",
@@ -1097,6 +1097,13 @@
           },
           "fields": {
             "description": "the fields of the record that a get by the subject shows",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "hook_set": {
+            "description": "the fields that the table reads and the application fills in by itself at a write: the trial does not know what it would put there",
             "items": {
               "type": "string"
             },
@@ -5080,6 +5087,7 @@
               "forbidden",
               "undetermined",
               "not_shown",
+              "list_not_shown",
               "insufficient_scope",
               "precondition_failed",
               "precondition_required",
@@ -5156,6 +5164,7 @@
                     "forbidden",
                     "undetermined",
                     "not_shown",
+                    "list_not_shown",
                     "insufficient_scope",
                     "precondition_failed",
                     "precondition_required",
@@ -15766,7 +15775,7 @@
                 }
               }
             },
-            "description": "the answer cannot be computed; or it would read what the caller may not see; or the table is not one that a save keeps"
+            "description": "the answer cannot be computed; or it would read a field that the caller is not shown; or it would read a list that the caller may not see whole; or the table is not one that a save keeps"
           },
           "default": {
             "content": {

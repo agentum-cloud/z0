@@ -883,13 +883,27 @@ func Matches(tx Tx, fs []Where, rec Record) (bool, error) {
 	return true, nil
 }
 
+// NotAsked is a condition that core does not ask of a record: one that nests too deep, or a value that is none of its field. The store has no part in it.
+type NotAsked struct{ Err error }
+
+func (e *NotAsked) Error() string { return e.Err.Error() }
+func (e *NotAsked) Unwrap() error { return e.Err }
+
+// StoreFault is err where it is a fault of the store, and nil for a condition that was not asked.
+func StoreFault(err error) error {
+	if _, no := errors.AsType[*NotAsked](err); no {
+		return nil
+	}
+	return err
+}
+
 // HoldsOn is the test of a condition on the record rec in hand: whether rec meets c, scoped as r scopes a rule's condition. An aggregate or a
 // list in c reads tx (nil when c has none). The one closure the engine's naming, the probe and the explainers share.
 func HoldsOn(r Resource, tx Tx, rec Record) func(Cond) (bool, error) {
 	return func(c Cond) (bool, error) {
 		fs, err := r.Scope([]Cond{c})
 		if err != nil {
-			return false, err
+			return false, &NotAsked{err}
 		}
 		return Matches(tx, fs, rec)
 	}

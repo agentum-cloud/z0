@@ -4,9 +4,9 @@
 // The ways to the page on which a rule is tried (views/trial.tsx): from the rule, one of its versions, the change of it, and a record.
 import { FlaskConical } from 'lucide-react'
 import { t } from '../i18n'
-import { textOf } from '../logic/fields'
+import { isTold, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { RULES, pathsOf } from '../logic/rule-read'
+import { RULES, RULE_VERSIONS, pathsOf } from '../logic/rule-read'
 import { type Doc, type Hypermedia, isWrite } from '../sdk'
 import { Link } from './link'
 import { Button } from './ui/button'
@@ -37,11 +37,15 @@ export const TryIt = ({ to, onLeave, label = t('try.button') }: { to: string; /*
   </Button>
 )
 
-/** The rule of the records of a list. The path is that of the rules, with that of the list behind a `#`. */
+/** The rule of the records of a list, none where this person may not read the version in force. The path is that of the rules, with that of the list behind a `#`. */
 async function readRuleOf(hm: Hypermedia, address: string, signal: AbortSignal) {
   const [path = '', list = ''] = address.split('#')
   const resource = [...(await pathsOf(hm).get())].find(([, one]) => one === list)?.[0]
-  return hm.list(`${path}?${new URLSearchParams({ resource: resource ?? '', limit: '1' }).toString()}`, { pages: 1, signal })
+  const read = await hm.list(`${path}?${new URLSearchParams({ resource: resource ?? '', limit: '1' }).toString()}`, { pages: 1, signal })
+  const [rule] = read.ok ? read.data.items : []
+  if (!read.ok || rule === undefined || !mayTry(rule)) return read
+  const version = await hm.get(`${RULE_VERSIONS}/${encodeURIComponent(textOf(rule, 'active_version_id'))}`, { signal })
+  return version.ok && isTold(version.data, 'table') ? read : { ...read, data: { ...read.data, items: [] } }
 }
 
 /** The way from a record, for whoever may try the rule of it. */

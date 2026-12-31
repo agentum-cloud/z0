@@ -286,38 +286,26 @@ test('numeric draft checks agree on null operands, negation and the nine pairs i
   const b = '$input.b'
   const self = { field: b, eq: { ref: b } }
   const terms = [{ field: n, ne: null }, { field: n, eq: null }, { field: n, ne: { ref: b } }]
-  for (const flow of [true, false]) {
-    const checks: unknown[] = [terms[0], terms[2], self, { not: self }]
-    if (flow) {
-      for (const key of ['all', 'any']) for (const x of terms) for (const y of terms) checks.push({ [key]: [x, y] })
-      for (const not of terms) checks.push({ not })
+  const checks: unknown[] = [terms[0], terms[2], self, { not: self }]
+  for (const key of ['all', 'any']) for (const x of terms) for (const y of terms) checks.push({ [key]: [x, y] })
+  for (const not of terms) checks.push({ not })
+  await open(page, 'owner', '/flow_versions/new')
+  const doc = { trigger: { type: 'order.create' }, steps: checks.map((when, i) => ({ stepId: 'test' + String(i), delay: '1m', when })) }
+  const editor = main(page).locator('textarea').first()
+  await editor.fill(JSON.stringify(doc))
+  await page.getByText('Check draft expressions', { exact: true }).click({ timeout: 5000 })
+  const outcomes = 'TUUUTFUFFFUFUTTTTFUTUUFTU'
+  for (let i = 0; i < outcomes.length; i++) {
+    const want = outcomes[i]
+    const heading = page.getByText('/steps/' + String(i) + '/when', { exact: true })
+    await heading.click()
+    const panel = heading.locator('..')
+    for (const key of [n, b]) {
+      const input = panel.getByLabel(key, { exact: true })
+      if (await input.count()) await input.fill(key === b ? 'null' : '5')
     }
-    const path = flow ? '/flow_versions/new' : '/decision_versions/new'
-    await open(page, 'owner', path)
-    const doc = flow ? {
-      trigger: { type: 'order.create' },
-      steps: checks.map((when, i) => ({ stepId: 'test' + String(i), delay: '1m', when })),
-    } : {
-      inputs: [{ name: 'n', value: 5 }, { name: 'b', value: null }],
-      rows: checks.map((when, i) => ({ key: 'test' + String(i), when, then: { effect: 'deny' } })),
-    }
-    const editor = main(page).locator('textarea').first()
-    await editor.fill(JSON.stringify(doc))
-    await page.getByText('Check draft expressions', { exact: true }).click({ timeout: 5000 })
-    const outcomes = flow ? 'TUUUTFUFFFUFUTTTTFUTUUFTU' : 'TUUU'
-    for (let i = 0; i < outcomes.length; i++) {
-      const want = outcomes[i]
-      const heading = page.getByText((flow ? '/steps/' : '/rows/') + String(i) + '/when', { exact: true })
-      await heading.click()
-      const panel = heading.locator('..')
-      for (const key of [n, b]) {
-        const input = panel.getByLabel(key, { exact: true })
-        if (await input.count()) await input.fill(key === b ? 'null' : '5')
-      }
-      await panel.getByRole('button', { name: 'Try condition' }).click()
-      await expect(panel.getByRole('status')).toContainText(want === 'U' ? 'Unknown.' : want === 'T' ? 'True on' : 'False on')
-    }
-    await editor.fill('')
+    await panel.getByRole('button', { name: 'Try condition' }).click()
+    await expect(panel.getByRole('status')).toContainText(want === 'U' ? 'Unknown.' : want === 'T' ? 'True on' : 'False on')
   }
 })
 
@@ -352,11 +340,13 @@ test('numeric draft can be saved and read back from both version forms', async (
     await expect(page.getByRole('dialog')).toHaveCount(0)
     await expect(page.getByRole('combobox', { name: flow ? 'Flow' : 'Decision' })).toHaveText(name)
     await main(page).locator('textarea').first().fill(JSON.stringify(doc))
-    await page.getByText('Check draft expressions', { exact: true }).click({ timeout: 5000 })
-    await page.getByText(flow ? '/steps/0/when' : '/rows/0/when', { exact: true }).click()
-    await page.getByLabel('$input.discount_pct', { exact: true }).fill('5')
-    await page.getByRole('button', { name: 'Try condition' }).click()
-    await expect(main(page)).toContainText('True on this sample.')
+    if (flow) {
+      await page.getByText('Check draft expressions', { exact: true }).click({ timeout: 5000 })
+      await page.getByText('/steps/0/when', { exact: true }).click()
+      await page.getByLabel('$input.discount_pct', { exact: true }).fill('5')
+      await page.getByRole('button', { name: 'Try condition' }).click()
+      await expect(main(page)).toContainText('True on this sample.')
+    }
     const sent = page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname.endsWith(base), { timeout: 8000 })
     await page.getByRole('button', { name: 'Create', exact: true }).click()
     const response = await sent

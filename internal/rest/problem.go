@@ -51,7 +51,8 @@ var problemTable = []Problem{
 	{model.CodeNotFound, 404, "no", "Use the id of a record that exists and is not deleted."},
 	{model.CodeForbidden, 403, "no", "The actor may not do this: ask for the permission, or act as someone who has it."},
 	{model.CodeUndetermined, 403, "no", "The permission could not be computed: report the decision and row members to who owns the table."},
-	{model.CodeNotShown, 422, "no", "Try it on a record that you make up (record in place of record_id): the condition that field names reads what you may not see."},
+	{model.CodeNotShown, 422, "no", "Try it on a record that you make up (record in place of record_id): the condition that field names reads a field that you are not shown on every record."},
+	{model.CodeListNotShown, 422, "no", "Nobody can tell you what this table says: the condition that field names reads a list that you may not see whole, and a record that you make up does not help. Ask whoever may see that list."},
 	{model.CodeInsufficientScope, 403, "no", "Get a token with the scope the answer names, then send the request again."},
 	{model.CodePreconditionFailed, 412, "after_read", "Read the record for its current version, check the change still makes sense, then send with the new If-Match."},
 	{model.CodePreconditionRequired, 428, "no", "Read the record and send its version as If-Match (in a batch, if_match). No option turns this off, and * is not accepted."},
@@ -111,7 +112,18 @@ func errorItems(err error, status int, code, detail string) []map[string]any {
 	var inv *engine.Invalid
 	var hr *engine.HookRefusal
 	var ce *model.ConflictError
+	var said *model.Answer
 	switch {
+	case index >= 0 && errors.As(err, &said) && said.Members["errors"] != nil: // which lists its faults itself
+		items := []map[string]any{}
+		if faults, ok := said.Members["errors"].([]map[string]any); ok {
+			for _, f := range faults {
+				it := maps.Clone(f)
+				it["index"], it["status"] = index, status
+				items = append(items, it)
+			}
+		}
+		return items
 	case errors.As(err, &hr) && len(hr.Errs) > 0:
 		var items []map[string]any
 		for _, fe := range hr.Errs {

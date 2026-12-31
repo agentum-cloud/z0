@@ -67,7 +67,7 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
   await choice(page, 'Owners only').focus()
   await page.keyboard.press('Space')
   await expect(choice(page, 'Owners only')).toBeChecked()
-  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('ArrowDown', { delay: 60 }) // (as a hand does: the group checks what it moves to only while the key is held)
   await expect(choice(page, 'Each their own')).toBeChecked()
   await expect(main(page).getByRole('radiogroup', { name: 'Who is “everybody”?' }).getByRole('radio', { name: 'Whoever signs in' })).toBeChecked()
   await expect(main(page).getByRole('radiogroup', { name: 'Who may do what an owner may?' }).getByRole('radio', { name: 'The owners of the app' })).toBeChecked()
@@ -268,6 +268,42 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await expect(changed).toContainText('By the line Small invoices')
     await looksRight(page)
 
+    // what was looked at stands under the record, as far as she sees it
+    await expect(main(page).getByLabel('What the lines looked at')).toHaveText(/Amount\s*150\.00/)
+
+    // of the next person nothing is supposed that was supposed of Bob
+    const dave = ((await call(page, 'GET', '/accounts')).body['items'] as { id: string; name: string }[]).find(({ name }) => name === 'Dave')
+    expect(dave).toBeDefined()
+    await owner.getByRole('button', { name: 'Yes' }).press('Enter')
+    await expect(now).toContainText('Allowed')
+    await main(page).getByRole('combobox', { name: 'Who', exact: true }).selectOption({ label: 'Somebody who is on no list, by their id' })
+    await main(page).getByRole('textbox', { name: 'Their id' }).fill(dave?.id ?? '')
+    const next = main(page).getByRole('group', { name: 'Suppose that Dave is an owner of the app?' })
+    await expect(next).toBeVisible()
+    await expect(next.getByRole('button', { pressed: true })).toHaveCount(0)
+    await expect(answer).not.toContainText(/Allowed|Refused/)
+    await looksRight(page)
+    await main(page).getByRole('textbox', { name: 'Their id' }).fill(bob ?? '')
+    await owner.getByRole('button', { name: 'No' }).press('Enter')
+    if ((await wrote.count()) > 0) await wrote.getByRole('button', { name: 'No' }).press('Enter')
+    await expect(changed).toContainText('Allowed')
+
+    // a record that she makes up: only what the lines read is asked for
+    await main(page).getByRole('button', { name: 'One that I make up' }).press('Enter')
+    const amount = main(page).getByRole('textbox', { name: 'Amount' })
+    await amount.fill('90')
+    await main(page).getByRole('combobox', { name: 'Status' }).selectOption({ label: 'New' })
+    const maker = main(page).getByRole('combobox', { name: 'Who made it' })
+    if ((await maker.count()) > 0) await maker.selectOption({ label: 'Somebody else' })
+    if ((await wrote.count()) > 0) await wrote.getByRole('button', { name: 'No' }).press('Enter')
+    await expect(now).toContainText('Allowed')
+    await looksRight(page)
+    await main(page).getByRole('checkbox', { name: 'It has none: Amount' }).press('Space')
+    await expect(changed).toContainText('It cannot be told')
+    await main(page).getByRole('button', { name: 'One that is there' }).press('Enter')
+    if ((await wrote.count()) > 0) await wrote.getByRole('button', { name: 'No' }).press('Enter')
+    await expect(changed).toContainText('Allowed')
+
     // another one who asks: the old answer is gone at once
     await main(page).getByRole('button', { name: 'Through an AI' }).press('Enter')
     await expect(changed.getByText('Allowed', { exact: true })).toHaveCount(0)
@@ -293,6 +329,8 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     await main(page).getByRole('link', { name: 'Try as…' }).press('Enter')
     await expect(main(page).getByRole('combobox', { name: 'The record' })).toHaveValue(invoice.id)
     await expect(answer).toContainText('Status is Approved, and this step begins from: New.')
+    await expect(answer.getByText('Not possible now', { exact: true })).toBeVisible()
+    await expect(answer.getByText('Allowed', { exact: true })).toHaveCount(0)
     await looksRight(page)
 
     await other.context().close()
@@ -300,6 +338,38 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     for (const made of [saved, begun]) expect((await call(page, 'DELETE', `/decision_versions/${made}`, undefined, 1)).status).toBe(204)
   })
 }
+
+test('a table of values is tried on an amount, a day and a text, and its change before it is saved', async ({ page, watch }) => {
+  watch.forgive(/40[03]/)
+  await go(page, 'lan', '/decisions')
+  await expect(main(page)).toBeVisible()
+  const inputs = [{ name: 'amount', type: 'decimal' }, { name: 'day', type: 'date' }]
+  const outputs = [{ name: 'level', values: ['high', 'low'] }]
+  const rows = [
+    { key: 'any', when: { field: '$input.amount', gte: 0 }, then: { level: 'low' } },
+    { key: 'large', title: 'Large sums', when: { all: [{ field: '$input.amount', gt: 1500.25 }, { field: '$input.day', gte: '2027-01-01' }] }, then: { level: 'high' } },
+  ]
+  const decision = String((await call(page, 'POST', '/decisions', { name: `level-${String(Date.now())}` })).body['id'])
+  const saved = await call(page, 'POST', '/decision_versions', { decision_id: decision, table: { hit: 'PRIORITY', inputs, outputs, rows } })
+  expect(saved.status, JSON.stringify(saved.body)).toBe(201)
+  const version = String(saved.body['id'])
+  expect((await call(page, 'POST', `/decisions/${decision}/activate`, { active_version_id: version }, 1)).status).toBe(200)
+
+  await go(page, 'lan', `/decisions/${decision}/try`)
+  await main(page).getByRole('textbox', { name: 'Amount' }).fill('1500.50')
+  await main(page).getByLabel('Day', { exact: true }).fill('2027-01-02')
+  const now = main(page).getByRole('region', { name: 'In force' })
+  await expect(now).toContainText(/Level\s*high/i)
+  await expect(now).toContainText('By the line Large sums')
+  await looksRight(page)
+  await main(page).getByRole('textbox', { name: 'Amount' }).fill('1500.25')
+  await expect(now).toContainText(/Level\s*low/i)
+
+  // and where it is changed
+  await go(page, 'lan', `/decision_versions/new?decision_id=${decision}`)
+  await main(page).getByRole('link', { name: 'Try it as…' }).press('Enter')
+  await expect(now).toContainText(/Level\s*low/i) // (what was typed is here again)
+})
 
 test('the people in a list stand for everybody, where only an owner may write the list', async ({ page, browser, watch }) => {
   test.setTimeout(180_000)
@@ -343,7 +413,7 @@ test('the people in a list stand for everybody, where only an owner may write th
 
   // and where such a rule is in force, the list is not offered
   await putInForce(page)
-  await addMember(other, 'Cara', 'helper')
+  await addMember(other, 'Dave', 'helper')
   await other.context().close()
   await chooseFor(page, 'shift', 'shifts')
   await choice(page, 'Each their own').click()

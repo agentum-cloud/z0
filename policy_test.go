@@ -5744,8 +5744,8 @@ func newTry(t *testing.T) *tryFix {
 			`{"key":"not-shown","when":{"all":[{"field":"code","eq":"hidden"},{"field":"$request.action","in":["get","list"]},{"field":"$actor.id","eq":"mai"}]},"then":{"effect":"deny"}}`),
 		firstTableOf("colleague", `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`,
 			`{"key":"open","when":{"all":[{"field":"$request.action","in":["get","list"]},{"field":"name","ne":"Hidden"}]},"then":{"effect":"allow"}}`),
-		firstTable("controller", "owners", `{"field":"$actor.owner","eq":true}`))}
-	schemas := []Interface{Payslip{}, Colleague{}, Controller{}}
+		firstTable("controller", "owners", `{"field":"$actor.owner","eq":true}`), firstTable("coat_rack", "owners", `{"field":"$actor.owner","eq":true}`))}
+	schemas := []Interface{Payslip{}, Colleague{}, Controller{}, CoatRack{}}
 	a, err := newEnv(envOf("Z0_OWNER", "n-alice"), schemas, append([]Option{WithKeyEncryptionKey(make([]byte, 32)), pgStore(t, schemas, opts...)}, opts...)...)
 	if err != nil {
 		t.Fatal(err)
@@ -5791,6 +5791,16 @@ func permTable(rows string) string {
 }
 
 // trying is the member facts of somebody with the facts more.
+// inForce puts the rows, as [permTable] takes them, in force for the resource of.
+func (f *tryFix) inForce(of Interface, rows string) {
+	f.t.Helper()
+	var doc map[string]any
+	if err := json.Unmarshal([]byte(permTable(rows)), &doc); err != nil {
+		f.t.Fatal(err)
+	}
+	activateTable(f.t, f.a, boo, of, doc)
+}
+
 func trying(id, more string) string { return `,"facts":{"$actor.id":"` + id + `"` + more + `}` }
 
 func say(m map[string]any) string { b, _ := json.Marshal(m); return string(b) }
@@ -5908,6 +5918,9 @@ func TestATrialTellsNothingThatIsHidden(t *testing.T) {
 			if code != a.status || !strings.Contains(say(got), a.says) {
 				t.Errorf("%s: %d %s, want %d with %s", a.name, code, say(got), a.status, a.says)
 			}
+			if want := map[bool]any{true: "list_not_shown", false: "not_shown"}[a.rows == counts || a.rows == mine]; code == 422 && got["code"] != want { // a sample helps with a field alone
+				t.Errorf("%s: %v, want %v", a.name, got["code"], want)
+			}
 			out = append(out, fmt.Sprint(code, say(got)))
 		}
 		return out
@@ -6016,6 +6029,234 @@ func TestATrialReadsNoLineThatNobodyAskedAbout(t *testing.T) {
 	}
 }
 
+// Of a request that has no writers of a record, a get and a create, the trial knows none either: the rule of the maker who sees what they made lets nobody in, in earnest and
+// when it is tried, and what the subject of a write would see is what a get of theirs shows.
+// Law: Trial.trial_is_the_write
+func TestATrialKnowsNoWriterWhereTheRequestHasNone(t *testing.T) {
+	t.Parallel()
+	const (
+		wrote = `{"field":"$request.writers","has":{"ref":"$actor.id"}}`
+		makes = `{"key":"makes","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.writers","eq":null}]},"then":{"effect":"allow"}}`
+		own   = makes + `,{"key":"see-own","when":{"all":[{"field":"$request.action","in":["get","list"]},` + wrote + `]},"then":{"effect":"allow"}}`
+		four  = `{"key":"own","when":` + wrote + `,"then":{"effect":"deny"}},{"key":"all","then":{"effect":"allow"}}`
+	)
+	const body = `{"amount":1,"code":"x"}`
+	for _, c := range []struct {
+		name, rows, action, sends string
+		writes                    bool // Bob is a writer of the record
+		allowed                   bool
+	}{
+		{"what one made oneself", own, "get", "", true, false},
+		{"what another made", own, "get", "", false, false},
+		{"a new one", own, "create", body, false, true},
+		{"a get beside a deny on the writers", four, "get", "", false, false},
+		{"an approval beside it", four, "approve", `{}`, false, true},
+		{"an update beside it", four, "update", `{"amount":2,"code":"x"}`, false, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			f := newTry(t)
+			f.inForce(Payslip{}, own)
+			who := map[bool]string{true: f.bob + ".person", false: "n-alice.person"}[c.writes]
+			id := f.make(who, "/payslips", body)
+			f.inForce(Payslip{}, `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`)
+			ask := `"action":"` + c.action + `"`
+			if c.action != "create" {
+				ask += `,"record_id":"` + id + `"`
+			}
+			if c.sends != "" {
+				ask += `,"new":` + c.sends
+			}
+			code, got := f.try(boo, c.rows, ask+trying(f.bob, `,"$request.writers":["`+strings.TrimSuffix(who, ".person")+`"]`))
+			if allows := code == 200 && got["effect"] == "allow"; allows != c.allowed {
+				t.Errorf("the trial: %d %v, want it allowed: %v", code, got, c.allowed)
+			}
+			if c.writes && !strings.Contains(say(got), `"near":{"failed":["/rows/1/when/all/1"]`) {
+				t.Errorf("the condition on the writers is not named: %v", got)
+			}
+			f.inForce(Payslip{}, c.rows)
+			method, path := map[string]string{"get": "GET", "update": "PUT"}[c.action], "/payslips/"+id
+			switch c.action {
+			case "create":
+				method, path = "POST", "/payslips"
+			case "approve":
+				method, path = "POST", path+"/approve"
+			}
+			real, b := f.do(f.bob+".person", method, path, c.sends, "If-Match", `"1"`)
+			if (real/100 == 2) != c.allowed {
+				t.Errorf("in earnest: %d %s, want it allowed: %v", real, b, c.allowed)
+			}
+			if c.allowed {
+				var shown map[string]any
+				_ = json.Unmarshal([]byte(b), &shown)
+				seen, _ := got["fields"].([]any)
+				for _, name := range []string{"amount", "memo", "status", "code"} {
+					if _, is := shown[name]; is != slices.Contains(seen, any(name)) {
+						t.Errorf("%s is shown in the answer: %v, and the trial has %v", name, is, seen)
+					}
+				}
+			}
+		})
+	}
+}
+
+// Whether others could approve it is said wherever the 403 says so: where a row reads the votes alone, and where the table cannot be computed without them.
+func TestATrialSaysThatItWaitsAsTheRefusalDoes(t *testing.T) {
+	t.Parallel()
+	const votes = `{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"}]}}}}|`
+	const sees = `{"key":"sees","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}},`
+	f := newTry(t)
+	bill := f.make(boo, "/payslips", `{"amount":1}`)
+	for name, c := range map[string]struct {
+		rows   string
+		status int
+	}{
+		"an allow row by the votes":                {votes + sees + `{"key":"voted","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.votes","gte":1}]},"then":{"effect":"allow"}}`, 200},
+		"a deny row by the votes":                  {votes + sees + `{"key":"few","when":{"all":[{"field":"$request.action","eq":"approve"},{"field":"$input.votes","lt":1}]},"then":{"effect":"deny"}},{"key":"all","then":{"effect":"allow"}}`, 422},
+		"a deny row that knows that there is none": {votes + sees + `{"key":"few","when":{"all":[{"field":"$request.action","eq":"approve"},{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}},{"key":"all","then":{"effect":"allow"}}`, 200},
+	} {
+		f.inForce(Payslip{}, `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`)
+		code, got := f.try(boo, c.rows, `"action":"approve","record_id":"`+bill+`"`+trying(f.bob, `,"$request.approval_request":null`))
+		if code != c.status || got["effect"] == "allow" || got["approvable"] != true {
+			t.Errorf("%s: %d %v, want that it waits", name, code, got)
+		}
+		f.inForce(Payslip{}, c.rows)
+		if code, b := f.do(f.bob+".person", "POST", "/payslips/"+bill+"/approve", `{}`, "If-Match", `"1"`); code != 403 || !strings.Contains(b, `"approvable":true`) {
+			t.Errorf("%s, in earnest: %d %s", name, code, b)
+		}
+	}
+}
+
+// A condition that core does not ask, for it nests too deep once the votes are put in, gives no word of an approval: the write is refused as the rows refuse it, and no
+// answer is a fault of the service.
+func TestAConditionThatIsTooDeepIsNoFaultOfTheService(t *testing.T) {
+	t.Parallel()
+	const rows = `{"key":"sees","when":{"field":"$request.action","in":["get","list"]},"then":{"effect":"allow"}},` +
+		`{"key":"voted","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"$request.approval_request","ne":null},{"not":{"any":[{"field":"amount","gt":5},{"all":[{"field":"amount","gt":2},{"field":"memo","eq":"x"}]}]}}]},"then":{"effect":"allow","fields":["amount"]}},` +
+		`{"key":"cheap","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"amount","lt":0}]},"then":{"effect":"allow","fields":["amount"]}},` +
+		`{"key":"words","when":{"all":[{"field":"$request.action","eq":"patch"},{"any":[{"field":"amount","lt":9},{"field":"memo","eq":"y"}]}]},"then":{"effect":"allow","fields":["memo"]}},` +
+		`{"key":"never","when":{"all":[{"field":"$request.action","eq":"patch"},{"field":"amount","gt":100},{"field":"memo","eq":"z"}]},"then":{"effect":"deny"}}`
+	f := newTry(t)
+	bill := f.make(boo, "/payslips", `{"amount":1,"memo":"a"}`)
+	const sends = `{"amount":2,"memo":"b"}`
+	code, got := f.try(boo, rows, `"action":"patch","record_id":"`+bill+`","new":`+sends+trying(f.bob, `,"$request.approval_request":null`))
+	if code != 200 || got["effect"] != "deny" || got["approvable"] != nil {
+		t.Errorf("the trial: %d %v", code, got)
+	}
+	f.inForce(Payslip{}, rows)
+	if code, b := f.do(f.bob+".person", "PATCH", "/payslips/"+bill, sends, "If-Match", `"1"`); code != 403 || strings.Contains(b, "approvable") {
+		t.Errorf("in earnest: %d %s", code, b)
+	}
+}
+
+// CoatRack has a holder that its Hook writes, a code that no answer shows and a paper to go with it.
+type CoatRack struct{ Schema }
+
+func (CoatRack) Fields() []Field {
+	return []Field{String("holder").HookSet(), String("pin").Secret(), Int("size")}
+}
+func (CoatRack) Hook() Hook {
+	return func(_ context.Context, req Request, rec map[string]any) error {
+		if req.Op == OpCreate {
+			rec["holder"] = req.Actor
+		}
+		return nil
+	}
+}
+
+// What the application fills in by itself a trial does not know: it says which field that is, and promises no refusal. And it does without a secret, which no rule reads.
+func TestATrialNamesWhatTheApplicationFillsIn(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	var ds struct{ Items []struct{ ID string } }
+	if _, b := f.do(boo, "GET", "/decisions?resource=coat_rack", ""); json.Unmarshal([]byte(b), &ds) != nil || len(ds.Items) != 1 {
+		t.Fatalf("the rule of the racks: %s", b)
+	}
+	rack := &tryFix{f.apFix, ds.Items[0].ID, f.bob}
+	const rows = `{"key":"own","when":{"field":"holder","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}`
+	code, got := rack.try(boo, rows, `"action":"create","new":{"size":1}`+trying(f.bob, ""))
+	if code != 422 || got["code"] != "undetermined" || !strings.Contains(say(got), `"hook_set":["holder"]`) {
+		t.Errorf("a rule on the holder: %d %v", code, got)
+	}
+	code, got = rack.try(boo, `{"key":"small","when":{"field":"size","lte":2},"then":{"effect":"allow"}}`, `"action":"create","new":{"size":1}`+trying(f.bob, ""))
+	if code != 200 || got["effect"] != "allow" || got["hook_set"] != nil {
+		t.Errorf("a rule on the size, without the pin: %d %v", code, got)
+	}
+	if code, got = rack.try(boo, `{"key":"small","when":{"field":"size","lte":2},"then":{"effect":"allow"}}`, `"action":"create","new":{}`+trying(f.bob, "")); code != 400 || !strings.Contains(say(got), `"/new/size"`) || strings.Contains(say(got), "pin") {
+		t.Errorf("without the size: %d %v", code, got)
+	}
+	f.inForce(CoatRack{}, rows)
+	if code, b := f.do(f.bob+".person", "POST", "/coat_racks", `{"size":1,"pin":"1234"}`); code != 201 {
+		t.Errorf("in earnest the holder is Bob: %d %s", code, b)
+	}
+}
+
+// A value that is not there is unknown in every comparison but the two that ask for it, under a not and in a group too; and a division by nothing there is unknown, where one by zero
+// cannot be computed whatever stands beside it.
+func TestATrialKeepsWhatIsNotThereApartFromAFault(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	const self = `{"field":"$input.b","eq":{"ref":"$input.b"}}`
+	terms := []string{`{"field":"$input.n","ne":null}`, `{"field":"$input.n","eq":null}`, `{"field":"$input.n","ne":{"ref":"$input.b"}}`}
+	checks := []string{terms[0], terms[2], self, `{"not":` + self + `}`}
+	for _, key := range []string{"all", "any"} {
+		for _, x := range terms {
+			for _, y := range terms {
+				checks = append(checks, `{"`+key+`":[`+x+`,`+y+`]}`)
+			}
+		}
+	}
+	for _, x := range terms {
+		checks = append(checks, `{"not":`+x+`}`)
+	}
+	want := "TUUUTFUFFFUFUTTTTFUTUUFTU"
+	for _, sum := range []string{`{"/":[{"ref":"$input.one"},{"ref":"$input.zero"}]}`, `{"/":[{"ref":"$input.one"},{"ref":"$input.b"}]}`, `{"/":[{"ref":"$input.b"},{"ref":"$input.zero"}]}`,
+		`{"*":[{"ref":"$input.b"},{"/":[{"ref":"$input.one"},{"ref":"$input.zero"}]}]}`} {
+		checks = append(checks, `{"field":"$input.x`+fmt.Sprint(len(checks))+`","eq":null}|`+sum)
+	}
+	want += "UTUU"
+	id := f.make(boo, "/decisions", `{"name":"nothing-there"}`)
+	for i, check := range checks {
+		when, sum, computes := strings.Cut(check, "|")
+		inputs := `{"name":"n","type":"int"},{"name":"b","value":null},{"name":"one","type":"int"},{"name":"zero","type":"int"}`
+		if computes {
+			inputs += `,{"name":"x` + fmt.Sprint(i) + `","value":` + sum + `}`
+		}
+		body := `{"inputs":{"n":5,"one":1,"zero":0},"table":{"hit":"FIRST","inputs":[` + inputs + `],"outputs":[{"name":"is","type":"bool"}],"default":{"is":false},"rows":[{"key":"it","when":` + when + `,"then":{"is":true}}]}}`
+		code, b := f.do(boo, "POST", "/decisions/"+id+"/evaluate", body)
+		got := "?"
+		switch {
+		case code == 422 && strings.Contains(b, `"undetermined"`):
+			got = "U"
+		case code == 200:
+			got = map[bool]string{true: "T", false: "F"}[strings.Contains(b, `"is":true`)]
+		}
+		if got != want[i:i+1] {
+			t.Errorf("%s: %s, want %s: %d %s", check, got, want[i:i+1], code, b)
+		}
+	}
+}
+
+// An id is that of the person who is found by it, however it is typed; and a trial in a batch lists all that is missing, as one by itself does.
+func TestATrialFindsThePersonAndListsWhatIsMissingInABatch(t *testing.T) {
+	t.Parallel()
+	f := newTry(t)
+	bill := f.make(boo, "/payslips", `{"amount":1}`)
+	const rows = `{"key":"bob","when":{"field":"$actor.id","eq":"%s"},"then":{"effect":"allow"}}`
+	for _, on := range []string{`"record_id":"` + bill + `"`, `"record":{"status":"new"}`} {
+		if code, got := f.try(boo, fmt.Sprintf(rows, f.bob), `"action":"approve",`+on+trying(strings.ToUpper(f.bob), "")); code != 200 || got["effect"] != "allow" {
+			t.Errorf("Bob by his id in capitals, %s: %d %v", on, code, got)
+		}
+	}
+	body := `{"action":"approve","new":{},"record":{},"facts":{"$actor.id":"x"},"table":` + permTable(`{"key":"x","when":{"all":[{"field":"$actor.owner","eq":true},{"field":"amount","gt":1},{"field":"$request.kind","eq":"person"}]},"then":{"effect":"allow"}}`) + `}`
+	code, b := f.do(boo, "POST", "/batch", `{"dry_run":true,"operations":[{"resource":"decisions","op":"evaluate","id":"`+f.rule+`","body":`+body+`}]}`)
+	for _, at := range []string{"/facts/$actor.owner", "/facts/$request.kind", "/record/amount", "/record/status"} {
+		if code != 400 || !strings.Contains(b, `"field":"`+at+`"`) || strings.Count(b, `"index":0`) != 4 {
+			t.Errorf("%s: %d %s", at, code, b)
+		}
+	}
+}
+
 // All that the table reads is said, and nothing else: each thing that is missing is listed at its place, at once, so a form can be made of the answer.
 // Law: Trial.nothing_unsaid
 func TestATrialSaysWhatIsMissing(t *testing.T) {
@@ -6117,7 +6358,7 @@ func TestATrialSaysThatItWaits(t *testing.T) {
 			t.Errorf("%d: %d %v, want it to wait: %v", c.amount, code, got, c.waits)
 		}
 	}
-	if code, got := f.try(lan, rows, `"action":"approve","record":{"amount":50,"status":"new"}`+trying(f.bob, `,"$request.approval_request":"`+f.bob+`"`)); code != 422 || got["code"] != "not_shown" {
+	if code, got := f.try(lan, rows, `"action":"approve","record":{"amount":50,"status":"new"}`+trying(f.bob, `,"$request.approval_request":"`+f.bob+`"`)); code != 422 || got["code"] != "list_not_shown" {
 		t.Errorf("a request that is cited is counted, and lan lists no votes: %d %v", code, got)
 	}
 	// Votes that are compared with who made the bill, which mai is not shown: of one that she made and one that she did not, she is told the same, and not that it waits.
@@ -6220,7 +6461,7 @@ func TestATableOfValuesIsTriedToo(t *testing.T) {
 		says   string
 	}{
 		"in force, which is the application's to tell": {`{"inputs":{"n":2}}`, 200, `"row":"some"`},
-		"the same, tried for somebody":                 {`{"inputs":{"n":2},"facts":{"$actor.id":"x","$actor.owner":true}}`, 422, `"not_shown"`},
+		"the same, tried for somebody":                 {`{"inputs":{"n":2},"facts":{"$actor.id":"x","$actor.owner":true}}`, 422, `"list_not_shown"`},
 		"a saved one":                                  {`{"version_id":"` + version + `","inputs":{"n":2}}`, 422, `"field":"/rows/1/when/all/1"`},
 		"one that is not saved":                        {`{"table":` + table("payslip") + `,"inputs":{"n":2},"facts":{"$actor.id":"x","$actor.owner":false}}`, 200, `"level":"high"`},
 		"its default":                                  {`{"table":` + table("payslip") + `,"inputs":{"n":1},"facts":{"$actor.id":"x","$actor.owner":false}}`, 200, `"level":"low"`},

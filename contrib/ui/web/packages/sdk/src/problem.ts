@@ -11,7 +11,7 @@ export const KNOWN_CODES = [
   'invalid_record', 'invalid_batch', 'invalid_operation', 'not_found', 'forbidden', 'undetermined', 'insufficient_scope', 'precondition_failed',
   'precondition_required', 'unique_conflict', 'referenced', 'approval_refused', 'contention', 'outcome_unknown', 'timeout', 'too_many_parameters',
   'key_reused', 'unauthorized', 'insufficient_user_authentication', 'invalid_host', 'invalid_origin', 'hook_refused', 'database_refused',
-  'internal_error', 'unknown_reference', 'not_shown', 'in_use', 'action_refused', 'stale', 'last_owner',
+  'internal_error', 'unknown_reference', 'not_shown', 'list_not_shown', 'in_use', 'action_refused', 'stale', 'last_owner',
 ] as const
 
 /** The codes of one fault of `errors`: those of a field, then the codes of a problem (an operation of a batch). */
@@ -71,10 +71,15 @@ export interface Problem {
   readonly version_id?: string
   /** Of a refusal that no deny row made: the allow row nearest to the request, for whoever may read the table. */
   readonly near?: Near
-  /** With `not_shown`: the condition of the table that reads what this person may not see, or the member of the body, as a JSON Pointer. */
+  /**
+   * Of a trial, as a JSON Pointer: the condition of the table that reads what this person may not see, or the member of the body. With `not_shown` it is a field, and
+   * a record that is made up helps; with `list_not_shown` a list that they may not see whole, and none does.
+   */
   readonly field?: string
   /** With them: the same request passes once others have approved it (`_approvable` of the document says the same). */
   readonly approvable?: true
+  /** Of a trial that is `undetermined`: the fields that the table reads and the application fills in by itself, so the real request may be allowed. */
+  readonly hook_set?: readonly string[]
   /** With `insufficient_scope`: the scopes the token lacks. */
   readonly scope?: string
   readonly acr_values?: string
@@ -121,6 +126,7 @@ export function parseProblem(status: number, statusText: string, contentType: st
         const version = text(parsed.version_id)
         const near = nearOf(parsed.near)
         const field = text(parsed.field)
+        const hookSet = Array.isArray(parsed.hook_set) ? parsed.hook_set.filter((name) => typeof name === 'string') : undefined
         const scope = text(parsed.scope)
         const acrValues = text(parsed.acr_values)
         const maxAge = nonNegativeInt(parsed.max_age)
@@ -138,6 +144,7 @@ export function parseProblem(status: number, statusText: string, contentType: st
           ...(near === undefined ? {} : { near }),
           ...(field === undefined ? {} : { field }),
           ...(parsed.approvable === true ? { approvable: true as const } : {}),
+          ...(hookSet === undefined ? {} : { hook_set: hookSet }),
           ...(scope === undefined ? {} : { scope }),
           ...(acrValues === undefined ? {} : { acr_values: acrValues }),
           ...(maxAge === undefined ? {} : { max_age: maxAge }),

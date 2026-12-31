@@ -133,6 +133,8 @@ export interface PermissionAnswer extends TrialAnswer {
   readonly approvable?: true
   /** The record is in a state that the action does not start from, whatever the rules say. */
   readonly state?: { readonly field: string; readonly value: string | null; readonly from: readonly string[] }
+  /** The fields that the table reads and the application fills in by itself at a write: the trial does not know what it would put there. */
+  readonly hook_set?: readonly string[]
   /** The fields of the record that the subject sees. */
   readonly fields: readonly string[]
 }

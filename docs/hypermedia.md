@@ -280,7 +280,7 @@ A taken Unique value is `unique_conflict`.
 - 409: `unique_conflict`, `contention`, `approval_refused`, `last_owner` (`z0.ErrLastOwner`), `action_refused` and `stale` ([outbox.md](outbox.md)),
   `referenced` (a live record still names the one deleted, or, for an `erase`, any record does), `in_use` (a flow run still works on the record to erase)
 - 412: `precondition_failed`; 428: `precondition_required`
-- 422: `not_shown` (a [trial](policy-reference.md#trying-a-table-evaluate)), `too_many_parameters`, `chain_too_deep`, `key_reused`, `hook_refused`, `database_refused` (a trigger or CHECK refused the write)
+- 422: `not_shown` and `list_not_shown` (a [trial](policy-reference.md#trying-a-table-evaluate)), `too_many_parameters`, `chain_too_deep`, `key_reused`, `hook_refused`, `database_refused` (a trigger or CHECK refused the write)
 - 500: `internal_error`; 503: `outcome_unknown` (the write may have happened; [lifecycle.md](lifecycle.md)), `timeout` (a read or write ran past its limit; `Retry-After`)
 
 A body is I-JSON (RFC 7493): valid UTF-8, no lone surrogate escape, no member name twice in one object. A body that breaks

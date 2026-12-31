@@ -259,7 +259,7 @@ func askAgain(ctx context.Context, rd *reader, r model.Resource, old, rec model.
 			on := model.HoldsOn(r, again.readTx(), one)
 			yes, askErr := ask(inside, again, asked(req), one, func(c model.Cond) (bool, error) {
 				in, err := on(c)
-				readErr = cmp.Or(readErr, err)
+				readErr = cmp.Or(readErr, model.StoreFault(err))
 				return in, err
 			})
 			if dbErr := cmp.Or(again.dbErr, readErr); dbErr != nil {
@@ -289,8 +289,8 @@ func (rd *reader) HoldsOn(resource string, rec model.Record, c model.Cond) (bool
 		return false, err
 	}
 	in, err := model.HoldsOn(r, rd.readTx(), rec)(c)
-	if err != nil {
-		rd.fail(err)
+	if fault := model.StoreFault(err); fault != nil {
+		rd.fail(fault)
 	}
 	return in, err
 }
@@ -789,7 +789,7 @@ func whyOut(ctx context.Context, rd *reader, r model.Resource, rec model.Record,
 	on := model.HoldsOn(r, rd.readTx(), rec)
 	holds := func(c model.Cond) (bool, error) {
 		in, err := on(c)
-		readErr = cmp.Or(readErr, err)
+		readErr = cmp.Or(readErr, model.StoreFault(err))
 		return in, err
 	}
 	for _, req := range reqs {

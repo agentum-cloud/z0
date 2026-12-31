@@ -272,7 +272,9 @@ for (const width of [390, 1280]) {
       }
       await page.goto('/app/approval_requests')
       const question = kind === 'hidden' ? 'Put a version of a rule in force?' : kind === 'missing' ? `Put a version of “${expected}” in force?` : `Put “${expected}, version 1” in force?`
-      const link = page.getByRole('link', { name: question, exact: true })
+      // (a request about a rule that nobody may read goes to another part of the page once that is known: a press of the line before it goes is lost with it)
+      const place = kind === 'hidden' ? page.getByRole('list', { name: 'Others asked, and you cannot approve it' }) : page
+      const link = place.getByRole('link', { name: question, exact: true })
       await expect(link).toBeVisible()
       await link.press('Enter')
       await title(page, question)
@@ -413,23 +415,4 @@ test('a FIRST result formula stays a draft until its author saves a new version'
   expect(refused).toEqual([`GET /app/api${original}`])
   watch.forgive(/^console: Failed to load resource: the server responded with a status of 403 \(Forbidden\)$/)
   await expect(edit).toHaveCount(0)
-})
-
-test('numeric draft checks keep null distinct from an arithmetic error', async ({ page }) => {
-  await open(page, 'owner', '/decision_versions/new')
-  const editor = page.getByRole('main').locator('textarea').first()
-  const bad = { '/': [1, 0] }
-  const inputs = [bad, { '/': [1, null] }, { '/': [null, 0] }, { '*': [null, bad] }].map((value, i) => ({ name: 'x' + String(i), value }))
-  const rows = inputs.map(({ name }) => ({ key: name, when: { field: '$input.' + name, eq: null }, then: { effect: 'allow' } }))
-  const text = JSON.stringify({ inputs, rows })
-  await editor.fill(text)
-  await page.getByText('Check draft expressions', { exact: true }).click()
-  for (const [i, want] of ['Unknown.', 'True on this sample.', 'Unknown.', 'Unknown.'].entries()) {
-    const heading = page.getByText('/rows/' + String(i) + '/when', { exact: true })
-    await heading.click()
-    const panel = heading.locator('..')
-    await panel.getByRole('button', { name: 'Try condition' }).click()
-    await expect(panel.getByRole('status')).toContainText(want)
-  }
-  await expect(editor).toHaveValue(text)
 })

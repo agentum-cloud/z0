@@ -1846,7 +1846,7 @@ export interface components {
             /** @description a saved version; without it and without table it is the one in force */
             version_id?: string;
         };
-        /** @description effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. An effect allow says that the rules let the request through, and no more: a check of the application, a value that is taken or the scopes of a token may refuse it still. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id: the real request would be refused. A body that does not fit is a 400 invalid_body, a table that no save keeps a 422 hook_refused. */
+        /** @description effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. An effect allow says that the rules let the request through, and no more: a check of the application, a value that is taken or the scopes of a token may refuse it still. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id, and approvable and hook_set as here: the real request would be refused, unless the application itself fills in what is missing. A body that does not fit is a 400 invalid_body, a table that no save keeps a 422 hook_refused. */
         decision_evaluation: {
             /**
              * @description the request passes once others have approved it; absent too where that would tell of a field that is not shown to the caller
@@ -1857,6 +1857,8 @@ export interface components {
             effect?: "allow" | "deny";
             /** @description the fields of the record that a get by the subject shows */
             fields?: string[];
+            /** @description the fields that the table reads and the application fills in by itself at a write: the trial does not know what it would put there */
+            hook_set?: string[];
             /** @description of a refusal that no deny row made: the allow row that the request came nearest to, and the conditions of it that are not met, as JSON Pointers into the table */
             near?: {
                 failed: string[];
@@ -3615,7 +3617,7 @@ export interface components {
              * @description which failure; stable, for a client to branch on
              * @enum {string}
              */
-            code: "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "not_shown" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "action_refused" | "stale" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+            code: "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "not_shown" | "list_not_shown" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "action_refused" | "stale" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
             /** @description with the code forbidden or undetermined, when a decision table refused: the name of the decision table that refused */
             decision?: string;
             detail?: string;
@@ -3625,7 +3627,7 @@ export interface components {
                  * @description the fault of a field, or the problem code of the operation
                  * @enum {string}
                  */
-                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "unknown_operation" | "no_target" | "no_input" | "in_past" | "request_closed" | "one_vote" | "not_read" | "unknown_fact" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "not_shown" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "action_refused" | "stale" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
+                code: "required" | "wrong_type" | "unknown_field" | "too_short" | "too_long" | "not_in_enum" | "too_small" | "too_large" | "forbidden_character" | "invalid_id" | "immutable" | "generated" | "too_deep" | "unknown_operation" | "no_target" | "no_input" | "in_past" | "request_closed" | "one_vote" | "not_read" | "unknown_fact" | "no_such_path" | "method_not_allowed" | "invalid_query" | "invalid_header" | "unsupported_media" | "body_too_large" | "not_acceptable" | "invalid_body" | "invalid_record" | "invalid_batch" | "invalid_operation" | "not_found" | "forbidden" | "undetermined" | "not_shown" | "list_not_shown" | "insufficient_scope" | "precondition_failed" | "precondition_required" | "unique_conflict" | "referenced" | "in_use" | "action_refused" | "stale" | "approval_refused" | "last_owner" | "contention" | "outcome_unknown" | "timeout" | "too_many_parameters" | "key_reused" | "unauthorized" | "insufficient_user_authentication" | "invalid_host" | "invalid_origin" | "hook_refused" | "database_refused" | "internal_error" | "unknown_reference";
                 detail: string;
                 /** @description a JSON Pointer (RFC 6901) to the member at fault */
                 field?: string;
@@ -9071,7 +9073,7 @@ export interface operations {
                     "application/problem+json": components["schemas"]["problem"];
                 };
             };
-            /** @description the answer cannot be computed; or it would read what the caller may not see; or the table is not one that a save keeps */
+            /** @description the answer cannot be computed; or it would read a field that the caller is not shown; or it would read a list that the caller may not see whole; or the table is not one that a save keeps */
             422: {
                 headers: {
                     [name: string]: unknown;

@@ -109,8 +109,12 @@ func try(ctx context.Context, tx model.Tx, r model.Resource, t model.Trial) (out
 }
 
 // trialBody prepares the body of a request of op, which it changes, as the route of it does. What it says of a patch is of the members that it sends, as it is
-// said once more of the record that they leave.
+// said once more of the record that they leave. A Secret and a file that are not sent are no fault: no rule reads one, so a trial does without.
 func trialBody(r model.Resource, op model.Op, body model.Record) (named Names, err error) {
+	r.Fields = slices.Clone(r.Fields)
+	for i, f := range r.Fields {
+		r.Fields[i].Optional = f.Optional || f.Secret || f.Type == model.File
+	}
 	switch op {
 	case model.OpCreate:
 		return nil, PrepareCreate(r, body, false)

@@ -4,7 +4,7 @@
 // A rule that is tried: what was chosen and typed on its page, the body that is asked of it, and what the service says is missing. The page knows by itself nothing of
 // what a rule reads: the service lists it (`problem.errors`), and each of it is asked for then.
 import { type Control, type FieldDoc, type Hypermedia, type PermissionAnswer, type PermissionTrial, type Problem, type ValueAnswer, type WriteMethod, parseJson } from '../sdk'
-import { type Slot, read, slotOf, slotsOf } from './form'
+import { type Slot, faultOf, read, slotOf, slotsOf } from './form'
 import { displayProblem, unreachable } from './load'
 import type { Operation, ResourcePage } from './catalogue'
 import { inputsIn, isObject } from './words'
@@ -17,6 +17,8 @@ type Texts = Readonly<Record<string, string>>
 
 /** All that was chosen and typed, as texts, so that it is kept as one draft. A name that is not there was not said yet. */
 export interface Said {
+  /** The list that somebody was chosen from, by its path; empty for the one who tries it. */
+  readonly list: string
   readonly who: string
   readonly how: How
   readonly action: string
@@ -33,7 +35,23 @@ export interface Said {
   readonly inputs: Texts
 }
 
-export const beginningOf = (who: string): Said => ({ who, how: 'person', action: '', made: false, record: '', is: {}, sends: {}, facts: {}, inputs: {} })
+export const beginningOf = (who: string): Said => ({ list: '', who, how: 'person', action: '', made: false, record: '', is: {}, sends: {}, facts: {}, inputs: {} })
+
+const SIGN_IN = ['$request.amr', '$request.auth_age', '$request.scopes']
+
+/** What is chosen and typed after a choice. What was supposed of one person, of one way to come or of one record is not said of the next. */
+export function turned(said: Said, next: Partial<Said>): Said {
+  const one = { ...said, ...next }
+  const drop = [
+    ...(one.how === said.how ? [] : SIGN_IN),
+    ...(one.record === said.record && (one.made || findsNone(one.action)) === (said.made || findsNone(said.action)) ? [] : ['$request.writers']),
+  ]
+  return { ...one, facts: one.who === said.who ? Object.fromEntries(Object.entries(one.facts).filter(([name]) => !drop.includes(name))) : {} }
+}
+
+/** What was kept, on the record that the address names: that one is there, whatever was tried before. */
+export const onRecord = (kept: Said, record: string): Said =>
+  record === '' ? kept : turned(kept, { made: false, record, ...(kept.action === 'create' || findsNone(kept.action) ? { action: '', sends: {} } : {}) })
 
 /** The table that is tried: the one in force, a saved version, or one that is not saved. */
 export type Table = { readonly version_id?: string } | { readonly table: Readonly<Record<string, unknown>> }
@@ -42,8 +60,10 @@ export type Table = { readonly version_id?: string } | { readonly table: Readonl
 export interface Asks {
   readonly facts: readonly string[]
   readonly record: readonly string[]
+  /** Fields that the request needs and nobody has filled in yet. */
+  readonly sends: readonly string[]
 }
-export const NO_ASKS: Asks = { facts: [], record: [] }
+export const NO_ASKS: Asks = { facts: [], record: [], sends: [] }
 
 export type Outcome =
   | { readonly state: 'said'; readonly answer: PermissionAnswer | ValueAnswer }
@@ -53,6 +73,8 @@ export type Outcome =
 export interface Tried {
   readonly asks: Asks
   readonly outcome: Outcome
+  /** The fields of the stored record that were looked at. */
+  readonly reads?: readonly string[]
 }
 
 // ---- Who it is
@@ -109,12 +131,16 @@ export const questionsIn = ({ facts }: Asks): readonly string[] => facts.filter(
 const STAMPS: Readonly<Record<string, FieldDoc>> = Object.fromEntries((['created_at', 'updated_at', 'deleted_at'] as const).map((name) => [name, { name, type: 'time' }]))
 /** Who made a record that is made up, or changed it last: the one who is tried, or somebody else. */
 export const MAKERS: ReadonlySet<string> = new Set(['created_by', 'updated_by'])
+/** How its maker came to the app: one question for the two fields that say it. */
+export const CAME = 'created_kind'
 /** The stamps that nobody has to be asked for. */
-const STAMPED: Readonly<Record<string, unknown>> = { version: 1, created_kind: 'person', created_via: null, deleted_at: null, deleted_by: null }
+const STAMPED: Readonly<Record<string, unknown>> = { version: 1, deleted_at: null, deleted_by: null }
 
 /** The input of a field of the record that is made up; undefined of what is not asked. */
 export function slotFor(name: string, fields: readonly FieldDoc[]): Slot | undefined {
   if (name === 'id' || Object.hasOwn(STAMPED, name)) return undefined
+  if (name === 'created_via') return slotFor(CAME, fields)
+  if (name === CAME) return slotOf({ name, type: 'string', options: HOWS })
   const field = fields.find((one) => one.name === name) ?? STAMPS[name] ?? { name, type: 'string' }
   return slotOf({ ...field, readOnly: false })
 }
@@ -130,24 +156,33 @@ const SOME_ID = '00000000-0000-4000-8000-000000000001'
 function madeOf(name: string, said: Said, fields: readonly FieldDoc[]): unknown {
   if (name === 'id') return SOME_ID
   if (Object.hasOwn(STAMPED, name)) return STAMPED[name]
-  const held = said.is[name]
+  const held = said.is[name === 'created_via' ? CAME : name]
   if (held === undefined) return undefined
+  if (name === 'created_via') return held === 'agent' ? 'an-assistant' : null
   if (held === '') return null
   if (MAKERS.has(name)) return held === 'yes' ? said.who : SOMEBODY
   const slot = slotFor(name, fields)
   return slot === undefined ? undefined : valueOf(slot, held)
 }
 
-/** The fields that an action sends, but a secret and a file. */
+const operationOf = (page: ResourcePage, action: string): Operation | undefined => [...page.operations.values()].find(({ name }) => name === action)
+const isKeptOut = ({ writeOnly, type }: FieldDoc): boolean => writeOnly === true || type === 'file'
+
+/** What the request needs and a trial does without: a secret and a file, which no rule reads. */
+export const goesWithout = (page: ResourcePage, action: string): readonly FieldDoc[] =>
+  action === 'update' || action === 'patch' ? [] : (operationOf(page, action)?.fields ?? []).filter((field) => field.required === true && isKeptOut(field))
+
+/** The fields that an action sends, but a secret and a file. An `update` sends also those that it may not change. */
 export function sendsOf(page: ResourcePage, action: string): readonly Slot[] {
-  const one: Operation | undefined = [...page.operations.values()].find(({ name }) => name === action)
+  const one = operationOf(page, action)
   const how = action === 'create' || action === 'patch' || action === 'update' ? action : 'action'
   if (one === undefined || ['get', 'list', 'delete', 'restore', 'erase'].includes(action)) return []
-  return slotsOf(how, one.fields).filter(({ field, kind, why }) => why === undefined && field.writeOnly !== true && kind !== 'file')
+  const fields = action === 'update' ? one.fields.map((field) => ({ ...field, immutable: false, strict: false })) : one.fields
+  return slotsOf(how, fields).filter(({ field, why }) => why === undefined && !isKeptOut(field))
 }
 
 /** What is wrong with a text that is typed; undefined when nothing is. */
-export const wrongIn = (slot: Slot, held: string | undefined): string | undefined => (held === undefined || held === '' ? undefined : read(slot, held).fault)
+export const wrongIn = (slot: Slot, held: string | undefined): string | undefined => (held === undefined || held === '' ? undefined : faultOf(slot, held, undefined))
 
 /** The actions that can be tried, in the order in which a person thinks of them: the steps of the application first. */
 export const actionsIn = ({ ruled }: ResourcePage): readonly string[] => [...ruled.steps.map(({ name }) => name), ...['get', 'create', 'patch', 'update', 'delete', 'restore', 'erase'].filter((name) => ruled.has.has(name))]
@@ -174,11 +209,17 @@ function bodyOf(table: Table, said: Said, me: string, asks: Asks, slots: readonl
   return { ...table, action: said.action, ...on, ...(takes ? { new: sends } : {}), ...(own ? {} : { facts }) } as PermissionTrial
 }
 
+/** An input as `evaluate` takes it: a decimal is a number there, with every digit that was typed. */
+const inputOf = (field: FieldDoc, held: string): unknown => {
+  const value = valueOf(slotOf(field), held)
+  return field.type === 'decimal' && typeof value === 'string' ? parseJson(value) : value
+}
+
 /** The body of a table of values: each input that it has with a type, and that was typed. */
 function valuesOf(table: Table, holds: unknown, said: Said, me: string, asks: Asks) {
   const own = said.who === me && said.how === 'person' && asks.facts.length === 0
   const facts = Object.fromEntries(['$actor.id', ...asks.facts].map((name) => [name, factOf(name, said)]))
-  const inputs = Object.fromEntries(givenIn(holds).map(({ field }) => [field.name, said.inputs[field.name] === undefined ? undefined : valueOf(slotOf(field), said.inputs[field.name] ?? '')] as const))
+  const inputs = Object.fromEntries(givenIn(holds).map(({ field }) => [field.name, said.inputs[field.name] === undefined ? undefined : inputOf(field, said.inputs[field.name] ?? '')] as const))
   if ([...(own ? [] : Object.values(facts)), ...Object.values(inputs)].includes(undefined)) return undefined
   return { ...table, inputs, ...(own ? {} : { facts }) }
 }
@@ -191,8 +232,17 @@ export const givenIn = (table: unknown): readonly Slot[] =>
 function missingIn({ code, errors = [] }: Problem, before: Asks): Asks | undefined {
   if (code !== 'invalid_body') return undefined
   const at = (root: string) => errors.flatMap(({ code: fault, field = '' }) => (fault === 'required' && field.startsWith(root) ? [field.slice(root.length)] : []))
-  const next = { facts: [...new Set([...before.facts, ...at('/facts/')])], record: [...new Set([...before.record, ...at('/record/')])] }
+  const next = { ...before, facts: [...new Set([...before.facts, ...at('/facts/')])], record: [...new Set([...before.record, ...at('/record/')])] }
   return next.facts.length + next.record.length > before.facts.length + before.record.length ? next : undefined
+}
+
+/** The fields that the body leaves out and the request needs, when that is all that is wrong with it. */
+const openIn = ({ errors = [] }: Problem): readonly string[] => (errors.every(({ code, field = '' }) => code === 'required' && field.startsWith('/new/')) ? errors.map(({ field = '' }) => field.slice('/new/'.length)) : [])
+
+/** The fields of the stored record that the table reads or the request sets: the service lists them of a record that is made up and has none. */
+async function readsOf(hm: Hypermedia, control: Control<WriteMethod>, body: PermissionTrial, signal: AbortSignal): Promise<readonly string[]> {
+  const answer = await hm.evaluate?.(control, { ...Object.fromEntries(Object.entries(body).filter(([name]) => name !== 'record_id')), record: {} } as PermissionTrial, { signal })
+  return answer === undefined || answer.ok ? [] : (missingIn(answer.problem, NO_ASKS)?.record ?? [])
 }
 
 /** More would be a service that asks for what it was told. */
@@ -217,8 +267,10 @@ export async function tryOut(hm: Hypermedia, control: Control<WriteMethod>, { ta
       const ofRequest = values === undefined ? bodyOf(table, said, me, asks, slots, fields) : undefined
       if (hm.evaluate === undefined || (ofValues === undefined && ofRequest === undefined)) return { asks, outcome: { state: 'asks' } }
       const answer = ofRequest !== undefined ? await hm.evaluate(control, ofRequest, { signal }) : await hm.evaluate(control, ofValues ?? {}, { signal })
-      if (answer.ok) return { asks, outcome: { state: 'said', answer: answer.data } }
+      if (answer.ok) return { asks, outcome: { state: 'said', answer: answer.data }, ...(ofRequest?.record_id === undefined ? {} : { reads: await readsOf(hm, control, ofRequest, signal) }) }
       const next = missingIn(answer.problem, asks)
+      const open = openIn(answer.problem)
+      if (open.length > 0) return { asks: { ...asks, sends: open }, outcome: { state: 'asks' } }
       if (next === undefined) return { asks, outcome: { state: 'refused', problem: displayProblem(answer) } }
       asks = next
     }
@@ -241,6 +293,6 @@ export function saidIn(text: string): Said | undefined {
   } catch {
     return undefined
   }
-  if (!isObject(value) || textIn(value, 'who') === '') return undefined
-  return { who: textIn(value, 'who'), how: HOWS.find((one) => one === value['how']) ?? 'person', action: textIn(value, 'action'), made: value['made'] === true, record: textIn(value, 'record'), is: texts(value['is']), sends: texts(value['sends']), facts: texts(value['facts']), inputs: texts(value['inputs']) }
+  if (!isObject(value)) return undefined
+  return { list: textIn(value, 'list'), who: textIn(value, 'who'), how: HOWS.find((one) => one === value['how']) ?? 'person', action: textIn(value, 'action'), made: value['made'] === true, record: textIn(value, 'record'), is: texts(value['is']), sends: texts(value['sends']), facts: texts(value['facts']), inputs: texts(value['inputs']) }
 }

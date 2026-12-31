@@ -310,9 +310,14 @@ Choose a line, then press a value in it: a number, a text, one of a closed list,
 **A rule is tried as somebody else.** "Try it as…" stands on the page of a rule, on that of a version and where a rule is changed, and "Try as…" on a record, for whoever may [`evaluate`](policy-reference.md#trying-a-table-evaluate). Nothing is written.
 
 - On the left you say who asks, whether in person, through an AI or a program, what they do, and with which record: one that is there, or one that you make up. The page asks for what the rule reads, and for nothing else.
-- **What the app does not know it asks**: "Suppose that Bob is an owner of the app?" begins without an answer.
-- On the right stand the rule in force and your change side by side: allowed, refused, waiting for the approval of others, or not to be told, because the real request would be refused. Each names the line that decides, and what of the nearest line is not so.
-- Where a condition reads what you may not see, the page says which, and offers to make a record up. Where a line counts records, that one is not among them.
+- **What the app does not know it asks**: "Suppose that Bob is an owner of the app?" begins without an answer, and begins again with another person.
+- On the right stand the rule in force and your change side by side: allowed, refused, waiting for the approval of others, or not to be told, because the real request would be refused unless the app itself fills in what is missing.
+  Each names the line that decides, and what of the nearest line is not so.
+- **"Not possible now"** is a step that does not begin from the state of the record, whatever the rules say. What they would say stands under it.
+- Under a stored record stand the fields that were looked at, as far as you may see them.
+- Where a condition reads a field that you may not see, the page says which, and offers to make a record up. Where a line counts records, that one is not among them. Of a list that you may not see whole nobody can tell you anything, and the page says that.
+- What no rule reads is not asked for: a secret and a file. The page says that the request needs them too.
+- When somebody puts another version in force meanwhile, the page reads the rule again and says so.
 - "Allowed" says that the rules allow it. A check of the app, a value that is taken or what a sign-in may be used for can still refuse it.
 - "Back" leads to the line that was open, with your change as it was. What you typed to try it stays in the tab too.
 

@@ -62,7 +62,8 @@ func (j *Judge) Read() model.ReadOp {
 		panic(err) // embedded
 	}
 	return model.ReadOp{Name: "evaluate", Summary: "Compute a decision table and write nothing", Comment: docs.Comment, Body: docs.Body, Answer: docs.Answer, Schemas: docs.Schemas,
-		Outcomes: []model.Outcome{{Status: 422, Text: "it would read what the caller may not see", Code: model.CodeNotShown}, {Status: 422, Text: "the table is not one that a save keeps", Code: model.CodeHookRefused}},
+		Outcomes: []model.Outcome{{Status: 422, Text: "it would read a field that the caller is not shown", Code: model.CodeNotShown},
+			{Status: 422, Text: "it would read a list that the caller may not see whole", Code: model.CodeListNotShown}, {Status: 422, Text: "the table is not one that a save keeps", Code: model.CodeHookRefused}},
 		Run: func(ctx context.Context, rd model.Reader, req model.Request, ask model.Asks, dec, raw model.Record) (model.Record, error) {
 			body, err := evaluateBody(raw)
 			if err != nil {
@@ -138,6 +139,8 @@ type evaluation struct {
 	subject model.Request // who asks, as the body says it, else the caller
 	cr      Credential
 	found   model.Record // the record that the request finds, once it was read
+	missing error        // who is tried is nobody that the caller may see ([evaluation.person])
+	hookSet []string     // the fields that the rows read and the Hook of the application fills in at a write
 	unvoted bool         // a count of votes compares them with a field that is not shown to the caller: whether others could approve is not said
 }
 
@@ -173,6 +176,9 @@ func (j *Judge) evaluate(ctx context.Context, rd model.Reader, req model.Request
 	}
 	e.p.hand = true
 	if err := e.who(); err != nil {
+		return nil, err
+	}
+	if e.missing, err = e.person(); err != nil {
 		return nil, err
 	}
 	e.uncited()
@@ -383,7 +389,7 @@ func sentAs(kind string) string {
 }
 
 // undetermined answers that the row cannot be computed; why, when it is known, is what is missing.
-func (e *evaluation) undetermined(row model.RowName, why string) error {
+func (e *evaluation) undetermined(row model.RowName, why string) *model.Answer {
 	slog.WarnContext(e.ctx, "evaluate: undetermined", "decision", e.decision, "row", row.Key, "version_id", e.vid)
 	return &model.Answer{Status: http.StatusUnprocessableEntity, Code: model.CodeUndetermined, Detail: "the table cannot be computed" + why,
 		Members: e.named(map[string]any{"decision": e.decision}, row)}
@@ -397,6 +403,9 @@ func (e *evaluation) named(b map[string]any, row model.RowName) map[string]any {
 	}
 	if e.vid != "" {
 		b["version_id"] = e.vid
+	}
+	if len(e.hookSet) > 0 {
+		b["hook_set"] = e.hookSet
 	}
 	return b
 }
@@ -632,7 +641,7 @@ func (e *evaluation) whole(rows []int, sets []string) error {
 				faults = append(faults, model.FieldError{Field: at, Code: model.CodeNotRead, Detail: fmt.Sprintf(`facts/%s: nothing here reads it: this table reads {"facts": %s}`, f.name, example(read))})
 			}
 		}
-	} else if e.resource != "" && read["$request.writers"] && e.body.Action != string(model.OpCreate) { // no get shows who wrote a record
+	} else if e.resource != "" && read["$request.writers"] && e.body.Action != string(model.OpCreate) && e.body.Action != string(model.OpGet) { // no get shows who wrote a record, and to these two it is NULL
 		faults = append(faults, model.FieldError{Field: "/facts/$request.writers", Code: model.CodeRequired,
 			Detail: fmt.Sprintf(`facts/$request.writers: who wrote the record is shown to nobody, so say it: {"facts": %s}`, example(read))})
 	}
@@ -710,9 +719,9 @@ func (e *evaluation) shown(rows []int, sets []string) error {
 				return err
 			}
 			if ok {
-				return e.hides(r.at, "a condition of this table reads a field that the application does not show you on every record: give a sample, a record that you make up (record)")
+				return e.hides(r.at, model.CodeNotShown, "a condition of this table reads a field that the application does not show you on every record: give a sample, a record that you make up (record)")
 			}
-			return e.hides(r.at, "a condition of this table reads a list of records that you may not see whole, so nobody can tell you what it says: a sample does not help")
+			return e.hides(r.at, model.CodeListNotShown, "a condition of this table reads a list of records that you may not see whole, so nobody can tell you what it says: a sample does not help")
 		}
 	}
 	if w.made {
@@ -740,7 +749,7 @@ func (e *evaluation) shown(rows []int, sets []string) error {
 			if _, sent := e.body.New[f]; sent {
 				at += "/" + f
 			}
-			return e.hides(at, "the request sets a field that the application does not show you on every record, and whether it changes would tell what is in it: give a sample, a record that you make up (record)")
+			return e.hides(at, model.CodeNotShown, "the request sets a field that the application does not show you on every record, and whether it changes would tell what is in it: give a sample, a record that you make up (record)")
 		}
 	}
 	return nil
@@ -755,15 +764,16 @@ func (e *evaluation) only(rows []int) {
 		for k, i := range rows {
 			some.rows[k] = p.rows[i]
 		}
-		some.cited.reads = citations(some.rows).reads
 		return &some
 	}
 	e.p, e.written = of(e.p), of(e.written)
+	reads := citations(e.written.rows).reads // (of the table as it is written: where no vote is cited, the inputs that count them are blank in e.p)
+	e.p.cited.reads, e.written.cited.reads = reads, reads
 }
 
 // hides is the refusal of a trial that would read what the caller may not: at is the condition in the table, or the member of the body.
-func (e *evaluation) hides(at, detail string) error {
-	return &model.Answer{Status: http.StatusUnprocessableEntity, Code: model.CodeNotShown, Detail: detail, Members: map[string]any{"field": at}}
+func (e *evaluation) hides(at, code, detail string) error {
+	return &model.Answer{Status: http.StatusUnprocessableEntity, Code: code, Detail: detail, Members: map[string]any{"field": at}}
 }
 
 // untold is err, a refusal that says what the table reads, as whoever may not read the table is told of it: that it cannot be computed for them, and not why.
@@ -775,11 +785,11 @@ func (e *evaluation) untold(err error) error {
 }
 
 // person says the caller sees who is tried on a stored record: themselves, nobody, or somebody whose own record, in a resource whose records act, a get of theirs
-// shows. A hidden one and one there is not answer alike.
-func (e *evaluation) person() error {
+// shows. A hidden one and one there is not answer alike. Of one who is there the id is that of their record, however it was typed.
+func (e *evaluation) person() (missing, err error) {
 	id := e.subject.Actor
-	if e.body.Facts == nil || e.body.RecordID == "" || id == "" || id == e.req.Actor {
-		return nil
+	if e.body.Facts == nil || id == "" || id == e.req.Actor || e.ask.Get == nil { // (a test's: nobody's rules)
+		return nil, nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(e.j.cat.Resources)) {
 		if !e.j.cat.Resources[name].Actor {
@@ -787,14 +797,18 @@ func (e *evaluation) person() error {
 		}
 		rec, found, err := e.ask.Get(name, id)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if found && model.IsLive(rec) {
-			return nil
+			e.subject.Actor = versionlife.Str(rec, "id")
+			return nil, nil
 		}
 	}
+	if e.body.RecordID == "" {
+		return nil, nil
+	}
 	return &model.Answer{Status: http.StatusNotFound, Code: model.CodeNotFound, Members: map[string]any{"field": "/facts/$actor.id"},
-		Detail: "facts/$actor.id: nobody that you may see has this id: try it on a record that you make up (record)"}
+		Detail: "facts/$actor.id: nobody that you may see has this id: try it on a record that you make up (record)"}, nil
 }
 
 // record is the record that the request finds: the one made up, or the stored one that a get of the caller shows, with nothing in it that the application does not show them on
@@ -840,7 +854,7 @@ func (e *evaluation) permission() (model.Record, error) {
 	as := func(q model.Request) model.Request { // the request as the subject makes it
 		s := e.subject
 		q.Actor, q.Via, q.Kind, q.Anonymous, q.Handler, q.Approval, q.At, q.ID = s.Actor, s.Via, s.Kind, s.Anonymous, s.Handler, s.Approval, s.At, s.ID
-		if b.Facts != nil {
+		if b.Facts != nil && q.Old != nil { // NULL at a create, a get and a list, as in the request itself
 			q.Writers = s.Writers
 		}
 		return q
@@ -871,8 +885,16 @@ func (e *evaluation) permission() (model.Record, error) {
 			if err := e.untold(e.shown(rows, sets)); err != nil {
 				return err
 			}
+			if e.read && !slices.Contains([]model.Op{model.OpGet, model.OpDelete, model.OpRestore, model.OpErase}, model.Op(b.Action)) {
+				_, fields := e.reads(rows)
+				for _, f := range res.Fields {
+					if f.HookSet && fields[f.Name] {
+						e.hookSet = append(e.hookSet, f.Name)
+					}
+				}
+			}
 			e.only(rows)
-			return e.person()
+			return e.missing
 		},
 		Record: e.record}
 	switch op := model.Op(b.Action); op {
@@ -893,7 +915,11 @@ func (e *evaluation) permission() (model.Record, error) {
 			row = model.RowName{Key: why.Row, Title: why.RowTitle}
 		}
 		if ref.Cause != nil || why != nil && why.Code == model.CodeUndetermined {
-			return nil, e.undetermined(row, "")
+			no := e.undetermined(row, "")
+			if ref.Approvable {
+				no.Members["approvable"] = true
+			}
+			return nil, no
 		}
 		if why != nil && why.Near != nil && e.read {
 			ans["near"] = why.Near.Members()

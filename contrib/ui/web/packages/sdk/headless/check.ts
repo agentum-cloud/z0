@@ -12,7 +12,7 @@ import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { type Doc, type Failure, type Result, ForeignHrefError } from '@agentum-cloud/z0-sdk'
-import { type Order, change, connect, connectBrowser, explain, line, orderLines, orderNumber, wouldDo } from './client.js'
+import { type Order, change, connect, connectBrowser, explain, line, orderLines, orderNumber, wouldApprove, wouldDo } from './client.js'
 
 interface Exchange {
   readonly request: { readonly method: string; readonly path: string; readonly headers: Record<string, string>; readonly body?: unknown }
@@ -119,6 +119,23 @@ test('a batch is asked for with nothing kept, and a refusal names the operation 
   assert.deepEqual(await wouldDo(denied.z0, operations), ['operation 0, forbidden'])
   // the batch may have been done: this is no answer to a dry run, and is never told as one with nothing wrong
   await assert.rejects(wouldDo(asking(200, { results: [{ op: 'create', status: 201 }] }).z0, operations), /unreadable/)
+})
+
+test('a rule is tried as somebody else, and what is missing is named', async () => {
+  const rule = '/decisions/00000000-0000-4000-8000-000000000001'
+  const sent: unknown[] = []
+  const asking = (status: number, answer: object) => connect('https://orders.test/api', TOKEN, async (input) => {
+    assert.ok(input instanceof Request)
+    if (input.method === 'GET') return new Response(JSON.stringify({ _links: {}, _controls: { evaluate: { method: 'POST', href: `${rule}/evaluate`, type: 'application/json' } } }), { headers: { 'Content-Type': 'application/vnd.z0+json' } })
+    sent.push(await input.json())
+    return new Response(JSON.stringify(answer), { status, headers: { 'Content-Type': status === 200 ? 'application/json' : 'application/problem+json' } })
+  }).z0
+  const table = { rows: [] }
+  assert.equal(await wouldApprove(asking(200, { effect: 'deny', row: 'default', fields: [] }), rule, table, 'i1', 'bob'), 'deny: default')
+  assert.deepEqual(sent, [{ table, action: 'approve', record_id: 'i1', facts: { '$actor.id': 'bob', '$actor.owner': false, '$request.kind': 'person' } }])
+  assert.equal(await wouldApprove(asking(422, { status: 422, title: 'Refused', code: 'not_shown', detail: 'd', field: '/rows/0/when' }), rule, table, 'i1', 'bob'), 'not_shown /rows/0/when')
+  const missing = { status: 400, title: 'Bad Request', code: 'invalid_body', detail: 'd', errors: [{ field: '/facts/$request.token', code: 'required', detail: 'd' }] }
+  assert.equal(await wouldApprove(asking(400, missing), rule, table, 'i1', 'bob'), 'invalid_body /facts/$request.token')
 })
 
 test('a stale version is a conflict', async () => {

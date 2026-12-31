@@ -12,14 +12,14 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - A table whose input reads other records for each record judged, with no index for it, is refused where the read stands inside an operation too, as `100 - sum(...)`. It was saved before. The refusal names the index to declare.
 
 - `POST /decisions/{id}/evaluate` asks one question in one way: what the rows say of a request, judged as the request is. `old` is gone. `record` and `record_id` are the record **before** the request, and `new` is its body, which a create, an `update`, a `patch` and an action with an input have to say. The inputs of a permission table are computed and no longer given.
-  A fact that nothing reads for the action is a 400, as one that is missing is. A permission table that reads what the caller may not see, on every record and by the rules in force, answers 422 `not_shown`; it answered before. A table that reads `$request.writers` asks for it.
+  A fact that nothing reads for the action is a 400, as one that is missing is. A permission table that reads what the caller may not see, on every record and by the rules in force, answers 422 `not_shown`, and `list_not_shown` for a list that they may not see whole; it answered before. A table that reads `$request.writers` asks for it.
 - A saved version of a value table, and one that is asked for somebody else, computes its inputs from the records, and only where the caller could list them. Give the inputs that have a type alone.
 - The step `evaluate_decision` of a flow says in `new` what an `update`, a `patch` or an action with an input would send. A save without it is refused.
 - `@agentum-cloud/z0-sdk`: `inspectCondition` takes a guard of a flow alone, with no `inputs`. A rule is tried with `evaluate`.
 
 ### Added
 
-- A rule is tried as somebody else before it is in force: `evaluate` takes a `table` that is not saved, a record that is made up, and `facts` with the version in force too. It answers `near`, `approvable`, `state` and `fields` beside the row, and a 400 lists all that is missing.
+- A rule is tried as somebody else before it is in force: `evaluate` takes a `table` that is not saved, a record that is made up, and `facts` with the version in force too. It answers `near`, `approvable`, `state`, `hook_set` and `fields` beside the row, and a 400 lists all that is missing.
 - z0 UI: "Try it as…" on a rule, on a version and where a rule is changed, and "Try as…" on a record. The rule in force and the change stand side by side, with the line that decides and what is not met.
 - `@agentum-cloud/z0-sdk`: `evaluate` is typed for a permission table and for a value table. `Problem` has `near`, `version_id` and `field`.
 - A save warns of an allow row that opens nothing. A version shows whose answers may change, by action and field.
@@ -43,6 +43,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - A read inside an operation of an input is checked for its index and for empty fields as one that stands alone, and the fault points to it.
 - The JSON schemas describe the functions, flow references and input kinds accepted at save.
+- A write that a rule refused could answer 500 in place of the 403, where the rule asks for an approval and nests its conditions deeply. Nothing was written, and nobody was let through.
 
 ## v0.14.1 - 2026-12-31
 

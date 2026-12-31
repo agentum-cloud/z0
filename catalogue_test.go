@@ -1158,8 +1158,8 @@ func TestOperationsListsTheCatalogueOfPurchase(t *testing.T) {
 			t.Errorf("%s: %v lists a code that does not hold for a purchase", id, e)
 		}
 	}
-	for _, o := range ops { // a purchase has no Hook; core's decision resources have the judge's, so their rows and the batch list it
-		if slices.Contains(o.Errors, "hook_refused") != (o.ID == "batch" || coreResource(o.Resource) && o.Effect != EffectRead && o.Name != "erase") { // an erase runs no Hook
+	for _, o := range ops { // a purchase has no Hook; core's decision resources have the judge's, so their rows and the batch list it, and so does evaluate, which checks a table that is not saved as a save does
+		if slices.Contains(o.Errors, "hook_refused") != (o.ID == "batch" || o.ID == "evaluate_decision" || coreResource(o.Resource) && o.Effect != EffectRead && o.Name != "erase") { // an erase runs no Hook
 			t.Errorf("%s: %v, and only core's decision resources declare a Hook", o.ID, o.Errors)
 		}
 	}

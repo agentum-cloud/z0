@@ -260,16 +260,21 @@ Bob, who is no owner, approves an invoice of 150, by a rule that is not saved ye
 | `effect` | `allow` or `deny` |
 | `row`, `row_title` | the key of the row that decided, or `default`, and its title |
 | `version_id` | absent for a `table` |
-| `near` | of a refusal that no deny row made, the allow row nearest and which of its conditions are not met, as [the 403 has it](#which-condition-to-repair-near) |
+| `near` | of a refusal that no deny row made, the allow row nearest and which of its conditions are not met, as [the 403 has it](#which-condition-to-repair-near), but judged on every condition |
 | `approvable` | `true` where the request passes once others have approved it ([approvals](#approvals)); absent where it does not, and where the votes are compared with a field that you may not see |
 | `state` | the record is in a state that the action does not start from: `{"field", "value", "from"}` |
+| `hook_set` | the fields that the rows read and that the application fills in by itself at a write ([`HookSet()`](schema.md#a-field-that-the-hook-sets)): the trial does not know what it would put there |
 | `fields` | the fields of the record that a get by the same subject shows |
 
-A value table answers `outputs` in the place of `effect` and what follows it. A table that cannot be computed is 422 `undetermined`: the real request would be refused.
+A value table answers `outputs` in the place of `effect` and what follows it. A table that cannot be computed is 422 `undetermined`: the real request would be refused, unless the application itself fills in what is missing.
+It has `approvable` and `hook_set` where they hold, and no `state`.
+
+The 403 names in `near` only the conditions that its reader may be told of. The trial reads nothing else than you could, so it judges each of them, and may name another row or more conditions than the 403 of the same request.
 
 `allow` says that the rows let the request through, and no more. A Hook, a value that is taken, the scopes of a token or an action that a module keeps for itself may refuse it still, and the record may be another by then.
 
 - **`new` is the body that the request sends,** and is checked as that is. A create, an `update`, a `patch` and an action with an input take one, `{}` too; without it the answer is 400. An `update` empties what it leaves out, but a Secret; a `patch` keeps it.
+  No row reads a Secret or a file, so a trial does without one that the request needs. Send none.
 - **A record that you make up** has each field that the table reads or the request sets, `null` where it is empty. A decimal is a number or a text: 80 or `"80.00"`. It is not among the records that a rule counts.
 - **`facts` are who asks**, in place of you: `$actor.id` (`null` for nobody), `$actor.owner`, `$actor.via`,
   `$request.kind`, `$request.token`, `$request.scopes`, `$request.amr`, `$request.auth_age` (seconds), `$request.anonymous`, `$request.handler`, `$request.approval_request` and `$request.writers`.
@@ -281,8 +286,10 @@ A value table answers `outputs` in the place of `effect` and what follows it. A 
 
 - **The eyes are yours.** What the table reads of a stored record has to be a field that your own get shows you on every record, by the rules in force and with your token, and what it counts a list that you could make.
 
-  Else nothing is computed: 422 `not_shown`, whose `field` is the condition in the table (`/rows/0/when/all/2`) or the member of the body. It is said before any record is read. Try it on a record that you make up. A list that you may not see is not helped by that.
+  Else nothing is computed: 422 `not_shown`, whose `field` is the condition in the table (`/rows/0/when/all/2`) or the member of the body. It is said before any record is read. Try it on a record that you make up.
+  For a list that you may not see whole the code is `list_not_shown`: no record helps, and nobody can tell you what the table says.
 - **Somebody else is tried on a stored record** by whoever may get their own record: a user, a key, a flow. One who is hidden and one who is not there are the same 404. Somebody who signs in elsewhere and has no record here is tried on a record that you make up.
+- **A `restore` or an `erase`** finds a deleted record. On one that is live the trial is a 404, though a real `restore` of it answers 200 and changes nothing.
 - **Whoever may not read a rule may not try it.** A `version_id` whose `table` your read does not show ([the fields a read shows](#the-fields-a-read-shows)) is a 403, and one you may not get at all a 404. A `table` is for whoever may save a version of this rule, and its faults are those of the save, under `/table`.
   The version in force that you may not read answers you about your own request on a stored record, as the request itself does, with no `near`.
   Where it would read what you may not see, or who wrote the record, that answer is `undetermined`, and does not say why.

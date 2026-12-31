@@ -12,7 +12,9 @@ import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fix
 import { App } from './app'
 import type { UIConfig } from './config'
 import { dropDraftForGood, dropDraftOfOthers, ruleDraftOf, trialOf } from './logic/drafts'
-import { parseJson } from './sdk'
+import { slotOf } from './logic/form'
+import { type Said, beginningOf, onRecord, saidIn, turned, wrongIn } from './logic/trial'
+import { canonicalJson, parseJson } from './sdk'
 
 type Json = Readonly<Record<string, unknown>>
 const uuid = (n: number) => `${String(n).padStart(8, '0')}-0000-4000-8000-000000000000`
@@ -63,7 +65,7 @@ function world(answers: (a: Asked) => Answer | Promise<Answer> | undefined = () 
     if (given !== undefined) return given
     const document = (one: Json) => ({ body: { _links: { self: { href: a.path } }, _fields: [], _controls: {}, ...one } })
     if (a.path === `/decisions/${RULE}/evaluate`) return judged(bodyOf(a), 150)
-    if (a.path === `/decisions/${PRICES}/evaluate`) return { body: { outputs: { level: Number((bodyOf(a)['inputs'] as Json)['n']) > 5 ? 'high' : 'low' }, row: 'many', version_id: OF_PRICES } }
+    if (a.path === `/decisions/${PRICES}/evaluate`) return { body: { outputs: { level: Number((bodyOf(a)['inputs'] as Json)['n']) > 5 ? 'high' : 'low', asks: true }, row: 'many', version_id: OF_PRICES } }
     const rules = [rule(RULE, FIRST), rule(PRICES, OF_PRICES, { resource: '', name: 'prices' })]
     const versions = [version(FIRST, RULE, table(100)), version(OF_PRICES, PRICES, VALUES)]
     const record = [...rules, ...versions].find((one) => a.path === `/decisions/${one.id}` || a.path === `/decision_versions/${one.id}`)
@@ -88,7 +90,8 @@ function world(answers: (a: Asked) => Answer | Promise<Answer> | undefined = () 
         return problemOf(404, 'Not Found', 'no such record', 'not_found')
     }
   })
-  return { transport, tried: () => asked.filter(({ path }) => path.endsWith('/evaluate')).map(bodyOf) }
+  // (but for the question what the lines read of a stored record, which is asked beside an answer)
+  return { transport, tried: () => asked.filter(({ path }) => path.endsWith('/evaluate')).map(bodyOf).filter(({ record }) => record === undefined || Object.keys(record as Json).length > 0) }
 }
 
 const show = (of: ReturnType<typeof world>, path: string) => {
@@ -181,9 +184,22 @@ it('says what a condition reads that this person may not see, and offers to make
   expect(hidden.textContent).toMatch(/This reads something that you may not see.*amount is 100 or less/i)
   fireEvent.click(within(hidden).getByRole('button', { name: 'Make a record up' }))
   await waitFor(() => { expect(screen.getByRole('button', { name: 'One that I make up' }).getAttribute('aria-pressed')).toBe('true') })
+  expect(document.activeElement).toBe(screen.getByRole('button', { name: 'One that I make up' })) // (the button that was pressed is gone)
   expect((await answer({ body: { effect: 'deny', row: 'small', approvable: true, fields: [], version_id: FIRST } })).textContent).toContain('Waits for the approval of others')
-  expect((await answer(refusal(422, 'undetermined', { row: 'small', version_id: FIRST }))).textContent).toContain('It cannot be told: the real request would be refused')
-  expect((await answer({ body: { effect: 'allow', row: 'small', state: { field: 'status', value: 'approved', from: ['draft'] }, fields: [], version_id: FIRST } })).textContent).toContain('Status is Approved, and this step begins from: Draft.')
+  expect((await answer(refusal(422, 'undetermined', { row: 'small', version_id: FIRST }))).textContent).toContain('It cannot be told: the real request would be refused, unless the app itself fills in what is missing')
+  // what waits is said where the table has no number of the votes; and what the app fills in by itself is named
+  const unsure = await answer(refusal(422, 'undetermined', { row: 'small', version_id: FIRST, approvable: true, hook_set: ['number'] }))
+  expect(unsure.textContent).toContain('Waits for the approval of others')
+  expect(unsure.textContent).toContain('The lines read what the app fills in by itself: Number.')
+  // the head says what the request would get, and what the rules say stands under it
+  const stuck = await answer({ body: { effect: 'allow', row: 'small', row_title: 'Small bills', state: { field: 'status', value: 'approved', from: ['draft'] }, fields: [], version_id: FIRST } })
+  expect(stuck.textContent).toMatch(/Not possible now.*Status is Approved, and this step begins from: Draft\..*The rules would let you do it\. By the line Small bills/)
+  expect(stuck.textContent).not.toContain('Allowed')
+  expect(said().textContent).not.toContain('A check of the app itself')
+  const list = await answer(refusal(422, 'list_not_shown', { field: '/rows/0/when/all/2' }))
+  expect(list.textContent).toMatch(/Nobody can tell you this.*amount is 100 or less.*It reads a list that you may not see whole/i)
+  expect(within(list).queryByRole('button')).toBeNull()
+  expect((await answer(refusal(422, 'not_shown', { field: '/new' }))).textContent).toContain('The request leaves a field out that you may not see.')
   expect((await answer(refusal(404, 'not_found', { field: '/facts/$actor.id' }))).textContent).toContain('nobody here with this id whom you may see')
 })
 
@@ -207,8 +223,96 @@ it('tries a table of values on its inputs, whatever its columns are', async () =
   show(service, `/decisions/${PRICES}/try`)
   const n = await screen.findByRole('textbox', { name: 'N' })
   fireEvent.change(n, { target: { value: '7' } })
-  expect((await side('In force')).textContent).toMatch(/Level.*high.*By the line Many/)
+  expect((await side('In force')).textContent).toMatch(/Level.*high.*Asks.*Yes.*By the line Many/)
   expect(service.tried().at(-1)).toEqual({ inputs: { n: 7 } })
+})
+
+it('supposes of the next one nothing that was supposed of the last, and says what stood in the record', async () => {
+  const CARA = '00000003-0000-4000-8000-000000000000'
+  const service = world()
+  show(service, `/decisions/${RULE}/try?record=${BILL}`)
+  await asBob()
+  const asked = async (name: string) => within(await screen.findByRole('group', { name: `Suppose that ${name} is an owner of the app?` }))
+  fireEvent.click((await asked('Bob')).getByRole('button', { name: 'No' }))
+  expect((await side('In force')).textContent).toContain('Refused')
+  expect(screen.getByLabelText('What the lines looked at').textContent).toBe('Amount150')
+  fireEvent.change(screen.getByRole('textbox', { name: 'Their id' }), { target: { value: CARA } })
+  await waitFor(() => { expect(said().textContent).toContain('Answer what is still open') })
+  expect(within(screen.getByRole('group', { name: /is an owner of the app\?$/ })).getAllByRole('button').map((one) => one.getAttribute('aria-pressed'))).toEqual(['false', 'false'])
+  expect(service.tried().filter(({ facts }) => (facts as Json | undefined)?.['$actor.id'] === CARA && '$actor.owner' in (facts as Json))).toEqual([])
+})
+
+it('forgets of a sign-in and of a record what hangs on them, and keeps the rest', () => {
+  const bob: Said = { ...beginningOf(BOB), action: 'approve', record: BILL, facts: { '$actor.owner': 'yes', '$request.amr': 'yes', '$request.auth_age': '5', '$request.scopes': 'a', '$request.writers': 'yes' } }
+  expect(Object.keys(turned(bob, { how: 'agent' }).facts)).toEqual(['$actor.owner', '$request.writers'])
+  for (const next of [{ record: RULE }, { made: true }, { action: 'restore' }]) expect(Object.keys(turned(bob, next).facts), JSON.stringify(next)).toEqual(['$actor.owner', '$request.amr', '$request.auth_age', '$request.scopes'])
+  expect(turned(bob, { sends: { amount: '1' } }).facts).toEqual(bob.facts)
+  expect(turned(bob, { who: RULE }).facts).toEqual({})
+  // the record of the address is the one that is there, whatever was tried before
+  expect(onRecord({ ...bob, made: true }, BILL)).toMatchObject({ made: false, record: BILL, action: 'approve' })
+  expect(onRecord({ ...bob, action: 'create', sends: { amount: '1' } }, BILL)).toMatchObject({ made: false, action: '', sends: {} })
+  expect(saidIn(JSON.stringify({ ...bob, who: '', list: '/flows' }))).toMatchObject({ who: '', list: '/flows', action: 'approve' })
+})
+
+it('takes no number that can be read in two ways, and sends a decimal of a table as a number with its digits', async () => {
+  const rate = { name: 'rate', type: 'decimal', scale: 3 }
+  expect(wrongIn(slotOf(rate), '12,500')).toContain('two ways')
+  expect(wrongIn(slotOf(rate), '12.5')).toBeUndefined()
+  const service = world((a) => (a.path === `/decision_versions/${OF_PRICES}` ? { body: { _links: { self: { href: a.path } }, _fields: [], _controls: {}, ...version(OF_PRICES, PRICES, { ...VALUES, inputs: [{ name: 'n', type: 'decimal' }] }) } } : a.path === '/decision_versions' ? collectionOf('/decision_versions', [], []) : undefined))
+  show(service, `/decisions/${PRICES}/try`)
+  fireEvent.change(await screen.findByRole('textbox', { name: 'N' }), { target: { value: '1500.50' } })
+  await side('In force')
+  expect(canonicalJson(service.tried().at(-1))).toMatch(/^\{"inputs":\{"n":1500\.50?\}\}$/)
+})
+
+it('asks how the maker of a made-up record came, once, and says what the request needs besides', async () => {
+  const service = world((a) => {
+    if (!a.path.endsWith('/evaluate')) {
+      return a.path === '/catalogue.json' ? { body: { ...CATALOGUE, operations: CATALOGUE.operations.map((one) => (one.name === 'create' ? { ...one, fields: [{ name: 'number', type: 'string', title: true, required: true }, { name: 'pin', type: 'string', required: true, writeOnly: true }] } : one)) } } : undefined
+    }
+    const { action, record, new: sends } = bodyOf(a) as { action: string; record?: Json; new?: Json }
+    if (action === 'create') return 'number' in (sends ?? {}) ? { body: { effect: 'allow', row: 'small', fields: [], version_id: FIRST } } : refusal(400, 'invalid_body', { errors: [{ field: '/new/number', code: 'required', detail: 'field "number" is required' }] })
+    const missing = ['created_kind', 'created_via'].filter((name) => !(name in (record ?? {})))
+    return missing.length === 0 ? { body: { effect: 'allow', row: 'small', fields: [], version_id: FIRST } } : refusal(400, 'invalid_body', { errors: missing.map((name) => ({ field: `/record/${name}`, code: 'required', detail: 'missing' })) })
+  })
+  show(service, `/decisions/${RULE}/try`)
+  fireEvent.click(await screen.findByRole('button', { name: 'One that I make up' }))
+  fireEvent.change(await screen.findByRole('combobox', { name: 'How its maker came to the app' }), { target: { value: 'agent' } })
+  await side('In force')
+  expect(service.tried().at(-1)).toEqual({ action: 'approve', record: { created_kind: 'agent', created_via: 'an-assistant' } })
+  // a new one: what is still open is said at its box, and no fault of a request that nobody has finished
+  pick('What they do', 'create')
+  const box = await screen.findByRole('textbox', { name: 'Number' })
+  await waitFor(() => { expect(document.querySelector(`[id="${box.getAttribute('aria-describedby') ?? ''}"]`)?.textContent).toBe('The request needs this.') })
+  expect(said().textContent).not.toContain('would not be taken')
+  expect(screen.getByText(/The request needs these too, which no line reads.*: Pin\./)).toBeTruthy()
+  fireEvent.change(box, { target: { value: 'INV-9' } })
+  expect((await side('In force')).textContent).toContain('Allowed')
+})
+
+it('reads the rule again when another version answers, and says so; and says that a change is not in this tab', async () => {
+  const SECOND = '00000099-0000-4000-8000-000000000000'
+  let active = FIRST
+  const service = world((a) => {
+    if (a.path === `/decisions/${RULE}/evaluate`) {
+      active = SECOND // (somebody puts it in force just now)
+      return { body: { effect: 'deny', row: 'default', near: { row: 'small', failed: ['/rows/0/when/all/2'] }, fields: [], version_id: SECOND } }
+    }
+    const document = (one: Json) => ({ body: { _links: { self: { href: a.path } }, _fields: [], _controls: {}, ...one } })
+    if (a.path === `/decisions/${RULE}`) return document(rule(RULE, active))
+    return a.path === `/decision_versions/${SECOND}` ? document(version(SECOND, RULE, table(120))) : undefined
+  })
+  show(service, `/decisions/${RULE}/try?record=${BILL}&draft=1`)
+  expect((await screen.findByRole('note')).textContent).toContain('Your change is not in this tab any more')
+  expect(within(screen.getByRole('note')).getByRole('link', { name: 'Edit the rule' }).getAttribute('href')).toContain('/decision_versions/new?decision_id=')
+  expect((await side('In force')).textContent).toMatch(/amount is 120 or less/i)
+  expect(said().textContent).toContain('Somebody has put another version in force meanwhile.')
+  expect(said().textContent).not.toContain('100 or less')
+})
+
+it('offers to try a changed table of values before it is saved', async () => {
+  show(world(), `/decision_versions/new?decision_id=${PRICES}`)
+  expect((await screen.findByRole('link', { name: 'Try it as…' })).getAttribute('href')).toContain(`/decisions/${PRICES}/try`)
 })
 
 it('offers the way from a record to whoever may try its rule', async () => {
@@ -216,5 +320,10 @@ it('offers the way from a record to whoever may try its rule', async () => {
   expect((await screen.findByRole('link', { name: 'Try as…' })).getAttribute('href')).toBe(`/app/decisions/${RULE}/try?record=${BILL}`)
   show(world((a) => (a.path === '/decisions' ? collectionOf('/decisions', [], [{ ...rule(RULE, FIRST), _controls: {} }]) : undefined)), `/invoices/${BILL}`)
   await screen.findByRole('heading', { level: 1 })
+  expect(screen.queryByRole('link', { name: 'Try as…' })).toBeNull()
+  // whoever may not read the version in force has nothing to try
+  show(world((a) => (a.path === `/decision_versions/${FIRST}` ? problemOf(403, 'Forbidden', 'no', 'forbidden') : undefined)), `/invoices/${BILL}`)
+  await screen.findByRole('heading', { level: 1 })
+  await new Promise((resolve) => { setTimeout(resolve, 50) })
   expect(screen.queryByRole('link', { name: 'Try as…' })).toBeNull()
 })

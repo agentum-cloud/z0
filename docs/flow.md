@@ -145,7 +145,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   - An `update`, a `patch` and an action with an input ask for `new` too, an object whose members are values: what the request would send.
     A reference goes as it is stored, and a term as a number, which a decimal field does not take.
   - The answer is of the flow's own request, by the version in force.
-  - The rows read only what a get by the flow shows: a field that is hidden from it, or a list that it may not make, is a 422 `not_shown`.
+  - The rows read only what a get by the flow shows: a field that is hidden from it, is a 422 `not_shown`, and a list that it may not make a 422 `list_not_shown`.
     A rule that reads who wrote the record is a 400.
 
   A value table asks for `inputs`, an object whose members are values, read like parameters. Its outputs are kept as

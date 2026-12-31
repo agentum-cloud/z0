@@ -32,11 +32,14 @@ type tried struct {
 	effect, row string
 	status      int
 	said        string
+	approvable  bool
+	fields      []string
 	hidden      bool // the trial says that it would read what the caller is not shown
 }
 
 // A table that is tried says of a request what the request meets once the table is in force: 2,000 requests of persons, an agent, a service and a visitor on records with
-// NULLs, by random tables, some of which count records, each asked first with evaluate and then made (in a batch that keeps nothing). The effect is one, and so is the row. Where two
+// NULLs, by random tables, some of which count records, each asked first with evaluate and then made (in a batch that keeps nothing). The effect is one, and so is the row; what the subject would see
+// is what a get of theirs shows; and where the refusal says that others can approve it, so does the trial. Where two
 // fields are shown to nobody the trial has no value of them, and says so wherever that would make another answer.
 // Law: Trial.trial_is_the_write
 func TestATrialSaysWhatTheRequestMeets(t *testing.T) {
@@ -74,9 +77,19 @@ func TestATrialSaysWhatTheRequestMeets(t *testing.T) {
 				if rng.IntN(3) > 0 { // a request that is refused says so to whoever may get the record
 					rows = strings.Replace(rows, `"rows":[`, `"rows":[{"key":"see","when":{"field":"$request.action","eq":"get"},"then":{"effect":"allow"}},`, 1)
 				}
-				if rng.IntN(3) == 0 { // one that counts what the subject made
+				switch rng.IntN(6) {
+				case 0, 1: // one that counts what the subject made
 					rows = strings.Replace(rows, `"rows":[`, `"inputs":[{"name":"mine","value":{"count":{"resource":"item","where":{"field":"created_by","eq":{"ref":"$actor.id"}}}}}],"rows":[`+
 						fmt.Sprintf(`{"key":"many","when":{"field":"$input.mine","gte":%d},"then":{"effect":%q}},`, 3+rng.IntN(6), []string{"allow", "deny"}[rng.IntN(2)]), 1)
+				case 2, 3: // one that asks for the vote of somebody else, in one of the three ways to write it
+					steps := `{"field":"$request.action","in":["patch","submit","delete"]}`
+					rows = strings.Replace(rows, `"rows":[`, `"inputs":[{"name":"votes","value":{"count":{"resource":"approval","where":{"all":[{"field":"approval_request_id","eq":{"ref":"$request.approval_request"}},{"field":"verdict","eq":"approve"}]}}}}],"rows":[`+[]string{
+						`{"key":"voted","when":{"all":[` + steps + `,{"field":"$input.votes","gte":1}]},"then":{"effect":"allow"}},`,
+						`{"key":"few","when":{"all":[` + steps + `,{"field":"$input.votes","lt":1}]},"then":{"effect":"deny"}},{"key":"else","then":{"effect":"allow"}},`,
+						`{"key":"none","when":{"all":[` + steps + `,{"any":[{"field":"$request.approval_request","eq":null},{"field":"$input.votes","lt":1}]}]},"then":{"effect":"deny"}},{"key":"else","then":{"effect":"allow"}},`,
+					}[rng.IntN(3)], 1)
+				case 4: // one on who wrote the record, with no word of the step: it is NULL to a get
+					rows = strings.Replace(rows, `"rows":[`, fmt.Sprintf(`"rows":[{"key":"wrote","when":{"field":"$request.writers","has":{"ref":"$actor.id"}},"then":{"effect":%q}},`, []string{"allow", "deny"}[rng.IntN(2)]), 1)
 				}
 				if apptest.CheckOnly(w.Cat, "item", rows) != nil || decision.PlanOf(w.Cat, "item", []byte(rows)).Closed != "" {
 					continue
@@ -97,10 +110,16 @@ func TestATrialSaysWhatTheRequestMeets(t *testing.T) {
 				w.Put("item", rows)
 				for _, c := range cases {
 					seen[sent(t, w, c, rows)]++
+					if c.approvable {
+						seen["approvable"]++
+					}
 				}
 				w.Put("item", inForce)
 			}
 			t.Log(seen)
+			if seen["approvable"] == 0 {
+				t.Errorf("nothing waits for others: %v", seen)
+			}
 			for _, much := range append([]string{"allow", "deny", "undetermined", "state"}, []string{"hidden"}[:part%2]...) {
 				if seen[much] < 3 {
 					t.Errorf("the draw is too thin: %v", seen)
@@ -179,6 +198,7 @@ func ask(t *testing.T, w *apptest.World, d, v string, c *tried, read map[string]
 		var got struct {
 			Code, Effect, Row string
 			State             any
+			Approvable        bool
 			Fields            []string
 			Errors            []struct{ Field, Code string }
 		}
@@ -195,7 +215,7 @@ func ask(t *testing.T, w *apptest.World, d, v string, c *tried, read map[string]
 		if missing {
 			continue
 		}
-		c.hidden = got.Code == "not_shown"
+		c.hidden, c.approvable, c.fields = got.Code == "not_shown", got.Approvable, got.Fields
 		c.status, c.effect, c.row, c.said = code, got.Effect, got.Row, fmt.Sprintf("%s\n%s", b, out)
 		if got.State != nil {
 			c.effect += " state"
@@ -230,8 +250,26 @@ func sent(t *testing.T, w *apptest.World, c *tried, table string) string {
 		method, path, b = "GET", "/items/"+fmt.Sprint(c.rec["id"]), nil
 	}
 	code, out := w.Call(c.tok, method, path, string(b))
-	var got struct{ Code, Row string }
+	var got struct {
+		Code, Row  string
+		Approvable bool
+	}
 	_ = json.Unmarshal(out, &got)
+	if got.Approvable && !c.approvable && c.rec["stage"] == "draft" {
+		t.Fatalf("%s of %q waits for others: %s\n%s\nby %s", c.action, c.tok, out, c.said, table)
+	}
+	if c.status == 200 && c.action != "create" {
+		var rec map[string]any
+		if code, out := w.Call(c.tok, "GET", "/items/"+fmt.Sprint(c.rec["id"]), ""); code != 200 || json.Unmarshal(out, &rec) != nil {
+			rec = nil
+		}
+		for _, name := range []string{"created_by", "updated_by", "amount", "flag", "label", "owner", "rank", "stage", "status"} {
+			if _, shows := rec[name]; c.rec[name] != nil && shows != slices.Contains(c.fields, name) { // (an empty one is in no answer)
+				t.Fatalf("%q would see %v, and a get has %v: %s\nby %s", c.tok, c.fields, rec, c.said, table)
+			}
+		}
+	}
+
 	stuck := c.action == "submit" && c.rec["stage"] != "draft" // the write is no step at all: that is said beside what the rows say of the step that was named
 	if c.status == 200 && stuck != strings.Contains(c.effect, "state") {
 		t.Fatalf("%s from %v: %s", c.action, c.rec["stage"], c.said)
@@ -247,7 +285,7 @@ func sent(t *testing.T, w *apptest.World, c *tried, table string) string {
 	switch {
 	case code < 300:
 		kind, ok = "allow", c.status == 200 && has("allow")
-	case code == 403 && got.Code == "undetermined":
+	case code == 403 && (got.Code == "undetermined" || got.Row == "few" && c.status == 422): // (no vote is stored here, so the request counts none; the trial reads no vote and has no number)
 		kind, ok = "undetermined", c.status == 422 && c.row == got.Row
 	case code == 403:
 		kind, ok = "deny", c.status == 200 && has("deny") && c.row == got.Row

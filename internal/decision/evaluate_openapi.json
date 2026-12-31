@@ -1,5 +1,5 @@
 {
- "comment": "Says what the table answers about a request, and writes nothing. A permission table, on a stored record: {\"record_id\": \"<id>\", \"action\": \"<action>\"}. On a record that you make up, as it is before the request, and for somebody else: {\"action\": \"<action>\", \"record\": {\"<field>\": \"<value>\"}, \"new\": {\"<field>\": \"<value>\"}, \"facts\": {\"$actor.id\": \"<id>\", \"$actor.owner\": false, \"$request.kind\": \"person\"}}. new is the body that the request sends: a create, an update, a patch and an action with an input take one. facts are who asks, by the names the table has; without facts it is you. The table is the one in force; a version_id names a saved one, and table is one that is not saved. A table of values takes {\"inputs\": {\"<input>\": \"<value>\"}}. A 400 lists in errors all that the table reads and the body does not say. A 422 not_shown is a table that reads what you may not see: make a record up. The answer names the row that decided; default is none of them.",
+ "comment": "Says what the table answers about a request, and writes nothing. A permission table, on a stored record: {\"record_id\": \"<id>\", \"action\": \"<action>\"}. On a record that you make up, as it is before the request, and for somebody else: {\"action\": \"<action>\", \"record\": {\"<field>\": \"<value>\"}, \"new\": {\"<field>\": \"<value>\"}, \"facts\": {\"$actor.id\": \"<id>\", \"$actor.owner\": false, \"$request.kind\": \"person\"}}. new is the body that the request sends: a create, an update, a patch and an action with an input take one. facts are who asks, by the names the table has; without facts it is you. The table is the one in force; a version_id names a saved one, and table is one that is not saved. A table of values takes {\"inputs\": {\"<input>\": \"<value>\"}}. A 400 lists in errors all that the table reads and the body does not say. A 422 not_shown is a table that reads a field that you are not shown: make a record up. A 422 list_not_shown is one that reads a list that you may not see whole: a record does not help. The answer names the row that decided; default is none of them.",
  "body": {
   "oneOf": [
    {
@@ -76,7 +76,7 @@
    }
   },
   "decision_evaluation": {
-   "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. An effect allow says that the rules let the request through, and no more: a check of the application, a value that is taken or the scopes of a token may refuse it still. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id: the real request would be refused. A body that does not fit is a 400 invalid_body, a table that no save keeps a 422 hook_refused.",
+   "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. An effect allow says that the rules let the request through, and no more: a check of the application, a value that is taken or the scopes of a token may refuse it still. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id, and approvable and hook_set as here: the real request would be refused, unless the application itself fills in what is missing. A body that does not fit is a 400 invalid_body, a table that no save keeps a 422 hook_refused.",
    "type": "object",
    "required": [
     "row"
@@ -133,6 +133,13 @@
       true
      ],
      "description": "the request passes once others have approved it; absent too where that would tell of a field that is not shown to the caller"
+    },
+    "hook_set": {
+     "type": "array",
+     "items": {
+      "type": "string"
+     },
+     "description": "the fields that the table reads and the application fills in by itself at a write: the trial does not know what it would put there"
     },
     "state": {
      "type": "object",
