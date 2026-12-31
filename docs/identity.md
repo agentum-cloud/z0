@@ -947,6 +947,8 @@ The module declares those five methods to core (`Plugin.LoginMethods`), so a row
 - The start refuses an app whose table has no row for it: `identity-writes-session`, `$request.handler` is `identity` and the action `create`, before any deny row.
 - A deny row must be FALSE for that write, as a deny row fires unless its condition is false. Name `$actor.present` true (or the kind `person`) in it.
 
+**Keep `identity-writes-session`**, though a save of this table says that it opens nothing. The row `issue` lets everybody sign in and covers it, and once you narrow `issue` it is what keeps the sign-in.
+
 **To tighten it** an owner writes a new version of that table.
 When the module's table changes in a later release, the start saves the new table as a draft of the same decision, for the owners to read and activate.
 It never replaces the version in force ([policy-reference.md](policy-reference.md)).

@@ -414,8 +414,8 @@ describe('a version', () => {
     const told = await lines(oneMoreRow)
     await waitFor(() => {
       expect(told()).toEqual([
-        'Bob (a person, not an owner): approve, before never, now it may be allowed. The same for open, list (a program or a caller of an unknown kind, not an owner).',
-        'Bob (a person or an AI, not an owner): open, list. It may be allowed, before and now. The conditions differ.',
+        'Bob in person, not an owner: approve. Before: never. Now: maybe. The same for read through a program, not an owner.',
+        'Bob in person or through an AI, not an owner: read. Maybe, before and now, on other conditions.',
         'Nobody else who signs in is touched.',
       ])
     })
@@ -427,18 +427,25 @@ describe('a version', () => {
     const visitor = cell({ who: 'visitor', kind: 'unknown' })
     expect((await lines({ touched: [visitor] }))()).toEqual(['This changes what visitors may do, and this app takes none.'])
     cleanup()
-    expect((await lines({ touched: [visitor], visitors: true }))()).toEqual(['Visitors: open, before never, now always.', 'Nobody who signs in is touched.'])
+    expect((await lines({ touched: [visitor], visitors: true }))()).toEqual(['Visitors: open. Before: never. Now: always.', 'Nobody who signs in is touched.'])
     cleanup()
-    expect((await lines({ touched: everyKind({ actions: ['patch', 'mark_sent'] }) }))()).toEqual(['Everybody who signs in: edit, mark sent, before never, now always.'])
+    expect((await lines({ touched: everyKind({ actions: ['patch', 'mark_sent'] }) }))()).toEqual(['Everybody who signs in: edit, mark sent. Before: never. Now: always.'])
     cleanup()
     const told = await lines({ touched: [...everyKind({ who: 'named', actor: BOB, after: 'unknown' }), ...everyKind({}).filter(({ owner }) => owner), cell({ kind: 'agent' })] })
-    await waitFor(() => { expect(told()).toEqual(['Bob: open, before never, now it may be allowed.', 'Everybody else who signs in (an AI, not an owner; an owner): open, before never, now always.']) })
+    await waitFor(() => { expect(told()).toEqual(['Bob: open. Before: never. Now: maybe.', 'Everybody else who signs in, through an AI, not an owner; an owner: open. Before: never. Now: always.']) })
   })
 
   it('names a field by its label, and takes a flow for a program', async () => {
     const [FLOW, fields] = [uuid(61), ['created_by', 'discount_pct', 'customer_id']]
     const told = await lines({ touched: everyKind({ before: 'allowed', fields }) })
-    await waitFor(() => { expect(told()).toEqual(['Everybody who signs in: open. Always allowed, before and now. Another answer for these fields: maker, discount pct, customer.']) })
+    await waitFor(() => { expect(told()).toEqual(['Everybody who signs in: open. Always, before and now. The answer may differ for these fields: maker, discount pct, customer.']) })
+    cleanup()
+    const some = await lines({ touched: everyKind({ actions: ['get', 'list'], before: 'unknown', fields: ['customer_id'] }).filter(({ owner }) => !owner) })
+    await waitFor(() => { expect(some()).toEqual(['Everybody who signs in, not an owner: read. Before: maybe. Now: always, but only these fields: customer.']) })
+    cleanup()
+    // (a sign-in that does not say what comes, where its answer is that of nobody else)
+    const own = await lines({ touched: [cell({ actions: ['patch', 'update'], kind: 'unknown' }), cell({ actions: ['get'], kind: 'person' })] })
+    await waitFor(() => { expect(own()).toEqual(['Everybody who signs in, through a sign-in that does not say who comes, not an owner: change. Before: never. Now: always. The same for open in person, not an owner.']) })
     cleanup()
     const catalogue = { ...CATALOGUE, resources: [...CATALOGUE.resources, { name: 'flow', actor: true }], operations: [...CATALOGUE.operations, { id: 'list_flows', name: 'list', resource: 'flow', path: '/flows' }] }
     const app: UIConfig = { ...config, lists: [...(config.lists ?? []), { path: '/flows', label: 'Flows', one: 'flow' }] }
@@ -449,7 +456,7 @@ describe('a version', () => {
         : a.path === '/catalogue.json' ? { body: { ...catalogue, operations: catalogue.operations.filter(({ resource }) => [null, resource].includes(a.query.get('resource'))) } }
           : a.path === '/flows' ? collectionOf('/flows', [{ name: 'name', type: 'string', title: true }], [{ id: FLOW, name: 'nightly' }]) : undefined),
     }, false, app)
-    await screen.findByText(/^The flow .*nightly.*: open, before never, now always\.$/i)
+    await screen.findByText(/^The flow .*nightly.*: open\. Before: never\. Now: always\.$/i)
   })
 
   it('shows a line that opens nothing in the open, with the lines that are why', async () => {
@@ -474,8 +481,8 @@ describe('a version', () => {
       rule: rule(), versions: VERSIONS,
       answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched, visitors, handlers: [], flows: null } } } : undefined,
     })
-    await screen.findByText('A module acting by itself: list, before always, now never.')
-    expect(screen.getByText('Everybody who signs in (a caller of an unknown kind, not an owner): list, before always, now never.')).toBeTruthy()
+    await screen.findByText('A module acting by itself: list. Before: always. Now: never.')
+    expect(screen.getByText('Everybody who signs in, through a sign-in that does not say who comes, not an owner: list. Before: always. Now: never.')).toBeTruthy()
     expect(screen.queryByText(/Visitors: list/) !== null).toBe(visitors)
     expect(screen.queryByText('Nobody else who signs in is touched.')).toBeNull()
     expect(screen.getByText('The effect on flows could not be checked.')).toBeTruthy()
@@ -498,7 +505,7 @@ describe('a version', () => {
       rule: rule({ _controls: { activate } }), versions: VERSIONS,
       answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched: [{ who: 'named', actor: 'Bob', owner: false, kind: 'person', actions: [revision], before: 'denied', after: 'unknown', fields: [] }], handlers: null, flows: [] } } } : undefined,
     })
-    await screen.findByText(/original, before never, now it may be allowed/)
+    await screen.findByText(/original\. Before: never\. Now: maybe/)
     expect(screen.getByText('Nobody else who signs in is touched.')).toBeTruthy()
     expect(screen.getByText('The effect on modules could not be checked.')).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: 'Put in force…' }))
@@ -508,7 +515,7 @@ describe('a version', () => {
     const review = await screen.findByRole('alertdialog')
     expect(review.textContent).toContain('The review changed')
     fireEvent.click(within(review).getByRole('button', { name: 'Review again' }))
-    await screen.findByText(/changed, before never, now it may be allowed/)
+    await screen.findByText(/changed\. Before: never\. Now: maybe/)
     expect(writes()).toEqual([])
   })
 

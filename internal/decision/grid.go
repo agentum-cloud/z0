@@ -31,16 +31,24 @@ type atomKey struct {
 	value any
 }
 
-// A question is what the requests being described have in common, bound
-// once. The cache holds comparisons with literals by their one argument,
-// for the questions of one grid.
-type question struct {
-	Facts
-	env   condition.Env
-	cache map[atomKey]bounds
+// Work is what the questions of one grid share: the comparisons with literals
+// by their one argument, and how often one was bound and a row was looked at,
+// which a test holds to the rows times the cells.
+type work struct {
+	cache          map[atomKey]bounds
+	bound, visited int
 }
 
-func (f Facts) question(cache map[atomKey]bounds) question { return question{f, f.asking(), cache} }
+func newWork() *work { return &work{cache: map[atomKey]bounds{}} }
+
+// A question is what the requests being described have in common, bound once.
+type question struct {
+	Facts
+	env  condition.Env
+	work *work
+}
+
+func (f Facts) question(w *work) question { return question{f, f.asking(), w} }
 
 // bounds keeps only facts common to those requests.
 // Law: Controls.known_sound
@@ -74,30 +82,31 @@ func (q question) bounds(n *condition.Node) bounds {
 	if !ok {
 		return openBounds
 	}
-	cache := q.cache
+	literal := true
 	for _, x := range n.Vals {
 		switch x.Kind {
 		case condition.Ref:
 			if _, ok := q.asked(x.RefText()); !ok {
 				return openBounds
 			}
-			cache = nil
+			literal = false
 		case condition.Literal, condition.Nil:
 		default:
 			return openBounds
 		}
 	}
 	key := atomKey{n, value}
-	if b, ok := cache[key]; ok {
+	if b, ok := q.work.cache[key]; ok {
 		return b
 	}
+	q.work.bound++
 	v, ok := known(q.env, *n)
 	if !ok {
 		return openBounds
 	}
 	b := bounds{v, v}
-	if cache != nil {
-		cache[key] = b
+	if literal {
+		q.work.cache[key] = b
 	}
 	return b
 }
@@ -138,6 +147,7 @@ func (f Facts) asked(name string) (any, bool) {
 // whether it counts whatever the record.
 // Law: Untouched.untouched_where_empty
 func (p *Plan) counting(q question, visit func(i int, sure bool)) {
+	q.work.visited += len(p.rows)
 	for i := range p.rows {
 		r := &p.rows[i]
 		if q.anonymous && r.then.Effect == allow && !r.anonymous {
@@ -229,12 +239,12 @@ type caller struct {
 
 // A request with no id has no kind either.
 // Law: Untouched.untouched_for_everybody
-func (p *Plan) grid(ids []string, visit func(caller, question)) {
-	ops, cache := actions(p.res), map[atomKey]bounds{}
+func (p *Plan) grid(w *work, ids []string, visit func(caller, question)) {
+	ops := actions(p.res)
 	ask := func(c caller, id string) {
 		for _, op := range ops {
 			visit(c, Facts{actor: id, present: id != "", owner: &c.Owner, kind: c.Kind, anonymous: c.Who == "visitor", action: op,
-				unasked: []string{"$request.handler", "$request.token"}}.question(cache))
+				unasked: []string{"$request.handler", "$request.token"}}.question(w))
 		}
 	}
 	for i, id := range ids {
@@ -255,7 +265,7 @@ func (p *Plan) grid(ids []string, visit func(caller, question)) {
 // idle warns of the allow rows that can go, one at a time from the last, so
 // the first of two equal rows is kept.
 // Law: Untouched.idle_sound
-func (p *Plan) idle() (warnings []Warning) {
+func (p *Plan) idle(w *work) (warnings []Warning) {
 	ids, ok := callers(p)
 	if !ok {
 		return nil
@@ -271,7 +281,7 @@ func (p *Plan) idle() (warnings []Warning) {
 	var cells []cell
 	places := make([][]place, len(p.rows))
 	// Law: Untouched.idle_for_everybody
-	p.grid(ids, func(_ caller, q question) {
+	p.grid(w, ids, func(_ caller, q question) {
 		c := cell{-1, -1, -1}
 		p.counting(q, func(i int, sure bool) {
 			then := p.rows[i].then
@@ -296,6 +306,7 @@ func (p *Plan) idle() (warnings []Warning) {
 		by := map[int]bool{}
 		// Law: Untouched.idle_where_empty
 		opens := slices.ContainsFunc(places[i], func(at place) bool {
+			w.visited++
 			switch c := cells[at.cell]; {
 			case c.refuses >= 0:
 				by[c.refuses] = true
@@ -309,6 +320,7 @@ func (p *Plan) idle() (warnings []Warning) {
 			return false
 		})
 		if opens {
+			w.visited += len(places[i])
 			for _, at := range places[i] {
 				if at.covers {
 					cells[at.cell].kept = i
@@ -359,7 +371,9 @@ func (p *Plan) rowKeys() map[*planRow]string {
 }
 
 // touched leaves out what is refused before and after, and what is allowed
-// before and after with every field alike.
+// before and after with every field alike. The fields of an entry are those
+// that the answer after is true of, where it is another word and not true of
+// all. Beside one word twice they are those whose own answer may differ.
 func touched(before, after *Plan, fields []string) []touch {
 	ids, ok := callers(before, after)
 	if !ok {
@@ -381,18 +395,27 @@ func touched(before, after *Plan, fields []string) []touch {
 	counts := func(m match) bool { return changed[m.row] }
 	limits := func(m match) bool { return m.row.then.HasFields }
 	out := []touch{}
-	before.grid(ids, func(c caller, q question) {
+	before.grid(newWork(), ids, func(c caller, q question) {
 		x, y := before.possible(q), after.possible(q)
 		if !slices.ContainsFunc(x.allows, counts) && !slices.ContainsFunc(x.denies, counts) && !slices.ContainsFunc(y.allows, counts) && !slices.ContainsFunc(y.denies, counts) {
 			return
 		}
 		t := touch{caller: c, Before: x.access(nil), After: y.access(nil), Fields: []string{}, Actions: []string{q.action}}
-		if t.Before == t.After && (slices.ContainsFunc(x.allows, limits) || slices.ContainsFunc(y.allows, limits)) {
+		if slices.ContainsFunc(x.allows, limits) || slices.ContainsFunc(y.allows, limits) {
 			for _, field := range fields {
-				// Beside "allowed" a field that is open on both sides may have changed too.
-				if one := x.access([]string{field}); one != y.access([]string{field}) || one == uncertain && t.Before == certainYes {
+				was, is := x.access([]string{field}), y.access([]string{field})
+				differs := is == t.After
+				if t.Before == t.After {
+					// Beside "allowed" a field that is open on both sides may have changed too, by a row that gives it.
+					differs = was != is || was == uncertain && t.Before == certainYes &&
+						(slices.ContainsFunc(givers(x.allows, field), counts) || slices.ContainsFunc(givers(y.allows, field), counts))
+				}
+				if differs {
 					t.Fields = append(t.Fields, field)
 				}
+			}
+			if t.Before != t.After && len(t.Fields) == len(fields) {
+				t.Fields = []string{}
 			}
 		}
 		if t.Before == t.After && (t.Before == certainNo || t.Before == certainYes && len(t.Fields) == 0) {

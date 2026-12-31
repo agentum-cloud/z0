@@ -110,6 +110,12 @@ func TestTheAppStartsClosed(t *testing.T) {
 	if err := ownertest.PutInForce(w.app, ownertest.Bearer(w.tok["owner"]), rules); err != nil {
 		t.Fatal(err)
 	}
+	// no line of the rules opens nothing, but one of the first table of session (docs/identity.md, "Who may get a login")
+	var idle int
+	if err := w.pool.QueryRow(t.Context(), `SELECT count(*) FROM decision_versions v JOIN decisions d ON d.id = v.decision_id
+		WHERE v.warnings::text LIKE '%row_idle%' AND d.resource <> 'session'`).Scan(&idle); err != nil || idle != 0 {
+		t.Errorf("%d tables have a row that opens nothing: %v", idle, err)
+	}
 	w.create("closed", "ann", "/orgs", `{"name":"Acme"}`)
 	if w.failed["closed"] != "" {
 		t.Error(w.failed["closed"])

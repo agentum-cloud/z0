@@ -107,7 +107,7 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await expect(page).toHaveURL(new RegExp(`/decision_versions/${version}$`))
   await expect(main(page)).toContainText('Written by you, through a program, ')
   await expect(main(page)).toContainText('Not in force')
-  await expect(main(page)).toContainText('Everybody who signs in (a person, not an owner): approve, before never, now it may be allowed.')
+  await expect(main(page)).toContainText('Everybody who signs in, in person, not an owner: approve. Before: never. Now: maybe.')
   await onPhone(page)
   await main(page).getByRole('button', { name: 'Put in force…' }).click()
   const yes = page.getByRole('alertdialog').getByRole('button', { name: 'Put in force' })

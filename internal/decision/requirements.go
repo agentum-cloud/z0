@@ -27,7 +27,7 @@ func (p *Plan) access(f Facts, fields []string) string {
 	if f.present && p.owner && f.owner == nil {
 		return uncertain
 	}
-	return p.possible(f.question(nil)).access(fields)
+	return p.possible(f.question(newWork())).access(fields)
 }
 
 func (m possibleRows) access(fields []string) string {

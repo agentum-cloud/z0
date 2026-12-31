@@ -13,7 +13,7 @@ import { FactsContext, titleOfRule } from '../logic/facts'
 import { readVersion } from '../logic/rule-read'
 import { member, spaced, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { actionWord, fieldWord, isObject, joined, plain } from '../logic/words'
+import { actionWords, fieldWord, isObject, joined, plain } from '../logic/words'
 import type { Doc, Hypermedia } from '../sdk'
 
 const runList = '/flow_runs'
@@ -142,19 +142,26 @@ interface As {
 
 const KINDS = ['person', 'agent', 'service', 'unknown']
 
-/** "a person or an AI, not an owner": who of `every` these are; nothing where they are all of them. */
-function asText(some: readonly As[], every: number): string {
-  if (some.length === every) return ''
+/**
+ * Who of `every` these are: "Bob in person or through an AI, not an owner"; the name alone where they are all of them. A sign-in that does not say what comes is
+ * named only where its answer is another than that of all the rest.
+ */
+function asText(name: string, some: readonly As[], every: number, isSentence = false): string {
+  if (some.length === every) return name
   const kindsOf = (owner: boolean) => KINDS.filter((kind) => some.some((one) => one.owner === owner && one.kind === kind))
-  const text = (kinds: readonly string[]) => (kinds.length === KINDS.length ? '' : plain(joined(kinds.map((kind) => [t(`words.kind-${kind}`)]), 'or')))
+  const by = (kinds: readonly string[]) => (kinds.length === KINDS.length ? '' : plain(joined(kinds.filter((kind) => kind !== 'unknown' || kinds.length === 1).map((kind) => [t(`review.by-${kind}`)]), 'or')))
   const [others, owners] = [kindsOf(false), kindsOf(true)]
-  if (others.join() === owners.join()) return text(others)
-  const part = (kinds: readonly string[], word: string) => (kinds.length === 0 ? [] : [[text(kinds), t(word)].filter(Boolean).join(', ')])
-  return [...part(others, 'review.non-owner'), ...part(owners, 'review.owner')].join('; ')
+  const part = (kinds: readonly string[], as: readonly string[]) => [by(kinds), ...as].filter(Boolean).join(', ')
+  const isAll = others.join() === owners.join()
+  const parts = isAll ? [part(others, [])] : [...(others.length === 0 ? [] : [part(others, [t('review.non-owner')])]), ...(owners.length === 0 ? [] : [part(owners, [t('review.owner')])])]
+  // ("Bob in person", but "Everybody who signs in, in person")
+  return by(others.length === 0 ? owners : others) !== '' && !isSentence ? t('review.by', { who: name, by: parts.join('; ') }) : t('review.of', { who: name, as: parts.join('; ') })
 }
 
 interface Line {
   readonly name: string
+  /** It is no name, but some words that end in a verb. */
+  readonly isSentence: boolean
   readonly before: string
   readonly after: string
   readonly fields: string
@@ -164,14 +171,14 @@ interface Line {
   readonly parts: Map<string, As[]>
 }
 
-function said({ name, before, after, fields, every, parts }: Line): string {
+function said({ name, isSentence, before, after, fields, every, parts }: Line): string {
   const [[actions, some] = ['', []], ...more] = parts
-  const as = asText(some, every)
-  const places = { who: as === '' ? name : t('review.of', { who: name, as }), actions, before: answer(before), after: answer(after) }
+  const places = { who: asText(name, some, every, isSentence), actions, before: answer(before), after: answer(after), fields }
+  const isOther = before !== after
   return [
-    t(before !== after ? 'review.touched' : after === 'allowed' ? 'review.touched-always' : 'review.touched-may', places),
-    ...(fields === '' ? [] : [t('review.fields', { fields })]),
-    ...more.map(([others, one]) => t('review.touched-too', { actions: others, as: asText(one, every) })),
+    t(isOther ? (fields === '' ? 'review.touched' : 'review.touched-some') : after === 'allowed' ? 'review.touched-always' : 'review.touched-may', places),
+    ...(isOther || fields === '' ? [] : [t('review.fields', { fields })]),
+    ...more.map(([others, one]) => t('review.touched-too', { who: asText(others, one, every) })),
   ].join(' ')
 }
 
@@ -197,9 +204,9 @@ function Touched({ report, resource }: { report: object; resource: string | unde
     const key = JSON.stringify([caller, id, before, after, fields])
     const line = lines.get(key) ?? {
       name: called?.start ?? t(caller === 'visitor' ? 'review.visitor' : caller === 'no_actor' ? 'review.module' : isNamed ? 'review.others' : 'review.everybody'),
-      before, after, fields, every: called?.isFlow === true || !['named', 'others'].includes(caller) ? 1 : 2 * KINDS.length, parts: new Map<string, As[]>(),
+      isSentence: caller === 'others', before, after, fields, every: called?.isFlow === true || !['named', 'others'].includes(caller) ? 1 : 2 * KINDS.length, parts: new Map<string, As[]>(),
     }
-    const actions = items(row, 'actions').map((name) => actionWord(String(name))).join(', ')
+    const actions = actionWords(items(row, 'actions').map(String)).map((one) => plain(one)).join(', ')
     line.parts.set(actions, [...(line.parts.get(actions) ?? []), as])
     lines.set(key, line)
   }

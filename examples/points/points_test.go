@@ -15,7 +15,6 @@ import (
 	"os"
 	"os/exec"
 	"regexp"
-	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -92,9 +91,6 @@ func (f form) rules(more ...string) []byte {
 	}
 	for _, t := range tables {
 		table := t["table"].(map[string]any)
-		if slices.Contains(more, anything) { // it covers every other allow row, and a save says so
-			table["rows"] = slices.DeleteFunc(table["rows"].([]any), func(row any) bool { return row.(map[string]any)["then"].(map[string]any)["effect"] == "allow" })
-		}
 		for _, row := range more {
 			table["rows"] = append(table["rows"].([]any), json.RawMessage(row))
 		}
@@ -634,6 +630,17 @@ func TestAWorkflowObeysTheRules(t *testing.T) {
 		}
 		s.has(card, "7")
 	}, anything)
+}
+
+// TestNoRuleOfTheShopOpensNothing: the rules as they stand are saved with no warning of a row that opens nothing.
+func TestNoRuleOfTheShopOpensNothing(t *testing.T) {
+	t.Parallel()
+	both(t, func(t *testing.T, s shop) {
+		var idle int
+		if err := s.pool.QueryRow(t.Context(), `SELECT count(*) FROM decision_versions WHERE warnings::text LIKE '%row_idle%'`).Scan(&idle); err != nil || idle != 0 {
+			t.Errorf("%d tables have such a row: %v", idle, err)
+		}
+	})
 }
 
 // apart is the cards that stored/check.sql names.

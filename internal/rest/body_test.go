@@ -4,6 +4,7 @@
 package rest
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -49,11 +50,35 @@ func TestABodyItsCheckRefusesIsAnInvalidRecord(t *testing.T) {
 func TestTheCataloguePageRefusesAnotherParameter(t *testing.T) {
 	t.Parallel()
 	page := CataloguePage(nil, []string{}, func(string) string { return "" }, func(string) map[string]any { return nil }, func(string) any { return nil }, func(string) any { return nil }, "")
-	for _, q := range []string{"?x=1", "?view=full", "?view=compact&view=compact", "?view=templates", "?view=templates&view=templates&resource=x", "?view=rule"} {
+	for _, q := range []string{"?x=1", "?view=full", "?view=compact&view=compact", "?view=templates", "?view=templates&view=templates&resource=x", "?view=rule", "?view=compact&view=compact&y=1"} {
 		w := httptest.NewRecorder()
 		page(w, httptest.NewRequest("GET", "/catalogue.json"+q, nil))
 		if w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), `"code":"invalid_query"`) {
 			t.Errorf("%s: %d %s, want a 400 invalid_query", q, w.Code, w.Body)
+		}
+	}
+}
+
+// A resource that is named keeps its own rows, in the full page and in the compact one.
+func TestTheCataloguePageKeepsTheRowsOfOneResource(t *testing.T) {
+	t.Parallel()
+	rs := []model.Resource{{Name: "note", Plural: "notes"}, {Name: "task", Plural: "tasks"}}
+	page := CataloguePage(rs, []string{"note", "task"}, func(op string) string { return op }, func(op string) map[string]any { return map[string]any{"id": op} }, func(string) any { return nil }, func(string) any { return nil }, "")
+	for query, want := range map[string]int{"": 2, "?resource=task": 1, "?view=compact": 2, "?view=compact&resource=task": 1} {
+		w := httptest.NewRecorder()
+		page(w, httptest.NewRequest("GET", "/catalogue.json"+query, nil))
+		var doc struct {
+			Operations []any
+			Resources  []struct{ Name string }
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil || w.Code != 200 || len(doc.Operations) != want || len(doc.Resources) != want || doc.Resources[want-1].Name != "task" {
+			t.Errorf("%q: %d %v %s", query, w.Code, err, w.Body)
+		}
+	}
+	for _, twice := range []string{"?resource=task&resource=task", "?resource=task&resource=task&x=1"} {
+		w := httptest.NewRecorder()
+		if page(w, httptest.NewRequest("GET", "/catalogue.json"+twice, nil)); w.Code != http.StatusBadRequest {
+			t.Errorf("%s: %d", twice, w.Code)
 		}
 	}
 }

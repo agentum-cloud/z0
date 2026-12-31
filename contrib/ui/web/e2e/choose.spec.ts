@@ -95,8 +95,8 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
   await go(page, 'lan', draft)
   await expect(page.locator('section', { has: heading(page, 'Who this change could affect', 2) }).getByRole('paragraph')).toHaveText([
     /^Each answer is for one action\./,
-    'Bob (a person, not an owner): approve, before never, now it may be allowed. The same for open, list (a program or a caller of an unknown kind, not an owner).',
-    'Bob (a person or an AI, not an owner): open, list. It may be allowed, before and now. The conditions differ.',
+    'Bob in person, not an owner: approve. Before: never. Now: maybe. The same for read through a program, not an owner.',
+    'Bob in person or through an AI, not an owner: read. Maybe, before and now, on other conditions.',
     'Nobody else who signs in is touched.',
   ])
   await looksRight(page)

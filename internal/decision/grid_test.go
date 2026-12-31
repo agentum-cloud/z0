@@ -67,37 +67,38 @@ func BenchmarkSave(b *testing.B) {
 		p := PlanOf(cat, "bill", c.table)
 		b.Run(c.name+", the warning alone", func(b *testing.B) {
 			for b.Loop() {
-				p.idle()
+				p.idle(newWork())
 			}
 		})
 	}
 }
 
-// A save pays for the warning no more than this, however wide the resource
-// is and however many rows open nothing.
-//
-//testhygiene:serial it measures the time of the processor, which a test beside it would take
-func TestWhatTheWarningCostsASave(t *testing.T) {
+// The work of the warning is the rows times the cells: a row is looked at
+// three times in a cell at most, and a condition is bound once for a value,
+// however wide the resource is and however many rows open nothing.
+func TestTheWarningLooksAtEachRowOnceACell(t *testing.T) {
+	t.Parallel()
+	var bound []int
 	for _, c := range []struct {
-		fields int
-		table  []byte
-		most   time.Duration
-		told   int
-	}{{3, manyRows(), 50 * time.Millisecond, 0}, {60, manyRows(), 50 * time.Millisecond, 0}, {3, idleRows(1000), 100 * time.Millisecond, idleTold}, {3, idleRows(1001), time.Millisecond, 0}} {
-		p, best := PlanOf(wideApp(c.fields), "bill", c.table), time.Hour
-		for range 5 { // the best of five: another program may take the processor for a while
-			start := time.Now()
-			if got := p.idle(); len(got) != c.told {
-				t.Fatalf("%d rows: %d warnings", len(p.rows), len(got))
-			}
-			best = min(best, time.Since(start))
+		fields, told int
+		table        []byte
+	}{{3, 0, manyRows()}, {25, 0, manyRows()}, {60, 0, manyRows()}, {3, idleTold, idleRows(1000)}} {
+		p, w, cells := PlanOf(wideApp(c.fields), "bill", c.table), newWork(), 0
+		ids, _ := callers(p)
+		p.grid(newWork(), ids, func(caller, question) { cells++ })
+		if got := p.idle(w); len(got) != c.told {
+			t.Errorf("%d rows: %d warnings", len(p.rows), len(got))
 		}
-		if best > c.most*raceScale {
-			t.Errorf("%d rows on %d fields: %v", len(p.rows), c.fields, best)
+		if most := len(p.rows) * cells; w.visited < most || w.visited > 3*most || w.bound > most/10 {
+			t.Errorf("%d rows, %d fields, %d cells: %d looks and %d binds", len(p.rows), c.fields, cells, w.visited, w.bound)
 		}
+		bound = append(bound, w.bound)
 	}
-	p := PlanOf(gridApp(), "bill", idleRows(1001))
-	if p.Closed != "" || touched(p, p, nil) != nil {
+	if bound[0] == 0 || bound[0] != bound[1] || bound[1] != bound[2] || bound[3] != 0 {
+		t.Errorf("binds: %v", bound)
+	}
+	p, w := PlanOf(gridApp(), "bill", idleRows(1001)), newWork()
+	if p.Closed != "" || p.idle(w) != nil || w.visited != 0 || touched(p, p, nil) != nil {
 		t.Error("a table over the bound is compared")
 	}
 }
@@ -107,6 +108,37 @@ func TestIdleAtSave(t *testing.T) {
 	d, err := CheckDecisionTable(gridApp(), "bill", []byte(gridTable+`{"key":"all","then":{"effect":"allow"}},{"key":"again","then":{"effect":"allow"}}]}`))
 	if err != nil || len(d.Warnings) != 1 || d.Warnings[0].Code != "row_idle" {
 		t.Fatalf("duplicate: %v %v", d.Warnings, err)
+	}
+}
+
+// A version keeps the keys of the rows that are why a row is idle, an empty
+// list too. Another warning has no such member.
+func TestAVersionKeepsWhyARowIsIdle(t *testing.T) {
+	t.Parallel()
+	var rs []model.Resource
+	for _, r := range gridApp().Resources {
+		rs = append(rs, r)
+	}
+	var table any
+	if err := json.Unmarshal([]byte(gridTable+`{"key":"no","when":{"field":"member","eq":"x"},"then":{"effect":"deny"}},{"key":"all","then":{"effect":"allow"}},{"key":"again","then":{"effect":"allow"}},`+
+		`{"key":"nobody","when":{"field":"$request.action","ne":{"ref":"$request.action"}},"then":{"effect":"allow"}}]}`), &table); err != nil {
+		t.Fatal(err)
+	}
+	set, err := New(rs, nil, Options{}).spec().Check(t.Context(), model.Request{Op: model.OpCreate}, map[string]any{"resource": "bill"}, map[string]any{"table": table})
+	if err != nil {
+		t.Fatal(err)
+	}
+	by := map[string]any{}
+	for _, w := range set["warnings"].([]any) {
+		w := w.(map[string]any)
+		if keys, has := w["by"]; has != (w["code"] == "row_idle") {
+			t.Errorf("%v", w)
+		} else if has {
+			by[w["field"].(string)] = keys
+		}
+	}
+	if fmt.Sprint(by) != "map[/rows/2:[all] /rows/3:[]]" {
+		t.Error(by)
 	}
 }
 
@@ -171,7 +203,7 @@ func TestGridControls(t *testing.T) {
 	}
 	for _, rows := range []string{many(11), strings.Replace(carol, `"$actor.id","eq":"carol"`, `"$request.kind","eq":{"ref":"$actor.id"}`, 1), strings.Replace(carol, `"eq":"carol"`, `"eq":{"ref":"$actor.id"}`, 1)} {
 		p := plan(all, rows)
-		if touched(empty, p, nil) != nil || len(p.idle()) != 0 {
+		if touched(empty, p, nil) != nil || len(p.idle(newWork())) != 0 {
 			t.Fatal("unbounded grid", rows)
 		}
 	}
@@ -200,7 +232,7 @@ func TestGridControls(t *testing.T) {
 			t.Errorf("no id: %+v", v)
 		}
 	}
-	if got := plan(byKind, strings.Replace(strings.Replace(byKind, `"kind"`, `"visitors"`, 1), `"key"`, `"anonymous":true,"key"`, 1)).idle(); len(got) != 1 {
+	if got := plan(byKind, strings.Replace(strings.Replace(byKind, `"kind"`, `"visitors"`, 1), `"key"`, `"anonymous":true,"key"`, 1)).idle(newWork()); len(got) != 1 {
 		t.Errorf("no visitor has a kind: %+v", got)
 	}
 	// Who may do all by one row may be told fields apart by another. A field
@@ -217,6 +249,24 @@ func TestGridControls(t *testing.T) {
 	if len(touched(plan(stage, upTo("100")), plan(stage, upTo("200")), []string{"stage", "member"})) == 0 {
 		t.Error("a limit lifted beside a list of fields is left out")
 	}
+	// A changed row that does not give the field tells nothing of it.
+	memberOver := strings.Replace(upTo("1"), `"allow"`, `"allow","fields":["member"]`, 1)
+	stageOver := strings.Replace(strings.Replace(upTo("3"), `"allow"`, `"allow","fields":["stage"]`, 1), `"up"`, `"more"`, 1)
+	if got := touched(plan(stage, memberOver), plan(stage, memberOver, stageOver), []string{"stage", "member"}); got == nil || len(got) > 0 {
+		t.Errorf("a field that no changed row gives: %+v", got)
+	}
+	// Where a step opens for some fields alone, they are named.
+	own2 := `{"key":"mine","when":{"field":"member","eq":{"ref":"$actor.id"}},"then":{"effect":"allow"}}`
+	for _, c := range []struct {
+		old, next *Plan
+		want      []string
+	}{{empty, plan(stage), []string{"stage"}}, {plan(own2), plan(own2, stage), []string{"stage"}}, {empty, plan(stageOver), []string{"stage"}}, {empty, plan(all), nil}, {plan(stage), empty, nil}} {
+		for _, v := range touched(c.old, c.next, []string{"stage", "member"}) {
+			if v.Before != v.After && v.Kind == "person" && !slices.Equal(v.Fields, c.want) {
+				t.Errorf("opened for %v: %+v", c.want, v)
+			}
+		}
+	}
 	// What a request does not say is no unknown: only what was not asked is.
 	noMail := plan(`{"key":"mail","when":{"field":"$request.handler","eq":"mail"},"then":{"effect":"deny"}}`, all)
 	if got := noMail.access(FactsOf(noMail.res, model.Request{Actor: "bob", Kind: model.KindPerson, Op: model.OpGet}, Credential{Held: true}), nil); got != certainYes {
@@ -229,6 +279,10 @@ func TestGridControls(t *testing.T) {
 	if owner.access(Facts{present: true, actor: "bob"}, nil) != uncertain {
 		t.Error("unknown owner")
 	}
+	yes := true
+	if owner.access(Facts{present: true, actor: "bob", owner: &yes}, nil) != certainYes || owner.access(Facts{actor: ""}, nil) != certainNo {
+		t.Error("an owner, and nobody")
+	}
 	limited := strings.Replace(all, `"allow"`, `"allow","fields":["stage"]`, 1)
 	high := `{"key":"high","when":{"field":"amount","gt":80},"then":{"effect":"deny"}}`
 	for _, c := range []struct {
@@ -239,7 +293,7 @@ func TestGridControls(t *testing.T) {
 		{plan(limited, bob), ""}, {plan(except, all), "all"}, {plan(high, bob), ""}, {plan(all, strings.Replace(public, "all", "public", 1)), "public"},
 		{plan(public, denyCarol), ""}, {plan(denyCarol, absent), "carol"}, {plan(high, all), ""},
 	} {
-		got := c.p.idle()
+		got := c.p.idle(newWork())
 		if c.key == "" && len(got) != 0 || c.key != "" && (len(got) != 1 || !slices.Equal(got[0].By, []string{c.key})) {
 			t.Errorf("%s: %+v", c.key, got)
 		}
@@ -255,7 +309,7 @@ func TestGridAgainstRowJudge(t *testing.T) {
 	pick := func() string { return atoms[rng.IntN(len(atoms))] }
 	head := strings.Replace(gridTable, `"rows"`, `"inputs":[{"name":"word","value":"a"},{"name":"me","value":{"ref":"$actor.id"}}],"rows"`, 1)
 	fields, compared := []string{"amount", "stage", "member"}, 0
-	for trial := 0; compared < 1000; trial++ {
+	for trial := 0; compared < 1000/raceScale; trial++ { // (one at a time: the detector finds no more in more of them)
 		var rows []string
 		for i := range 2 + rng.IntN(5) {
 			when := pick()
@@ -435,9 +489,13 @@ func TestRuleCatalogueMatchesSaves(t *testing.T) {
 		if len(places) == 0 {
 			places = []string{"bare"}
 		}
+		asked := []string{"get", "patch"}
+		if n.Refused != nil {
+			asked = actions(r)
+		}
 		for _, place := range places {
 			for _, op := range condition.Comparisons() {
-				for _, a := range actions(r) {
+				for _, a := range asked {
 					want := (slices.Contains(n.Cmps, string(op)) || slices.Contains(n.Also[place], string(op))) && !slices.Contains(n.Refused[place], a)
 					if saves(fieldPlaces[place]+n.Name, string(op), n.sample(op), a) != want {
 						t.Errorf("%s %s %s %s: want %t", place, n.Name, op, a, want)

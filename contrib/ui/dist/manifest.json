@@ -1,6 +1,6 @@
 {
-  "_locales-BPHOlm0H.js": {
-    "file": "locales-BPHOlm0H.js",
+  "_locales-CJlYBpug.js": {
+    "file": "locales-CJlYBpug.js",
     "name": "locales"
   },
   "_react-D0RUMPTR.js": {
@@ -23,14 +23,14 @@
     ]
   },
   "index.html": {
-    "file": "index-CyTsOOwf.js",
+    "file": "index-klTGJiTZ.js",
     "name": "index",
     "src": "index.html",
     "isEntry": true,
     "imports": [
       "_rolldown-runtime-BLXQ4ufn.js",
       "_react-D0RUMPTR.js",
-      "_locales-BPHOlm0H.js",
+      "_locales-CJlYBpug.js",
       "_vendor-D0x74DWZ.js"
     ],
     "css": [

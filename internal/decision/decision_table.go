@@ -179,7 +179,7 @@ func checkTableDoc(cat App, resource string, data []byte, stored bool) (Decision
 	if ptr, msg := boundsFault(plan, t.Table); msg != "" {
 		f.add(ptr, FaultTooMany, "%s", msg)
 	} else if !stored {
-		t.Warnings = append(t.Warnings, plan.idle()...)
+		t.Warnings = append(t.Warnings, plan.idle(newWork())...)
 	}
 	return t, f.err()
 }

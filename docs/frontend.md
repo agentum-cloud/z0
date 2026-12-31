@@ -41,10 +41,8 @@ An owner makes it, signed in at the app, with `POST /oauth_clients`:
 
 The answer has the `client_id`, for `CLIENT_ID` below, and the record's `id`. `POST /oauth_client_secrets` with `{"oauth_client_id": "<the id>"}` makes the secret, shown once. Keep it where the front end's server reads its secrets.
 
-`trusted` skips consent. Use it only for your own front end. The owner first puts two changes in force.
-
-- In `oauth_client`, replace `owners-make-clients`, `owners-change-clients` and `owners-change-addresses` with the row below. Keep the other rows.
-- In `oauth_client_secret`, add the same row with the actions `create`, `activate` and `regenerate`.
+`trusted` skips the consent page, so keep it for a front end of your own. z0's first rules let nobody make such a client, or a secret. So the owner first puts new versions of the rules of `oauth_client` and
+`oauth_client_secret` in force, each with one row more. This is the first; the second names `create`, `activate` and `regenerate`:
 
 ```json
 {"key": "owners-keep-clients", "then": {"effect": "allow"}, "when": {"all": [

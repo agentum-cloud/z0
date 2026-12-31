@@ -13,7 +13,7 @@ notes as that person. It needs Node 22.18 or later and `@agentum-cloud/z0-sdk`, 
 
 An owner of the app does the first two, signed in there (`POST /auth/login`).
 
-1. Put in force who may use your resources, and update the two rules for clients and their secrets as shown in [the guide](../../docs/frontend.md#1-tell-the-app-about-the-client).
+1. Put in force who may use your resources, and a row more in two rules of the module, which let nobody make a client that skips the consent, or a secret: [the guide](../../docs/frontend.md#1-tell-the-app-about-the-client) has them.
 2. Send `POST /oauth_clients` with the client, your own addresses in it. Its scopes are those of the operations you call. The answer has its `client_id` and its `id`. Send `POST /oauth_client_secrets` with
    `{"oauth_client_id": "<the id>"}`. The answer shows the secret once.
 3. Copy `server.ts`, `package.json` and `tsconfig.json`, and run:

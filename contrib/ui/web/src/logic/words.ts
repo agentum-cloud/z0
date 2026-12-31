@@ -755,17 +755,18 @@ export function rowsIn(table: unknown): readonly Json[] {
 /** What a request does, of the actions it may be: "read", "create or change", "approve or reject"; those of the application by their own names. */
 function verbs(op: string, right: unknown): Phrase | undefined {
   const asked = Array.isArray(right) ? (right as unknown[]) : [right]
-  if (!['eq', 'ne', 'in', 'not_in'].includes(op) || asked.length === 0 || !asked.every((name) => typeof name === 'string')) return undefined
+  return !['eq', 'ne', 'in', 'not_in'].includes(op) || asked.length === 0 || !asked.every((name) => typeof name === 'string') ? undefined : joined(actionWords(asked), 'or')
+}
+/** Actions in the words of a rule, each once. */
+export function actionWords(asked: readonly string[]): readonly Phrase[] {
   const left = new Set(asked)
   // a pair of z0's own that is said with one word is kept apart from the names: an application may call an action "change" too
   const pairs = new Set<string>(PAIRS.filter(([, ...both]) => both.every((name) => left.has(name)) && both.every((name) => left.delete(name))).map(([one]) => one))
   const own = ORDER.filter((name) => pairs.has(name) || (OPERATION.has(name) && left.delete(name))).map((name) => t(`words.action-${name}`))
   // and it may have the word that z0 has for one of its own
   const taken = new Set(ORDER.map((name) => t(`words.action-${name}`)))
-  return joined([...own.map(bold), ...[...left].map((name) => (taken.has(spaced(name)) || reveal(name) !== name ? quoted(spaced(name)) : bold(spaced(name))))], 'or')
+  return [...own.map(bold), ...[...left].map((name) => (taken.has(spaced(name)) || reveal(name) !== name ? quoted(spaced(name)) : bold(spaced(name))))]
 }
-/** What a rule calls an action: z0's own by its word, "open" for a get, and one of the application by its name. */
-export const actionWord = (name: string): string => (OPERATION.has(name) ? t(`words.action-${name}`) : spaced(name))
 /** The operations every resource has, and the two that are said of a pair of them, in the order a person thinks of them. */
 const PAIRS = [['read', 'get', 'list'], ['change', 'update', 'patch']] as const
 const OPERATION: ReadonlySet<string> = new Set(['read', 'get', 'list', 'create', 'update', 'patch', 'delete', 'restore', 'erase', 'evaluate'])

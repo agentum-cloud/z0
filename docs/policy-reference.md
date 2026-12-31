@@ -195,7 +195,8 @@ Changing the order or the keys alone changes no answer.
 - `who` is `named` (with the id in `actor`), `others` (all other ids), `visitor` or `no_actor` (a module acting by itself). `visitors` says whether the app takes visitors.
 - For each `owner` and `kind`, the `actions` listed have the same `before` and `after`. Each is `denied` (never), `allowed` (always) or `unknown` (it may be allowed). Even two `unknown` answers can mean a change, for example a limit lifted from 100 to 200.
   A caller with no id has the kind `unknown` and is no owner. What is denied before and after is left out, and so is what is allowed before and after in every field.
-- `fields` has something only where `before` and `after` are the same word: the fields whose own answer is another one or, beside `allowed`, may be.
+- `fields`, where `before` and `after` are two words: the fields that `after` is true of, when it is not true of all of them. A row that lets everybody read `customer` alone gives `allowed` with `["customer"]`.
+  Where they are one word: the fields whose own answer is another one or, beside `allowed`, may be.
 - The answer is about one question to the table. A change of state may ask two.
 - `touched: null` means the comparison could not be made: a table or a field that you may not see, more than ten named ids, over 1,000 rows in a table, or `{"ref": "$actor.id"}` as the value that `$actor.id`, `$request.kind` or `$request.action` is compared with.
   A `Secret()` field is never compared, for no answer shows it.

@@ -696,6 +696,22 @@ func TestTheRowsOfOneResourceAreMadeLighter(t *testing.T) {
 	}
 }
 
+// What the catalogue says to open in place of a page that is too long, by what the page was asked for.
+func TestTheCatalogueSaysWhatIsShorter(t *testing.T) {
+	t.Parallel()
+	for query, want := range map[string]string{
+		"":                             "open /svc/catalogue.json?resource=<name>",
+		"?view=compact":                "open /svc/catalogue.json?resource=<name>",
+		"?resource=thing":              "open /svc/catalogue.json?view=compact&resource=thing",
+		"?view=rule&resource=thing":    "this document has no shorter form",
+		"?view=compact&resource=thing": "this document has no shorter form",
+	} {
+		if way, _ := shorter(reply{URL: "/svc/catalogue.json" + query, Document: map[string]any{}}); !strings.HasPrefix(way, want) {
+			t.Errorf("%q: %s, want %s", query, way, want)
+		}
+	}
+}
+
 func TestInstructionsFitBeforeTheHostCutsThem(t *testing.T) {
 	t.Parallel()
 	if len(Instructions) >= 2000 || !strings.HasPrefix(Instructions, "While building, make no rule, flow or draft.") {

@@ -389,6 +389,7 @@ func TestTheMembersOfTheCatalogueAreSpelled(t *testing.T) {
 	}
 	has("a field of a rule", names["state"], "name places kind enum empty cmps")
 	has("what a request says", names["$request.action"], "name kind enum empty cmps")
+	has("the modules of this app", names["$request.handler"], "enum")
 
 	// what the app serves is there whole, core's outbox_message too, which Operations of the schemas leaves out
 	if ops := get("?resource=outbox_message")["operations"]; len(ops) == 0 {

@@ -97,7 +97,7 @@ func TestDecisionSignature(t *testing.T) {
 	c := testCatalogue()
 	ctx := t.Context()
 	pointer := map[string]any{"id": "d", "active_version_id": "v"}
-	visible, broken := false, false
+	visible, broken, owner := false, false, "d"
 	c.read = func(_ context.Context, r, id string, run map[string]any) (map[string]any, bool, error) {
 		if r == model.ResDecision && id == "d" && run == nil {
 			return pointer, true, nil
@@ -105,7 +105,7 @@ func TestDecisionSignature(t *testing.T) {
 		if r != model.ResDecisionVersion || id != "v" || run != nil {
 			t.Fatal(r, id, run)
 		}
-		row := map[string]any{"decision_id": "d"}
+		row := map[string]any{"decision_id": owner}
 		if visible {
 			row["table"] = map[string]any{"outputs": []any{map[string]any{"name": "cost", "type": "decimal"}, map[string]any{"name": "unused", "type": "int"}}}
 		}
@@ -128,7 +128,9 @@ func TestDecisionSignature(t *testing.T) {
 	check(def, "unknown_decision")
 	visible, broken = true, true
 	check(def, "unknown_decision") // a version whose table declares nothing that can be read
-	visible, broken = false, false
+	broken, owner = false, "other"
+	check(def, "unknown_decision") // a version of another table
+	visible, owner = false, "d"
 	pointer["resource"] = "payout"
 	const ask = `{"steps":[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"d"},"requestBody":{"action":"get","record_id":"$input.id"}}],"trigger":{"type":"payout.create"}}`
 	check(ask, "")
