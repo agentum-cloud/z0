@@ -12,6 +12,10 @@ It issues its own opaque bearer tokens, which `z0.WithAuth` verifies: [auth.md](
 **Not in it** (each is later, none is promised): roles and groups, just-in-time creation of users from an identity provider, login by a code with no password, internationalized addresses,
 and mails in HTML or in another language than English (see "Mail" for words of your own).
 
+**Not in it, and use something beside it:** SAML and SCIM (your identity provider through OpenID Connect, [roadmap.md](roadmap.md)), codes by SMS,
+and a button on the login page for another provider, such as "Sign in with Google" (an account is linked instead: [Sign-in through another provider](#sign-in-through-another-provider)).
+The sign-in pages are in English. Invitations and codes need a mail server of yours ([Mail](#mail)). No third party has audited it ([threat-model.md](threat-model.md#what-z0-does-not-do)).
+
 **On this page:**
 
 | To | Read |
