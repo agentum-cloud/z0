@@ -10,12 +10,12 @@
 If your AI agent is an employee, z0 is the workplace: the records, the workflows, and the rules.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/still-dark.webp">
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/still-light.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/film-dark.webp">
-  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/film-light.webp" width="830" alt="A silent film of 99 seconds. Bob&#39;s AI tries to approve an invoice, and is refused with 403 and the name of the rule, only-an-owner.
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/film-dark.webp">
+  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/film-light.webp" width="830" alt="A silent film of 109 seconds. Bob&#39;s AI tries to approve an invoice, and is refused with 403 and the name of the rule, only-an-owner.
 Then from the start: Lan has Claude Code build an invoice app, signs in, invites Bob, and chooses who may use the invoices. Bob writes one, and neither he nor his AI may approve it.
-Lan&#39;s AI writes a new rule. It counts once she has read it and put it in force, and Bob approves. A workflow waits three days and survives a restart. An invoice tells who did what.">
+Lan&#39;s AI writes a new rule. It counts once she has read it and put it in force, and Bob approves. She asks for a workflow that cancels what nobody approves; her rules would stop it too, so the AI asks, and she lets it. It waits three days and survives a restart. An invoice tells who did what.">
 </picture>
 
 Alice wrote an order, so she cannot pay it. Neither can her AI agent. Bob can. [How](#a-mistake-it-stops)
@@ -142,10 +142,10 @@ Under both stand the screens: lists, forms and approvals, on a desk and a phone.
   <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/trail-light.webp" width="413" alt="See who did what, person or AI. The page of an invoice says that Bob approved it, and that it was made by Bob through an agent.">
 </picture>
 <picture>
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/sign-in-still-dark.webp">
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/sign-in-still-light.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/sign-in-dark.webp">
-  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/sign-in-light.webp" width="413" alt="People, AI and programs sign in to the same app. Bob comes by the link of an invitation, Claude Code with Bob&#39;s yes, and a program with a key.">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/short/sign-in-still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/short/sign-in-still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/short/sign-in-dark.webp">
+  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/short/sign-in-light.webp" width="413" alt="People, AI and programs sign in to the same app. Bob comes by an invitation, Claude Code with Bob&#39;s yes to what it asks for, and a program with a key.">
 </picture>
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/workflow-still-dark.webp">
