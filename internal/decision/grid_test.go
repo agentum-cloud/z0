@@ -547,6 +547,11 @@ func TestThePageOfAPrivateResourceListsNoRecord(t *testing.T) {
 	if !seen["$actor.id"] || !seen["$request.kind"] || seen["$request.writers"] {
 		t.Error(names)
 	}
+	open := cat.Resources["secret_key"]
+	open.Private = false // the same with a page of its own is told who wrote a record
+	if names = ruleNames(cat, open); !slices.ContainsFunc(names, func(n ruleName) bool { return n.Name == "$request.writers" }) {
+		t.Error(names)
+	}
 }
 
 func TestTableGrammarUsesDeclaredKinds(t *testing.T) {
