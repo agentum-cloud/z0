@@ -79,12 +79,12 @@ export function Refused({ problem, doc, action, asked = true }: { problem: Probl
     case 'forbidden':
     case 'undetermined':
     case 'insufficient_scope': {
-      const { row = '', decision = '', scope, approvable } = problem
+      const { row = '', row_title: title, decision = '', scope, approvable } = problem
       return (
         <>
           {row !== NO_ROW && <p>{t('trouble.forbidden')}</p>}
           {/* the key of a deny row is named for what the person has to do ("needs-two-approvals", docs/policy.md), so it is said in words */}
-          {row !== '' && <p>{row === NO_ROW ? `${action === undefined ? t('trouble.rule-default') : byDefault(action, record)} ${t('kept.ask')}` : t('trouble.rule', { rule: rowText(row) })}</p>}
+          {row !== '' && <p>{row === NO_ROW ? `${action === undefined ? t('trouble.rule-default') : byDefault(action, record)} ${t('kept.ask')}` : t('trouble.rule', { rule: rowText(row, title) })}</p>}
           {approvable === true && <p>{t(asked ? 'trouble.approvable' : 'trouble.approvable-edit')}</p>}
           {row !== '' && decision !== '' && (
             <p>
@@ -118,9 +118,9 @@ export function KeptSteps({ doc }: { doc: Doc }) {
       <AlertTitle>{t('kept.title')}</AlertTitle>
       <AlertDescription className="wrap-anywhere">
         <ul className="flex flex-col gap-1">
-          {kept.map(({ label, decision, row }) => (
+          {kept.map(({ label, decision, row, rule }) => (
             <li key={label}>
-              <bdi>{row === undefined ? byDefault(label, record) : t('kept.row', { action: label, rule: rowText(row) })}</bdi>
+              <bdi>{rule === undefined ? byDefault(label, record) : t('kept.row', { action: label, rule })}</bdi>
               {row === undefined && unallowed === 1 && ` ${t('kept.ask')}`}
               {mayRead && (
                 <>

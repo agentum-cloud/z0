@@ -1,0 +1,215 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// A value of a rule as a button in its sentence, and the small box it is changed in. The page that changes a rule says what the box holds and takes the value
+// (`Changing`); with no such page around it a sentence is text alone.
+import { type ReactNode, createContext, use, useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { t } from '../i18n'
+import { MeContext } from '../logic/actors'
+import { useCatalogue } from '../logic/catalogue'
+import { useHypermedia } from '../logic/client'
+import { FactsContext, titleOf } from '../logic/facts'
+import { words } from '../logic/fields'
+import { namesOf } from '../logic/names'
+import { heldOf, taken } from '../logic/rule-edit'
+import type { IdPart, Spot } from '../logic/words'
+import { useNamed } from './actor'
+import { Fault } from './fault'
+import { DurationInput } from './form-field'
+import { RefList } from './ref-list'
+import { Button } from './ui/button'
+import { Input } from './ui/input'
+import { NativeSelect, NativeSelectOption } from './ui/native-select'
+import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
+
+/** What stands in the open box: the place of its value, and what was typed. */
+export interface Typing {
+  readonly at: string
+  readonly held: string
+}
+export interface Changing {
+  readonly typing: Typing | undefined
+  readonly onType: (typing: Typing | undefined) => void
+  readonly literal: (at: string) => unknown
+  readonly onTake: (at: string, value: unknown) => void
+  /** The names of the lines that a value counts in. */
+  readonly lines: (at: string) => readonly string[]
+}
+export const ChangingContext = createContext<Changing | undefined>(undefined)
+
+interface BoxProps {
+  readonly spot: Spot
+  readonly held: string
+  readonly literal: unknown
+  /** What the box is of, for a screen reader. */
+  readonly label: string
+  readonly onHold: (held: string) => void
+  readonly onTake: (value: unknown) => void
+}
+
+/** One record or one person of the lists that this person may open; a press takes it. */
+function RefBox({ list, literal, label, onTake }: { list: string } & Pick<BoxProps, 'literal' | 'label' | 'onTake'>) {
+  const names = namesOf(useHypermedia())
+  const labels = useSyncExternalStore(names.subscribe, names.get)
+  const id = String(literal)
+  return <RefList key={list} one label={label} from={useMemo(() => ({ href: list, value: 'id' }), [list])} chosen={[id]} nameOf={(one) => labels.get(list)?.get(one) ?? t('ref.unavailable')} onChoose={(ids) => { onTake(ids.find((one) => one !== id) ?? id) }} />
+}
+
+/** Whoever may act in this app is in several lists: its people, its flows. The one that has who is there now is shown first. */
+function WhoBox(of: Pick<BoxProps, 'literal' | 'label' | 'onTake'>) {
+  const { lists } = use(MeContext)
+  const facts = use(FactsContext)
+  const catalogue = useCatalogue()
+  const known = namesOf(useHypermedia()).get()
+  const id = useId()
+  const [picked, setPicked] = useState<string>()
+  if (catalogue === undefined) return <output className="block p-3 text-sm text-muted-foreground">{t('list.loading')}</output>
+  const all = catalogue === 'failed' ? [] : [...catalogue.resources].filter(([, { actor, path }]) => actor && lists.has(path)).map(([resource, { path }]) => ({ path, title: titleOf(facts, resource) }))
+  const list = picked ?? (all.find(({ path }) => known.get(path)?.get(String(of.literal)) !== undefined) ?? all[0])?.path
+  if (list === undefined) return <p className="p-3 text-sm">{t('edit.no-list')}</p>
+  return (
+    <>
+      {all.length > 1 && (
+        <div className="flex items-center gap-2 px-3 pt-3 text-sm">
+          <label htmlFor={id}>{t('edit.from-list')}</label>
+          <NativeSelect id={id} value={list} onChange={(event) => { setPicked(event.target.value) }}>
+            {all.map(({ path, title }) => (
+              <NativeSelectOption key={path} value={path}>
+                {title}
+              </NativeSelectOption>
+            ))}
+          </NativeSelect>
+        </div>
+      )}
+      <RefBox {...of} list={list} />
+    </>
+  )
+}
+
+const inApp = (list: string): string => list.slice(list.lastIndexOf('/'))
+
+function RecordBox({ list, ...of }: { list: string } & Pick<BoxProps, 'literal' | 'label' | 'onTake'>) {
+  const { lists } = use(MeContext)
+  return lists.has(inApp(list)) ? <RefBox {...of} list={inApp(list)} /> : <p className="p-3 text-sm">{t('edit.no-list')}</p>
+}
+
+/** The input of a value that is typed or picked, by its kind. */
+function Typed({ spot: { is, among = [] }, held, label, onHold, wrong }: Omit<BoxProps, 'literal' | 'onTake'> & { wrong: string | undefined }) {
+  const named = { 'aria-label': label, ...(wrong === undefined ? {} : { 'aria-describedby': wrong }) }
+  const said = { ...named, 'aria-invalid': wrong !== undefined }
+  if (is === 'choice' || is === 'yes') {
+    const options = is === 'yes' ? ['true', 'false'] : among
+    return (
+      <NativeSelect {...said} value={held} onChange={(event) => { onHold(event.target.value) }}>
+        {options.map((one) => (
+          <NativeSelectOption key={one} value={one}>
+            {is === 'yes' ? t(one === 'true' ? 'value.yes' : 'value.no') : options.some((other) => other !== one && words(other) === words(one)) ? one : words(one)}
+          </NativeSelectOption>
+        ))}
+      </NativeSelect>
+    )
+  }
+  if (is === 'span' || is === 'seconds') {
+    return (
+      <fieldset {...named}>
+        <DurationInput field={{ name: 'value', type: 'duration' }} held={held} onChange={(next) => { onHold(typeof next === 'string' ? next : '') }} onBlur={() => undefined} inputRef={null} invalid={wrong !== undefined} needed />
+      </fieldset>
+    )
+  }
+  const type = is === 'date' ? 'date' : is === 'time' ? 'datetime-local' : 'text'
+  return (
+    <Input
+      {...said}
+      type={type}
+      {...(is === 'time' ? { step: held.length > 16 ? 1 : 60 } : {})}
+      inputMode={is === 'number' ? 'decimal' : undefined}
+      autoComplete="off"
+      autoCapitalize="none"
+      spellCheck={false}
+      value={held}
+      className={is === 'number' ? 'tabular-nums' : undefined}
+      onFocus={(event) => { if (type === 'text') event.currentTarget.select() }}
+      onChange={(event) => { onHold(event.currentTarget.value) }}
+    />
+  )
+}
+
+/** Enter takes what was typed, and Esc leaves it. */
+function Box({ spot, held, literal, label, onHold, onTake, onLeave }: BoxProps & { onLeave: () => void }) {
+  const [fault, setFault] = useState<string>()
+  const id = useId()
+  return (
+    <form
+      noValidate
+      className="flex flex-col gap-3 p-4"
+      onSubmit={(event) => {
+        event.preventDefault()
+        event.stopPropagation()
+        const got = taken(spot, held, literal)
+        if ('fault' in got) setFault(got.fault)
+        else onTake(got.value)
+      }}
+    >
+      <Typed spot={spot} held={held} label={label} wrong={fault === undefined ? undefined : id} onHold={(next) => { setFault(undefined); onHold(next) }} />
+      {fault !== undefined && <Fault id={id}>{fault}</Fault>}
+      <p className="text-xs text-muted-foreground">{t('edit.only-here')}</p>
+      <div className="flex justify-end gap-2">
+        <Button type="button" size="sm" variant="ghost" onClick={onLeave}>
+          {t('edit.leave-it')}
+        </Button>
+        <Button type="submit" size="sm">
+          {t('edit.take')}
+        </Button>
+      </div>
+    </form>
+  )
+}
+
+/** A value, somebody or a record of a sentence, which opens its box when the page changes the rule. */
+export function ValueOf({ spot, text, id, children }: { spot: Spot; /** What it says; of an id the page has the name. */ text: string; id?: IdPart; children: ReactNode }) {
+  const names = useNamed()
+  const changing = use(ChangingContext)
+  if (changing === undefined) return children
+  const { typing, onType, literal, onTake, lines } = changing
+  const { at, is, of } = spot
+  const [said, now] = [id === undefined ? text : names(id).text, literal(at)]
+  const open = typing?.at === at
+  const held = open ? typing.held : heldOf(spot, now)
+  const shared = at.startsWith('/inputs/') ? lines(at) : []
+  const label = t('edit.instead', { value: said })
+  const box = { literal: now, label, onTake: (value: unknown) => { onTake(at, value) } }
+  return (
+    <Popover
+      modal
+      open={open}
+      onOpenChange={(next) => {
+        onType(next ? { at, held } : undefined)
+      }}
+    >
+      <PopoverTrigger asChild>
+        <button
+          type="button"
+          data-at={at}
+          aria-label={of === undefined || of === '' ? t('edit.change', { value: said }) : t('edit.change-of', { value: said, of })}
+          className="inline-block min-h-6 max-w-full cursor-pointer rounded-sm border-b-2 border-dashed border-info/60 bg-info/10 px-1 py-0.5 text-left wrap-anywhere hover:bg-info/20 focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {children}
+        </button>
+      </PopoverTrigger>
+      <PopoverContent
+        align="start"
+        aria-label={label}
+        className="w-80 max-w-[calc(100vw-2rem)] p-0"
+        // (a press beside it does not take away what was typed: Esc does)
+        onInteractOutside={(event) => { if (held !== heldOf(spot, now)) event.preventDefault() }}
+      >
+        {shared.length > 1 && (
+          <p role="note" className="border-b bg-warning/10 px-4 py-3 text-sm wrap-anywhere">
+            <bdi>{t('edit.shared', { count: shared.length, names: shared.map((name) => `“${name}”`).join(', ') })}</bdi>
+          </p>
+        )}
+        {is === 'who' ? <WhoBox {...box} /> : is === 'record' ? <RecordBox {...box} list={id?.list ?? ''} /> : <Box {...box} spot={spot} held={held} onHold={(next) => { onType({ at, held: next }) }} onLeave={() => { onType(undefined) }} />}
+      </PopoverContent>
+    </Popover>
+  )
+}

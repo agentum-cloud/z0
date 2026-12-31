@@ -338,6 +338,7 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 		extra = map[string]any{}
 		if ref.Why.Table != "" || ref.Why.Row != "" { // a Hook's step-up names no table and no row
 			extra["decision"], extra["row"] = ref.Why.Table, ref.Why.Row
+			titled(extra, ref.Why.RowTitle)
 		}
 		if ref.Why.StepUp { // the same table allows it with a stronger login: the 401 challenge, with the row
 			status, code, detail = http.StatusUnauthorized, model.CodeInsufficientUserAuthentication, textStepUp
@@ -347,7 +348,7 @@ func (h resourceHandler) forbidden(w http.ResponseWriter, req *http.Request, err
 			for i, f := range n.Failed {
 				failed[i] = f.Pointer
 			}
-			extra["near"] = map[string]any{"row": n.Row, "version_id": n.Version, "failed": failed}
+			extra["near"] = titled(map[string]any{"row": n.Row, "version_id": n.Version, "failed": failed}, n.RowTitle)
 		}
 		if ref.Approvable { // others may approve it: an approval_request for this very write, once it has the votes the rule asks for
 			extra["approvable"] = true

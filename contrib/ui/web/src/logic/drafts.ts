@@ -4,7 +4,7 @@
 // What was typed in a form, for the time the page is not there: the person is at the login because the session ended, or the page was loaded again. It is
 // written as the page goes, in the storage of this one tab, which ends with the tab (a browser that opens a closed tab again gives it back); it holds no
 // secret and no file, and it is for the person who typed it: it goes when they sign out, and before anything is drawn for somebody else. One tab has one
-// form, so there is one draft.
+// form, so there is one draft. A rule that is changed on its own page has one besides, for each rule: it is kept as it is changed, and stays while other pages are open.
 import { createContext } from 'react'
 import { type Slot, type Values, changedIn, isSame } from './form'
 import type { Sent } from './run'
@@ -74,6 +74,7 @@ let signingOut = false
 /** The person signs out: nothing they typed stays, and the page that goes now keeps nothing. Should they stay after all, their next key or press says so. */
 export function dropDraftForGood(): void {
   dropDraft()
+  dropRuleDraftsOfOthers(undefined)
   signingOut = true
   const stays = () => {
     signingOut = false
@@ -84,9 +85,10 @@ export function dropDraftForGood(): void {
   window.addEventListener('keydown', stays, true)
 }
 
-/** Takes away the draft of anybody but this person, whatever page they open. */
+/** Takes away the drafts of anybody but this person, whatever page they open. */
 export function dropDraftOfOthers(person: string): void {
   if (readKept()?.person !== person) dropDraft()
+  dropRuleDraftsOfOthers(person)
 }
 
 /** What this person had typed in this form when the page went away, if they had. */
@@ -129,4 +131,57 @@ export function keepDraft(person: string, form: string, slots: readonly Slot[], 
       return true
     }) ?? false
   )
+}
+
+// ---- The rules that are being changed: one draft for each, and all of them of one person
+
+const RULES_KEY = 'z0.rule-drafts'
+
+export interface RuleDraft {
+  /** The version it started from, and the one that was in force then, or that the person has been told of since. */
+  readonly from: string
+  readonly inForce: string
+  /** The table as its text, which keeps every digit. */
+  readonly table: string
+  readonly reason: string
+  /** What stands in the box of a value that is open: its place, and what was typed. */
+  readonly typing?: { readonly at: string; readonly held: string }
+  readonly sent?: Sent
+}
+
+const textIn = (value: object, name: string): string => {
+  const one = Object.hasOwn(value, name) ? (value as Readonly<Record<string, unknown>>)[name] : undefined
+  return typeof one === 'string' ? one : ''
+}
+
+function ruleDrafts(person: string): Readonly<Record<string, unknown>> {
+  const kept = storage((store) => JSON.parse(store.getItem(RULES_KEY) ?? 'null') as unknown)
+  if (typeof kept !== 'object' || kept === null || !('person' in kept) || kept.person !== person || !('rules' in kept) || typeof kept.rules !== 'object' || kept.rules === null) return {}
+  return kept.rules as Readonly<Record<string, unknown>>
+}
+
+/** What this person has changed of a rule and not saved. */
+export function ruleDraftOf(person: string, rule: string): RuleDraft | undefined {
+  const all = ruleDrafts(person)
+  const kept = Object.hasOwn(all, rule) ? all[rule] : undefined
+  if (typeof kept !== 'object' || kept === null || textIn(kept, 'table') === '') return undefined
+  const typing = 'typing' in kept && typeof kept.typing === 'object' && kept.typing !== null ? { at: textIn(kept.typing, 'at'), held: textIn(kept.typing, 'held') } : undefined
+  const sent = 'sent' in kept ? sentIn(kept.sent) : undefined
+  return { from: textIn(kept, 'from'), inForce: textIn(kept, 'inForce'), table: textIn(kept, 'table'), reason: textIn(kept, 'reason'), ...(typing === undefined ? {} : { typing }), ...(sent === undefined ? {} : { sent }) }
+}
+
+/** Keeps what was changed of a rule, or with no draft takes away what was kept: it was saved, or thrown away. */
+export function keepRuleDraft(person: string, rule: string, draft: RuleDraft | undefined): void {
+  if (signingOut) return
+  const rules = Object.fromEntries([...Object.entries(ruleDrafts(person)).filter(([id]) => id !== rule), ...(draft === undefined ? [] : [[rule, draft] as const])])
+  storage((store) => {
+    if (Object.keys(rules).length === 0) store.removeItem(RULES_KEY)
+    else store.setItem(RULES_KEY, JSON.stringify({ person, rules }))
+  })
+}
+
+function dropRuleDraftsOfOthers(person: string | undefined): void {
+  storage((store) => {
+    if (person === undefined || Object.keys(ruleDrafts(person)).length === 0) store.removeItem(RULES_KEY)
+  })
 }

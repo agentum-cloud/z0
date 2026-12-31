@@ -159,6 +159,11 @@ describe('the approvals', () => {
 })
 
 describe('a stopped run', () => {
+  it('says the title that the row had when it refused', async () => {
+    open(PAGE, { steps: [step('approve', 'failed', { no: { ...refusedBy('customer-on-hold').no, row_title: 'Khách đang bị giữ' } }, { sent_at: null })] })
+    await says('Nothing was done.The rule that says so: Khách đang bị giữ')
+  })
+
   it('says first why, by the row that refused it, and has one main button', async () => {
     open(PAGE, { steps: [step('approve', 'failed', refusedBy('customer-on-hold'), { sent_at: null })] })
     await says('Small quotes, on quote “Two tables”')

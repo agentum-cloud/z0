@@ -35,6 +35,13 @@ describe('a numeric result cell', () => {
       expect(formula(cell.value)).toBe('$input.a - ($input.b - $input.c)')
     }
   })
+  it('is changed in a line that has a title too, which stays', () => {
+    const titled = { ...table, rows: table.rows.map((row) => ({ ...row, title: 'Phí thấp' })) }
+    const sheet = numericSheet(titled, capability)
+    const cell = sheet?.cells[0]
+    if (!cell) throw Error('no cell')
+    expect(canonicalJson(changedTable(sheet, cell, 5))).toContain('"title":"Phí thấp"')
+  })
   it('reopens a valid tree after formatting and expansion of the saved numbers', () => {
     const sheet = numericSheet(table, capability)
     const cell = sheet?.cells[0]

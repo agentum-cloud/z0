@@ -1412,6 +1412,10 @@ func TestStepHookAdmitsOnlyTheRefusalCodes(t *testing.T) {
 			// the row of the target's table that refused, and the match's mark with it
 			{`{"status":403,"code":"not_allowed","row":"locked"}`, 201},
 			{`{"status":403,"code":"not_allowed","row":"locked","expected":true}`, 201},
+			{`{"status":403,"code":"not_allowed","row":"locked","row_title":"Đã khóa","expected":true}`, 201},
+			{`{"status":403,"code":"not_allowed","row":"locked","row_title":""}`, 422},
+			{`{"status":403,"code":"not_allowed","row":"locked","row_title":7}`, 422},
+			{`{"status":403,"code":"not_allowed","row_title":"Đã khóa"}`, 422},
 			{`{"status":403,"code":"read_refused","row":"locked"}`, 422},
 			{`{"status":403,"code":"not_allowed","row":""}`, 422},
 			{`{"status":403,"code":"not_allowed","expected":true}`, 422},

@@ -71,7 +71,37 @@ export interface StoredFile {
   readonly content_type: string
 }
 
+/** One write of a batch: an operation of a resource, which the entry lists by its plural (`orders`). */
+export interface BatchOperation {
+  readonly resource: string
+  /** `create`, `patch`, `delete`, or the name of an action. */
+  readonly op: string
+  /** The record, but of a create; and the version of it that the operation expects. */
+  readonly id?: string
+  readonly if_match?: number
+  readonly body?: object
+  /** The approval request that this operation is the one run of. */
+  readonly approval_request?: string
+}
+
+/** Either nothing is kept (`dry_run`), or the batch is done under the key of the draft. */
+export type BatchOptions = CallOptions & ({ readonly dry_run: true; readonly draft?: never } | { readonly draft: Draft; readonly dry_run?: never })
+
+export interface BatchResult {
+  readonly op: string
+  /** What the same operation alone would answer with. */
+  readonly status: number
+  /** The record as plain JSON, with no links and no controls; absent of a delete. */
+  readonly record?: Readonly<Record<string, unknown>>
+}
+
 export interface Hypermedia {
+  /**
+   * Send several writes as one: all of them are done or none is. The control is `batch` of the entry. With `dry_run` the service runs every check, says what it
+   * would answer and keeps nothing. In a refusal `problem.errors` names the operation by its `index` and the place in its body by `field`. An operation of
+   * high impact is not marked in the control: ask the person first.
+   */
+  batch: (control: Control<WriteMethod>, operations: readonly BatchOperation[], options: BatchOptions) => Promise<Result<readonly BatchResult[]>>
   /** Ask a saved value table with sample inputs. Older clients may not expose this method. */
   evaluate?: (control: Control<WriteMethod>, body: { readonly version_id: string; readonly inputs: Readonly<Record<string, unknown>> }, options?: CallOptions & { readonly requiredOutputs?: readonly string[] }) => Promise<Result<unknown>>
   /** Read a saved flow version's requirements. The report is JSON, with no record envelope or write key. */
@@ -104,7 +134,8 @@ const isField = (value: unknown): boolean => isRecord(value) && typeof value.nam
 const isFields = (value: unknown): boolean => Array.isArray(value) && value.every(isField)
 const isControl = (value: unknown): boolean => isRecord(value) && typeof value.method === 'string' && typeof value.href === 'string' && (value.fields === undefined || isFields(value.fields))
 const isApprovable = (value: unknown): boolean => isRecord(value) && typeof value.name === 'string' && typeof value.operation === 'string' && (value.fields === undefined || isFields(value.fields))
-const isRefusedStep = (value: unknown): boolean => isRecord(value) && ['name', 'sets', 'decision', 'row'].every((member) => typeof value[member] === 'string')
+const isRefusedStep = (value: unknown): boolean => isRecord(value) && ['name', 'sets', 'decision', 'row'].every((member) => typeof value[member] === 'string') && (value.row_title === undefined || typeof value.row_title === 'string')
+const isBatchResult = (value: unknown): value is BatchResult => isRecord(value) && typeof value.op === 'string' && typeof value.status === 'number' && (value.record === undefined || isRecord(value.record))
 const isStoredFile =(value: unknown): value is StoredFile => isRecord(value) && ['id', 'name', 'content_type'].every((member) => typeof value[member] === 'string') && typeof value.size === 'number'
 const allMembers = (value: unknown, ok: (member: unknown) => boolean): boolean => isRecord(value) && Object.values(value).every(ok)
 
@@ -232,6 +263,26 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
     return result
   }
 
+  const batch: Hypermedia['batch'] = async (control, operations, options) => {
+    if (control.method !== 'POST') throw new UnsupportedMethodError(control.method)
+    const url = resolveHref(transport.baseUrl, control.href)
+    const body = { ...(options.dry_run === true ? { dry_run: true } : {}), operations }
+    const headers = new Headers(control.headers)
+    headers.set('Accept', 'application/json')
+    headers.set('Content-Type', 'application/json')
+    headers.delete('Idempotency-Key')
+    if (options.draft !== undefined) {
+      options.draft.bind(`${control.method} ${control.href} ${canonicalJson(body)}`, true)
+      headers.set('Idempotency-Key', options.draft.key)
+    }
+    const { response, text } = await send('POST', url, headers, JSON.stringify(body), options)
+    // (an answer that does not say it was a dry run is of a batch that may have been done)
+    const isAnswer = (value: unknown): value is { readonly results: readonly BatchResult[] } =>
+      isRecord(value) && (value.dry_run === true) === (options.dry_run === true) && Array.isArray(value.results) && value.results.length === operations.length && value.results.every(isBatchResult)
+    const answer = settle(response, text, isAnswer)
+    return answer.ok ? { ...answer, data: answer.data.results } : answer
+  }
+
   const upload: Hypermedia['upload'] = async (control, file, name, options = {}) => {
     const url = resolveHref(transport.baseUrl, control.href)
     const headers = new Headers(control.headers)
@@ -257,6 +308,7 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
         return count > 0 && count <= 16 && (call.requiredOutputs ?? []).every(name => Object.hasOwn(outputs, name))
       }))
     },
+    batch: async (control, operations, call) => seen(await batch(control, operations, call)),
     requirements: async (control, call = {}) => {
       if (control.method !== 'POST' || control.high_impact === true || !/\/flow_versions\/[^/?#]+\/requirements$/.test(control.href)) throw new UnsupportedMethodError(control.method)
       const headers = new Headers({ Accept: 'application/json', 'Content-Type': 'application/json' })

@@ -32,7 +32,7 @@ The judge has three values, as SQL does: TRUE, FALSE or NULL (an empty field, a 
 
 So write what must hold as a deny row: another allow row passes a condition on one allow row. A condition on a field of
 the record, or on an `$input`, is a filter: a list shows the records an allow row takes, and a get of another is 404, as an absent id. A 403 names the
-table and the row's key, so name a deny row for what the caller must do (`needs-two-approvals`). It also [tells what the row
+table and the row's key, with [its title](policy-reference.md#the-title-of-a-row), so name a deny row for what the caller must do (`needs-two-approvals`). It also [tells what the row
 counts](policy-reference.md#inputs-and-aggregates).
 
 A table is data in the running app, in no file: a `decision_version`, saved through the API or MCP, and put in force by the `activate` action

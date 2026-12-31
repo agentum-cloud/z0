@@ -131,6 +131,79 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
   await other.context().close()
 })
 
+for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % zoom', { width: 640, height: 400 }]] as const) {
+  test(`the owner changes a number of a rule where she reads it, by the keyboard alone, at ${where}`, async ({ page }) => {
+    test.setTimeout(120_000)
+    await page.setViewportSize(size)
+    await go(page, 'lan', '/decisions')
+    await expect(main(page)).toBeVisible()
+    type Rule = { readonly id: string; readonly version: number; readonly active_version_id: string }
+    const read = async () => ((await call(page, 'GET', '/decisions?resource=invoice')).body['items'] as Rule[])[0] as Rule
+    const activate = async (to: string) => {
+      const { id, version } = await read()
+      expect((await call(page, 'POST', `/decisions/${id}/activate`, { active_version_id: to }, version)).status).toBe(200)
+    }
+    const { id: rule, active_version_id: original } = await read()
+    const bob = ((await call(page, 'GET', '/accounts')).body['items'] as { id: string; name: string }[]).find(({ name }) => name === 'Bob')?.id
+    const { table } = (await call(page, 'GET', `/decision_versions/${original}`)).body as { table: { rows: object[] } }
+    const small = { key: 'small', when: { all: [{ field: '$actor.id', eq: bob }, { field: '$request.action', eq: 'approve' }, { field: 'amount', lte: 100 }] }, then: { effect: 'allow' } }
+    const begun = String((await call(page, 'POST', '/decision_versions', { decision_id: rule, table: { ...table, rows: [...table.rows, small] } })).body['id'])
+    await activate(begun)
+
+    await go(page, 'lan', `/decisions/${rule}`)
+    await expect(main(page)).toContainText(/Bob asks to approve an invoice whose amount is 100 or less/)
+    await main(page).getByRole('link', { name: 'Edit the rule' }).press('Enter')
+    await main(page).getByRole('navigation', { name: 'The lines' }).getByRole('link', { name: /^Small/ }).press('Enter')
+    const line = main(page).getByRole('region', { name: 'Small' })
+    await expect(line).toBeFocused()
+    await looksRight(page)
+    for (const next of [line.getByRole('textbox', { name: 'What this line is called' }), line.getByRole('button', { name: 'Change Bob' }), line.getByRole('button', { name: 'Change 100, the amount' })]) {
+      await page.keyboard.press('Tab')
+      await expect(next).toBeFocused()
+    }
+    // Esc leaves it as it was, and Enter takes it
+    const box = page.getByRole('textbox', { name: 'Instead of 100' })
+    await page.keyboard.press('Enter')
+    await expect(box).toBeFocused()
+    await looksRight(page)
+    await page.keyboard.type('300')
+    await page.keyboard.press('Escape')
+    await expect(line.getByRole('button', { name: 'Change 100, the amount' })).toBeFocused()
+    await page.keyboard.press('Enter')
+    await expect(box).toHaveValue('100')
+    await page.keyboard.type('200')
+    await page.keyboard.press('Enter')
+    await expect(line.getByRole('button', { name: 'Change 200, the amount' })).toBeFocused()
+    await expect(main(page)).toContainText('1 line changed, not saved')
+
+    await main(page).getByRole('button', { name: 'Check', exact: true }).press('Enter')
+    await expect(main(page)).toContainText('It can be saved. Read what it changes after that.')
+    await looksRight(page)
+    await page.reload()
+    await expect(main(page)).toContainText('What you typed is here again')
+    await main(page).getByRole('textbox', { name: 'What did you change, and why?' }).focus()
+    await page.keyboard.type('Bob may approve more')
+    await main(page).getByRole('button', { name: 'Save as a new version' }).press('Enter')
+    await expect(page).toHaveURL(/\/app\/decision_versions\/[0-9a-f-]{36}$/)
+    const saved = new URL(page.url()).pathname.replace(/^.*\//, '')
+    await expect(main(page)).toContainText('Not in force')
+    await expect(main(page)).toContainText('“Bob may approve more”')
+    await expect(main(page)).toContainText(/Now.*is 100 or less.*After.*is 200 or less/)
+    await expect(page.locator('section', { has: heading(page, 'Who this change could affect', 2) })).toContainText('Bob in person')
+    await looksRight(page)
+    await main(page).getByRole('button', { name: 'Put in force…' }).press('Enter')
+    const yes = page.getByRole('alertdialog').getByRole('button', { name: 'Put in force', exact: true })
+    await expect(yes).toHaveAttribute('aria-disabled', 'false')
+    await yes.press('Enter')
+    await expect(main(page)).toContainText('This version is in force.')
+    expect((await read()).active_version_id).toBe(saved)
+
+    // (the shop goes on with the rule that it had)
+    await activate(original)
+    for (const made of [saved, begun]) expect((await call(page, 'DELETE', `/decision_versions/${made}`, undefined, 1)).status).toBe(204)
+  })
+}
+
 test('the people in a list stand for everybody, where only an owner may write the list', async ({ page, browser, watch }) => {
   test.setTimeout(180_000)
   watch.forgive(/403/)
@@ -295,8 +368,7 @@ test.describe('Invoices due', () => {
     await expect(main(page)).toContainText('Denied by the current rule')
     await expect(main(page)).toContainText('Next time if activated now')
     await main(page).getByRole('link', { name: 'Invoices, version 1' }).first().press('Enter')
-    await page.goto(`/app${rule}`)
-    await main(page).getByRole('link', { name: 'New version' }).press('Enter')
+    await page.goto('/app/decision_versions/new') // (a line is new, so the whole table is given)
     await main(page).getByRole('combobox').click()
     await page.getByRole('option', { name: /invoices/i }).click()
     const table = parent['table'] as { rows: { key: string; when: object }[] }

@@ -8,6 +8,7 @@ import { useCatalogue } from './catalogue'
 import { useHypermedia } from './client'
 import { fieldLabel, formatValue, hasMember, isEnum, member, systemField, words } from './fields'
 import { displayValue, isKeyList, listIn } from './names'
+import { reveal } from './looks'
 import { relatedOf } from './related'
 
 export interface Action {
@@ -95,13 +96,15 @@ export interface Kept {
   readonly sets: string
   readonly decision: string
   readonly row: string | undefined
+  /** What the row is called, by its title or by its key in words; undefined where there is none. */
+  readonly rule: string | undefined
 }
 
 /** Every step of the record that the rules refuse this person now, as its document says (`_refused`). */
-export const keptToSay = (doc: Doc): readonly Kept[] => (doc._refused ?? []).map(({ name, sets, decision, row }) => ({ label: words(name), sets, decision, row: row === NO_ROW ? undefined : row }))
+export const keptToSay = (doc: Doc): readonly Kept[] => (doc._refused ?? []).map(({ name, sets, decision, row, row_title: title }) => ({ label: words(name), sets, decision, ...(row === NO_ROW ? { row: undefined, rule: undefined } : { row, rule: rowText(row, title) }) }))
 
-/** The key of a row as a sentence: it is named for who may, or for what has to be done ("only-an-owner-approves", docs/policy.md). */
-export const rowText = (row: string): string => words(row.replaceAll('-', '_'))
+/** What a row that refused is called: its title, with what nobody would see of it, or its key as a sentence, for that is named for who may, or for what has to be done ("only-an-owner-approves", docs/policy.md). */
+export const rowText = (row: string, title = ''): string => (title === '' ? words(row.replaceAll('-', '_')) : reveal(title))
 
 /** The control that changes the fields of a record: `patch`, which is sent what was changed, or `update` where there is no `patch`. Undefined when the person may do neither now. */
 export function editOf(doc: Doc): Control<WriteMethod> | undefined {

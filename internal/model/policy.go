@@ -306,6 +306,7 @@ func WritesAsked(ctx context.Context) bool {
 // Law: StepUp.challenge_iff_lift
 type Why struct {
 	Table, Row, Code, Version string
+	RowTitle                  string // the title of the row, for a person; "" for none
 	StepUp                    bool
 	AcrValues                 string
 	MaxAge                    int
@@ -321,11 +322,17 @@ const (
 	RowDefault = "default"
 )
 
-// Near is the allow row a refusal came nearest to: its key, the id of the version of the table, and the top-level conjuncts of its condition
+// MaxRowTitle is the most characters the title of a row has.
+const MaxRowTitle = 120
+
+// RowName is how a row of a table is named: by its key, which a program reads, and by its title, "" for none, which a person reads.
+type RowName struct{ Key, Title string }
+
+// Near is the allow row a refusal came nearest to: its key and its title, the id of the version of the table, and the top-level conjuncts of its condition
 // that were not true, in the table's order. It names where the request fell short and sends no value.
 type Near struct {
-	Row, Version string
-	Failed       []Failed
+	Row, RowTitle, Version string
+	Failed                 []Failed
 }
 
 // Failed is one conjunct the caller may be told of that was not true: its JSON Pointer into the table of the version.
@@ -398,10 +405,10 @@ type JudgeFunc func(ctx context.Context, r Reader, req Request) (Verdict, error)
 // Law: Controls.word_waits
 type WaitsFunc func(ctx context.Context, r Reader, req Request, rec Record, row string, holds func(Cond) (bool, error)) (bool, error)
 
-// A TellsFunc says what the facts told to the caller of req make of it on the record rec that holds judges: the row that refuses it, "" when they allow it, and told
+// A TellsFunc says what the facts told to the caller of req make of it on the record rec that holds judges: the row that refuses it, with no key when they allow it, and told
 // false when they do not settle it. It is asked of the told facts alone and never of a refusal, so its answer, and that there is none, tells the caller nothing.
 // Law: Controls.refused_tells_nothing_new
-type TellsFunc func(ctx context.Context, r Reader, req Request, rec Record, holds func(Cond) (bool, error)) (row string, told bool, err error)
+type TellsFunc func(ctx context.Context, r Reader, req Request, rec Record, holds func(Cond) (bool, error)) (row RowName, told bool, err error)
 
 // A Hook completes or refuses the record of a create, an update and a patch, before the rule is asked about it: req has the
 // Resource, the Actor, the Op and Old (the stored record; nil for a create), and rec is a copy of the new record, with its system

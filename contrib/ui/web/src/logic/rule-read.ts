@@ -3,7 +3,7 @@
 
 // What the screens of a rule and of an approval read: the record itself first, whose refusal is the screen's, and then what stands beside it, which may be
 // missing and is then said to be.
-import { type Control, type Doc, type Hypermedia, type Listing, type Result, type WriteMethod, link } from '../sdk'
+import { type Control, type Doc, type FieldDoc, type Hypermedia, type Listing, type Result, type WriteMethod, link } from '../sdk'
 import { ACTIVATE, type Asked, VOTES, askedOf, createOf, isActivate } from './approvals'
 import type { RuleChange } from './actions'
 import { isTold, member, textOf } from './fields'
@@ -52,6 +52,8 @@ export interface RuleRead {
   /** They may write another version. */
   readonly mayWrite?: true
   readonly createVersion?: Control<WriteMethod>
+  /** What a version says of why it was made, as the documents have the field. */
+  readonly reason?: FieldDoc
 }
 
 /** Whether a table is one of values, which it says itself: a permission gives an `effect`. */
@@ -89,7 +91,8 @@ async function withVersions(hm: Hypermedia, holder: Holder, rule: Doc, signal: A
   const doc = among === undefined && id !== '' ? await beside(hm, `${list}/${id}`, signal) : undefined
   const active = among ?? (doc === undefined ? undefined : { id, doc })
   const createVersion = createOf(read.data.controls)
-  return { holder, rule, versions, ...(active === undefined ? {} : { active }), ...(createVersion === undefined ? {} : { mayWrite: true as const, createVersion }) }
+  const reason = read.data.fields.find(({ name }) => name === 'reason')
+  return { holder, rule, versions, ...(active === undefined ? {} : { active }), ...(createVersion === undefined ? {} : { mayWrite: true as const, createVersion }), ...(reason === undefined ? {} : { reason }) }
 }
 
 // `async`, as every read of a screen: a path the SDK refuses is a failed screen, not a throw in the effect.
@@ -101,6 +104,42 @@ export async function readRule(hm: Hypermedia, address: string, signal: AbortSig
   const holder = holderAt(path)
   const [data, left] = await Promise.all([withVersions(hm, holder, read.data, signal), wereInForce(hm, holder.resource, trail !== undefined, textOf(read.data, 'id'))])
   return { ...read, data: { ...data, left } }
+}
+
+/** The page on which the values of a rule are changed, from the version in force, or from another one of it. */
+export const editOfRule = (rule: string, from?: string): string => `${RULE_VERSIONS}/new?${new URLSearchParams({ decision_id: rule, ...(from === undefined ? {} : { from }) }).toString()}`
+
+/** Whether this person may change the values of a rule: they read the whole of what is in force, and may write a version. */
+export const mayEdit = (read: RuleRead): boolean => read.holder.resource === 'decision' && read.mayWrite === true && read.active !== undefined && unreadOf(read) === undefined
+
+/** A rule that is changed: the rule, and the versions that the change may have started from, as far as they can be read. */
+export interface EditRead {
+  readonly read: RuleRead
+  readonly from: ReadonlyMap<string, Doc>
+}
+
+/** The path is that of the rule, with the ids of the versions it is changed from behind a `#`. */
+export async function readEdit(hm: Hypermedia, address: string, signal: AbortSignal): Promise<Result<EditRead>> {
+  const [path = '', ids = ''] = address.split('#')
+  const read = await readRule(hm, path, signal)
+  if (!read.ok) return read
+  const known = new Map((read.data.versions ?? []).map(({ id, doc }) => [id, doc]))
+  if (read.data.active !== undefined) known.set(read.data.active.id, read.data.active.doc)
+  const missing = ids.split(',').filter((id) => id !== '' && !known.has(id))
+  for (const [i, doc] of (await Promise.all(missing.map((id) => beside(hm, `${RULE_VERSIONS}/${encodeURIComponent(id)}`, signal)))).entries()) {
+    if (doc !== undefined && textOf(doc, 'decision_id') === textOf(read.data.rule, 'id')) known.set(missing[i] ?? '', doc)
+  }
+  return { ...read, data: { read: read.data, from: known } }
+}
+
+/** What is in force of a rule by now, when it is another version than `was`: the rule and that version. Undefined when it is not, and when nobody can say. */
+export async function inForceNow(hm: Hypermedia, rule: string, was: string): Promise<{ readonly rule: Doc; readonly version: Doc } | undefined> {
+  const signal = new AbortController().signal
+  const now = await beside(hm, `${RULES}/${rule}`, signal).catch(() => undefined)
+  const id = now === undefined ? '' : textOf(now, 'active_version_id')
+  if (now === undefined || id === '' || id === was) return undefined
+  const version = await beside(hm, `${RULE_VERSIONS}/${id}`, signal).catch(() => undefined)
+  return version === undefined ? undefined : { rule: now, version }
 }
 
 /** How many of the newest versions are looked at for one that waits, each with the whole of its table; and how many activations for one that was left. */

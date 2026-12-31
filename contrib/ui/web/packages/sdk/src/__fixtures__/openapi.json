@@ -1076,7 +1076,7 @@
         "type": "object"
       },
       "decision_evaluation": {
-        "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default. A table that cannot be computed is a 422 undetermined, with decision, row and version_id; a body that does not fit, a 400 invalid_body.",
+        "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id; a body that does not fit, a 400 invalid_body.",
         "properties": {
           "effect": {
             "enum": ["allow", "deny"],
@@ -1086,6 +1086,9 @@
             "type": "object"
           },
           "row": {
+            "type": "string"
+          },
+          "row_title": {
             "type": "string"
           },
           "version_id": {
@@ -5150,6 +5153,9 @@
               "row": {
                 "type": "string"
               },
+              "row_title": {
+                "type": "string"
+              },
               "version_id": {
                 "type": "string"
               }
@@ -5159,6 +5165,10 @@
           },
           "row": {
             "description": "with the code forbidden or undetermined, when a decision table refused: the key of its row that refused, or default",
+            "type": "string"
+          },
+          "row_title": {
+            "description": "with the code forbidden or undetermined, when a decision table refused: the title of that row, for a person; left out where it has none",
             "type": "string"
           },
           "scope": {
@@ -5630,7 +5640,7 @@
             "required": ["template"]
           }
         ],
-        "description": "A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. In a permission table the when of a row nests all, any and not at most 2 deep, as {\"all\": [\u003ca\u003e, {\"any\": [\u003cb\u003e, \u003cc\u003e]}]}, and 1 where the row lists fields: what needs more is two rows. The where of an input nests at most 3 deep. docs/policy.md has the whole grammar.",
+        "description": "A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, title, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. In a permission table the when of a row nests all, any and not at most 2 deep, as {\"all\": [\u003ca\u003e, {\"any\": [\u003cb\u003e, \u003cc\u003e]}]}, and 1 where the row lists fields: what needs more is two rows. The where of an input nests at most 3 deep. docs/policy.md has the whole grammar.",
         "properties": {
           "default": {
             "description": "what a request that no row matches gets: {\"effect\": \"deny\"} for a permission table",
@@ -5729,12 +5739,19 @@
                   "type": "boolean"
                 },
                 "key": {
+                  "description": "the identity of the row: a refusal names it, and a flow expects a refusal by it",
                   "pattern": "^[a-z][a-z0-9_-]{0,63}$",
                   "type": "string"
                 },
                 "then": {
                   "description": "a value for each output by name. In a permission table it holds effect (allow or deny) and, on an allow row, optionally fields (the fields a patch may change); a value table's outputs may be named so too, so the save judges them.",
                   "type": "object"
+                },
+                "title": {
+                  "description": "optional: a text for a person, in any language, on one line. It stands beside the key as row_title wherever a refusal names the row, so on a deny row it is what whoever is refused reads. The engine does not read it.",
+                  "maxLength": 120,
+                  "minLength": 1,
+                  "type": "string"
                 },
                 "when": {
                   "$ref": "#/components/schemas/z0_condition"

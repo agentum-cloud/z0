@@ -395,12 +395,13 @@ func endedAtCreate(rec map[string]any) bool {
 }
 
 // refusedBeforeSend says no is the outcome of a call refused before it was sent: its status and a code of CallRefusals (never IncidentNotLanded,
-// a person's settle), and for not_allowed the row of the target's table that refused, with the match's mark when the step expects it.
+// a person's settle), and for not_allowed the row of the target's table that refused, with its title and with the match's mark when the step expects it.
 func refusedBeforeSend(no map[string]any) bool {
 	code, _ := no["code"].(string)
 	row, hasRow := no["row"].(string)
 	mark, hasMark := no[ExpectedKey]
-	return len(no) == 2+btoi(hasRow)+btoi(hasMark) && no["status"] != nil && code != IncidentNotLanded && slices.Contains(CallRefusals, code) &&
+	title, hasTitle := no[RowTitleKey].(string)
+	return len(no) == 2+btoi(hasRow)+btoi(hasMark)+btoi(hasTitle) && (!hasTitle || hasRow && title != "") && no["status"] != nil && code != IncidentNotLanded && slices.Contains(CallRefusals, code) &&
 		(!hasRow || code == IncidentNotAllowed && row != "") && (!hasMark || mark == true && hasRow)
 }
 

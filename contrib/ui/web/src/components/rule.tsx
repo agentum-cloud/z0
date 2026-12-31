@@ -13,11 +13,12 @@ import { manyOf, useCatalogue, useFieldsOf } from '../logic/catalogue'
 import { FactsContext, manyIn, oneOf } from '../logic/facts'
 import { changeOfFlow } from '../logic/flow-change'
 import { useFlowTerms } from '../logic/flow-read'
-import { type TableChange, changeOf, idsOfChange, idsOfTable, notesOfChange, once, pairOf, pairOfRest } from '../logic/rule'
+import { type TableChange, changeOf, idsOfChange, idsOfTable, isRenamed, notesOfChange, once, pairOf, pairOfRest } from '../logic/rule'
 import { type Pair, type Shown, isVague, shownOf } from '../logic/shown'
 import { type IdPart, type Note, type Part, type Phrase, type RowWords, type TableWords, type Terms, plain, tableWords } from '../logic/words'
 import { Actors, Id, Named } from './actor'
 import { Exactly } from './exact'
+import { ValueOf } from './rule-value'
 import { Card, CardContent, CardHeader, CardTitle } from './ui/card'
 import { Skeleton } from './ui/skeleton'
 
@@ -48,16 +49,27 @@ function pieceOf(part: Part): ReactNode {
   }
 }
 
+/** A piece of a sentence. One that is a literal of the rule can be pressed where the rule is changed. */
+function Piece({ part, start = false }: { part: Part; start?: boolean }) {
+  const drawn = start && typeof part === 'object' && (part.kind === 'who' || part.kind === 'record') ? <Id part={part} start /> : pieceOf(part)
+  if (typeof part === 'string' || part.kind === 'input' || part.spot === undefined) return drawn
+  return (
+    <ValueOf spot={part.spot} text={part.text} {...(part.kind === 'who' || part.kind === 'record' ? { id: part } : {})}>
+      {drawn}
+    </ValueOf>
+  )
+}
+
 /** A sentence, with what is compared in bold and whoever it names by name. */
-export const Sentence = ({ of }: { of: Phrase }) => createElement(Fragment, null, ...of.map(pieceOf))
+export const Sentence = ({ of }: { of: Phrase }) => createElement(Fragment, null, ...of.map((part) => createElement(Piece, { part })))
 
 /** A sentence that stands alone. A word of ours begins it with a capital, and the name, the address or the id of somebody with the letters it has. */
-function Line({ of }: { of: Phrase }) {
+export function Line({ of }: { of: Phrase }) {
   const [first, ...rest] = of
   if (typeof first === 'object' && (first.kind === 'who' || first.kind === 'record')) {
     return (
       <p>
-        <Id part={first} start />
+        <Piece part={first} start />
         <Sentence of={rest} />
       </p>
     )
@@ -75,7 +87,7 @@ const NONE: readonly never[] = []
  * What the documents say of what a rule speaks of; undefined while they are on their way, and when there is no rule yet. A catalogue that cannot be read leaves
  * the names as the rule has them, and nothing out.
  */
-function useTerms(resource: string | undefined, tables: readonly unknown[]): Terms | undefined {
+export function useTerms(resource: string | undefined, tables: readonly unknown[]): Terms | undefined {
   const wanted = tables.length > 0
   const catalogue = useCatalogue(wanted)
   const facts = use(FactsContext)
@@ -100,7 +112,7 @@ function useTerms(resource: string | undefined, tables: readonly unknown[]): Ter
   }, [catalogue, facts, fields, resource, wanted])
 }
 
-const Bars = () => (
+export const Bars = () => (
   <div className="flex flex-col gap-4">
     <output className="sr-only">{t('record.loading')}</output>
     <Skeleton className="h-28 w-full rounded-xl" />
@@ -120,19 +132,19 @@ export const Notes = ({ of }: { of: readonly Note[] }) =>
     </p>
   ))
 
-const ICONS = { deny: Ban, allow: Check, gives: ListChecks, step: Footprints }
+export const ICONS = { deny: Ban, allow: Check, gives: ListChecks, step: Footprints }
 
 /** The place of a row on the page of its rule, for the address of a refusal. */
 export const rowId = (key: string): string => `row-${key}`
 
-function onHash(listener: () => void) {
+export function onHash(listener: () => void) {
   window.addEventListener('hashchange', listener)
   return () => {
     window.removeEventListener('hashchange', listener)
   }
 }
 /** The row the address names. The browser goes to it by itself only when it is on the page already, and the rows come when they have been read. */
-function hashNow(): string {
+export function hashNow(): string {
   try {
     return decodeURIComponent(window.location.hash.slice(1))
   } catch {
@@ -142,6 +154,14 @@ function hashNow(): string {
 const intoSight = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: 'center' })
 }
+
+/** What a line is called: its title, with its key in small behind it, which is what a program and the notes of a save know it by. */
+const Called = ({ row }: { row: RowWords }) => (
+  <>
+    <bdi>{row.title ?? row.name}</bdi>
+    {row.title !== undefined && <span className="block text-xs font-normal text-muted-foreground">{row.name}</span>}
+  </>
+)
 
 function Rows({ rows, effect, notes }: { rows: readonly RowWords[]; effect: RowWords['effect']; notes: ReadonlyMap<string, readonly Note[]> }) {
   const some = rows.filter((row) => row.effect === effect)
@@ -166,7 +186,7 @@ function Rows({ rows, effect, notes }: { rows: readonly RowWords[]; effect: RowW
               className={cn('grid gap-x-6 gap-y-1 sm:grid-cols-[11rem_1fr]', rowId(row.key) === here && 'rounded-md bg-accent px-3 sm:-mx-3')}
             >
               <dt className="font-medium wrap-anywhere">
-                <bdi>{row.name}</bdi>
+                <Called row={row} />
               </dt>
               <dd className="flex min-w-0 flex-col gap-1 wrap-anywhere">
                 <Line of={row.words} />
@@ -264,7 +284,7 @@ export const headingOf = (of: Difference | undefined): string => {
 }
 
 /** One side of a row that is another: as it is now, or as it would be. It says whether the row refuses or allows, which its words do not. */
-function Side({ of, row, when, notes, place }: { of: Difference['of']; row: RowWords | undefined; when: 'now' | 'after'; notes: readonly Note[]; place?: string | undefined }) {
+function Side({ of, row, when, notes, place, renamed }: { of: Difference['of']; row: RowWords | undefined; when: 'now' | 'after'; notes: readonly Note[]; place?: string | undefined; /** The line has another title, which is said on each side. */ renamed: boolean }) {
   const Icon = row === undefined ? undefined : ICONS[row.effect]
   return (
     <div data-side={when} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'now' ? 'border-warning' : 'border-success')}>
@@ -277,6 +297,7 @@ function Side({ of, row, when, notes, place }: { of: Difference['of']; row: RowW
           </span>
         )}
       </p>
+      {renamed && <p className="font-medium">{row?.title === undefined ? t('rule.no-title') : <bdi>{`“${row.title}”`}</bdi>}</p>}
       {row === undefined ? <p>{t(`${of}.${when === 'now' ? 'not-yet' : 'no-more'}`)}</p> : <Line of={row.words} />}
       {place !== undefined && <p>{place}</p>}
       <Notes of={notes} />
@@ -298,12 +319,12 @@ export function DifferenceOf({ of: { resource, of, change, names, shown } }: { o
         {rows.map((row, i) => (
           <div key={row.key} className="flex min-w-0 flex-col gap-2">
             <dt className="font-medium wrap-anywhere">
-              <bdi>{(row.after ?? row.before)?.name}</bdi>
+              <bdi>{(row.after ?? row.before)?.title ?? (row.after ?? row.before)?.name}</bdi>
               <span className="ml-2 font-normal text-muted-foreground">{t(row.before === undefined ? 'rule.row-new' : row.after === undefined ? 'rule.row-gone' : 'rule.row-changed')}</span>
             </dt>
             <dd className="grid gap-3 wrap-anywhere sm:grid-cols-2">
-              <Side of={of} row={row.before} when="now" notes={before[i] ?? NONE} />
-              <Side of={of} row={row.after} when="after" notes={after[i] ?? NONE} place={row.place} />
+              <Side of={of} row={row.before} when="now" notes={before[i] ?? NONE} renamed={isRenamed(row.before, row.after)} />
+              <Side of={of} row={row.after} when="after" notes={after[i] ?? NONE} place={row.place} renamed={isRenamed(row.before, row.after)} />
               {(common[i]?.length ?? 0) > 0 && (
                 <div className="flex flex-col gap-1 sm:col-span-2">
                   <Notes of={common[i] ?? NONE} />

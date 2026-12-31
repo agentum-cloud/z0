@@ -54,6 +54,9 @@ var CallRefusals = []string{IncidentNotAllowed, IncidentReadRefused, IncidentOpe
 // `expect` lists ({"row": "<key>"}): the verdict it gave when it judged, which a drive after reads and never makes again.
 const ExpectedKey = "expected"
 
+// RowTitleKey is the member of a step's outcome.no that holds the title, for a person, of the row that refused, as it was then. No later step reads it.
+const RowTitleKey = "row_title"
+
 // MaxChain is the most ids a run's Via holds: the people and agents behind its starter and the flows between them. A run that would hold more is
 // an incident when it is driven, so a cycle of flows ends at the bound instead of running for ever.
 const MaxChain = 8

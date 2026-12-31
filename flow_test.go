@@ -1381,7 +1381,8 @@ func TestARowTheStepExpects(t *testing.T) {
 				granted = append(granted, fids[name])
 			}
 		}
-		activate(t, w.app, "", Refund{}, expectRows(granted, []string{fids["lost"]}, "locked"))
+		const title = "Phiếu đã khóa sổ" // (what the page of the run says, as it was then)
+		activate(t, w.app, "", Refund{}, strings.Replace(expectRows(granted, []string{fids["lost"]}, "locked"), `"key":"locked"`, `"key":"locked","title":"`+title+`"`, 1))
 		activate(t, w.app, "", Shard{}, `[{"key":"people","when":{"field":"$request.kind","eq":"person"},"then":{"effect":"allow"}},`+
 			`{"key":"flow","when":{"all":[{"field":"$actor.id","eq":"`+fids["nested"]+`"},{"field":"$request.action","in":["get","pay","create"]}]},"then":{"effect":"allow"}},`+
 			`{"key":"locked","when":{"all":[{"field":"$request.action","eq":"create"},{"field":"$request.kind","ne":"person"}]},"then":{"effect":"deny"}}]`)
@@ -1406,11 +1407,11 @@ func TestARowTheStepExpects(t *testing.T) {
 				continue
 			}
 			no := noOf(w, run, "pay")
-			row := "locked"
+			row, said, members := "locked", any(title), 5
 			if name == "two" {
-				row = "frozen"
+				row, said, members = "frozen", nil, 4
 			}
-			if statusOf(w, run, "pay") != fl.StepFailed || no["code"] != fl.IncidentNotAllowed || no["row"] != row || no[fl.ExpectedKey] != true || no["status"] != float64(403) || len(no) != 4 { // no table, version or near
+			if statusOf(w, run, "pay") != fl.StepFailed || no["code"] != fl.IncidentNotAllowed || no["row"] != row || no[fl.RowTitleKey] != said || no[fl.ExpectedKey] != true || no["status"] != float64(403) || len(no) != members { // no table, version or near
 				t.Errorf("%s: the step keeps %v", name, no)
 			}
 			for node, st := range want {

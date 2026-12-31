@@ -175,7 +175,7 @@ Without one the document says only that the action is high impact and which fiel
 **A restore is no undo.** A delete takes the records with it that name this one by an edge with `Cascade()`, and a restore does not bring them back ([schema.md](schema.md)).
 The document names the lists of a record and not whether its records go with it, so where it names one the question says that they may.
 
-**A refused step is explained** where the person looks for its button. A deny row gives its name as the reason. Where no row allows the step, the page says "The rules do not let you approve this invoice now. If you need it, ask whoever runs the app."
+**A refused step is explained** where the person looks for its button. A deny row gives its title as the reason, or its key in words. Where no row allows the step, the page says "The rules do not let you approve this invoice now. If you need it, ask whoever runs the app."
 
 - It is said of an action that moves a field (`Sets`), when the record is in a state that takes it, and in the form of an edit beside that field. The page says it even when another step is open or the person may approve other invoices. Whoever may read the rules has a link to the rule beside it.
 - **A step whose reason the person may not see is not said**, nor is one that what they give decides: there is no button then, and no word ([policy-reference.md](policy-reference.md#the-steps-that-somebody-else-takes)).
@@ -188,7 +188,7 @@ The document names the lists of a record and not whether its records go with it,
 | the answer was lost, or came from something in between (503 `outcome_unknown`, no connection, a 502, a 408, any 4xx that is not z0's) | that nobody knows whether it was done, what the record is now, and "Try again", which sends the same request with the same `Idempotency-Key`: it is done once at most |
 | the same, of an action that the route of a module serves, which takes no key ([plugins.md](plugins.md)) | that nobody knows, what the record is now, and that it may be done twice when it is asked for again. No button sends it again |
 | other records name it (409 `referenced`) | that, with links to the lists they are in |
-| a rule refuses it (403) | that they may not, whom to ask, and the key of the row in words: `needs-two-approvals` is "Needs two approvals", so name a deny row for what the person must do. Where no row allows a step, the reply names the step and the record as above. Whoever may read the rules has a link to the row, and where others can approve it, it says so |
+| a rule refuses it (403) | that they may not, whom to ask, and the title of the row, or its key in words: `needs-two-approvals` is "Needs two approvals", so name a deny row for what the person must do. Where no row allows a step, the reply names the step and the record as above. Whoever may read the rules has a link to the row, and where others can approve it, it says so |
 | a Hook refuses it (422) | the text of the Hook |
 | the session has ended, or is not enough (401) | that nothing was done, and the way to the login and back |
 | somebody else has signed in from another tab (401 `another_person`, [below](#the-pages)) | that nothing was done, and a button that loads the page again as the one who is signed in now |
@@ -290,9 +290,20 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 
 A rule stands under the title of the list it is of, as the menu has it, and the page says the name that whoever wrote it gave it: an AI speaks of its rule by that.
 
-"Choose another rule" on its page, as above; "Name and description" changes that name. For another change choose New version or ask an AI that is [connected to this app](mcp.md#an-ai-that-operates-an-application): "Bob may approve invoices up to 100". It saves a new version, and you read it here.
+"Choose another rule" on its page, as above; "Name and description" changes that name. For a new line ask an AI that is [connected to this app](mcp.md#an-ai-that-operates-an-application): "Bob may approve invoices up to 100". It saves a new version, and you read it here.
 Or write one [by hand](by-hand.md#3-change-a-rule-while-the-app-runs): [policy.md](policy.md) says what a rule is made of.
 A module whose release changes the rule of its own resource saves one too, at the next start.
+
+**A value is changed in its sentence.** "Edit the rule" stands on the page of a rule, and "Go on from this one" on that of a version that is not in force, for whoever may read the whole rule and write a version.
+Choose a line, then press a value in it: a number, a text, one of a closed list, a person, a record, a day, a time or a length of time. Enter takes what you give, and Esc leaves it.
+
+- **A person or a record is chosen from its list**, and no id is typed. A value in something that several lines count with says so first: "This changes 3 lines", with their names.
+- **The box over the sentence is the name of the line.** Whoever a deny line refuses reads it. It takes any language and 120 characters, and the key stays as it was. It is not changed with a value: where it still says the old number, the page says that.
+- **What has no words is shown as it is written** and stays so. A formula is read here. That of a table of values is changed on the page of the table.
+- **Check** asks the service what a save would answer, and keeps nothing. A fault leads to its value or its line. "It can be saved" says no more than that: read what it changes on the page of the version.
+- **Save as a new version** leads to that page. The new version is not in force.
+- **What you changed stays in the tab**, for each rule, through a reload, a lost session and a visit to another page, until you save it, throw it away or sign out.
+- **Somebody else may put another version in force meanwhile.** The page then says who changed the rule and when, shows what is different, and lets you go on with yours or start again from theirs. It never puts the two together.
 
 - **A new version changes nothing until it is put in force.** Until then it says "Not in force", and its rule, the list of the rules and the menu say that a newer version is not in force.
 - That is said of every version that is newer than the one in force. One that was in force and was left is said so too, but to whoever may read [the audit trail](audit.md), which tells the page which those are.
@@ -301,9 +312,9 @@ A module whose release changes the rule of its own resource saves one too, at th
   "Never" and "always" hold for every record. "Maybe" hangs on the record or on the sign-in. Where a step opens for some fields alone, they are named. "Nobody else who signs in is touched" is said only where it is so for everybody that no line names.
   Below it stand the flows and the modules that would lose a step. Where one of these could not be checked, the page says so.
 - **A line that opens nothing is said in the open**, with the lines that refuse what it would allow, or already allow it.
-- **"Written by" names the agent** where it had a token of its own. "Through a program" is said of whatever else used the sign-in of a person, an AI too: z0 cannot tell them apart ([auth.md](auth.md#who-is-calling-the-kind)). It is not said of one of the five rules, which the page itself writes.
+- **"Written by" names the agent** where it had a token of its own. Nothing is said of a program that used the sign-in of a person: z0 cannot tell it from the page ([auth.md](auth.md#who-is-calling-the-kind)).
 
-**A new version is judged by its difference.** Its page shows each row that is new, taken away or changed, as it is now and as it would be, and counts those that stay.
+**A new version is judged by its difference.** Its page shows each row that is new, taken away or changed, as it is now and as it would be, and counts those that stay. A row whose title alone is another is shown with both titles.
 In a table of values, where the first line that fits decides, a new line says where it stands. "Put in force…" shows the same before the yes, and so does "Go back to this…" on an older one.
 Where the window is too low for all of it, "There is more to read" stands beside the buttons until the end is in sight.
 

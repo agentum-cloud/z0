@@ -18,7 +18,7 @@ import { t } from '../i18n'
 import { titleOfRule } from '../logic/facts'
 import { cn } from '../lib/cn'
 import { useIsMobile } from '../lib/use-mobile'
-import type { Action } from '../logic/actions'
+import { type Action, rowText } from '../logic/actions'
 import { MeContext, who } from '../logic/actors'
 import { waitsOf } from '../logic/approvals'
 import { changesOf, latest } from '../logic/changes'
@@ -72,13 +72,11 @@ function shortText({ parts, terms }: About, node: string): string {
   const said = step === undefined ? words(atOf(node).step) : step.wait !== undefined ? plain(phrase('flow.wait-for', { one: spaced(step.wait.resource) })) : plain(callWords((atOf(node).undo ? step.undo?.operation : step.operation) ?? '', terms))
   return `“${said}”`
 }
-/** A line of a rule, by its key in words. */
-const ruleText = (row: string): string => words(row.replaceAll('-', '_'))
 
 /** Why it stopped, on one line of a list. */
 function briefText(about: About, { brief, refusal, node }: ReturnType<typeof whyOf>): string {
   const step = node === '' ? t('run.a-step') : shortText(about, node)
-  return refusal !== undefined && refusal.row !== '' ? t('run.brief-row', { step, rule: ruleText(refusal.row) }) : t(brief, { step })
+  return refusal !== undefined && refusal.row !== '' ? t('run.brief-row', { step, rule: rowText(refusal.row, refusal.title) }) : t(brief, { step })
 }
 
 /** Reads the run again while something of it is still on its way, seldomer each time. */
@@ -293,7 +291,7 @@ function Why({ about, why, next, notes, resource, from }: { about: About; why: R
         <p className="text-base">
           <bdi>{t(key, { step: node === '' ? t('run.a-step') : stepText(about, node) })}</bdi>
         </p>
-        {refused && <p>{refusal !== undefined && refusal.row !== '' ? <bdi>{t('trouble.rule', { rule: ruleText(refusal.row) })}</bdi> : t('run.no-line')}</p>}
+        {refused && <p>{refusal !== undefined && refusal.row !== '' ? <bdi>{t('trouble.rule', { rule: rowText(refusal.row, refusal.title) })}</bdi> : t('run.no-line')}</p>}
         <p>
           <bdi>{t(`run.next-${next.kind === 'again' && refused ? 'rule' : next.kind === 'unseen' ? `unseen-${next.of}` : next.kind}`, next.kind === 'unseen' ? { step: next.node === '' ? t('run.a-step') : stepText(about, next.node) } : {})}</bdi>
         </p>
@@ -376,7 +374,7 @@ function Try({ row, expected }: { row: StepRow; expected: boolean }): ReactNode 
   if (status === 'active') return sentAt === '' ? t('run.try-active', { at: timeText(row.at) }) : t('run.try-unknown', { at: timeText(sentAt) })
   if (code === 'outcome_unknown') return t('run.try-unknown', { at: timeText(sentAt === '' ? ended : sentAt) })
   if (code === '') return t('run.try-unseen', { at })
-  const line = row.row === '' ? undefined : t('trouble.rule', { rule: ruleText(row.row) })
+  const line = row.row === '' ? undefined : t('trouble.rule', { rule: rowText(row.row, row.title) })
   const other = t(`run.no-${code}`) === `run.no-${code}` ? undefined : t(`run.no-${code}`)
   return [t(expected ? 'run.try-expected' : 'run.try-refused', { at }), line ?? other].filter((part) => part !== undefined).join(' ')
 }

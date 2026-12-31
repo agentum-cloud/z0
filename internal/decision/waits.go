@@ -100,17 +100,18 @@ func (j *Judge) Waits(resource string) model.WaitsFunc {
 // request; the document of a record names it to whoever reads the record, so it says no more than that reader could compute.
 // Law: Controls.refused_tells_nothing_new
 func (j *Judge) Tells(resource string) model.TellsFunc {
-	return func(ctx context.Context, rd model.Reader, req model.Request, rec model.Record, holds func(model.Cond) (bool, error)) (string, bool, error) {
+	return func(ctx context.Context, rd model.Reader, req model.Request, rec model.Record, holds func(model.Cond) (bool, error)) (model.RowName, bool, error) {
+		var none model.RowName
 		if req.Actor == "" || req.Anonymous || ctx.Value(activatingKey{}) != nil { // nobody asks, or by another table than the one in force
-			return "", false, nil
+			return none, false, nil
 		}
 		_, p, err := j.inForce(rd, resource)
 		if err != nil || p == nil || p.Closed != "" {
-			return "", false, err
+			return none, false, err
 		}
 		cr, err := credentialFor(ctx, rd, req.Actor, p.owner)
 		if err != nil {
-			return "", false, err
+			return none, false, err
 		}
 		w := &word{sight: sight{j: j, ctx: ctx, rd: rd, p: p, req: req, cr: cr, holds: holds, once: true, probed: req.Old}, rec: rec, inputs: map[string]bool{}, run: p, runs: req}
 		if m, ok := p.res.ActionByName(req.Action); ok {
@@ -121,12 +122,12 @@ func (j *Judge) Tells(resource string) model.TellsFunc {
 }
 
 // refusing is the row that the told facts say refuses the request, the one a 403 names: the first deny row that is TRUE, every deny row before it settled; or
-// [rowDefault], when every row is FALSE. It is "" and told when they say that a row allows it, and not told when a row they do not settle has a part in it, or one
+// [defaultRow], when every row is FALSE. It has no key and is told when they say that a row allows it, and not told when a row they do not settle has a part in it, or one
 // that is unknown to everybody.
 // Law: Controls.refused_is_so
-func (w *word) refusing() (row string, told bool, err error) {
+func (w *word) refusing() (row model.RowName, told bool, err error) {
 	if told, err := w.fieldsTold(); err != nil || !told {
-		return "", false, err
+		return row, false, err
 	}
 	env := FactsOf(w.p.res, w.req, w.cr).env(w.p.res)
 	allowed, unsure, unknown := false, false, false // by an allow row; whether one of them is not FALSE for sure; whether a deny row is unknown
@@ -135,25 +136,25 @@ func (w *word) refusing() (row string, told bool, err error) {
 		v, settled, err := w.settles(env, r)
 		switch {
 		case err != nil:
-			return "", false, err
+			return row, false, err
 		case r.then.Effect != deny:
 			allowed = allowed || v == model.TriTrue
 			unsure = unsure || v == model.TriUnknown
 		case !settled:
-			return "", false, nil
+			return row, false, nil
 		case v == model.TriTrue:
-			return r.key, true, nil
+			return r.name(), true, nil
 		default:
 			unknown = unknown || v == model.TriUnknown
 		}
 	}
 	switch {
 	case unknown || unsure && !allowed:
-		return "", false, nil
+		return row, false, nil
 	case allowed:
-		return "", true, nil
+		return row, true, nil
 	}
-	return rowDefault, true, nil
+	return defaultRow, true, nil
 }
 
 // settles is what the told facts make of the row r, and whether they alone do.

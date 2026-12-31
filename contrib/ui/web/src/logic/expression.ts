@@ -164,7 +164,7 @@ export function numericSheet(table: unknown, capability: ExpressionCapability): 
   for (const row of table['rows']) {
     if (
       !isObject(row) ||
-      !only(row, ['key', 'when', 'then']) ||
+      !only(row, ['key', 'title', 'when', 'then']) ||
       typeof row['key'] !== 'string' ||
       !row['key'] ||
       !isObject(row['then']) ||

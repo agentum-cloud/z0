@@ -24,6 +24,9 @@ export {
   searchHref,
 } from './documents.ts'
 export {
+  type BatchOperation,
+  type BatchOptions,
+  type BatchResult,
   type CallOptions,
   type GetOptions,
   type Hypermedia,

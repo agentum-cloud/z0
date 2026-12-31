@@ -1842,12 +1842,13 @@ export interface components {
             record?: Record<string, never>;
             version_id: string;
         };
-        /** @description effect for a permission table, outputs for a value table; row is the key of the row that decided, or default. A table that cannot be computed is a 422 undetermined, with decision, row and version_id; a body that does not fit, a 400 invalid_body. */
+        /** @description effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id; a body that does not fit, a 400 invalid_body. */
         decision_evaluation: {
             /** @enum {string} */
             effect?: "allow" | "deny";
             outputs?: Record<string, never>;
             row: string;
+            row_title?: string;
             version_id: string;
         };
         decision_patch: {
@@ -3614,10 +3615,13 @@ export interface components {
             near?: {
                 failed: string[];
                 row: string;
+                row_title?: string;
                 version_id: string;
             };
             /** @description with the code forbidden or undetermined, when a decision table refused: the key of its row that refused, or default */
             row?: string;
+            /** @description with the code forbidden or undetermined, when a decision table refused: the title of that row, for a person; left out where it has none */
+            row_title?: string;
             /** @description with the code insufficient_scope: the scopes the token lacks, separated by spaces; a service with WithAuth also names them in its challenge header */
             scope?: string;
             status: number;
@@ -3727,7 +3731,7 @@ export interface components {
             subset?: components["schemas"]["z0_value"];
             superset?: components["schemas"]["z0_value"];
         } & (unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown | unknown));
-        /** @description A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. In a permission table the when of a row nests all, any and not at most 2 deep, as {"all": [<a>, {"any": [<b>, <c>]}]}, and 1 where the row lists fields: what needs more is two rows. The where of an input nests at most 3 deep. docs/policy.md has the whole grammar. */
+        /** @description A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, title, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. In a permission table the when of a row nests all, any and not at most 2 deep, as {"all": [<a>, {"any": [<b>, <c>]}]}, and 1 where the row lists fields: what needs more is two rows. The where of an input nests at most 3 deep. docs/policy.md has the whole grammar. */
         z0_decision_table: {
             /** @description what a request that no row matches gets: {"effect": "deny"} for a permission table */
             default?: Record<string, never>;
@@ -3755,9 +3759,12 @@ export interface components {
             rows?: {
                 /** @description an allow row of a permission table only (a deny row and a value table row refuse it): true admits a visitor, who has no sign-in, as well; no row names visitors without it */
                 anonymous?: boolean;
+                /** @description the identity of the row: a refusal names it, and a flow expects a refusal by it */
                 key: string;
                 /** @description a value for each output by name. In a permission table it holds effect (allow or deny) and, on an allow row, optionally fields (the fields a patch may change); a value table's outputs may be named so too, so the save judges them. */
                 then: Record<string, never>;
+                /** @description optional: a text for a person, in any language, on one line. It stands beside the key as row_title wherever a refusal names the row, so on a deny row it is what whoever is refused reads. The engine does not read it. */
+                title?: string;
                 when?: components["schemas"]["z0_condition"];
             }[];
             /** @description of a create alone, in the place of everything else: a ready-made rule by its name and answers, of which the save writes the whole table */

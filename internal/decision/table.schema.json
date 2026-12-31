@@ -1,6 +1,6 @@
 {
   "z0_decision_table": {
-    "description": "A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. In a permission table the when of a row nests all, any and not at most 2 deep, as {\"all\": [<a>, {\"any\": [<b>, <c>]}]}, and 1 where the row lists fields: what needs more is two rows. The where of an input nests at most 3 deep. docs/policy.md has the whole grammar.",
+    "description": "A decision table: hit, inputs, outputs, default, rows. A permission table (the table of a resource) has hit PRIORITY, the outputs effect (values deny, allow) and optionally fields, and rows {key, title, when, then: {effect, fields}}. A value table has the outputs it gives and in then a value for each. A deny row wins over an allow row; a request no row allows is denied. In a permission table the when of a row nests all, any and not at most 2 deep, as {\"all\": [<a>, {\"any\": [<b>, <c>]}]}, and 1 where the row lists fields: what needs more is two rows. The where of an input nests at most 3 deep. docs/policy.md has the whole grammar.",
     "type": "object",
     "anyOf": [{"required": ["hit", "outputs", "rows"]}, {"required": ["template"], "maxProperties": 1}],
     "additionalProperties": false,
@@ -40,7 +40,8 @@
           "required": ["key", "then"],
           "additionalProperties": false,
           "properties": {
-            "key": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$"},
+            "key": {"type": "string", "pattern": "^[a-z][a-z0-9_-]{0,63}$", "description": "the identity of the row: a refusal names it, and a flow expects a refusal by it"},
+            "title": {"type": "string", "minLength": 1, "maxLength": 120, "description": "optional: a text for a person, in any language, on one line. It stands beside the key as row_title wherever a refusal names the row, so on a deny row it is what whoever is refused reads. The engine does not read it."},
             "when": {"$ref": "#/components/schemas/z0_condition"},
             "anonymous": {"type": "boolean", "description": "an allow row of a permission table only (a deny row and a value table row refuse it): true admits a visitor, who has no sign-in, as well; no row names visitors without it"},
             "then": {

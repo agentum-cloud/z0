@@ -35,8 +35,8 @@ type Denied struct {
 }
 
 // Step is what the document of one record says of a step that the state of the record takes and the rows refuse this caller now: the table and the row
-// that refuse it.
-type Step struct{ Table, Row string }
+// that refuse it, with the title of the row, "" for none.
+type Step struct{ Table, Row, RowTitle string }
 
 // Refused is the [Step] op of record id of resource, which Has leaves out and which waits for nobody's approval: an action that moves a field, of the one
 // record that is read, that the engine serves itself. It says no more than the 403 of the same request, and grants nothing.
@@ -288,19 +288,19 @@ func refusedStep(ctx context.Context, rd *reader, r model.Resource, ref *model.R
 	if a := model.ActorFrom(ctx); a.ID == "" || a.Anonymous || r.Tells == nil || !byRows(ref) || len(asks) != 1 {
 		return nil, nil
 	}
-	row := ""
+	var row model.RowName
 	told, err := askAgain(ctx, rd, r, old, rec, asks, func(ctx context.Context, rd model.Reader, req model.Request, one model.Record, holds func(model.Cond) (bool, error)) (bool, error) {
 		its, told, err := r.Tells(ctx, rd, req, one, holds)
-		if row != "" && its != "" && its != row {
+		if row.Key != "" && its.Key != "" && its != row {
 			return false, err // which of the two the 403 names may hang on any other row, also on one that is not told
 		}
 		row = cmp.Or(row, its)
 		return told, err
 	})
-	if err != nil || !told || row == "" {
+	if err != nil || !told || row.Key == "" {
 		return nil, err
 	}
-	return &Step{Table: ref.Why.Table, Row: row}, nil
+	return &Step{Table: ref.Why.Table, Row: row.Key, RowTitle: row.Title}, nil
 }
 
 // writableOf is the `writable` member of the patch control of rec, which the rule allowed: nil (no member) when the rule said nothing of

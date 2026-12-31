@@ -155,6 +155,7 @@ describe('a step that is somebody else’s', () => {
 
   it('is said in the words of the row that keeps it', async () => {
     expect(await note({ ...full, _refused: [step] })).toBe('Not possible for you now“Pay”: Only an owner pays.')
+    expect(await note({ ...full, _refused: [{ ...step, row_title: 'Chỉ chủ\u202e trả' }] })).toBe('Not possible for you now“Pay”: Chỉ chủ⟨U+202E⟩ trả.')
   })
 
   it('that no row allows is said even beside another step, and none is made up', async () => {

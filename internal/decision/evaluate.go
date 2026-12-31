@@ -180,13 +180,22 @@ func (ev *Evaluation) bad(format string, args ...any) {
 	ev.refuse(http.StatusBadRequest, model.CodeInvalidBody, format, args...)
 }
 
+// named is the answer b with the row that decided it, as the 403 names one.
+func named(b map[string]any, row model.RowName) map[string]any {
+	b["row"] = row.Key
+	if row.Title != "" {
+		b["row_title"] = row.Title
+	}
+	return b
+}
+
 // undetermined answers that the row cannot be computed; why, when it is known, is what the body lacks.
-func (ev *Evaluation) undetermined(row, version, why string) {
+func (ev *Evaluation) undetermined(row model.RowName, version, why string) {
 	name := versionlife.Str(ev.decision, "name")
-	slog.Warn("evaluate: undetermined", "decision", name, "row", row, "version_id", version)
+	slog.Warn("evaluate: undetermined", "decision", name, "row", row.Key, "version_id", version)
 	ev.status = http.StatusUnprocessableEntity
 	ev.answer = problemBody(ev.status, model.CodeUndetermined, "the table cannot be computed"+why,
-		map[string]any{"decision": name, "row": row, "version_id": version})
+		named(map[string]any{"decision": name, "version_id": version}, row))
 }
 
 // find reads what ev names and says what its body lacks; it computes nothing. The error is the database's.
@@ -248,7 +257,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	b, v := ev.body, ev.judged
 	resource, vid, inForce := versionlife.Str(ev.decision, "resource"), versionlife.Str(v, "id"), b.VersionID == ""
 	if v == nil {
-		ev.undetermined(rowDefault, "", ": no version is in force")
+		ev.undetermined(defaultRow, "", ": no version is in force")
 		return nil
 	}
 	raw, err := json.Marshal(v["table"])
@@ -259,7 +268,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	t, err := checkSavedTable(cat, resource, raw) // its bytes were measured at save: Marshal may write more of them
 	if err != nil {
 		slog.Warn("evaluate: the table is not valid", "decision", versionlife.Str(ev.decision, "name"), "version_id", vid, "error", err)
-		ev.undetermined(rowDefault, vid, "")
+		ev.undetermined(defaultRow, vid, "")
 		return nil
 	}
 	// who asks is a fact of the request, for a version_id too, but where the body says it
@@ -294,7 +303,7 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	}
 
 	var verdict map[string]any
-	var row string
+	var row model.RowName
 	var determined bool
 	if resource == "" {
 		verdict, row, determined, err = e.value()
@@ -311,13 +320,13 @@ func (j *Judge) run(ctx context.Context, rd model.Reader, q model.Request, ev *E
 	case err != nil:
 		return err
 	case !determined:
-		ev.undetermined(row, vid, e.lacks(ev, row))
+		ev.undetermined(row, vid, e.lacks(ev, row.Key))
 	default:
 		if resource == "" && inForce {
 			versionlife.Evaluated(ctx, ev.id, vid, v["table"])
 		}
-		maps.Copy(verdict, map[string]any{"version_id": vid, "row": row})
-		ev.status, ev.answer = http.StatusOK, verdict
+		verdict["version_id"] = vid
+		ev.status, ev.answer = http.StatusOK, named(verdict, row)
 	}
 	return nil
 }
@@ -803,8 +812,8 @@ func (e *Evaluator) supplied(ev *Evaluation, vid string) bool {
 	return true
 }
 
-// readerOf is the key of the first row that reads the input, else "default".
-func (e *Evaluator) readerOf(name string) string {
+// readerOf is the first row that reads the input, else the default.
+func (e *Evaluator) readerOf(name string) model.RowName {
 	for _, r := range e.t.Rows {
 		found := false
 		if r.When != nil {
@@ -813,10 +822,10 @@ func (e *Evaluator) readerOf(name string) string {
 			n.EachValue(func(v *condition.Value) { found = found || v.Kind == condition.Ref && v.RefText() == "$input."+name })
 		}
 		if found {
-			return r.Key
+			return r.name()
 		}
 	}
-	return rowDefault
+	return defaultRow
 }
 
 // env is what a row reads of the record rec: the facts of the request, the record in hand, the inputs and the resources they read.
@@ -889,22 +898,22 @@ func (e *Evaluator) outputs(i int) (map[string]any, bool, error) {
 // rd lists (nil: no data is read). The property tests compare it with the reference evaluator and the plan.
 func Permission(cat App, t Table, rd model.Reader, req model.Request, cr Credential, records ...map[string]any) (effect, row string, determined bool, err error) {
 	e := &Evaluator{cat: cat, t: DecisionTable{Table: t}, res: cat.Resources[t.Resource], anchor: t.Resource, req: req, cr: cr, rd: rd}
-	v, row, determined, err := e.permission(records)
+	v, by, determined, err := e.permission(records)
 	effect, _ = v["effect"].(string)
-	return effect, row, determined, err
+	return effect, by.Key, determined, err
 }
 
 // permission is the plan of the table asked of each record in turn, as core judges a write on the record it leaves and the stored one: the
 // verdict loop of the judge ([Plan.refusal], then [Plan.allows]) with the record bound in the plan: a true deny row; else a deny row that
 // cannot be judged (undetermined); else a true allow row, whose fields cover what changed; else an allow row that cannot be judged
 // (undetermined); else the default, deny.
-func (e *Evaluator) permission(records []map[string]any) (map[string]any, string, bool, error) {
+func (e *Evaluator) permission(records []map[string]any) (map[string]any, model.RowName, bool, error) {
+	var none, winner model.RowName
 	p := Compile(e.cat, e.res, e.t.Table)
 	if p.Closed != "" {
-		return nil, "", false, errors.New(p.Closed)
+		return nil, none, false, errors.New(p.Closed)
 	}
-	winner := ""
-	denied := func(row string) (map[string]any, string, bool, error) {
+	denied := func(row model.RowName) (map[string]any, model.RowName, bool, error) {
 		return map[string]any{"effect": deny}, row, true, nil
 	}
 	for _, rec := range records {
@@ -921,7 +930,7 @@ func (e *Evaluator) permission(records []map[string]any) (map[string]any, string
 		row, code, _, nearable, err := pr.refusal(e.req, e.cr, holds)
 		switch {
 		case err != nil:
-			return nil, "", false, err
+			return nil, none, false, err
 		case !nearable && code == model.CodeForbidden:
 			return denied(row)
 		case !nearable || code == model.CodeUndetermined:
@@ -930,12 +939,12 @@ func (e *Evaluator) permission(records []map[string]any) (map[string]any, string
 		ok, err := pr.allows(e.req, e.cr, holds)
 		switch {
 		case err != nil:
-			return nil, "", false, err
+			return nil, none, false, err
 		case !ok:
-			return denied(rowDefault)
-		case winner == "":
+			return denied(defaultRow)
+		case winner == none:
 			if winner, err = pr.firstAllow(e.req, e.cr, holds); err != nil {
-				return nil, "", false, err
+				return nil, none, false, err
 			}
 		}
 	}
@@ -945,7 +954,7 @@ func (e *Evaluator) permission(records []map[string]any) (map[string]any, string
 // value is a value table. FIRST: the first row that is true, and no row before it may be unjudgeable. PRIORITY: the true row whose value
 // ranks first, and no row that cannot be judged may rank before it. No true row and none unjudgeable: the default; without one, or with a
 // row that cannot be judged, undetermined.
-func (e *Evaluator) value() (map[string]any, string, bool, error) {
+func (e *Evaluator) value() (map[string]any, model.RowName, bool, error) {
 	rank := func(i int) int {
 		if e.t.Hit == hitFirst {
 			return i
@@ -957,7 +966,7 @@ func (e *Evaluator) value() (map[string]any, string, bool, error) {
 	for i, r := range e.t.Rows {
 		v, err := e.row(r, nil)
 		if err != nil {
-			return nil, "", false, err
+			return nil, defaultRow, false, err
 		}
 		if v == model.TriTrue && (best < 0 || rank(i) < rank(best)) {
 			best = i
@@ -968,12 +977,12 @@ func (e *Evaluator) value() (map[string]any, string, bool, error) {
 	}
 	switch {
 	case unsure >= 0 && (best < 0 || rank(unsure) < rank(best)):
-		return nil, e.t.Rows[unsure].Key, false, nil
+		return nil, e.t.Rows[unsure].name(), false, nil
 	case best >= 0:
 		outs, computed, err := e.outputs(best)
-		return map[string]any{"outputs": outs}, e.t.Rows[best].Key, computed, err
+		return map[string]any{"outputs": outs}, e.t.Rows[best].name(), computed, err
 	case e.t.Default != nil:
-		return map[string]any{"outputs": e.t.Default}, rowDefault, true, nil
+		return map[string]any{"outputs": e.t.Default}, defaultRow, true, nil
 	}
-	return nil, rowDefault, false, nil
+	return nil, defaultRow, false, nil
 }

@@ -569,6 +569,9 @@ describe('when the service refuses', () => {
     const forbidden = { status: 403, title: 'Forbidden', code: 'forbidden', detail: 'a policy refused the request', decision: 'orders', row: 'needs-two-approvals' }
     expect((await refusal({ status: 403, body: forbidden })).textContent).toContain('You may not do this now. Ask the person who runs the app if you need it.The rule that says so: Needs two approvals')
     cleanup()
+    // the title of the row, in the language of whoever wrote it, with what nobody would see of it
+    expect((await refusal({ status: 403, body: { ...forbidden, row_title: 'Hóa đơn trên 500\u200b cần hai người' } })).textContent).toContain('The rule that says so: Hóa đơn trên 500⟨U+200B⟩ cần hai người')
+    cleanup()
     expect((await refusal({ status: 403, body: { status: 403, title: 'Forbidden', code: 'insufficient_scope', scope: 'orders:delete' } })).textContent).toContain('What your sign-in lacks: orders:delete')
   })
 

@@ -239,3 +239,73 @@ describe('what a person must do about a 401', () => {
     expect(r.problem.code).toBe('unreadable')
   })
 })
+
+describe('batch', () => {
+  const control = { method: 'POST', href: '/batch', type: 'application/json' } as const
+  const two = [{ resource: 'orders', op: 'create', body: { number: 'A' } }, { resource: 'orders', op: 'delete', id: '1', if_match: 2 }]
+  const RESULTS = [{ op: 'create', status: 201, record: { number: 'A' } }, { op: 'delete', status: 200 }]
+
+  function answering(status: number, body: object) {
+    const sent: { body: unknown; headers: Headers }[] = []
+    const fetch: typeof globalThis.fetch = (input, init) => {
+      expect(urlOf(input)).toBe(`${BASE}/batch`)
+      sent.push({ body: JSON.parse(typeof init?.body === 'string' ? init.body : 'null'), headers: new Headers(init?.headers) })
+      return Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': status < 400 ? 'application/json' : 'application/problem+json' } }))
+    }
+    return { hm: createHypermedia(createTransport({ baseUrl: BASE, fetch })), sent }
+  }
+
+  it('asks for a dry run with no key, and gives what each operation would answer', async () => {
+    const { hm, sent } = answering(200, { dry_run: true, results: RESULTS })
+    const asked = await hm.batch(control, two, { dry_run: true })
+    expect(asked.ok && asked.data).toEqual(RESULTS)
+    expect(sent[0]?.body).toEqual({ dry_run: true, operations: two })
+    expect(sent[0]?.headers.has('Idempotency-Key')).toBe(false)
+  })
+
+  it('is done under the key of its draft, the same one for the same batch', async () => {
+    const { hm, sent } = answering(200, { results: RESULTS })
+    const draft = newDraft()
+    expect((await hm.batch(control, two, { draft })).ok).toBe(true)
+    expect((await hm.batch(control, two, { draft })).ok).toBe(true)
+    expect(sent.map(({ body, headers }) => [body, headers.get('Idempotency-Key')])).toEqual([1, 2].map(() => [{ operations: two }, draft.key]))
+    await expect(hm.batch(control, two.slice(1), { draft })).rejects.toThrow(DraftChangedError)
+  })
+
+  it('takes no answer for a dry run that does not say it was one, nor one that is not of these operations', async () => {
+    for (const body of [{ results: RESULTS }, { dry_run: true, results: RESULTS.slice(1) }, { dry_run: true, results: [{ op: 'create' }, RESULTS[1]] }, { dry_run: true, results: [{ ...RESULTS[0], record: 'x' }, RESULTS[1]] }]) {
+      const asked = await answering(200, body).hm.batch(control, two, { dry_run: true })
+      expect(asked.ok ? 'taken' : asked.problem.code, JSON.stringify(body)).toBe('unreadable')
+    }
+  })
+
+  it('keeps of a refusal which operation it is of and where in its body', async () => {
+    const errors = [{ index: 0, status: 422, field: '/table/rows/0/when', code: 'unknown_path', detail: 'no such field' }]
+    const asked = await answering(422, { status: 422, title: 'Unprocessable', code: 'hook_refused', errors }).hm.batch(control, two, { dry_run: true })
+    expect(!asked.ok && asked.problem.errors).toEqual(errors)
+    expect(!asked.ok && [...asked.fields.keys()]).toEqual(['/table/rows/0/when'])
+  })
+})
+
+describe('the title of a row', () => {
+  const step = { name: 'approve', sets: 'status', decision: 'who', row: 'over-500' }
+  const reading = (status: number, body: object) => createHypermedia(createTransport({ baseUrl: BASE, fetch: () => Promise.resolve(new Response(JSON.stringify(body), { status, headers: { 'Content-Type': status < 400 ? 'application/vnd.z0+json' : 'application/problem+json' } })) })).get('/orders/1')
+
+  it('stands beside its key in a problem, and is left out where it is no text', async () => {
+    const problem = { status: 403, title: 'Forbidden', code: 'forbidden', decision: 'who', row: 'over-500' }
+    const said = async (row_title?: unknown) => {
+      const read = await reading(403, { ...problem, ...(row_title === undefined ? {} : { row_title }) })
+      return read.ok ? undefined : [read.problem.row, read.problem.title, read.problem.row_title, 'row_title' in read.problem]
+    }
+    expect(await said('Hóa đơn trên 500 cần hai người')).toEqual(['over-500', 'Forbidden', 'Hóa đơn trên 500 cần hai người', true])
+    expect(await said()).toEqual(['over-500', 'Forbidden', undefined, false])
+    expect(await said({ a: 1 })).toEqual(['over-500', 'Forbidden', undefined, false])
+  })
+
+  it('stands beside it in a step of _refused, and a document with one that is no text is none', async () => {
+    const read = await reading(200, { _links: {}, _refused: [{ ...step, row_title: 'Hai người' }, step] })
+    expect(read.ok && read.data._refused?.map(({ row_title }) => row_title)).toEqual(['Hai người', undefined])
+    const wrong = await reading(200, { _links: {}, _refused: [{ ...step, row_title: 7 }] })
+    expect(!wrong.ok && wrong.problem.code).toBe('unreadable')
+  })
+})

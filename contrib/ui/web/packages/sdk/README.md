@@ -59,6 +59,7 @@ The code below is one small program, for a service that has orders. It is compil
 // client.ts
 import {
   type ApiClient,
+  type BatchOperation,
   type Doc,
   type Failure,
   type Hypermedia,
@@ -139,6 +140,25 @@ export async function change(z0: Hypermedia, order: Doc<Order>, values: componen
   }
 }
 ```
+
+### Several changes as one
+
+The entry of the service has a control `batch`. `batch` sends it up to 100 writes, which are all done or none. `dry_run` asks what it would answer: every check and
+every rule runs, and nothing is kept.
+
+```ts
+export async function wouldDo(z0: Hypermedia, operations: readonly BatchOperation[]): Promise<string[]> {
+  const entry = await z0.get('/')
+  if (!entry.ok) throw new Error(explain(entry))
+  const control = entry.data._controls?.batch
+  if (control === undefined || !isWrite(control)) throw new Error('this service takes no batch')
+  const asked = await z0.batch(control, operations, { dry_run: true })
+  if (asked.ok) return asked.data.map(({ op, status }) => `${op}: ${status}`)
+  return (asked.problem.errors ?? []).map(({ index, field, code }) => `operation ${index}, ${field}: ${code}`)
+}
+```
+
+Pass `{ draft: newDraft() }` in place of `{ dry_run: true }` to have it done. The same draft sends the same batch again after a lost answer.
 
 ### What a result can be
 
@@ -237,7 +257,7 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
   base. One case is not told apart: a service at `/notes` that has a resource `notes`. There `/notes` is the service, so begin with `/notes/notes`.
   Never write `'/orders/' + id`: follow `self`, `next`, the edge's link or a control's `href`. `link(doc, 'self')` reads one; `searchHref` builds the
   query of a `search` control.
-- **Results.** `get`, `list`, `run` and `upload` return `ok: true` with `data`, `etag`, `location` and `replayed`, or `ok: false` with `kind`, `problem` and `fields`:
+- **Results.** `get`, `list`, `run`, `batch` and `upload` return `ok: true` with `data`, `etag`, `location` and `replayed`, or `ok: false` with `kind`, `problem` and `fields`:
   - `conflict` (412): the answer holds no record. Read the record again from its `self` and run the control of what you read.
   - `step-up` (401 `insufficient_user_authentication`): `maxAge` (a whole number of seconds) and `acrValues` say how fresh the login must be.
   - `unauthorized`: any other 401, a redirect the SDK did not follow, or a page of HTML where JSON was owed. The SDK never tries again without the
@@ -264,7 +284,7 @@ pnpm exec tsc && Z0_URL=https://shop.example.com/api Z0_TOKEN=... node main.js
   `fields` it takes; a refusal that votes would lift has `problem.approvable`. Once the request has its votes, read the record with
   `get(href, { approval: id })` and run the control you find: its `headers` cite the request.
 - **A step that somebody else takes** has no control either. `_refused` of a record lists it: its `name`, the field it `sets`, and the `decision` and the `row` that
-  refuse it, as the 403 names them. A step that is not there may be refused too: the document says none whose reason the caller may not read.
+  refuse it, as the 403 names them. `row` is the key, for a program; `row_title`, there and in a problem, is what the row says to a person, where it has a title. A step that is not there may be refused too: the document says none whose reason the caller may not read.
 - **Drafts.** Make a draft when a form is drawn and keep it until the change is saved. It carries one request (its method, href and body, keys in any
   order): a changed body needs a new draft. In a browser `newDraft` needs HTTPS (`crypto.randomUUID`). `newDraft(key)` is one whose request was sent before
   the page was loaded again: keep its `key` with what was typed.

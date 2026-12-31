@@ -18,7 +18,7 @@ The parts of a table:
   data](#conditions-as-data)).
 - The JSON Schema of a table is the entry `z0_decision_table` of `components/schemas` in `/openapi.json`, and under `$defs` of the `input_schema` of a row of
   `/catalogue.json` (it refers to `z0_condition`): the shape only, the save judges the meaning.
-- A row is `{"key", "when", "then"}`. `when` is a condition (an atom, or `all` and `any` of them; left out: every request), `then` is
+- A row is `{"key", "title", "when", "then"}`. `title` may be left out: [a text for a person](#the-title-of-a-row). `when` is a condition (an atom, or `all` and `any` of them; left out: every request), `then` is
   `{"effect": "allow" | "deny"}`; an allow row may carry `fields`: what a get shows and a patch may change ([below](#the-fields-a-read-shows)).
 - An atom names its source in the field: `$request.f` or `$actor.f` ([what a table sees of the request](#what-a-table-sees-of-the-request)),
   `$input.name`, `$old.f` and `$new.f` (the record before and after a write), or a field of the resource. The operators are `eq`, `ne`, `in`,
@@ -35,10 +35,21 @@ The parts of a table:
 | `code` | `forbidden`, or `undetermined` when the table could not be computed |
 | `decision` | the table |
 | `row` | the row's key |
+| `row_title` | the row's title, left out where it has none |
 
 One line of the log (`z0: refused`) names them with the request id and `version_id`, which the client sees only in `near` (below).
 They are public text, never a value of a record or of an input, so name a deny row for what the caller must do (`needs-two-approvals`).
 A write to a record the actor cannot get is 404 and a visitor 401, whatever the row says.
+
+### The title of a row
+
+A row may have a `title`: a text for a person, in any language, on one line, of 1 to 120 characters, with no control characters and not blank.
+
+- **The key is the identity.** A flow [expects a refusal](flow.md) by it, and no page of z0 changes it. z0 UI says a row by its title, or by the words of its key where it has none.
+- **It goes wherever a refusal or an answer names the row**, as `row_title`: the 403 and its `near`, `_refused`, `evaluate`, `/batch` and `/mcp`. (`title` of a problem is that of RFC 9457.)
+  A step of a flow run that keeps the row of a refusal keeps the title it had then.
+- **Whoever is told the key is told the title, and nobody else.** Name no secret in it.
+- **The engine does not read it.** Two rows that differ in it alone are the same row for `row_idle` and `touched`.
 
 ### Which condition to repair: `near`
 
@@ -47,6 +58,7 @@ When no deny row fired (or could not be judged), the 403 also carries `near`, wh
 | Member | What it is |
 |---|---|
 | `row` | the allow row of this request with the fewest told top-level conditions that are false or unknown; table order breaks a tie |
+| `row_title` | its title, left out where it has none |
 | `version_id` | the version of the table |
 | `failed` | the JSON Pointers into its `table`, one for each such condition: `/rows/2/when/all/1`; an `any` group counts as one |
 
@@ -1170,7 +1182,7 @@ A read that cites the request has the control once the votes allow it, and the c
 The hypermedia document of one record lists in `_refused` the actions that move a field of it, that its state takes, and that the table refuses this caller now. Each has:
 
 - `name`, and `sets`, the field it moves;
-- the `decision` and the `row` that the 403 of the same request names, so a client can explain a refusal such as `a-person-decides`. The row is `default` where no row allows the step and no deny row refuses it.
+- the `decision` and the `row` that the 403 of the same request names, so a client can explain a refusal such as `a-person-decides`. The row is `default` where no row allows the step and no deny row refuses it. `row_title` stands beside it where [the row has a title](#the-title-of-a-row).
   It says what refuses the step, and not that nothing else would: where a deny row is true ("never your own request"), it is named also for a person whom no row allows to approve at all.
 
 <picture>

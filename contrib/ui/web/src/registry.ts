@@ -7,6 +7,7 @@ import type { ComponentType } from 'react'
 import { Invited } from './components/invited'
 import { ApprovalView, ApprovalsView } from './views/approval'
 import { FlowView, FlowsView } from './views/flow'
+import { RuleEdit } from './views/rule-edit'
 import { KeyHelp } from './views/record-form'
 import { RuleChoice } from './views/rule-choice'
 import { RunView, RunsView } from './views/flow-run'
@@ -31,7 +32,7 @@ const VIEWS: Readonly<Record<string, Views>> = {
   approval_requests: { list: ApprovalsView, record: ApprovalView },
   approvals: { under: 'approval_requests', only: true },
   decisions: { list: RulesView, record: RuleView, fresh: RuleChoice },
-  decision_versions: { record: RuleVersionView, under: 'decisions' },
+  decision_versions: { record: RuleVersionView, fresh: RuleEdit, under: 'decisions' },
   flows: { list: FlowsView, record: FlowView },
   flow_versions: { record: RuleVersionView, under: 'flows' },
   flow_runs: { list: RunsView, record: RunView, only: true },

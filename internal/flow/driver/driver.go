@@ -973,7 +973,7 @@ func (r *Runner) refused(s fl.Step, try, status int, code string, at time.Time, 
 }
 
 // rowOf is what the step s keeps of ref, the refusal of its own call as the engine made it (model.Judged: the judgement before the send, or the
-// send's), the call's target being the resource target: the row of the target's table that refused, and ExpectedKey when the step lists that row
+// send's), the call's target being the resource target: the row of the target's table that refused, with its title as it was then, and ExpectedKey when the step lists that row
 // in `expect`, the verdict a later drive reads (fl.Kept) and never makes again. It is nil for every other refusal: a nested one (a Hook's queued
 // write, a question inside the judgement: no Top, whatever its resource and row), another table's, the default (a lost grant), undetermined, a
 // step-up, a scope, a rule's error, and none handed over (a row on the wire is never read).
@@ -987,6 +987,9 @@ func rowOf(s fl.Step, target string, ref *model.Refusal) map[string]any {
 		return nil
 	}
 	out := map[string]any{"row": w.Row}
+	if w.RowTitle != "" {
+		out[fl.RowTitleKey] = w.RowTitle
+	}
 	if slices.Contains(s.ExpectRows, w.Row) {
 		out[fl.ExpectedKey] = true
 	}

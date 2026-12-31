@@ -121,9 +121,13 @@ export function changeOf(now: unknown, then: unknown, resource: string | undefin
   }
 }
 
+/** Whether a line that was there before has another title, which is then said on each side beside its sentence. */
+export const isRenamed = (before: RowWords | undefined, after: RowWords | undefined): boolean => before !== undefined && after !== undefined && before.title !== after.title
+
 /** What a line that changes says, side by side, for the one place that knows whether a person has been shown it (shown.ts): the row, and what each input in it is. */
 export function pairOf({ before, after, place, leaves }: Changed, names: Names): Pair {
-  const side = (row: RowWords | undefined, more: readonly Phrase[] = []) => (row === undefined ? undefined : sideOf([[row.effect], row.words, ...more, ...row.notes.flatMap((note) => [[note.said], note.words])], names))
+  const titled = isRenamed(before, after)
+  const side = (row: RowWords | undefined, more: readonly Phrase[] = []) => (row === undefined ? undefined : sideOf([[row.effect], ...(titled ? [[row.title ?? '']] : []), row.words, ...more, ...row.notes.flatMap((note) => [[note.said], note.words])], names))
   return { now: side(before), after: side(after, place === undefined ? [] : [[place]]), leaves }
 }
 /** The same of one of the rest. */
@@ -201,7 +205,7 @@ export interface Warning {
   readonly idle?: { readonly denied: readonly string[]; readonly allowed: readonly string[] }
 }
 
-export function warningsOf(version: Doc): readonly Warning[] {
+export function warningsOf(version: object): readonly Warning[] {
   const all = member(version, 'warnings')
   const rows = rowsIn(member(version, 'table'))
   return (Array.isArray(all) ? (all as unknown[]) : []).flatMap((one) => {

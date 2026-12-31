@@ -44,14 +44,19 @@ func (p *Plan) on(rec map[string]any, inputs []condition.Input) *Plan {
 
 // planRow is a row as parsed once: its condition (none: every request) and the inputs of its table.
 type planRow struct {
-	key  string
-	then Then
+	key string
+	// title is for a person alone: nothing that judges or compares rows reads it.
+	title string
+	then  Then
 	// anonymous says the allow row is marked to admit a visitor.
 	// Law: Audience.visitor_needs_anonymous_row
 	anonymous bool
 	when      *condition.Node
 	inputs    []condition.Input
 }
+
+// name is how a refusal names the row.
+func (r *planRow) name() model.RowName { return model.RowName{Key: r.key, Title: r.title} }
 
 // Compile turns the checked table t of res into its plan, once. A table core cannot parse gives a CLOSED plan, which the judge denies.
 // It reads no head and no store; Compile of the same table and catalogue is the same plan.
@@ -371,7 +376,7 @@ func (p *Plan) parse(t Table) error {
 		}
 	}
 	for _, r := range t.Rows {
-		row := planRow{key: r.Key, then: r.Then, anonymous: r.Anonymous, inputs: inputs}
+		row := planRow{key: r.Key, title: r.Title, then: r.Then, anonymous: r.Anonymous, inputs: inputs}
 		if r.When != nil {
 			c, err := parseWhen(r.When)
 			if err != nil {

@@ -26,7 +26,7 @@ import { WaitsFor, activateAction, timeText } from '../components/waits'
 import { t } from '../i18n'
 import { useIsMobile } from '../lib/use-mobile'
 import { type RuleChange, editOf } from '../logic/actions'
-import { MeContext, isOfTheApp, makersOf, throughOf } from '../logic/actors'
+import { MeContext, isOfTheApp, makersOf } from '../logic/actors'
 import { ACTIVATE } from '../logic/approvals'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
@@ -35,7 +35,7 @@ import { clip, isTold, member, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { nameOfTable } from '../logic/people'
 import { type Version, type Warning, waitingOf, warningsOf } from '../logic/rule'
-import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, holderOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
+import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, editOfRule, holderOf, mayEdit, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
 import { type Phrase, joined, phrase } from '../logic/words'
@@ -207,17 +207,11 @@ export function RulesView({ plural, title }: { plural: string; title: string }) 
   )
 }
 
-/** What a table is called that is one of the ready-made rules of this resource, by its stored choice; `isKnown` is false while nobody can say. */
-interface ReadyMade {
-  readonly isKnown: boolean
-  readonly nameOf: (version: Doc | undefined) => string | undefined
-}
-function useReadyMade(resource: string | undefined): ReadyMade {
-  return { isKnown: true, nameOf: (version) => (resource === undefined || version === undefined ? undefined : nameOfTable(member(version, 'template'))) }
-}
+/** What a table is called that is one of the ready-made rules of this resource, by its stored choice. */
+const readyMadeOf = (resource: string | undefined, version: Doc | undefined): string | undefined => (resource === undefined || version === undefined ? undefined : nameOfTable(member(version, 'template')))
 
 /** The versions of a rule, the newest first. */
-function Versions({ versions, active, waiting, holder, made }: { versions: readonly Version[]; active: Version | undefined; waiting: readonly Version[]; holder: Holder; made: ReadyMade }) {
+function Versions({ versions, active, waiting, holder }: { versions: readonly Version[]; active: Version | undefined; waiting: readonly Version[]; holder: Holder }) {
   return (
     <Card id="versions" className="scroll-mt-20">
       <CardHeader>
@@ -236,7 +230,7 @@ function Versions({ versions, active, waiting, holder, made }: { versions: reado
                 {version.id === active?.id && <Badge variant="secondary">{t('rule.in-force')}</Badge>}
                 {waiting.includes(version) && <Badge variant="outline">{t('rule.not-in-force')}</Badge>}
                 <span className="text-muted-foreground">
-                  <Written version={version.doc} made={made} />
+                  <Written version={version.doc} />
                 </span>
               </div>
               {reasonOf(version.doc) !== '' && (
@@ -252,14 +246,10 @@ function Versions({ versions, active, waiting, holder, made }: { versions: reado
   )
 }
 
-/**
- * Who wrote a version, and when: "you, 25 Dec 2026, 10:12". A page writes the ready-made rules and nothing else, so whatever is none of them, and has no agent of
- * its own, was written by a program that had the sign-in of a person, and that is said: it may have been an AI, and the service cannot tell.
- */
-const Written = ({ version, made: { isKnown, nameOf } }: { version: Doc; made: ReadyMade }) => (
+/** Who wrote a version, and when: "you, 25 Dec 2026, 10:12". */
+const Written = ({ version }: { version: Doc }) => (
   <>
     <Maker of={version} />
-    {textOf(version, 'created_kind') === 'person' && throughOf(version).length === 0 && isKnown && nameOf(version) === undefined && `, ${t('actor.through-program')}`}
     {`, ${madeOn(version)}`}
   </>
 )
@@ -302,7 +292,7 @@ function Idle({ all }: { all: readonly Warning[] }) {
  * What the save found in the table, which it kept all the same: a line that opens nothing in the open, and the rest, for whoever writes the rule, in the service's own
  * words and closed until they open it.
  */
-function Warnings({ version }: { version: Doc }) {
+export function Warnings({ version }: { version: object }) {
   const found = warningsOf(version)
   const idle = found.filter((one) => one.idle !== undefined)
   return (
@@ -357,10 +347,9 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
   const facts = use(FactsContext)
   const ids = useMemo(() => makersOf(versions?.map(({ doc }) => doc) ?? (active === undefined ? [] : [active.doc])), [versions, active])
   const isFlow = holder.resource === 'flow'
-  const made = useReadyMade(isFlow ? undefined : ruled(first))
   if (known === undefined) return <Gone plural={holder.list.slice(1)} title={title} />
   const resource = ruled(known)
-  const readyMade = made.nameOf(active?.doc)
+  const readyMade = readyMadeOf(isFlow ? undefined : resource, active?.doc)
   const mayChoose = read.mayWrite === true && allOf(facts).some((one) => one.resource === resource)
   const [name, description] = [titleOfRule(known, facts), textOf(known, 'description')]
   // which version is in force is chosen among them, on the page of each, and not by its name in a list
@@ -383,7 +372,7 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
               {active !== undefined && (
                 <>
                   {` · ${t('rule.in-force-by')} `}
-                  <Written version={active.doc} made={made} />
+                  <Written version={active.doc} />
                 </>
               )}
             </p>
@@ -396,7 +385,16 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
                 <Link to={choiceOfRule(resource)}>{t(active === undefined ? 'closed.choose' : 'rule.choose')}</Link>
               </Button>
             )}
-            {read.mayWrite === true && (
+            {mayEdit({ ...read, rule: known }) && (
+              <Button asChild variant="outline">
+                <Link to={editOfRule(textOf(known, 'id'))}>
+                  <Pencil aria-hidden="true" />
+                  {t('edit.rule')}
+                </Link>
+              </Button>
+            )}
+            {/* (the first version of a table of values has nothing to be changed from) */}
+            {read.mayWrite === true && (isFlow || (resource === undefined && active === undefined)) && (
               <Button asChild variant="outline">
                 <Link to={`${holder.versions}/new`}>{t('review.new-version')}</Link>
               </Button>
@@ -448,7 +446,7 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
             {!isFlow && resource !== undefined && <HowToChange />}
           </>
         )}
-        {versions !== undefined && versions.length > 0 && <Versions versions={versions} active={active} waiting={waiting} holder={holder} made={made} />}
+        {versions !== undefined && versions.length > 0 && <Versions versions={versions} active={active} waiting={waiting} holder={holder} />}
         {children}
       </Page>
     </Actors>
@@ -561,7 +559,6 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
   const phone = useIsMobile()
   const ids = useMemo(() => makersOf([first]), [first])
   const facts = use(FactsContext)
-  const made = useReadyMade(of === undefined || holder.resource === 'flow' ? undefined : ruled(of.rule))
   if (version === undefined) return <Gone plural={holder.list.slice(1)} title={title} />
   const id = textOf(version, 'id')
   const name = titleOfVersion(of === undefined ? t(`${holder.resource === 'flow' ? 'flow' : 'rule'}.one`) : titleOfRule(of.rule, facts), of?.versions?.find((one) => one.id === id))
@@ -569,7 +566,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
   const resource = of === undefined ? undefined : ruled(of.rule)
   const active = of?.active
   const change = of === undefined ? undefined : changeOfVersion(of, version)
-  const readyMade = made.nameOf(version)
+  const readyMade = readyMadeOf(holder.resource === 'flow' ? undefined : resource, version)
   const said = isTold(version, holder.holds) && (change !== 'unsure' || resource !== undefined)
   const target = { doc: version, fields: version._fields ?? [], called: name }
   /** It is known which version is in force, and it is not this one. */
@@ -588,7 +585,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
           <>
             {of !== undefined && <Named rule={of.rule} />}
             <p>
-              {t('rule.written-by')} <Written version={version} made={made} />
+              {t('rule.written-by')} <Written version={version} />
             </p>
             {readyMade !== undefined && <p>{t('choice.ready-made', { name: readyMade })}</p>}
             {reason !== '' && (
@@ -598,7 +595,19 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
             )}
           </>
         }
-        buttons={!phone && <RecordActions target={target} bar={false} />}
+        buttons={
+          <>
+            {isOut && typeof change === 'object' && holder.resource === 'decision' && of.mayWrite === true && (
+              <Button asChild variant="outline">
+                <Link to={editOfRule(textOf(of.rule, 'id'), id)}>
+                  <Pencil aria-hidden="true" />
+                  {t('edit.from-this')}
+                </Link>
+              </Button>
+            )}
+            {!phone && <RecordActions target={target} bar={false} />}
+          </>
+        }
         foot={phone && <RecordActions target={target} bar />}
       >
         {isOut && (

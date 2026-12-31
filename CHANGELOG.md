@@ -16,6 +16,9 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - A save warns of an allow row that opens nothing. A version shows whose answers may change, by action and field.
 - `GET /catalogue.json?view=rule&resource=` lists the names a permission row of the resource can read and the comparisons each takes. The page of the resource and the compact view link it.
 - z0 UI says before a rule is put in force whom the change touches, and shows an allow line that opens nothing with the lines that are why.
+- z0 UI changes a value of a rule in its sentence. "Edit the rule" opens its lines, Check asks what a save would answer, and Save makes a new version that is not in force. What was changed stays in the tab, and a version that somebody else puts in force meanwhile is told.
+- A row of a table may have a `title`, a text for a person in any language. It goes beside the key as `row_title` in a 403, `near`, `_refused`, the answer of `evaluate` and what a flow step keeps of a refusal. The engine does not read it.
+- `@agentum-cloud/z0-sdk`: `batch` sends several writes as one, or asks for a dry run of them. `Problem` and `RefusedStep` have `row_title`.
 
 ### Changed
 
@@ -23,6 +26,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The record page and a refused press explain a step that no row allows, even when another step is open.
 - A fault in the condition of a permission table keeps its own code, as `unknown_path` where it was `unknown_name` and `kind_mismatch` where it was `bad_value`, and points to the operand, as `/table/rows/0/when/all/1/eq` where it was `/table/rows/0/when`.
 - `Action.ScopeDescription` and `ScopeDescriptions()` are Promised.
+- "Edit the rule" takes the place of "New version" on the page of a rule in force. The form of a whole version stays at its address, `/decision_versions/new`.
+- The pages of a rule and of a flow no longer say "through a program" of a version that was saved with the sign-in of a person.
 
 ### Fixed
 

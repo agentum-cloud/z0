@@ -7,7 +7,7 @@ import { type ComponentProps, type ReactNode, type Ref, useId, useMemo, useRef, 
 import { type Control as FormControl, useController } from 'react-hook-form'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
-import { actionsOf, keptToSay, rowText } from '../logic/actions'
+import { actionsOf, keptToSay } from '../logic/actions'
 import { partsOf, typedOf, unitsOf } from '../logic/duration'
 import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
 import { HALF, type Held, type Slot, faultOf, hintOf, isSame, keysOfNumber, read } from '../logic/form'
@@ -322,7 +322,7 @@ function Written({ slot, control, doc, collection, first, clash, onSending, onFa
 }
 
 /** A length of time, typed in the units a person thinks in: 14 days, 2 hours. */
-function DurationInput({ field, held, onChange, onBlur, inputRef, invalid, needed }: { field: FieldDoc; held: string; onChange: (held: Held) => void; onBlur: () => void; inputRef: Ref<HTMLInputElement>; invalid: boolean; needed: boolean }) {
+export function DurationInput({ field, held, onChange, onBlur, inputRef, invalid, needed }: { field: FieldDoc; held: string; onChange: (held: Held) => void; onBlur: () => void; inputRef: Ref<HTMLInputElement>; invalid: boolean; needed: boolean }) {
   const id = useId()
   const [units] = useState(() => unitsOf({ minimum: field.minimum, maximum: field.maximum, now: Number(held) || 0 }))
   const [parts, setParts] = useState(() => partsOf(Number(held) || 0, units))
@@ -363,7 +363,7 @@ function whyStrict(field: FieldDoc, doc: Doc): string {
   if (by.length > 0) return t('form.why-strict-by', { actions: by.map(({ label }) => label).join(', ') })
   const kept = keptToSay(doc).filter(({ sets }) => sets === field.name)
   if (kept.length === 0) return t('form.why-strict')
-  return kept.map(({ label, row }) => t(row === undefined ? 'form.why-strict-default' : 'form.why-strict-kept', { action: label, ...(row === undefined ? {} : { rule: rowText(row) }) })).join(' ')
+  return kept.map(({ label, rule }) => t(rule === undefined ? 'form.why-strict-default' : 'form.why-strict-kept', { action: label, ...(rule === undefined ? {} : { rule }) })).join(' ')
 }
 
 /** A field that this form does not write: its value, and why. */

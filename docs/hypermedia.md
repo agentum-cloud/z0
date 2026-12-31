@@ -210,7 +210,7 @@ A write control is left out when the table would deny it now; one that fails or 
 `_approvable`, on one record read alone, lists writes others can approve ([policy.md](policy.md#approvals)): `name`, `operation` and `fields`. A read that cites
 the request (`Approval-Request: <id>`) has the control once the votes allow it, with that header.
 
-`_refused` lists [the steps that somebody else takes](policy-reference.md#the-steps-that-somebody-else-takes): `name`, `sets`, `decision`, `row`.
+`_refused` lists [the steps that somebody else takes](policy-reference.md#the-steps-that-somebody-else-takes): `name`, `sets`, `decision`, `row`, and `row_title` where the row has a title.
 
 `headers` of a control on a record holds `If-Match` with the entity-tag of that record, so a write on a record
 that changed is refused with 412: the client reads it again and runs the control it finds. A write (`PUT`, `PATCH`, `DELETE`, restore) sent without `If-Match`, or with `*`, is refused with 428

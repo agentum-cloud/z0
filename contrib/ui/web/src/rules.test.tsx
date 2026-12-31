@@ -293,7 +293,7 @@ describe('a rule', () => {
     const said = await screen.findByRole('note')
     expect(said.textContent).toContain('Version 3 is newer, and not in force')
     expect(within(said).getByRole('link').getAttribute('href')).toBe(`/app/decision_versions/${THIRD}`)
-    expect(main()).toContain('You choose one of the ready-made rules, or an AI that is connected to this app writes one in your words.')
+    expect(main()).toContain('The values of a rule are changed on its page. A new line comes from an AI that is connected to this app, or with one of the ready-made rules.')
     cleanup()
     open(`/decision_versions/${THIRD}`, service())
     await waitFor(() => { expect(main()).toContain('Not in force') })
@@ -334,13 +334,13 @@ describe('a rule', () => {
     }
   })
 
-  it('says that a program wrote a version with the sign-in of a person, and names the agent that had its own', async () => {
+  it('says who wrote a version, and names what they acted through: a page writes versions, so nothing is said of a program that nobody named', async () => {
     const by = async (more: object, text: string) => {
       open(`/decision_versions/${THIRD}`, { rule: rule(), versions: [version(THIRD, NOW, NEXT_TABLE, more), version(SECOND, BEFORE, NOW_TABLE)] })
       await waitFor(() => { expect(main()).toContain(`Written by ${text}, `) })
       cleanup()
     }
-    await by({ created_kind: 'person' }, 'Bob, through a program')
+    await by({ created_kind: 'person' }, 'Bob')
     await by({ created_kind: 'person', created_via: 'helper' }, 'Bob, through “helper”')
     await by({ created_kind: 'agent', created_via: 'helper' }, 'Bob, through the agent “helper”')
     await by({ created_kind: 'agent' }, 'Bob, an AI')
@@ -1053,7 +1053,7 @@ describe('what this person is not told is not nothing', () => {
     open(`/approval_requests/${REQUEST}`, { quote: quote(), requests: [request({ created_by: undefined })], votes: [{ id: uuid(50), approval_request_id: REQUEST, verdict: 'reject', by_author: false, created_at: NOW }] })
     await waitFor(() => { expect(main()).toContain('Asked by somebody you may not see') })
     expect((await part('Votes')).textContent).toContain('Somebody you may not see rejected it')
-    for (const [kind, text] of [['person', 'somebody you may not see, through a program'], [undefined, 'the app itself']] as const) {
+    for (const [kind, text] of [['person', 'somebody you may not see'], [undefined, 'the app itself']] as const) {
       cleanup()
       open(`/decision_versions/${THIRD}`, { rule: rule(), versions: [{ ...next, created_by: undefined, created_kind: kind }, now] })
       await waitFor(() => { expect(main()).toContain(`Written by ${text}`) })

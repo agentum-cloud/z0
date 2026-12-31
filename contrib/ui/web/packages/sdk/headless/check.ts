@@ -12,7 +12,7 @@ import { type TestContext, test } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { promisify } from 'node:util'
 import { type Doc, type Failure, type Result, ForeignHrefError } from '@agentum-cloud/z0-sdk'
-import { type Order, change, connect, connectBrowser, explain, line, orderLines, orderNumber } from './client.js'
+import { type Order, change, connect, connectBrowser, explain, line, orderLines, orderNumber, wouldDo } from './client.js'
 
 interface Exchange {
   readonly request: { readonly method: string; readonly path: string; readonly headers: Record<string, string>; readonly body?: unknown }
@@ -95,6 +95,26 @@ test('a change whose answer was lost is sent again with the same key', async () 
   const keys = sent.map((request) => request.headers.get('Idempotency-Key'))
   assert.match(keys[0] ?? '', /^[0-9a-f-]{36}$/)
   assert.deepEqual(keys, [keys[0], keys[0]])
+})
+
+test('a batch is asked for with nothing kept, and a refusal names the operation and the place in it', async () => {
+  const entry = { _links: {}, _controls: { batch: { method: 'POST', href: '/batch', type: 'application/json' } } }
+  const operations = [{ resource: 'orders', op: 'create', body: { number: 'SO-9' } }]
+  const asking = (status: number, answer: object) => {
+    const sent: { body: unknown; key: string | null }[] = []
+    const { z0 } = connect('https://orders.test/api', TOKEN, async (input) => {
+      assert.ok(input instanceof Request)
+      if (input.method === 'GET') return new Response(JSON.stringify(entry), { headers: { 'Content-Type': 'application/vnd.z0+json' } })
+      sent.push({ body: await input.json(), key: input.headers.get('Idempotency-Key') })
+      return new Response(JSON.stringify(answer), { status, headers: { 'Content-Type': status === 200 ? 'application/json' : 'application/problem+json' } })
+    })
+    return { z0, sent }
+  }
+  const done = asking(200, { dry_run: true, results: [{ op: 'create', status: 201, record: { number: 'SO-9' } }] })
+  assert.deepEqual(await wouldDo(done.z0, operations), ['create: 201'])
+  assert.deepEqual(done.sent, [{ body: { dry_run: true, operations }, key: null }])
+  const no = asking(400, { status: 400, title: 'Bad Request', code: 'invalid_record', errors: [{ index: 0, field: '/total', code: 'required', detail: 'total is required' }] })
+  assert.deepEqual(await wouldDo(no.z0, operations), ['operation 0, /total: required'])
 })
 
 test('a stale version is a conflict', async () => {

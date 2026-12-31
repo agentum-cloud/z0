@@ -203,7 +203,7 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   **A call also lists rows.** `{"row": "<key>"}` takes a refusal by that deny row as its result: a row of the table of the call's target, in force when the step runs.
   It holds whether the rules refused before the send or in the send's own transaction (the record changed in between: a race).
 
-  - The step is `failed`, keeps `{status: 403, code: "not_allowed", row: "<key>", expected: true}` and made nothing.
+  - The step is `failed`, keeps `{status: 403, code: "not_allowed", row: "<key>", expected: true}`, with `row_title` where the row has a title, and made nothing.
   - The later steps read `$steps.<step>.code` (`not_allowed`) and `$steps.<step>.row` (the key; NULL for a code entry), so two rows are told apart.
   - A step that expects and completes reads both as NULL, whatever it called. An `evaluate_decision` keeps the row that answered in its step row, but `$steps.<step>.row` is never that row.
 
@@ -452,7 +452,8 @@ How it works:
   a transaction of its own; the other runs go on.
 - **An incident says why.** The run keeps the step it stopped at (`node`) and the code (`incident_code`, at most 40 characters); the engine alone writes both.
   - **The code** is that of the step's refused call, or `when`, `value`, `end`, `chain`, `wait_timeout`, `each_too_many`, `each_too_large`, or `driver` (a fault of the driver, with no `node`).
-  - **A call refused before it was sent** leaves ONE `failed` row of its step, `no` `{status, code}` (and, for `not_allowed` by a deny row of the target's table, its `row`), no effect, and no `expect` can walk past it but the row entry of that row (see **`expect`**).
+  - **A call refused before it was sent** leaves ONE `failed` row of its step, `no` `{status, code}` (and its `row` for `not_allowed` by a deny row of the target's table), no effect, and no `expect` can walk past it but the row entry of that row (see **`expect`**).
+    A row that has a title is kept with it, as `row_title`.
     Its code is `not_allowed` (the rules say no), `read_refused` (the account may not read the record) or `operation_gone`.
   - `retry` and `compensate` clear `node` and `incident_code`; `terminate` keeps them, the record of why the run ended. The rows of the failed tries stay: they are the history of the incidents.
 

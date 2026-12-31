@@ -344,6 +344,9 @@
               "row": {
                 "type": "string"
               },
+              "row_title": {
+                "type": "string"
+              },
               "version_id": {
                 "type": "string"
               }
@@ -357,6 +360,10 @@
           },
           "row": {
             "description": "with the code forbidden or undetermined, when a decision table refused: the key of its row that refused, or default",
+            "type": "string"
+          },
+          "row_title": {
+            "description": "with the code forbidden or undetermined, when a decision table refused: the title of that row, for a person; left out where it has none",
             "type": "string"
           },
           "scope": {

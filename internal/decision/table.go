@@ -8,8 +8,11 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
+	"unicode"
 
 	"github.com/agentum-cloud/z0/internal/condition"
+	"github.com/agentum-cloud/z0/internal/model"
 )
 
 // A Table is the permission table of one resource: its named inputs and its rows. The hit policy is PRIORITY over the effects deny,
@@ -27,10 +30,14 @@ type Table struct {
 // condition reads.
 type Row struct {
 	Key       string
+	Title     string          // for a person, in any language; "" for none. It says nothing to the engine: two rows that differ in it alone are the same row
 	When      json.RawMessage // a condition (internal/condition), canonical
 	Then      Then
 	Anonymous bool
 }
+
+// name is how an answer names the row.
+func (r Row) name() model.RowName { return model.RowName{Key: r.Key, Title: r.Title} }
 
 // Then is what a row gives: Effect is "allow" or "deny". Fields, on an allow row, are the fields a patch may change: those of every
 // allow row that matches are joined, and a row that matches without Fields (HasFields false) limits nothing.
@@ -74,9 +81,23 @@ func readOutputs(f *faults, o *obj) (fields bool) {
 	return fields
 }
 
-// readWhen reads the key and the condition of a row, which a permission row and a value row share; the caller reads its "then".
+// title reads the optional "title" member: a text of any language for a person, on one line.
+func title(o *obj, f *faults) string {
+	if _, _, ok := o.get("title"); !ok {
+		return ""
+	}
+	t := o.str("title", 1, model.MaxRowTitle)
+	_, p, _ := o.get("title")
+	seen := strings.ContainsFunc(t, func(r rune) bool { return unicode.IsGraphic(r) && !unicode.IsSpace(r) })
+	if t != "" && !seen || strings.ContainsFunc(t, unicode.IsControl) {
+		f.add(p, FaultBadValue, "a title is a text for a person: it is not blank, and has no control character, a line break among them")
+	}
+	return t
+}
+
+// readWhen reads the key, the title and the condition of a row, which a permission row and a value row share; the caller reads its "then".
 func readWhen(f *faults, o *obj, keys map[string]bool) Row {
-	r := Row{Key: key(o, f, keys)}
+	r := Row{Key: key(o, f, keys), Title: title(o, f)}
 	if wv, p, ok := o.get("when"); ok {
 		c, err := condition.ParseNode(bytesOf(wv))
 		if err != nil {

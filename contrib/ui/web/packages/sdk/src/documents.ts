@@ -99,6 +99,8 @@ export interface RefusedStep {
   /** The table and the row that refuse it, as the 403 names them; the row is "default" where none allows it. */
   readonly decision: string
   readonly row: string
+  /** The title of that row, for a person; absent where it has none. */
+  readonly row_title?: string
 }
 
 /** A record or an embedded record as a document: the resource's members, then the reserved ones. */

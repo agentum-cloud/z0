@@ -21,6 +21,8 @@ export interface StepRow {
   readonly code: string
   /** The line of a rule that refused it, when the engine names one. */
   readonly row: string
+  /** The title it had then. */
+  readonly title: string
   readonly faults: readonly string[]
   /** What it keeps of the answer. */
   readonly ok: Json
@@ -43,6 +45,7 @@ export function stepRowOf(doc: Doc): StepRow {
     status: textOf(doc, 'status'),
     code: textOf(refused, 'code'),
     row: textOf(refused, 'row'),
+    title: textOf(refused, 'row_title'),
     faults: errors.map((one) => textOf(one, 'code')).filter((code) => code !== ''),
     ok: isObject(ok) ? ok : {},
     sentAt: textOf(doc, 'sent_at'),

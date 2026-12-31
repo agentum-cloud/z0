@@ -694,6 +694,34 @@ func TestWhatIsOfferedOfARuleIsWhatIsTaken(t *testing.T) {
 	}
 }
 
+// What the page that changes a rule asks for: a dry run of the save, which says what is wrong and where and keeps nothing, and then the save itself.
+func TestAnOwnerChecksARuleAndSavesIt(t *testing.T) {
+	t.Parallel()
+	w := newOriginWorld(t)
+	d := w.own("decision", map[string]any{"name": w.name()})
+	ask := w.by("ann:person")
+	table := func(title, value string) json.RawMessage {
+		return json.RawMessage(`{"hit":"FIRST","outputs":[{"name":"fee","type":"int"}],"rows":[{"key":"all","title":"` + title + `","then":{"fee":` + value + `}}]}`)
+	}
+	check := func(table json.RawMessage) (int, string) {
+		return ask("POST", "/batch", map[string]any{"dry_run": true, "operations": []any{
+			map[string]any{"resource": "decision_versions", "op": "create", "body": map[string]any{"decision_id": d, "table": table, "reason": "a higher fee"}}}})
+	}
+	before := dump(t, w.u)
+	if code, b := check(table("Phí của mọi người", "200")); code != 200 || !strings.Contains(b, `"dry_run":true`) || !strings.Contains(b, `"title":"Phí của mọi người"`) {
+		t.Errorf("a check: %d %s", code, b)
+	}
+	if code, b := check(table("", "1.5")); code != 422 || !strings.Contains(b, `"field":"/table/rows/0/title"`) || !strings.Contains(b, `"field":"/table/rows/0/then/fee"`) || !strings.Contains(b, `"index":0`) {
+		t.Errorf("a check of what cannot be saved: %d %s", code, b)
+	}
+	if dump(t, w.u) != before {
+		t.Error("a check keeps something")
+	}
+	if code, b := ask("POST", "/decision_versions", map[string]any{"decision_id": d, "table": table("Phí của mọi người", "200")}); code != 201 || countOf(t, w.u, `SELECT count(*) FROM decision_versions WHERE decision_id = $1`, d) != 1 {
+		t.Errorf("the save: %d %s", code, b)
+	}
+}
+
 // Law: Origin.explained
 // What an owner asks for by a request is written, on each road there is from outside, with all that z0 derives from it.
 func TestAnOwnersOwnRequestStillWrites(t *testing.T) {

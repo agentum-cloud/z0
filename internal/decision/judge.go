@@ -21,6 +21,9 @@ import (
 // rowDefault is the row a refusal names when no row of the table refused.
 const rowDefault = model.RowDefault
 
+// defaultRow is how that is named: a row that is keyed so too has nothing to do with it, nor has its title.
+var defaultRow = model.RowName{Key: rowDefault}
+
 // kindUnknown is the word a row tests for a caller whose kind nobody said ($request.kind). It differs on purpose from [model.KindUnknown], the
 // zero value "", which a condition could not tell from an empty text.
 const kindUnknown = "unknown"
@@ -263,8 +266,10 @@ func (j *Judge) Patchable(rd model.Reader, resource, flowID string) (patch, inFo
 // source is the decision table that judges a resource: its name and the id of its version in force.
 type source struct{ decision, version string }
 
-func (s source) refuse(row, code string) model.Verdict {
-	return model.Refuse(s.decision, row, code, s.version)
+func (s source) refuse(row model.RowName, code string) model.Verdict {
+	d := model.Refuse(s.decision, row.Key, code, s.version)
+	d.Why.RowTitle = row.Title
+	return d
 }
 
 // inForce is the decision of resource and its version in force, compiled; a nil plan: there is none (the source names the decision
@@ -722,38 +727,38 @@ func givers(as []match, name string) []match {
 // undecided says no row decided: a row could not be judged, or no allow row is true and no deny row is (the default). nearable says no deny
 // row fired or could not be judged, whatever the allow rows said (whether one is true may rest on a field the caller cannot see, and the
 // wire says "default" either way): the answer may name the allow row nearest ([Plan.nearest]).
-func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row, code string, undecided, nearable bool, err error) {
+func (p *Plan) refusal(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row model.RowName, code string, undecided, nearable bool, err error) {
 	as, ds, _, _, err := p.Gather(req, cr)
 	if err != nil {
-		return "", "", false, false, err
+		return row, "", false, false, err
 	}
 	judged := judging(holds)
-	unknown := ""
+	var unknown *planRow
 	for _, m := range ds {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue {
-			return m.row.key, model.CodeForbidden, false, false, err
+			return m.row.name(), model.CodeForbidden, false, false, err
 		}
-		if v == model.TriUnknown && unknown == "" {
-			unknown = m.row.key
+		if v == model.TriUnknown && unknown == nil {
+			unknown = m.row
 		}
 	}
-	if unknown != "" {
-		return unknown, model.CodeUndetermined, true, false, nil
+	if unknown != nil {
+		return unknown.name(), model.CodeUndetermined, true, false, nil
 	}
 	for _, m := range as {
 		v, err := judged(m)
 		if err != nil || v == model.TriTrue { // an allow row is true: what refuses is the fields it gives, or the new record
-			return rowDefault, model.CodeForbidden, false, true, err
+			return defaultRow, model.CodeForbidden, false, true, err
 		}
-		if v == model.TriUnknown && unknown == "" {
-			unknown = m.row.key
+		if v == model.TriUnknown && unknown == nil {
+			unknown = m.row
 		}
 	}
-	if unknown != "" {
-		return unknown, model.CodeUndetermined, true, true, nil
+	if unknown != nil {
+		return unknown.name(), model.CodeUndetermined, true, true, nil
 	}
-	return rowDefault, model.CodeForbidden, true, true, nil
+	return defaultRow, model.CodeForbidden, true, true, nil
 }
 
 // judging is what a row that may hold is on the record holds judges: a row with no condition is true, a constant is itself, else the
@@ -773,19 +778,19 @@ func judging(holds func(model.Cond) (bool, error)) func(match) (model.Tri, error
 	}
 }
 
-// firstAllow is the key of the first allow row, in the order of the table, that is true on the record holds judges.
-func (p *Plan) firstAllow(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (string, error) {
+// firstAllow is the first allow row, in the order of the table, that is true on the record holds judges.
+func (p *Plan) firstAllow(req model.Request, cr Credential, holds func(model.Cond) (bool, error)) (row model.RowName, err error) {
 	as, _, _, _, err := p.Gather(req, cr)
 	if err != nil {
-		return "", err
+		return row, err
 	}
 	judged := judging(holds)
 	for _, m := range as {
 		if v, err := judged(m); err != nil || v == model.TriTrue {
-			return m.row.key, err
+			return m.row.name(), err
 		}
 	}
-	return "", nil
+	return row, nil
 }
 
 // shut are the resources of the app that are closed, each with the reason: "" when no table is in force, else why the running catalogue cannot

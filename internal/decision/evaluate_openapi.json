@@ -29,13 +29,14 @@
    }
   },
   "decision_evaluation": {
-   "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default. A table that cannot be computed is a 422 undetermined, with decision, row and version_id; a body that does not fit, a 400 invalid_body.",
+   "description": "effect for a permission table, outputs for a value table; row is the key of the row that decided, or default, and row_title its title, left out where it has none. A table that cannot be computed is a 422 undetermined, with decision, row, row_title and version_id; a body that does not fit, a 400 invalid_body.",
    "type": "object", "required": ["version_id", "row"],
    "properties": {
     "effect": {"type": "string", "enum": ["allow", "deny"]},
     "outputs": {"type": "object"},
     "version_id": {"type": "string"},
-    "row": {"type": "string"}
+    "row": {"type": "string"},
+    "row_title": {"type": "string"}
    }
   }
  }

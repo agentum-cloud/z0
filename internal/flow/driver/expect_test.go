@@ -149,6 +149,7 @@ func TestRowOfKeepsOnlyTheStepsOwnRow(t *testing.T) {
 	}{
 		{"the step's own, listed", ref(same), map[string]any{"row": "locked", fl.ExpectedKey: true}},
 		{"the step's own, another row", ref(func(r *model.Refusal) { r.Why.Row = "frozen" }), map[string]any{"row": "frozen"}},
+		{"with a title", ref(func(r *model.Refusal) { r.Why.RowTitle = "Đã khóa" }), map[string]any{"row": "locked", fl.RowTitleKey: "Đã khóa", fl.ExpectedKey: true}},
 		{"nested, the same table and row", ref(func(r *model.Refusal) { r.Top = false }), nil},
 		{"another table, the same key", ref(func(r *model.Refusal) { r.Resource = "payout" }), nil},
 		{"the default", ref(func(r *model.Refusal) { r.Why.Row = model.RowDefault; r.Why.Undecided = true }), nil},
@@ -161,7 +162,7 @@ func TestRowOfKeepsOnlyTheStepsOwnRow(t *testing.T) {
 		{"none handed over", nil, nil},
 	} {
 		got := rowOf(s, "refund", c.ref)
-		if len(got) != len(c.want) || got["row"] != c.want["row"] || got[fl.ExpectedKey] != c.want[fl.ExpectedKey] {
+		if len(got) != len(c.want) || got["row"] != c.want["row"] || got[fl.RowTitleKey] != c.want[fl.RowTitleKey] || got[fl.ExpectedKey] != c.want[fl.ExpectedKey] {
 			t.Errorf("%s: %v, want %v", c.name, got, c.want)
 		}
 	}

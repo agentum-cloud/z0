@@ -66,7 +66,7 @@ func (p *Plan) nearest(req model.Request, cr Credential, changed []string, holds
 			}
 		}
 		if best == nil || len(failed) < len(best.Failed) {
-			best = &model.Near{Row: r.key, Failed: failed}
+			best = &model.Near{Row: r.key, RowTitle: r.title, Failed: failed}
 		}
 	}
 	return best, nil

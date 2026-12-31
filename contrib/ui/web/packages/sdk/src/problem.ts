@@ -49,6 +49,8 @@ export interface Problem {
   /** With the code `forbidden` or `undetermined`: the decision table that refused, and the key of its row. */
   readonly decision?: string
   readonly row?: string
+  /** The title of that row, for a person; absent where it has none. A program reads the key. */
+  readonly row_title?: string
   /** With them: the same request passes once others have approved it (`_approvable` of the document says the same). */
   readonly approvable?: true
   /** With `insufficient_scope`: the scopes the token lacks. */
@@ -93,6 +95,7 @@ export function parseProblem(status: number, statusText: string, contentType: st
         const detail = text(parsed.detail)
         const decision = text(parsed.decision)
         const row = text(parsed.row)
+        const rowTitle = text(parsed.row_title)
         const scope = text(parsed.scope)
         const acrValues = text(parsed.acr_values)
         const maxAge = nonNegativeInt(parsed.max_age)
@@ -105,6 +108,7 @@ export function parseProblem(status: number, statusText: string, contentType: st
           ...(typeof parsed.errors_truncated === 'boolean' ? { errors_truncated: parsed.errors_truncated } : {}),
           ...(decision === undefined ? {} : { decision }),
           ...(row === undefined ? {} : { row }),
+          ...(rowTitle === undefined ? {} : { row_title: rowTitle }),
           ...(parsed.approvable === true ? { approvable: true as const } : {}),
           ...(scope === undefined ? {} : { scope }),
           ...(acrValues === undefined ? {} : { acr_values: acrValues }),

@@ -2210,7 +2210,7 @@ func (Suitcase) Hook() Hook {
 	}
 }
 
-const notWeighed = `[` + allowRow + `,{"key":"not-weighed","when":{"all":[{"field":"$request.action","eq":"send"},{"field":"$new.weighed","eq":false}]},"then":{"effect":"deny"}}]`
+const notWeighed = `[` + allowRow + `,{"key":"not-weighed","title":"Cân trước khi gửi","when":{"all":[{"field":"$request.action","eq":"send"},{"field":"$new.weighed","eq":false}]},"then":{"effect":"deny"}}]`
 
 // A step that a module claims, or serves too, is the module's to speak of, also where the rows refuse it: the document says nothing of it. The 403 names the row
 // where the route asks the rows, and none where the claim refuses.
@@ -2235,7 +2235,7 @@ func TestAStepThatAModuleClaimsOrServesIsNotSaid(t *testing.T) {
 		if c, _, doc := hdo(t, "GET", url+"/suitcases/"+id, "", "Accept", "application/vnd.z0+json"); c != 200 || !strings.Contains(doc, `"patch"`) || strings.Contains(doc, `"send"`) {
 			t.Errorf("%s: the document: %d %s, want no word of the send", name, c, doc)
 		}
-		if code, _, b := hdo(t, "POST", url+"/suitcases/"+id+"/send", "", "If-Match", `"1"`); code != 403 || strings.Contains(b, `"row":"not-weighed"`) != c.row {
+		if code, _, b := hdo(t, "POST", url+"/suitcases/"+id+"/send", "", "If-Match", `"1"`); code != 403 || strings.Contains(b, `"row":"not-weighed","row_title":"Cân trước khi gửi"`) != c.row {
 			t.Errorf("%s: the send: %d %s, want a 403 that names the row: %t", name, code, b, c.row)
 		}
 	}
@@ -2251,7 +2251,7 @@ func TestAStepIsSaidWithoutTheHook(t *testing.T) {
 	after(t, a.Close)
 	url := serveApp(t, a)
 	id := mkRec(t, url, "suitcases", `{}`)
-	if c, _, doc := hdo(t, "GET", url+"/suitcases/"+id, "", "Accept", "application/vnd.z0+json"); c != 200 || !strings.Contains(doc, `"row":"not-weighed"`) {
+	if c, _, doc := hdo(t, "GET", url+"/suitcases/"+id, "", "Accept", "application/vnd.z0+json"); c != 200 || !strings.Contains(doc, `"row":"not-weighed","row_title":"Cân trước khi gửi","sets":"status"`) {
 		t.Errorf("the document: %d %s", c, doc)
 	}
 	if c, _, b := hdo(t, "POST", url+"/suitcases/"+id+"/send", "", "If-Match", `"1"`); c != 200 || !strings.Contains(b, `"weighed":true`) {

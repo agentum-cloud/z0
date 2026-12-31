@@ -140,7 +140,8 @@ function ResultPicker({ sheet, selected, select, disabled, restoreFocus }: { she
   )
 }
 
-function useLeave(dirty: boolean) {
+/** Asks before the page is left while something of it would go. `kept`: what was changed stays in the tab, and nothing is lost. */
+export function useLeave(dirty: boolean, kept = false) {
   const [leave, setLeave] = useState<() => void>()
   const over = useRef(false)
   const holds = useEffectEvent(() => !over.current && dirty)
@@ -166,12 +167,12 @@ function useLeave(dirty: boolean) {
       leave === undefined ? null : (
         <Question
           saying={{
-            title: t('expr.leave'),
-            body: t('expr.discard'),
+            title: t(kept ? 'edit.leave' : 'expr.leave'),
+            body: t(kept ? 'edit.leave-kept' : 'expr.discard'),
             away: t('expr.stay'),
             next: {
-              label: t('expr.leave-yes'),
-              removes: true,
+              label: t(kept ? 'form.leave-yes' : 'expr.leave-yes'),
+              removes: !kept,
               run: () => {
                 over.current = true
                 leave()

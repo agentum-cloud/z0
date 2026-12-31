@@ -224,8 +224,8 @@ func TestWhoAndWhatIsToldTheRowThatRefusesAStep(t *testing.T) {
 		"a database that is gone":       {t.Context(), goneReader{gone}, ana, "", false, gone},
 	} {
 		row, told, err := j.Tells("w")(c.ctx, c.rd, c.req, rec, model.HoldsOn(res, nil, rec))
-		if row != c.row || told != c.told || !errors.Is(err, c.err) {
-			t.Errorf("%s: %q, told %t, %v; want %q, %t, %v", name, row, told, err, c.row, c.told, c.err)
+		if row.Key != c.row || told != c.told || !errors.Is(err, c.err) {
+			t.Errorf("%s: %q, told %t, %v; want %q, %t, %v", name, row.Key, told, err, c.row, c.told, c.err)
 		}
 	}
 }
