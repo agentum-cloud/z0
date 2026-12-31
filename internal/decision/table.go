@@ -89,7 +89,7 @@ func title(o *obj, f *faults) string {
 	t := o.str("title", 1, model.MaxRowTitle)
 	_, p, _ := o.get("title")
 	seen := strings.ContainsFunc(t, func(r rune) bool { return unicode.IsGraphic(r) && !unicode.IsSpace(r) })
-	if t != "" && !seen || strings.ContainsFunc(t, unicode.IsControl) {
+	if t != "" && !seen || strings.ContainsFunc(t, func(r rune) bool { return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp) }) {
 		f.add(p, FaultBadValue, "a title is a text for a person: it is not blank, and has no control character, a line break among them")
 	}
 	return t

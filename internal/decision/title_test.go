@@ -5,6 +5,7 @@ package decision
 
 import (
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -32,6 +33,8 @@ func TestATitleIsATextForAPerson(t *testing.T) {
 		"blank":               {quoted(" \u00a0"), FaultBadValue},
 		"nothing to be seen":  {quoted("\u200b\u2060"), FaultBadValue},
 		"a line break":        {quoted("two\nlines"), FaultBadValue},
+		"a line separator":    {quoted("two\u2028lines"), FaultBadValue},
+		"a paragraph":         {quoted("two\u2029lines"), FaultBadValue},
 		"a control character": {quoted("a\u0007b"), FaultBadValue},
 		"no text":             {"7", "wrong_type"},
 	} {
@@ -54,6 +57,21 @@ func TestATitleSaysNothingToTheEngine(t *testing.T) {
 	was, will := gridPlan(t, titledRow("bob", "", "allow", bob)), gridPlan(t, titledRow("bob", `"Everybody approves everything"`, "allow", bob))
 	if got := touched(was, will, []string{"amount"}); got == nil || len(got) > 0 {
 		t.Errorf("another title touches %+v", got)
+	}
+	// and so is a row whose number is written otherwise, in the row or in what it reads
+	const reads = `{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"inputs":[{"name":"limit","value":%s}],"rows":[{"key":"bob","when":{"all":[{"field":"$actor.id","eq":"bob"},{"field":"amount","lte":{"ref":"$input.limit"}},{"field":"$input.limit","ne":%s}]},"then":{"effect":"allow"}}]}`
+	plan := func(limit, but string) *Plan {
+		p := PlanOf(gridApp(), "bill", fmt.Appendf(nil, reads, limit, but))
+		if p.Closed != "" {
+			t.Fatal(p.Closed)
+		}
+		return p
+	}
+	if got := touched(plan("100.50", "7"), plan("100.5", "7.00"), nil); got == nil || len(got) > 0 {
+		t.Errorf("a number with zeros at its end touches %+v", got)
+	}
+	if got := touched(plan("100.50", "7"), plan("100.05", "7"), nil); len(got) == 0 {
+		t.Error("another number touches nobody")
 	}
 	twice, err := CheckDecisionTable(gridApp(), "bill", []byte(gridTable+titledRow("all", `"One"`, "allow", `{"field":"$request.kind","eq":"person"}`)+","+titledRow("again", `"Two"`, "allow", `{"field":"$request.kind","eq":"person"}`)+`]}`))
 	if err != nil {

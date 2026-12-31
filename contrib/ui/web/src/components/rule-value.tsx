@@ -3,7 +3,7 @@
 
 // A value of a rule as a button in its sentence, and the small box it is changed in. The page that changes a rule says what the box holds and takes the value
 // (`Changing`); with no such page around it a sentence is text alone.
-import { type ReactNode, createContext, use, useId, useMemo, useState, useSyncExternalStore } from 'react'
+import { type ReactNode, createContext, use, useEffect, useEffectEvent, useId, useMemo, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { MeContext } from '../logic/actors'
 import { useCatalogue } from '../logic/catalogue'
@@ -26,10 +26,16 @@ import { Popover, PopoverContent, PopoverTrigger } from './ui/popover'
 export interface Typing {
   readonly at: string
   readonly held: string
+  /** What it held when it was opened; absent of what was typed before the page went away. */
+  readonly first?: string
+  /** The button it was opened with, for a line may say one value twice; absent until the first of them has taken what was typed before. */
+  readonly by?: string
 }
 export interface Changing {
   readonly typing: Typing | undefined
   readonly onType: (typing: Typing | undefined) => void
+  /** The button of a place takes what was typed there before the page went away, unless another has. */
+  readonly onClaim: (at: string, by: string) => void
   readonly literal: (at: string) => unknown
   readonly onTake: (at: string, value: unknown) => void
   /** The names of the lines that a value counts in. */
@@ -141,7 +147,7 @@ function Box({ spot, held, literal, label, onHold, onTake, onLeave }: BoxProps &
   return (
     <form
       noValidate
-      className="flex flex-col gap-3 p-4"
+      className="flex flex-col gap-3 px-4 pt-3 pb-4"
       onSubmit={(event) => {
         event.preventDefault()
         event.stopPropagation()
@@ -152,7 +158,6 @@ function Box({ spot, held, literal, label, onHold, onTake, onLeave }: BoxProps &
     >
       <Typed spot={spot} held={held} label={label} wrong={fault === undefined ? undefined : id} onHold={(next) => { setFault(undefined); onHold(next) }} />
       {fault !== undefined && <Fault id={id}>{fault}</Fault>}
-      <p className="text-xs text-muted-foreground">{t('edit.only-here')}</p>
       <div className="flex justify-end gap-2">
         <Button type="button" size="sm" variant="ghost" onClick={onLeave}>
           {t('edit.leave-it')}
@@ -169,11 +174,17 @@ function Box({ spot, held, literal, label, onHold, onTake, onLeave }: BoxProps &
 export function ValueOf({ spot, text, id, children }: { spot: Spot; /** What it says; of an id the page has the name. */ text: string; id?: IdPart; children: ReactNode }) {
   const names = useNamed()
   const changing = use(ChangingContext)
+  const by = useId()
+  const { at, is, of } = spot
+  const isWaiting = changing?.typing?.at === at && changing.typing.by === undefined
+  const claim = useEffectEvent(() => { changing?.onClaim(at, by) })
+  useEffect(() => {
+    if (isWaiting) claim()
+  }, [isWaiting])
   if (changing === undefined) return children
   const { typing, onType, literal, onTake, lines } = changing
-  const { at, is, of } = spot
   const [said, now] = [id === undefined ? text : names(id).text, literal(at)]
-  const open = typing?.at === at
+  const open = typing?.at === at && typing.by === by
   const held = open ? typing.held : heldOf(spot, now)
   const shared = at.startsWith('/inputs/') ? lines(at) : []
   const label = t('edit.instead', { value: said })
@@ -183,7 +194,7 @@ export function ValueOf({ spot, text, id, children }: { spot: Spot; /** What it 
       modal
       open={open}
       onOpenChange={(next) => {
-        onType(next ? { at, held } : undefined)
+        onType(next ? { at, held, first: held, by } : undefined)
       }}
     >
       <PopoverTrigger asChild>
@@ -198,17 +209,22 @@ export function ValueOf({ spot, text, id, children }: { spot: Spot; /** What it 
       </PopoverTrigger>
       <PopoverContent
         align="start"
+        collisionPadding={16}
         aria-label={label}
+        aria-describedby={`${by}-about`}
         className="w-80 max-w-[calc(100vw-2rem)] p-0"
         // (a press beside it does not take away what was typed: Esc does)
         onInteractOutside={(event) => { if (held !== heldOf(spot, now)) event.preventDefault() }}
       >
-        {shared.length > 1 && (
-          <p role="note" className="border-b bg-warning/10 px-4 py-3 text-sm wrap-anywhere">
-            <bdi>{t('edit.shared', { count: shared.length, names: shared.map((name) => `“${name}”`).join(', ') })}</bdi>
-          </p>
-        )}
-        {is === 'who' ? <WhoBox {...box} /> : is === 'record' ? <RecordBox {...box} list={id?.list ?? ''} /> : <Box {...box} spot={spot} held={held} onHold={(next) => { onType({ at, held: next }) }} onLeave={() => { onType(undefined) }} />}
+        <div id={`${by}-about`} className="flex flex-col text-xs text-muted-foreground">
+          {shared.length > 1 && (
+            <p className="border-b bg-warning/10 px-4 py-3 text-sm wrap-anywhere text-foreground">
+              <bdi>{t('edit.shared', { count: shared.length, names: shared.map((name) => `“${name}”`).join(', ') })}</bdi>
+            </p>
+          )}
+          <p className="px-4 pt-3">{t('edit.only-here')}</p>
+        </div>
+        {is === 'who' ? <WhoBox {...box} /> : is === 'record' ? <RecordBox {...box} list={id?.list ?? ''} /> : <Box {...box} spot={spot} held={held} onHold={(next) => { onType({ ...typing, at, held: next }) }} onLeave={() => { onType(undefined) }} />}
       </PopoverContent>
     </Popover>
   )

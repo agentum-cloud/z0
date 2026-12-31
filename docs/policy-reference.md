@@ -47,7 +47,7 @@ A row may have a `title`: a text for a person, in any language, on one line, of 
 
 - **The key is the identity.** A flow [expects a refusal](flow.md) by it, and no page of z0 changes it. z0 UI says a row by its title, or by the words of its key where it has none.
 - **It goes wherever a refusal or an answer names the row**, as `row_title`: the 403 and its `near`, `_refused`, `evaluate`, `/batch` and `/mcp`. (`title` of a problem is that of RFC 9457.)
-  A step of a flow run that keeps the row of a refusal keeps the title it had then.
+  A step of a flow run that keeps the row of a refusal keeps the title it had then. One of `evaluate_decision` keeps the `row` of the answer, and no title.
 - **Whoever is told the key is told the title, and nobody else.** Name no secret in it.
 - **The engine does not read it.** Two rows that differ in it alone are the same row for `row_idle` and `touched`.
 

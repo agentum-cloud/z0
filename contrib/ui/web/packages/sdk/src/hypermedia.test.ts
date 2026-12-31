@@ -272,8 +272,25 @@ describe('batch', () => {
     await expect(hm.batch(control, two.slice(1), { draft })).rejects.toThrow(DraftChangedError)
   })
 
+  it('sends nothing without a dry run or a draft, whatever a program with no types gives', async () => {
+    const { hm, sent } = answering(200, { results: RESULTS })
+    const draft = newDraft()
+    for (const options of [{}, { dry_run: false }, { dry_run: 'true' }, { dry_run: false, draft }, { dry_run: true, draft }]) {
+      await expect(hm.batch(control, two, options as unknown as { dry_run: true }), JSON.stringify(options)).rejects.toThrow(TypeError)
+    }
+    expect(sent).toEqual([])
+  })
+
+  it('takes an answer for the batch that was done only when it says no other thing', async () => {
+    for (const [dry_run, ok] of [[undefined, true], [false, true], [true, false], ['true', false], [1, false], [null, false]] as const) {
+      const done = await answering(200, { ...(dry_run === undefined ? {} : { dry_run }), results: RESULTS }).hm.batch(control, two, { draft: newDraft() })
+      expect(done.ok, String(dry_run)).toBe(ok)
+    }
+  })
+
   it('takes no answer for a dry run that does not say it was one, nor one that is not of these operations', async () => {
-    for (const body of [{ results: RESULTS }, { dry_run: true, results: RESULTS.slice(1) }, { dry_run: true, results: [{ op: 'create' }, RESULTS[1]] }, { dry_run: true, results: [{ ...RESULTS[0], record: 'x' }, RESULTS[1]] }]) {
+    const [created, removed] = RESULTS
+    for (const body of [{ results: RESULTS }, { dry_run: true, results: [removed, created] }, { dry_run: true, results: [{ ...created, op: 'x' }, removed] }, { dry_run: true, results: [{ ...created, status: 422 }, removed] }, { dry_run: true, results: [created, { ...removed, status: 500 }] }, { dry_run: true, results: RESULTS.slice(1) }, { dry_run: true, results: [{ op: 'create' }, RESULTS[1]] }, { dry_run: true, results: [{ ...RESULTS[0], record: 'x' }, RESULTS[1]] }]) {
       const asked = await answering(200, body).hm.batch(control, two, { dry_run: true })
       expect(asked.ok ? 'taken' : asked.problem.code, JSON.stringify(body)).toBe('unreadable')
     }

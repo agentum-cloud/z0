@@ -292,13 +292,13 @@ function Idle({ all }: { all: readonly Warning[] }) {
  * What the save found in the table, which it kept all the same: a line that opens nothing in the open, and the rest, for whoever writes the rule, in the service's own
  * words and closed until they open it.
  */
-export function Warnings({ version }: { version: object }) {
+export function Warnings({ version, only }: { version: object; /** The lines that open nothing, or the rest; both without it. */ only?: 'idle' | 'rest' }) {
   const found = warningsOf(version)
   const idle = found.filter((one) => one.idle !== undefined)
   return (
     <>
-      {idle.length > 0 && <Idle all={idle} />}
-      <Notes all={found.filter((one) => one.idle === undefined)} />
+      {only !== 'rest' && idle.length > 0 && <Idle all={idle} />}
+      {only !== 'idle' && <Notes all={found.filter((one) => one.idle === undefined)} />}
     </>
   )
 }
@@ -393,8 +393,8 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
                 </Link>
               </Button>
             )}
-            {/* (the first version of a table of values has nothing to be changed from) */}
-            {read.mayWrite === true && (isFlow || (resource === undefined && active === undefined)) && (
+            {/* (the lines of a table of values are written there; its values are changed beside them) */}
+            {read.mayWrite === true && (isFlow || resource === undefined) && (
               <Button asChild variant="outline">
                 <Link to={`${holder.versions}/new`}>{t('review.new-version')}</Link>
               </Button>
@@ -573,6 +573,8 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
   const isOut = of !== undefined && isTold(of.rule, 'active_version_id') && active?.id !== id
   const activate = (current?: () => Promise<boolean>) => of !== undefined && <Activation version={version} of={of} holder={holder} name={name} again={again} current={current} />
   const before = member(version, '_replacement')
+  /** It takes the place of another rule: whom that touches and the button stand after the difference, before the whole of it, which is long. */
+  const isJudged = holder.resource === 'decision' && typeof change === 'object' && active !== undefined && active.id !== id
   const current = async () => {
     const reloaded = await hm.get(`${holder.versions}/${id}`)
     return reloaded.ok && JSON.stringify(member(reloaded.data, '_replacement')) === JSON.stringify(before)
@@ -620,7 +622,14 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
 
         {typeof change === 'string' && <p className="text-sm">{t(`rule.${change}`)}</p>}
         {typeof change === 'object' && active !== undefined && active.id !== id && <Changes {...change} />}
-        <Warnings version={version} />
+        {isJudged && (
+          <>
+            <Replacement version={version} resource={resource} />
+            <Warnings version={version} only="idle" />
+            {activate(before === undefined ? undefined : current)}
+          </>
+        )}
+        <Warnings version={version} {...(isJudged ? { only: 'rest' } : {})} />
         {said && (
           <>
             <h2 className="mt-2 text-lg font-semibold">{t('rule.whole')}</h2>
@@ -628,7 +637,7 @@ function WholeVersion({ version: first, of, holder, title, again }: { version: D
             <Held holder={holder} version={version} resource={resource} />
           </>
         )}
-        {holder.resource === 'flow' ? <FlowReview version={version} active={active === undefined || of === undefined ? undefined : { id: active.id, title: titleOfVersion(titleOfRule(of.rule, facts), active) }} again={again} activate={activate} /> : (
+        {holder.resource === 'flow' ? <FlowReview version={version} active={active === undefined || of === undefined ? undefined : { id: active.id, title: titleOfVersion(titleOfRule(of.rule, facts), active) }} again={again} activate={activate} /> : !isJudged && (
           <>
             <Replacement version={version} resource={resource} />
             {activate(before === undefined ? undefined : current)}

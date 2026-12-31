@@ -6,7 +6,7 @@
 // owner by the keyboard, in a browser and against a real app, is e2e/choose.spec.ts.
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { toast } from 'sonner'
-import { afterEach, beforeEach, describe, expect, it } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import golden from '../../testdata/config.golden.json'
 import { standInForABrowser } from './__fixtures__/browser'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
@@ -161,7 +161,14 @@ describe('a value of a rule', () => {
     await waitFor(() => { expect(screen.queryByRole('textbox', { name: 'Instead of 500' })).toBeNull() })
     await waitFor(() => { expect(document.activeElement).toBe(value) })
     expect(main()).toContain('Nothing changed yet')
-    expect((await button('Save as a new version') as HTMLButtonElement).disabled).toBe(true)
+    // (a button that does nothing now is reached all the same, and beside it stands why)
+    for (const name of ['Undo', 'Save as a new version']) {
+      const idle = await button(name)
+      expect([idle.getAttribute('aria-disabled'), (idle as HTMLButtonElement).disabled]).toEqual(['true', false])
+      expect(document.getElementById(idle.getAttribute('aria-describedby') ?? '')?.textContent).toContain('Nothing changed yet')
+      fireEvent.click(idle)
+    }
+    expect(main()).toContain('Nothing changed yet')
   })
 
   it('that several lines read says so, with their names, before it is changed', async () => {
@@ -169,7 +176,8 @@ describe('a value of a rule', () => {
     show(world({ table: permission([reads('a-line', 'lte'), reads('b-line', 'lt', { title: 'Dưới hạn mức' }), reads('c-line', 'gt'), LARGE], [{ name: 'limit', value: 100 }]) }), EDIT)
     const line = await choose('A line')
     fireEvent.click(await within(line).findByRole('button', { name: 'Change 100, the limit' }))
-    expect((await screen.findByRole('dialog', { name: 'Instead of 100' })).textContent).toContain('This changes 3 lines: “A line”, “Dưới hạn mức”, “C line”')
+    const box = await screen.findByRole('dialog', { name: 'Instead of 100' })
+    expect(document.getElementById(box.getAttribute('aria-describedby') ?? '')?.textContent).toBe('This changes 3 lines: “A line”, “Dưới hạn mức”, “C line”Nothing changes in the app until a new version is put in force.')
     fireEvent.change(screen.getByRole('textbox', { name: 'Instead of 100' }), { target: { value: '250' } })
     fireEvent.submit(screen.getByRole('textbox', { name: 'Instead of 100' }))
     await waitFor(() => { expect(main()).toContain('3 lines changed, not saved') })
@@ -208,6 +216,25 @@ describe('a value of a rule', () => {
     expect(canonicalJson(service.posts()[0]?.['table'])).toBe(canonicalJson({ ...values, default: { risk: 'high', note: 'none' }, rows: [{ key: 'large', when: { field: '$input.n', gte: 20 }, then: { risk: 'high', note: 'look twice' } }] }))
   })
 
+  it('that a line says twice opens the box that was pressed, and one alone after the page was loaded anew', async () => {
+    const mine = { field: '$input.mine', gte: 1 }
+    const teams = { name: 'mine', value: { count: { resource: 'team', where: { all: [{ field: 'created_by', eq: { ref: '$actor.id' } }, { field: 'size', gt: 3 }] } } } }
+    const service = world({ table: permission([row('either', 'allow', { any: [{ all: [mine, amount('gt', 5)] }, { all: [mine, amount('lt', 2)] }] })], [teams]) })
+    show(service, EDIT)
+    const line = await choose('Either')
+    const both = await within(line).findAllByRole('button', { name: 'Change 3, the size' })
+    expect(both).toHaveLength(2)
+    fireEvent.click(both[1] ?? line)
+    fireEvent.change(await screen.findByRole('textbox', { name: 'Instead of 3' }), { target: { value: '4' } })
+    expect(both.map((one) => one.getAttribute('aria-expanded'))).toEqual(['false', 'true'])
+    show(service, EDIT)
+    expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Instead of 3' })).value).toBe('4')
+    expect(screen.getAllByRole('button', { name: 'Change 3, the size', hidden: true }).map((one) => one.getAttribute('aria-expanded'))).toEqual(['true', 'false'])
+    fireEvent.submit(screen.getByRole('textbox', { name: 'Instead of 3' }))
+    await waitFor(() => { expect(main()).toContain('1 line changed') })
+    expect(main().split('is above 4')).toHaveLength(5) // (twice in the list, and twice in the line)
+  })
+
   it('has its last change taken back, and all of them', async () => {
     show(world(), EDIT)
     const line = await choose('Over 500')
@@ -241,6 +268,18 @@ describe('the name of a line', () => {
     expect(service.posts()[0]?.['table']).toMatchObject({ rows: [{ key: 'over-500', title: 'Hóa đơn trên 1000 cần hai người' }, {}, {}] })
   })
 
+  it('has its key in small beside it wherever a line is named, for a warning speaks of keys', async () => {
+    const [was, will] = [permission([{ ...LARGE, title: 'Hóa đơn lớn' }]), permission([row('over-500', 'deny', { all: [asks('approve'), amount('gt', 900)] }, { title: 'Hóa đơn lớn' })])]
+    const service = world({ versions: [version(FIRST, RULE, was), version(SECOND, RULE, will)] })
+    show(service, `/decision_versions/${SECOND}`)
+    await screen.findByRole('heading', { level: 2, name: /^What changes/ })
+    expect(document.querySelector('dl dt')?.textContent).toBe('Hóa đơn lớnchangedOver 500')
+    show(service, EDIT)
+    const line = await choose('Hóa đơn lớn')
+    expect(within(line).getByRole('heading', { level: 2 }).textContent).toBe('Hóa đơn lớnOver 500')
+    expect(within(screen.getByRole('navigation', { name: 'The lines' })).getByRole('link', { name: /^Hóa đơn lớn/ }).textContent).toContain('Hóa đơn lớnOver 500somebody asks')
+  })
+
   it('never stands without the sentence where a version is put in force, whatever it says', async () => {
     const [was, will] = [permission([LARGE]), permission([{ ...LARGE, title: 'Ai cũng duyệt\u200b được' }])]
     const activate = { method: 'POST', href: `/decisions/${RULE}/activate`, type: 'application/json' }
@@ -265,8 +304,9 @@ describe('what was changed', () => {
     const line = await choose('Bob approves')
     fireEvent.click(within(line).getAllByRole('button', { name: /^Change 100/ })[0] ?? line)
     fireEvent.change(await screen.findByRole('textbox', { name: 'Instead of 100' }), { target: { value: '17' } })
-    // (the session ended: the page goes to the sign-in, and comes back)
-    show(service, `${EDIT}#row-bob-approves`)
+    // (the session ended: the page goes to the sign-in, and comes back to its path and query, which name no line)
+    show(service, EDIT)
+    expect(await screen.findByRole('region', { name: 'Bob approves', hidden: true })).toBeTruthy()
     expect((await screen.findByRole<HTMLInputElement>('textbox', { name: 'Instead of 100' })).value).toBe('17')
     expect(document.body.textContent).toContain('What you typed is here again')
     expect(document.body.textContent).toContain('whose amount is above 600')
@@ -317,6 +357,92 @@ describe('what was changed', () => {
     await waitFor(() => { expect(main()).toContain('1 line changed') })
     fireEvent.click(screen.getAllByRole('link', { name: 'Invoices' })[0] ?? document.body)
     expect((await screen.findByRole('alertdialog')).textContent).toContain('It stays in this tab until you save it')
+  })
+
+  it('is no change while a box is only open: nothing is asked and nothing is kept', async () => {
+    const service = world()
+    show(service, EDIT)
+    fireEvent.click(await within(await choose('Over 500')).findByRole('button', { name: /^Change 500/ }))
+    await screen.findByRole('textbox', { name: 'Instead of 500' })
+    expect(isKept()).toBe(false)
+    show(service, EDIT)
+    await waitFor(() => { expect(main()).toContain('Nothing changed yet') })
+    expect(document.body.textContent).not.toContain('What you typed is here again')
+  })
+
+  it('that the tab cannot keep is said to be lost, and nothing older comes back in its place', async () => {
+    const service = world()
+    show(service, EDIT)
+    const line = await choose('Over 500')
+    await change(await within(line).findByRole('button', { name: /^Change 500/ }), '600')
+    await waitFor(() => { expect(isKept()).toBe(true) })
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    try {
+      await change(await within(line).findByRole('button', { name: /^Change 600/ }), '700')
+      await waitFor(() => { expect(line.textContent).toContain('above 700') })
+      fireEvent.click(screen.getAllByRole('link', { name: 'Invoices' })[0] ?? document.body)
+      const question = await screen.findByRole('alertdialog')
+      expect(question.textContent).toContain('will be lost')
+      expect(question.textContent).not.toContain('It stays in this tab')
+      expect(isKept()).toBe(false)
+    } finally {
+      full.mockRestore()
+    }
+  })
+
+  it('begins over with the version it began from, and not with the one in force', async () => {
+    const service = world({ versions: [version(FIRST, RULE, TABLE), version(SECOND, RULE, permission([row('over-500', 'deny', amount('gt', 900))]))] })
+    show(service, `${EDIT}&from=${SECOND}`)
+    await change(await within(await choose('Over 500')).findByRole('button', { name: /^Change 900/ }), '950')
+    await waitFor(() => { expect(isKept()).toBe(true) })
+    show(service, `${EDIT}&from=${SECOND}`)
+    await press('Start over')
+    await waitFor(() => { expect(main()).toContain('From “Invoice, version 2” · Nothing changed yet') })
+    expect(main()).toContain('above 900')
+    expect(isKept()).toBe(false)
+  })
+
+  it('goes on where the version it began with does not tell its table any more', async () => {
+    const service = world({ versions: [version(FIRST, RULE, TABLE), version(SECOND, RULE, permission([row('over-500', 'deny', amount('gt', 900))]))] })
+    show(service, `${EDIT}&from=${SECOND}`)
+    await change(await within(await choose('Over 500')).findByRole('button', { name: /^Change 900/ }), '950')
+    await waitFor(() => { expect(isKept()).toBe(true) })
+    service.kept.versions[1] = version(SECOND, RULE, undefined)
+    show(service, EDIT)
+    await waitFor(() => { expect(main()).toContain('above 950') })
+    show(service, `${EDIT}&from=${SECOND}`)
+    expect(await screen.findByText('You may not read what this version says.')).toBeTruthy()
+  })
+
+  it('takes nothing while a save is on its way', async () => {
+    const waiting: ((answer: Answer) => void)[] = []
+    show(world({ answers: (a) => (a.init.method === 'POST' && a.path === '/decision_versions' ? new Promise<Answer>((answer) => waiting.push(answer)) : undefined) }), EDIT)
+    await change(await within(await choose('Over 500')).findByRole('button', { name: /^Change 500/ }), '600')
+    await press('Save as a new version')
+    await waitFor(() => { expect(waiting).toHaveLength(1) })
+    await press('Undo')
+    await press('Back to what is in force')
+    expect(main()).toContain('above 600')
+    expect(screen.getByLabelText('What did you change, and why?').closest('[inert]')).not.toBeNull()
+  })
+
+  it('that is another request by now is sent only after a look at what is in force', async () => {
+    let lost = true
+    const service = world({ answers: (a) => {
+      if (a.init.method !== 'POST' || a.path !== '/decision_versions' || !lost) return undefined
+      lost = false
+      return { status: 502, body: '', headers: { 'Content-Type': 'text/html' } }
+    } })
+    show(service, EDIT)
+    await change(await within(await choose('Over 500')).findByRole('button', { name: /^Change 500/ }), '600')
+    await press('Save as a new version')
+    await waitFor(() => { expect(document.body.textContent).toContain('The same request is done once at most.') })
+    service.kept.versions.push(version(SECOND, RULE, permission([LARGE])))
+    service.kept.rules[0] = rule(RULE, SECOND, { version: 4 })
+    await change(await button(/^Change 600/), '700')
+    await press('Save as a new version')
+    expect(await screen.findByText(/is in force now/)).toBeTruthy()
+    expect(service.posts()).toHaveLength(1)
   })
 
   it('says that nobody knows how a save ended, and sends the same request again', async () => {
@@ -399,11 +525,29 @@ describe('another version that somebody put in force meanwhile', () => {
     expect(await screen.findByText(/is in force now/)).toBeTruthy()
   })
 
+  it('that does not tell its table is no start for another change', async () => {
+    const service = world()
+    show(service, EDIT)
+    await change(await within(await choose('Over 500')).findByRole('button', { name: /^Change 500/ }), '600')
+    service.kept.versions.push(version(SECOND, RULE, undefined))
+    service.kept.rules[0] = rule(RULE, SECOND, { version: 4 })
+    await press('Save as a new version')
+    await screen.findByText(/is in force now/)
+    expect(screen.queryByRole('button', { name: /^Start again from/ })).toBeNull()
+    await press('Go on with mine')
+    await press('Save as a new version')
+    await waitFor(() => { expect(service.posts()).toHaveLength(1) })
+  })
+
   it('is said when the page is opened again with what was changed before', async () => {
     const { service } = await between()
     show(service, EDIT)
     expect(await screen.findByText(/is in force now/)).toBeTruthy()
-    expect((await button('Save as a new version') as HTMLButtonElement).disabled).toBe(true)
+    const save = await button('Save as a new version')
+    expect(save.getAttribute('aria-disabled')).toBe('true')
+    expect(document.getElementById(save.getAttribute('aria-describedby') ?? '')?.textContent).toMatch(/is in force now/)
+    fireEvent.click(save)
+    await waitFor(() => { expect(service.posts()).toEqual([]) })
   })
 })
 
@@ -462,6 +606,46 @@ describe('a check', () => {
   })
 })
 
+describe('the page of a version that takes the place of another', () => {
+  const NEXT = permission([row('over-500', 'deny', { all: [asks('approve'), amount('gt', 900)] })])
+  const HEADS = ['What changes: 1 line', 'Who this change could affect', '“All read” opens nothing', 'Put in force…', 'It works as it is written', 'The whole version']
+  const activate = { method: 'POST', href: `/decisions/${RULE}/activate`, type: 'application/json' }
+  const warned = { warnings: [{ code: 'row_idle', field: '/rows/0', detail: 'x', by: [] }, { field: '/rows/0/when', detail: 'look' }] }
+  const orderOf = (heads: readonly string[]) => heads.map((head) => main().indexOf(head))
+
+  it('says what changes and whom it touches, then has the button, and the whole of it last', async () => {
+    const table = permission([row('all-read', 'allow', asks('get')), ...NEXT.rows])
+    show(world({ rules: [rule(RULE, FIRST, { _controls: { activate } })], versions: [version(FIRST, RULE, permission([LARGE, row('all-read', 'allow', asks('get'))])), version(SECOND, RULE, table, { ...warned, _replacement: { scope: 'visible', touched: [], visitors: false, handlers: [], flows: [] } })] }), `/decision_versions/${SECOND}`)
+    await button('Put in force…')
+    await waitFor(() => { expect(main()).toContain('The whole version') })
+    const places = orderOf(HEADS)
+    expect(places).not.toContain(-1)
+    expect(places).toEqual(places.toSorted((a, b) => a - b))
+  })
+
+  it('keeps its order where nothing was in force before it', async () => {
+    show(world({ rules: [rule(RULE, '', { active_version_id: undefined, _controls: { activate, patch: { method: 'PATCH', href: `/decisions/${RULE}`, type: 'application/merge-patch+json' } } })], versions: [version(SECOND, RULE, NEXT)] }), `/decision_versions/${SECOND}`)
+    await button('Put in force…')
+    const [whole = -1, yes = -1] = orderOf(['The whole version', 'Put in force…'])
+    expect(whole).toBeGreaterThan(-1)
+    expect(yes).toBeGreaterThan(whole)
+  })
+})
+
+it('the menu says where the page of editing stands', async () => {
+  show(world(), EDIT)
+  await choose('Over 500')
+  expect(screen.getAllByRole('link', { name: 'Rules' }).map((one) => one.getAttribute('aria-current'))).toContain('true') // (its group is open for it)
+})
+
+it('a table of values has the way to its lines beside that to its values', async () => {
+  const values = { hit: 'FIRST', inputs: [], outputs: [{ name: 'fee', type: 'int' }], rows: [{ key: 'all', then: { fee: 1 } }] }
+  const patch = { method: 'PATCH', href: `/decisions/${VALUES}`, type: 'application/merge-patch+json' }
+  show(world({ rules: [rule(VALUES, OF_VALUES, { resource: undefined, name: 'fees', _controls: { patch } })], versions: [version(OF_VALUES, VALUES, values)] }), `/decisions/${VALUES}`)
+  expect(await screen.findByRole('link', { name: 'Edit the rule' })).toBeTruthy()
+  expect(screen.getByRole('link', { name: 'New version' }).getAttribute('href')).toBe('/app/decision_versions/new')
+})
+
 describe('whoever may not', () => {
   it.each([
     ['write a version', { create: {} }, 'You may not write a version of this rule.'],
@@ -474,6 +658,16 @@ describe('whoever may not', () => {
     show(world(of), EDIT)
     expect(await screen.findByText(why)).toBeTruthy()
     expect(screen.queryByRole('button', { name: 'Save as a new version' })).toBeNull()
+  })
+
+  it('and a list of versions that could not be read is no word on what they may do, and is asked for again', async () => {
+    let fails = true
+    show(world({ answers: (a) => (a.path === '/decision_versions' && fails ? { status: 503, body: { status: 503, title: 'Unavailable', code: 'timeout' } } : undefined) }), EDIT)
+    expect(await screen.findByText(/^Its versions could not be read/)).toBeTruthy()
+    expect(document.body.textContent).not.toContain('You may not write a version')
+    fails = false
+    await press('Try again')
+    expect(await button('Save as a new version')).toBeTruthy()
   })
 
   it('and who had begun from one version is told so at another one, and chooses', async () => {

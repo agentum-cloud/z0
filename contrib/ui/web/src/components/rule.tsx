@@ -155,10 +155,11 @@ const intoSight = (row: HTMLElement | null) => {
   row?.scrollIntoView({ block: 'center' })
 }
 
-/** What a line is called: its title, with its key in small behind it, which is what a program and the notes of a save know it by. */
-const Called = ({ row }: { row: RowWords }) => (
+/** What a line is called: its title, with its key in small under it, which is what a program and the notes of a save know it by. `children` stand behind the title. */
+export const Called = ({ row, children }: { row: RowWords; children?: ReactNode }) => (
   <>
     <bdi>{row.title ?? row.name}</bdi>
+    {children}
     {row.title !== undefined && <span className="block text-xs font-normal text-muted-foreground">{row.name}</span>}
   </>
 )
@@ -254,6 +255,13 @@ export function Rule({ table, resource }: { table: unknown; resource: string | u
   )
 }
 
+const Heading = ({ of, is }: { of: RowWords | undefined; is: 'new' | 'gone' | 'changed' }) =>
+  of === undefined ? null : (
+    <Called row={of}>
+      <span className="ml-2 font-normal text-muted-foreground">{t(`rule.row-${is}`)}</span>
+    </Called>
+  )
+
 /** The difference of two tables as a page draws it. */
 export interface Difference {
   readonly resource: string | undefined
@@ -319,8 +327,7 @@ export function DifferenceOf({ of: { resource, of, change, names, shown } }: { o
         {rows.map((row, i) => (
           <div key={row.key} className="flex min-w-0 flex-col gap-2">
             <dt className="font-medium wrap-anywhere">
-              <bdi>{(row.after ?? row.before)?.title ?? (row.after ?? row.before)?.name}</bdi>
-              <span className="ml-2 font-normal text-muted-foreground">{t(row.before === undefined ? 'rule.row-new' : row.after === undefined ? 'rule.row-gone' : 'rule.row-changed')}</span>
+              <Heading of={row.after ?? row.before} is={row.before === undefined ? 'new' : row.after === undefined ? 'gone' : 'changed'} />
             </dt>
             <dd className="grid gap-3 wrap-anywhere sm:grid-cols-2">
               <Side of={of} row={row.before} when="now" notes={before[i] ?? NONE} renamed={isRenamed(row.before, row.after)} />

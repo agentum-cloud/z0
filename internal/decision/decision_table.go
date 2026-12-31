@@ -16,6 +16,7 @@ import (
 
 	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
+	"github.com/agentum-cloud/z0/internal/versionlife"
 )
 
 // A table has no row limit. Its document is bounded by [condition.MaxBytes]; the reads of a permission table per action ([Plan.Worst]),
@@ -305,7 +306,7 @@ type readCount struct {
 // key wherever it is used, so a chain of inputs that use the one before twice costs its length, never 2^length.
 type readCounter struct {
 	computed    map[string]readCount
-	compareRows bool
+	compareRows bool // the keys tell rows apart by what they say: an input by what it is, and a number by its value
 }
 
 // capped bounds a count of conditions far past model.MaxScopeNodes: inlined copies can multiply.
@@ -327,8 +328,14 @@ func (c readCounter) value(v condition.Value) readCount {
 		return in
 	}
 	out := readCount{reads: map[string]struct{}{}}
+	text := v.Text
+	if c.compareRows && v.Kind == condition.Literal && !v.Str && !v.IsBool { // 1.50 is 1.5: the row says the same
+		if n, ok := versionlife.CanonNumber(text); ok {
+			text = n
+		}
+	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "v%d|%q|%t|%t|%t|%q|%q|%q|%d|%t|%q|%q|%q|%q|%t|%d(", v.Kind, v.Text, v.IsBool, v.Bool, v.Str, v.Slot, v.Step, v.Field, v.Dur,
+	fmt.Fprintf(&b, "v%d|%q|%t|%t|%t|%q|%q|%q|%d|%t|%q|%q|%q|%q|%t|%d(", v.Kind, text, v.IsBool, v.Bool, v.Str, v.Slot, v.Step, v.Field, v.Dur,
 		v.List, v.Typ, v.Fn, v.Resource, v.Key, v.Down, len(v.Args)) // the keys of the args, then that of the where: each is one digest long
 	for _, a := range v.Args {
 		out.add(c.value(a), &b)

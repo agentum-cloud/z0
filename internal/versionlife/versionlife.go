@@ -198,8 +198,8 @@ func sameValue(a, b any) bool {
 		if !ok {
 			return false
 		}
-		cx, okx := canonNumber(x.String())
-		cy, oky := canonNumber(y.String())
+		cx, okx := CanonNumber(x.String())
+		cy, oky := CanonNumber(y.String())
 		return okx && oky && cx == cy
 	case []any:
 		y, ok := b.([]any)
@@ -219,10 +219,10 @@ func sameValue(a, b any) bool {
 	return a == b
 }
 
-// canonNumber is the canonical decimal form of a JSON number: the sign, the mantissa digits without leading and trailing zeros and the
+// CanonNumber is the canonical decimal form of a JSON number: the sign, the mantissa digits without leading and trailing zeros and the
 // adjusted exponent (the exponent of the first digit). It never expands the exponent, so a 1e999999999 costs the length of its text. A zero
 // has no sign. An exponent that does not fit 56 bits is refused (ok false): no stored number has one.
-func canonNumber(s string) (canon string, ok bool) {
+func CanonNumber(s string) (canon string, ok bool) {
 	neg := strings.HasPrefix(s, "-")
 	s = strings.TrimPrefix(s, "-")
 	mant, exps, _ := strings.Cut(strings.ToLower(s), "e")

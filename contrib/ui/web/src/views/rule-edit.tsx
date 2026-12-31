@@ -13,7 +13,7 @@ import { type FormNotice, NoticeOfForm, keepsWhatWasTyped } from '../components/
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
-import { Bars, DifferenceOf, ICONS, Line, Notes, Sentence, hashNow, onHash, rowId, useDifference, useTerms } from '../components/rule'
+import { Bars, Called, DifferenceOf, ICONS, Line, Notes, Sentence, hashNow, onHash, rowId, useDifference, useTerms } from '../components/rule'
 import { type Changing, ChangingContext, type Typing } from '../components/rule-value'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
 import { Badge } from '../components/ui/badge'
@@ -55,25 +55,37 @@ function Reading({ rule, from }: { rule: string; from: string }) {
   const loaded = useLoad(`${RULES}/${rule}#${[from, draft?.from ?? '', draft?.inForce ?? ''].join(',')}`, readEdit)
   if (loaded.state === 'loading') return <Loading />
   if (loaded.state === 'failed') return <ProblemScreen problem={loaded.problem} again={loaded.again} />
-  return <Editable data={loaded.data} from={from} draft={draft} />
+  return <Editable data={loaded.data} from={from} draft={draft} again={loaded.again} />
 }
 
 /** Why the values of a rule are not to be changed by this person, or from this version. */
-function whyNot(read: RuleRead, start: Doc | undefined): string | undefined {
+function whyNot(read: RuleRead, from: string, start: Doc | undefined): string | undefined {
+  if (read.versions === undefined) return 'edit.unread'
   if (read.mayWrite !== true) return 'edit.may-not'
   const unread = unreadOf(read)
   if (unread !== undefined) return `rule.${unread}`
-  if (start !== undefined) return isTold(start, 'table') ? undefined : 'rule.unread-version'
-  return read.active === undefined ? 'edit.none' : 'rule.unread-version'
+  if (start !== undefined) return undefined
+  return from === '' ? 'edit.none' : 'rule.unread-version'
 }
 
-function Editable({ data: { read, from: docs }, from, draft }: { data: EditRead; from: string; draft: RuleDraft | undefined }) {
+function Editable({ data: { read, from: docs }, from, draft, again }: { data: EditRead; from: string; draft: RuleDraft | undefined; again: () => void }) {
   const name = titleOfRule(read.rule, use(FactsContext))
   const asked = from === '' ? read.active?.doc : docs.get(from)
-  const why = whyNot(read, asked)
+  const why = whyNot(read, from, asked)
   if (why !== undefined || asked === undefined || read.createVersion === undefined || (from === '' && !mayEdit(read))) {
     return (
-      <Notice icon={Lock} title={t('edit.not', { name })} action={<Button asChild variant="outline"><Link to={`${RULES}/${textOf(read.rule, 'id')}`}>{t('edit.to-rule')}</Link></Button>}>
+      <Notice
+        icon={Lock}
+        title={t('edit.not', { name })}
+        action={
+          <div className="flex flex-wrap justify-center gap-2">
+            {read.versions === undefined && <Button onClick={again}>{t('problem.again')}</Button>}
+            <Button asChild variant="outline">
+              <Link to={`${RULES}/${textOf(read.rule, 'id')}`}>{t('edit.to-rule')}</Link>
+            </Button>
+          </div>
+        }
+      >
         {t(why ?? 'edit.may-not')}
       </Notice>
     )
@@ -142,18 +154,22 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
 
   const base = useMemo(() => startOf(now.from).table, [now.from])
   const dirty = !sameTable(base, now.table)
-  const holds = dirty || typing !== undefined
-  const { question, over: overRef } = useLeave(holds, true)
+  /** Something was typed in the box: one that was only opened is no change. */
+  const isTyped = typing !== undefined && typing.held !== typing.first
+  const holds = dirty || isTyped
+  /** Whether the storage of the tab has taken it, which it may refuse. */
+  const keptRef = useRef(true)
+  const { question, over: overRef } = useLeave(holds, () => keptRef.current)
   const bodyNow = () => ({ decision_id: rule, table: now.table, ...(reason.trim() === '' ? {} : { reason: reason.trim() }) })
   const [opened] = useState<FormNotice | undefined>(() => (kept === undefined ? undefined : { kind: 'draft', left: [], lost: draft?.sent?.doubt !== true ? undefined : isAgain(draft.sent, create, bodyNow) ? 'safe' : 'look' }))
   const [seen, setSeen] = useState(false)
 
   /** What there is to keep, for a page that goes without a word. */
-  const written = useMemo((): RuleDraft => ({ from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined ? {} : { typing }) }), [now, other, told, reason, typing])
+  const written = useMemo((): RuleDraft => ({ from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }) }), [now, other, told, reason, typing, isTyped])
   const saved = useRef(false)
   const keep = (draftNow: RuleDraft) => {
     if (saved.current) return
-    keepRuleDraft(person, rule, holds || sent.current?.doubt === true ? { ...draftNow, ...(sent.current === undefined ? {} : { sent: sent.current }) } : undefined)
+    keptRef.current = keepRuleDraft(person, rule, holds || sent.current?.doubt === true ? { ...draftNow, ...(sent.current === undefined ? {} : { sent: sent.current }) } : undefined)
   }
   const keepNow = useEffectEvent(keep)
   useEffect(() => {
@@ -186,6 +202,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   /** The place that was changed last: a title that is typed is one change, however many letters it has. */
   const last = useRef('')
   const go = (next: At, at = '') => {
+    if (saving) return
     if (at === '' || at !== last.current) setPast([...past.slice(-49), now])
     last.current = at.endsWith('/title') ? at : ''
     setNow(next)
@@ -203,7 +220,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     const row = words?.rows.find((one) => one.key === key)
     return row?.title ?? row?.name ?? key
   }
-  const changing: Changing = { typing, onType: setTyping, literal: (at) => literalAt(now.table, at), onTake: put, lines: (at) => linesAt(now.table, at).map(nameOf) }
+  const changing: Changing = { typing, onType: setTyping, onClaim: (at, by) => { setTyping((one) => (one?.at === at && one.by === undefined ? { ...one, by } : one)) }, literal: (at) => literalAt(now.table, at), onTake: put, lines: (at) => linesAt(now.table, at).map(nameOf) }
 
   /** What a refusal says of the table, at its place; undefined when it says nothing of what was sent. */
   const faultsIn = (problem: Problem): Extract<Checked, { state: 'bad' }> | undefined =>
@@ -252,8 +269,9 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     setSaving(true)
     setNotice(undefined)
     try {
-      // (one whose end nobody knows is the same request again, whatever is in force by now)
-      if (sent.current?.doubt !== true && (await look())) return
+      // (one whose end nobody knows is the same request again, whatever is in force by now; one that was changed since is another)
+      const isSame = sent.current?.doubt === true && isAgain(sent.current, create, bodyNow)
+      if (!isSame && (await look())) return
       const writing = runner.write({ control: create, body: bodyNow(), sent, confirmed: true })
       keep(written)
       const ending = await writing
@@ -285,52 +303,65 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
 
   const undo = () => {
     const [before] = past.slice(-1)
-    if (before === undefined) return
+    if (before === undefined || saving) return
     setPast(past.slice(0, -1))
     setNow(before)
     setTyping(undefined)
     setChecked(undefined)
     last.current = ''
   }
-  const back = () => {
-    go(startOf(other?.version ?? told ?? asked))
-    if (other !== undefined) setTold(other.version)
-    setOther(undefined)
+  /** All of it goes: the page begins with this version, and nothing that was sent is spoken of any more. */
+  const beginWith = (from: Doc) => {
+    if (saving) return
+    go(startOf(from))
     setReason('')
     sent.current = undefined
   }
+  /** What is in force by now, where it tells its table. */
+  const inForce = [other?.version, told].find((one) => one !== undefined && isTold(one, 'table'))
+  const back = () => {
+    if (inForce === undefined || saving) return
+    beginWith(inForce)
+    if (other !== undefined && inForce === other.version) {
+      setTold(other.version)
+      setOther(undefined)
+    }
+  }
+  const why = useId()
+  const maySave = dirty && other === undefined && !saving
   const saying = notice ?? (seen ? undefined : opened)
   const versionName = (doc: Doc) => titleOfVersion(name, read.versions?.find(({ id }) => id === idOf(doc)))
   return (
     <Actors ids={ids}>
       <Page
         name={t('edit.title', { name })}
-        about={<p>{`${t('edit.from', { version: versionName(now.from) })} · ${t(!dirty ? 'edit.unchanged' : changed.size === 0 ? 'edit.changed-else' : 'edit.changed', { count: changed.size })}`}</p>}
+        about={<p id={why}>{`${t('edit.from', { version: versionName(now.from) })} · ${t(!dirty ? 'edit.unchanged' : changed.size === 0 ? 'edit.changed-else' : 'edit.changed', { count: changed.size })}`}</p>}
         buttons={
           <>
-            <Button variant="ghost" disabled={past.length === 0} onClick={undo}>
+            {/* (one that does nothing now keeps its place, and is reached by the keyboard: beside it stands why) */}
+            <Button variant="ghost" aria-disabled={past.length === 0 || saving} aria-describedby={why} className={IDLE} onClick={undo}>
               <Undo2 aria-hidden="true" />
               {t('expr.undo')}
             </Button>
-            {told !== undefined && !sameTable(now.table, member(told, 'table')) && (
-              <Button variant="ghost" onClick={back}>
+            {inForce !== undefined && !sameTable(now.table, member(inForce, 'table')) && (
+              <Button variant="ghost" aria-disabled={saving} className={IDLE} onClick={back}>
                 {t('edit.back')}
               </Button>
             )}
-            <Button variant="outline" aria-disabled={checked?.state === 'busy'} onClick={() => { if (checked?.state !== 'busy') void check() }}>
+            <Button variant="outline" aria-disabled={checked?.state === 'busy'} className={IDLE} onClick={() => { if (checked?.state !== 'busy') void check() }}>
               {t('edit.check')}
             </Button>
-            <Button disabled={!dirty || other !== undefined} aria-disabled={saving} onClick={(event) => { if (event.detail < 2) void save() }}>
+            <Button aria-disabled={!maySave} aria-describedby={other === undefined ? why : `${why}-other`} className={IDLE} onClick={(event) => { if (event.detail < 2 && maySave) void save() }}>
               {saving ? <LoaderCircle aria-hidden="true" className="animate-spin" /> : <Save aria-hidden="true" />}
               {t('edit.save')}
             </Button>
           </>
         }
       >
-        {dirty && <Reason of={reason} box={reasonBox} fault={fault} max={read.reason?.maxLength} onChange={(next) => { setFault(undefined); setReason(next) }} />}
+        {dirty && <Reason sending={saving} of={reason} box={reasonBox} fault={fault} max={read.reason?.maxLength} onChange={(next) => { setFault(undefined); setReason(next) }} />}
         {saying !== undefined && (
           <div onClickCapture={(event) => { if (event.target instanceof Element && event.target.closest('a[href]') !== null && keepsWhatWasTyped(saying)) overRef.current = true }}>
-            <NoticeOfForm notice={saying} name={name} word={t('edit.save')} step={undefined} isNew doc={undefined} shown={[]} labelOf={(one) => one} onStartOver={back} onField={() => undefined} />
+            <NoticeOfForm notice={saying} name={name} word={t('edit.save')} step={undefined} isNew doc={undefined} shown={[]} labelOf={(one) => one} onStartOver={() => { beginWith(now.from) }} onField={() => undefined} />
           </div>
         )}
         {kept !== undefined && !seen && idOf(asked) !== idOf(now.from) && idOf(asked) !== idOf(told) && (
@@ -347,17 +378,14 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
         {other !== undefined && (
           <PutInForce
             {...other}
+            id={`${why}-other`}
             name={versionName(other.version)}
             resource={resource}
             onGoOn={() => {
               setTold(other.version)
               setOther(undefined)
             }}
-            onAnew={() => {
-              setTold(other.version)
-              setOther(undefined)
-              go(startOf(other.version))
-            }}
+            onAnew={isTold(other.version, 'table') ? back : undefined}
           />
         )}
         {words === undefined ? (
@@ -365,7 +393,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
         ) : (
           <ChangingContext value={changing}>
             <div inert={saving} className="min-w-0">
-              <Lines words={words} table={now.table} base={base} changed={changed} checked={checked} onTitle={put} />
+              <Lines words={words} table={now.table} base={base} changed={changed} checked={checked} typedAt={typing?.at} onTitle={put} />
             </div>
           </ChangingContext>
         )}
@@ -375,10 +403,13 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   )
 }
 
-function Reason({ of, box, fault, max, onChange }: { of: string; box: RefObject<HTMLInputElement | null>; fault: string | undefined; max: number | undefined; onChange: (reason: string) => void }) {
+/** The look of a button that does nothing now. */
+const IDLE = 'aria-disabled:cursor-default aria-disabled:opacity-50'
+
+function Reason({ sending, of, box, fault, max, onChange }: { sending: boolean; of: string; box: RefObject<HTMLInputElement | null>; fault: string | undefined; max: number | undefined; onChange: (reason: string) => void }) {
   const id = useId()
   return (
-    <div className="flex max-w-2xl flex-col gap-1 text-sm">
+    <div inert={sending} className="flex max-w-2xl flex-col gap-1 text-sm">
       <label htmlFor={id} className="font-medium">
         {t('edit.reason')}
       </label>
@@ -389,14 +420,14 @@ function Reason({ of, box, fault, max, onChange }: { of: string; box: RefObject<
 }
 
 /** Somebody put another version in force while this one was changed: who, when, what is different, and the two ways on. */
-function PutInForce({ rule, version, was, name, resource, onGoOn, onAnew }: { rule: Doc; version: Doc; was: Doc | undefined; name: string; resource: string | undefined; onGoOn: () => void; onAnew: () => void }) {
+function PutInForce({ id, rule, version, was, name, resource, onGoOn, onAnew }: { id: string; rule: Doc; version: Doc; was: Doc | undefined; name: string; resource: string | undefined; onGoOn: () => void; /** Undefined where the version does not tell its table. */ onAnew: (() => void) | undefined }) {
   const by = useMemo(() => who(textOf(rule, 'updated_by')), [rule])
   const at = timeText(textOf(rule, 'updated_at'))
   const isShown = was !== undefined && isTold(was, 'table') && isTold(version, 'table')
   return (
     <Alert role="alert">
       <Users aria-hidden="true" />
-      <AlertTitle className="line-clamp-none">{t('edit.in-force-now', { version: name })}</AlertTitle>
+      <AlertTitle id={id} className="line-clamp-none">{t('edit.in-force-now', { version: name })}</AlertTitle>
       <AlertDescription className="wrap-anywhere">
         {textOf(rule, 'updated_by') !== '' && (
           <p>
@@ -410,9 +441,11 @@ function PutInForce({ rule, version, was, name, resource, onGoOn, onAnew }: { ru
           <Button variant="outline" size="sm" onClick={onGoOn}>
             {t('edit.go-on')}
           </Button>
-          <Button variant="outline" size="sm" onClick={onAnew}>
-            {t('edit.start-from', { version: name })}
-          </Button>
+          {onAnew !== undefined && (
+            <Button variant="outline" size="sm" onClick={onAnew}>
+              {t('edit.start-from', { version: name })}
+            </Button>
+          )}
         </div>
       </AlertDescription>
     </Alert>
@@ -451,12 +484,23 @@ interface LinesProps {
   base: unknown
   changed: ReadonlySet<string>
   checked: Checked | undefined
+  /** Where something stands in an open box. */
+  typedAt: string | undefined
   /** Another value at a place: a title, which is a member of its line. */
   onTitle: (at: string, value: unknown) => void
 }
 
-function Lines({ words, table, base, changed, checked, onTitle }: LinesProps) {
-  const here = useSyncExternalStore(onHash, hashNow)
+/** The address of the line that a place is read in. */
+const addressOf = (table: unknown, at: string): string => {
+  const [line] = linesAt(table, at)
+  return at.startsWith('/default/') ? OTHERWISE : line === undefined ? '' : rowId(line)
+}
+
+function Lines({ words, table, base, changed, checked, typedAt, onTitle }: LinesProps) {
+  // (the way back from a sign-in names no line: the page then begins where something was typed)
+  const [begun] = useState(() => (typedAt === undefined ? '' : addressOf(table, typedAt)))
+  const named = useSyncExternalStore(onHash, hashNow)
+  const here = named === '' ? begun : named
   const drawn = EFFECTS.flatMap((effect) => words.rows.filter((row) => row.effect === effect))
   const isLast = here === OTHERWISE && words.otherwise !== undefined
   const chosen = isLast ? undefined : (drawn.find((row) => rowId(row.key) === here) ?? drawn[0])
@@ -509,8 +553,8 @@ function Lines({ words, table, base, changed, checked, onTitle }: LinesProps) {
             </a>
           )}
         </nav>
-        <Card className="min-w-0">
-          <section ref={panel} tabIndex={-1} aria-label={chosen === undefined ? t('rule.rest-default') : (chosen.title ?? chosen.name)} className="rounded-xl outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <Card className="min-w-0 has-[>section:focus-visible]:ring-2 has-[>section:focus-visible]:ring-ring">
+          <section ref={panel} tabIndex={-1} aria-label={chosen === undefined ? t('rule.rest-default') : (chosen.title ?? chosen.name)} className="outline-none">
             {chosen === undefined ? (
               <CardContent className="text-sm">{words.otherwise !== undefined && <ChangingLine of={words.otherwise} />}</CardContent>
             ) : (
@@ -538,12 +582,11 @@ function Group({ effect, rows, chosen, changed }: { effect: (typeof EFFECTS)[num
         {rows.map((row) => (
           <li key={row.key}>
             <a href={`#${encodeURIComponent(rowId(row.key))}`} aria-current={row.key === chosen ? 'true' : undefined} className={LINE}>
-              <span className="flex flex-wrap items-center gap-2 font-medium">
-                <bdi>{row.title ?? row.name}</bdi>
-                {changed.has(row.key) && <Badge variant="secondary">{t('rule.row-changed')}</Badge>}
+              <span className="font-medium">
+                <Called row={row}>{changed.has(row.key) && <Badge variant="secondary" className="ml-2">{t('rule.row-changed')}</Badge>}</Called>
               </span>
               {/* (its values are pressed in the line that is chosen, and not in a link) */}
-              <span className="text-muted-foreground">
+              <span className={cn('block text-muted-foreground', typeof row.words[0] === 'string' && 'first-letter:uppercase')}>
                 <ChangingContext value={undefined}>
                   <Sentence of={row.words} />
                 </ChangingContext>
@@ -582,7 +625,7 @@ function Chosen({ row, table, base, onTitle }: { row: RowWords; table: unknown; 
       <CardHeader>
         <CardTitle>
           <h2 className="wrap-anywhere">
-            <bdi>{row.title ?? row.name}</bdi>
+            <Called row={row} />
           </h2>
         </CardTitle>
       </CardHeader>
@@ -600,7 +643,7 @@ function Chosen({ row, table, base, onTitle }: { row: RowWords; table: unknown; 
         </div>
         <ChangingLine of={row.words} />
         <Notes of={row.notes} />
-        {spots.length === 0 && <p className="text-muted-foreground">{t('edit.nothing')}</p>}
+        {spots.length === 0 && <p className="text-muted-foreground">{t(row.effect === 'gives' ? 'edit.nothing-values' : 'edit.nothing')}</p>}
         <Opens label={t('edit.exactly')}>
           <p className="flex flex-col gap-2 rounded-md bg-muted p-3 font-mono text-xs wrap-anywhere">
             {[is, ...reads.map((name) => ({ name, value: inputs.get(name) }))].map((one) => (

@@ -154,11 +154,13 @@ export async function wouldDo(z0: Hypermedia, operations: readonly BatchOperatio
   if (control === undefined || !isWrite(control)) throw new Error('this service takes no batch')
   const asked = await z0.batch(control, operations, { dry_run: true })
   if (asked.ok) return asked.data.map(({ op, status }) => `${op}: ${status}`)
-  return (asked.problem.errors ?? []).map(({ index, field, code }) => `operation ${index}, ${field}: ${code}`)
+  if (asked.problem.errors === undefined) throw new Error(explain(asked)) // nobody knows what it would answer: no session, no answer, or one that was no dry run
+  return asked.problem.errors.map(({ index, field, code }) => [`operation ${index}`, field, code].filter(Boolean).join(', '))
 }
 ```
 
-Pass `{ draft: newDraft() }` in place of `{ dry_run: true }` to have it done. The same draft sends the same batch again after a lost answer.
+Pass `{ draft: newDraft() }` in place of `{ dry_run: true }` to have it done. The same draft sends the same batch again after a lost answer. With neither, `batch` throws.
+A batch of actions on [outbox rows](https://github.com/agentum-cloud/z0/blob/main/docs/outbox.md) takes no key, so it can be tried here and not done: run those one by one.
 
 ### What a result can be
 

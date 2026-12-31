@@ -74,7 +74,7 @@ export interface StoredFile {
 /** One write of a batch: an operation of a resource, which the entry lists by its plural (`orders`). */
 export interface BatchOperation {
   readonly resource: string
-  /** `create`, `patch`, `delete`, or the name of an action. */
+  /** `create`, `update`, `patch`, `delete`, `restore`, or the name of an action. */
   readonly op: string
   /** The record, but of a create; and the version of it that the operation expects. */
   readonly id?: string
@@ -99,7 +99,8 @@ export interface Hypermedia {
   /**
    * Send several writes as one: all of them are done or none is. The control is `batch` of the entry. With `dry_run` the service runs every check, says what it
    * would answer and keeps nothing. In a refusal `problem.errors` names the operation by its `index` and the place in its body by `field`. An operation of
-   * high impact is not marked in the control: ask the person first.
+   * high impact is not marked in the control: ask the person first. A batch of actions on outbox rows takes no key, so here it can be tried and not done: run
+   * those one by one.
    */
   batch: (control: Control<WriteMethod>, operations: readonly BatchOperation[], options: BatchOptions) => Promise<Result<readonly BatchResult[]>>
   /** Ask a saved value table with sample inputs. Older clients may not expose this method. */
@@ -264,21 +265,25 @@ export function createHypermedia(transport: Transport, hooks: HypermediaOptions 
   }
 
   const batch: Hypermedia['batch'] = async (control, operations, options) => {
+    // (a program with no types may leave out both, or say 'true': it would be done, and with no key)
+    const { dry_run: dry, draft }: { readonly dry_run?: unknown; readonly draft?: Draft } = options
+    if (dry === undefined ? draft === undefined : dry !== true || draft !== undefined) throw new TypeError('a batch takes either dry_run: true or a draft')
     if (control.method !== 'POST') throw new UnsupportedMethodError(control.method)
     const url = resolveHref(transport.baseUrl, control.href)
-    const body = { ...(options.dry_run === true ? { dry_run: true } : {}), operations }
+    const body = { ...(dry === true ? { dry_run: true } : {}), operations }
     const headers = new Headers(control.headers)
     headers.set('Accept', 'application/json')
     headers.set('Content-Type', 'application/json')
     headers.delete('Idempotency-Key')
-    if (options.draft !== undefined) {
-      options.draft.bind(`${control.method} ${control.href} ${canonicalJson(body)}`, true)
-      headers.set('Idempotency-Key', options.draft.key)
+    if (draft !== undefined) {
+      draft.bind(`${control.method} ${control.href} ${canonicalJson(body)}`, true)
+      headers.set('Idempotency-Key', draft.key)
     }
     const { response, text } = await send('POST', url, headers, JSON.stringify(body), options)
-    // (an answer that does not say it was a dry run is of a batch that may have been done)
+    // (an answer that does not say it was a dry run is of a batch that may have been done, and one that speaks of other operations is of no batch of ours)
     const isAnswer = (value: unknown): value is { readonly results: readonly BatchResult[] } =>
-      isRecord(value) && (value.dry_run === true) === (options.dry_run === true) && Array.isArray(value.results) && value.results.length === operations.length && value.results.every(isBatchResult)
+      isRecord(value) && (dry === true ? value.dry_run === true : value.dry_run === undefined || value.dry_run === false) &&
+      Array.isArray(value.results) && value.results.length === operations.length && value.results.every((one, i) => isBatchResult(one) && one.op === operations[i]?.op && one.status >= 200 && one.status < 300)
     const answer = settle(response, text, isAnswer)
     return answer.ok ? { ...answer, data: answer.data.results } : answer
   }

@@ -26,7 +26,8 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - The record page and a refused press explain a step that no row allows, even when another step is open.
 - A fault in the condition of a permission table keeps its own code, as `unknown_path` where it was `unknown_name` and `kind_mismatch` where it was `bad_value`, and points to the operand, as `/table/rows/0/when/all/1/eq` where it was `/table/rows/0/when`.
 - `Action.ScopeDescription` and `ScopeDescriptions()` are Promised.
-- "Edit the rule" takes the place of "New version" on the page of a rule in force. The form of a whole version stays at its address, `/decision_versions/new`.
+- "Edit the rule" takes the place of "New version" on the page of a rule of a resource, and stands beside it on that of a table of values. The form of a whole version stays at its address, `/decision_versions/new`.
+- The page of a version that takes the place of another says what changes, then whom that touches, and has "Put in force…" before the whole of the version.
 - The pages of a rule and of a flow no longer say "through a program" of a version that was saved with the sign-in of a person.
 
 ### Fixed

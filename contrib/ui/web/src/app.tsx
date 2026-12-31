@@ -134,10 +134,11 @@ export function App({ config, pages = NO_PAGES, transport }: AppProps) {
   )
 }
 
-/** Where the menu shows a record that is under another list than its own (registry.ts). */
+/** Where the menu shows a record, or the page of a new one, that is under another list than its own (registry.ts). */
 function placeOf(route: Route, own: ReadonlySet<string>): string | undefined {
-  const under = route.kind === 'record' ? viewsOf(route.plural, own).under : undefined
-  return route.kind === 'record' && under !== undefined ? `/${under}/${route.id}` : undefined
+  if (route.kind !== 'record' && route.kind !== 'new') return undefined
+  const { under } = viewsOf(route.plural, own)
+  return under === undefined ? undefined : `/${under}/${route.kind === 'new' ? 'new' : route.id}`
 }
 
 function trailOf(route: Exclude<Route, { kind: 'page' }>, own: ReadonlySet<string>, listTitle: (plural: string) => string, record: string | undefined, last: Visit['last']): Trail {

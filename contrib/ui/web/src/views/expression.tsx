@@ -140,16 +140,18 @@ function ResultPicker({ sheet, selected, select, disabled, restoreFocus }: { she
   )
 }
 
-/** Asks before the page is left while something of it would go. `kept`: what was changed stays in the tab, and nothing is lost. */
-export function useLeave(dirty: boolean, kept = false) {
-  const [leave, setLeave] = useState<() => void>()
+const NOTHING_KEPT = () => false
+/** Asks before the page is left while something of it would go. `isKept` is asked then: whether what was changed stays in the tab, and nothing is lost. */
+export function useLeave(dirty: boolean, isKept: () => boolean = NOTHING_KEPT) {
+  const [leaving, setLeaving] = useState<{ readonly leave: () => void; readonly kept: boolean }>()
   const over = useRef(false)
   const holds = useEffectEvent(() => !over.current && dirty)
+  const keptNow = useEffectEvent(isKept)
   useEffect(() => {
     const release = guardLeaving({
       holds: () => holds(),
       ask: (go) => {
-        setLeave(() => go)
+        setLeaving({ leave: go, kept: keptNow() })
       },
     })
     const unload = (event: BeforeUnloadEvent) => {
@@ -164,23 +166,23 @@ export function useLeave(dirty: boolean, kept = false) {
   return {
     over,
     question:
-      leave === undefined ? null : (
+      leaving === undefined ? null : (
         <Question
           saying={{
-            title: t(kept ? 'edit.leave' : 'expr.leave'),
-            body: t(kept ? 'edit.leave-kept' : 'expr.discard'),
+            title: t(leaving.kept ? 'edit.leave' : 'expr.leave'),
+            body: t(leaving.kept ? 'edit.leave-kept' : 'expr.discard'),
             away: t('expr.stay'),
             next: {
-              label: t(kept ? 'form.leave-yes' : 'expr.leave-yes'),
-              removes: !kept,
+              label: t(leaving.kept ? 'form.leave-yes' : 'expr.leave-yes'),
+              removes: !leaving.kept,
               run: () => {
                 over.current = true
-                leave()
+                leaving.leave()
               },
             },
           }}
           onAway={() => {
-            setLeave(undefined)
+            setLeaving(undefined)
           }}
         />
       ),

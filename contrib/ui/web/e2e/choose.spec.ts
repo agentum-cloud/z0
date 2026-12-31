@@ -17,7 +17,10 @@ const INSIDE = /\b(polic(y|ies)|decisions?|deny|denied|rows?|scopes?|undefined|n
 
 /** Nothing that axe finds, nothing over anything or out of the window, and no word of the inside; `names` are of what z0 has rules of itself, on the page that lists them. */
 async function looksRight(page: Page, names = false): Promise<void> {
-  const { violations } = await new AxeBuilder({ page }).analyze()
+  // (an open box is what there is to be read and reached, and the page behind it was looked at before: as looks.ts has it)
+  const box = page.getByRole('dialog')
+  const axe = new AxeBuilder({ page })
+  const { violations } = await ((await box.count()) === 0 ? axe : axe.include('[role="dialog"]').disableRules(['region', 'landmark-one-main', 'page-has-heading-one'])).analyze()
   expect(violations.map((v) => `${v.id}: ${v.nodes.map((node) => node.html).join(' | ')}`)).toEqual([])
   await expect.poll(() => geometry(page)).toEqual([])
   // (the words for an AI lead to the page of the documents that is called policy.md)

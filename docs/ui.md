@@ -299,10 +299,11 @@ Choose a line, then press a value in it: a number, a text, one of a closed list,
 
 - **A person or a record is chosen from its list**, and no id is typed. A value in something that several lines count with says so first: "This changes 3 lines", with their names.
 - **The box over the sentence is the name of the line.** Whoever a deny line refuses reads it. It takes any language and 120 characters, and the key stays as it was. It is not changed with a value: where it still says the old number, the page says that.
-- **What has no words is shown as it is written** and stays so. A formula is read here. That of a table of values is changed on the page of the table.
+- **Nothing else of the rule is changed,** but that a number may lose the zeros at its end: 1.50 is 1.5, and says the same.
+- **What has no words is shown as it is written** and stays so. A formula is read here. That of a table of values is changed on the page of the table, and "New version" there is the form in which its lines are written.
 - **Check** asks the service what a save would answer, and keeps nothing. A fault leads to its value or its line. "It can be saved" says no more than that: read what it changes on the page of the version.
 - **Save as a new version** leads to that page. The new version is not in force.
-- **What you changed stays in the tab**, for each rule, through a reload, a lost session and a visit to another page, until you save it, throw it away or sign out.
+- **What you changed stays in the tab**, for each rule, through a reload, a lost session and a visit to another page, until you save it, throw it away or sign out. Where the browser cannot keep it, the page says that it is lost before you leave.
 - **Somebody else may put another version in force meanwhile.** The page then says who changed the rule and when, shows what is different, and lets you go on with yours or start again from theirs. It never puts the two together.
 
 - **A new version changes nothing until it is put in force.** Until then it says "Not in force", and its rule, the list of the rules and the menu say that a newer version is not in force.

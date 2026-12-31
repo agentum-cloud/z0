@@ -123,13 +123,14 @@ export async function readEdit(hm: Hypermedia, address: string, signal: AbortSig
   const [path = '', ids = ''] = address.split('#')
   const read = await readRule(hm, path, signal)
   if (!read.ok) return read
-  const known = new Map((read.data.versions ?? []).map(({ id, doc }) => [id, doc]))
-  if (read.data.active !== undefined) known.set(read.data.active.id, read.data.active.doc)
+  const { versions = [], active } = read.data
+  const known = new Map([...versions, ...(active === undefined ? [] : [active])].map(({ id, doc }) => [id, doc]))
   const missing = ids.split(',').filter((id) => id !== '' && !known.has(id))
   for (const [i, doc] of (await Promise.all(missing.map((id) => beside(hm, `${RULE_VERSIONS}/${encodeURIComponent(id)}`, signal)))).entries()) {
     if (doc !== undefined && textOf(doc, 'decision_id') === textOf(read.data.rule, 'id')) known.set(missing[i] ?? '', doc)
   }
-  return { ...read, data: { read: read.data, from: known } }
+  // (one that does not tell its table is nothing to begin from)
+  return { ...read, data: { read: read.data, from: new Map([...known].filter(([, doc]) => isTold(doc, 'table'))) } }
 }
 
 /** What is in force of a rule by now, when it is another version than `was`: the rule and that version. Undefined when it is not, and when nobody can say. */

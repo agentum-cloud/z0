@@ -114,7 +114,11 @@ test('a batch is asked for with nothing kept, and a refusal names the operation 
   assert.deepEqual(await wouldDo(done.z0, operations), ['create: 201'])
   assert.deepEqual(done.sent, [{ body: { dry_run: true, operations }, key: null }])
   const no = asking(400, { status: 400, title: 'Bad Request', code: 'invalid_record', errors: [{ index: 0, field: '/total', code: 'required', detail: 'total is required' }] })
-  assert.deepEqual(await wouldDo(no.z0, operations), ['operation 0, /total: required'])
+  assert.deepEqual(await wouldDo(no.z0, operations), ['operation 0, /total, required'])
+  const denied = asking(403, { status: 403, title: 'Forbidden', code: 'forbidden', errors: [{ index: 0, status: 403, code: 'forbidden', detail: 'a policy refused the request' }] })
+  assert.deepEqual(await wouldDo(denied.z0, operations), ['operation 0, forbidden'])
+  // the batch may have been done: this is no answer to a dry run, and is never told as one with nothing wrong
+  await assert.rejects(wouldDo(asking(200, { results: [{ op: 'create', status: 201 }] }).z0, operations), /unreadable/)
 })
 
 test('a stale version is a conflict', async () => {

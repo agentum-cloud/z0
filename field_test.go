@@ -1374,6 +1374,7 @@ func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 	t.Parallel()
 	g := newGrammars(t)
 	g.check(t, "flow account", `{"field":"$actor.id","eq":{"flow":"reminder"}}`)
+	g.check(t, "a title", `{"hit":"FIRST","outputs":[{"name":"n","type":"int"}],"rows":[{"key":"a","title":"Hóa đơn trên 500 cần hai người","then":{"n":1}}]}`)
 	for _, kind := range model.DecisionParams() {
 		g.check(t, kind, `{"hit":"FIRST","inputs":[{"name":"arg","type":"`+kind+`"}],"outputs":[{"name":"n","type":"int"}],"rows":[]}`)
 	}

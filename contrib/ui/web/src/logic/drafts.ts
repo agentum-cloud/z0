@@ -170,14 +170,22 @@ export function ruleDraftOf(person: string, rule: string): RuleDraft | undefined
   return { from: textIn(kept, 'from'), inForce: textIn(kept, 'inForce'), table: textIn(kept, 'table'), reason: textIn(kept, 'reason'), ...(typing === undefined ? {} : { typing }), ...(sent === undefined ? {} : { sent }) }
 }
 
-/** Keeps what was changed of a rule, or with no draft takes away what was kept: it was saved, or thrown away. */
-export function keepRuleDraft(person: string, rule: string, draft: RuleDraft | undefined): void {
-  if (signingOut) return
-  const rules = Object.fromEntries([...Object.entries(ruleDrafts(person)).filter(([id]) => id !== rule), ...(draft === undefined ? [] : [[rule, draft] as const])])
-  storage((store) => {
-    if (Object.keys(rules).length === 0) store.removeItem(RULES_KEY)
-    else store.setItem(RULES_KEY, JSON.stringify({ person, rules }))
-  })
+/**
+ * Keeps what was changed of a rule, or with no draft takes away what was kept: it was saved, or thrown away. Gives whether it is kept. One that cannot be written
+ * takes the one before with it, for that would come back as if it were the last.
+ */
+export function keepRuleDraft(person: string, rule: string, draft: RuleDraft | undefined): boolean {
+  if (signingOut) return false
+  const others = Object.entries(ruleDrafts(person)).filter(([id]) => id !== rule)
+  const write = (all: readonly (readonly [string, unknown])[]): boolean =>
+    storage((store) => {
+      if (all.length === 0) store.removeItem(RULES_KEY)
+      else store.setItem(RULES_KEY, JSON.stringify({ person, rules: Object.fromEntries(all) }))
+      return true
+    }) ?? false
+  if (draft !== undefined && write([...others, [rule, draft]])) return true
+  if (!write(others)) write([])
+  return false
 }
 
 function dropRuleDraftsOfOthers(person: string | undefined): void {
