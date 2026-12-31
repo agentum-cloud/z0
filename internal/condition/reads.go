@@ -53,6 +53,17 @@ func (v *Value) Reads(at string, visit func(ReadSite)) {
 	if v.Where != nil {
 		v.Where.reads(at+"/"+v.Fn+"/where", false, visit)
 	}
+	v.arguments(at, func(x *Value, path string) { x.Reads(path, visit) })
+}
+
+// Walk visits each operand at its JSON pointer, including reads nested
+// inside arithmetic or calls. A where contains no further reads.
+func (v *Value) Walk(at string, visit func(*Value, string)) {
+	visit(v, at)
+	v.arguments(at, func(x *Value, path string) { x.Walk(path, visit) })
+}
+
+func (v *Value) arguments(at string, visit func(*Value, string)) {
 	for i := range v.Args {
 		p := at + "/" + model.PointerToken(v.Fn)
 		switch {
@@ -62,6 +73,6 @@ func (v *Value) Reads(at string, visit func(ReadSite)) {
 		default:
 			p += "/" + strconv.Itoa(i)
 		}
-		v.Args[i].Reads(p, visit)
+		visit(&v.Args[i], p)
 	}
 }

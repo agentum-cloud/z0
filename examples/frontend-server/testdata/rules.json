@@ -2,7 +2,8 @@
   {"name": "notes", "resource": "note", "table": {
     "hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"},
     "rows": [{"key": "own", "then": {"effect": "allow"}, "when": {"field": "created_by", "eq": {"ref": "$actor.id"}}}]}},
-  {"name": "clients-of-an-owner", "resource": "oauth_client", "extend": true, "table": {"rows": [
+  {"name": "clients-of-an-owner", "resource": "oauth_client", "extend": true,
+    "replaces": ["owners-make-clients", "owners-change-clients", "owners-change-addresses"], "table": {"rows": [
       {"key": "owners-keep-clients", "then": {"effect": "allow"}, "when": {"all": [
         {"field": "$request.action", "in": ["get", "list", "create", "patch"]}, {"field": "$request.kind", "eq": "person"},
         {"field": "$actor.owner", "eq": true}]}}]}},

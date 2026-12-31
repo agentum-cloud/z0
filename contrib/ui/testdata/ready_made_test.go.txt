@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"maps"
+	"math/rand/v2"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -15,11 +16,14 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	IMPORTS
 	"github.com/agentum-cloud/z0"
+	"github.com/agentum-cloud/z0/internal/decision"
+	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/template"
 	"github.com/agentum-cloud/z0/pgtest"
 )
@@ -52,6 +56,10 @@ func TestTheReadyMadeRules(t *testing.T) {
 	verify := func(context.Context, string) (z0.Principal, error) {
 		return z0.Principal{Actor: "ann", Kind: z0.KindPerson, Audience: []string{aud}}, nil
 	}
+	var cat decision.App
+	decision.Assembled = func(j *decision.Judge) { cat = j.App() }
+	defer func() { decision.Assembled = nil }()
+	rng := rand.New(rand.NewPCG(19, 73))
 	app, err := z0.New(readyMadeSchemas(), z0.WithPool(pool), z0.WithAuth(aud, verify, "https://idp.test"), readyMadeKey)
 	if err != nil {
 		t.Fatal(err)
@@ -72,6 +80,35 @@ func TestTheReadyMadeRules(t *testing.T) {
 			t.Fatalf("%s %s: %d %s\n%s", method, path, w.Code, w.Body, b)
 		}
 	}
+	// Check the first tables as a new save too. An installed table
+	// need not have kept any warnings.
+	var first struct {
+		Items []struct {
+			Resource string
+			Active   string `json:"active_version_id"`
+		}
+	}
+	ask("GET", "/decisions?limit=100", nil, &first)
+	if len(first.Items) == 0 || len(first.Items) == 100 {
+		t.Fatal("expected one page of first tables")
+	}
+	for _, entry := range first.Items {
+		if entry.Active == "" || entry.Resource == "" {
+			continue
+		}
+		var version struct{ Table json.RawMessage }
+		ask("GET", "/decision_versions/"+entry.Active, nil, &version)
+		d, err := decision.CheckDecisionTable(cat, entry.Resource, version.Table)
+		if err != nil {
+			t.Fatal(entry.Resource, err)
+		}
+		for _, w := range d.Warnings {
+			if w.Code == "row_idle" {
+				t.Error(entry.Resource, w)
+			}
+		}
+	}
+	var comparisonTime time.Duration
 	resources, equal := 0, 0
 	for _, schema := range readyMadeSchemas() {
 		path := reflect.TypeOf(schema).PkgPath()
@@ -120,6 +157,9 @@ func TestTheReadyMadeRules(t *testing.T) {
 					t.Errorf("%s, %v: saving the whole table changes it", name, choice.body)
 				} else {
 					equal++
+					start := time.Now()
+					compareRule(t, rng, cat, name, view, choice, table.(map[string]any))
+					comparisonTime += time.Since(start)
 				}
 			}
 		}
@@ -127,7 +167,7 @@ func TestTheReadyMadeRules(t *testing.T) {
 	if resources == 0 || equal == 0 {
 		t.Errorf("%d resources, %d tables", resources, equal)
 	}
-	fmt.Printf("READY-MADE %d choices of %d resources\n", equal, resources)
+	fmt.Printf("READY-MADE %d choices of %d resources, comparisons %d ms\n", equal, resources, comparisonTime.Milliseconds())
 }
 
 type answer struct {
@@ -186,4 +226,86 @@ func choices(view template.View, name string, index int) (out []answer) {
 		}
 	}
 	return out
+}
+
+// Compare admission with the redundant row restored. A question
+// supplies the counts, just as a caller trying the rule can do.
+func compareRule(t *testing.T, rng *rand.Rand, cat decision.App, name string, view template.View, c answer, table map[string]any) {
+	t.Helper()
+	var steps []string
+	for _, step := range view.Steps {
+		if c.body["steps"].(map[string]any)[step.Name].(map[string]any)["by"] != "somebody_else" {
+			steps = append(steps, step.Name)
+		}
+	}
+	for _, row := range table["rows"].([]any) {
+		if strings.HasPrefix(row.(map[string]any)["key"].(string), "only-an-owner") {
+			t.Fatal(row)
+		}
+	}
+	if len(steps) == 0 {
+		return
+	}
+	raw, _ := json.Marshal(table)
+	d, err := decision.CheckDecisionTable(cat, name, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	key := "only-an-owner"
+	all := []any{model.Record{"field": "$request.action", "in": steps}, model.Record{"field": "$actor.owner", "eq": false}}
+	if c.body["owners"] != nil {
+		key += "-or-somebody-on-the-list"
+		all = append(all, model.Record{"field": "$input.deciders", "lt": 1})
+	}
+	when, _ := json.Marshal(model.Record{"all": all})
+	extra := decision.Row{Key: key, Then: decision.Then{Effect: "deny"}, When: when}
+	pick := func(v []string) string { return v[rng.IntN(len(v))] }
+	for range 60 {
+		owner := rng.IntN(3) == 0
+		creds := decision.Credential{Owner: &owner}
+		if rng.IntN(3) == 0 {
+			creds.Owner = nil
+		}
+		req := model.Request{Resource: name, Action: pick(steps), Actor: pick([]string{"bob", "ann"}), Kind: model.Kind(pick([]string{"person", "person", "agent", "service", "unknown"})), At: time.Unix(1, 0), Old: model.Record{}, New: model.Record{}}
+		for _, a := range cat.Resources[name].Actions {
+			if a.Field != "" && rng.IntN(2) == 0 {
+				req.Old[a.Field] = a.To
+			}
+			if a.Field != "" && rng.IntN(2) == 0 {
+				req.New[a.Field] = a.To
+			}
+		}
+		inputs, _ := table["inputs"].([]any)
+		if len(inputs) > 0 {
+			list := make([]model.Record, len(inputs))
+			for i, v := range inputs {
+				list[i] = model.Record{"name": v.(map[string]any)["name"], "value": []any{0, 1, 2, nil}[rng.IntN(4)]}
+			}
+			d.Inputs, _ = json.Marshal(list)
+		}
+		judge, _, err := decision.RowJudge(cat, d.Table, nil, req, creds, model.Record{"created_by": pick([]string{"bob", "ann"})})
+		if err != nil {
+			t.Fatal(err)
+		}
+		admits := func(rows []decision.Row) bool {
+			yes := false
+			for _, row := range rows {
+				got, err := judge(row)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if row.Then.Effect == "deny" {
+					if got != model.TriFalse {
+						return false
+					}
+				} else if got == model.TriTrue {
+					yes = true
+				}
+			}
+			return yes
+		}
+		if admits(d.Rows) != admits(append(d.Rows, extra)) {
+			t.Fatalf("%s: %v %v", name, c, req)
+		}
+	}
 }

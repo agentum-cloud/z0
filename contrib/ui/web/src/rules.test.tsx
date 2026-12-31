@@ -397,14 +397,40 @@ describe('a version', () => {
     await waitFor(() => { expect(screen.getByRole('alertdialog').textContent).toContain('Not done: Delete Quote, version 3') })
   })
 
+  it.each([true, false])('shows visitors only in an app that has them (%s)', async (visitors) => {
+    const path = `/decision_versions/${THIRD}`
+    const touched = ['visitor', 'no_actor', 'others'].map((who) => ({ who, owner: false, kind: 'unknown', actions: ['list'], before: 'allowed', after: 'denied', fields: [] }))
+    open(path, {
+      rule: rule(), versions: VERSIONS,
+      answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched, visitors, handlers: [], flows: null } } } : undefined,
+    })
+    await screen.findByText('A module acting by itself: list, before always, now never.')
+    expect(screen.queryByText(/Visitors: list/) !== null).toBe(visitors)
+    expect(screen.queryByText('Nobody else who signs in is touched.')).toBeNull()
+    expect(screen.getByText('The effect on flows could not be checked.')).toBeTruthy()
+  })
+
+  it('makes no claim about other people when access could not be checked', async () => {
+    const path = `/decision_versions/${THIRD}`
+    open(path, {
+      rule: rule(), versions: VERSIONS,
+      answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched: null, verdict: 'unknown' } } } : undefined,
+    })
+    await screen.findByText('The change in access could not be checked.')
+    expect(screen.queryByText('Nobody else who signs in is touched.')).toBeNull()
+  })
+
   it('asks for another review if the replacement changed during confirmation', async () => {
     const path = `/decision_versions/${THIRD}`
     let revision = 'original'
     const { writes } = open(path, {
       rule: rule({ _controls: { activate } }), versions: VERSIONS,
-      answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { lost_rows: [revision] } } } : undefined,
+      answers: (a) => a.path === path ? { body: { _links: { self: { href: path } }, _fields: [], ...VERSIONS[0], _replacement: { touched: [{ who: 'named', actor: 'Bob', owner: false, kind: 'person', actions: [revision], before: 'denied', after: 'unknown', fields: ['stage'] }], handlers: null, flows: [] } } } : undefined,
     })
-    await screen.findByText(/Rows removed or replaced · original/)
+    await screen.findByText(/original, before never, now it may be allowed/)
+    expect(screen.getByText('Nobody else who signs in is touched.')).toBeTruthy()
+    expect(screen.getByText('The effect on modules could not be checked.')).toBeTruthy()
+    expect(screen.getByText(/Fields with a different answer · stage/)).toBeTruthy()
     fireEvent.click(await screen.findByRole('button', { name: 'Put in force…' }))
     await screen.findByRole('alertdialog')
     revision = 'changed'
@@ -412,7 +438,7 @@ describe('a version', () => {
     const review = await screen.findByRole('alertdialog')
     expect(review.textContent).toContain('The review changed')
     fireEvent.click(within(review).getByRole('button', { name: 'Review again' }))
-    await screen.findByText(/Rows removed or replaced · changed/)
+    await screen.findByText(/changed, before never, now it may be allowed/)
     expect(writes()).toEqual([])
   })
 
@@ -1214,7 +1240,7 @@ describe('a refusal', () => {
   })
 
   it('that no row decided says that no rule allows it, and one that others can lift says so', async () => {
-    expect((await refused({ row: 'default' })).textContent).toContain('No rule allows this.')
+    expect((await refused({ row: 'default' })).textContent).toContain('The rules do not let you approve this quote now. If you need it, ask whoever runs the app.')
     cleanup()
     expect((await refused({ row: 'discount-over', approvable: true })).textContent).toContain('It can be done once others have approved it.')
   })

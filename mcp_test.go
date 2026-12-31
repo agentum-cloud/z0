@@ -450,6 +450,15 @@ func TestAnAgentPicksATemplateAndStops(t *testing.T) {
 	if err := json.Unmarshal([]byte(text), &answer); err != nil || bad || answer.Status != 201 || answer.Document.ID == "" || answer.Document.Template.Name != "owners" || answer.Document.Template.Owners != "the_owners" || len(answer.Document.Table.Rows) == 0 {
 		t.Fatalf("the draft: %s", text)
 	}
+	table := map[string]any{"hit": "PRIORITY", "outputs": []any{map[string]any{"name": "effect", "values": []string{"deny", "allow"}}}, "rows": []any{map[string]any{"key": "all", "then": map[string]any{"effect": "allow"}}, map[string]any{"key": "second", "then": map[string]any{"effect": "allow"}}}}
+	input := map[string]any{"decision_id": d, "table": table}
+	if text, bad := tool(t, cs, "run", map[string]any{"href": hrefOf(t, cs, "/decision_versions"), "control": "create", "input": input}); bad || !strings.Contains(text, `"row_idle"`) || !strings.Contains(text, `"by":["all"]`) {
+		t.Fatal(text)
+	}
+	dry, _ := json.Marshal(map[string]any{"dry_run": true, "operations": []any{map[string]any{"op": "create", "resource": "decision_versions", "body": input}}})
+	if code, text := f.do(apAlice, "POST", "/batch", string(dry)); code != 200 || !strings.Contains(text, `"row_idle"`) || !strings.Contains(text, `"by":["all"]`) {
+		t.Fatal(code, text)
+	}
 	if text, bad = tool(t, cs, "run", map[string]any{"href": "/decisions/" + d, "control": "activate", "input": map[string]any{"active_version_id": answer.Document.ID}, "version": 1}); !bad || !strings.Contains(text, "not offered now") {
 		t.Errorf("activate: %s", text)
 	}

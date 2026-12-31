@@ -1,6 +1,5 @@
 {"hit": "PRIORITY", "outputs": [{"name": "effect", "values": ["deny", "allow"]}], "default": {"effect": "deny"}, "rows": [
   {"key": "approved-stays", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["update", "patch", "delete"]}, {"field": "$old.status", "eq": "approved"}]}},
-  {"key": "only-an-owner", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["approve"]}, {"field": "$actor.owner", "eq": false}]}},
   {"key": "a-person-decides", "then": {"effect": "deny"}, "when": {"all": [{"field": "$request.action", "in": ["approve"]}, {"field": "$request.kind", "ne": "person"}]}},
   {"key": "owners", "then": {"effect": "allow"}, "when": {"field": "$actor.owner", "eq": true}},
   {"key": "your-own", "then": {"effect": "allow"}, "when": {"all": [{"field": "$request.kind", "in": ["person", "agent"]}, {"field": "$request.action", "in": ["get", "list", "create", "update", "patch", "delete", "restore"]}, {"field": "created_by", "eq": {"ref": "$actor.id"}}]}}

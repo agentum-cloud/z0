@@ -83,7 +83,7 @@ func (m Action) Comment(text string) Action {
 	return m
 }
 
-// ScopeDescription explains this action's generated scope to the person granting it. Experimental.
+// ScopeDescription explains this action's generated scope to the person granting it.
 // The text is literal. It changes neither the scope nor the operation's Comment.
 func (m Action) ScopeDescription(text string) Action {
 	if !validScopeDescription(text) {

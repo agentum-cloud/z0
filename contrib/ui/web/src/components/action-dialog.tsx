@@ -309,6 +309,6 @@ function telling(job: Job, trouble: Trouble, { go, press, dismiss }: ReturnType<
     case 'sign-in':
       return { title: t('trouble.not-done', said), away, body: <ProblemPanel problem={trouble.problem} /> }
     case 'refused':
-      return { title: t('trouble.not-done', said), away, body: <Refused problem={trouble.problem} doc={target.doc} /> }
+      return { title: t('trouble.not-done', said), away, body: <Refused problem={trouble.problem} doc={target.doc} action={action.label} /> }
   }
 }

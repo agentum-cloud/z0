@@ -4,6 +4,7 @@
 package condition
 
 import (
+	"encoding/json"
 	"testing"
 	"time"
 
@@ -45,6 +46,66 @@ func TestStepsOutputOnTheFieldSide(t *testing.T) {
 		}
 		if got, ok := model.ConstOf(cond); !ok || got != c.want {
 			t.Errorf("%s: %v %v, want %v", name, got, ok, c.want)
+		}
+	}
+}
+
+func TestSkippedIsNotAnEmptyField(t *testing.T) {
+	t.Parallel()
+	for _, slot := range []string{"steps.check", "old", "new"} {
+		for _, op := range []string{"eq", "ne"} {
+			n, err := ParseNode([]byte(`{"field":"$` + slot + `.effect","` + op + `":null}`))
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, skip := range []bool{false, true} {
+				c, err := n.Bind(Env{At: time.Now(), Slots: map[string]Slot{slot: {Fields: []Field{{Name: "effect", Kind: "string"}}, Skipped: skip}}})
+				want := tri(op == "eq")
+				if skip {
+					want = model.TriUnknown
+				}
+				if got, ok := model.ConstOf(c); err != nil || !ok || got != want {
+					t.Errorf("%s %s skipped %t: %v %v", slot, op, skip, got, err)
+				}
+			}
+		}
+	}
+}
+
+func TestSchemaOfEveryCall(t *testing.T) {
+	t.Parallel()
+	var doc struct {
+		Value struct {
+			Forms []struct {
+				Names      struct{ Enum []string } `json:"propertyNames"`
+				Args       json.RawMessage         `json:"additionalProperties"`
+				Properties map[string]any
+			} `json:"oneOf"`
+		} `json:"z0_value"`
+	}
+	if err := json.Unmarshal(Schema, &doc); err != nil {
+		t.Fatal(err)
+	}
+	seen := map[string]int{}
+	for _, form := range doc.Value.Forms {
+		if form.Properties["flow"] != nil {
+			seen["flow"] = 1
+		}
+		for _, name := range form.Names.Enum {
+			var args struct{ MinItems, MaxItems int }
+			if json.Unmarshal(form.Args, &args) == nil && args.MinItems == args.MaxItems {
+				seen[name] = args.MinItems
+			}
+		}
+	}
+	if seen["flow"] != 1 {
+		t.Error("flow reference")
+	}
+	for _, name := range functions() {
+		in, _, _ := sig(name)
+		raw, _ := json.Marshal(map[string]any{name: make([]int, len(in))})
+		if _, err := ParseValue(raw); err != nil || seen[name] != len(in) {
+			t.Error(name, err, seen)
 		}
 	}
 }

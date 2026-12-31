@@ -175,8 +175,11 @@ func checkTableDoc(cat App, resource string, data []byte, stored bool) (Decision
 		}
 		return t, f.err()
 	}
-	if ptr, msg := boundsFault(cat, res, t.Table); msg != "" {
+	plan := Compile(cat, res, t.Table)
+	if ptr, msg := boundsFault(plan, t.Table); msg != "" {
 		f.add(ptr, FaultTooMany, "%s", msg)
+	} else if !stored {
+		t.Warnings = append(t.Warnings, plan.idle()...)
 	}
 	return t, f.err()
 }
@@ -300,7 +303,10 @@ type readCount struct {
 
 // readCounter counts the trees of one table; computed holds each computed input inlined, by name. An input is counted once and named by its
 // key wherever it is used, so a chain of inputs that use the one before twice costs its length, never 2^length.
-type readCounter struct{ computed map[string]readCount }
+type readCounter struct {
+	computed    map[string]readCount
+	compareRows bool
+}
 
 // capped bounds a count of conditions far past model.MaxScopeNodes: inlined copies can multiply.
 func capped(n int) int { return min(n, 1<<30) }
@@ -341,7 +347,11 @@ func (c readCounter) value(v condition.Value) readCount {
 func (c readCounter) node(n condition.Node) readCount {
 	out := readCount{reads: map[string]struct{}{}, nodes: 1}
 	var b strings.Builder
-	fmt.Fprintf(&b, "n%q|%q|%d|%d(", n.Op, n.Field, len(n.Vals), len(n.Subs))
+	field := n.Field
+	if _, ok := c.computed[strings.TrimPrefix(field, "$input.")]; c.compareRows && ok && strings.HasPrefix(field, "$input.") {
+		field = "$input."
+	}
+	fmt.Fprintf(&b, "n%q|%q|%d|%d(", n.Op, field, len(n.Vals), len(n.Subs))
 	if name, ok := strings.CutPrefix(n.Field, "$"+condition.InputSlot+"."); ok {
 		if in, ok := c.computed[name]; ok {
 			out.add(in, &b)
@@ -377,7 +387,7 @@ func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm, stored bool) 
 		}
 		eo := object(f, e, fmt.Sprintf("%s/%d", p, i))
 		name := eo.str("name", 1, 63)
-		typ := eo.enum("type", "int", "decimal", "string", "bool", "time", "date", "id")
+		typ := eo.enum("type", model.DecisionParams()...)
 		eo.done()
 		if perm {
 			f.add(eo.ptr, FaultBadValue, "a permission table takes no input from the caller: a request has none to give")
@@ -394,7 +404,7 @@ func readDecisionInputs(f *faults, o *obj, t *DecisionTable, perm, stored bool) 
 	b, _ := json.Marshal(list) // a decoded value marshals
 	in, err := condition.ParseInputs(b)
 	if err != nil {
-		conditionFaults(f, p, err)
+		outputFaults(f, p, err)
 		return
 	}
 	if !stored {

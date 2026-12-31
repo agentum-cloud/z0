@@ -119,9 +119,8 @@ export async function smallOnes(page: Page): Promise<{ readonly rule: string; re
   const [rule] = (await call(page, 'GET', '/decisions?resource=invoice')).body['items'] as Rule[]
   if (rule === undefined) throw new Error('the invoice has no rule')
   const { table } = (await call(page, 'GET', `/decision_versions/${rule.active_version_id}`)).body as { table: { rows: { key: string; when: { all: object[] } }[] } }
-  const kept = table.rows.map((row) => (row.key === 'only-an-owner' ? { ...row, when: { all: [...row.when.all, { field: 'amount', gt: 100 }] } } : row))
   const small = { key: 'small-ones', then: { effect: 'allow' }, when: { all: [{ field: '$request.action', eq: 'approve' }, { field: 'amount', lte: 100 }, { field: 'created_by', eq: { ref: '$actor.id' } }] } }
-  const rows = [...kept, small]
+  const rows = [...table.rows, small]
   const made = await call(page, 'POST', '/decision_versions', { decision_id: rule.id, table: { ...table, rows }, reason: 'Bob approves what is not over a hundred' })
   expect(made.status).toBe(201)
   return { rule: rule.id, version: String(made.body['id']) }

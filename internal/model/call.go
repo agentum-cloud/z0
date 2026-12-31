@@ -8,6 +8,7 @@
 package model
 
 import (
+	"maps"
 	"math"
 	"math/big"
 	"slices"
@@ -159,3 +160,6 @@ func Call(fn Fn, args []any) (v any, ok bool) {
 	}
 	return "", true
 }
+
+// Functions lists the functions with a SQL twin.
+func Functions() []Fn { return slices.Sorted(maps.Keys(fnSigs)) }

@@ -9,65 +9,9 @@ import (
 	"strings"
 	"time"
 
-	"github.com/agentum-cloud/z0/internal/condition"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
 )
-
-// fixed binds only facts shared by every record and every invocation in this
-// phase. In particular an unknown old value is not a SQL NULL. A deny whose
-// condition might hold prevents a promise even beside an unconditional allow.
-// Law: Controls.known_sound
-func (p *Plan) fixed(f Facts, n *condition.Node) model.Tri {
-	if n == nil {
-		return model.TriTrue
-	}
-	switch n.Op {
-	case model.Not:
-		switch p.fixed(f, &n.Subs[0]) {
-		case model.TriTrue:
-			return model.TriFalse
-		case model.TriFalse:
-			return model.TriTrue
-		}
-	case model.All, model.Any:
-		yes, no := model.TriTrue, model.TriFalse
-		if n.Op == model.Any {
-			yes, no = no, yes
-		}
-		result := yes
-		for i := range n.Subs {
-			v := p.fixed(f, &n.Subs[i])
-			if v == no {
-				return no
-			}
-			if v == model.TriUnknown {
-				result = v
-			}
-		}
-		return result
-	default:
-		stable := func(s string) bool {
-			switch s {
-			case "$actor.id", "$actor.present", "$actor.owner", "$request.kind", "$request.action", "$request.anonymous", "$request.handler", "$request.token":
-				return true
-			}
-			return false
-		}
-		if !stable(n.Field) {
-			return model.TriUnknown
-		}
-		for _, v := range n.Vals {
-			if v.Kind == condition.Ref && !stable(v.RefText()) {
-				return model.TriUnknown
-			}
-		}
-		if v, ok := p.known(f, *n); ok {
-			return v
-		}
-	}
-	return model.TriUnknown
-}
 
 const (
 	certainYes = "allowed"
@@ -80,25 +24,20 @@ func (p *Plan) access(f Facts, fields []string) string {
 	if p == nil || p.Closed != "" {
 		return uncertain
 	}
-	var allows, denies []match
-	for i := range p.rows {
-		row := &p.rows[i]
-		v := p.fixed(f, row.when)
-		if v == model.TriFalse {
-			continue
-		}
-		m := match{row: row, always: v == model.TriTrue}
-		if row.then.Effect == deny {
-			denies = append(denies, m)
-		} else {
-			allows = append(allows, m)
-		}
+	if f.present && p.owner && f.owner == nil {
+		return uncertain
 	}
-	_, all, ok, _ := scopeOf(allows, denies, fields)
+	return p.matchesFor(f, nil).access(fields)
+}
+
+func (m possibleRows) access(fields []string) string {
+	_, all, ok, _ := scopeOf(m.allows, m.denies, fields)
 	switch {
 	case !ok:
+		// Law: Untouched.never_sound
 		return certainNo
 	case all:
+		// Law: Untouched.always_sound
 		return certainYes
 	}
 	return uncertain

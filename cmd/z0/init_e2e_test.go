@@ -73,15 +73,15 @@ func firstMinutes(t *testing.T, a api, in inbox, owner string) (ann, bob person,
 
 	bob = a.joins(in, ann, "bob."+owner, password)
 	his := "/invoices/" + member(t, a.want(201, bob.token, "POST", "/invoices", strings.Replace(anInvoice, "A-1", "B-1", 1)), "id")
-	if out := a.want(403, bob.token, "POST", his+"/approve", `{}`, "If-Match", `"1"`); !strings.Contains(out, `"row":"only-an-owner"`) {
-		t.Errorf("another row refuses Bob: %s", out)
+	if out := a.want(403, bob.token, "POST", his+"/approve", `{}`, "If-Match", `"1"`); !strings.Contains(out, `"row":"default"`) {
+		t.Errorf("expected a default refusal for Bob: %s", out)
 	}
 	if list := a.want(200, bob.token, "GET", "/invoices", ""); strings.Contains(list, "A-1") || !strings.Contains(list, "B-1") {
 		t.Errorf("what Bob sees: %s", list)
 	}
-	// the page of his invoice says whose step the next one is, in the words of the rule, and nobody but an owner is told who did what
-	if doc := a.want(200, bob.token, "GET", his, "", "Accept", "application/vnd.z0+json"); !strings.Contains(doc, `"_refused":[{"decision":"who-may-use-invoices","name":"approve","row":"only-an-owner","sets":"status"}]`) {
-		t.Errorf("Bob's invoice does not say whose step it is: %s", doc)
+	// the page of his invoice says which step is refused, and nobody but an owner is told who did what
+	if doc := a.want(200, bob.token, "GET", his, "", "Accept", "application/vnd.z0+json"); !strings.Contains(doc, `"_refused":[{"decision":"who-may-use-invoices","name":"approve","row":"default","sets":"status"}]`) {
+		t.Errorf("Bob's invoice does not say the step is refused: %s", doc)
 	}
 	if doc := a.want(200, ann.token, "GET", invoice, "", "Accept", "application/vnd.z0+json"); strings.Contains(doc, `"patch":`) || strings.Contains(doc, `"delete":`) || strings.Contains(doc, `"_refused"`) {
 		t.Errorf("an approved invoice offers what the rules refuse: %s", doc)

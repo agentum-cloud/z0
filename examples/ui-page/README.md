@@ -36,7 +36,7 @@ go run .
 Open <http://localhost:8080/app> in Chrome or Firefox (Safari keeps no `Secure` cookie from `http://localhost`), and choose Ann.
 
 **It is closed**, and there is no board: nobody may use the repairs until an owner has chosen who may do what. Ann is the owner (`Z0_OWNER`). Press "Choose who may use them", pick "Everybody together", press "Next: read the rule", and then
-"Put in force…". Now "Board" is in the menu. Sign out, be Ben, and take a bike in with "New repair": he moves no card, for only an owner takes the steps. Sign out, and be Ann, who does.
+"Put in force…". Now "Board" is in the menu. Sign out, be Ben, and take a bike in with "New repair": he moves no card. The rule gives the steps to the owner alone. Open the repair to read why Ben cannot start it. Sign out, and be Ann, who does.
 
 In the tests Ann puts another rule in force, one that somebody wrote for this shop: Ben starts a repair and hands the bike over, Ann alone finishes one, and Kim, who is in no line of it, has no board.
 

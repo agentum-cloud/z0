@@ -280,7 +280,7 @@ func (c *config) judged(rs []model.Resource) []model.Resource {
 	}
 	for i, r := range hooked {
 		if r.Name == model.ResDecisionVersion {
-			hooked[i].Review = j.Replacement(walk, needs)
+			hooked[i].Review = j.Replacement(walk, needs, c.anon)
 		}
 		if r.Name == model.ResFlowVersion {
 			hooked[i].Reads = []model.ReadOp{j.Requirements(walk, func(def any, now time.Time) (time.Time, bool) {

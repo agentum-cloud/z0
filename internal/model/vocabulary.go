@@ -8,8 +8,7 @@ import "slices"
 // The vocabulary of the rules of a resource: the actions a policy row names and the fields a Where accepts, read from the code that
 // checks them, never from a second list.
 
-// ActionVocab are the names a policy row may use for an operation of r: the name of every catalogue row, and "read" for a get and a
-// list together. A Private resource has no operation: its rows name the delete its parents' cascade judges and the erase of retention, and
+// ActionVocab are the names a policy row may use for an operation of r: the name of every catalogue row. A Private resource has no operation: its rows name the delete its parents' cascade judges and the erase of retention, and
 // nothing else (no read: none of its records is ever shown).
 func (r Resource) ActionVocab() []string {
 	if r.Private {
@@ -19,7 +18,7 @@ func (r Resource) ActionVocab() []string {
 	for _, o := range Catalogue(r) {
 		out = append(out, o.Name)
 	}
-	return append(out, "read")
+	return out
 }
 
 // FieldVocab is a field a Where of r accepts, and the comparisons it takes. Query says the list's query string takes it too (never for a

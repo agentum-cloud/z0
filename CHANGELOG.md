@@ -2,6 +2,29 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased, for v0.15.0
+
+### Breaking
+
+- Version review replaces `lost_rows`, `changed_masks` and `lost_inputs` with `touched`. Check for `null` when a comparison is unavailable.
+- The action list in the catalogue drops `read`. Use `get` or `list`. A flow that asks a permission table about an unknown literal action is refused at save.
+- A flow comparing a skipped output or an absent starting record with null now gets an undetermined answer for both equality and inequality.
+
+### Added
+
+- A save warns of an allow row that opens nothing. A version shows whose answers may change, by action and field.
+- The catalogue of one resource lists the names and comparisons its permission rows can use.
+
+### Changed
+
+- Ready-made rules leave steps closed by default. A new allow row can give someone a step without removing an owner restriction. The other deny rows still apply.
+- The record page and a refused press explain a step that no row allows, even when another step is open.
+
+### Fixed
+
+- Nested reads in inputs get the same index and null checks as direct reads. A fault in a permission condition points to the operand and keeps its code.
+- The JSON schemas describe the functions, flow references and input kinds accepted at save.
+
 ## v0.14.1 - 2026-12-31
 
 ### Changed

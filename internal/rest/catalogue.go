@@ -160,8 +160,9 @@ func pageSchema(item any) obj {
 type resourceDoc struct {
 	Name    string             `json:"name"`
 	Actor   bool               `json:"actor,omitempty"` // a record of it acts: its id is what created_by, updated_by and the authors of a request hold
-	Actions []string           `json:"actions"`         // the names a policy row uses: every operation, and "read" for a get and a list together
-	Fields  []model.FieldVocab `json:"fields"`          // the fields a Where accepts, with the comparisons each takes
+	Actions []string           `json:"actions"`         // the names a policy row uses: every operation
+	Rule    any                `json:"rule,omitempty"`
+	Fields  []model.FieldVocab `json:"fields"` // the fields a Where accepts, with the comparisons each takes
 }
 
 // compactDoc is ?view=compact: the rows of the operations with no schema, and the way to each resource's full page.
@@ -185,7 +186,7 @@ const viewTemplates = "templates"
 // rows compact makes of ops and, of each resource, its name and the href of its full page under base (WithBasePath): the list that
 // fits an MCP answer. ?view=templates answers what templates says of the one resource that is named with it. It is served as /openapi.json is, beside the routes, so the same access rule meets it; the entry links the
 // compact view (WithLink).
-func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) string, compact func(T) map[string]any, templates func(resource string) any, base string) http.HandlerFunc {
+func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) string, compact func(T) map[string]any, templates func(resource string) any, rule func(string) any, base string) http.HandlerFunc {
 	return func(w http.ResponseWriter, req *http.Request) {
 		q := req.URL.Query()
 		name := q.Get("resource")
@@ -230,7 +231,11 @@ func CataloguePage[T any](rs []model.Resource, ops []T, resourceOf func(T) strin
 			}
 			for _, r := range rs {
 				if !byName || r.Name == name {
-					doc.Resources = append(doc.Resources, resourceDoc{r.Name, r.Actor, r.ActionVocab(), r.Vocabulary()})
+					entry := resourceDoc{Name: r.Name, Actor: r.Actor, Actions: r.ActionVocab(), Fields: r.Vocabulary()}
+					if byName && rule != nil {
+						entry.Rule = rule(name)
+					}
+					doc.Resources = append(doc.Resources, entry)
 				}
 			}
 		}

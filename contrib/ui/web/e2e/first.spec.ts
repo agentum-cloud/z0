@@ -9,7 +9,7 @@ import { fill } from './people'
 
 const trail = 'What happened'
 
-test('the owner signs in by the code of the inbox, chooses who may use the invoices, approves one and invites somebody, who may not and is told whose step it is', async ({ page, browser, watch }) => {
+test('the owner signs in by the code of the inbox, chooses who may use the invoices, approves one and invites somebody, who may not and is told the step is refused', async ({ page, browser, watch }) => {
   test.setTimeout(180_000)
   const pictures = process.env['Z0_IDENTITY_PICTURES']
   // the bare address leads to the sign-in, which says how a password is got: nobody makes an account here yet
@@ -70,18 +70,18 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await other.keyboard.press('Escape')
   await expect(other.getByRole('dialog', { name: 'Go to a page' })).toHaveCount(0)
   if (await menu(other).isVisible()) await other.getByRole('button', { name: 'Close the menu' }).click()
-  await expect(other.getByRole('note')).toHaveText(/^Not possible for you now“Approve”: Only an owner\.\s*$/)
+  await expect(other.getByRole('note')).toHaveText('Not possible for you nowThe rules do not let you approve this invoice now. If you need it, ask whoever runs the app.')
   await expect(other.getByRole('button', { name: 'Approve' })).toHaveCount(0)
   await expect(other.getByText(trail)).toHaveCount(0)
   expect(await geometry(other)).toEqual([])
   await other.getByRole('link', { name: 'Edit' }).click()
-  await expect(main(other)).toContainText('“Approve” changes it, which is not possible for you now: Only an owner.')
+  await expect(main(other)).toContainText('“Approve” changes it, and no rule lets you do that.')
   await other.goto('/app/invoices')
   await expect(other.getByText('Bakery')).toBeVisible()
   await expect(other.getByText('Florist')).toHaveCount(0)
   const mine = (await call(other, 'GET', '/invoices')).body['items'] as { id: string }[]
   const refused = await call(other, 'POST', `/invoices/${mine[0]?.id ?? ''}/approve`, {}, 1)
-  expect([refused.status, refused.body['row']]).toEqual([403, 'only-an-owner'])
+  expect([refused.status, refused.body['row']]).toEqual([403, 'default'])
   expect(asked.filter((path) => path.includes('audit')), 'the page of a helper asks for no trail').toEqual([])
   expect((await call(other, 'GET', '/audits')).status).toBe(403)
 

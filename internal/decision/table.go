@@ -8,7 +8,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 
 	"github.com/agentum-cloud/z0/internal/condition"
 )
@@ -81,7 +80,7 @@ func readWhen(f *faults, o *obj, keys map[string]bool) Row {
 	if wv, p, ok := o.get("when"); ok {
 		c, err := condition.ParseNode(bytesOf(wv))
 		if err != nil {
-			conditionFaults(f, p, err)
+			outputFaults(f, p, err)
 		} else {
 			r.When, _ = c.MarshalJSON()
 		}
@@ -130,7 +129,7 @@ func readRow(f *faults, v condition.JSON, ptr string, keys map[string]bool, fiel
 }
 
 // outputFaults preserves the operand's own code and path relative to its
-// output cell. A permission condition still reports its row's condition.
+// cell, condition or input.
 func outputFaults(f *faults, ptr string, err error) {
 	if ce, ok := errors.AsType[*condition.Error](err); ok {
 		for _, cf := range ce.Faults {
@@ -139,22 +138,6 @@ func outputFaults(f *faults, ptr string, err error) {
 		return
 	}
 	f.add(ptr, FaultBadValue, "%v", err)
-}
-
-// conditionFaults adds the faults of the parser or the check of core, each under ptr.
-func conditionFaults(f *faults, ptr string, err error) {
-	var ce *condition.Error
-	if !errors.As(err, &ce) {
-		f.add(ptr, FaultBadValue, "%v", err)
-		return
-	}
-	for _, cf := range ce.Faults {
-		code := FaultBadValue
-		if cf.Code == condition.FaultUnknownPath && strings.HasSuffix(cf.Field, "/field") { // a field name the declaration does not have
-			code = FaultUnknownName
-		}
-		f.add(ptr, code, "%v at %s: %s", cf.Code, cf.Field, cf.Detail)
-	}
 }
 
 // handlerRef is the name the reference $request.handler is bound under, NULL for a request through no handler: the atom's own field is "" then, so

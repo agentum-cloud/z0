@@ -2724,14 +2724,14 @@ func TestReplacementNamesAffectedFlowsAndHandlers(t *testing.T) {
 			t.Fatal(err)
 		}
 		c, _, body := w.as(tableOwnerActor, "GET", "/decision_versions/"+v.ID, "")
-		for _, want := range []string{"_replacement", `"scope":"visible"`, "billing", fid, "remind", "lost_rows"} {
+		for _, want := range []string{"_replacement", `"scope":"visible"`, "billing", fid, "remind", "touched"} {
 			if c != 200 || !strings.Contains(body, want) {
 				t.Errorf("missing %s: %d %s", want, c, body)
 			}
 		}
 		activate(t, w.app, "", Receipt{}, `[{"key":"limited","when":{"field":"amount","gt":0},"then":{"effect":"allow"}}]`)
 		c, _, body = w.as(tableOwnerActor, "GET", "/decision_versions/"+v.ID, "")
-		if c != 200 || !strings.Contains(body, `"lost_rows":["limited"]`) || !strings.Contains(body, `"verdict":"unknown"`) || strings.Contains(body, "billing") || strings.Contains(body, fid) {
+		if c != 200 || !strings.Contains(body, `"touched":null`) || !strings.Contains(body, `"verdict":"unknown"`) || strings.Contains(body, "billing") || strings.Contains(body, fid) {
 			t.Errorf("only the two tables are visible: %d %s", c, body)
 		}
 	})
@@ -2871,7 +2871,7 @@ func TestReplacementKeepsRenamedFlowAndOlderWaitInView(t *testing.T) {
 			t.Fatal(c, b)
 		}
 		c, _, b = w.as(tableOwnerActor, "GET", "/decision_versions/"+draft.ID, "")
-		for _, part := range []string{fid, first, next, `"older":true`, `"phase":"wait"`, "renamed", `"lost_rows":["`} {
+		for _, part := range []string{fid, first, next, `"older":true`, `"phase":"wait"`, "renamed", `"touched":[{`} {
 			if c != 200 || !strings.Contains(b, part) {
 				t.Fatalf("no %s in %d %s", part, c, b)
 			}

@@ -155,7 +155,7 @@ docker run --rm --env-file .env.server shop:3 check
 ```
 
 ```text
-the table "who-may-use-invoices" of "invoice", version 3f0c9b1e-6d0a-4c55-9f0e-1b2a7c8d9e10 in force: /rows/0/when: unknown_name: unknown_path at /all/1/field: "note" is not a field of the record
+the table "who-may-use-invoices" of "invoice", version 3f0c9b1e-6d0a-4c55-9f0e-1b2a7c8d9e10 in force: /rows/0/when/all/1/field: unknown_path: "note" is not a field of the record
 z0: check: protected database
 ```
 

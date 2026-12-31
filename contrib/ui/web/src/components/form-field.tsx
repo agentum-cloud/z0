@@ -7,7 +7,7 @@ import { type ComponentProps, type ReactNode, type Ref, useId, useMemo, useRef, 
 import { type Control as FormControl, useController } from 'react-hook-form'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
-import { actionsOf, keptOf, rowText } from '../logic/actions'
+import { actionsOf, keptToSay, rowText } from '../logic/actions'
 import { partsOf, typedOf, unitsOf } from '../logic/duration'
 import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
 import { HALF, type Held, type Slot, faultOf, hintOf, isSame, keysOfNumber, read } from '../logic/form'
@@ -361,7 +361,7 @@ function DurationInput({ field, held, onChange, onBlur, inputRef, invalid, neede
 function whyStrict(field: FieldDoc, doc: Doc): string {
   const by = actionsOf(doc).filter(({ control, fields }) => control.sets === field.name || fields.some(({ name }) => name === field.name))
   if (by.length > 0) return t('form.why-strict-by', { actions: by.map(({ label }) => label).join(', ') })
-  const kept = keptOf(doc).filter(({ sets }) => sets === field.name)
+  const kept = keptToSay(doc).filter(({ sets }) => sets === field.name)
   if (kept.length === 0) return t('form.why-strict')
   return kept.map(({ label, row }) => t(row === undefined ? 'form.why-strict-default' : 'form.why-strict-kept', { action: label, ...(row === undefined ? {} : { rule: rowText(row) }) })).join(' ')
 }

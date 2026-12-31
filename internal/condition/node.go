@@ -109,6 +109,9 @@ const (
 var ops = []model.Cmp{model.Eq, model.Ne, model.In, model.NotIn, model.Gt, model.Gte, model.Lt, model.Lte, has, lacks,
 	model.Intersects, model.Subset, model.Superset}
 
+// Comparisons lists the operators of an atom.
+func Comparisons() []model.Cmp { return slices.Clone(ops) }
+
 const opNames = "eq, ne, lt, lte, gt, gte, in, not_in, has, lacks, intersects, subset, superset"
 
 // gram is the name of op in the grammar: an eq or a ne of two sets is written eq or ne, and the binder calls it SetEq or SetNe.

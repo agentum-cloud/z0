@@ -629,7 +629,11 @@ func newAPI(rs []model.Resource, store model.Store, c config) (http.Handler, err
 		return nil, err
 	}
 	readyMade := c.readyMade(rs)
-	ropts = append(ropts, rest.WithPage("", "GET /catalogue.json", rest.CataloguePage(rs, ops, func(o Operation) string { return o.Resource }, compactOperation, func(resource string) any { return readyMade.View(resource) }, c.basePath)),
+	cat := dec.AppOf(rs)
+	if c.judge != nil {
+		cat = c.judge.App()
+	}
+	ropts = append(ropts, rest.WithPage("", "GET /catalogue.json", rest.CataloguePage(rs, ops, func(o Operation) string { return o.Resource }, compactOperation, func(resource string) any { return readyMade.View(resource) }, dec.RuleCatalogue(cat), c.basePath)),
 		rest.WithLink("catalogue", "/catalogue.json?view=compact"))
 	h, err := rest.Handler(rs, store, ropts...)
 	if err != nil {

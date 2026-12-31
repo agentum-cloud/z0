@@ -6,7 +6,6 @@ package decision
 import (
 	"context"
 	"encoding/json"
-	"reflect"
 
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/versionlife"
@@ -14,10 +13,10 @@ import (
 
 // Replacement runs only for a single version read. Nothing from this
 // caller's view belongs in a saved warning or a shared compiled plan.
-func (j *Judge) Replacement(walk func(any) []model.Requirement, needs map[string][]model.Request) model.Review {
+func (j *Judge) Replacement(walk func(any) []model.Requirement, needs map[string][]model.Request, visitors bool) model.Review {
 	return func(ctx context.Context, rd model.Reader, q model.Request, ask model.Asks, v model.Record) model.Record {
 		r := review{j, ctx, rd, q, ask}
-		unknown := model.Record{"scope": "visible", "verdict": uncertain}
+		unknown := model.Record{"scope": "visible", "verdict": uncertain, "touched": nil}
 		d := r.record(model.ResDecision, versionlife.Str(v, "decision_id"), "resource", "active_version_id")
 		res := versionlife.Str(d, "resource")
 		active := versionlife.Str(d, "active_version_id")
@@ -28,8 +27,7 @@ func (j *Judge) Replacement(walk func(any) []model.Requirement, needs map[string
 		if old == nil || old["decision_id"] != v["decision_id"] {
 			return unknown
 		}
-		out := model.Record{"scope": "visible", "active_version_id": active}
-		lost(out, old["table"], v["table"])
+		out := model.Record{"scope": "visible", "active_version_id": active, "touched": nil, "visitors": visitors}
 		before := j.compiled(res, old["table"])
 		raw, err := json.Marshal(v["table"])
 		if err != nil || !r.sees(before, nil) {
@@ -40,6 +38,10 @@ func (j *Judge) Replacement(walk func(any) []model.Requirement, needs map[string
 		if after.Closed != "" {
 			out["verdict"] = uncertain
 			return out
+		}
+		fields := before.maskNames()
+		if r.sees(before, fields) {
+			out["touched"] = touched(before, after, fields)
 		}
 		handlers := []model.Record{}
 		for _, need := range needs[res] {
@@ -52,45 +54,6 @@ func (j *Judge) Replacement(walk func(any) []model.Requirement, needs map[string
 		out["handlers"] = handlers
 		out["flows"] = r.affected(res, before, after, walk)
 		return out
-	}
-}
-
-// A changed row replaces the earlier one even when the two keys agree.
-// Keep identifiers only. The two visible versions supply the exact diff.
-func lost(out model.Record, old, next any) {
-	a, _ := old.(map[string]any)
-	b, _ := next.(map[string]any)
-	for _, part := range []string{"rows", "inputs"} {
-		key := "key"
-		if part == "inputs" {
-			key = "name"
-		}
-		kept := map[string]any{}
-		rows, _ := b[part].([]any)
-		for _, x := range rows {
-			m, _ := x.(map[string]any)
-			kept[versionlife.Str(m, key)] = x
-		}
-		rows, _ = a[part].([]any)
-		names := []string{}
-		masks := []string{}
-		for _, x := range rows {
-			m, _ := x.(map[string]any)
-			name := versionlife.Str(m, key)
-			if !reflect.DeepEqual(x, kept[name]) {
-				names = append(names, name)
-				current, _ := m["then"].(map[string]any)
-				changed, _ := kept[name].(map[string]any)
-				nextThen, _ := changed["then"].(map[string]any)
-				if part == "rows" && !reflect.DeepEqual(current["fields"], nextThen["fields"]) {
-					masks = append(masks, name)
-				}
-			}
-		}
-		out["lost_"+part] = names
-		if part == "rows" {
-			out["changed_masks"] = masks
-		}
 	}
 }
 

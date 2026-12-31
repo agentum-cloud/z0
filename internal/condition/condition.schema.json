@@ -64,6 +64,7 @@
       {"type": "string"},
       {"type": "number"},
       {"type": "boolean"},
+      {"type":"object","required":["flow"],"additionalProperties":false,"properties":{"flow":{"type":"string"}}},
       {"type": "object", "required": ["ref"], "additionalProperties": false, "properties": {"ref": {"type": "string", "pattern": "^\\$[A-Za-z_][A-Za-z0-9_]{0,63}(\\.[A-Za-z_][A-Za-z0-9_]{0,63}){1,2}$"}}},
       {"type": "object", "required": ["now"], "additionalProperties": false, "properties": {"now": {"type": "string", "pattern": "^[+-]?([0-9]{1,9}[hms])+$"}}},
       {"type": "object", "minProperties": 1, "maxProperties": 1, "propertyNames": {"enum": ["+", "-", "*", "/"]}, "additionalProperties": {"type": "array", "minItems": 2, "maxItems": 2, "items": {"oneOf": [{"type": "null"}, {"$ref": "#/components/schemas/z0_value"}]}}},

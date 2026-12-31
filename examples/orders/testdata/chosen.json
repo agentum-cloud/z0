@@ -19,7 +19,6 @@
     {"key":"paid-by-the-step-alone","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$new.status","eq":"paid"},{"any":[{"field":"$old.status","eq":null},{"field":"$old.status","ne":"paid"}]}]}},
     {"key":"returned-by-the-step-alone","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$new.status","eq":"returned"},{"any":[{"field":"$old.status","eq":null},{"field":"$old.status","ne":"returned"}]}]}},
     {"key":"shipped-by-the-step-alone","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["update","patch"]},{"field":"$new.status","eq":"shipped"},{"any":[{"field":"$old.status","eq":null},{"field":"$old.status","ne":"shipped"}]}]}},
-    {"key":"only-an-owner","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["cancel","return","ship"]},{"field":"$actor.owner","eq":false}]}},
     {"key":"not-your-own","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["pay"]},{"field":"$request.writers","intersects":{"set":[{"ref":"$actor.id"},{"ref":"$actor.via"}]}}]}},
     {"key":"a-person-decides","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","in":["cancel","pay","return","ship"]},{"field":"$request.kind","ne":"person"}]}},
     {"key":"owners","then":{"effect":"allow"},"when":{"field":"$actor.owner","eq":true}},

@@ -140,7 +140,8 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   `when` reads `now` is not judged again while it waits. A retried try is a new row, decided anew; an undo and each item of an each are rows
   of their own, each with its instant, and an each's join keeps the instant of its list.
 - **a table**: `evaluate_decision` with the name of a table (its id is fixed when the version is saved). A permission table is asked for
-  `record_id` and `action`, values checked at the save as a parameter is (`record_id` of the kind of an id, `action` a text); a value table for `inputs`, an object whose members are values, read like parameters. Its outputs are kept as
+  `record_id` and `action`, values checked at the save as a parameter is (`record_id` of the kind of an id, `action` a text). A literal action must belong to the resource of the permission table.
+  A value table asks for `inputs`, an object whose members are values, read like parameters. Its outputs are kept as
   `$response.body#/outputs/<name>`. Use a text column for a text expression. A direct reference forwards the value as received.
 
   When `ask` keeps `$response.body#/outputs/per` as `price`, both `"$steps.ask.price"` and `{"ref":"$steps.ask.price"}` carry the number
@@ -205,6 +206,9 @@ A request of 50 is paid at once; one of 150 waits for its approval and is paid o
   - The step is `failed`, keeps `{status: 403, code: "not_allowed", row: "<key>", expected: true}` and made nothing.
   - The later steps read `$steps.<step>.code` (`not_allowed`) and `$steps.<step>.row` (the key; NULL for a code entry), so two rows are told apart.
   - A step that expects and completes reads both as NULL, whatever it called. An `evaluate_decision` keeps the row that answered in its step row, but `$steps.<step>.row` is never that row.
+
+  When a step did not run, both `eq null` and `ne null` on its outputs are undetermined. The same holds for `$old` or `$new` missing at the start of the flow.
+  In a permission table, `$old.f` on a create is still NULL.
 
   So `{"field": "$steps.<step>.row", "ne": null}` runs after a refusal only:
   ```json

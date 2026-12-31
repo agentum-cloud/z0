@@ -20,7 +20,7 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 	if t.Inputs != nil {
 		var err error
 		if inputs, err = condition.ParseInputs(t.Inputs); err != nil {
-			conditionFaults(f, tp+"/inputs", err)
+			outputFaults(f, tp+"/inputs", err)
 			return
 		}
 	}
@@ -46,7 +46,7 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			err = probe.Check(decl, inputs...)
 		}
 		if err != nil {
-			conditionFaults(f, tp+"/inputs", err)
+			outputFaults(f, tp, err)
 			return
 		}
 	}
@@ -68,7 +68,7 @@ func checkTable(f *faults, cat App, res model.Resource, t Table, tp string) {
 			err = c.Check(decl, inputs...)
 		}
 		if err != nil {
-			conditionFaults(f, rp+"/when", err)
+			outputFaults(f, rp+"/when", err)
 		}
 		c.Atoms(func(a *condition.Node) { checkAtom(f, cat, res, *a, rp+"/when") })
 		c.EachValue(func(v *condition.Value) { refuseDate(f, v, rp+"/when") })
@@ -204,9 +204,10 @@ func refuseDate(f *faults, v *condition.Value, ptr string) {
 
 // A Warning is what a save says of a table it keeps: the shape of a fault, its Field a JSON Pointer. A version holds them in "warnings".
 type Warning struct {
-	Code   string `json:"code"`
-	Field  string `json:"field"`
-	Detail string `json:"detail"`
+	Code   string   `json:"code"`
+	Field  string   `json:"field"`
+	Detail string   `json:"detail"`
+	By     []string `json:"by,omitempty"`
 }
 
 // checkReads finds the reads of the inputs (an aggregate or values; a path is narrowed by its walk) that no index narrows, by
@@ -233,33 +234,34 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lis
 					"key and edge, which a write keeps within the depth of a walk: declare z0.Unique(%q, %q) in Indexes() of %s",
 					edge(x.Key), edge(x.Field), x.Resource)
 			}
-		})
-		if v.Kind != condition.Aggregate && v.Kind != condition.Values {
-			continue
-		}
-		res := cat.Resources[v.Resource]
-		ws, field := whereOf(v.Where, inputs[:i])
-		if res.Narrowed(ws) {
-			continue
-		}
-		p := fmt.Sprintf("%s/inputs/%d", tp, i)
-		detail := fmt.Sprintf("the read of %s by %s finds its records by no index: declare one, z0.Fields(%q) in Indexes() of %s", v.Resource, field, field, v.Resource)
-		if i := slices.IndexFunc(ws, func(w model.Where) bool { return res.Indexed(w.Field) }); i >= 0 { // it is there, and another one would not help
-			// (short: an answer cuts a long detail)
-			detail = fmt.Sprintf("the read of %s by %s finds its records by no index: %s leads one, but %s does not narrow, `eq` to a value or to a field of the record does",
-				v.Resource, ws[i].Field, ws[i].Field, comparison(ws[i]))
-			if j := slices.IndexFunc(ws, func(w model.Where) bool { _, ok := model.Narrow(w); return ok }); j >= 0 { // (Narrowed was false, so its field leads none)
-				detail += fmt.Sprintf("; with z0.Fields(%q) in Indexes() of %s, %s does", ws[j].Field, v.Resource, ws[j].Field)
+			v := *x
+			if v.Kind != condition.Aggregate && v.Kind != condition.Values {
+				return
+			}
+			res := cat.Resources[v.Resource]
+			ws, field := whereOf(v.Where, inputs[:i])
+			if res.Narrowed(ws) {
+				return
+			}
+			p := fmt.Sprintf("%s/inputs/%d", tp, i)
+			detail := fmt.Sprintf("the read of %s by %s finds its records by no index: declare one, z0.Fields(%q) in Indexes() of %s", v.Resource, field, field, v.Resource)
+			if i := slices.IndexFunc(ws, func(w model.Where) bool { return res.Indexed(w.Field) }); i >= 0 { // it is there, and another one would not help
+				// (short: an answer cuts a long detail)
+				detail = fmt.Sprintf("the read of %s by %s finds its records by no index: %s leads one, but %s does not narrow, `eq` to a value or to a field of the record does",
+					v.Resource, ws[i].Field, ws[i].Field, comparison(ws[i]))
+				if j := slices.IndexFunc(ws, func(w model.Where) bool { _, ok := model.Narrow(w); return ok }); j >= 0 { // (Narrowed was false, so its field leads none)
+					detail += fmt.Sprintf("; with z0.Fields(%q) in Indexes() of %s, %s does", ws[j].Field, v.Resource, ws[j].Field)
+				}
+				if correlated[in.Name] {
+					detail += "; or list by who asks first, then count by a field of the record with `eq` (docs/policy-reference.md, \"A list by who asks, then the count\")"
+				}
 			}
 			if correlated[in.Name] {
-				detail += "; or list by who asks first, then count by a field of the record with `eq` (docs/policy-reference.md, \"A list by who asks, then the count\")"
+				f.add(p, condition.FaultUnindexedRead, "%s; it names the record judged, so it would run once for each record", detail)
+				return
 			}
-		}
-		if correlated[in.Name] {
-			f.add(p, condition.FaultUnindexedRead, "%s; it names the record judged, so it would run once for each record", detail)
-			continue
-		}
-		warns = append(warns, Warning{condition.FaultUnindexedRead, p, detail + "; it reads no record judged, so it runs once a request"})
+			warns = append(warns, Warning{condition.FaultUnindexedRead, p, detail + "; it reads no record judged, so it runs once a request", nil})
+		})
 	}
 	return warns, lists
 }
@@ -304,7 +306,7 @@ func checkNulls(cat App, res model.Resource, t Table) (warns []Warning) {
 		if ptr, names := unguarded(c, fmt.Sprintf("/rows/%d/when", j), inRow); ptr != "" {
 			warns = append(warns, Warning{FaultNullUnguarded, ptr, fmt.Sprintf("%s can be empty: then the deny row cannot be computed and "+
 				"refuses, and the access is lost without notice; if that is not meant, decide the empty case beside it (`eq null` in an any, "+
-				"or `ne null` in an all, which lets the empty records through)", strings.Join(names, ", "))})
+				"or `ne null` in an all, which lets the empty records through)", strings.Join(names, ", ")), nil})
 		}
 	}
 	for i := len(inputs) - 1; i >= 0; i-- {
@@ -313,29 +315,30 @@ func checkNulls(cat App, res model.Resource, t Table) (warns []Warning) {
 		}
 	}
 	for i, in := range inputs {
-		v := in.Value
-		if v.Kind != condition.Aggregate && v.Kind != condition.Values || v.Where == nil {
-			continue
-		}
-		read := cat.Resources[v.Resource]
-		inWhere := func(name string) bool {
-			if f, ok := strings.CutPrefix(name, "$record."); ok {
-				return nullable(res, f)
+		in.Value.Walk(fmt.Sprintf("/inputs/%d/value", i), func(v *condition.Value, at string) {
+			if v.Kind != condition.Aggregate && v.Kind != condition.Values || v.Where == nil {
+				return
 			}
-			return !strings.HasPrefix(name, "$") && nullable(read, name)
-		}
-		ptr, names := unguarded(*v.Where, fmt.Sprintf("/inputs/%d/value/%s/where", i, v.Fn), inWhere)
-		if ptr == "" {
-			continue
-		}
-		detail := fmt.Sprintf("%s can be empty: one record of %s with it empty makes the read not computable, ", strings.Join(names, ", "), v.Resource)
-		if denied[in.Name] {
-			detail += "and the deny row that reads it refuses every request; a `ne null` here leaves those records out of the read and " +
-				"may lift the deny, so decide which the rule means"
-		} else {
-			detail += "and the allow row that reads it grants nothing; `ne null` beside it in an all leaves those records out"
-		}
-		warns = append(warns, Warning{FaultNullUnguarded, ptr, detail})
+			read := cat.Resources[v.Resource]
+			inWhere := func(name string) bool {
+				if f, ok := strings.CutPrefix(name, "$record."); ok {
+					return nullable(res, f)
+				}
+				return !strings.HasPrefix(name, "$") && nullable(read, name)
+			}
+			ptr, names := unguarded(*v.Where, at+"/"+v.Fn+"/where", inWhere)
+			if ptr == "" {
+				return
+			}
+			detail := fmt.Sprintf("%s can be empty: one record of %s with it empty makes the read not computable, ", strings.Join(names, ", "), v.Resource)
+			if denied[in.Name] {
+				detail += "and the deny row that reads it refuses every request; a `ne null` here leaves those records out of the read and " +
+					"may lift the deny, so decide which the rule means"
+			} else {
+				detail += "and the allow row that reads it grants nothing; `ne null` beside it in an all leaves those records out"
+			}
+			warns = append(warns, Warning{FaultNullUnguarded, ptr, detail, nil})
+		})
 	}
 	return warns
 }
@@ -396,7 +399,7 @@ func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (war
 				for _, h := range lits {
 					if cat.Handlers != nil && !slices.Contains(cat.Handlers, h) {
 						detail := fmt.Sprintf("%q is no value of $request.handler (%s)", h, strings.Join(cat.Handlers, ", "))
-						warns = append(warns, Warning{WarnUnknownHandler, ptr, detail})
+						warns = append(warns, Warning{WarnUnknownHandler, ptr, detail, nil})
 					}
 				}
 			}
@@ -410,23 +413,23 @@ func checkRows(cat App, res model.Resource, t Table, lists map[string]bool) (war
 		if slices.Contains(acts, "get") || slices.Contains(acts, "list") {
 			for _, col := range cols {
 				warns = append(warns, Warning{condition.FaultUnindexedRead, ptr, fmt.Sprintf("the row tests %s in a list that names no record judged, and %s leads no "+
-					"index, so that branch of a list reads the table: declare one, z0.Fields(%q) in Indexes() of %s", col, col, col, t.Resource)})
+					"index, so that branch of a list reads the table: declare one, z0.Fields(%q) in Indexes() of %s", col, col, col, t.Resource), nil})
 			}
 			for _, col := range wrote {
 				// Law: Intersects.bare_column_exact_iff
 				warns = append(warns, Warning{condition.FaultUnindexedRead, ptr, fmt.Sprintf("the row tests %s in a list of ids that names no record judged, and an index of %s does "+
 					"not serve that, for it is read in lower case: that branch of a list reads the table, unless you make an index by hand, outside the migrations: CREATE INDEX CONCURRENTLY ON %s (lower(%s)) WHERE %s",
-					col, col, res.Table().Name, col, model.LiveSQL)})
+					col, col, res.Table().Name, col, model.LiveSQL), nil})
 			}
 		}
 		if person && !token && slices.ContainsFunc(acts, func(a string) bool { return highImpact(res, a) }) {
 			warns = append(warns, Warning{WarnPersonNotDirect, ptr, "the row allows a high-impact action to kind person with no $request.token: " +
 				"a delegation or a run of that person passes it too; add {\"field\":\"$request.token\",\"in\":[\"session\",\"access\",\"key\",\"oauth\"]} " +
-				"and {\"not\":{\"field\":\"$actor.via\",\"intersects\":{\"ref\":\"$actor.via\"}}} if only the person's own login may"})
+				"and {\"not\":{\"field\":\"$actor.via\",\"intersects\":{\"ref\":\"$actor.via\"}}} if only the person's own login may", nil})
 		}
 		if handler && !action {
 			warns = append(warns, Warning{WarnHandlerAlone, ptr, "the row names $request.handler and no $request.action: every Hook of the " +
-				"resources the handler writes runs with it; name the actions it allows"})
+				"resources the handler writes runs with it; name the actions it allows", nil})
 		}
 	}
 	return warns
@@ -480,7 +483,7 @@ func checkHidden(cat App, res model.Resource, t Table) (warns []Warning) {
 		if names != nil {
 			warns = append(warns, Warning{WarnReadsHidden, fmt.Sprintf("/rows/%d/when", j), fmt.Sprintf("the row reads %s, which a get "+
 				"row of this table can hide: every answer of the row tells the principals it judges whether its condition on that field holds",
-				strings.Join(names, ", "))})
+				strings.Join(names, ", ")), nil})
 		}
 	}
 	return warns
@@ -571,7 +574,7 @@ func checkSinks(cat App, res model.Resource, t Table) (warns []Warning) {
 			}
 			warns = append(warns, Warning{WarnWriteAfterDecided, ptr, fmt.Sprintf("a write allowed after the deciding state: the row allows %s at %s "+
 				"%s, which no action leads out of, and reads no $old.%s; name the states it allows in, {\"field\":\"$old.%s\",\"in\":[...]} (a create "+
-				"has no $old: beside it, in an any), or add a deny row on $old.%s", strings.Join(open, ", "), f, strings.Join(sinks, ", "), f, f, f)})
+				"has no $old: beside it, in an any), or add a deny row on $old.%s", strings.Join(open, ", "), f, strings.Join(sinks, ", "), f, f, f), nil})
 		}
 	}
 	return warns
@@ -764,20 +767,8 @@ func checkAtom(f *faults, cat App, res model.Resource, a condition.Node, ptr str
 	if !res.Writers && slices.Contains(refs, "$request.writers") {
 		f.add(ptr, FaultUnknownName, "%s keeps no writers", res.Name)
 	}
-	var domain []string
-	switch field {
-	case "$request.action":
-		domain = slices.DeleteFunc(actions(res), func(a string) bool { return a == "read" }) // "read" is the name of a case, never of a request
-	case "$request.kind":
-		domain = Kinds
-	case "$request.token":
-		domain = TokenKinds
-	case "$request.scopes":
-		domain = cat.ScopeNames()
-	case "$request.amr": // the methods a module declared (z0.Plugin.LoginMethods); with none an open string: core names no method of a login
-		domain = cat.LoginMethods
-	}
-	if domain == nil && field != "$request.scopes" {
+	domain := closedValues(cat, res, field)
+	if field == "$request.handler" || domain == nil && field != "$request.scopes" {
 		return
 	}
 	code := FaultBadValue
@@ -853,20 +844,17 @@ func tooDeep(t Table) (ptr, msg string) {
 
 // boundsFault says why core refuses the scope of an action of res at its worst ([Plan.Worst]), and where: the row or the input that nests too deep, else the rows,
 // with the action; or "": what saves is never refused at run time for its size. Every action of the closed domain is counted: the operations, the declared actions and the scope actions.
-func boundsFault(cat App, res model.Resource, t Table) (ptr, msg string) {
-	p := Compile(cat, res, t)
+func boundsFault(p *Plan, t Table) (ptr, msg string) {
+	res := p.res
 	if p.Closed != "" {
 		return "/rows", p.Closed
 	}
 	for _, a := range actions(res) {
-		if a == "read" { // the name of a case, never of a request
-			continue
-		}
 		if _, _, err := p.Worst(a); err != nil {
 			if errors.Is(err, model.ErrTooNested) {
 				return tooDeep(t)
 			}
-			return "/rows", fmt.Sprintf("the action %s: %v", a, err)
+			return "/rows", fmt.Sprintf("the action %s: %v. For a row per person, keep the limit in a record and let one row read it", a, err)
 		}
 	}
 	return "", ""
@@ -877,9 +865,28 @@ func boundsFault(cat App, res model.Resource, t Table) (ptr, msg string) {
 // secret_field and not as an unknown field.
 func FieldsOf(r model.Resource) []condition.Field { return condition.FieldsOf(r) }
 
-// actions are the names a row may test for an action of r: every operation (its reads, evaluate, among them) and "read".
+// actions are the names a row may test for an action of r: every operation (its reads, evaluate, among them).
 func actions(r model.Resource) []string {
 	out := r.ActionVocab()
 	slices.Sort(out)
 	return slices.Compact(out)
+}
+
+func closedValues(cat App, res model.Resource, field string) []string {
+	var domain []string
+	switch field {
+	case "$request.handler":
+		return cat.Handlers
+	case "$request.action":
+		domain = actions(res)
+	case "$request.kind":
+		domain = Kinds
+	case "$request.token":
+		domain = TokenKinds
+	case "$request.scopes":
+		domain = cat.ScopeNames()
+	case "$request.amr": // the methods a module declared (z0.Plugin.LoginMethods); with none an open string: core names no method of a login
+		domain = cat.LoginMethods
+	}
+	return domain
 }

@@ -7,6 +7,7 @@ import { t } from '../i18n'
 import { NO_ROW, keptToSay, rowText } from '../logic/actions'
 import { MeContext } from '../logic/actors'
 import { useHypermedia } from '../logic/client'
+import { listIn, onesOf } from '../logic/names'
 import { RULES, pathOfRule } from '../logic/rule-read'
 import { type Doc, type Problem, link } from '../sdk'
 import { Link } from './link'
@@ -51,8 +52,17 @@ const ON_A_RUN: Readonly<Record<string, string>> = {
   nothing_to_undo: 'run.undo-nothing',
 }
 
+function useRecordWord(doc: Doc | undefined) {
+  const hm = useHypermedia()
+  const href = doc === undefined ? '' : link(doc, 'collection') ?? link(doc, 'self') ?? ''
+  return onesOf(hm).get(listIn(href)) ?? t('form.one')
+}
+
+const byDefault = (action: string, record: string) => t('kept.default', { action: action.toLowerCase(), record })
+
 /** Why the service refused a write, in words for the person who asked; a refusal this page has no words for is said in the service's own (the text of a Hook is one). */
-export function Refused({ problem, doc, asked = true }: { problem: Problem; doc?: Doc | undefined; /** The approval of others can be asked for on the record. */ asked?: boolean }) {
+export function Refused({ problem, doc, action, asked = true }: { problem: Problem; action?: string; doc?: Doc | undefined; /** The approval of others can be asked for on the record. */ asked?: boolean }) {
+  const record = useRecordWord(doc)
   switch (problem.code) {
     case 'referenced':
       return (
@@ -71,9 +81,9 @@ export function Refused({ problem, doc, asked = true }: { problem: Problem; doc?
       const { row = '', decision = '', scope, approvable } = problem
       return (
         <>
-          <p>{t('trouble.forbidden')}</p>
+          {row !== NO_ROW && <p>{t('trouble.forbidden')}</p>}
           {/* the key of a deny row is named for what the person has to do ("needs-two-approvals", docs/policy.md), so it is said in words */}
-          {row !== '' && <p>{row === NO_ROW ? t('trouble.rule-default') : t('trouble.rule', { rule: rowText(row) })}</p>}
+          {row !== '' && <p>{row === NO_ROW ? (action === undefined ? t('trouble.rule-default') : byDefault(action, record)) : t('trouble.rule', { rule: rowText(row) })}</p>}
           {approvable === true && <p>{t(asked ? 'trouble.approvable' : 'trouble.approvable-edit')}</p>}
           {row !== '' && decision !== '' && (
             <p>
@@ -97,6 +107,7 @@ export function Refused({ problem, doc, asked = true }: { problem: Problem; doc?
 /** The steps of a record that the rules refuse this person now, each with the line that says so, for whoever looks for a button that is not there. */
 export function KeptSteps({ doc }: { doc: Doc }) {
   const mayRead = use(MeContext).lists.has(RULES) // (whoever may not is not made to ask for it)
+  const record = useRecordWord(doc)
   const kept = keptToSay(doc)
   if (kept.length === 0) return null
   return (
@@ -107,7 +118,7 @@ export function KeptSteps({ doc }: { doc: Doc }) {
         <ul className="flex flex-col gap-1">
           {kept.map(({ label, decision, row }) => (
             <li key={label}>
-              <bdi>{t(row === undefined ? 'kept.default' : 'kept.row', { action: label, ...(row === undefined ? {} : { rule: rowText(row) }) })}</bdi>
+              <bdi>{row === undefined ? byDefault(label, record) : t('kept.row', { action: label, rule: rowText(row) })}</bdi>
               {mayRead && row !== undefined && (
                 <>
                   {' '}

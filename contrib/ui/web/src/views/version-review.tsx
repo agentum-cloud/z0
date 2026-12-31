@@ -7,7 +7,7 @@ import { Button } from '../components/ui/button'
 import { timeText } from '../components/waits'
 import { t } from '../i18n'
 import { useHypermedia } from '../logic/client'
-import { MeContext } from '../logic/actors'
+import { MeContext, useNames, who } from '../logic/actors'
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { readVersion } from '../logic/rule-read'
 import { member, spaced, textOf } from '../logic/fields'
@@ -16,7 +16,6 @@ import { isObject } from '../logic/words'
 import type { Doc, Hypermedia } from '../sdk'
 
 const runList = '/flow_runs'
-const losses = ['lost_rows', 'changed_masks', 'lost_inputs']
 const dependencies = ['flows', 'handlers']
 const wire = { rule_version_id: 'rule_version_id', phase: 'phase', operation: 'operation', resource: 'resource', fields: 'fields', reason: 'reason', verdict: 'verdict', version_id: 'version_id', name: 'name', before: 'before', after: 'after' }
 const items = (of: object, key: string): readonly unknown[] => {
@@ -130,6 +129,43 @@ export function FlowReview({ version, active, again, activate }: ReviewProps) {
   )
 }
 
+function answer(value: string) {
+  return t(value === 'denied' ? 'review.never' : value === 'allowed' ? 'review.always' : 'review.may')
+}
+
+function Touched({ report }: { report: object }) {
+  const rows = items(report, 'touched').filter(isObject)
+  const label = useNames(rows.filter((row) => row['who'] === 'named').map((row) => who(textOf(row, 'actor'))))
+  if (!Array.isArray(member(report, 'touched')) || textOf(report, wire.verdict) === 'unknown') return <p>{t('review.unchecked')}</p>
+  const groups = new Map<string, { line: string; fields: string; contexts: string[]; count: number }>()
+  for (const row of rows) {
+    const caller = row['who']
+    if (caller === 'visitor' && member(report, 'visitors') !== true) continue
+    const id = textOf(row, 'actor')
+    const name = caller === 'named' ? label(who(id)).start : t(caller === 'visitor' ? 'review.visitor' : caller === 'no_actor' ? 'review.module' : 'review.others')
+    const kind = textOf(row, 'kind')
+    const by = t(kind === 'person' || kind === 'agent' || kind === 'service' ? `review.${kind}` : 'review.unspecified')
+    const signed = caller === 'named' || caller === 'others'
+    const context = signed ? [by, t(row['owner'] === true ? 'review.owner' : 'review.non-owner')].join(' · ') : by
+    const line = t('review.touched', { who: name, actions: spaced(names(row, 'actions')), before: answer(textOf(row, wire.before)), after: answer(textOf(row, wire.after)) })
+    const fields = spaced(names(row, wire.fields))
+    const key = JSON.stringify([caller, id, line, fields])
+    const entry = groups.get(key)
+    if (entry === undefined) groups.set(key, { line, fields, contexts: [context], count: signed ? 8 : 4 })
+    else entry.contexts.push(context)
+  }
+  return <>
+    {[...groups].map(([key, { line, fields, contexts, count }]) => (
+      <div key={key}>
+        <p><bdi>{line}</bdi></p>
+        {contexts.length < count && <p>{contexts.join(', ')}</p>}
+        {fields !== '' && <p>{t('review.fields', { fields })}</p>}
+      </div>
+    ))}
+    {!rows.some((row) => row['who'] === 'others') && <p>{t('review.no-others')}</p>}
+  </>
+}
+
 export function Replacement({ version }: { version: Doc }) {
   const report = member(version, '_replacement')
   if (!isObject(report)) return null
@@ -137,8 +173,9 @@ export function Replacement({ version }: { version: Doc }) {
     <section className="flex flex-col gap-2 text-sm wrap-anywhere">
       <h2 className="text-lg font-semibold">{t('review.loss')}</h2>
       <p>{t('review.limits')}</p>
-      {losses.map((key) => names(report, key) !== '' && <p key={key}>{t(`review.${key.replace('_', '-')}`, { names: names(report, key) })}</p>)}
+      <Touched report={report} />
       {dependencies.map((part) => {
+        if (!Array.isArray(member(report, part))) return <p key={part}>{t(`review.unchecked-${part}`)}</p>
         const rows = items(report, part).filter(isObject)
         const distinct = new Map(rows.map((row) => [JSON.stringify(row), row]))
         return [...distinct].map(([key, row]) => {
@@ -147,6 +184,7 @@ export function Replacement({ version }: { version: Doc }) {
             <p key={key}>
               {id !== '' ? <Link className={linkStyle} to={`/flow_versions/${id}`}>{textOf(row, wire.name)}</Link> : textOf(row, wire.name)}
               {row['older'] === true && t('review.older')}
+              {(row['before'] === 'unknown' || row['after'] === 'unknown') && <> · {t(`review.unchecked-${part}`)}</>}
               {' · '}{[phaseOf(textOf(row, wire.phase)), spaced(textOf(row, wire.operation)), verdictOf(textOf(row, wire.before)), t('review.after', { verdict: afterOf(textOf(row, wire.after)) })].filter(Boolean).join(' · ')}
             </p>
           )

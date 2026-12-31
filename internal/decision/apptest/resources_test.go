@@ -103,7 +103,7 @@ func TestDocumentTheCatalogueIsTheAppsNotAGlobal(t *testing.T) {
 	if st, _ := o.Field("status"); !o.Writers || cat.Resources["tag"].Writers || st.Enum[1] != "paid" || field(o, "created_by").Kind != "string" || field(o, "price").Scale != 2 {
 		t.Fatalf("%+v", o)
 	}
-	for _, a := range []string{"read", "create", "pay", "update"} {
+	for _, a := range []string{"get", "list", "create", "pay", "update"} {
 		if !slices.Contains(o.ActionVocab(), a) {
 			t.Fatalf("no action %s in %v", a, o.ActionVocab())
 		}

@@ -29,8 +29,6 @@ This is what the page wrote when Ann chose. Save it as `rule.json`:
     {"key": "cancelled-by-the-step-alone", "then": {"effect": "deny"}, "when": {"all": [
       {"field": "$request.action", "in": ["update", "patch"]}, {"field": "$new.status", "eq": "cancelled"},
       {"any": [{"field": "$old.status", "eq": null}, {"field": "$old.status", "ne": "cancelled"}]}]}},
-    {"key": "only-an-owner", "then": {"effect": "deny"}, "when":
-      {"all": [{"field": "$request.action", "in": ["cancel"]}, {"field": "$actor.owner", "eq": false}]}},
     {"key": "not-your-own", "then": {"effect": "deny"}, "when": {"all": [
       {"field": "$request.action", "in": ["approve"]},
       {"field": "$request.writers", "intersects": {"set": [{"ref": "$actor.id"}, {"ref": "$actor.via"}]}}]}},
@@ -164,11 +162,11 @@ to `rows`:
   {"field": "$actor.id", "eq": {"flow": "cancel-late"}}, {"field": "$request.action", "in": ["get", "cancel"]}]}}
 ```
 
-And a `deny` row wins. Two of them keep `cancel` for an owner in person: except the workflow from both, for this step alone, then save the rule and put it in force.
+The row `a-person-decides` still refuses the workflow. Except it from that row for `cancel` alone, then save the rule and put it in force.
 Without the name of the step it could approve as well, as somebody who did not write the invoice.
 
 ```sh
-jq '(.rows[] | select(.key == "only-an-owner" or .key == "a-person-decides") | .when.all) +=
+jq '(.rows[] | select(.key == "a-person-decides") | .when.all) +=
   [{"any": [{"field": "$request.action", "ne": "cancel"}, {"field": "$actor.id", "ne": {"flow": "cancel-late"}}]}]' \
   rule.json > rule.new && mv rule.new rule.json
 save_rule && put_in_force

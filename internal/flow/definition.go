@@ -32,7 +32,7 @@ type catalogue struct {
 	// patchable reads the tables in force for the save's warnings; nil: none.
 	patchable  Patchable
 	read       ReadAs
-	lookup     func(id string) (versionlife.Signature, bool, bool)
+	lookup     func(id string) (versionlife.Signature, string, bool)
 	activating bool
 }
 
@@ -136,7 +136,7 @@ func (c *catalogue) check(ctx context.Context, req model.Request, _, rec map[str
 	}
 	local := *c
 	local.activating = req.Action == model.ActionActivate || req.Resource == model.ResFlow
-	local.lookup = func(id string) (versionlife.Signature, bool, bool) { return c.tableShape(ctx, id, model.IsStep(req)) }
+	local.lookup = func(id string) (versionlife.Signature, string, bool) { return c.tableShape(ctx, id, model.IsStep(req)) }
 	root, trigger, errs := validate(raw, &local, at, func(name string) (string, bool) { return c.decision(ctx, name, model.IsStep(req)) })
 	if len(errs) > 0 {
 		out := make([]error, len(errs))

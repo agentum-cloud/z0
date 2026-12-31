@@ -224,6 +224,12 @@ func (p *pos) install() {
 	for _, r := range resources {
 		d := p.create("/decisions", map[string]any{"name": "pos-" + r, "resource": r})
 		v := p.create("/decision_versions", map[string]any{"decision_id": d["id"], "table": tables[r]})
+		warnings, _ := v["warnings"].([]any)
+		for _, item := range warnings {
+			if w, ok := item.(map[string]any); ok && w["code"] == "row_idle" {
+				p.t.Errorf("%s: %v", r, w)
+			}
+		}
 		p.activate("/decisions/"+d["id"].(string), v["id"].(string))
 	}
 	v := p.create("/flow_versions", map[string]any{"flow_id": p.flow, "definition": json.RawMessage(checkoutJSON)})

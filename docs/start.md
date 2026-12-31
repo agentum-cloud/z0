@@ -104,7 +104,7 @@ such a one, for it cannot tell whose it is ([how to say it for old records](poli
 ## 3. Say who may do it
 
 By the rule you chose people work with their own invoices, only an owner approves, and what is approved stays. The action `cancel`, which is new, is
-nobody's but an owner's until a rule gives it to others.
+nobody's but an owner's until a rule gives it to others. No row has to refuse either step. The table refuses what it does not allow.
 Now Bob joins, and the two work together: both read and write every invoice. But nobody approves an invoice they wrote.
 
 **Invite Bob.** On the screen, under "People" in the menu, open **Invitations** and create one for `bob@example.test`. The inbox has his mail. Open its

@@ -75,13 +75,11 @@ func (r ruled) table(c choice) node {
 			add("deny", keyFor(rows, name, about), when)
 		}
 	}
-	var others, ofOwners, every []string
+	var others, every []string
 	for _, s := range r.steps {
 		every = append(every, s.name)
 		if c.byOthers[s.name] {
 			others = append(others, s.name)
-		} else {
-			ofOwners = append(ofOwners, s.name)
 		}
 	}
 	may := r.those(edits)
@@ -126,14 +124,6 @@ func (r ruled) table(c choice) node {
 			inputs = append(inputs, node{"name": k.Input, "value": k.Value})
 			refuse("the "+strings.TrimSuffix(w.edge, "_id"), "is-decided", k.When)
 		}
-	}
-	if len(ofOwners) > 0 {
-		// (the key is what a refusal says to whoever may not: "Only an owner")
-		key, nobody := "only-an-owner", []any{isAction(ofOwners), atom("$actor.owner", "eq", false)}
-		if c.owners != nil {
-			key, nobody = "only-an-owner-or-somebody-on-the-list", append(nobody, atom("$input."+inOwners, "lt", 1))
-		}
-		add("deny", key, all(nobody...))
 	}
 	if len(others) > 0 {
 		add("deny", "not-your-own", all(isAction(others), atom("$request.writers", "intersects", node{"set": []any{ref("$actor.id"), ref("$actor.via")}})))

@@ -1893,7 +1893,6 @@ export interface components {
             /** @description On a single version read. Only visible dependencies are compared. */
             readonly _replacement?: {
                 active_version_id?: string;
-                changed_masks?: string[];
                 flows?: {
                     after?: string;
                     before?: string;
@@ -1910,11 +1909,21 @@ export interface components {
                     name?: string;
                     operation?: string;
                 }[];
-                lost_inputs?: string[];
-                lost_rows?: string[];
                 /** @constant */
                 scope: "visible";
+                touched?: null | {
+                    actions: string[];
+                    actor?: string;
+                    after: string;
+                    before: string;
+                    fields: string[];
+                    kind: string;
+                    owner: boolean;
+                    /** @enum {unknown} */
+                    who: "named" | "others" | "visitor" | "no_actor";
+                }[];
                 verdict?: string;
+                visitors?: boolean;
             };
             /** Format: date-time */
             readonly created_at: string;
@@ -3734,7 +3743,7 @@ export interface components {
             } | {
                 name: string;
                 /** @enum {unknown} */
-                type: "int" | "decimal" | "string" | "bool";
+                type: "bool" | "date" | "decimal" | "id" | "int" | "string" | "time";
             })[];
             outputs?: {
                 name: string;
@@ -3918,9 +3927,17 @@ export interface components {
                 key?: string;
                 resource: string;
             };
+        } | {
+            [key: string]: (null | components["schemas"]["z0_input_value"])[];
+        } | {
+            [key: string]: (null | components["schemas"]["z0_input_value"])[];
+        } | {
+            [key: string]: (null | components["schemas"]["z0_input_value"])[];
         };
         /** @description A value of a condition: a string, a number, a boolean, {"ref": "$slot.field"} (or $steps.id.field), {"now": "-72h"} (a fixed duration of h, m and s, at most ten years) an arithmetic {"+": [a, b]} (also -, *, /), or a set: {"set": [..]}, {"union": [a, b]}, {"intersection": [a, b]}, {"difference": [a, b]}, or {"size": a} (a number). */
         z0_value: string | number | boolean | {
+            flow: string;
+        } | {
             ref: string;
         } | {
             now: string;
@@ -3932,6 +3949,12 @@ export interface components {
             [key: string]: components["schemas"]["z0_value"][];
         } | {
             size: components["schemas"]["z0_value"];
+        } | {
+            [key: string]: (null | components["schemas"]["z0_value"])[];
+        } | {
+            [key: string]: (null | components["schemas"]["z0_value"])[];
+        } | {
+            [key: string]: (null | components["schemas"]["z0_value"])[];
         };
     };
     responses: {

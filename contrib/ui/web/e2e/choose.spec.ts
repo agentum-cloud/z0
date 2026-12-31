@@ -102,7 +102,7 @@ test('the owner opens her invoices with a rule she has read, and a helper sees w
   await field(other, 'Amount').fill('20')
   await send(other, 'Create')
   await expect(heading(other, 'Bakery')).toBeVisible()
-  await expect(main(other).getByRole('note')).toContainText('“Approve”: Only an owner.')
+  await expect(main(other).getByRole('note')).toContainText('The rules do not let you approve this invoice now. If you need it, ask whoever runs the app.')
   await go(other, 'bob', '/invoices')
   await expect(main(other)).toContainText('Bakery')
   await expect(main(other)).not.toContainText('Florist')
@@ -286,7 +286,7 @@ test.describe('Invoices due', () => {
     const table = parent['table'] as { rows: { key: string; when: object }[] }
     // Keep the limits on payment and on finished records. The daily check
     // alone may mark an invoice overdue without a person at the keyboard.
-    const rows = table.rows.map((row) => ['only-an-owner', 'a-person-decides'].includes(row.key)
+    const rows = table.rows.map((row) => row.key === 'a-person-decides'
       ? { ...row, when: { all: [row.when, { field: '$actor.id', ne: last(flow) }] } }
       : row)
     await field(page, 'Table').fill(JSON.stringify({ ...table, rows: [...rows, {

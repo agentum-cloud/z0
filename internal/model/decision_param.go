@@ -3,7 +3,11 @@
 
 package model
 
-import "encoding/json"
+import (
+	"encoding/json"
+	"maps"
+	"slices"
+)
 
 // DecisionParamType returns the type of a caller input, with an id read as a reference.
 func DecisionParamType(name string) (Type, bool) {
@@ -45,3 +49,6 @@ func FitsParam(typ string, v any) bool {
 	}
 	return false
 }
+
+// DecisionParams lists the kinds a caller may give.
+func DecisionParams() []string { return slices.Sorted(maps.Keys(decisionParamTypes)) }

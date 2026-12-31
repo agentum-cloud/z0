@@ -965,3 +965,29 @@ func TestARuleIsChosenInABrowser(t *testing.T) {
 		}
 	}
 }
+
+//testhygiene:serial newShop sets Z0_OWNER
+func TestOneMoreRowForBob(t *testing.T) {
+	s := newShop(t, "shop")
+	table := s.choose("invoice", `{"name":"own"}`).(map[string]any)
+	table["rows"] = append(table["rows"].([]any), json.RawMessage(`{"key":"small","when":{"all":[{"field":"$actor.id","eq":"`+s.ids["bob"]+`"},{"field":"$request.action","in":["get","list","approve"]},{"field":"amount","lte":100}]},"then":{"effect":"allow"}}`))
+	raw, err := json.Marshal(table)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.put("invoice", raw)
+	invoice := func(amount string) string {
+		return "/invoices/" + s.want(201, shopOwner, "POST", "/invoices", `{"customer":"Shop","amount":"`+amount+`"}`, 0)["id"].(string)
+	}
+	small, large := invoice("80.00"), invoice("150.00")
+	s.want(200, "bob", "GET", small, "", 0)
+	for _, q := range []struct{ who, path string }{{"bob", large}, {"dave", small}} {
+		if code, _ := s.do(q.who, "POST", q.path+"/approve", "{}", 1); code != 403 && code != 404 {
+			t.Fatalf("%s: %d", q.who, code)
+		}
+	}
+	if got := s.want(403, "bob-ai", "POST", small+"/approve", "{}", 1); got["row"] != "a-person-decides" {
+		t.Fatal(got)
+	}
+	s.want(200, "bob", "POST", small+"/approve", "{}", 1)
+}

@@ -337,14 +337,14 @@ func TestTheERPStartsClosed(t *testing.T) {
 	}
 }
 
-// The owner's rules and flows (rules/*.json) are in force, each put there by the owner themselves, and each saves with neither warning of
+// The owner's rules and flows (rules/*.json) are in force, each put there by the owner themselves, and none has an idle allow row or a warning of
 // the row lint: no row lets a write through after the deciding state (write_after_decided), no step expects an action_refused its target's
 // table cannot answer (expect_unreachable). The older warnings (unindexed_read, null_unguarded) are the apps' to weigh, not this test's.
 func TestTheOwnersRulesSaveWithNoWarning(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
 	rows, err := w.Pool.Query(context.Background(), `SELECT name, (SELECT jsonb_agg(x) FROM jsonb_array_elements(CASE jsonb_typeof(warnings::jsonb) WHEN 'array' THEN warnings::jsonb END) x
-			WHERE x->>'code' IN ('write_after_decided', 'expect_unreachable'))::text
+			WHERE x->>'code' IN ('write_after_decided', 'expect_unreachable', 'row_idle'))::text
 		FROM (SELECT 'table ' || d.name AS name, v.warnings FROM decision_versions v JOIN decisions d ON d.id = v.decision_id
 		UNION ALL SELECT 'flow ' || f.name, v.warnings FROM flow_versions v JOIN flows f ON f.id = v.flow_id) s`)
 	if err != nil {

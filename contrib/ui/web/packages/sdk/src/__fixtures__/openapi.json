@@ -101,12 +101,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "approval_create": {
@@ -363,11 +358,7 @@
           "status": {
             "default": "open",
             "description": "open; used: the run it names committed, set by core alone; cancelled.",
-            "enum": [
-              "open",
-              "used",
-              "cancelled"
-            ],
+            "enum": ["open", "used", "cancelled"],
             "type": "string",
             "x-z0-strict": true
           },
@@ -388,12 +379,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "approval_request_create": {
@@ -478,11 +464,7 @@
           "status": {
             "default": "open",
             "description": "open; used: the run it names committed, set by core alone; cancelled.",
-            "enum": [
-              "open",
-              "used",
-              "cancelled"
-            ],
+            "enum": ["open", "used", "cancelled"],
             "type": "string",
             "x-z0-strict": true
           },
@@ -503,11 +485,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "operation",
-          "input",
-          "expires_at"
-        ],
+        "required": ["operation", "input", "expires_at"],
         "type": "object"
       },
       "approval_request_patch": {
@@ -652,11 +630,7 @@
           "status": {
             "default": "open",
             "description": "open; used: the run it names committed, set by core alone; cancelled.",
-            "enum": [
-              "open",
-              "used",
-              "cancelled"
-            ],
+            "enum": ["open", "used", "cancelled"],
             "type": "string",
             "x-z0-strict": true
           },
@@ -677,11 +651,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "operation",
-          "input",
-          "expires_at"
-        ],
+        "required": ["operation", "input", "expires_at"],
         "type": "object"
       },
       "customer": {
@@ -746,12 +716,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "customer_create": {
@@ -976,12 +941,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "decision_create": {
@@ -1250,12 +1210,6 @@
               "active_version_id": {
                 "type": "string"
               },
-              "changed_masks": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
               "flows": {
                 "anyOf": [
                   {
@@ -1315,24 +1269,69 @@
                 },
                 "type": "array"
               },
-              "lost_inputs": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
-              "lost_rows": {
-                "items": {
-                  "type": "string"
-                },
-                "type": "array"
-              },
               "scope": {
                 "const": "visible",
                 "type": "string"
               },
+              "touched": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "items": {
+                      "properties": {
+                        "actions": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "actor": {
+                          "type": "string"
+                        },
+                        "after": {
+                          "type": "string"
+                        },
+                        "before": {
+                          "type": "string"
+                        },
+                        "fields": {
+                          "items": {
+                            "type": "string"
+                          },
+                          "type": "array"
+                        },
+                        "kind": {
+                          "type": "string"
+                        },
+                        "owner": {
+                          "type": "boolean"
+                        },
+                        "who": {
+                          "enum": ["named", "others", "visitor", "no_actor"]
+                        }
+                      },
+                      "required": [
+                        "who",
+                        "owner",
+                        "kind",
+                        "actions",
+                        "before",
+                        "after",
+                        "fields"
+                      ],
+                      "type": "object"
+                    },
+                    "type": "array"
+                  }
+                ]
+              },
               "verdict": {
                 "type": "string"
+              },
+              "visitors": {
+                "type": "boolean"
               }
             },
             "readOnly": true,
@@ -1412,12 +1411,7 @@
             "x-z0-kind": "json"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "decision_version_create": {
@@ -1701,12 +1695,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "flow_create": {
@@ -2097,12 +2086,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "flow_run_create": {
@@ -2583,12 +2567,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "flow_scan_create": {
@@ -2885,12 +2864,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "flow_step_create": {
@@ -3028,12 +3002,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "node",
-          "try",
-          "decided_at",
-          "flow_run_id"
-        ],
+        "required": ["node", "try", "decided_at", "flow_run_id"],
         "type": "object"
       },
       "flow_step_patch": {
@@ -3259,12 +3228,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "node",
-          "try",
-          "decided_at",
-          "flow_run_id"
-        ],
+        "required": ["node", "try", "decided_at", "flow_run_id"],
         "type": "object"
       },
       "flow_task": {
@@ -3333,12 +3297,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "flow_task_create": {
@@ -3408,11 +3367,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "schedule_started_at",
-          "due_at",
-          "flow_id"
-        ],
+        "required": ["schedule_started_at", "due_at", "flow_id"],
         "type": "object"
       },
       "flow_task_patch": {
@@ -3502,11 +3457,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "schedule_started_at",
-          "due_at",
-          "flow_id"
-        ],
+        "required": ["schedule_started_at", "due_at", "flow_id"],
         "type": "object"
       },
       "flow_version": {
@@ -3581,12 +3532,7 @@
             "x-z0-kind": "json"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "flow_version_create": {
@@ -3881,12 +3827,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "flow_wait_create": {
@@ -4332,12 +4273,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "order_create": {
@@ -4726,12 +4662,7 @@
           },
           "status": {
             "description": "pending, claimed by a runner, delivered, or dead after too many claims.",
-            "enum": [
-              "pending",
-              "claimed",
-              "delivered",
-              "dead"
-            ],
+            "enum": ["pending", "claimed", "delivered", "dead"],
             "type": "string"
           },
           "updated_at": {
@@ -4751,12 +4682,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "outbox_message_create": {
@@ -4848,12 +4774,7 @@
           },
           "status": {
             "description": "pending, claimed by a runner, delivered, or dead after too many claims.",
-            "enum": [
-              "pending",
-              "claimed",
-              "delivered",
-              "dead"
-            ],
+            "enum": ["pending", "claimed", "delivered", "dead"],
             "type": "string"
           },
           "updated_at": {
@@ -5042,12 +4963,7 @@
           },
           "status": {
             "description": "pending, claimed by a runner, delivered, or dead after too many claims.",
-            "enum": [
-              "pending",
-              "claimed",
-              "delivered",
-              "dead"
-            ],
+            "enum": ["pending", "claimed", "delivered", "dead"],
             "type": "string"
           },
           "updated_at": {
@@ -5238,11 +5154,7 @@
                 "type": "string"
               }
             },
-            "required": [
-              "row",
-              "version_id",
-              "failed"
-            ],
+            "required": ["row", "version_id", "failed"],
             "type": "object"
           },
           "row": {
@@ -5260,11 +5172,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "status",
-          "title",
-          "code"
-        ],
+        "required": ["status", "title", "code"],
         "type": "object"
       },
       "product": {
@@ -5336,12 +5244,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "id",
-          "version",
-          "created_at",
-          "updated_at"
-        ],
+        "required": ["id", "version", "created_at", "updated_at"],
         "type": "object"
       },
       "product_create": {
@@ -5414,11 +5317,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "sku",
-          "title",
-          "price"
-        ],
+        "required": ["sku", "title", "price"],
         "type": "object"
       },
       "product_patch": {
@@ -5514,11 +5413,7 @@
             "type": "integer"
           }
         },
-        "required": [
-          "sku",
-          "title",
-          "price"
-        ],
+        "required": ["sku", "title", "price"],
         "type": "object"
       },
       "z0_condition": {
@@ -5654,12 +5549,7 @@
                     "maxProperties": 1,
                     "minProperties": 1,
                     "propertyNames": {
-                      "enum": [
-                        "set",
-                        "union",
-                        "intersection",
-                        "difference"
-                      ]
+                      "enum": ["set", "union", "intersection", "difference"]
                     },
                     "type": "object"
                   }
@@ -5711,12 +5601,7 @@
                     "maxProperties": 1,
                     "minProperties": 1,
                     "propertyNames": {
-                      "enum": [
-                        "set",
-                        "union",
-                        "intersection",
-                        "difference"
-                      ]
+                      "enum": ["set", "union", "intersection", "difference"]
                     },
                     "type": "object"
                   }
@@ -5738,11 +5623,7 @@
         "additionalProperties": false,
         "anyOf": [
           {
-            "required": [
-              "hit",
-              "outputs",
-              "rows"
-            ]
+            "required": ["hit", "outputs", "rows"]
           },
           {
             "maxProperties": 1,
@@ -5787,10 +5668,13 @@
                     },
                     "type": {
                       "enum": [
-                        "int",
+                        "bool",
+                        "date",
                         "decimal",
+                        "id",
+                        "int",
                         "string",
-                        "bool"
+                        "time"
                       ]
                     }
                   },
@@ -5917,11 +5801,7 @@
                       "items": {
                         "anyOf": [
                           {
-                            "enum": [
-                              "action_refused",
-                              "unique_conflict",
-                              "precondition_failed"
-                            ]
+                            "enum": ["action_refused", "unique_conflict", "precondition_failed"]
                           },
                           {
                             "$ref": "#/components/schemas/z0_flow_expect_row"
@@ -6048,24 +5928,14 @@
                       "additionalProperties": false,
                       "properties": {
                         "id": {
-                          "type": [
-                            "string",
-                            "number",
-                            "boolean",
-                            "object"
-                          ]
+                          "type": ["string", "number", "boolean", "object"]
                         }
                       },
                       "type": ["object", "null"]
                     },
                     "requestBody": {
                       "additionalProperties": {
-                        "type": [
-                          "string",
-                          "number",
-                          "boolean",
-                          "object"
-                        ]
+                        "type": ["string", "number", "boolean", "object"]
                       },
                       "type": ["object", "null"]
                     },
@@ -6089,12 +5959,7 @@
                     },
                     "parameters": {
                       "additionalProperties": {
-                        "type": [
-                          "string",
-                          "number",
-                          "boolean",
-                          "object"
-                        ]
+                        "type": ["string", "number", "boolean", "object"]
                       },
                       "description": "field: value, an equality filter on a Filter field of the listed resource; a value is a literal, a reference ($input.f, $steps.id.output) or a term",
                       "type": ["object", "null"]
@@ -6111,12 +5976,7 @@
                   "items": {
                     "anyOf": [
                       {
-                        "enum": [
-                          "action_refused",
-                          "unique_conflict",
-                          "precondition_failed",
-                          "wait_timeout"
-                        ]
+                        "enum": ["action_refused", "unique_conflict", "precondition_failed", "wait_timeout"]
                       },
                       {
                         "$ref": "#/components/schemas/z0_flow_expect_row"
@@ -6144,24 +6004,14 @@
                 },
                 "parameters": {
                   "additionalProperties": {
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean",
-                      "object"
-                    ]
+                    "type": ["string", "number", "boolean", "object"]
                   },
                   "description": "the path parameter id; of a list, its filters (field: value, an equality or a range on a Filter field) and sort, a Sort field or one with a - in front",
                   "type": ["object", "null"]
                 },
                 "requestBody": {
                   "additionalProperties": {
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean",
-                      "object"
-                    ]
+                    "type": ["string", "number", "boolean", "object"]
                   },
                   "description": "field: value, a value being a literal, a reference ($input.f, $steps.id.output), a term of the value grammar ({\"*\": [a, b]}), or {\"literal\": x}, x as written: any other object is a term",
                   "type": ["object", "null"]
@@ -6339,24 +6189,14 @@
                 "additionalProperties": false,
                 "properties": {
                   "id": {
-                    "type": [
-                      "string",
-                      "number",
-                      "boolean",
-                      "object"
-                    ]
+                    "type": ["string", "number", "boolean", "object"]
                   }
                 },
                 "type": ["object", "null"]
               },
               "requestBody": {
                 "additionalProperties": {
-                  "type": [
-                    "string",
-                    "number",
-                    "boolean",
-                    "object"
-                  ]
+                  "type": ["string", "number", "boolean", "object"]
                 },
                 "type": ["object", "null"]
               },
@@ -6371,11 +6211,7 @@
             "items": {
               "anyOf": [
                 {
-                  "enum": [
-                    "action_refused",
-                    "unique_conflict",
-                    "precondition_failed"
-                  ]
+                  "enum": ["action_refused", "unique_conflict", "precondition_failed"]
                 },
                 {
                   "$ref": "#/components/schemas/z0_flow_expect_row"
@@ -6403,24 +6239,14 @@
           },
           "parameters": {
             "additionalProperties": {
-              "type": [
-                "string",
-                "number",
-                "boolean",
-                "object"
-              ]
+              "type": ["string", "number", "boolean", "object"]
             },
             "description": "the path parameter id; of a list, its filters (field: value, an equality or a range on a Filter field) and sort, a Sort field or one with a - in front",
             "type": ["object", "null"]
           },
           "requestBody": {
             "additionalProperties": {
-              "type": [
-                "string",
-                "number",
-                "boolean",
-                "object"
-              ]
+              "type": ["string", "number", "boolean", "object"]
             },
             "description": "field: value, a value being a literal, a reference ($item.f, $input.f, $steps.id.output), a term of the value grammar, or {\"literal\": x}",
             "type": ["object", "null"]
@@ -6474,12 +6300,7 @@
           },
           "outputs": {
             "additionalProperties": {
-              "enum": [
-                "int",
-                "decimal",
-                "string",
-                "bool"
-              ]
+              "enum": ["int", "decimal", "string", "bool"]
             },
             "type": "object"
           },
@@ -6488,11 +6309,7 @@
             "type": "string"
           }
         },
-        "required": [
-          "revision",
-          "inputs",
-          "outputs"
-        ],
+        "required": ["revision", "inputs", "outputs"],
         "type": "object"
       },
       "z0_input_value": {
@@ -6600,15 +6417,86 @@
                     "type": "string"
                   }
                 },
-                "required": [
-                  "resource",
-                  "edge",
-                  "from"
-                ],
+                "required": ["resource", "edge", "from"],
                 "type": "object"
               }
             },
             "required": ["path"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/z0_input_value"
+                  }
+                ]
+              },
+              "maxItems": 1,
+              "minItems": 1,
+              "type": "array"
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": ["fold", "abs", "length", "trim"]
+            },
+            "type": "object"
+          },
+          {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/z0_input_value"
+                  }
+                ]
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "date",
+                "concat",
+                "max",
+                "min",
+                "round"
+              ]
+            },
+            "type": "object"
+          },
+          {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/z0_input_value"
+                  }
+                ]
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": ["split_part"]
+            },
             "type": "object"
           }
         ],
@@ -6625,6 +6513,16 @@
           },
           {
             "type": "boolean"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "flow": {
+                "type": "string"
+              }
+            },
+            "required": ["flow"],
+            "type": "object"
           },
           {
             "additionalProperties": false,
@@ -6702,11 +6600,7 @@
             "maxProperties": 1,
             "minProperties": 1,
             "propertyNames": {
-              "enum": [
-                "union",
-                "intersection",
-                "difference"
-              ]
+              "enum": ["union", "intersection", "difference"]
             },
             "type": "object"
           },
@@ -6718,6 +6612,81 @@
               }
             },
             "required": ["size"],
+            "type": "object"
+          },
+          {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/z0_value"
+                  }
+                ]
+              },
+              "maxItems": 1,
+              "minItems": 1,
+              "type": "array"
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": ["fold", "abs", "length", "trim"]
+            },
+            "type": "object"
+          },
+          {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/z0_value"
+                  }
+                ]
+              },
+              "maxItems": 2,
+              "minItems": 2,
+              "type": "array"
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": [
+                "date",
+                "concat",
+                "max",
+                "min",
+                "round"
+              ]
+            },
+            "type": "object"
+          },
+          {
+            "additionalProperties": {
+              "items": {
+                "anyOf": [
+                  {
+                    "type": "null"
+                  },
+                  {
+                    "$ref": "#/components/schemas/z0_value"
+                  }
+                ]
+              },
+              "maxItems": 3,
+              "minItems": 3,
+              "type": "array"
+            },
+            "maxProperties": 1,
+            "minProperties": 1,
+            "propertyNames": {
+              "enum": ["split_part"]
+            },
             "type": "object"
           }
         ]
@@ -6974,11 +6943,7 @@
             "in": "query",
             "name": "status",
             "schema": {
-              "enum": [
-                "open",
-                "used",
-                "cancelled"
-              ],
+              "enum": ["open", "used", "cancelled"],
               "type": "string"
             }
           },
@@ -6987,11 +6952,7 @@
             "in": "query",
             "name": "status_ne",
             "schema": {
-              "enum": [
-                "open",
-                "used",
-                "cancelled"
-              ],
+              "enum": ["open", "used", "cancelled"],
               "type": "string"
             }
           },
@@ -7002,11 +6963,7 @@
             "name": "status_in",
             "schema": {
               "items": {
-                "enum": [
-                  "open",
-                  "used",
-                  "cancelled"
-                ],
+                "enum": ["open", "used", "cancelled"],
                 "type": "string"
               },
               "maxItems": 200,
@@ -9175,11 +9132,7 @@
                               "const": "customers"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -9278,12 +9231,7 @@
                               "const": "customers"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9310,12 +9258,7 @@
                               "const": "customers"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9342,12 +9285,7 @@
                               "const": "customers"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9368,11 +9306,7 @@
                               "const": "orders"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -9471,12 +9405,7 @@
                               "const": "orders"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9503,12 +9432,7 @@
                               "const": "orders"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9535,12 +9459,7 @@
                               "const": "orders"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9567,12 +9486,7 @@
                               "const": "orders"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9599,12 +9513,7 @@
                               "const": "orders"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9631,12 +9540,7 @@
                               "const": "orders"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object",
                           "x-z0-high-impact": true
                         },
@@ -9703,11 +9607,7 @@
                               "const": "products"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -9806,12 +9706,7 @@
                               "const": "products"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9838,12 +9733,7 @@
                               "const": "products"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9870,12 +9760,7 @@
                               "const": "products"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -9902,11 +9787,7 @@
                               "const": "outbox_messages"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id"
-                          ],
+                          "required": ["resource", "op", "id"],
                           "type": "object"
                         },
                         {
@@ -9933,11 +9814,7 @@
                               "const": "outbox_messages"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id"
-                          ],
+                          "required": ["resource", "op", "id"],
                           "type": "object"
                         },
                         {
@@ -9958,11 +9835,7 @@
                               "const": "decisions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -10061,12 +9934,7 @@
                               "const": "decisions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10093,12 +9961,7 @@
                               "const": "decisions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10125,12 +9988,7 @@
                               "const": "decisions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10201,12 +10059,7 @@
                               "const": "decisions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "body"],
                           "type": "object"
                         },
                         {
@@ -10227,11 +10080,7 @@
                               "const": "decision_versions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -10258,12 +10107,7 @@
                               "const": "decision_versions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10290,12 +10134,7 @@
                               "const": "decision_versions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10316,11 +10155,7 @@
                               "const": "flows"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -10419,12 +10254,7 @@
                               "const": "flows"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10451,12 +10281,7 @@
                               "const": "flows"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10483,12 +10308,7 @@
                               "const": "flows"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10553,11 +10373,7 @@
                               "const": "flow_versions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -10584,12 +10400,7 @@
                               "const": "flow_versions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10616,12 +10427,7 @@
                               "const": "flow_versions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10643,12 +10449,7 @@
                               "const": "flow_versions"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "id", "body"],
                           "type": "object"
                         },
                         {
@@ -10669,11 +10470,7 @@
                               "const": "flow_runs"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -10772,12 +10569,7 @@
                               "const": "flow_runs"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10804,12 +10596,7 @@
                               "const": "flow_runs"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10836,12 +10623,7 @@
                               "const": "flow_runs"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10868,12 +10650,7 @@
                               "const": "flow_runs"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10900,12 +10677,7 @@
                               "const": "flow_runs"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10932,12 +10704,7 @@
                               "const": "flow_runs"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -10964,12 +10731,7 @@
                               "const": "flow_runs"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object",
                           "x-z0-high-impact": true
                         },
@@ -10997,12 +10759,7 @@
                               "const": "flow_runs"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object",
                           "x-z0-high-impact": true
                         },
@@ -11067,11 +10824,7 @@
                               "const": "flow_steps"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -11170,12 +10923,7 @@
                               "const": "flow_steps"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11202,12 +10950,7 @@
                               "const": "flow_steps"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11234,12 +10977,7 @@
                               "const": "flow_steps"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11260,11 +10998,7 @@
                               "const": "flow_waits"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -11363,12 +11097,7 @@
                               "const": "flow_waits"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11395,12 +11124,7 @@
                               "const": "flow_waits"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11427,12 +11151,7 @@
                               "const": "flow_waits"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11453,11 +11172,7 @@
                               "const": "flow_scans"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -11556,12 +11271,7 @@
                               "const": "flow_scans"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11588,12 +11298,7 @@
                               "const": "flow_scans"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11620,12 +11325,7 @@
                               "const": "flow_scans"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11646,11 +11346,7 @@
                               "const": "flow_tasks"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -11677,12 +11373,7 @@
                               "const": "flow_tasks"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11709,12 +11400,7 @@
                               "const": "flow_tasks"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11735,11 +11421,7 @@
                               "const": "approval_requests"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -11838,12 +11520,7 @@
                               "const": "approval_requests"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11870,12 +11547,7 @@
                               "const": "approval_requests"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11902,12 +11574,7 @@
                               "const": "approval_requests"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11934,12 +11601,7 @@
                               "const": "approval_requests"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -11960,11 +11622,7 @@
                               "const": "approvals"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "body"
-                          ],
+                          "required": ["resource", "op", "body"],
                           "type": "object"
                         },
                         {
@@ -11991,12 +11649,7 @@
                               "const": "approvals"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         },
                         {
@@ -12023,12 +11676,7 @@
                               "const": "approvals"
                             }
                           },
-                          "required": [
-                            "resource",
-                            "op",
-                            "id",
-                            "if_match"
-                          ],
+                          "required": ["resource", "op", "id", "if_match"],
                           "type": "object"
                         }
                       ]
@@ -12143,20 +11791,11 @@
                                           "type": "string"
                                         },
                                         "verdict": {
-                                          "enum": [
-                                            "allowed",
-                                            "denied",
-                                            "unknown"
-                                          ],
+                                          "enum": ["allowed", "denied", "unknown"],
                                           "type": "string"
                                         }
                                       },
-                                      "required": [
-                                        "phase",
-                                        "fields",
-                                        "reason",
-                                        "verdict"
-                                      ],
+                                      "required": ["phase", "fields", "reason", "verdict"],
                                       "type": "object"
                                     },
                                     "type": "array"
@@ -23670,20 +23309,11 @@
                             "type": "string"
                           },
                           "verdict": {
-                            "enum": [
-                              "allowed",
-                              "denied",
-                              "unknown"
-                            ],
+                            "enum": ["allowed", "denied", "unknown"],
                             "type": "string"
                           }
                         },
-                        "required": [
-                          "phase",
-                          "fields",
-                          "reason",
-                          "verdict"
-                        ],
+                        "required": ["phase", "fields", "reason", "verdict"],
                         "type": "object"
                       },
                       "type": "array"
@@ -29457,12 +29087,7 @@
             "in": "query",
             "name": "status",
             "schema": {
-              "enum": [
-                "pending",
-                "claimed",
-                "delivered",
-                "dead"
-              ],
+              "enum": ["pending", "claimed", "delivered", "dead"],
               "type": "string"
             }
           },
@@ -29471,12 +29096,7 @@
             "in": "query",
             "name": "status_ne",
             "schema": {
-              "enum": [
-                "pending",
-                "claimed",
-                "delivered",
-                "dead"
-              ],
+              "enum": ["pending", "claimed", "delivered", "dead"],
               "type": "string"
             }
           },
@@ -29487,12 +29107,7 @@
             "name": "status_in",
             "schema": {
               "items": {
-                "enum": [
-                  "pending",
-                  "claimed",
-                  "delivered",
-                  "dead"
-                ],
+                "enum": ["pending", "claimed", "delivered", "dead"],
                 "type": "string"
               },
               "maxItems": 200,

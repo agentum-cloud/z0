@@ -12,12 +12,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"slices"
 )
 
 // rule is an entry of the list that PutInForce takes: the whole table of a resource or, with extend, inputs and rows beside those in force.
 type rule struct {
 	Name, Resource string
 	Extend         bool
+	Replaces       []string // allow rows covered by the extension
 	Table          map[string]any
 }
 
@@ -73,6 +75,18 @@ func (o owner) put(r rule) error {
 			return err
 		}
 		table = now.Table
+		for _, key := range r.Replaces {
+			rows, _ := table["rows"].([]any)
+			i := slices.IndexFunc(rows, func(item any) bool {
+				row, _ := item.(map[string]any)
+				then, _ := row["then"].(map[string]any)
+				return row["key"] == key && then["effect"] == "allow"
+			})
+			if i < 0 {
+				return fmt.Errorf("no allow row %q to replace", key)
+			}
+			table["rows"] = slices.Delete(rows, i, i+1)
+		}
 		for _, part := range []string{"inputs", "rows"} {
 			old, _ := table[part].([]any)
 			more, _ := r.Table[part].([]any)
@@ -81,9 +95,17 @@ func (o owner) put(r rule) error {
 			}
 		}
 	}
-	var version struct{ ID string }
+	var version struct {
+		ID       string
+		Warnings []struct{ Code, Field string }
+	}
 	if _, err := o.ask("POST", "/decision_versions", map[string]any{"decision_id": its.ID, "reason": "The rules of the test", "table": table}, "", &version); err != nil {
 		return err
+	}
+	for _, w := range version.Warnings {
+		if w.Code == "row_idle" {
+			return fmt.Errorf("%s at %s", w.Code, w.Field)
+		}
 	}
 	etag, err := o.ask("GET", "/decisions/"+its.ID, nil, "", nil)
 	if err != nil {

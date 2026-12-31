@@ -175,9 +175,9 @@ Without one the document says only that the action is high impact and which fiel
 **A restore is no undo.** A delete takes the records with it that name this one by an edge with `Cascade()`, and a restore does not bring them back ([schema.md](schema.md)).
 The document names the lists of a record and not whether its records go with it, so where it names one the question says that they may.
 
-**A step that is somebody else's is said**, where the person looks for its button: "Not possible for you now. “Approve”: Only an owner approves." The words are the key of the row that refuses it, so name a deny row for who may, or for what has to be done.
+**A refused step is explained** where the person looks for its button. A deny row gives its name as the reason. Where no row allows the step, the page says "The rules do not let you approve this invoice now. If you need it, ask whoever runs the app."
 
-- It is said of an action that moves a field (`Sets`), when the record is in a state that takes it, and in the form of an edit beside that field. An action that no row allows is said only to whoever finds no other step here: it may be a flow's.
+- It is said of an action that moves a field (`Sets`), when the record is in a state that takes it, and in the form of an edit beside that field. The page says it even when another step is open or the person may approve other invoices.
 - **A step whose reason the person may not see is not said**, nor is one that what they give decides: there is no button then, and no word ([policy-reference.md](policy-reference.md#the-steps-that-somebody-else-takes)).
 
 **An action that was not done says why, and what to do next:**
@@ -188,7 +188,7 @@ The document names the lists of a record and not whether its records go with it,
 | the answer was lost, or came from something in between (503 `outcome_unknown`, no connection, a 502, a 408, any 4xx that is not z0's) | that nobody knows whether it was done, what the record is now, and "Try again", which sends the same request with the same `Idempotency-Key`: it is done once at most |
 | the same, of an action that the route of a module serves, which takes no key ([plugins.md](plugins.md)) | that nobody knows, what the record is now, and that it may be done twice when it is asked for again. No button sends it again |
 | other records name it (409 `referenced`) | that, with links to the lists they are in |
-| a rule refuses it (403) | that they may not, whom to ask, and the key of the row in words: `needs-two-approvals` is "Needs two approvals", so name a deny row for what the person must do. Where no row allows it, "No rule allows this". Whoever may read the rules has a link to the row, and where others can approve it, it says so |
+| a rule refuses it (403) | that they may not, whom to ask, and the key of the row in words: `needs-two-approvals` is "Needs two approvals", so name a deny row for what the person must do. Where no row allows a step, the reply names the step and the record as above. Whoever may read the rules has a link to the row, and where others can approve it, it says so |
 | a Hook refuses it (422) | the text of the Hook |
 | the session has ended, or is not enough (401) | that nothing was done, and the way to the login and back |
 | somebody else has signed in from another tab (401 `another_person`, [below](#the-pages)) | that nothing was done, and a button that loads the page again as the one who is signed in now |

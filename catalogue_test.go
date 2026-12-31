@@ -345,8 +345,8 @@ func TestTheMembersOfTheCatalogueAreSpelled(t *testing.T) {
 		has("a problem", p, "code status retry fix")
 	}
 	r := doc["resources"][0]
-	has("a resource", r, "name actions fields")
-	if acts := fmt.Sprint(r["actions"]); !strings.Contains(acts, "close") || !strings.Contains(acts, "read") {
+	has("a resource", r, "name actions fields rule")
+	if acts := fmt.Sprint(r["actions"]); !strings.Contains(acts, "close") || strings.Contains(acts, "read") || !strings.Contains(acts, "get") || !strings.Contains(acts, "list") {
 		t.Errorf("the actions a row may name: %v", r["actions"])
 	}
 	fields := map[string]map[string]any{}
@@ -532,11 +532,23 @@ func TestTheEntryLinksTheCompactCatalogue(t *testing.T) {
 
 // TestTheCatalogueOverMCPFitsTheAnswerLimit: open with no href, the catalogue link, then a resource's href: both answers are returned; the
 // whole page is still refused as too long; the instructions and the description of open name the link.
+type WideCatalogue struct{ Schema }
+
+func (WideCatalogue) Fields() (out []Field) {
+	for i := range 25 {
+		out = append(out, String(fmt.Sprintf("item_%d", i)).MaxLen(50))
+	}
+	return out
+}
+
 func TestTheCatalogueOverMCPFitsTheAnswerLimit(t *testing.T) {
 	t.Parallel()
-	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}, Purchase{}, Docket{}}))
+	ts := httptest.NewServer(handlerFor(t, []Interface{Order{}, Purchase{}, Docket{}, WideCatalogue{}}))
 	after(t, ts.Close)
 	cs := mcpSession(t, ts.URL+"/mcp")
+	if text, bad := tool(t, cs, "open", map[string]any{"href": "/catalogue.json?resource=wide_catalogue"}); bad || len(text) > 40000 || !strings.Contains(text, `"$old.item_24"`) || !strings.Contains(text, `"$request.approval_request"`) {
+		t.Errorf("wide catalogue: %d %.200s", len(text), text)
+	}
 	var entry struct {
 		Document struct {
 			Links struct {

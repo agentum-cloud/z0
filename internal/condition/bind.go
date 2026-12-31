@@ -322,6 +322,12 @@ func (w *walker) atom(n Node, ctx string) model.Cond {
 		return model.Cond{}
 	}
 	if isNil {
+		if bound && !w.check {
+			slot := n.Field[1:strings.LastIndexByte(n.Field, '.')]
+			if w.slots[slot].Skipped {
+				return model.CondTri(model.TriUnknown)
+			}
+		}
 		switch {
 		case bound:
 			return model.CondTri(tri((left == nil) == (n.Op == model.Eq)))

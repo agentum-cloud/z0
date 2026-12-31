@@ -18,7 +18,7 @@ import (
 
 // tableShape is read in the caller's transaction, through the same masked
 // getter as a manual start. The seed alone reads what it declared itself.
-func (c *catalogue) tableShape(ctx context.Context, id string, own bool) (s versionlife.Signature, permission, ok bool) {
+func (c *catalogue) tableShape(ctx context.Context, id string, own bool) (s versionlife.Signature, resource string, ok bool) {
 	read := func(resource, id string) (map[string]any, bool, error) {
 		if own {
 			return model.ReaderFrom(ctx).Get(resource, id)
@@ -36,7 +36,7 @@ func (c *catalogue) tableShape(ctx context.Context, id string, own bool) (s vers
 func (o Ops) WithTables(tx model.Tx) Ops {
 	c := *o.c
 	c.activating = true
-	c.lookup = func(id string) (versionlife.Signature, bool, bool) {
+	c.lookup = func(id string) (versionlife.Signature, string, bool) {
 		return shape(id, func(resource, key string) (map[string]any, bool, error) {
 			return tx.Get(resource, key)
 		})
@@ -44,24 +44,24 @@ func (o Ops) WithTables(tx model.Tx) Ops {
 	return Ops{&c}
 }
 
-func shape(id string, read func(string, string) (map[string]any, bool, error)) (s versionlife.Signature, permission, ok bool) {
+func shape(id string, read func(string, string) (map[string]any, bool, error)) (s versionlife.Signature, resource string, ok bool) {
 	table, found, err := read(model.ResDecision, id)
 	if err != nil || !found || !model.IsLive(table) {
-		return s, false, false
+		return s, "", false
 	}
 	if versionlife.Str(table, "resource") != "" {
-		return s, true, true
+		return s, versionlife.Str(table, "resource"), true
 	}
 	vid := versionlife.Str(table, "active_version_id")
 	if vid == "" {
-		return s, false, false
+		return s, "", false
 	}
 	ver, found, err := read(model.ResDecisionVersion, vid)
 	if err != nil || !found || ver["decision_id"] != id {
-		return s, false, false
+		return s, "", false
 	}
 	s = versionlife.SignatureOf(ver["table"])
-	return s, false, s.Revision != ""
+	return s, "", s.Revision != ""
 }
 
 func readShape(x any) (s versionlife.Signature, ok bool) {
@@ -91,7 +91,7 @@ func (v *checker) signature(at string, o map[string]any, out []condition.Field) 
 		}
 		sig = stored
 	} else {
-		s, permission, ok := v.c.lookup(id)
+		s, resource, ok := v.c.lookup(id)
 		if !ok {
 			v.fail(at+"/parameters/id", "unknown_decision", "allowed: the name of a decision table of the app")
 			return nil
@@ -103,6 +103,14 @@ func (v *checker) signature(at string, o map[string]any, out []condition.Field) 
 					v.fail(at+"/requestBody", faultSchema, "a permission table needs "+name)
 				}
 			}
+			action, text := b["action"].(string)
+			literal := text && !strings.HasPrefix(action, "$")
+			if wrapper, ok := b["action"].(map[string]any); ok {
+				action, literal = wrapper["literal"].(string)
+			}
+			if literal && !slices.Contains(v.c.res[resource].ActionVocab(), action) {
+				v.fail(at+"/requestBody/action", faultSchema, fmt.Sprintf("%q is no action of %s", action, resource))
+			}
 			if _, hasInputs := b["inputs"]; hasInputs {
 				v.fail(at+"/requestBody/inputs", faultSchema, "a permission table takes record_id and action")
 			}
@@ -110,7 +118,7 @@ func (v *checker) signature(at string, o map[string]any, out []condition.Field) 
 				v.fail(at+"/signature", faultSchema, "a signature needs a value table in force")
 			}
 			for _, name := range keys(paths) {
-				if !permission || paths[name] != "$response.body#/effect" {
+				if resource == "" || paths[name] != "$response.body#/effect" {
 					v.fail(at+"/outputs/"+model.PointerToken(name), faultSchema, "the table does not declare this result")
 				}
 			}

@@ -6,6 +6,7 @@ package decision
 import (
 	"context"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/agentum-cloud/z0/internal/model"
@@ -41,21 +42,27 @@ func TestRequirementsLeaveMembershipAndDerivedActionsOpen(t *testing.T) {
 
 func TestReplacementComparesMasksAndMembership(t *testing.T) {
 	t.Parallel()
-	row := func(key string, fields ...string) map[string]any {
-		then := map[string]any{}
-		if fields != nil {
-			then["fields"] = fields
+	before := gridPlan(t, `{"key":"same","then":{"effect":"allow","fields":["stage"]}}`)
+	after := gridPlan(t, `{"key":"same","then":{"effect":"allow","fields":["member"]}}`)
+	for _, p := range []*Plan{after, gridPlan(t, `{"key":"same","then":{"effect":"allow"}}`)} {
+		got := touched(before, p, []string{"stage", "member", "amount"})
+		want := []string{"stage", "member"}
+		if p != after {
+			want = []string{"member", "amount"}
 		}
-		return map[string]any{"key": key, "then": then}
+		if len(got) == 0 || got[0].Before != certainYes || got[0].After != certainYes || !slices.Equal(got[0].Fields, want) {
+			t.Fatal(got)
+		}
 	}
-	a, b := row("same", "name"), row("same", "name")
-	b["description"] = "new"
-	table := func(person string, rows ...any) map[string]any {
-		return map[string]any{"rows": rows, "inputs": []any{map[string]any{"name": "staff", "values": []string{person}}}}
+	input := func(name, word string) *Plan {
+		raw := strings.Replace(gridTable, `"rows"`, `"inputs":[{"name":"`+name+`","value":"`+word+`"}],"rows"`, 1)
+		p := PlanOf(gridApp(), "bill", []byte(raw+`{"key":"staff","when":{"field":"$input.`+name+`","eq":"a"},"then":{"effect":"allow"}}]}`))
+		if p.Closed != "" {
+			t.Fatal(p.Closed)
+		}
+		return p
 	}
-	out := map[string]any{}
-	lost(out, table("a", a, row("narrow"), row("gone", "name")), table("b", b, row("narrow", "name")))
-	if !slices.Equal(out["changed_masks"].([]string), []string{"narrow", "gone"}) || !slices.Equal(out["lost_inputs"].([]string), []string{"staff"}) {
-		t.Fatal(out)
+	if len(touched(input("list", "a"), input("list", "b"), nil)) == 0 || len(touched(input("list", "a"), input("renamed", "a"), nil)) != 0 {
+		t.Fatal("input expansion")
 	}
 }

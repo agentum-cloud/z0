@@ -139,7 +139,15 @@ func (j *Judge) spec() versionlife.Spec {
 			if len(t.Warnings) > 0 {
 				l := make([]any, len(t.Warnings))
 				for i, w := range t.Warnings {
-					l[i] = map[string]any{"code": w.Code, "field": w.Field, "detail": w.Detail}
+					item := map[string]any{"code": w.Code, "field": w.Field, "detail": w.Detail}
+					if w.By != nil {
+						keys := make([]any, len(w.By))
+						for i, key := range w.By {
+							keys[i] = key
+						}
+						item["by"] = keys
+					}
+					l[i] = item
 				}
 				ws = l
 			}

@@ -86,7 +86,11 @@ func OpenAPI(rs []model.Resource, opts ...Option) ([]byte, error) {
 			names := obj{"type": "array", "items": text}
 			dependency := obj{"type": "array", "items": obj{"type": "object", "properties": obj{"name": text, "operation": text, "before": text, "after": text, "phase": text, "id": text, "version_id": text, "older": obj{"type": "boolean"}}}}
 			schema["properties"].(obj)["_replacement"] = obj{"type": "object", "readOnly": true, "description": "On a single version read. Only visible dependencies are compared.", "required": []string{"scope"}, "properties": obj{
-				"scope": obj{"const": "visible", "type": "string"}, "verdict": text, "active_version_id": text, "lost_rows": names, "lost_inputs": names, "changed_masks": names, "handlers": obj{"type": "array", "items": obj{"type": "object", "properties": obj{"name": text, "operation": text, "before": text, "after": text}}}, "flows": obj{"anyOf": []obj{dependency, {"type": "null"}}},
+				"scope": obj{"const": "visible", "type": "string"}, "verdict": text, "active_version_id": text, "visitors": obj{"type": "boolean"},
+				"touched": obj{"anyOf": []obj{{"type": "null"}, {"type": "array", "items": obj{"type": "object", "required": []string{"who", "owner", "kind", "actions", "before", "after", "fields"}, "properties": obj{
+					"who": obj{"enum": []string{"named", "others", "visitor", "no_actor"}}, "actor": text, "owner": obj{"type": "boolean"}, "kind": text, "actions": names, "before": text, "after": text, "fields": names,
+				}}}}},
+				"handlers": obj{"type": "array", "items": obj{"type": "object", "properties": obj{"name": text, "operation": text, "before": text, "after": text}}}, "flows": obj{"anyOf": []obj{dependency, {"type": "null"}}},
 			}}
 		}
 		schemas[r.Name] = schema

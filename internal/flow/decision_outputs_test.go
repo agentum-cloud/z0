@@ -111,7 +111,7 @@ func TestDecisionSignature(t *testing.T) {
 		}
 		return row, true, nil
 	}
-	c.lookup = func(id string) (versionlife.Signature, bool, bool) { return c.tableShape(ctx, id, false) }
+	c.lookup = func(id string) (versionlife.Signature, string, bool) { return c.tableShape(ctx, id, false) }
 	const def = `{"steps":[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"d"},"outputs":{"amount":"$response.body#/outputs/cost"}}]}`
 	check := func(text, reason string) string {
 		t.Helper()
@@ -124,6 +124,10 @@ func TestDecisionSignature(t *testing.T) {
 	}
 	check(def, "unknown_decision")
 	pointer["resource"] = "payout"
+	const ask = `{"steps":[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"d"},"requestBody":{"action":"get","record_id":"$input.id"}}],"trigger":{"type":"payout.create"}}`
+	check(ask, "")
+	check(strings.Replace(ask, `"get"`, `"missing"`, 1), faultSchema)
+	check(strings.Replace(ask, `"get"`, `{"literal":"missing"}`, 1), faultSchema)
 	check(def, faultSchema)
 	check(`{"steps":[{"stepId":"loop","each":{"operationId":"list_payouts"},"steps":[{"stepId":"ask","operationId":"evaluate_decision","parameters":{"id":"d"},"outputs":{"price":"$response.body#/outputs/cost"}}]}]}`, faultSchema)
 	delete(pointer, "resource")

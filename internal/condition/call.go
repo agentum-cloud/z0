@@ -9,6 +9,8 @@
 package condition
 
 import (
+	"maps"
+	"slices"
 	"time"
 	_ "time/tzdata" // a zone means the same on every host
 	"unicode/utf8"
@@ -24,13 +26,25 @@ const (
 
 var emailKind = model.Types[model.Email].Name
 
-// sig is the types of the arguments and of the value of the function name: those of model.Call, and of fold and date.
+var localFunctions = map[string]struct {
+	in  []model.Type
+	out model.Type
+}{
+	FnFold: {[]model.Type{model.String}, model.String},
+	FnDate: {[]model.Type{model.Time, model.String}, model.Date},
+}
+
+func functions() []string {
+	names := slices.Sorted(maps.Keys(localFunctions))
+	for _, fn := range model.Functions() {
+		names = append(names, string(fn))
+	}
+	return names
+}
+
 func sig(name string) (in []model.Type, out model.Type, ok bool) {
-	switch name {
-	case FnFold:
-		return []model.Type{model.String}, model.String, true
-	case FnDate:
-		return []model.Type{model.Time, model.String}, model.Date, true
+	if s, found := localFunctions[name]; found {
+		return s.in, s.out, true
 	}
 	return model.Sig(model.Fn(name))
 }

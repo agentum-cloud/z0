@@ -1373,6 +1373,16 @@ var jsonBlock = regexp.MustCompile("(?s)```json\n(.*?)```")
 func TestTheGrammarsAcceptWhatTheCodeAccepts(t *testing.T) {
 	t.Parallel()
 	g := newGrammars(t)
+	g.check(t, "flow account", `{"field":"$actor.id","eq":{"flow":"reminder"}}`)
+	for _, kind := range model.DecisionParams() {
+		g.check(t, kind, `{"hit":"FIRST","inputs":[{"name":"arg","type":"`+kind+`"}],"outputs":[{"name":"n","type":"int"}],"rows":[]}`)
+	}
+	for _, name := range model.Functions() {
+		args, _, _ := model.Sig(name)
+		value, _ := json.Marshal(map[model.Fn][]int{name: make([]int, len(args))})
+		g.check(t, string(name), `{"field":"a","eq":`+string(value)+`}`)
+		g.check(t, string(name), `{"name":"arg","value":`+string(value)+`}`)
+	}
 	for _, op := range []string{"eq", "ne", "lt", "lte", "gt", "gte", "has", "lacks"} {
 		for _, v := range []string{`1`, `"x"`, `true`, `{"ref":"$actor.id"}`, `{"ref":"$steps.hold.id"}`, `{"now":"-72h"}`, `{"+":[1,{"*":[2,{"ref":"$input.n"}]}]}`} {
 			g.check(t, op, `{"field":"a","`+op+`":`+v+`}`)

@@ -187,8 +187,21 @@ A table is written and changed through the API like any record:
   An activation that needs another actor is a deny row on `activate` of `decision` that counts the votes of a cited request (see "Approvals" below).
 
 When reading a different version, check `_replacement` on its document. It compares the current table with the saved one.
-Review missing or changed rows, field masks and input lists. Check affected handlers and flows, including old versions still running.
+Check affected handlers and flows, including old versions still running. A `null` list or an `unknown` verdict means the check could not settle the question.
+
+`touched` lists the callers and actions for which a changed row may count. A change to an input counts where the row uses it.
+Changing the order or the keys alone changes no answer.
+
+- `who` is `named` (with the id in `actor`), `others` (all other ids), `visitor` or `no_actor` (a module acting by itself). `visitors` says whether the app takes visitors.
+- For each `owner` and `kind`, the `actions` listed have the same `before` and `after`. Each is `denied` (never), `allowed` (always) or `unknown` (it may be allowed). Even two `unknown` answers can mean a change, for example a limit lifted from 100 to 200.
+- The answer is about one question to the table. A change of state may ask two. `fields` lists the fields whose answers differ when asked one at a time.
+- `touched: null` means the comparison could not be made. This includes a hidden table or field, more than ten named ids, or a reference to `$actor.id` on the right.
+
 Its `scope` is always `visible`. A failed scan gives `flows: null`. A short list gives no assurance about hidden work. A ready-made rule also replaces the whole table.
+
+`GET /catalogue.json?resource=invoice` gives the vocabulary of a rule in `rule` beside the list filters in `fields`.
+Each entry gives a `name`, its `kind`, whether it can be `empty`, the comparisons in `cmps`, the closed values in `enum` where there are any, and any actions `refused` for that name.
+Use the names in `actions`. To read one record use `get`, to read a list use `list`.
 
 ### A ready-made rule
 
@@ -850,6 +863,9 @@ With that index the first way is saved too, for its `created_by` narrows then; i
 
 These are warnings only:
 
+- **`row_idle`** means removing this allow row leaves access unchanged. The warning gives its `field` in the table, a `detail` and the keys of the rows that refuse or already allow it in `by`.
+  Two identical rows give one warning. Where the check cannot tell, it stays silent. A dry run of `/batch` gives the warnings too.
+
 - **`null_unguarded`**: a field that can be empty, compared with anything but `eq null` or `ne null`, with nothing beside it that decides the empty case (`F ne null` in an `all` around it, `F eq null` in an `any`).
   - Such a field is an `Optional()` one with no `Default`, or a system column such as `created_via`.
   - It is warned in the `where` of a read (also a `$record.f` that can be empty) and in the `when` of a deny row. An allow row is never warned.
@@ -883,7 +899,7 @@ So any `$request.token` atom, whatever it tests, silences `person_not_direct`: i
 ### What is refused when the document is read
 
 **A flow** that is refused has every fault, up to 20, in the `errors` of its 422 `hook_refused`: the code, and the JSON Pointer of the member at fault.
-**A table** has no `errors` yet: its `detail` names the first fault, by the pointer of the row or the input, and counts the rest. Refused are:
+**A table** also gives `errors`. A fault in a reference in a row's `when` keeps its code and points to the operand at fault, for example `/table/rows/0/when/eq/ref`. The following faults prevent a save.
 
 - a document that is not JSON, or over 256 KiB, and a repeated member name;
 - two operators in one node, and an unknown member (`unknown_key`): `neq`, `nin`, `nor` (a `not` takes one condition), and `exists` (the node is gone);
@@ -1143,7 +1159,7 @@ A read that cites the request has the control once the votes allow it, and the c
 The hypermedia document of one record lists in `_refused` the actions that move a field of it, that its state takes, and that the table refuses this caller now. Each has:
 
 - `name`, and `sets`, the field it moves;
-- the `decision` and the `row` that the 403 of the same request names, so a client can say who may: `only-an-owner-approves`. The row is `default` where every row is false.
+- the `decision` and the `row` that the 403 of the same request names, so a client can explain a refusal such as `a-person-decides`. The row is `default` where no row allows the step and no deny row refuses it.
   It says what refuses the step, and not that nothing else would: where a deny row is true ("never your own request"), it is named also for a person whom no row allows to approve at all.
 
 <picture>
@@ -1154,7 +1170,7 @@ The hypermedia document of one record lists in `_refused` the actions that move 
     alt="A refusal names its rule. Bob&#39;s page of an invoice says: not possible for you now, Approve: Only an owner. He presses Read the rule, and its line is marked.">
 </picture>
 
-In the film Lan lets Bob read the rules, which a new application does not.
+The film shows a named deny row. Lan lets Bob read the rules, which a new application does not.
 
 **It grants nothing, and tells nothing new.** A step stands there only where what the caller may read settles which row refuses it. Whether it stands there says no more than they could compute.
 
@@ -1312,6 +1328,7 @@ A row can name these sources of a request. Every one of these atoms is judged on
 |---|---|
 | `$request.action` | the action, else the operation |
 | `$request.anonymous` | whether the request is a visitor's |
+| `$request.approval_request` | the id of the approval request cited, or NULL |
 | `$request.kind` | `person`, `agent`, `service` or `unknown`; never NULL |
 | `$request.at` | the instant |
 | `$request.writers` | the writers of the record ("Separation of duties") |
