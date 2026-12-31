@@ -59,7 +59,7 @@ func TestTheCataloguePageRefusesAnotherParameter(t *testing.T) {
 	}
 }
 
-// A resource that is named keeps its own rows, in the full page and in the compact one.
+// A resource that is named keeps its own rows, in the full page and in the compact one, and is what the other views answer of.
 func TestTheCataloguePageKeepsTheRowsOfOneResource(t *testing.T) {
 	t.Parallel()
 	rs := []model.Resource{{Name: "note", Plural: "notes"}, {Name: "task", Plural: "tasks"}}
@@ -73,6 +73,14 @@ func TestTheCataloguePageKeepsTheRowsOfOneResource(t *testing.T) {
 		}
 		if err := json.Unmarshal(w.Body.Bytes(), &doc); err != nil || w.Code != 200 || len(doc.Operations) != want || len(doc.Resources) != want || doc.Resources[want-1].Name != "task" {
 			t.Errorf("%q: %d %v %s", query, w.Code, err, w.Body)
+		}
+	}
+	said := func(view string) func(string) any { return func(of string) any { return view + " of " + of } }
+	views := CataloguePage(rs, []string{}, nil, nil, said("templates"), said("rule"), "")
+	for _, view := range []string{"templates", "rule"} {
+		w := httptest.NewRecorder()
+		if views(w, httptest.NewRequest("GET", "/catalogue.json?resource=task&view="+view, nil)); w.Body.String() != `"`+view+` of task"` {
+			t.Errorf("view=%s: %d %s", view, w.Code, w.Body)
 		}
 	}
 	for _, twice := range []string{"?resource=task&resource=task", "?resource=task&resource=task&x=1"} {
