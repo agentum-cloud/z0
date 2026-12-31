@@ -103,8 +103,8 @@ func Begins(field, value string) ResourceOption {
 	}
 }
 
-// Called gives a resource the words people have for it, in place of those of its name: the title of its list, in the menu too ("Who may join"), and one record
-// of it in a sentence, with no capital ("app": the button is "New app").
+// Called gives a resource the words people have for it, in place of those of its name: the title of its list, in the menu too ("Teams"), and one record
+// of it in a sentence, with no capital ("team": the button is "New team").
 func Called(list, one string) ResourceOption {
 	return func(r *shownResource) { r.called = &[2]string{list, one} }
 }

@@ -33,7 +33,7 @@ func main() {
 		ui.Resource("user", ui.Icon("users"), ui.Columns("email", "created_at")),
 		ui.Resource("invitation", ui.Icon("mail-plus"), ui.CreateWords("Send the invitation", "{name} is invited. The mail is on its way.")),
 		// what people sign in through: this application's own screens are the one called as it is
-		ui.Resource("oauth_client", ui.Called("Who may join", "app"), ui.Icon("door-open"), ui.Columns("name", "signup_mode"), ui.Begins("signup_mode", "invitation_only"),
+		ui.Resource("oauth_client", ui.Icon("app-window"), ui.Columns("name", "signup_mode"), ui.Begins("signup_mode", "invitation_only"),
 			ui.Begins("allowed_scopes", "openid"), ui.Groups(ui.Group("The app", "name", "signup_mode", "redirect_uris"), ui.Folded("For whoever builds the app",
 				"allowed_scopes", "kind_ceiling", "client_id", "token_endpoint_auth_method", "pkce_required", "trusted", "source", "resource", "actor_id",
 				"id_token_alg", "post_logout_redirect_uris", "backchannel_logout_uri", "backchannel_logout_session_required")))))

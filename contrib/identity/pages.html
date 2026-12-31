@@ -114,7 +114,7 @@
 {{range .Clients}}<details><summary><bdi>{{.Name}}</bdi> · Public client <code>{{.ID}}</code></summary>
 {{template "commands" .}}</details>
 {{else}}{{if not (or .CIMD .DCR)}}{{if .ClientsShut}}<p>You cannot view setup instructions. Ask an owner for help connecting your assistant.</p>{{else if not .NewClient}}<p>No setup instructions are available for this account. Ask an owner.</p>{{end}}{{end}}{{end}}
-{{if and .NewClient home}}<p><a href="{{home}}/oauth_clients/new">New app</a> · Choose “An assistant” and add the callback for your tool.</p>{{else if .NewClient}}<p>Use New app and choose “An assistant”.</p>{{end}}
+{{if and .NewClient home}}<p><a href="{{home}}/oauth_clients/new">New OAuth client</a> · Choose “An assistant” and add the callback for your tool.</p>{{else if .NewClient}}<p>Use New OAuth client and choose “An assistant”.</p>{{end}}
 {{end}}
 <h2>Connected apps</h2><p>These are the scopes you granted. Each token may have fewer. The rules check each request and can treat assistants differently from you.</p>{{if .AppsUnavailable}}<p id="apps_unavailable" class="note">Connected apps could not be loaded. Try again later.</p>{{else if .AppsShut}}<p id="apps_shut" class="muted">The rules of {{app}} do not show you these now.</p>{{else if .MoreApps}}<p id="more_apps" class="note">Only your most recent connections are shown. Older connections may still have access.</p>{{else if not .Apps}}<p id="no_apps" class="muted">No connected apps are visible to you.</p>{{end}}<ul id="apps" class="rows" role="list">
 {{range .Apps}}<li><div>{{if .Name}}<b><bdi>{{.Name}}</bdi></b>{{else}}<b>Application name unavailable</b>{{end}}{{if .Unknown}} <span class="muted">(nobody has checked who made it)</span>{{end}}

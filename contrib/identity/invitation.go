@@ -140,7 +140,7 @@ func (i Invitation) Hook() z0.Hook {
 							return err
 						}
 					}
-					return z0.FieldError{Field: "/email", Code: "nobody_may_join", Detail: "Nobody can join at the moment, not even by invitation: “Who may join” is closed. An owner chooses “Invitation only” there first. Nothing was sent."}
+					return z0.FieldError{Field: "/email", Code: "nobody_may_join", Detail: "Nobody can join at the moment, not even by invitation: “Who may join” is closed in the OAuth client of this app. An owner chooses “Invitation only” there first. Nothing was sent."}
 				}
 			}
 			ttl := i.ttl

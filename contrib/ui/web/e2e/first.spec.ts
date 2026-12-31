@@ -23,7 +23,7 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await expect(menu(page).getByRole('link', { name: 'Invoices not open yet' })).toBeVisible()
   await expect(main(page)).toContainText('Nobody may use them yet, not even you. Choose who may do what.')
   await expect(main(page).getByRole('link', { name: 'New invoice' })).toHaveCount(0)
-  await expect(menu(page).getByRole('list', { name: 'People' }).getByRole('link')).toHaveText(['Users', 'Invitations', 'Who may join'])
+  await expect(menu(page).getByRole('list', { name: 'People' }).getByRole('link')).toHaveText(['Users', 'Invitations', 'OAuth clients'])
   await chooseFirst(page)
   await expect(menu(page).getByRole('link', { name: 'Invoices', exact: true })).toBeVisible()
   await firstInvoice(page, 'Florist')
@@ -141,9 +141,9 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
 
   await page.setViewportSize({ width: 1280, height: 720 })
   // the shop opens to customers by a choice on the screen, and one of them comes in by the code of her mail
-  await menu(page).getByRole('list', { name: 'People' }).getByRole('link', { name: 'Who may join' }).click()
+  await menu(page).getByRole('list', { name: 'People' }).getByRole('link', { name: 'OAuth clients' }).click()
   await expect(main(page).getByRole('row', { name: /Shop/ })).toContainText('Invitation only')
-  await main(page).getByRole('link', { name: 'New app' }).first().click()
+  await main(page).getByRole('link', { name: 'New OAuth client' }).first().click()
   await expect(page.getByRole('radio', { name: 'Invitation only' })).toBeChecked()
   await expect(main(page)).toContainText('Open: everybody, with an address of mail that they can read.')
   await expect(field(page, 'Kind ceiling')).toBeHidden()
@@ -160,9 +160,9 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await send(page, 'Create')
   await expect(page.getByRole('heading', { level: 1, name: 'Phone' })).toBeVisible()
   // the owner makes the client of an AI (docs/mcp.md): its page shows the id, and the AI that asks by it is let in
-  await menu(page).getByRole('link', { name: 'Who may join' }).click()
+  await menu(page).getByRole('link', { name: 'OAuth clients' }).click()
   await expect(main(page).getByRole('row', { name: /An AI on this device/ })).toHaveCount(0)
-  await main(page).getByRole('link', { name: 'New app' }).first().click()
+  await main(page).getByRole('link', { name: 'New OAuth client' }).first().click()
   const hintsPath = '/app/api/_scope_descriptions'
   let hintReads = 0
   page.on('request', (r) => { if (new URL(r.url()).pathname === hintsPath) hintReads++ })
@@ -287,7 +287,7 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await expect(main(page)).toContainText('You do not have access to the activity report.')
   // while nobody can join nobody is invited, and the page says where that is chosen
   const joins = async (mode: 'Closed' | 'Open') => {
-    await menu(page).getByRole('link', { name: 'Who may join' }).click()
+    await menu(page).getByRole('link', { name: 'OAuth clients' }).click()
     await main(page).getByRole('link', { name: 'Shop', exact: true }).click()
     await main(page).getByRole('link', { name: 'Edit' }).click()
     await expect(main(page)).toContainText('Not given: nobody new either.')
@@ -301,7 +301,7 @@ test('the owner signs in by the code of the inbox, chooses who may use the invoi
   await page.goto('/app/invitations/new')
   await field(page, 'Email').fill(`hana.${owner}`)
   await send(page, 'Send the invitation')
-  await expect(main(page)).toContainText('Nobody can join at the moment, not even by invitation: “Who may join” is closed. An owner chooses “Invitation only” there first. Nothing was sent.')
+  await expect(main(page)).toContainText('Nobody can join at the moment, not even by invitation: “Who may join” is closed in the OAuth client of this app. An owner chooses “Invitation only” there first. Nothing was sent.')
   await expect(page.getByText('is on its way')).toHaveCount(0)
   await field(page, 'Email').fill('')
   // the choice of a rule speaks of no list that is of the sign-in

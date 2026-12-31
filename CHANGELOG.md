@@ -2,6 +2,17 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## v0.14.1 - 2026-12-31
+
+### Changed
+
+- An application of `z0 init` calls the list of its sign-in clients **OAuth clients**, and its button **New OAuth client**, where they said "Who may join" and "New app". "Who may join" is the field of a client, and says who may make an account through it.
+  In an application you have, take `ui.Called("Who may join", "app")` out of `main.go`. Nothing else changes, and the addresses stay.
+
+### Fixed
+
+- z0 UI: somebody who was invited before anything is open to them reads "Nothing is shared with you yet" again. They landed on an empty list of sign-in clients that their menu does not have.
+
 ## v0.14.0 - 2026-12-31
 
 ### Breaking

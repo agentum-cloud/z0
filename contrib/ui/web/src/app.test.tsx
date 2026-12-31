@@ -94,6 +94,10 @@ describe('App', () => {
     cleanup()
     open('/app', service, { ...config, menus: [], resources: { order: { ...golden.resources.purchase_order, link: { path: '/orders', label: 'Orders', one: 'order' }, hidden: true } } })
     expect(window.location.pathname).toBe('/app/orders') // left out of the menu is still shared with them
+    cleanup()
+    const clients = { path: '/oauth_clients', label: 'OAuth clients', one: 'OAuth client' }
+    open('/app', service, { ...config, menus: [], lists: [clients], resources: { oauth_client: { ...golden.resources.purchase_order, link: clients } } })
+    expect(title()).toBe('Nothing is shared with you yet') // the server keeps it out of their menu: it is for whoever runs the application
   })
 
   it('calls a list that is left out of the menu, and a record of it, as the application does', async () => {

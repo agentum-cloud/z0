@@ -51,7 +51,7 @@ u, err := ui.New(schema.All, ui.WithSession(id.Session()),
 | `ui.Groups(ui.Group(label, members...)...)` | the sections of the record, which are those of its form. What is in none stands in the last, "Other": a field that you add later is seen without a change here | one section |
 | `ui.Folded(label, fields...)`, in `ui.Groups` in place of a `ui.Group` | a section that a form shows closed, for what most people leave as it is. It is open as soon as something in it is wrong, was typed before or was changed by somebody else | every section is open |
 | `ui.Begins(field, value)` | what the form of a new record holds in the field at first: the person sees it, may change it, and sends it. The API knows nothing of it | the `Default` of the schema, or nothing |
-| `ui.Called(list, one)` | the words people have for a resource, where those of its schema are not yours to change: the title of its list, in the menu and of its rule too, and one record of it ("New app") | those of the schema |
+| `ui.Called(list, one)` | the words people have for a resource, where those of its schema are not yours to change: the title of its list, in the menu and of its rule too, and one record of it ("New team") | those of the schema |
 | `ui.CreateWords(button, done)` | the button that makes one, and what is said once it is there, with `{name}` where the record is named: "Send the invitation", "{name} is invited. The mail is on its way." | "Create", and "… is created" |
 | `ui.InEveryMenu(names...)` | what of the group "System" stands in the menu of whoever may list it. [More](#who-has-the-group-system) | the group is for those who may read the rules |
 | `ui.Hidden()` | no entry in the menu, for what is read on the page of another record, such as the lines of an order | an entry |
@@ -269,7 +269,7 @@ No line of a rule can [hide what was deleted](policy-reference.md#what-a-policy-
 
 **Whoever may write the list lets people in**, and themselves first. So a list is offered only where the rule in force of that list says plainly that nobody but an owner may make a record of it, change it, bring it back or take an action with it.
 
-- What the module that brings whoever signs in declares is no list, though a record of it may name them, as an app under "Who may join" does: the page does not speak of it. So a module that has both the people and their teams has no list here.
+- What the module that brings whoever signs in declares is no list, though a record of it may name them, as an OAuth client does: the page does not speak of it. So a module that has both the people and their teams has no list here.
 - A list whose rule lets others write it is not offered, nor one that has no rule in force. Where a line depends on something else (a person by name, a flow, a module, another count) the page cannot tell, says so, and does not offer it either.
 - An AI that works for an owner may write such a list, for it may do what its owner may. The page says that too.
 - The rule of the list may change afterwards. So the page of a version that is not in force yet says who may write each list it leans on, counted or read by its ids, whoever wrote the version, and the page of a new rule for the list says which rules lean on it when the rule lets others write it.

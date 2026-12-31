@@ -514,7 +514,7 @@ func TestAnOwnerLetsAnAgentIn(t *testing.T) {
 	}
 	r.sql(t, `UPDATE token SET auth_time=now()-interval '6 minutes' WHERE kind='browser'`)
 	body := b.open(t, "/account").body
-	for _, want := range []string{"New app", "Connect an assistant", "http://localhost/mcp", "codex mcp add", client, "all sessions", "approval_requests", "flow_runs"} {
+	for _, want := range []string{"New OAuth client", "Connect an assistant", "http://localhost/mcp", "codex mcp add", client, "all sessions", "approval_requests", "flow_runs"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("account missing %s", want)
 		}

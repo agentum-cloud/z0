@@ -101,10 +101,10 @@ function NoPage({ icon, title, hint }: { icon: LucideIcon; title: string; hint: 
   )
 }
 
-/** The first page: the first list of the person's menu, the application's own before the system's, or one the menu does not have when it has none. With no list to open it says why, and what to do. */
+/** The first page: the first list of the person's menu, the application's own before the system's, or one that the application hides from its menu when it has none. What the server leaves out of a person's menu (`lists`) is no first page. With no list to open it says why, and what to do. */
 function Home({ config, menus }: { config: UIConfig; menus: readonly MenuConfig[] }) {
   const prefix = use(PrefixContext)
-  const first = (menus.find((menu) => !menu.system) ?? menus[0])?.links[0] ?? Object.values(config.resources)[0]?.link
+  const first = (menus.find((menu) => !menu.system) ?? menus[0])?.links[0] ?? Object.values(config.resources).find(({ link }) => !config.lists?.some(({ path }) => path === link.path))?.link
   const href = first === undefined ? undefined : toHref(prefix, first.path)
   useEffect(() => {
     if (href !== undefined) navigate(href, { replace: true })

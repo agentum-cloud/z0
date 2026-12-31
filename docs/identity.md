@@ -1312,7 +1312,7 @@ A first sign-in never makes an account by itself: a token of another provider th
 - **A registered client** (RFC 7591) has none, whatever its body says (the member is not read), and so has a client known by a metadata document (it has no row). Both doors refuse them.
   An admin's patch to `invitation_only` or `open` is the only way to admit a registered client.
 
-**In an application of `z0 init`** an owner chooses it on the screen: under "People", "Who may join", where the client `web` has the name of the application.
+**In an application of `z0 init`** an owner chooses it on the screen: under "People", "OAuth clients", where the client `web` has the name of the application, by "Who may join".
 The first table of `oauth_client` lets a signed-in person find public PKCE assistants made by an owner or the deployment. They see the name, public ID, return addresses and available scopes.
 Self-registered, trusted and machine clients stay out. Existing installations get this change as a draft. Review who may create clients before adopting it.
 
@@ -1324,9 +1324,9 @@ It lets an owner read the clients (`owners-read-clients`) and, in person:
 
 What goes past that, and a secret, is for a row of yours, in the table. An application that runs already has the new table as a draft.
 
-**A second app, from "New app" to the first sign-in.** Lan's shop has an app for whoever delivers, made by somebody else:
+**A second app, from "New OAuth client" to the first sign-in.** Lan's shop has an app for whoever delivers, made by somebody else:
 
-1. Under "Who may join" she presses "New app", and signs in again if she did so more than five minutes ago.
+1. Under "OAuth clients" she presses "New OAuth client", and signs in again if she did so more than five minutes ago.
 2. She writes its name, "Delivery". "Invitation only" is chosen.
 3. Under "Addresses" she writes what the builder of the app gave her, `["https://delivery.example.com/callback"]`, and presses "Create".
 4. The page that opens has the "Client id". She sends it to the builder: it is no secret.
@@ -1816,7 +1816,7 @@ An admin's row sets them through the API (the command `z0identity client add|set
 A public client (no secret) is never stored with PKCE off.
 
 On your account, [connect an assistant](mcp.md#an-ai-that-operates-an-application) with the public id of a visible client.
-In **New app**, **An assistant** proposes a public agent with PKCE, consent and closed signup. Add only the callbacks your desktop tools use.
+In **New OAuth client**, **An assistant** proposes a public agent with PKCE, consent and closed signup. Add only the callbacks your desktop tools use.
 Codex and OpenCode v2 share the 127.0.0.1 callback. Claude Code uses localhost. An existing matching callback can specify another port.
 Use a separate client for a web connector. Keep sign-in addresses separate from logout addresses.
 

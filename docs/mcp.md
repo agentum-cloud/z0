@@ -95,7 +95,7 @@ An inactive draft needs a separate request. Save only the requested version and 
 No other credential, no code change. Return to code only on request. After deployment, open the entry again to learn what changed.
 
 1. Open your account in the intended environment. Check the application name and address. Use a client your administrator approved.
-   An administrator can start with **New app**, choose the assistant option and select scopes. Keep it public with PKCE, closed, kind `agent`.
+   An administrator can start with **New OAuth client**, choose the assistant option and select scopes. Keep it public with PKCE, closed, kind `agent`.
    For a draft choose only `decisions` and `decision_versions` or `flows` and `flow_versions`, each with `:list`, `:read` and `:create`.
    Evaluation, `flow_versions:requirements` and business operations are separate. Leave out voting and activation.
 2. Open **AI assistants** on the account page. Check that the configured MCP address includes the intended prefix.

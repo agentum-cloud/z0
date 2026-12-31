@@ -3,12 +3,12 @@ module github.com/agentum-cloud/z0/examples/erp
 go 1.27.5
 
 require (
-	github.com/agentum-cloud/z0 v0.14.0
-	github.com/agentum-cloud/z0/contrib/audit v0.14.0
-	github.com/agentum-cloud/z0/contrib/identity v0.14.0
-	github.com/agentum-cloud/z0/contrib/mail v0.14.0
-	github.com/agentum-cloud/z0/contrib/settings v0.14.0
-	github.com/agentum-cloud/z0/contrib/ui v0.14.0
+	github.com/agentum-cloud/z0 v0.14.1
+	github.com/agentum-cloud/z0/contrib/audit v0.14.1
+	github.com/agentum-cloud/z0/contrib/identity v0.14.1
+	github.com/agentum-cloud/z0/contrib/mail v0.14.1
+	github.com/agentum-cloud/z0/contrib/settings v0.14.1
+	github.com/agentum-cloud/z0/contrib/ui v0.14.1
 	github.com/jackc/pgx/v5 v5.13.0
 )
 
