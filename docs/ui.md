@@ -216,8 +216,11 @@ The permission tables of the application are "Rules", in the group "System" of t
 First stand those with a version that waits to be put in force, then those of the application's own resources, which its menu has outside "System", then "The rest of the app".
 
 **A rule is read as sentences.** Its page says when it refuses, then what needs somebody's yes, then when it allows, and that everything else is refused.
-What needs a yes is each line that refuses and reads the [request for an approval](policy-reference.md#approvals) that a write cites, whoever wrote it and in whatever shape. The order of the rows in a table does not matter, because a refusal wins.
-A row is its key in words and what its conditions say: "Somebody asks to approve a quote whose discount is above 10, until it has 1 vote". A name, an address or an id that begins a sentence keeps its letters: "bob@example.com asks to approve a quote".
+
+What needs a yes is each line that refuses until enough others have approved the [request](policy-reference.md#approvals) that a write cites, whoever wrote it and in whatever shape. One that no yes can lift, as "refused after a no", stands with the others that refuse.
+
+The order of the rows in a table does not matter, because a refusal wins.
+A row is its key in words and what its conditions say: "Somebody asks to approve a quote whose discount is above 10, until 1 other person has said yes". A name, an address or an id that begins a sentence keeps its letters: "bob@example.com asks to approve a quote".
 
 - **A count** of the records of who asks says what they are: "a person who is one of the staff members", with the field that names them in a line below. One of the records of the record says what it has: "with no quote line of its own".
   What else an input is stands once on the page, under the first line that calls it by its name: "votes: approvals by people who neither asked for it nor wrote the quote". Under the lines it says what becomes of one that cannot be answered.
@@ -303,7 +306,8 @@ Choose a line. Under its name and its sentence stands what makes it up:
 - **Which fields**, of a line that allows: every field, or only those that are chosen. By that line nobody sees or changes a field that is left out.
 - **When**: its conditions, one under the other. A line that says nobody is for everybody who signs in, and says so.
 - **"Copy this line"** makes a second one behind it, with a key of its own. **"Take this line away"** asks nothing: "Undo" brings it back.
-- A line that lets somebody take a step on a record, where the page finds no line that lets them see it, says so and has **"Let them see it too"**.
+- A line that lets somebody take a step on a record, where the page finds no line that lets them see it, says so and has **"Let them see it too"**. The line that this makes is of the same people and the same records: of a step on what they wrote, those that they made.
+  Where a part of the step's line cannot be said of a record that is only opened, the page makes none and says that.
 
 **"Add a line" asks five questions.** What the line says so far stands at the top, in the words that it will have in the rule. An answer may wait: the line then says what is open, and nothing is saved before it is said.
 
@@ -312,16 +316,24 @@ Choose a line. Under its name and its sentence stands what makes it up:
 3. **What?** The actions. Seeing is chosen with a step, for they have to see the record to take it.
 4. **Which records?** All, those that they made, those in a state, or others, which you say in the box of the conditions. A state that a step itself changes is the one before the step.
    "Not what they wrote themselves" is chosen with a step, where the resource keeps its [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record). Whoever may change an amount and then approve it has no limit.
-5. **Up to how much?** Empty is no limit. Of a refusal and of a yes it asks above how much.
+5. **Up to how much?** Empty is no limit. Of a refusal and of a yes it asks above how much. Where a record may have no such number the page asks about that too: it is not among those that they may, and it is among those that are refused or need a yes, unless you say otherwise.
+   A number that the step itself is given, as the credit of a grant, is compared as it will be.
 
 What is made is one line, or two where the grammar takes two: who wrote a record is known of a step and not of whoever opens it, so a step "not of their own" stands beside the line that lets them see it.
+"Anything" is then anything with what they did not write, and beside it to see and to make.
+
+A line that you give no name is called after what it says: "Bob: approve up to 100", "Above 500 somebody else says yes". The name does not follow a later change, and the page says where it still says the old number.
 
 **"Only with somebody's yes"** makes a line that refuses until enough others have said yes. It lets nobody in by itself: another line has to allow the step, and the page says where it finds none.
+Of people that the line names, by name, by a list or as owners, it offers to make that line.
 
-- You say how many have to say yes. Of whoever asked none ever counts, nor of their AI. Of whoever wrote the record and of an AI none counts unless you say so.
+- You say how many have to say yes. Of whoever asked none ever counts, nor of their AI. Of whoever wrote the record and of an AI none counts unless you say so. A no does not hold it back: what counts is the number of yeses.
 - The yes may be of the people in a list alone. The page of the record then does not offer to ask for it, for [the app does not tell](policy-reference.md#what-waits-for-the-approval-of-others-is-said) who is in the list. An AI or a program can ask.
-- **Who may ask, and who may say yes, is said by two other rules**, of `approval_request` and of `approval`. At first they let the owners alone. Under the line you choose who else, and the page makes the lines ready in the drafts of those rules, for this one action:
-  who asks sees and takes back what they asked for, and who says yes sees what is asked for and takes back what they said. Nothing is changed there by itself. You read the line, save it and put it in force on the page of that rule.
+- **Who may ask, and who may say yes, is said by two other rules**, of `approval_request` and of `approval`. At first they let the owners alone. Under the line you choose who else, and the page makes the lines ready in the drafts of those rules, for this one action.
+  - Who asks sees what they asked for and what was said to it, a no and its reason too, and takes it back.
+  - Who says yes sees what is asked for, and takes back what they said.
+  - Nothing is changed there by itself. You read the lines, save them and put them in force on the page of each rule.
+  - Each of the pages says what is changed in this tab and not saved yet, and leads to it. What you had changed there before stays, and the page says that it is there too.
 - The page of a version says it again while owners alone may ask or say yes.
 
 An action that the rule names in another place, as under a `not` or in a group, stands among the conditions and has no button.

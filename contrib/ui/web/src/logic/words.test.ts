@@ -171,12 +171,16 @@ describe('a row of a permission', () => {
   it('has a heading of its own for a line that waits for the yes of others, and finds one as the service does: by what it reads, in whatever shape', () => {
     const waiting = documents.flatMap(({ file, value }) => tablesIn(value, file)).flatMap(({ name, resource, table }) => (resource === undefined ? [] : tableWords(table, resource, terms(resource)).rows.filter((line) => headOf(line) === 'yes').map(({ key }) => `${name.replace(/^.*\//, '').replace(/ .*/, '')} ${key}`)))
     for (const key of ['decisions.json a-person-confirms', 'ops.json discount-over-20', 'ops.json discount-over-10', 'ops.json legal-review', 'finance.json over-approval-level', 'finance.json agents-over-envelope', 'payroll.json variance-needs-second-approval']) expect(waiting).toContain(key)
-    const input = [count('votes', 'approval', { field: 'approval_request_id', eq: { ref: '$request.approval_request' } }), { name: 'twice', value: { '*': [{ ref: '$input.votes' }, 2] } }]
+    const cited = { field: 'approval_request_id', eq: { ref: '$request.approval_request' } }
+    const input = [count('votes', 'approval', cited, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }), count('noes', 'approval', cited, { field: 'verdict', eq: 'reject' }), count('own', 'approval', cited, { field: 'by_author', eq: true }), count('any', 'approval', { field: 'verdict', eq: 'approve' })]
     const head = (when: unknown, effect = 'deny') => headOf(tableWords({ inputs: input, rows: [{ key: 'a', when, then: { effect } }] }, 'quote', terms('quote')).rows[0] as RowWords)
-    for (const when of [{ field: '$request.approval_request', eq: null }, { field: '$input.twice', lt: 4 }, { not: { any: [{ field: 'x', gt: 1 }, { field: '$input.votes', gte: 1 }] } }]) expect([head(when), head(when, 'allow')]).toEqual(['yes', 'allow'])
+    for (const when of [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: 4 }, { not: { field: '$input.votes', gte: 1 } }, { all: [{ field: 'x', gt: 1 }, { any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lte: 1 }] }] }]) expect([head(when), head(when, 'allow')], JSON.stringify(when)).toEqual(['yes', 'allow'])
+    // (what no yes can lift is refused, though it reads the request too)
+    for (const when of [{ field: '$input.noes', gte: 1 }, { field: '$input.noes', lt: 1 }, { field: '$input.own', lt: 1 }, { field: '$input.any', lt: 1 }, { field: '$request.approval_request', ne: null }, { field: '$input.votes', gte: 3 }, { field: '$request.approval_request', ne: 'x' }, { any: [{ field: 'x', gt: 1 }, { field: '$input.votes', lt: 1 }] }]) expect(head(when), JSON.stringify(when)).toBe('deny')
     expect(head({ field: 'discount_pct', eq: '$request.approval_request' })).toBe('deny')
     const waits = tableWords({ inputs: input, rows: [{ key: 'a', when: { all: [asks('approve'), { any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: 1 }] }] }, then: { effect: 'deny' } }] }, 'quote', terms('quote'))
-    expect(plain(waits.rows[0]?.words ?? [])).toBe('somebody asks to approve a quote, until it has 1 vote')
+    expect(plain(waits.rows[0]?.words ?? [])).toBe('somebody asks to approve a quote, until 1 other person has said yes'.replace('person ', ''))
+    expect(notesOf(waits.rows[0] as RowWords)).toEqual(['yes: that of people who did not ask for it'])
   })
 
   it('marks an action of the application that has the word of one of z0’s', () => {

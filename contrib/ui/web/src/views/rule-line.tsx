@@ -4,7 +4,7 @@
 // The line of a rule that is chosen where the rule is changed: what it is called, its sentence, and what makes it up, each a choice of its own: whether it allows or
 // refuses, what they do, which fields, and when. What is chosen is put in the table at its place (logic/rule-edit.ts); nothing is kept here.
 import { Copy, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useId, useMemo } from 'react'
+import { use, useId, useMemo } from 'react'
 import { Choices, Several } from '../components/choices'
 import { useNamed } from '../components/actor'
 import { Called, Line, Notes, rowId } from '../components/rule'
@@ -16,13 +16,15 @@ import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { type Never, calledName, isChange, namesRead, neverIn } from '../logic/condition'
 import { textOfValue } from '../logic/exact'
+import { FactsContext } from '../logic/facts'
+import { namedLines } from '../logic/line-names'
 import { alsoSee, unseenIn } from '../logic/rule-also'
 import { textOf, words as wordsOf } from '../logic/fields'
 import type { Warning } from '../logic/rule'
-import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, ofLine, openIn, partsOfLine, putAt, rowAt, saysWho, spotsOf, stillSaid, takeAt, withActions, withEffect, withFields } from '../logic/rule-edit'
+import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, ofLine, openIn, partsOfLine, putAt, rowAt, saysWho, spotsOf, stillSaid, takeAt, waitsIn, withActions, withEffect, withFields } from '../logic/rule-edit'
 import { type Place, type RowWords, actionWords, besideOf, fieldWord, inputsIn, inputsOf, operand, placeIn, placesOf, plain, rowsIn, sentence } from '../logic/words'
 import { Idle } from './rule'
-import { type Changes, Missing, Opens, Part, type PartProps, Small, doing } from './rule-parts'
+import { type Changes, Missing, Opens, Part, type PartProps, Small, doing, ruledOf, useCalled } from './rule-parts'
 import { TheYes } from './rule-yes'
 
 interface ChosenProps {
@@ -156,10 +158,15 @@ function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
 }
 
 /** That no line is found which lets whoever may take a step see the record of it. */
-function Unseen({ changes: { actions, terms, resource, onTable }, table, i }: PartProps) {
-  const does = unseenIn(table, i, actions.includes('get'))
+function Unseen({ changes, table, i }: PartProps) {
+  const { terms, resource, onTable } = changes
+  const called = useCalled()
+  const ruled = ruledOf(changes, use(FactsContext).unknown)
+  const does = unseenIn(table, i, ruled)
   if (does.length === 0) return null
-  return <Missing says={t('line.unseen', { one: terms.oneOf(resource), action: doing(does) })} makes={t('line.see-too')} icon={Eye} onPress={() => { const more = alsoSee(table, i, actions); onTable(more.table, rowId(more.key)) }} />
+  const more = alsoSee(table, i, ruled, t('line.see-title'))
+  const says = t('line.unseen', { one: terms.oneOf(resource), action: doing(does) })
+  return <Missing says={more === 'unsaid' ? `${says} ${t('line.unsaid')}` : says} makes={t('line.see-too')} icon={Eye} onPress={more === 'unsaid' ? undefined : () => { onTable(namedLines(more.table, [more.key], terms, called), rowId(more.key)) }} />
 }
 
 /** Whether one of the actions of a line changes a record: what is read of it is then meant as it is and as it will be. */
@@ -170,7 +177,8 @@ export function Everybody({ table, i }: { table: unknown; i: number }) {
   if (saysWho(table, i)) return null
   const deny = literalAt(table, `${rowAt(i)}/then/effect`) === 'deny'
   const isAlways = ofLine(table, i).length === 0
-  const everybody = t(deny ? 'line.everybody-deny' : literalAt(table, `${rowAt(i)}/anonymous`) === true ? 'line.everybody-too' : 'line.everybody')
+  const isOfKind = ofLine(table, i).some((node) => JSON.stringify(node).includes('"$request.kind"'))
+  const everybody = t(isOfKind ? 'line.everybody-kind' : deny ? 'line.everybody-deny' : literalAt(table, `${rowAt(i)}/anonymous`) === true ? 'line.everybody-too' : 'line.everybody')
   return <p className="font-medium">{isAlways ? t('line.always', { who: everybody }) : `${capital(everybody)}.`}</p>
 }
 
@@ -244,6 +252,7 @@ function Actions({ changes: { actions, names, page, onTable, terms, resource }, 
       {kept.length > 0 && <Small id={`${id}-cannot`}>{t('line.cannot-read', { names: kept.map((one) => `“${calledName(place, one)}”`).join(', ') })}</Small>}
       {!maySome && <Small id={`${id}-deep`}>{t('line.deep')}</Small>}
       {acts !== undefined && elsewhere && <Small>{t('line.actions-too')}</Small>}
+      {waitsIn(table, i) && chosen.some((name) => name !== 'delete' && !steps.includes(name)) && <p>{t('ask.yes-alone')}</p>}
     </Part>
   )
 }

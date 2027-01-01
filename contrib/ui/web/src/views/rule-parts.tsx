@@ -4,11 +4,15 @@
 // What the parts of the page on which a rule is changed are drawn with, and what each of them is given.
 import { ChevronRight, type LucideIcon, Plus } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useNamed } from '../components/actor'
 import { Button } from '../components/ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
 import { t } from '../i18n'
 import type { ResourcePage } from '../logic/catalogue'
-import type { Name } from '../logic/condition'
+import { type Name, nameOf } from '../logic/condition'
+import type { Ruled } from '../logic/rule-also'
+import { who } from '../logic/actors'
+import type { Called } from '../logic/line-names'
 import { type Terms, actionWords, joined, plain } from '../logic/words'
 
 export function Opens({ label, children }: { label: string; children: ReactNode }) {
@@ -48,6 +52,15 @@ export interface Changes {
   readonly onBox: (line: string, at: string | undefined) => void
 }
 
+/** What a line that is made beside another has to know of the resource. */
+export const ruledOf = ({ names = [], actions, page }: Changes, unknown: boolean): Ruled => ({
+  actions,
+  maker: nameOf(names, 'created_by') !== undefined,
+  writers: nameOf(names, '$request.writers') !== undefined,
+  unknown,
+  writes: (action, field) => action === 'patch' || action === 'update' || [...page.operations.values()].some((one) => one.name === action && (one.sets === field || one.takes.includes(field))),
+})
+
 export interface PartProps {
   changes: Changes
   table: unknown
@@ -77,18 +90,26 @@ export const AddALine = ({ changes: { onAsk, names } }: Pick<PartProps, 'changes
     </Button>
   )
 
-/** A line that is missing beside this one, and the press that makes it. */
-export function Missing({ says, makes, icon: Picture, onPress }: { says: string; makes: string; icon: LucideIcon; onPress: () => void }) {
+/** A line that is missing beside this one, and the press that makes it, where this page can. */
+export function Missing({ says, makes, icon: Picture, onPress }: { says: string; makes: string; icon: LucideIcon; onPress?: (() => void) | undefined }) {
   return (
     <div role="note" className="flex min-w-0 flex-col items-start gap-2 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 wrap-anywhere">
       <p>{says}</p>
-      <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onPress() }}>
-        <Picture aria-hidden="true" />
-        {makes}
-      </Button>
+      {onPress !== undefined && (
+        <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onPress() }}>
+          <Picture aria-hidden="true" />
+          {makes}
+        </Button>
+      )}
     </div>
   )
 }
 
 /** Actions inside a sentence: "approve or cancel". */
 export const doing = (names: readonly string[]): string => plain(joined(actionWords(names), 'or'))
+
+/** What somebody is called on this page, for the name of a line; undefined while it is not known. */
+export function useCalled(): Called {
+  const names = useNamed()
+  return (id) => { const { state, text } = names(who(id)); return state === 'known' ? text : undefined }
+}

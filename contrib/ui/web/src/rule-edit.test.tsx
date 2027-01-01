@@ -390,7 +390,7 @@ describe('a line', () => {
     const [step, sees] = rowsNow().slice(-2)
     const kim = [{ field: '$request.kind', eq: 'person' }, { field: '$actor.id', eq: KIM }]
     expect(step).toMatchObject({ title: 'Kim approves', when: { all: [{ field: '$request.action', eq: 'approve' }, ...kim, { field: 'created_by', ne: { ref: '$actor.id' } }, amount('lte', 100)] }, then: { effect: 'allow' } })
-    expect(sees).toMatchObject({ title: 'To see it', when: { all: [asks('get', 'list'), ...kim, amount('lte', 100)] }, then: { effect: 'allow' } })
+    expect(sees).toMatchObject({ title: 'Kim sees up to 100', when: { all: [asks('get', 'list'), ...kim, amount('lte', 100)] }, then: { effect: 'allow' } })
     await press('Undo')
     await waitFor(() => { expect(main()).toContain('Nothing changed yet') })
   })
@@ -486,7 +486,7 @@ describe('a line', () => {
     const line = await choose('Bobs')
     expect(line.textContent).toContain('This page finds no line that lets them see every invoice that they may approve by this one.')
     await press('Let them see it too')
-    const sees = await screen.findByRole('region', { name: 'To see it' })
+    const sees = await screen.findByRole('region', { name: 'Bob sees up to 100' })
     expect(sees.textContent).toContain('Bob asks to read an invoice whose status is Draft and whose amount is 100 or less')
     expect(rowsNow()[1]?.['when']).toEqual({ all: [asks('get', 'list'), { field: '$actor.id', eq: BOB }, { field: 'status', eq: 'draft' }, amount('lte', 100)] })
     expect((await choose('Bobs')).textContent).not.toContain('finds no line')
@@ -558,6 +558,21 @@ describe('a line', () => {
     await press('Check')
     await waitFor(() => { expect(screen.getByRole('region', { name: 'All read' }).textContent).toContain('“All read” opens nothing: “Over 500” refuses it.') })
     expect((await choose('Bob approves')).textContent).not.toContain('opens nothing')
+  })
+
+  it('that waits for a yes says what cannot be told, where the two other rules cannot be read, and that the pages ask for a yes to steps alone', async () => {
+    const votes = { name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }, { field: 'created_kind', eq: 'person' }] } } } }
+    const waits = (action: string) => ({ all: [asks(action), amount('gt', 500), { any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: 2 }] }] })
+    show(world({ table: permission([row('large', 'deny', waits('approve')), row('made', 'deny', waits('create')), row('noes', 'deny', { all: [asks('approve'), { field: '$input.noes', gte: 1 }] })], [votes, { name: 'noes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'reject' }] } } } }]) }), EDIT)
+    const line = await choose('Large')
+    expect(line.textContent).toContain('until 2 other people have said yes')
+    await waitFor(() => { expect(line.textContent).toContain('Who may ask for this yes cannot be told: that rule could not be read. Who may give it cannot be told: that rule could not be read. Is it somebody else too?') })
+    expect(line.textContent).toContain('A no does not hold it back: what counts is the number of yeses.')
+    expect(line.textContent).not.toContain('and to nothing else')
+    expect((await choose('Made')).textContent).toContain('The page of a record can ask others for a yes to a step or a delete, and to nothing else.')
+    const noes = await choose('Noes')
+    expect(noes.textContent).not.toContain('others have said yes')
+    expect(within(screen.getByRole('navigation', { name: 'The lines' })).getByRole('heading', { name: 'Refused when' }).parentElement?.textContent).toContain('Noes')
   })
 
   it('of a table of values has none of this', async () => {

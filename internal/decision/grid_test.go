@@ -534,6 +534,9 @@ func TestTheOperationsOfAFileAreNoActionsOfARow(t *testing.T) {
 	t.Parallel()
 	cat := AppOf([]model.Resource{{Name: "deed", Plural: "deeds", Fields: []model.Field{{Name: "scan", Type: model.File, Optional: true}}, Actions: []model.Action{{Name: "open_up"}}}})
 	deed := cat.Resources["deed"]
+	if got := deed.FileOps(); len(got) != 3 {
+		t.Errorf("the operations of a file are %v", got)
+	}
 	offered := ruleNames(cat, deed)
 	action := offered[slices.IndexFunc(offered, func(n ruleName) bool { return n.Name == "$request.action" })]
 	for name, as := range map[string]string{"upload_scan": "create or update", "download_scan": "get", "open_scan": "get"} {
@@ -546,6 +549,11 @@ func TestTheOperationsOfAFileAreNoActionsOfARow(t *testing.T) {
 		}
 		if name != "upload_scan" && !slices.Contains(deed.EvaluateVocab(), name) {
 			t.Errorf("%s is tried no more", name)
+		}
+	}
+	for _, when := range []string{`{"field":"$request.action","eq":"download_nothing"}`, `{"field":"$request.kind","eq":"download_scan"}`} { // no such operation, and no kind of caller
+		if _, err := saved(CheckDecisionTable(cat, "deed", oneRow(allow, when))); err == nil || !strings.Contains(err.Error(), "is no value of $request.") {
+			t.Errorf("%s: %v", when, err)
 		}
 	}
 	if !slices.Contains(action.Enum, "open_up") {

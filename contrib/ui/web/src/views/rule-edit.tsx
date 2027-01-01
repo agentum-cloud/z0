@@ -45,6 +45,7 @@ import { useLeave } from './expression'
 import { New } from './record-form'
 import { Loading, Page, Warnings, titleOfVersion } from './rule'
 import { AddLine } from './rule-ask'
+import { StillWaiting } from './rule-yes'
 import { ChangingLine, Chosen } from './rule-line'
 import { AddALine, type Changes, Opens } from './rule-parts'
 
@@ -196,11 +197,11 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const keptRef = useRef(true)
   const { question, over: overRef } = useLeave(holds, () => keptRef.current)
   const bodyNow = () => ({ decision_id: rule, table: now.table, ...(reason.trim() === '' ? {} : { reason: reason.trim() }) })
-  const [opened] = useState<FormNotice | undefined>(() => (kept === undefined || draft?.made === '1' ? undefined : { kind: 'draft', left: [], lost: draft?.sent?.doubt !== true ? undefined : isAgain(draft.sent, create, bodyNow) ? 'safe' : 'look' }))
+  const [opened] = useState<FormNotice | undefined>(() => (kept === undefined || draft?.made !== undefined ? undefined : { kind: 'draft', left: [], lost: draft?.sent?.doubt !== true ? undefined : isAgain(draft.sent, create, bodyNow) ? 'safe' : 'look' }))
   const [seen, setSeen] = useState(false)
 
   /** What there is to keep, for a page that goes without a word. */
-  const written = useMemo((): RuleDraft => ({ from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }), ...(isBoxed ? { box: { line: box.line, at: box.at ?? '', table: canonicalJson(box.table) } } : {}), ...(isAnswered ? { asked: canonicalJson(answers) } : {}) }), [now, other, told, reason, typing, isTyped, box, isBoxed, answers, isAnswered])
+  const written = useMemo((): RuleDraft => ({ name, from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }), ...(isBoxed ? { box: { line: box.line, at: box.at ?? '', table: canonicalJson(box.table) } } : {}), ...(isAnswered ? { asked: canonicalJson(answers) } : {}) }), [now, other, told, reason, typing, isTyped, box, isBoxed, answers, isAnswered, name])
   const saved = useRef(false)
   const keep = (draftNow: RuleDraft) => {
     if (saved.current) return
@@ -472,10 +473,10 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             <NoticeOfForm notice={saying} name={name} word={t('edit.save')} step={undefined} isNew doc={undefined} shown={[]} labelOf={(one) => one} onStartOver={() => { beginWith(now.from) }} onField={() => undefined} />
           </div>
         )}
-        {draft?.made === '1' && !seen && (
+        {draft?.made !== undefined && !seen && (
           <Alert role="note">
             <CircleAlert aria-hidden="true" />
-            <AlertDescription className="text-foreground">{t('yes.made')}</AlertDescription>
+            <AlertDescription className="text-foreground">{t(draft.made === 'new' ? 'yes.made' : 'yes.made-beside')}</AlertDescription>
           </Alert>
         )}
         {kept !== undefined && !seen && idOf(asked) !== idOf(now.from) && idOf(asked) !== idOf(told) && (
@@ -489,6 +490,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             </AlertDescription>
           </Alert>
         )}
+        <StillWaiting rule={rule} />
         {other !== undefined && (
           <PutInForce
             {...other}

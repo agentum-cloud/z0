@@ -18,14 +18,17 @@ import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { calledName, nameOf, valueWords } from '../logic/condition'
 import { FactsContext } from '../logic/facts'
+import { textOf } from '../logic/fields'
 import { type Answers, type Asked as Known, BEGIN, type Does, type Listed, type Made, type Offer, byState, linesOf, numberIn, offerOf, votesIn } from '../logic/questions'
 import { idsOfTable } from '../logic/rule'
+import { namedLines } from '../logic/line-names'
+import { refusesAI } from '../logic/rule-also'
 import { isUnsaid, literalAt, partsOfLine, putAt, rowAt, sameTable, stillToSay, takeAt, unfinishedIn } from '../logic/rule-edit'
 import { useTemplates } from '../logic/templates'
 import { type Place, headOf, placeIn, rowsIn, sentence, tableWords } from '../logic/words'
 import { Asked, ListOfPeople, Option } from './rule-choice'
 import { calledAction, inOrder } from './rule-line'
-import { type Changes, Small, doing } from './rule-parts'
+import { type Changes, Small, doing, useCalled } from './rule-parts'
 
 interface AskProps {
   changes: Changes
@@ -123,29 +126,43 @@ function Questions({ changes, table, answers, onAnswer, onAdd, onLeave, onClosed
           <div className="z-10 flex flex-col gap-2 border-b bg-background px-5 py-3 [@media(min-height:35rem)]:sticky [@media(min-height:35rem)]:top-0">
             <DialogTitle>{t('ask.title')}</DialogTitle>
             <DialogDescription>{t('ask.about')}</DialogDescription>
-            <section aria-label={t('ask.so-far')} aria-live="polite" className="flex flex-col gap-2 rounded-lg bg-muted/60 p-3">
+            {/* (its height is its own, so that no answer moves the questions under the hand) */}
+            {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- it scrolls, and somebody without a mouse has to reach it */}
+            <section aria-label={t('ask.so-far')} aria-live="polite" tabIndex={0} className="flex flex-col gap-2 rounded-lg bg-muted/60 p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(min-height:35rem)]:h-40 [@media(min-height:35rem)]:overflow-y-auto">
               {allTerms !== undefined && <SoFar made={made} place={place} />}
             </section>
           </div>
           <div className="flex flex-col gap-5 px-5 py-4">
-            <WhoAsks {...parts} names={names} view={view} />
+            <WhoAsks {...parts} names={names} view={view} table={table} />
             <May {...parts} />
             <What {...parts} />
             <Which {...parts} many={terms.many(resource)} />
-            {(offer.numbers.length > 0 || answers.does === 'yes') && <HowMuch {...parts} scale={scale} view={view} />}
-            <Called {...parts} />
+            {(offer.numbers.length > 0 || offer.given.length > 0 || answers.does === 'yes') && <HowMuch {...parts} scale={scale} view={view} />}
+            <NameOf {...parts} made={made} />
+            {/* (in a low window the sentence has gone by, and is read again before the press) */}
+            {allTerms !== undefined && <div className="flex flex-col gap-2 rounded-lg bg-muted/60 p-3 [@media(min-height:35rem)]:hidden"><SoFar made={made} place={place} /></div>}
           </div>
           <div className="z-10 flex flex-wrap items-center justify-between gap-2 border-t bg-background px-5 py-3 [@media(min-height:35rem)]:sticky [@media(min-height:35rem)]:bottom-0">
             {stopped ? <p role="alert">{t('ask.wrong')}</p> : <p className="text-muted-foreground">{t('ask.not-yet')}</p>}
             <div className="ml-auto flex gap-2">
               <Button type="button" variant="outline" onClick={leave}>{t('edit.leave-it')}</Button>
-              <Button type="button" onClick={(event) => { if (event.detail >= 2) return; if (wrong) setStopped(true); else onAdd(made) }}>{t('ask.add', { count: made.keys.length })}</Button>
+              <Put made={made} title={answers.title} place={place} onPut={(named) => { if (wrong) setStopped(true); else onAdd(named) }} />
             </div>
           </div>
         </DialogContent>
       </Dialog>
       {asking && <Question saying={{ title: t('box.leave'), body: t('ask.leave-what'), away: t('expr.stay'), next: { label: t('box.leave-yes'), removes: true, run: onLeave } }} onAway={() => { setAsking(false) }} />}
     </Actors>
+  )
+}
+
+/** The press that ends it. A line that was given no name is called after what it says. */
+function Put({ made, title, place, onPut }: { made: Made; title: string; place: Place; onPut: (made: Made) => void }) {
+  const called = useCalled()
+  return (
+    <Button type="button" onClick={(event) => { if (event.detail < 2) onPut({ ...made, table: namedLines(made.table, made.keys, place.terms, called, title.trim() === '' ? undefined : made.keys[0]) }) }}>
+      {t('ask.add', { count: made.keys.length })}
+    </Button>
   )
 }
 
@@ -162,7 +179,9 @@ type Lists = ReturnType<typeof useTemplates> extends infer T ? (T extends { stat
 
 const listed = (people: Parameters<Parameters<typeof ListOfPeople>[0]['onPick']>[0], empty: readonly string[]): Listed | undefined => (people === undefined ? undefined : { ...people, empty })
 
-function WhoAsks({ answers, offer, place, names, view, one, say }: QuestionProps & { names: NonNullable<Changes['names']>; view: Lists | undefined }) {
+function WhoAsks({ answers, offer, place, names, view, one, table, say }: QuestionProps & { names: NonNullable<Changes['names']>; view: Lists | undefined; table: unknown }) {
+  const refuses = offer.alone ? undefined : refusesAI(table, offer.steps)
+  const refusing = refuses === undefined ? undefined : tableWords(table, place.ruled, place.terms).rows.find(({ key }) => key === refuses)
   const { who, does } = answers
   const actor = nameOf(names, '$actor.id')
   return (
@@ -175,7 +194,7 @@ function WhoAsks({ answers, offer, place, names, view, one, say }: QuestionProps
       {offer.kinds && who !== undefined && (
         <>
           <Choices label={t('ask.how')} value={offer.alone ? 'alone' : 'also'} onPick={(next) => { if (next !== undefined) say({ alone: next === 'alone' }) }} choices={['alone', 'also'].map((value) => ({ value, label: t(`ask.${value}`) }))} />
-          <Small>{t(offer.alone ? 'ask.alone-what' : 'ask.also-what')}</Small>
+          <Small>{refusing === undefined ? t(offer.alone ? 'ask.alone-what' : 'ask.also-what') : t('ask.also-refused', { name: refusing.title ?? refusing.name, action: doing(offer.steps) })}</Small>
         </>
       )}
     </Ask>
@@ -253,6 +272,7 @@ function HowMuch({ answers, offer, place, scale, view, one, say }: QuestionProps
   const title = t(isAllow ? 'ask.most' : 'ask.least')
   return (
     <Ask n={5} title={number === undefined ? t('ask.votes') : title}>
+      {offer.given.length > 0 && <Small>{t('ask.given', { names: offer.given.map((some) => `“${calledName(place, some)}”`).join(', ') })}</Small>}
       {number !== undefined && (
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
@@ -264,6 +284,12 @@ function HowMuch({ answers, offer, place, scale, view, one, say }: QuestionProps
             <span>{t(isAllow ? 'ask.up-to' : 'ask.above')}</span>
             <Input className="w-40 tabular-nums" aria-label={`${calledName(place, number)} ${t(isAllow ? 'ask.up-to' : 'ask.above')}`} inputMode="decimal" autoComplete="off" value={answers.most} aria-invalid={fault !== undefined} aria-describedby={`${id}-${fault === undefined ? 'empty' : 'fault'}`} onChange={(event) => { say({ most: event.currentTarget.value }) }} />
           </div>
+          {offer.asksNone && fault === undefined && (
+            <>
+              <Several label={t('ask.none')} chosen={(answers.none ?? !isAllow) ? ['none'] : []} choices={[{ value: 'none', label: t(`ask.none-${does}`, { field: calledName(place, number).toLocaleLowerCase() }) }]} onPick={(_, on) => { say({ none: on }) }} />
+              <Small>{t((answers.none ?? !isAllow) ? `ask.none-${does}-yes` : `ask.none-${does}-no`)}</Small>
+            </>
+          )}
           {fault !== undefined ? <Fault id={`${id}-fault`}>{fault}</Fault> : answers.most.trim() === '' && <Small id={`${id}-empty`}>{t(isAllow ? 'ask.no-limit' : 'ask.no-least')}</Small>}
         </div>
       )}
@@ -274,6 +300,7 @@ function HowMuch({ answers, offer, place, scale, view, one, say }: QuestionProps
             <Input className="w-20 tabular-nums" inputMode="numeric" autoComplete="off" value={answers.votes} aria-invalid={votesIn(answers) === undefined} onChange={(event) => { say({ votes: event.currentTarget.value }) }} />
           </label>
           <p>{t('ask.votes-never')}</p>
+          <p>{t('yes.no-stops-nothing')}</p>
           <Several
             label={t('ask.votes-whose')}
             chosen={[...(answers.writer ? [] : ['writer']), ...(answers.ai ? [] : ['ai'])]}
@@ -295,13 +322,15 @@ function HowMuch({ answers, offer, place, scale, view, one, say }: QuestionProps
   )
 }
 
-/** What the line is called: whoever is refused reads it. */
-function Called({ answers, say }: QuestionProps) {
+/** What the line is called: whoever is refused reads it. Where nothing is said it stands there already, made of the answers. */
+function NameOf({ answers, made, place, say }: QuestionProps & { made: Made }) {
   const id = useId()
+  const called = useCalled()
+  const named = textOf(rowsIn(namedLines(made.table, made.keys.slice(0, 1), place.terms, called)).find((row) => row['key'] === made.keys[0]) ?? {}, 'title')
   return (
     <div className="flex flex-col gap-1 border-t pt-4">
       <label htmlFor={id} className="font-medium">{t('edit.line-title')}</label>
-      <Input id={id} value={answers.title} maxLength={120} autoComplete="off" placeholder={t(`ask.title-${answers.does}`)} onChange={(event) => { say({ title: event.currentTarget.value }) }} />
+      <Input id={id} value={answers.title} maxLength={120} autoComplete="off" placeholder={answers.title.trim() === '' ? named : undefined} onChange={(event) => { say({ title: event.currentTarget.value }) }} />
       {answers.does !== 'allow' && <Small>{t('edit.title-refused')}</Small>}
     </div>
   )

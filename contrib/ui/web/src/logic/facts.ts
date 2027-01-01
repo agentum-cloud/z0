@@ -5,6 +5,7 @@
 // nobody may use yet, or not this person, which the server names to nobody but whoever may write their rules (closedFor of contrib/ui/menu.go).
 import { createContext } from 'react'
 import type { ServerConfig } from '../config'
+import { t } from '../i18n'
 import type { Doc } from '../sdk'
 import { spaced, textOf, words } from './fields'
 
@@ -52,8 +53,8 @@ export const closedAt = ({ closed }: Facts, path: string): Own | undefined => cl
 /** The page on which the rule of a resource is chosen. */
 export const choiceOfRule = (resource: string): string => `/decisions/new?${new URLSearchParams({ resource }).toString()}`
 
-/** What the menu calls the list of a resource: the title of its rule. Its name in words, where this person is told of no such list. */
-export const titleOf = ({ called }: Facts, resource: string): string => called.get(resource)?.label ?? words(resource)
+/** What the menu calls the list of a resource: the title of its rule. Its name in words, where this person is told of no such list; the two rules of the approvals, whose names are one word, by what they are of. */
+export const titleOf = ({ called }: Facts, resource: string): string => called.get(resource)?.label ?? (resource === 'approval_request' ? t('rule.asking') : resource === 'approval' ? t('rule.saying-yes') : words(resource))
 
 /** What a rule or a flow is called: by the title it was given, by what it rules, as the menu calls that, or by its name. (A flow rules nothing, so it needs no facts.) */
 export function titleOfRule(rule: Doc, facts?: Facts): string {

@@ -42,6 +42,8 @@ export interface Answers {
   /** The field of a number, "" for the first there is, and what was typed. */
   readonly number: string
   readonly most: string
+  /** Whether one that has no such number is among them; undefined is the closed answer: not where they may, and where they may not or need a yes it is. */
+  readonly none?: boolean
   /** Of a yes: how many, whether that of whoever wrote the record counts, whether that of an AI does, and whether it is only of the people in a list. */
   readonly votes: string
   readonly writer: boolean
@@ -102,6 +104,12 @@ export interface Offer {
   readonly notOwn: boolean
   readonly numbers: readonly Name[]
   readonly number: Name | undefined
+  /** The step is given the number: it is then asked about as it will be, for before the step there may be none. */
+  readonly isGiven: boolean
+  /** Those that a step is given, where anything is chosen: no one limit is of both. */
+  readonly given: readonly Name[]
+  /** Whether it is asked what becomes of one that has no such number. */
+  readonly asksNone: boolean
   /** Whether it is asked if the yes of whoever wrote the record counts. */
   readonly writers: boolean
   /** Nobody can say whose yes is that of a person. */
@@ -119,7 +127,10 @@ export function offerOf(answers: Answers, { names, actions, steps: all, operatio
   const chosen = picked === undefined ? undefined : [...picked, ...seen]
   const steps = all.filter((name) => chosen === undefined || chosen.includes(name))
   const own = made && who !== 'maker'
-  const numbers = names.filter(({ field, from, kind, cmps }) => from === 'record' && field !== 'version' && NUMBERS.has(kind) && cmps.includes('lte'))
+  const gives = (field: string) => [...operations.values()].some((one) => steps.includes(one.name) && one.takes.includes(field))
+  const numeric = names.filter(({ field, from, kind, cmps }) => from === 'record' && field !== 'version' && NUMBERS.has(kind) && cmps.includes('lte'))
+  const numbers = numeric.filter(({ field }) => chosen !== undefined || !gives(field))
+  const number = numbers.find(({ field }) => field === answers.number) ?? numbers[0]
   return {
     whos: ['some', 'all', ...(made ? (['maker'] as const) : []), 'owners', ...(lists ? (['list'] as const) : [])],
     kinds: does === 'allow' && !unknown,
@@ -132,7 +143,10 @@ export function offerOf(answers: Answers, { names, actions, steps: all, operatio
     states: statesOf(names, [...operations.values()], chosen, steps, seen),
     notOwn: does === 'allow' && who !== 'maker' && !(own && which === 'own') && steps.length > 0 && (made || has(WRITERS)),
     numbers,
-    number: numbers.find(({ field }) => field === answers.number) ?? numbers[0],
+    number,
+    isGiven: number !== undefined && chosen !== undefined && gives(number.field),
+    given: numeric.filter((one) => !numbers.includes(one)),
+    asksNone: number?.empty === true && answers.most.trim() !== '',
     writers: has(WRITERS),
     unknown,
   }
@@ -193,7 +207,7 @@ export interface Made {
 export function linesOf(answers: Answers, asked: Asked, before: unknown, scale?: number): Made {
   const offer = offerOf(answers, asked)
   const { does, who, which } = answers
-  const { chosen, steps, seen } = offer
+  const { chosen, steps } = offer
   const isAllow = does === 'allow'
   let table = before
   const input = (value: unknown, names: readonly string[]): string => {
@@ -232,20 +246,29 @@ export function linesOf(answers: Answers, asked: Asked, before: unknown, scale?:
     return [...(isOwn ? [own] : []), ...some, ...(which === 'box' ? [BLANK] : []), ...(ofStep && isApart ? [offer.writers ? { not: WROTE } : { field: 'created_by', ne: ME }] : [])]
   }
   const number = numberIn(answers, offer, scale)
-  const amount = number === undefined || offer.number === undefined ? [] : ['fault' in number ? { field: offer.number.field, [isAllow ? 'lte' : 'gt']: UNSAID } : { field: offer.number.field, [isAllow ? 'lte' : 'gt']: number.value }]
+  /** The limit, and what becomes of one that has no such number, which a comparison alone could not tell. */
+  const amount = (ofStep: boolean, isSight: boolean): readonly unknown[] => {
+    if (number === undefined || offer.number === undefined || (offer.isGiven && isSight)) return []
+    const field = offer.isGiven && ofStep ? `$new.${offer.number.field}` : offer.number.field
+    const is = { field, [isAllow ? 'lte' : 'gt']: 'fault' in number ? UNSAID : number.value }
+    if (!offer.asksNone || (isAllow && answers.none !== true)) return [is]
+    return isAllow || answers.none !== false ? [{ any: [{ field, eq: null }, is] }] : [{ field, ne: null }, is]
+  }
   const yes = does !== 'yes' ? [] : [{ any: [{ field: '$request.approval_request', eq: null }, { field: `$input.${votes(answers, offer, input)}`, lt: answers.ofList && answers.voters === undefined ? UNSAID : (votesIn(answers) ?? UNSAID) }] }]
 
-  const isSplit = steps.length > 0 && (isApart || states !== undefined || (isOwn && !isAllow && offer.writers))
+  const isSplit = steps.length > 0 && (isApart || states !== undefined || (offer.isGiven && number !== undefined) || (isOwn && !isAllow && offer.writers))
   const rest = chosen?.filter((name) => !steps.includes(name))
   const named = (names: readonly string[]) => ({ field: ACTION, ...(names.length === 1 ? { eq: names[0] } : { in: names }) })
   const parts: readonly { readonly ofStep: boolean; readonly action: readonly unknown[]; readonly names?: readonly string[] | undefined }[] = !isSplit
     ? [{ ofStep: false, action: chosen === undefined ? [] : [named(chosen)], names: chosen }]
-    : [{ ofStep: true, action: [named(steps)], names: steps }, ...(rest === undefined ? [{ ofStep: false, action: [{ field: ACTION, not_in: steps }] }] : rest.length === 0 ? [] : [{ ofStep: false, action: [named(rest)], names: rest }])]
+    : chosen === undefined && isAllow
+      ? // (a step that the app gets later is of the first: not on what they wrote, either)
+        [{ ofStep: true, action: [] }, { ofStep: false, action: [named([...SIGHT, 'create'].filter((name) => asked.actions.includes(name)))] }]
+      : [{ ofStep: true, action: [named(steps)], names: steps }, ...(rest === undefined ? [{ ofStep: false, action: [{ field: ACTION, not_in: steps }] }] : rest.length === 0 ? [] : [{ ofStep: false, action: [named(rest)], names: rest }])]
   const keys: string[] = []
   for (const { ofStep, action, names } of parts) {
-    const isSight = keys.length > 0 && names?.every((name) => seen.includes(name)) === true
-    const title = answers.title.trim() !== '' && keys.length === 0 ? answers.title.trim() : t(isSight ? 'line.see-title' : `ask.title-${does}`)
-    const all = [...action, ...whom, ...records(ofStep), ...amount, ...yes]
+    const title = answers.title.trim() !== '' && keys.length === 0 ? answers.title.trim() : t(`ask.title-${does}`)
+    const all = [...action, ...whom, ...records(ofStep), ...amount(ofStep, names?.every((name) => SIGHT.includes(name)) === true), ...yes]
     const made = addLine(table, { title, when: all.length === 0 ? undefined : { all }, then: { effect: isAllow ? 'allow' : 'deny' } })
     table = made.table
     keys.push(made.key)

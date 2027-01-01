@@ -152,8 +152,12 @@ export interface RuleDraft {
   readonly box?: { readonly line: string; readonly at: string; readonly table: string }
   /** The answers of which a line is to be made, while they are open. */
   readonly asked?: string
-  /** A line was put in it on the page of another rule, and nobody has seen it yet. */
-  readonly made?: '1'
+  /** A line was put in it on the page of another rule, and nobody has seen it yet: into a new draft, or beside what was changed there before. */
+  readonly made?: 'new' | 'beside'
+  /** The key of that line, which the way to the rule leads to. */
+  readonly line?: string
+  /** What the rule is called, for a page that says what is not saved yet. */
+  readonly name?: string
   readonly sent?: Sent
 }
 
@@ -176,8 +180,12 @@ export function ruleDraftOf(person: string, rule: string): RuleDraft | undefined
   const typing = 'typing' in kept && typeof kept.typing === 'object' && kept.typing !== null ? { at: textIn(kept.typing, 'at'), held: textIn(kept.typing, 'held') } : undefined
   const box = 'box' in kept && typeof kept.box === 'object' && kept.box !== null ? { line: textIn(kept.box, 'line'), at: textIn(kept.box, 'at'), table: textIn(kept.box, 'table') } : undefined
   const sent = 'sent' in kept ? sentIn(kept.sent) : undefined
-  return { from: textIn(kept, 'from'), inForce: textIn(kept, 'inForce'), table: textIn(kept, 'table'), reason: textIn(kept, 'reason'), ...(typing === undefined ? {} : { typing }), ...(box === undefined ? {} : { box }), ...(textIn(kept, 'asked') === '' ? {} : { asked: textIn(kept, 'asked') }), ...(textIn(kept, 'made') === '' ? {} : { made: '1' as const }), ...(sent === undefined ? {} : { sent }) }
+  return { from: textIn(kept, 'from'), inForce: textIn(kept, 'inForce'), table: textIn(kept, 'table'), reason: textIn(kept, 'reason'), ...(typing === undefined ? {} : { typing }), ...(box === undefined ? {} : { box }), ...(textIn(kept, 'asked') === '' ? {} : { asked: textIn(kept, 'asked') }), ...(textIn(kept, 'made') === '' ? {} : { made: textIn(kept, 'made') === 'new' ? ('new' as const) : ('beside' as const) }), ...(textIn(kept, 'line') === '' ? {} : { line: textIn(kept, 'line') }), ...(textIn(kept, 'name') === '' ? {} : { name: textIn(kept, 'name') }), ...(sent === undefined ? {} : { sent }) }
 }
+
+/** The rules that this person has changed in this tab and not saved, but this one, by what they are called. */
+export const ruleDraftsBeside = (person: string, rule: string): readonly { readonly rule: string; readonly name: string; readonly line: string }[] =>
+  Object.keys(ruleDrafts(person)).filter((id) => id !== rule).map((id) => { const { name = '', line = '' } = ruleDraftOf(person, id) ?? {}; return { rule: id, name, line } })
 
 /**
  * Keeps what was changed of a rule, or with no draft takes away what was kept: it was saved, or thrown away. Gives whether it is kept. One that cannot be written

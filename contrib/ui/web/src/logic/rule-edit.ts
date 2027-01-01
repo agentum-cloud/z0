@@ -8,7 +8,7 @@ import { t } from '../i18n'
 import { type FieldProblem, canonicalJson, parseJson } from '../sdk'
 import { numberText } from './fields'
 import { type Held, decimalOf, faultOf, read, slotOf, valuesOf } from './form'
-import { NEUTRAL, OPPOSITE, type Phrase, type RowWords, type Spot, type TableWords, cites, inputsIn, inputsOf, isObject, rowsIn, shape } from './words'
+import { NEUTRAL, OPPOSITE, type Phrase, type RowWords, type Spot, type TableWords, inputsIn, inputsOf, isObject, isWaiting, rowsIn, shape } from './words'
 
 const stepsOf = (at: string): readonly string[] => at.split('/').slice(1).map((step) => step.replaceAll('~1', '/').replaceAll('~0', '~'))
 
@@ -258,19 +258,26 @@ export function settled(table: unknown, before: unknown, i: number): unknown {
 }
 
 /** Whether a condition says something of whoever asks, by itself or by what it counts. */
-export const isOfCaller = (table: unknown, node: unknown): boolean => /"\$actor\.|"\$request\.(?!(?:action|at)")/.test(JSON.stringify([node, inputsOf(inputsIn(table), node).map((name) => inputsIn(table).get(name))]))
-/** Whether a line says who it is for, by itself or by what it counts. One that does not is for everybody who signs in. (Whose yes it waits for says nothing of that.) */
+const isOfCaller = (table: unknown, node: unknown): boolean => /"\$actor\.|"\$request\.(?!(?:action|at)")/.test(JSON.stringify([node, inputsOf(inputsIn(table), node).map((name) => inputsIn(table).get(name))]))
+/** What everybody of a kind is, or whoever has signed in: it names nobody. */
+const isOfAnybody = (node: unknown): boolean => isObject(node) && (node['field'] === '$request.kind' || node['field'] === '$actor.present')
+/** Whether a line says who it is for, by itself or by what it counts. One that does not is for everybody who signs in, or for all of a kind. (Whose yes it waits for says nothing of that.) */
 export function saysWho(table: unknown, i: number): boolean {
   // (where any of several is enough, each of them has to)
   const says = (node: unknown): boolean => {
     const [word, of] = onlyIn(node) ?? []
     if (Array.isArray(of) && (word === 'all' || word === 'any')) return word === 'all' ? of.some(says) : of.every(says)
-    return word === 'not' && onlyIn(of) !== undefined ? says(oppositeOf(of)) : isOfCaller(table, node)
+    return word === 'not' && onlyIn(of) !== undefined ? says(oppositeOf(of)) : isOfCaller(table, node) && !isOfAnybody(node)
   }
   return ofLine(table, i).some(says)
 }
-/** The conditions of a line but the one that waits for the yes of others. */
-export const ofLine = (table: unknown, i: number): readonly unknown[] => partsOfLine(table, i).conditions.map((at) => literalAt(table, at)).filter((node) => !cites(inputsIn(table), node))
+/** Whether a line refuses until others have said yes. */
+export const waitsIn = (table: unknown, i: number): boolean => literalAt(table, `${rowAt(i)}/then/effect`) === 'deny' && isWaiting(inputsIn(table), literalAt(table, `${rowAt(i)}/when`))
+/** The conditions of a line, and of one that waits for the yes of others what else it says. */
+export const ofLine = (table: unknown, i: number): readonly unknown[] => {
+  const all = partsOfLine(table, i).conditions.map((at) => literalAt(table, at))
+  return waitsIn(table, i) ? all.filter((node) => !isWaiting(inputsIn(table), node)) : all
+}
 
 // ---- The line itself
 

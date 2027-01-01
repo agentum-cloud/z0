@@ -523,7 +523,7 @@ const names = (ref: (text: string) => boolean) => ({ slot, op, right }: Atom): b
 const onRequest = (atom: Atom): boolean => atom.name === 'approval_request_id' && names((ref) => ref === '$request.approval_request')(atom)
 
 /** The votes that are counted, as a person says it: "approvals by people who neither asked for it nor wrote the quote". */
-function votesWords(place: Place, where: unknown): Phrase {
+function votesWords(place: Place, where: unknown, said: 'votes' | 'yes' = 'votes'): Phrase {
   let parts = partsOf(where)
   const take = (is: (atom: Atom) => boolean): boolean => {
     const found = without(parts, (atom) => atom.slot === '' && is(atom))
@@ -542,11 +542,11 @@ function votesWords(place: Place, where: unknown): Phrase {
   const of = HOLDS_VERSIONS.has(place.ruled) ? '-version' : ''
   const who = other ? (noWriter ? 'neither' : `not-asked${of}`) : own ? `asked${of}` : noWriter ? 'not-wrote' : undefined
   return [
-    t(approves ? 'words.votes-approve' : rejects ? 'words.votes-reject' : 'words.votes'),
+    said === 'yes' ? t('words.yes-that') : t(approves ? 'words.votes-approve' : rejects ? 'words.votes-reject' : 'words.votes'),
     ...(cited ? [] : phrase('words.votes-any')),
-    ...(who === undefined ? (person ? phrase('words.votes-person') : []) : phrase(person ? 'words.votes-person-who' : 'words.votes-who', { what: phrase(`words.votes-${who}`, { one: oneOf(place) }) })),
+    ...(who === undefined ? (person ? phrase(`words.${said}-person`) : []) : phrase(person ? `words.${said}-person-who` : `words.${said}-who`, { what: phrase(`words.votes-${who}`, { one: oneOf(place) }) })),
     ...(among === undefined ? [] : phrase('words.votes-among', { list: reference(place, refOf(among.found.right) ?? '') })),
-    ...(own && noWriter ? phrase('words.votes-who', { what: phrase('words.votes-not-wrote', { one: oneOf(place) }) }) : []),
+    ...(own && noWriter ? phrase(`words.${said}-who`, { what: phrase('words.votes-not-wrote', { one: oneOf(place) }) }) : []),
     ...(parts.length > 0 ? [',', ...relative({ ...place, resource: APPROVAL, counted: true }, parts, true)] : []),
   ]
 }
@@ -567,8 +567,8 @@ interface Counted {
   /** Behind the record it is about. */
   readonly after: Phrase
   readonly alone: Phrase
-  /** Of the votes on a request, what is wanted of them, for what waits until it is there: "until it has 1 vote". */
-  readonly wants?: { readonly n: Phrase; readonly what: Phrase }
+  /** Of the yeses that others give to a request, how many are wanted, by the name of the input that counts them. */
+  readonly wants?: { readonly n: Phrase; readonly isOne: boolean; readonly name: string }
 }
 
 /**
@@ -585,9 +585,9 @@ function ofCount(place: Place, atom: Atom): Counted | undefined {
   if (resource === APPROVAL) {
     const said = spaced(name)
     const votes = t('words.votes')
-    const called = input(name, n === '1' && said.endsWith(votes) ? said.slice(0, -votes.length) + t('words.vote') : said)
-    const what = counts(called)
-    return { after: phrase('words.with', { what }), alone: phrase('words.there-are', { what }), wants: { n: bold(n, spotOf(place, atom, 'number', said)), what: called } }
+    const isOne = n === '1'
+    const what = counts(!isOne ? input(name, said) : said.endsWith(votes) ? input(name, said.slice(0, -votes.length) + t('words.vote')) : phrase('words.of-the', { what: input(name, said) }))
+    return { after: phrase('words.with', { what }), alone: phrase('words.there-are', { what }), wants: { n: bold(n, spotOf(place, atom, 'number', t('words.yes'))), isOne, name } }
   }
   const parts = partsOf(where)
   const any = some(op, n)
@@ -740,7 +740,16 @@ function votesOrNone(place: Place, { op, of }: Group): Required<Pick<Counted, 'a
   const read = count === undefined ? undefined : place.inputs.get(count.name)
   const votes = isObject(read) && isObject(read['count']) && read['count']['resource'] === APPROVAL ? without(partsOf(read['count']['where']), onRequest) : undefined
   const said = asked === undefined || count === undefined || votes === undefined ? undefined : ofCount(place, count)
-  return said?.wants === undefined ? undefined : { after: said.after, alone: phrase('words.lacks-votes', said.wants), wants: said.wants }
+  return said?.wants === undefined ? undefined : { after: said.after, alone: yesWords(place, 'lacks', said.wants), wants: said.wants }
+}
+
+/** "until 1 other person has said yes", or that they have not yet: whose yes it is stands in a note of that word. */
+function yesWords(place: Place, how: 'until' | 'lacks', { n, isOne, name }: NonNullable<Counted['wants']>): Phrase {
+  const read = place.inputs.get(name)
+  const where = isObject(read) && isObject(read['count']) ? read['count']['where'] : undefined
+  const has = (field: string) => without(partsOf(where), (atom) => atom.slot === '' && atom.name === field) !== undefined
+  const whose = !has('by_author') ? 'any' : has('created_kind') || how === 'lacks' ? 'other' : 'other-both'
+  return phrase(`words.${how}-${whose}_${isOne ? 'one' : 'other'}`, { n, yes: [{ kind: 'input', text: t('words.yes'), name, note: votesWords(place, where, 'yes') }] })
 }
 
 /** A condition as a sentence that stands alone; what is inside another group stands in brackets. */
@@ -836,8 +845,32 @@ export function inputsOf(inputs: ReadonlyMap<string, unknown>, when: unknown): r
   return seen
 }
 
-/** Whether a condition reads the request for an approval that a write cites, itself or through an input: so the service finds the rows that wait for the yes of others. */
-export const cites = (inputs: ReadonlyMap<string, unknown>, when: unknown): boolean => /"(?:field|ref)":"\$request\.approval_request"/.test(JSON.stringify([when ?? null, ...inputsOf(inputs, when).map((name) => inputs.get(name) ?? null)]))
+/** Whether an input counts the yes that others give to the request that a write cites: one more of them makes it larger. */
+const countsYes = (value: unknown): boolean => {
+  const count = isObject(value) && isObject(value['count']) ? value['count'] : {}
+  const parts = partsOf(count['where'])
+  const says = (name: string, but: (atom: Atom) => boolean) => parts.every((part) => { const atom = shape(part); return atom === undefined || !('slot' in atom) || atom.slot !== '' || atom.name !== name || but(atom) })
+  return count['resource'] === APPROVAL && without(parts, onRequest) !== undefined && says('verdict', ({ op, right }) => op === 'eq' && right === 'approve') && says('by_author', ({ op, right }) => (op === 'eq' && right === false) || (op === 'ne' && right === true))
+}
+/**
+ * Whether a condition that refuses holds no more once others have said yes: as the service finds what waits for them, with a request that is cited and as many yeses as are
+ * asked for. What only reads the request ("nobody has said no", "no request is cited") is lifted by no yes.
+ */
+export function isWaiting(inputs: ReadonlyMap<string, unknown>, when: unknown): boolean {
+  const after = (node: unknown): boolean | undefined => {
+    const one = shape(node)
+    if (one === undefined) return undefined
+    if (!('slot' in one)) {
+      const of = one.of.map(after)
+      if (one.op === 'not') return of[0] === undefined ? undefined : !of[0]
+      return of.includes(one.op === 'any') ? one.op === 'any' : of.includes(undefined) ? undefined : one.op === 'all'
+    }
+    const { slot, name, op, right } = one
+    if (`${slot}.${name}` === '$request.approval_request') return right === null && (op === 'eq' || op === 'ne') ? op === 'ne' : undefined
+    return slot === '$input' && (op === 'lt' || op === 'lte') && numberOf(right) !== undefined && countsYes(inputs.get(name)) ? false : undefined
+  }
+  return after(when) === false
+}
 
 export function inputsIn(table: unknown): ReadonlyMap<string, unknown> {
   const all = isObject(table) ? listOf(table['inputs']) : []
@@ -927,7 +960,7 @@ function request(place: Place, when: unknown, waits: boolean): Phrase {
     const atom = shape(part)
     if (atom === undefined || !('slot' in atom)) {
       const votes = atom === undefined ? undefined : votesOrNone(place, atom)
-      others.push(votes === undefined ? phrase('words.and-so', { what: sentence(place, part) }) : waits ? phrase('words.until', votes.wants) : votes.after)
+      others.push(votes === undefined ? phrase('words.and-so', { what: sentence(place, part) }) : waits ? yesWords(place, 'until', votes.wants) : votes.after)
       continue
     }
     const name = `${atom.slot}.${atom.name}`
@@ -938,7 +971,7 @@ function request(place: Place, when: unknown, waits: boolean): Phrase {
     else if (wrote(atom) !== undefined) that.push(phrase(`words.that-${wrote(atom) ?? ''}`))
     else if (caller !== undefined) are.push(caller)
     else if (count?.who !== undefined) counted.push(count.who)
-    else if (count !== undefined) others.push(waits && atom.op === 'lt' && count.wants !== undefined ? phrase('words.until', count.wants) : count.after)
+    else if (count !== undefined) others.push(waits && atom.op === 'lt' && count.wants !== undefined ? yesWords(place, 'until', count.wants) : count.after)
     else {
       const said = clause(place, atom)
       if (said.that !== undefined) that.push(said.that)
@@ -967,7 +1000,8 @@ function notesOf(place: Place, said: Phrase): readonly Note[] {
       if (typeof part === 'string' || part.kind !== 'input' || notes.has(part.name)) continue
       const { name } = part
       if (part.note !== undefined) {
-        notes.set(name, { name, said: part.text, is: name, words: part.note })
+        notes.set(name, { name, said: part.text, is: place.inputs.get(name) ?? name, words: part.note })
+        visit(part.note)
         continue
       }
       const note: Note = { name, said: spaced(name), is: place.inputs.get(name), words: place.inputs.has(name) ? inputWords(place, place.inputs.get(name), name) : raw(`$input.${name}`) }
@@ -991,7 +1025,7 @@ function rowWords(row: Json, place: Place, resource: string | undefined, closed:
   const rest = title === undefined && called !== undefined ? { ...others, title: called } : others
   const text = typeof key === 'string' ? key : JSON.stringify(key ?? null)
   const effect = isObject(then) && resource !== undefined && (then['effect'] === 'allow' || then['effect'] === 'deny') ? then['effect'] : 'gives'
-  const waits = effect === 'deny' && cites(place.inputs, when)
+  const waits = effect === 'deny' && isWaiting(place.inputs, when)
   const said = effect === 'gives' ? [...outputs(place, then, closed), ...(when === undefined ? phrase('words.always') : phrase('words.when', { what: sentence(place, when) }))] : request(place, when, waits)
   const only = effect === 'gives' || !isObject(then) ? undefined : then['fields']
   const more = effect === 'gives' || !isObject(then) ? {} : Object.fromEntries(Object.entries(then).filter(([name]) => name !== 'effect' && name !== 'fields'))

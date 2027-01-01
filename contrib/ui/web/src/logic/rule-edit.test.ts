@@ -353,8 +353,8 @@ describe('a line', () => {
   it('says who it is for by whoever asks, by who wrote it and by what it counts, and else it is for everybody', () => {
     const mine = { name: 'mine', value: { count: { resource: 'team', where: { field: 'user_id', eq: { ref: '$actor.id' } } } } }
     const says = (when: unknown) => saysWho(table([{ key: 'a', ...(when === undefined ? {} : { when }), then: { effect: 'allow' } }], [mine]), 0)
-    for (const when of [{ field: '$actor.id', eq: ID }, { field: 'created_by', eq: { ref: '$actor.id' } }, { any: [{ field: '$actor.owner', eq: true }, { all: [{ field: 'amount', gt: 1 }, { field: '$request.kind', eq: 'person' }] }] }, { not: { any: [{ field: 'amount', gt: 1 }, { field: '$actor.id', eq: ID }] } }, { field: '$input.mine', gte: 1 }]) expect(says(when), JSON.stringify(when)).toBe(true)
-    for (const when of [undefined, { any: [{ field: 'amount', eq: 5 }, { field: '$actor.owner', eq: true }] }, { not: { all: [{ field: 'amount', eq: 5 }, { field: '$actor.id', eq: ID }] } }, { field: '$request.action', eq: 'get' }, { field: 'amount', gt: 1 }, { field: '$request.at', gt: { now: '-1h' } }]) expect(says(when), JSON.stringify(when)).toBe(false)
+    for (const when of [{ field: '$actor.id', eq: ID }, { field: 'created_by', eq: { ref: '$actor.id' } }, { any: [{ field: '$actor.owner', eq: true }, { all: [{ field: 'amount', gt: 1 }, { field: '$actor.id', eq: ID }] }] }, { not: { any: [{ field: 'amount', gt: 1 }, { field: '$actor.id', eq: ID }] } }, { field: '$input.mine', gte: 1 }]) expect(says(when), JSON.stringify(when)).toBe(true)
+    for (const when of [undefined, { field: '$request.kind', eq: 'person' }, { field: '$actor.present', eq: true }, { any: [{ field: 'amount', eq: 5 }, { field: '$actor.owner', eq: true }] }, { not: { all: [{ field: 'amount', eq: 5 }, { field: '$actor.id', eq: ID }] } }, { field: '$request.action', eq: 'get' }, { field: 'amount', gt: 1 }, { field: '$request.at', gt: { now: '-1h' } }]) expect(says(when), JSON.stringify(when)).toBe(false)
   })
 
   it('is copied behind itself under a key that says nothing, and the key of the first stays', () => {
