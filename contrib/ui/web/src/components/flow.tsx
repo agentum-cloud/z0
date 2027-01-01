@@ -17,7 +17,7 @@ function Steps({ of, label }: { of: readonly StepWords[]; label: string }) {
   return (
     <ol aria-label={label} className="flex flex-col gap-5 text-sm">
       {of.map((step, i) => (
-        <li key={step.id} className="grid grid-cols-[1.75rem_1fr] gap-x-3">
+        <li key={step.id} id={`flow-step-${step.id}`} tabIndex={-1} className="grid scroll-mt-24 rounded-lg focus:ring-2 focus:ring-primary grid-cols-[1.75rem_1fr] gap-x-3">
           <span aria-hidden="true" className="flex size-7 items-center justify-center rounded-full border text-xs font-medium tabular-nums">
             {i + 1}
           </span>

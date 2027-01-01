@@ -62,4 +62,4 @@ export { type Conflict, type Failure, type Rejected, type Result, type StepUp, t
 export { type Transport, type TransportOptions, ForeignHrefError, createTransport, resolveHref } from './transport.ts'
 export { type ScopeDescription, scopeDescriptions } from './scopes.ts'
 export { inspectCondition, type ReadSite } from './condition.ts'
-export { inspectFlowDraft } from './references.ts'
+export { inspectFlowDraft, type TimedCall, inspectTimedCall, timedCallDefinition } from './references.ts'

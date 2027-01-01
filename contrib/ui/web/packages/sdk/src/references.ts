@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { flowValue, inspectCondition, type ReadSite } from './condition.ts'
-import { isRecord, keepsNumbers, parseJson, pointer } from './json.ts'
+import { canonicalJson, isRecord, keepsNumbers, parseJson, pointer } from './json.ts'
 
 const stepName = (id: string) => id !== 'undo' && /^[a-z][a-z0-9_]{0,39}$/.test(id)
 const stepKeys = ['stepId', 'operationId', 'parameters', 'requestBody', 'when', 'delay', 'outputs']
@@ -116,6 +116,55 @@ export function inspectFlowDraft(text: string) {
         return { edits, text: result }
       },
     }
+  } catch {
+    return
+  }
+}
+
+/** A wait on the record just made, followed by one call on timeout. */
+export interface TimedCall {
+  readonly resource: string
+  readonly field: string
+  readonly until: string
+  readonly timeout: string
+  readonly operation: string
+  readonly refusal: string
+  readonly waitId: string
+  readonly callId: string
+}
+
+/** The wait has a code only on timeout. The action still needs permission at the time of the write. */
+export function timedCallDefinition({ resource, field, until, timeout, operation, refusal, waitId, callId }: TimedCall) {
+  return {
+    trigger: { type: resource + '.create' },
+    steps: [
+      { stepId: waitId, wait: { record: { resource, id: '$input.id' }, until: { field, eq: until }, timeout }, expect: ['wait_timeout'] },
+      { stepId: callId, when: { field: '$steps.' + waitId + '.code', ne: null }, operationId: operation, parameters: { id: '$input.id' }, ...(refusal === '' ? {} : { expect: [{ row: refusal }] }) },
+    ],
+  }
+}
+
+/** Open only definitions the form can reproduce in full, including the identity of both steps. */
+export function inspectTimedCall(text: string): TimedCall | undefined {
+  if (text.length > 65536) return
+  try {
+    const doc = parseJson(text)
+    if (!isRecord(doc) || !Array.isArray(doc.steps) || doc.steps.length !== 2) return
+    const [first, last] = doc.steps as unknown[]
+    if (!isRecord(first) || !isRecord(last) || !isRecord(first.wait)) return
+    const { record, until, timeout } = first.wait
+    if (!isRecord(record) || !isRecord(until) || typeof record.resource !== 'string' ||
+      typeof until.field !== 'string' || typeof until.eq !== 'string' || typeof timeout !== 'string' ||
+      typeof first.stepId !== 'string' || typeof last.stepId !== 'string' || typeof last.operationId !== 'string' ||
+      !stepName(first.stepId) || !stepName(last.stepId) || first.stepId === last.stepId) return
+    const expected: unknown = Array.isArray(last.expect) ? last.expect[0] : undefined
+    const call = {
+      resource: record.resource, field: until.field, until: until.eq, timeout,
+      operation: last.operationId, waitId: first.stepId, callId: last.stepId,
+      refusal: isRecord(expected) && typeof expected.row === 'string' ? expected.row : '',
+    }
+    locations(text) // reject duplicate members before comparing the parsed objects
+    return canonicalJson(timedCallDefinition(call)) === canonicalJson(doc) ? call : undefined
   } catch {
     return
   }

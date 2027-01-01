@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { expect, it } from 'vitest'
-import { inspectCondition, inspectFlowDraft, parseJson } from './index.ts'
+import { inspectCondition, inspectFlowDraft, inspectTimedCall, timedCallDefinition, parseJson } from './index.ts'
 
 const price = '$steps.ask.price'
 const min = '$input.min'
@@ -79,4 +79,19 @@ it('keeps all nine pairs for both groups and all three negations', () => {
 it('keeps an incomplete or oversized rewrite out of the draft', () => {
   expect(inspectFlowDraft(flow({}).replace('ask.price', 'ask.other'))).toBeUndefined()
   expect(inspectFlowDraft(flow({}).padEnd(65536))?.rename('ask', 'longer')).toBeUndefined()
+})
+
+it('round trips a wait and a conditional call, or leaves the whole definition to its author', () => {
+  const plan = { resource: 'booking', field: 'state', until: 'confirmed', timeout: '72h', operation: 'release_booking', waitId: 'hold', callId: 'release', refusal: 'locked' }
+  const doc = timedCallDefinition(plan)
+  const text = JSON.stringify(doc)
+  expect(inspectTimedCall(text)).toEqual(plan)
+  expect(doc.steps[1]).toMatchObject({ when: { field: '$steps.hold.code', ne: null }, expect: [{ row: 'locked' }] })
+  expect(inspectTimedCall(text.replace('"72h"', '"6h","timeout":"72h"'))).toBeUndefined()
+  expect(inspectTimedCall(text.replace('hold.code', 'other.code'))).toBeUndefined()
+  expect(inspectTimedCall(text.replace('"ne":null', '"eq":null'))).toBeUndefined()
+  expect(inspectTimedCall(JSON.stringify({ ...doc, trigger: { ...doc.trigger, criteria: { field: '$input.size', gt: 3 } } }))).toBeUndefined()
+  expect(inspectTimedCall('[{')).toBeUndefined()
+  const plain = { ...plan, refusal: '' }
+  expect(inspectTimedCall(JSON.stringify(timedCallDefinition(plain)))).toEqual(plain)
 })
