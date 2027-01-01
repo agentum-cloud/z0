@@ -232,7 +232,7 @@ function everyAnswer(of: Ruled, few: boolean): readonly Answers[] {
   for (const effect of ['allow', 'deny', 'yes'] as const satisfies readonly Does[]) for (const what of does) for (const who of ['some', 'flow', 'all', 'maker', 'owners', 'list'] as const satisfies readonly Who[]) {
     const first: Answers = { ...BEGIN, number: few ? (of.names.find(({ field, from, kind, empty: isNone }) => from === 'record' && kind === 'decimal' && isNone && field !== 'version')?.field ?? '') : '', does: effect, who, ...(who === 'flow' ? { flow: FLOW } : {}), people: who === 'some' ? [BOB, ...(what.actions?.length === 2 ? [DAVE] : [])] : [], list, ...what }
     const offer = offerOf(first, asked)
-    if (!offer.whos.includes(who) || offer.chosen?.length === 0 || (few && who === 'owners')) continue
+    if (!offer.whos.includes(who) || !offer.mays.includes(effect) || offer.chosen?.length === 0 || (few && who === 'owners')) continue
     for (const which of ['all', ...(offer.own ? ['own'] : []), ...offer.states.flatMap(({ field, values }) => [[field, values.slice(0, 1)], [field, values]] as const).map(([field, values]) => [byState(field), values] as const)]) for (const alone of offer.kinds && !few ? [true, false] : [undefined]) {
       const [by, states] = typeof which === 'string' ? [which, []] : which
       const next: Answers = { ...first, which: by, states, ...(alone === undefined ? {} : { alone }) }
@@ -409,7 +409,7 @@ describe.skipIf(url === '')('the judge', async () => {
       const now = { ...is, action: step, brings: isTaken(of, step, offer.number?.field) ? (is.brings ?? is.record.number) : undefined }
       const isOwn = answers.who === 'maker' || answers.which === 'own'
       const wrote = is.writers.includes(is.who.id) || is.who.via.some((id) => is.writers.includes(id))
-      const may = speaksOf(answers, offer, asked.steps, [BOB], now) && (answers.who === 'flow' || is.who.kind === 'person') && (answers.who === 'flow' || (isOwn ? is.record.created_by === is.who.id : !(offer.writers ? wrote : is.record.created_by === is.who.id)))
+      const may = speaksOf(answers, offer, asked.steps, [BOB], now) && is.who.kind === 'person' && (isOwn ? is.record.created_by === is.who.id : !(offer.writers ? wrote : is.record.created_by === is.who.id))
       expect((await ask(of, table, now, offer.number?.field)).effect, `${why} with no yes`).toBe('deny')
       expect((await ask(of, table, now, offer.number?.field, true)).effect, `${why} with a yes`).toBe(may ? 'allow' : 'deny')
       seen[may ? 'passes' : 'held']++

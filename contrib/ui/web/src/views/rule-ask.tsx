@@ -20,7 +20,7 @@ import { cn } from '../lib/cn'
 import { MeContext, who as whoIs } from '../logic/actors'
 import { calledName, nameOf, valueWords } from '../logic/condition'
 import { FactsContext } from '../logic/facts'
-import { type Answers, type Asked as Known, type Does, type Listed, type Made, type Offer, byState, linesOf, numberIn, offerOf, votesIn } from '../logic/questions'
+import { type Answers, type Asked as Known, type Listed, type Made, type Offer, byState, linesOf, numberIn, offerOf, votesIn, withoutYes } from '../logic/questions'
 import { numberText } from '../logic/fields'
 import { idsOfTable } from '../logic/rule'
 import { nameOfLine, namedLines } from '../logic/line-names'
@@ -101,7 +101,7 @@ function Questions({ changes, table, answers: said, begun, onAnswer, onAdd, onLe
   // (the line beside which they were opened may name a flow, which is no person)
   const [only, ...others_] = said.who === 'some' ? said.people : []
   const isOfFlow = only !== undefined && others_.length === 0 && nameOfId(whoIs(only)).isFlow === true
-  const given = useMemo((): Answers => (isOfFlow ? { ...said, who: 'flow', flow: only, people: [] } : said), [isOfFlow, only, said])
+  const given = useMemo((): Answers => withoutYes(isOfFlow ? { ...said, who: 'flow', flow: only, people: [] } : said), [isOfFlow, only, said])
   const templates = useTemplates(resource)
   const view = templates.state === 'ready' ? templates.data : undefined
   const others = useMemo(() => fieldsIn(table, page.ruled.fields), [table, page])
@@ -250,12 +250,11 @@ function WhoAsks({ answers, offer, place, names, view, one, table, say }: Questi
   )
 }
 
-const DOES: readonly Does[] = ['allow', 'deny', 'yes']
-function May({ answers, say }: QuestionProps) {
+function May({ answers, offer: { mays }, say }: QuestionProps) {
   return (
     <Ask n={2} title={t('ask.may')}>
-      <Asked titled question={t('ask.may')} value={answers.does} onPick={(next) => { const does = DOES.find((some) => some === next); if (does !== undefined) say({ does }) }}>
-        {DOES.map((value) => <Option key={value} value={value} title={t(`ask.may-${value}`)}>{t(`ask.may-${value}-what`)}</Option>)}
+      <Asked titled question={t('ask.may')} value={answers.does} onPick={(next) => { const does = mays.find((some) => some === next); if (does !== undefined) say({ does }) }}>
+        {mays.map((value) => <Option key={value} value={value} title={t(`ask.may-${value}`)}>{t(`ask.may-${value}-what`)}</Option>)}
       </Asked>
     </Ask>
   )

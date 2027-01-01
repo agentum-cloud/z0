@@ -361,6 +361,32 @@ describe('a line', () => {
     fireEvent.click(await screen.findByRole('option', { name }))
   }
 
+  it('for a flow cannot wait for somebody’s yes, which no step of one ever brings: chosen before, it becomes a refusal', async () => {
+    const LATE = uuid(41)
+    const OF_FLOW = row('late', 'allow', { all: [asks('approve'), { field: '$actor.id', eq: LATE }] })
+    const service = world({ table: permission([LARGE, BOBS, OF_FLOW]), answers: (a) => (a.path === '/catalogue.json' && a.query.get('view') === 'compact' ? { body: { resources: [...CATALOGUE.resources, { name: 'flow', actor: true }], operations: [...CATALOGUE.operations, { id: 'list_flows', name: 'list', resource: 'flow', path: '/flows' }] } } : a.path === '/flows' ? collectionOf('/flows', [{ name: 'title', type: 'string', title: true }], [{ id: LATE, title: 'Late invoices' }]) : undefined) })
+    show(service, EDIT, { ...config, menus: [...config.menus, { group: '', icon: '', system: true, links: [link('/flows', 'Flows', 'flow')] }] })
+    await choose('Bob approves')
+    await press('Add a line')
+    const box = await ask()
+    const yes = () => within(box).queryByRole('radio', { name: /^Only with somebody’s yes/ })
+    const may = (name: RegExp) => within(box).getByRole('radio', { name }).getAttribute('aria-checked')
+    tick(box, /^Only with somebody’s yes/)
+    on(box, 'Approve')
+    tick(box, 'A flow, by name')
+    await pick(box, 'Which flow', 'Late invoices')
+    expect([yes(), may(/^They may not/), may(/^They may(?! not)/)]).toEqual([null, 'true', 'false'])
+    await waitFor(() => { expect(soFar(box)).toMatch(/^Refused when/) })
+    on(box, 'Put it in the rule')
+    await waitFor(() => { expect(rowsNow().at(-1)).toMatchObject({ when: { all: [{ field: '$request.action', eq: 'approve' }, { field: '$actor.id', eq: LATE }] }, then: { effect: 'deny' } }) })
+    expect(JSON.stringify(rowsNow().at(-1))).not.toContain('approval_request')
+    // a line that is made beside one of a flow is for that flow, and has no such answer either
+    fireEvent.click(within(await choose('Late')).getByRole('button', { name: 'Let them see it too' }))
+    const beside = await ask()
+    await waitFor(() => { expect(within(beside).getByRole('radio', { name: 'A flow, by name' }).getAttribute('aria-checked')).toBe('true') })
+    expect(within(beside).queryByRole('radio', { name: /^Only with somebody’s yes/ })).toBeNull()
+  })
+
   it('is made from questions, with a sentence of its own words that grows: somebody, a step, up to an amount, and the record they have to see', async () => {
     const service = world()
     show(service, EDIT)

@@ -1878,7 +1878,7 @@ A workflow designer, an admin screen or an agent draws every operation as a node
 | `InputSchema` | the JSON Schema of the body, absent when it has none; for a patch a field may be `null`, which removes it |
 | `OutputSchema` | the JSON Schema of the success answer: the record, a page of records, or the batch answer; absent for none |
 | `Outputs` | always `["ok", "error"]`: a node has two ports |
-| `Flow` | what a [flow](flow.md) may do with it: `start` from it, call it in a `step`, both, or absent for neither. It is the answer of the check that a save makes, so a definition is never refused for an operation that is listed so |
+| `Flow` | what a [flow](flow.md) may do with it: `start` from it, call it in a `step`, both, or absent for neither. It is the answer of the check that a save makes, so a definition is not refused for an operation that is listed so, but for a step that would start its own flow |
 
 - **`Fields`** are what a person fills in: the fields of the operation's input schema, but the system members z0 writes (`id`, `version`, `created_at` and the like), `required` as that schema says it.
   The `batch` and `evaluate` have an input schema and no `Fields`.

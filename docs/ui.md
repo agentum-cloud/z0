@@ -315,7 +315,7 @@ Choose a line. Under its name and its sentence stands what makes it up:
 
 1. **Who is it for?** Somebody by name, a [flow](flow.md) by name, everybody who signs in, whoever made the record, the owners, or the people in a list, as [above](#choosing-who-may-use-a-resource).
    Of a line that lets people in: in person alone, or also through an AI. In person alone is chosen with a step.
-2. **May they?** They may, they may not, or only with somebody's yes.
+2. **May they?** They may, they may not, or only with somebody's yes. A flow cannot ask for a yes, so the last is not offered for one.
 3. **What?** The actions. Seeing is chosen with a step, for they have to see the record to take it.
 4. **Which records?** All, those that they made, those in a state, or others, which you say in the box of the conditions. A state that a step itself changes is the one before the step.
    "Not what they wrote themselves" is chosen with a step, where the resource keeps its [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record). Whoever may change an amount and then approve it has no limit.

@@ -107,6 +107,8 @@ interface StateField {
 /** What the answers so far leave to be asked, and what they come to. */
 export interface Offer {
   readonly whos: readonly Who[]
+  /** What may be said of them. A step of a flow cites no request, so nobody's yes would ever open what waits for one. */
+  readonly mays: readonly Does[]
   /** Whether it is asked how they come, and what holds of it. */
   readonly kinds: boolean
   readonly alone: boolean
@@ -134,6 +136,9 @@ export interface Offer {
   readonly unknown: boolean
 }
 
+/** The answers for a flow. That it needs somebody's yes is no answer of one: what it held back stays refused, until it is said that the flow may. */
+export const withoutYes = (answers: Answers): Answers => (answers.who === 'flow' && answers.does === 'yes' ? { ...answers, does: 'deny' } : answers)
+
 export function offerOf(answers: Answers, { names, actions, steps: all, operations, unknown, lists, flows }: Asked): Offer {
   const { does, who, which } = answers
   const has = (field: string) => nameOf(names, field) !== undefined
@@ -153,6 +158,7 @@ export function offerOf(answers: Answers, { names, actions, steps: all, operatio
   const number = numbers.find(({ field }) => field === answers.number) ?? numbers[0]
   return {
     whos: ['some', ...(flows ? (['flow'] as const) : []), 'all', ...(made ? (['maker'] as const) : []), 'owners', ...(lists ? (['list'] as const) : [])],
+    mays: isFlow ? ['allow', 'deny'] : ['allow', 'deny', 'yes'],
     kinds: does === 'allow' && !unknown && !isFlow,
     alone: answers.alone ?? steps.length > 0,
     may,
