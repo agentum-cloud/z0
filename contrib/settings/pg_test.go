@@ -136,9 +136,7 @@ func TestTwoInstancesOnePostgreSQL(t *testing.T) {
 	// a reset by DELETE of a low-impact key: the default again on every instance, no write of it
 	a.must(204, "ann", "DELETE", "/settings/"+pid, ``)
 	b.waitProbe("20 5 50")
-	if !strings.Contains(a.probe(), "20") {
-		t.Fatal("instance a")
-	}
+	a.waitProbe("20 5 50") // (b may have heard of it first)
 }
 
 // revealRows is a table of the policy of settings: the row that hides (a get or a list of a redacted row is refused to every actor but the two the

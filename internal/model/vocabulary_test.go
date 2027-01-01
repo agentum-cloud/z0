@@ -165,3 +165,18 @@ func TestTheLinkedVocabularyIsBuiltOnceAndIsTheCallersOwn(t *testing.T) {
 		t.Error("a field added after Link is not in the vocabulary: the cache is stale")
 	}
 }
+
+// The routes of a file have names that no row names: the rules are asked about them as what they do with the record.
+func TestTheRoutesOfAFileAreAskedAboutAsWhatTheyDo(t *testing.T) {
+	t.Parallel()
+	r := Link([]Resource{{Name: "bill", Plural: "bills", Fields: []Field{{Name: "scan", Type: File, Optional: true}}}})[0]
+	want := map[string][]string{"upload_scan": {"create", "update"}, "download_scan": {"get"}, "open_scan": {"get"}}
+	if got := r.FileOps(); !reflect.DeepEqual(got, want) {
+		t.Errorf("%v, want %v", got, want)
+	}
+	for name := range want {
+		if slices.Contains(r.ActionVocab(), name) || !slices.Contains(r.EvaluateVocab(), name) {
+			t.Errorf("%s: a row names it (%v), or a trial does not", name, r.ActionVocab())
+		}
+	}
+}
