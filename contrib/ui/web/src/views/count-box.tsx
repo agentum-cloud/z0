@@ -382,8 +382,8 @@ interface Found {
   readonly key: string
   readonly between: Between
   /** What is asked now, or was asked last. */
-  readonly steps: readonly bigint[]
-  readonly is: 'asked' | 'found' | 'untold'
+  readonly steps: readonly bigint[] | bigint
+  readonly is: 'asked' | 'found' | 'untold' | 'changed'
 }
 
 /** The number for what is chosen beside it. The service is asked between which numbers it lies, each time closer. */
@@ -395,6 +395,7 @@ function useNumber({ table, value, scale, isSum, rule, resource, control }: { ta
   const first = useMemo((): Found => { const between: Between = isSum ? {} : { low: 0n }; return { key, between, steps: stepsOf(between, 10n ** BigInt(scale), value ?? null), is: 'asked' } }, [key, isSum, scale, value])
   const [kept, setKept] = useState(first)
   const now = kept.key === key ? kept : first
+  if (kept.key !== key) setKept(first)
   const sides = useMemo((): readonly Side[] => {
     if (value === undefined) return []
     const asked = questionOfNumber(table, value, now.steps, scale, action)
@@ -403,23 +404,31 @@ function useNumber({ table, value, scale, isSum, rule, resource, control }: { ta
   const { answers, asks, looked } = useAsked({ said: said ?? NO_SAID, me: '', slots: [], fields: [], path: undefined, ...tried, control, sides, resource })
   const outcome = answers?.get('now')?.outcome
   if (outcome?.state === 'said' && 'effect' in outcome.answer && now.is === 'asked') {
-    const between = betweenAfter(outcome.answer.row, now.steps, now.between)
-    const isFound = between !== undefined && foundIn(between) !== undefined
-    setKept(between === undefined ? { ...now, is: 'untold' } : { key, between, steps: isFound ? now.steps : stepsOf(between, 10n ** BigInt(scale), value), is: isFound ? 'found' : 'asked' })
+    const { row } = outcome.answer
+    if (typeof now.steps === 'bigint') {
+      setKept({ ...now, is: row === 'exact' ? 'found' : 'changed' })
+    } else {
+      const between = betweenAfter(row, now.steps, now.between)
+      // A bound from an earlier request can guide the search, but cannot prove the answer.
+      const alone = betweenAfter(row, now.steps, first.between)
+      if (between === undefined) setKept({ ...now, is: 'untold' })
+      else if (alone !== undefined && foundIn(alone) !== undefined) setKept({ ...now, between: alone, is: 'found' })
+      else setKept({ key, between, steps: foundIn(between) ?? stepsOf(between, 10n ** BigInt(scale), value), is: 'asked' })
+    }
   }
-  return { tried, sides, asks, looked, outcome, now }
+  return { tried, sides, asks, looked, outcome, now, retry: () => { setKept(first) } }
 }
 const NO_SAID = { list: '', who: '', how: 'person', action: '', made: false, record: '', is: {}, sends: {}, facts: {}, inputs: {} } as const
 
 function Comes(props: { table: unknown; value: unknown; scale: number; isSum: boolean; rule: string; resource: string; control: Control<WriteMethod> }) {
   const { value, scale, resource } = props
-  const { tried, sides, asks, looked, outcome, now } = useNumber(props)
+  const { tried, sides, asks, looked, outcome, now, retry } = useNumber(props)
   const which = useRef<HTMLDivElement>(null)
   const tables = useMemo(() => sides.map(({ table }) => table), [sides])
   const terms = useTerms(resource, tables)
   if (tried === undefined) return <output className="text-muted-foreground @4xl:px-4">{t('list.loading')}</output>
   const [side] = sides
-  const number = foundIn(now.between)
+  const number = now.is === 'found' ? foundIn(now.between) : undefined
   const code = outcome?.state === 'refused' ? outcome.problem.code : undefined
   const isUntold = now.is === 'untold' || code === 'undetermined'
   const isHidden = code === 'not_shown' || code === 'list_not_shown'
@@ -429,7 +438,12 @@ function Comes(props: { table: unknown; value: unknown; scale: number; isSum: bo
       <Under
         verdict={
           <Verdict title={t('count.for')}>
-            {value === undefined ? <p>{t('box.nothing-to-ask')}</p> : number !== undefined ? <p data-number className="text-lg leading-snug font-semibold tabular-nums">{numberText(inDigits(number, scale))}</p> : isUntold ? <p className="font-semibold">{t('count.unknown')}</p> : isHidden ? <p>{t(code === 'not_shown' ? 'count.hidden' : 'count.hidden-list')}</p> : outcome?.state === 'refused' && side !== undefined ? (
+            {value === undefined ? <p>{t('box.nothing-to-ask')}</p> : number !== undefined ? <p data-number className="text-lg leading-snug font-semibold tabular-nums">{numberText(inDigits(number, scale))}</p> : now.is === 'changed' ? (
+              <div>
+                <output>{t('count.changed')}</output>
+                <Button type="button" variant="outline" size="sm" onClick={retry}>{t('problem.again')}</Button>
+              </div>
+            ) : isUntold ? <p className="font-semibold">{t('count.unknown')}</p> : isHidden ? <p>{t(code === 'not_shown' ? 'count.hidden' : 'count.hidden-list')}</p> : outcome?.state === 'refused' && side !== undefined ? (
               <NoAnswer side={side} said={tried.said} resource={resource} fields={tried.fields} terms={terms} problem={outcome.problem} onMake={() => { makeUp(tried.say, which) }} />
             ) : <p>{t(outcome?.state === 'asks' ? 'try.asks' : isAsking ? 'try.asking' : 'box.choose')}</p>}
             {code === 'not_shown' && !tried.said.made && <div><Button type="button" variant="outline" size="sm" onClick={() => { makeUp(tried.say, which) }}>{t('try.make-one')}</Button></div>}

@@ -336,3 +336,33 @@ test('a sum of what somebody made themselves: the box says that one that is bein
   expect(await status(cara, 'PATCH', `/invoices/${last}`, { amount: '1.00' }, 1)).toBe('no')
   await cara.context().close()
 })
+
+test('two readings of a changing list cannot establish the number of warnings', async ({ page, watch }) => {
+  watch.forgive(/400|422/)
+  await begin(page, 'warning', [OWNERS])
+  const who = await people(page)
+  for (const one of (await call(page, 'GET', '/warnings?limit=200')).body['items'] as Json[]) await call(page, 'DELETE', `/warnings/${String(one['id'])}`, undefined, 1)
+  for (let n = 0; n < 9; n++) await warn(page, who.Bob)
+  const warnings = (await call(page, 'GET', '/warnings')).body['items'] as Json[]
+  const rule = await begin(page, 'invoice', [OWNERS, ALL, row('few', 'Few warnings', 'allow', [asks('approve')])])
+  const id = await idOf(invoice(page))
+  await edit(page, rule)
+  await countFor(page, 'Few warnings')
+  await listOf(page, 'Warnings')
+  await pick(page, counts(page), 'All warnings, whoever they are about')
+  let changed = false
+  await page.route('**/decisions/*/evaluate', async (route) => {
+    if (changed || !(route.request().postData() ?? '').includes(id)) return route.continue()
+    const response = await route.fetch({ headers: { ...route.request().headers(), 'sec-fetch-site': 'same-origin' } })
+    if (response.ok()) {
+      changed = true
+      for (const warning of warnings.slice(2)) expect(await status(page, 'DELETE', `/warnings/${String(warning['id'])}`, undefined, 1)).toBe(204)
+    }
+    await route.fulfill({ response })
+  })
+  await answers(page).getByRole('combobox', { name: 'The record' }).selectOption(id)
+  await expect(answers(page)).toContainText('The number changed', { timeout: 20_000 })
+  await expect(answers(page).locator('[data-number]')).toHaveCount(0)
+  await answers(page).getByRole('button', { name: 'Try again' }).press('Enter')
+  await comesTo(page, '2')
+})

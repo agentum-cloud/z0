@@ -280,7 +280,7 @@ export function inDigits(units: bigint, scale: number): string {
 
 const NUMBER = 'number'
 /** A table whose first line that fits says where the number is. Each is of one action, for some fields are read by some actions alone. */
-export function questionOfNumber(table: unknown, value: unknown, steps: readonly bigint[], scale: number, action = 'get'): Readonly<Record<string, unknown>> {
+export function questionOfNumber(table: unknown, value: unknown, steps: readonly bigint[] | bigint, scale: number, action = 'get'): Readonly<Record<string, unknown>> {
   const than = (op: string, units: bigint) => ({ all: [{ field: ACTION, eq: action }, { field: `$input.${NUMBER}`, [op]: parseJson(inDigits(units, scale)) }] })
   const reads = new Set(inputsOf(inputsIn(table), value))
   return {
@@ -288,7 +288,7 @@ export function questionOfNumber(table: unknown, value: unknown, steps: readonly
     inputs: [...[...inputsIn(table)].filter(([name]) => reads.has(name)).map(([name, one]) => ({ name, value: one })), { name: NUMBER, value }],
     outputs: [{ name: 'effect', values: ['deny', 'allow'] }],
     default: { effect: 'deny' },
-    rows: [...steps.map((units, i) => ({ key: `from-${String(i)}`, when: than('gte', units), then: { effect: 'allow' } })).toReversed(), ...steps.slice(0, 1).map((units) => ({ key: 'below', when: than('lt', units), then: { effect: 'allow' } }))],
+    rows: typeof steps === 'bigint' ? [{ key: 'exact', when: than('eq', steps), then: { effect: 'allow' } }] : [...steps.map((units, i) => ({ key: `from-${String(i)}`, when: than('gte', units), then: { effect: 'allow' } })).toReversed(), ...steps.slice(0, 1).map((units) => ({ key: 'below', when: than('lt', units), then: { effect: 'allow' } }))],
   }
 }
 /** Where the number is after an answer, by the line that let it through; undefined where none did, for it cannot be told. */

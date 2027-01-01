@@ -1346,7 +1346,7 @@ describe('what a rule counts', () => {
   const over = (n: number) => ({ all: [asks('approve'), { field: '$input.warnings', gt: n }] })
   const withWarnings: UIConfig = { ...config, shut: { ...config.shut, warning: link('/warnings', 'Warnings', 'warning') } }
   /** A service whose app has warnings; the number that they come to, or the code of a refusal. `faults`: what a save refuses of the inputs, by what stands in them. */
-  const counting = ({ table, number = 3, faults }: { table: unknown; number?: number | string; faults?: string }) =>
+  const counting = ({ table, number = 3, faults }: { table: unknown; number?: number | string | (() => number); faults?: string }) =>
     world({
       table,
       rules: [rule(RULE, FIRST, { _controls: EVALUATE }), rule(OTHER, OF_OTHER, { resource: 'user', name: 'user' })],
@@ -1361,7 +1361,8 @@ describe('what a rule counts', () => {
         }
         if (a.path !== `/decisions/${RULE}/evaluate`) return undefined
         if (typeof number === 'string') return { status: 422, body: { status: 422, title: 'Unprocessable', detail: 'x', code: number, field: '/rows/0/when/all/1' } }
-        const line = ((bodyOf(a)['table'] as Json)['rows'] as { key: string; when: { all: readonly Json[] } }[]).find(({ when: { all: [, when = {}] } }) => (typeof when['gte'] === 'number' ? number >= when['gte'] : typeof when['lt'] === 'number' && number < when['lt']))
+        const actual = typeof number === 'function' ? (bodyOf(a)['record_id'] === undefined ? 0 : number()) : number
+        const line = ((bodyOf(a)['table'] as Json)['rows'] as { key: string; when: { all: readonly Json[] } }[]).find(({ when: { all: [, when = {}] } }) => (typeof when['gte'] === 'number' ? actual >= when['gte'] : typeof when['lt'] === 'number' ? actual < when['lt'] : actual === when['eq']))
         return { body: { effect: line === undefined ? 'deny' : 'allow', row: line?.key ?? 'default', fields: [] } }
       },
     })
@@ -1435,6 +1436,19 @@ describe('what a rule counts', () => {
     await waitFor(() => { expect(service.posts()).toHaveLength(1) })
     expect(literalAt(service.posts()[0]?.['table'], '/inputs')).toEqual([{ name: 'points_of_warnings', value: { sum: { resource: 'warning', field: 'points', where: { all: [MADE, { field: 'points', ne: null }] } } } }])
   })
+
+  it.each([[9, 2], [8, 12]])('never shows a number inferred across a change from %i to %i, and can ask anew', async (before, after) => {
+    let reads = 0
+    show(counting({ table: TWO, number: () => (++reads === 1 ? before : after) }), EDIT, withWarnings)
+    fireEvent.click(within(await list()).getByRole('button', { name: 'Change: warnings' }))
+    const box = await open()
+    fireEvent.change(await within(box).findByRole('combobox', { name: 'The record' }), { target: { value: uuid(31) } })
+    const retry = await within(box).findByRole('button', { name: 'Try again' }, { timeout: 5000 })
+    expect(box.querySelector('[data-number]')).toBeNull()
+    expect(reads).toBe(3)
+    fireEvent.click(retry)
+    await waitFor(() => { expect(box.querySelector('[data-number]')?.textContent).toBe(String(after)) }, { timeout: 5000 })
+  }, 12_000)
 
   it.each([['list_not_shown', 'You may not see this list whole. The rule may count it all the same, and nobody can show you its number.'], ['not_shown', 'You may not see what it reads, so its number is not shown.'], ['undetermined', 'It cannot be told here']])('shows no number where the service tells none: %s', async (code, says) => {
     show(counting({ table: TWO, number: code }), EDIT, withWarnings)

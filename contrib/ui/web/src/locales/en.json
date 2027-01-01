@@ -1152,6 +1152,7 @@
   "count.name-none": "Write it with letters from a to z.",
   "count.comes-to": "The number that comes out",
   "count.for": "For what is chosen below",
+  "count.changed": "The number changed while it was being checked.",
   "count.unknown": "It cannot be told here",
   "count.hidden-list": "You may not see this list whole. The rule may count it all the same, and nobody can show you its number.",
   "count.hidden": "You may not see what it reads, so its number is not shown.",

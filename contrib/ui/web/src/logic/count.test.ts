@@ -203,6 +203,11 @@ describe('the number that comes out', () => {
     }
     return 'default'
   }
+  it('confirms one exact sum in its own scale and for the same action', () => {
+    const table = questionOfNumber({}, { sum: { resource: 'deal', field: 'fee' } }, -1234567890123456789n, 2, 'create')
+    expect(canonicalJson(table['rows'])).toContain('{"eq":-12345678901234567.89,"field":"$input.number"}')
+    expect(literalAt(table, '/rows/0/when/all/0')).toEqual({ field: '$request.action', eq: 'create' })
+  })
   it.each([[0, false], [0, true], [2, true]] as const)('is found between ever closer numbers, with %i digits behind the point', (scale, isSum) => {
     const value = { count: { resource: 'warning', where: { all: [{ field: 'a', eq: 1 }, { field: 'b', eq: { ref: '$record.id' } }] } } }
     const numbers = [0n, 1n, 2n, 3n, 4n, 7n, 9n, 11n, 12n, 99n, 100n, 437n, 999n, 1000n, 1001n, 123_456n, 98_765_432_101n, ...(isSum ? [-1n, -2n, -100n, -101n, -12_345n] : [])]
