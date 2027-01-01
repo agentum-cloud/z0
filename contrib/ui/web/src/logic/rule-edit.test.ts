@@ -11,7 +11,7 @@ import { BLANK, UNSAID, addCondition, addLine, changedLines, copyCondition, copy
 import { type Phrase, type Spot, type Terms, placesOf, seconds, duration, tableWords } from './words'
 
 const FIELDS = [{ name: 'status', type: 'string', options: ['draft', 'approved'] }, { name: 'amount', type: 'decimal' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'day', type: 'date' }, { name: 'text', type: 'string' }, { name: 'open', type: 'bool' }]
-const terms: Terms = { one: 'invoice', oneOf: spaced, fieldsOf: (name) => (name === 'invoice' ? FIELDS : []), many: (name) => `${spaced(name)}s`, listOf: (name) => `/${name}s`, acts: (name) => name === 'user' }
+const terms: Terms = { one: 'invoice', oneOf: spaced, fieldsOf: (name) => (name === 'invoice' ? FIELDS : []), many: (name) => `${spaced(name)}s`, listOf: (name) => `/${name}s`, at: (path) => path.slice(1, -1), acts: (name) => name === 'user' }
 const row = (key: string, when: unknown, effect = 'allow') => ({ key, when, then: { effect } })
 /** (read from a text, as the page has it: no object is in two places) */
 const table = (rows: readonly object[], inputs: readonly object[] = []): unknown => parseJson(JSON.stringify({ hit: 'PRIORITY', inputs, outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows }))
@@ -49,10 +49,10 @@ function shows(of: unknown, { text, spot: { at, is } }: { readonly text: string;
   }
 }
 
-/** The numbers and the texts of a condition that a person reads as values, but for those of a formula, which is not changed here. */
+/** The numbers and the texts of a condition that a person reads as values, those of a formula too. */
 function plainOnes(value: unknown): string[] {
   if (Array.isArray(value)) return value.flatMap(plainOnes)
-  if (typeof value === 'object' && value !== null) return Object.entries(value).flatMap(([name, one]) => (['field', 'ref', 'now', '+', '-', '*', '/', 'round', 'max', 'min'].includes(name) ? [] : plainOnes(one)))
+  if (typeof value === 'object' && value !== null) return Object.entries(value).flatMap(([name, one]) => (['field', 'ref', 'now'].includes(name) ? [] : plainOnes(one)))
   return typeof value === 'string' || typeof value === 'number' ? [String(value)] : []
 }
 
@@ -109,9 +109,9 @@ describe('the place of a value', () => {
     ].toSorted())
   })
 
-  it('is none of a word that stands for no value, of a formula, of an id that no list has, and of a text of two lines', () => {
+  it('is none of a word that stands for no value, of a text of a formula, of an id that no list has, and of a text of two lines', () => {
     const inputs = [{ name: 'staff', value: { count: { resource: 'staff_member', where: { field: 'user_id', eq: { ref: '$actor.id' } } } } }]
-    for (const when of [{ field: '$actor.owner', eq: true }, { field: '$input.staff', gte: 1 }, { field: 'open', eq: true }, { field: '$request.kind', eq: 'person' }, { field: '$request.action', in: ['approve'] }, { field: 'amount', gt: { '*': [{ ref: '$old.amount' }, 2] } }, { field: '$actor.via', has: 'my-assistant' }, { field: 'text', eq: 'a\nb' }, { field: 'text', sounds_like: 'x' }])
+    for (const when of [{ field: '$actor.owner', eq: true }, { field: '$input.staff', gte: 1 }, { field: 'open', eq: true }, { field: '$request.kind', eq: 'person' }, { field: '$request.action', in: ['approve'] }, { field: 'text', eq: { concat: [{ ref: '$old.text' }, 'x'] } }, { field: '$actor.via', has: 'my-assistant' }, { field: 'text', eq: 'a\nb' }, { field: 'text', sounds_like: 'x' }])
       expect(pieces(phrasesOf(table([row('a', when)], inputs))), JSON.stringify(when)).toEqual([])
     expect(spotsIn(tableWords(table([row('a', { field: 'amount', gt: 1 })]), 'invoice', terms).rows.map((one) => one.words))).toEqual([]) // (a page that changes nothing asks for no places)
   })
@@ -121,7 +121,7 @@ describe('the place of a value', () => {
     const over = (key: string, field: string, input: string) => row(key, { field, gt: { ref: `$input.${input}` } })
     const of = table([over('a', 'amount', 'limit'), over('b', '$old.amount', 'twice'), row('c', { all: [{ field: 'amount', lt: { ref: '$input.limit' } }, { field: '$input.lines', gt: 3 }] }), row('d', { field: 'amount', gt: 100 })], inputs)
     const rows = said(of).rows.map((one) => spotsOf(one).map(({ at }) => at))
-    expect(rows).toEqual([['/inputs/0/value'], ['/inputs/0/value'], ['/rows/2/when/all/1/gt', '/inputs/2/value/count/where/all/1/gt', '/inputs/0/value'], ['/rows/3/when/gt']])
+    expect(rows).toEqual([['/inputs/0/value'], ['/inputs/1/value/*/1', '/inputs/0/value'], ['/rows/2/when/all/1/gt', '/inputs/2/value/count/where/all/1/gt', '/inputs/0/value'], ['/rows/3/when/gt']])
     expect(linesAt(of, '/inputs/0/value')).toEqual(['a', 'b', 'c'])
     expect(linesAt(of, '/inputs/2/value/count/where/all/1/gt')).toEqual(['c'])
     expect(linesAt(of, '/rows/3/when/gt')).toEqual(['d'])
@@ -132,6 +132,7 @@ describe('the place of a value', () => {
     const values = parseJson(JSON.stringify({ hit: 'FIRST', inputs: [{ name: 'n', type: 'int' }], outputs: [{ name: 'risk', values: ['high', 'low'] }, { name: 'fee', type: 'decimal' }, { name: 'note', type: 'string' }, { name: 'ask', type: 'bool' }], default: { risk: 'low', fee: 1, note: 'x', ask: false }, rows: [{ key: 'a', when: { field: '$input.n', gte: 10 }, then: { risk: 'high', fee: { '*': [{ ref: '$input.n' }, 2] }, note: 'y', ask: true } }] }))
     expect(pieces(phrasesOf(values, VALUES)).map(({ spot: { at, is, among } }) => [at, is, among])).toEqual([
       ['/rows/0/then/risk', 'choice', ['high', 'low']],
+      ['/rows/0/then/fee/*/1', 'number', undefined], // (a number of a formula)
       ['/rows/0/then/note', 'text', undefined],
       ['/rows/0/then/ask', 'yes', undefined],
       ['/rows/0/when/gte', 'number', undefined],

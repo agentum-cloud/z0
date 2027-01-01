@@ -185,8 +185,8 @@ export function fieldsOf(page: Catalogue): readonly FieldDoc[] {
 }
 
 /** The pages of these resources, as they were read; undefined until each of them was. */
-function usePages(names: readonly string[]): ReadonlyMap<string, Catalogue | 'failed'> | undefined {
-  const pages = pagesOf(useHypermedia())
+function useAll<T>(pagesFor: ReturnType<typeof askedOnce<T>>, names: readonly string[]): ReadonlyMap<string, T | 'failed'> | undefined {
+  const pages = pagesFor(useHypermedia())
   useEffect(() => {
     for (const name of names) pages.ask(name)
   }, [pages, names])
@@ -199,6 +199,10 @@ function usePages(names: readonly string[]): ReadonlyMap<string, Catalogue | 'fa
     return read.length < names.length ? undefined : new Map(read)
   }, [names, all])
 }
+
+const usePages = (names: readonly string[]): ReadonlyMap<string, Catalogue | 'failed'> | undefined => useAll(pagesOf, names)
+/** What the lines of the rules of these resources may read; undefined until all of it is there. */
+export const useReadablesOf = (names: readonly string[]): ReadonlyMap<string, readonly Readable[] | 'failed'> | undefined => useAll(readablesFor, names)
 
 /** A page that could not be read is absent. */
 export function useResources(names: readonly string[]): ReadonlyMap<string, ResourcePage> | undefined {

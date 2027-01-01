@@ -11,7 +11,7 @@ import type { Operation } from './catalogue'
 import type { Name } from './condition'
 import { type Naming, nameOfLine, renamed } from './line-names'
 import { type Answers, type Asked, SIGHT, beginBeside, byState, linesOf } from './questions'
-import { blindIn, fieldsIn, freeIn, limitOf, mayMake, namedIn, refusesAI, undoneIn, unseenIn, withRole } from './rule-also'
+import { blindIn, fieldsIn, freeIn, isInPerson, leftBehind, limitOf, madeWith, mayMake, namedIn, refusesAI, undoneIn, unseenIn, withRole, withoutLines } from './rule-also'
 import { isUnsaid, literalAt, ofLine, partsOfLine, putAt, waitsIn } from './rule-edit'
 import { type Terms, rowsIn } from './words'
 
@@ -92,7 +92,7 @@ it('the lines that refuse steps to whoever is no person are found with those tha
 
 /** Every table of a permission that this repository ships. */
 const shipped = (value: unknown): Json[] => (Array.isArray(value) ? value.flatMap(shipped) : !isObject(value) ? [] : Array.isArray(value['rows']) && JSON.stringify(value['rows']).includes('"effect"') ? [value] : Object.values(value).flatMap(shipped))
-const TERMS: Terms = { one: 'invoice', oneOf: (name) => name, fieldsOf: () => [{ name: 'amount', type: 'decimal' }, { name: 'status', type: 'string', options: ['new', 'approved'] }], many: (name) => `${name}s`, listOf: () => undefined, acts: () => false }
+const TERMS: Terms = { one: 'invoice', oneOf: (name) => name, fieldsOf: () => [{ name: 'amount', type: 'decimal' }, { name: 'status', type: 'string', options: ['new', 'approved'] }], many: (name) => `${name}s`, listOf: () => undefined, at: () => undefined, acts: () => false }
 const named = (field: string, kind: string, cmps: readonly string[], among?: readonly string[]): Name => ({ field, from: field.startsWith('$') ? 'how' : 'record', kind, among, empty: false, cmps, refused: [] })
 const NAMES: readonly Name[] = [named('amount', 'decimal', ['eq', 'lte', 'gt']), named('status', 'string', ['eq', 'in'], ['new', 'approved']), named('created_by', 'uuid', ['eq', 'ne']), named('$request.writers', 'set', ['intersects'])]
 const step = (name: string): Operation => ({ id: `${name}_invoice`, name, sets: 'status', from: ['new'], takes: [] }) as unknown as Operation
@@ -194,5 +194,47 @@ describe('the name that the page gives a line', () => {
     // (a line that nobody changed is left as it is, by whatever name)
     const old = table(['allow', [asks('get'), is(BOB)]])
     expect(renamed(old, old, new Map(), NAMING).table).toBe(old)
+  })
+})
+
+describe('the lines that were made with another', () => {
+  const ABOVE = { field: 'amount', gt: 500 }
+  const UP_TO = (n: number) => ({ field: 'amount', lte: n })
+  const WAITING = ['deny', [asks('approve'), is(BOB), ABOVE, WAITS]] as const
+  const DOES = ['allow', [asks('approve'), PERSON, is(BOB), { not: WROTE }, ABOVE]] as const
+  const SEES = ['allow', [asks('get', 'list'), PERSON, is(BOB), ABOVE]] as const
+
+  it('are told when it is taken away: what it held back, and what opens the record for it alone', () => {
+    const all = table(WAITING, DOES, SEES, ['allow', [OWNER]], ['allow', [asks('approve'), is(KIM), ABOVE]])
+    expect([madeWith(all, 0), madeWith(all, 1), madeWith(all, 2), madeWith(all, 3)]).toEqual([['row-1', 'row-2'], ['row-2'], [], []])
+    expect(rowsIn(withoutLines(all, ['row-0', ...madeWith(all, 0)])).map(({ key }) => key)).toEqual(['row-3', 'row-4'])
+    // (a state is compared as it was by the one, and as it is by the other)
+    expect(madeWith(table(['allow', [asks('approve'), is(BOB), { field: '$old.status', eq: 'new' }]], ['allow', [asks('get'), is(BOB), { field: 'status', eq: 'new' }]]), 0)).toEqual(['row-1'])
+    // one that another step needs too, one of more people or of other records, and one that refuses
+    for (const more of [[DOES, SEES, ['allow', [asks('cancel'), is(BOB), ABOVE]]], [DOES, ['allow', [asks('get'), is(BOB, KIM), ABOVE]]], [DOES, ['allow', [asks('get'), is(BOB), UP_TO(5)]]], [DOES, ['allow', [asks('get')]]], [DOES, ['deny', [asks('get'), is(BOB), ABOVE]]]] as const) expect(madeWith(table(...more), 0), JSON.stringify(more)).toEqual([])
+    expect(madeWith(table(WAITING, ['allow', [asks('cancel'), is(BOB), ABOVE]]), 0)).toEqual([])
+  })
+
+  it('are changed with it, where a value of it was: by one press, and only what was the same', () => {
+    const before = table(['allow', [asks('approve'), PERSON, is(BOB), { not: WROTE }, UP_TO(100), { field: '$old.status', eq: 'new' }]], ['allow', [asks('get', 'list'), PERSON, is(BOB), UP_TO(100), { field: 'status', eq: 'new' }]])
+    const raised = putAt(before, '/rows/0/when/all/4/lte', 200)
+    const left = leftBehind(raised, 0, [before])
+    expect([left?.key, JSON.stringify(left?.table)]).toEqual(['row-1', JSON.stringify(putAt(raised, '/rows/1/when/all/3/lte', 200))])
+    const later = putAt(raised, '/rows/0/when/all/5/eq', 'approved')
+    expect(JSON.stringify(leftBehind(later, 0, [raised, before])?.table)).toBe(JSON.stringify(putAt(putAt(later, '/rows/1/when/all/3/lte', 200), '/rows/1/when/all/4/eq', 'approved')))
+    // (it is left alone once it says the same, where somebody has changed it already, and where a condition went)
+    expect([leftBehind(before, 0, [before]), leftBehind(left?.table, 0, [raised, before]), leftBehind(putAt(raised, '/rows/1/when/all/3/lte', 150), 0, [before]), leftBehind(table(['allow', [asks('approve'), is(BOB)]], ['allow', [asks('get'), is(BOB), UP_TO(100)]]), 0, [before])]).toEqual([undefined, undefined, undefined, undefined])
+    expect(JSON.stringify(leftBehind(putAt(before, '/rows/0/when/all/2/eq', KIM), 0, [before])?.table)).toContain(`"${KIM}"`)
+  })
+
+  it('a line of whoever comes in person has the questions begin so, and one of a step and a delete opens the record before there is a number', () => {
+    expect([isInPerson(table(DOES), 0), isInPerson(table(WAITING), 0), isInPerson(table(['allow', [{ field: '$request.kind', in: ['person', 'agent'] }]]), 0)]).toEqual([true, false, false])
+    expect([beginBeside('a', ['get'], [BOB], true).alone, beginBeside('a', ['get'], [BOB]).alone]).toEqual([true, undefined])
+    const credit: Name = { ...named('credit', 'decimal', ['eq', 'lte', 'gt']), empty: true }
+    const grant = { ...step('grant'), sets: undefined, from: undefined, takes: ['credit'] } as unknown as Operation
+    const asked: Asked = { resource: 'deed', names: [credit, ...NAMES.slice(2)], actions: ['grant', 'delete', 'get', 'list'], steps: ['grant'], operations: new Map([['grant', grant]]), unknown: false, lists: false }
+    const { table: made } = linesOf({ ...beginBeside('', ['grant', 'delete'], [BOB]), which: 'all', does: 'yes', same: true, most: '100', unlimited: undefined }, asked, table(), 2)
+    const lines = rowsIn(made).map((row, i) => [partsOfLine(made, i).acts?.names, JSON.stringify(row['when']).includes('credit')])
+    expect(lines).toEqual([[['grant'], true], [['delete'], true], [['grant'], true], [['delete'], true], [['get', 'list'], false]])
   })
 })

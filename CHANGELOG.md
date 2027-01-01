@@ -2,6 +2,25 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
+## Unreleased
+
+### Added
+
+- A rule counts and adds up on its page. "Count or add up…" in the box of the conditions, and "What it counts" under the lines, say of which list, how many or the sum of a number, whose, and only which of them, and show the number for somebody and a record. Whose is never chosen for you.
+  A number that a line reads is not taken away, and one that is changed says which lines change with it. What the box cannot say is read, and its numbers are changed by a press, those of a formula too.
+- A rule compares who wrote a record with one id: `eq` and `ne` of `created_by` or `updated_by` and an edge or `id`, either way round, in a row and in the `where` of an aggregate or a list ([docs/policy-reference.md](docs/policy-reference.md#who-wrote-a-record-beside-a-list-of-people)). It was refused `kind_mismatch`.
+  So "the warnings of whoever made this invoice" is a count, it goes by the index of the edge, and it holds for a create too.
+
+### Changed
+
+- z0 UI says a sum in the sentence of its line: "the invoices that the one who asks wrote add up to more than 500 in amount".
+- z0 UI: a line that waits for a yes, or that lets somebody take a step, says when it is taken away which lines were made with it and stay, and takes them along if you say so. Where its limit is changed, the line that opens the same records is changed with one press.
+- z0 UI: the questions that are opened beside a line of whoever comes in person begin with "In person alone", and whom you chose for a yes stays chosen while other lines are open.
+
+### Fixed
+
+- z0 UI: a step that is given a number, in one line with a delete, opens the record before it has that number. Nobody could see it, so nobody could ask for the yes.
+
 ## v0.15.0 - 2027-01-01
 
 ### Breaking

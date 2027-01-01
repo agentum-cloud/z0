@@ -32,7 +32,7 @@ function operationOf(id: string) {
   return { name: name ?? '', resource: own === 'list' ? resource.replace(/s$/, '') : resource }
 }
 const FIELDS = [{ name: 'status', type: 'string', options: ['draft', 'approved', 'open'] }, { name: 'due_at', type: 'time' }, { name: 'discount_pct', type: 'int', label: 'Discount in %' }]
-const TERMS: FlowTerms = { one: undefined, oneOf: spaced, fieldsOf: () => FIELDS, many: (name) => `${spaced(name)}s`, listOf: (name) => `/${name}s`, acts: () => false, operationOf }
+const TERMS: FlowTerms = { one: undefined, oneOf: spaced, fieldsOf: () => FIELDS, many: (name) => `${spaced(name)}s`, listOf: (name) => `/${name}s`, at: () => undefined, acts: () => false, operationOf }
 
 const noteText = (note: Note) => `${note.said}: ${plain(note.words)}`
 const stepText = ({ name, title, notes, steps }: StepWords): string => [`${plain(title)} [${name}]`, ...notes.map(noteText), ...steps.map(stepText)].join('\n')

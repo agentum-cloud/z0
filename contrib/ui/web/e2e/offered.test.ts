@@ -8,14 +8,15 @@
 import { describe, expect, it } from 'vitest'
 import { type Json, generator } from '../src/__fixtures__/grammar'
 import { type Catalogue, type Readable, catalogueOf, fieldsOf, manyOf, readablesOf } from '../src/logic/catalogue'
-import { type Name, type Other, type Way, atomWith, beginWith, comparedIn, nameTurned, namesIn, namesRead, othersOf, valueOf, wayTurned, openedOf, waysOf } from '../src/logic/condition'
+import { type Name, comparedIn, nameTurned, namesIn, namesRead, wayTurned, openedOf, waysOf } from '../src/logic/condition'
 import { WHOLE, questionOf, soOf } from '../src/logic/is-it-so'
-import { addCondition, copyCondition, copyLine, isUnsaid, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, takeAt, taken, waitsIn, withActions, withEffect, withFields, withoutBlanks, wrapAt } from '../src/logic/rule-edit'
+import { addCondition, copyCondition, copyLine, isUnsaid, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, takeAt, waitsIn, withActions, withEffect, withFields, withoutBlanks, wrapAt } from '../src/logic/rule-edit'
 import { freeIn, limitOf, namedIn } from '../src/logic/rule-also'
 import { spaced } from '../src/logic/fields'
 import { type Answers, type Asked, BEGIN, type Does, type Offer, SIGHT, type Who, beginBeside, byState, linesOf, offerOf } from '../src/logic/questions'
 import { type Place, type Terms, placeIn } from '../src/logic/words'
 import { type PermissionAnswer, parseJson } from '../src/sdk'
+import { ID, made } from './offer'
 
 const url = process.env['Z0_E2E_URL'] ?? ''
 const headers: Record<string, string> = { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${process.env['Z0_E2E_TOKEN'] ?? ''}` }
@@ -58,7 +59,7 @@ async function rulesOf(): Promise<readonly Ruled[]> {
     named.map(async (resource): Promise<Ruled> => {
       const catalogue = catalogueOf(await got(`/catalogue.json?resource=${resource}`))
       const fields = fieldsOf(catalogue)
-      const terms: Terms = { one: spaced(resource), oneOf: spaced, fieldsOf: (name) => (name === resource ? fields : []), many: (name) => manyOf(all, name), listOf: (name) => all.resources.get(name)?.path, acts: (name) => all.resources.get(name)?.actor === true }
+      const terms: Terms = { one: spaced(resource), oneOf: spaced, fieldsOf: (name) => (name === resource ? fields : []), many: (name) => manyOf(all, name), listOf: (name) => all.resources.get(name)?.path, at: (path) => [...all.resources].find(([, one]) => one.path === path)?.[0], acts: (name) => all.resources.get(name)?.actor === true }
       const readables: readonly Readable[] = readablesOf(await got(`/catalogue.json?view=rule&resource=${resource}`))
       const text = fields.find(({ type, options, writeOnly }) => type === 'string' && options === undefined && writeOnly !== true)
       if (text !== undefined) TEXTS.set(resource, text.name)
@@ -70,40 +71,6 @@ async function rulesOf(): Promise<readonly Ruled[]> {
       return { resource, decision, catalogue, list, names: namesIn(readables, table, terms), actions: readables.find(({ name }) => name === '$request.action')?.among ?? [], place: placeIn(table, resource, terms) }
     }),
   )
-}
-
-const TYPED: Readonly<Record<string, string>> = { number: '7', date: '2026-12-25', time: '2026-12-25T07:00', seconds: '300000', span: '172800000', text: 'x' }
-const FORMS: Readonly<Record<string, string>> = { email: 'a@example.com', phone: '+1 415 555 2671', url: 'https://example.com', domain: 'example.com', ip: '192.0.2.1', cidr: '192.0.2.0/24' }
-const ID = '1a2b3c4d-0000-4000-8000-000000000000'
-/** A value as the box of its kind gives it. */
-function given(name: Name, place: Place): unknown {
-  const spot = valueOf(name, place) ?? expect.fail(`${name.field} has no value`)
-  if (spot.is === 'choice') return spot.among?.at(-1)
-  if (spot.is === 'who' || spot.is === 'record') return ID
-  const one = taken({ at: '', ...spot }, FORMS[spot.type ?? ''] ?? TYPED[spot.is] ?? '', undefined)
-  return 'fault' in one ? expect.fail(`${name.field}: ${one.fault}`) : one.value
-}
-function sideOf(name: Name, way: Way, other: Other, { names, place }: Ruled): unknown {
-  if (other === 'value') return given(name, place)
-  if (other === 'values') return [given(name, place)]
-  return other === 'name' ? undefined : beginWith(name, way.op, other, names)
-}
-/** Every comparison of a name that the box can make. */
-function made(name: Name, of: Ruled): readonly unknown[] {
-  const { names, place } = of
-  return [
-    nameTurned({}, name, names, place),
-    ...waysOf(name, names, place).flatMap((way): unknown[] => {
-      if ('whole' in way) return [atomWith(name.field, way.op, way.whole)]
-      const others = othersOf(name, way.op, names, place)
-      expect(others, `${name.field} ${way.op} has another side`).not.toEqual([])
-      return others.flatMap((other) => (other === 'name' ? namedSides(name, way, of) : [atomWith(name.field, way.op, sideOf(name, way, other, of))]))
-    }),
-  ].filter((node) => !isUnsaid(node))
-}
-/** All the names that may stand on the other side: each press of the choice of them. */
-function namedSides(name: Name, way: Way, { names, place }: Ruled): readonly unknown[] {
-  return names.map((one) => atomWith(name.field, way.op, { ref: one.field })).filter((node) => openedOf(node, names, place)?.other === 'name')
 }
 
 interface Refusal { readonly status: number; readonly body: Json }
@@ -343,7 +310,8 @@ function speaksOf(answers: Answers, offer: Offer, steps: readonly string[], memb
   const isAsked = isStep || (offer.chosen === undefined && !LOOSE.includes(action))
   const isApart = !offer.notOwn || answers.own || !isAsked || (offer.writers ? !wrote : !isMaker)
   const number = brings === undefined ? record.number : brings
-  const isSight = offer.isGiven && SEEN.includes(action) && (offer.chosen ?? []).every((name) => steps.includes(name) || SEEN.includes(name))
+  // (before the step gives it there is no number: what opens the record has no limit then)
+  const isSight = offer.isGiven && SEEN.includes(action) && (isAllow || (offer.chosen ?? []).every((name) => steps.includes(name) || SEEN.includes(name)))
   const fits = answers.most === '' || isSight || (number === null ? (answers.none ?? !isAllow) : isAllow ? number <= Number(answers.most) : number > Number(answers.most))
   return isThem && comes && (offer.chosen === undefined || offer.chosen.includes(action)) && isOne && isApart && fits
 }

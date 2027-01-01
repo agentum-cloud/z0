@@ -4,7 +4,7 @@
 // The line of a rule that is chosen where the rule is changed: what it is called, its sentence, and what makes it up, each a choice of its own: whether it allows or
 // refuses, what they do, which fields, and when. What is chosen is put in the table at its place (logic/rule-edit.ts); nothing is kept here.
 import { Copy, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
-import { useId, useMemo } from 'react'
+import { useId, useMemo, useState } from 'react'
 import { Choices, Several } from '../components/choices'
 import { useNamed } from '../components/actor'
 import { Called, Line, Notes, rowId } from '../components/rule'
@@ -17,11 +17,11 @@ import { cn } from '../lib/cn'
 import { type Never, calledName, isChange, namesRead, neverIn } from '../logic/condition'
 import { textOfValue } from '../logic/exact'
 import { SIGHT, beginBeside } from '../logic/questions'
-import { namedIn, unseenIn } from '../logic/rule-also'
+import { isInPerson, leftBehind, madeWith, namedIn, unseenIn, withoutLines } from '../logic/rule-also'
 import { textOf, words as wordsOf } from '../logic/fields'
 import type { Warning } from '../logic/rule'
 import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, ofLine, openIn, partsOfLine, putAt, rowAt, saysWho, spotsOf, stillSaid, takeAt, waitsIn, withActions, withEffect, withFields } from '../logic/rule-edit'
-import { type Place, type RowWords, actionWords, besideOf, fieldWord, inputsIn, inputsOf, isNeutral, operand, placeIn, placesOf, plain, rowsIn, sentence } from '../logic/words'
+import { type Place, type RowWords, actionWords, besideOf, fieldWord, inputsIn, inputsOf, isNeutral, operand, placeIn, placesOf, plain, quotedNames, rowsIn, sentence } from '../logic/words'
 import { Idle } from './rule'
 import { type Changes, Missing, Opens, Part, type PartProps, Small } from './rule-parts'
 import { TheYes } from './rule-yes'
@@ -118,15 +118,18 @@ const capital = (text: string): string => text.charAt(0).toLocaleUpperCase() + t
 export const calledAction = (name: string): string => capital(plain(actionWords([name])[0] ?? [wordsOf(name)]))
 
 function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
-  const { changes: { onTable, onTake }, table, i } = props
+  const { changes: { onTable, onTake, nameOf }, table, i } = props
   const { conditions } = partsOfLine(table, i)
+  const made = madeWith(table, i)
+  const id = useId()
+  const [asking, setAsking] = useState(false)
   const name = row.title ?? row.name
   const isDeep = isTooDeep(table, i)
   const isOpen = isUnsaid(literalAt(table, `${rowAt(i)}/when`))
   return (
     <>
       {row.waits === true ? <TheYes {...props} /> : <Does {...props} />}
-      {!isOpen && <Unseen {...props} />}
+      {!isOpen && <Sight {...props} />}
       <Actions {...props} />
       <Fields {...props} />
       <When {...props} line={row.key} conditions={conditions} />
@@ -147,10 +150,20 @@ function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
             {t('line.copy')}
           </Button>
         )}
-        <Button type="button" variant="outline" size="sm" onClick={(event) => { if (event.detail < 2) onTake(takeAt(table, rowAt(i)), row.key, name) }}>
+        <Button type="button" variant="outline" size="sm" aria-expanded={made.length === 0 ? undefined : asking} onClick={(event) => { if (event.detail < 2) { if (made.length > 0) setAsking(!asking); else onTake(takeAt(table, rowAt(i)), row.key, name) } }}>
           <Trash2 aria-hidden="true" />
           {t('line.take')}
         </Button>
+        {asking && made.length > 0 && (
+          <fieldset aria-label={t('line.take')} aria-describedby={id} className="flex w-full min-w-0 flex-col items-start gap-2 rounded-md border border-warning/50 bg-warning/10 px-3 py-2 wrap-anywhere">
+            <p id={id} role="alert">{t(row.waits === true ? 'line.take-held' : 'line.take-sight', { count: made.length, names: quotedNames(made.map(nameOf)) })}</p>
+            <div className="flex flex-wrap gap-2">
+              <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onTake(withoutLines(table, [row.key, ...made]), row.key, name) }}>{t('line.take-all', { count: made.length + 1 })}</Button>
+              <Button type="button" variant="outline" size="sm" className="bg-background" onClick={(event) => { if (event.detail < 2) onTake(takeAt(table, rowAt(i)), row.key, name) }}>{t('line.take-alone')}</Button>
+              <Button type="button" variant="ghost" size="sm" onClick={() => { setAsking(false) }}>{t('edit.leave-it')}</Button>
+            </div>
+          </fieldset>
+        )}
       </div>
     </>
   )
@@ -160,7 +173,14 @@ function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
 function Unseen({ changes: { terms, resource, actions, names, onAsk }, table, i }: PartProps) {
   const finds = unseenIn(table, i, actions)
   const key = String(rowsIn(table)[i]?.['key'])
-  return finds === undefined ? null : <Missing says={t(`line.unseen-${finds}`, { one: terms.oneOf(resource) })} makes={t('line.see-too')} icon={Eye} onPress={names === undefined ? undefined : () => { onAsk(beginBeside(key, SIGHT.filter((name) => actions.includes(name)), namedIn(table, i))) }} />
+  return finds === undefined ? null : <Missing says={t(`line.unseen-${finds}`, { one: terms.oneOf(resource) })} makes={t('line.see-too')} icon={Eye} onPress={names === undefined ? undefined : () => { onAsk(beginBeside(key, SIGHT.filter((name) => actions.includes(name)), namedIn(table, i), isInPerson(table, i))) }} />
+}
+
+/** Of whoever may take a step and has to see the record of it: the line that was made for that and says what this one said before, with the press that changes it in the same way; else that none is found. */
+function Sight(props: PartProps) {
+  const { changes: { earlier, onTable, nameOf }, table, i } = props
+  const left = leftBehind(table, i, earlier)
+  return left === undefined ? <Unseen {...props} /> : <Missing says={t('line.left-behind', { name: nameOf(left.key) })} makes={t('line.change-too')} icon={Pencil} onPress={() => { onTable(left.table) }} />
 }
 
 /** Whether one of the actions of a line changes a record: what is read of it is then meant as it is and as it will be. */

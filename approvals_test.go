@@ -3369,6 +3369,57 @@ func TestAStepRefusedForWhoIsInAGroupIsToldWhereTheGroupIs(t *testing.T) {
 	}
 }
 
+// A rule counts by who made the record judged, signed in capitals too: what a flow or somebody of another issuer made is nobody's. What hangs on that count is said
+// where who made it is shown: the step that is somebody else's and the word that a yes would do. Where it is hidden neither is, not to who made it either.
+// Law: Intersects.eq_is_in_one
+// Law: Controls.masked_field_tells
+func TestACountByWhoMadeTheRecord(t *testing.T) {
+	t.Parallel()
+	const (
+		seats  = `{"name":"seats","value":{"count":{"resource":"controller","where":{"field":"user_id","eq":{"ref":"$record.created_by"}}}}}`
+		ofOne  = `{"key":"of-a-controller","then":{"effect":"deny"},"when":{"all":[{"field":"$request.action","eq":"release"},{"field":"$input.seats","gte":1}]}}`
+		writes = `{"key":"writes","then":{"effect":"allow"},"when":{"field":"$request.action","not_in":["get","list"]}}`
+	)
+	needs := strings.Replace(waDeny("needs-a-vote", waLacks(1)), `"approve"`, `"release"`, 1)
+	for fields, shown := range map[string]bool{"": true, `,"fields":["status"]`: false} {
+		for _, votes := range []bool{false, true} {
+			inputs, rows := seats, `{"key":"reads","then":{"effect":"allow"`+fields+`},"when":{"field":"$request.action","in":["get","list"]}},`+writes+","+ofOne
+			if votes {
+				inputs, rows = seats+","+waCounted(""), rows+","+needs
+			}
+			f, people := colleagues(t, true, firstTable("controller", "all", ""), `{"name":"pay-runs","resource":"pay_run","table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]},{"name":"fields","type":"list"}],"default":{"effect":"deny"},"inputs":[`+inputs+`],"rows":[`+rows+`]}}`)
+			cora, dan := people["cora"]+".person", people["dan"]+".person"
+			for _, c := range []struct {
+				maker, asks string
+				of          bool // the maker is a controller
+			}{{cora, dan, true}, {strings.ToUpper(people["cora"]) + ".person", dan, true}, {cora, cora, true}, {dan, cora, false}, {dan, dan, false}, {aFlow + ".service", dan, false}, {"auth0-x.person", dan, false}} {
+				path := "/pay_runs/" + f.make(c.maker, "/pay_runs", `{}`)
+				code, doc := f.do(c.asks, "GET", path, "", "Accept", "application/vnd.z0+json")
+				mustHave(t, "the document", code, doc, 200)
+				if told := strings.Contains(doc, `"row":"of-a-controller"`); told != (shown && c.of) {
+					t.Errorf("made by %s, asked by %s, who made it shown %v: the document says whose step it is %v: %s", c.maker, c.asks, shown, told, doc)
+				}
+				waits := votes && shown && !c.of
+				if told := strings.Contains(doc, `"_approvable"`); told != waits {
+					t.Errorf("made by %s, asked by %s, who made it shown %v: the document says that it waits %v: %s", c.maker, c.asks, shown, told, doc)
+				}
+				code, b := f.do(c.asks, "POST", path+"/release", "{}", "If-Match", `"1.z0"`)
+				switch {
+				case c.of:
+					mustHave(t, "the release", code, b, 403, `"row":"of-a-controller"`)
+				case votes:
+					mustHave(t, "the release", code, b, 403, `"row":"needs-a-vote"`)
+				default:
+					mustHave(t, "the release", code, b, 200)
+				}
+				if strings.Contains(b, `"approvable"`) != waits {
+					t.Errorf("made by %s, asked by %s, who made it shown %v: the refusal says %s", c.maker, c.asks, shown, b)
+				}
+			}
+		}
+	}
+}
+
 // Who wrote a record beside its first and its last hand is in no answer, so a count that asks it is told to nobody.
 // Law: Controls.masked_field_tells
 func TestACountOfWhatSomebodyWroteIsNotTold(t *testing.T) {

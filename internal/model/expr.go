@@ -417,6 +417,8 @@ func evalExpr(tx Tx, f Where, rec Record) (Tri, error) {
 			for i, x := range list {
 				list[i] = lower(x) // want is a list of this function's own
 			}
+		} else {
+			want = lower(want)
 		}
 	}
 	if f.Cmp.IsSetCmp() {
@@ -487,7 +489,7 @@ func CondExpr(field string, left *Expr, op Cmp, vals ...any) Cond {
 	return Cond{field: field, left: left, op: op, vals: slices.Clone(vals)}
 }
 
-// CondByID is CondExpr; with byID, an in or a not_in that compares who wrote a record with ids ([Where.ByID]).
+// CondByID is CondExpr; with byID, an in, a not_in, an eq or a ne that compares who wrote a record with ids ([Where.ByID]).
 func CondByID(field string, left *Expr, op Cmp, byID bool, vals ...any) Cond {
 	c := CondExpr(field, left, op, vals...)
 	c.byID = byID
@@ -553,8 +555,8 @@ func (r Resource) exprAtom(c Cond, size *scopeSize) (Where, error) {
 	w.Type = String
 	if c.byID {
 		other, pair := map[Type]Type{String: Ref, Ref: String}[leftType]
-		if !pair || !info.List || slices.ContainsFunc(vals, func(v any) bool { e := v.(*Expr); return e.typed() && e.Type != other }) {
-			return w, fmt.Errorf("the scope of %s compares who wrote a record with something that is no list of ids", r.Name)
+		if !pair || !info.List && base != Eq || slices.ContainsFunc(vals, func(v any) bool { e := v.(*Expr); return e.typed() && e.Type != other }) {
+			return w, fmt.Errorf("the scope of %s compares who wrote a record with something that is no id and no list of ids", r.Name)
 		}
 		w.Type, types = leftType, nil
 	}

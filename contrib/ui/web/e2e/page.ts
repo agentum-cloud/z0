@@ -964,7 +964,7 @@ export function geometry(page: Page): Promise<string[]> {
       const wide = [...document.querySelectorAll('body *')].filter((e) => e.getBoundingClientRect().right > root.clientWidth + 1).slice(0, 3)
       faults.push(`the page is ${String(root.scrollWidth)}px wide in a window of ${String(root.clientWidth)}px: ${wide.map((e) => `${e.tagName}.${e.className}`).join(' | ')}`)
     }
-    const scope = document.querySelector(panel) ?? document.body
+    const scope = [...document.querySelectorAll(panel)].at(-1) ?? document.body // (of a box over another the upper one)
     const controls = [...scope.querySelectorAll<HTMLElement>(':is(a[href], button, input, select, textarea, [role^="menuitem"], [role="option"]):not([aria-hidden="true"])')].filter((e) => e.checkVisibility() && e.getBoundingClientRect().width > 1)
     if (controls.length === 0) faults.push('no control was found: nothing was measured')
     const OVER = '[data-over="true"], [data-sonner-toaster]'

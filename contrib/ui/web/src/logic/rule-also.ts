@@ -12,7 +12,7 @@ import { type RuleDraft, keepRuleDrafts, ruleDraftOf } from './drafts'
 import { type Facts, titleOfRule } from './facts'
 import { member, spaced, textOf } from './fields'
 import { writersOf } from './people'
-import { ACTION, addLine, changedLines, groupIn, insertAt, isBlank, isUnsaid, literalAt, ofLine, partsOfLine, rowAt, sameTable, saysWho, takeAt, waitsIn, withInput } from './rule-edit'
+import { ACTION, addLine, changedLines, groupIn, insertAt, isBlank, isUnsaid, literalAt, ofLine, partsOfLine, putAt, rowAt, sameTable, saysWho, takeAt, waitsIn, withInput } from './rule-edit'
 import { type Answers, type Asked, SIGHT, linesOf } from './questions'
 import { editOfRule, mayEdit, pathOfRule, readRule } from './rule-read'
 import { inputsIn, isObject, joined, plain, rowsIn, shape } from './words'
@@ -115,6 +115,60 @@ export function undoneIn(table: unknown, i: number): { readonly names: readonly 
 }
 /** Whom a line names by their ids, in a condition that says nothing else. */
 export const namedIn = (table: unknown, i: number): readonly string[] => ofLine(table, i).map(valuesOf).find((one) => one?.field === '$actor.id' && one.op === 'in')?.values.map(String) ?? []
+
+/** Whether a line says that it is of whoever comes in person, and not through an AI or a program. */
+export const isInPerson = (table: unknown, i: number): boolean => ofLine(table, i).some((node) => { const is = valuesOf(node); return is?.field === '$request.kind' && is.op === 'in' && is.values.length === 1 && is.values[0] === 'person' })
+
+// ---- The lines that were made with another
+
+/** A condition whatever time it speaks of: the line that opens a record compares it as it is, and that of a step as it was or will be. */
+const timeless = (node: unknown): string => canonicalJson(parseJson(JSON.stringify(node).replaceAll(/"\$(?:old|new)\./g, '"')))
+/** How they come, and that it is not of their own: a line that is made with another may say so and the other not. */
+const ASIDE = new Set([...[{ field: '$request.kind', eq: 'person' }, { field: '$request.kind', in: ['person', 'agent'] }], ...OF_OWN.slice(0, 2)].map(timeless))
+const isSight = (table: unknown, k: number): boolean => partsOfLine(table, k).acts?.names.every((name) => SIGHT.includes(name)) === true
+const isAllowing = (table: unknown, k: number): boolean => literalAt(table, `${rowAt(k)}/then/effect`) === 'allow'
+/** Whether the `k`th line says of whom and of which records nothing that the `i`th does not say too, and names somebody: what the one lets them do, the other is about. */
+function isMadeWith(table: unknown, i: number, k: number): boolean {
+  const has = new Set(ofLine(table, i).map(timeless))
+  return k !== i && isAllowing(table, k) && partsOfLine(table, k).acts !== undefined && saysWho(table, k) && ofLine(table, k).every((node) => has.has(timeless(node)) || ASIDE.has(timeless(node)))
+}
+/** The line that opens the records of the `i`th, where no other step has a need of it. */
+const sightsOf = (table: unknown, i: number): readonly number[] =>
+  !isAllowing(table, i) || isSight(table, i) ? [] : rowsIn(table).flatMap((_, k) => (isSight(table, k) && isMadeWith(table, i, k) && !rowsIn(table).some((__, n) => n !== i && isAllowing(table, n) && !isSight(table, n) && isMadeWith(table, n, k)) ? [k] : []))
+/** What was made with a line, by the keys of the lines: of one that waits for a yes what it holds back, which then goes with nobody's; of one that lets somebody take a step what opens the record for it. */
+export function madeWith(table: unknown, i: number): readonly string[] {
+  const names = partsOfLine(table, i).acts?.names
+  const isHeld = (k: number) => isMadeWith(table, i, k) && !isSight(table, k) && partsOfLine(table, k).acts?.names.some((name) => names === undefined || names.includes(name)) === true
+  const held = waitsIn(table, i) ? rowsIn(table).flatMap((_, k) => (isHeld(k) ? [k] : [])) : []
+  return [...new Set([...held, ...(waitsIn(table, i) ? held : [i]).flatMap((k) => sightsOf(table, k))])].map((k) => String(rowsIn(table)[k]?.['key']))
+}
+/** The table without these lines. */
+export const withoutLines = (table: unknown, keys: readonly string[]): unknown => keys.reduce((next, key) => { const k = rowsIn(next).findIndex((row) => row['key'] === key); return k < 0 ? next : takeAt(next, rowAt(k)) }, table)
+
+/**
+ * The line that opens the records of the `i`th and stayed as it was when that one was changed: its key, and the table in which it is changed in the same way. `earlier` are the
+ * tables there were, the last first. Undefined where it says by now what the other says, or where the change was of more than values.
+ */
+export function leftBehind(table: unknown, i: number, earlier: readonly unknown[]): { readonly key: string; readonly table: unknown } | undefined {
+  const row = rowsIn(table)[i]
+  for (const before of earlier) {
+    const was = rowsIn(before).findIndex((one) => one['key'] === row?.['key'])
+    if (was < 0) continue
+    const [then, now] = [ofLine(before, was), ofLine(table, i)]
+    const turned = new Map(then.flatMap((node, n) => { const [a, b] = [shape(node), shape(now[n])]; return a !== undefined && b !== undefined && 'slot' in a && 'slot' in b && a.name === b.name && a.op === b.op && timeless(node) !== timeless(now[n]) ? [[timeless(node), now[n]] as const] : [] }))
+    if (then.length !== now.length || turned.size === 0) continue
+    for (const k of sightsOf(before, was)) {
+      const key = String(rowsIn(before)[k]?.['key'])
+      const at = rowsIn(table).findIndex((one) => one['key'] === key)
+      if (at < 0 || !sameTable(ofLine(table, at), ofLine(before, k))) continue
+      const places = partsOfLine(table, at).conditions.filter((place) => turned.has(timeless(literalAt(table, place))))
+      // (it is of the record as it is, whatever time the other one speaks of)
+      const next = places.reduce((all, place) => putAt(all, place, { ...(parseJson(JSON.stringify(turned.get(timeless(literalAt(table, place))))) as object), field: (literalAt(table, place) as { readonly field: string }).field }), table)
+      if (places.length > 0) return { key, table: next }
+    }
+  }
+  return undefined
+}
 
 /** Where the amount begins that a condition is of, and whether what has none is of it too; undefined for any other condition. */
 function aboveIn(node: unknown): { readonly field: string; readonly n: unknown; readonly none: boolean } | undefined {

@@ -28,8 +28,8 @@ type Where struct {
 	Resource string
 	// Left is the expression a comparison tests instead of Field; nil tests the column. A Value, or an element of a list, may be an *Expr.
 	Left *Expr
-	// ByID, of an In or a NotIn with an *Expr on a side, says one side is who wrote a record (a String: created_by, updated_by) and the other ids (a Ref),
-	// Type being the left's: the text names a record when, in lower case, it is its id. Any other text names none, and is not left out of a list.
+	// ByID, of an In, a NotIn, an Eq or a Ne with an *Expr on a side, says one side is who wrote a record (a String: created_by, updated_by) and the other ids
+	// (a Ref), Type being the left's: the text names a record when, in lower case, it is its id. Any other text names none, and is not left out of a list.
 	ByID bool
 	// Fold, of a Contains, is the Fold the Value was made with: [Matches] folds the stored value with it. PostgreSQL reads the column
 	// <Field>_fold, which was written with the same Fold, and ignores it. It is no part of a cursor's digest.

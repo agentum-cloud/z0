@@ -22,7 +22,7 @@ run() {
 # and rotation must still reach every table they maintain.
 run NoCodeOfTheProgramWritesAPolicy AFlowWritesNoRule AnOwnersOwnRequestStillWrites \
     CodeAsksForTheApprovalOfAnOrdinaryWrite WhatIsOfferedOfARuleIsWhatIsTaken \
-    AnOwnerChecksARuleAndSavesIt \
+    AnOwnerChecksARuleAndSavesIt ACountByWhoMadeTheRecord \
     AWriteRacingAnActivationIsJudgedByTheTableItReads ExpiredRequest \
     AScannedVersionIsDeletedWithItsRow AnEndedScheduleLeavesItsTask EraseUnderALiveRunIs409InUse \
     ApprovalRequestLife VoteLife FourEyesActivation HandOverCancelsRequests \

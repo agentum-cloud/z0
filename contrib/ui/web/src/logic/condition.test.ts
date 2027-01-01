@@ -16,7 +16,7 @@ import { type Terms, OPPOSITE, conditionWords, placeIn, plain } from './words'
 
 const ID = '1a2b3c4d-0000-4000-8000-000000000000'
 const FIELDS = [{ name: 'verdict', type: 'string', options: ['approve', 'reject'] }, { name: 'discount_pct', type: 'decimal', scale: 2 }, { name: 'text', type: 'string' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'open', type: 'bool', label: 'Open' }]
-const terms: Terms = { one: 'invoice', oneOf: spaced, fieldsOf: (name) => (name === 'invoice' ? FIELDS : []), many: (name) => `${spaced(name)}s`, listOf: (name) => `/${name}s`, acts: (name) => name === 'user' }
+const terms: Terms = { one: 'invoice', oneOf: spaced, fieldsOf: (name) => (name === 'invoice' ? FIELDS : []), many: (name) => `${spaced(name)}s`, listOf: (name) => `/${name}s`, at: (path) => path.slice(1, -1), acts: (name) => name === 'user' }
 const EQ = ['eq', 'ne', 'in', 'not_in', 'intersects', 'subset', 'superset']
 const ORDER = ['eq', 'ne', 'gt', 'gte', 'lt', 'lte']
 const field = (name: string, kind: string, cmps: readonly string[], more: Partial<Readable> = {}): Readable => ({ name, kind, places: name.startsWith('$') ? [] : ['bare', 'old', 'new'], empty: false, cmps, also: {}, refused: {}, ...more })
@@ -113,7 +113,7 @@ describe('what the box offers', () => {
         expect(wayWords(place, one, way), `${one.field} ${way.op}`).not.toMatch(/words\.|[{}]/)
         const turned = wayTurned({ name: one, way: { op: 'eq' }, right: {} }, way, names, place)
         expect(openedOf(turned, names, place)?.way.op, `${one.field} ${way.op}`).toBe(way.op)
-        for (const other of 'whole' in way ? [] : othersOf(one, way.op, names, place)) expect(openedOf(atomWith(one.field, way.op, beginWith(one, way.op, other, names)), names, place)?.way.op).toBe(way.op)
+        for (const other of 'whole' in way ? [] : othersOf(one, way.op, names, place)) expect(openedOf(atomWith(one.field, way.op, beginWith(one, way.op, other, names, place)), names, place)?.way.op).toBe(way.op)
       }
     }
   })
@@ -165,7 +165,7 @@ describe('what stands beside an id', () => {
   const lists = [{ name: 'texts', value: { values: { resource: 'invoice', field: 'text' } } }, { name: 'ids', value: { values: { resource: 'invoice', field: 'customer_id' } } }, { name: 'own', value: { values: { resource: 'invoice', field: 'id' } } }, { name: 'people', value: { values: { resource: 'invoice', field: 'created_by' } } }]
   const all = namesIn(READABLES, parseJson(JSON.stringify({ inputs: lists, rows: [] })), terms)
   it.each(['id', 'customer_id', 'created_by'])('is a list of ids, or of who wrote records, and no list of texts: %s', (of) => {
-    expect(otherNames(nameOf(all, of) ?? expect.fail(of), 'in', all).map((one) => one.field)).toEqual(['$input.ids', '$input.own', '$input.people'])
+    expect(otherNames(nameOf(all, of) ?? expect.fail(of), 'in', all, place).map((one) => one.field)).toEqual(['$input.ids', '$input.own', '$input.people'])
   })
 })
 

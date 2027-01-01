@@ -61,6 +61,9 @@ export default defineConfig({
     // A line made from questions, and the yes of somebody else, asked for and given: the same test, in a shop of its own.
     { name: 'questions', testMatch: /\/questions\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'questions-webkit', testMatch: /\/questions\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
+    // What a rule counts and adds up: the same test, in a shop of its own.
+    { name: 'counts', testMatch: /\/counts\.spec\.ts$/, use: devices['Desktop Chrome'] },
+    { name: 'counts-webkit', testMatch: /\/counts\.spec\.ts$/, use: { ...devices['Desktop Safari'], screenshot: 'off' } },
     // What `z0 init` makes, over http://localhost: TestTheFirstMinutesInABrowser of cmd/z0.
     { name: 'first', testMatch: /\/first\.spec\.ts$/, use: devices['Desktop Chrome'] },
     { name: 'first-pictures', testMatch: /first-pictures\.spec\.ts$/, use: { ...devices['Desktop Chrome'], deviceScaleFactor: 2 } },

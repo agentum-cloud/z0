@@ -160,7 +160,7 @@ func checkTableDoc(cat App, resource string, data []byte, stored bool) (Decision
 	}
 	checkTable(&f, cat, res, t.Table, "")
 	if len(f) == 0 {
-		reads, lists := checkReads(&f, cat, t.Inputs, "")
+		reads, lists := checkReads(&f, cat, res, t.Inputs, "")
 		t.Warnings = slices.Concat(reads, checkNulls(cat, res, t.Table), checkRows(cat, res, t.Table, lists), checkHidden(cat, res, t.Table),
 			checkSinks(cat, res, t.Table))
 	}

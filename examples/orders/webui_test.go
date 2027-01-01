@@ -217,7 +217,7 @@ func TestTheExampleInABrowser(t *testing.T) {
 }
 
 // TestWhatIsOfferedForALineIsSaved: whatever the page offers for a line of a rule is taken by the save, for each resource of the example
-// (contrib/ui/web/e2e/offered.test.ts, vitest). It needs no browser, but the packages of web, so `bin/check --web-e2e` runs it.
+// (contrib/ui/web/e2e/offered.test.ts and counted.test.ts, vitest). It needs no browser, but the packages of web, so `bin/check --web-e2e` runs it.
 func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
 	t.Parallel()
 	if os.Getenv("Z0_WEB_E2E") == "" {
@@ -225,7 +225,7 @@ func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
 	}
 	srv := httptest.NewServer(newTrial(t, "1").app)
 	defer srv.Close()
-	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "e2e/offered.test.ts")
+	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "--no-file-parallelism", "e2e/offered.test.ts", "e2e/counted.test.ts")
 	cmd.Dir = webDir
 	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL, "Z0_E2E_TOKEN=alice")
 	cmd.Stdout, cmd.Stderr = io.Writer(os.Stdout), os.Stderr

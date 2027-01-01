@@ -36,7 +36,7 @@ export interface IdPart {
 /**
  * A piece of a sentence: a text, a value that is compared with, an id, an input by its name, or a part that has no words, as it is written. `note` is what an
  * input is, where the sentence has a word of its own for it. `spot` is the literal that a value or an id stands for, when the table's places were asked for
- * (`placesOf`) and it can be changed by itself: a word for something else ("is an owner", "at least one") has none, and neither has a number of a formula.
+ * (`placesOf`) and it can be changed by itself: a word for something else ("is an owner", "at least one") has none, and neither has a text of a formula.
  */
 export type Part = string | { readonly kind: 'value' | 'raw'; readonly text: string; readonly spot?: Spot } | { readonly kind: 'input'; readonly text: string; readonly name: string; readonly note?: Phrase } | IdPart
 export type Phrase = readonly Part[]
@@ -53,6 +53,8 @@ export interface Terms {
   readonly many: (resource: string) => string
   /** The path of the list of a resource: `/orders`. */
   readonly listOf: (resource: string) => string | undefined
+  /** The resource whose list has this path, by which an edge says what it names. */
+  readonly at: (path: string) => string | undefined
   /** Whether the records of a resource act: they are people, flows, keys. */
   readonly acts: (resource: string) => boolean
 }
@@ -135,6 +137,9 @@ export function phrase(key: string, places: Readonly<Record<string, Phrase | str
 export const plain = (of: Phrase, called: (id: IdPart) => string = ({ text }) => text): string => of.map((part) => (typeof part === 'string' ? part : part.kind === 'who' || part.kind === 'record' ? called(part) : part.text)).join('')
 
 const brackets = (what: Phrase): Phrase => phrase('words.brackets', { what })
+
+/** Names between quotation marks, in a sentence: “Large” and “Few”. */
+export const quotedNames = (names: readonly string[]): string => plain(joined(names.map((name) => [`“${name}”`]), 'and'))
 
 /** "a, b or c". */
 export function joined(items: readonly Phrase[], how: 'and' | 'or'): Phrase {
@@ -365,11 +370,10 @@ export function operand(place: Place, resource: string, value: unknown, beside: 
     return far === '' ? phrase('words.now') : phrase(of.startsWith('-') ? 'words.ago' : 'words.from-now', { far: bold(far, at === undefined ? undefined : { at: at + pointer('now'), is: 'span', ...(beside.of === undefined ? {} : { of: beside.of }) }) })
   }
   const args = listOf(of)
-  const [a, b, c] = args
-  if (SUMS[name] !== undefined && args.length === 2) return phrase('words.sum', { a: operand(place, resource, a), sign: SUMS[name], b: operand(place, resource, b) })
-  if (FUNCTIONS.has(name) && Array.isArray(of) && args.length > 0 && args.length < 4) {
-    return phrase(`words.fn-${name}`, { a: operand(place, resource, a), b: operand(place, resource, b ?? null), c: operand(place, resource, c ?? null) })
-  }
+  /** One value of a formula. A number in it is changed by itself. */
+  const arg = (i: number) => operand(place, resource, args[i] ?? null, {}, typeof args[i] === 'string' ? undefined : within(name, String(i)))
+  if (SUMS[name] !== undefined && args.length === 2) return phrase('words.sum', { a: arg(0), sign: SUMS[name], b: arg(1) })
+  if (FUNCTIONS.has(name) && Array.isArray(of) && args.length > 0 && args.length < 4) return phrase(`words.fn-${name}`, { a: arg(0), b: arg(1), c: arg(2) })
   if (name === 'set' && Array.isArray(of)) return of.length === 0 ? phrase('words.set-empty') : joined(args.map(each), beside.how ?? 'and')
   /** A set inside another operation: all of its members, in brackets when there are several or when it is one more operation. */
   const inside = (one: unknown, its: string | undefined): Phrase => {
@@ -377,7 +381,7 @@ export function operand(place: Place, resource: string, value: unknown, beside: 
     const said = operand(place, resource, one, { ...beside, how: 'and' }, its)
     return OPERATIONS.has(kind ?? '') || (kind === 'set' && listOf(members).length > 1) ? brackets(said) : said
   }
-  if (OPERATIONS.has(name) && args.length === 2) return phrase(`words.set-${name}`, { a: inside(a, within(name, '0')), b: inside(b, within(name, '1')) })
+  if (OPERATIONS.has(name) && args.length === 2) return phrase(`words.set-${name}`, { a: inside(args[0], within(name, '0')), b: inside(args[1], within(name, '1')) })
   if (name === 'size') return phrase('words.set-size', { a: inside(of, within(name)) })
   return raw(value)
 }
@@ -502,7 +506,7 @@ function ofCaller(place: Place, resource: string, atom: Atom): Phrase | undefine
 }
 
 /** The parts of a condition that have to hold all of them: those of an `all`, of an `all` in it too, and any other condition by itself. */
-function partsOf(when: unknown): readonly unknown[] {
+export function partsOf(when: unknown): readonly unknown[] {
   if (when === undefined) return []
   const one = shape(when)
   return one !== undefined && !('slot' in one) && one.op === 'all' ? one.of.flatMap(partsOf) : [when]
@@ -523,8 +527,8 @@ const names = (ref: (text: string) => boolean) => ({ slot, op, right }: Atom): b
 const onRequest = (atom: Atom): boolean => atom.name === 'approval_request_id' && names((ref) => ref === '$request.approval_request')(atom)
 
 /** The votes that are counted, as a person says it: "approvals by people who neither asked for it nor wrote the quote". */
-function votesWords(place: Place, where: unknown, said: 'votes' | 'yes' = 'votes'): Phrase {
-  let parts = partsOf(where)
+function votesWords(place: Place, where: readonly unknown[], said: 'votes' | 'yes' = 'votes'): Phrase {
+  let parts = where
   const take = (is: (atom: Atom) => boolean): boolean => {
     const found = without(parts, (atom) => atom.slot === '' && is(atom))
     if (found !== undefined) parts = found.others
@@ -550,7 +554,7 @@ function votesWords(place: Place, where: unknown, said: 'votes' | 'yes' = 'votes
     ...(parts.length > 0 ? [',', ...relative({ ...place, resource: APPROVAL, counted: true }, parts, true)] : []),
   ]
 }
-const APPROVAL = 'approval'
+export const APPROVAL = 'approval'
 /** The resources of core whose records have versions, one of them in force. */
 export const HOLDS_VERSIONS: ReadonlySet<string> = new Set(['decision', 'flow'])
 
@@ -564,6 +568,8 @@ function some(op: string, n: string): boolean | undefined {
 interface Counted {
   /** Of who asks, behind "who". */
   readonly who?: Phrase
+  /** Of whoever made the record, behind "whose": "maker has more than 3 warnings". */
+  readonly whose?: Phrase
   /** Behind the record it is about. */
   readonly after: Phrase
   readonly alone: Phrase
@@ -579,6 +585,7 @@ function ofCount(place: Place, atom: Atom): Counted | undefined {
   const { slot, name, op, right } = atom
   const value = slot === '$input' && !place.counted ? place.inputs.get(name) : undefined
   const n = numberOf(right)
+  if (n !== undefined && isObject(value) && isObject(value['sum'])) return ofSum(place, atom, value['sum'], n)
   const { resource, where, ...more } = isObject(value) && isObject(value['count']) ? value['count'] : {}
   if (n === undefined || !['eq', 'ne', 'gt', 'gte', 'lt', 'lte'].includes(op) || typeof resource !== 'string' || !isName(resource) || Object.keys(more).length > 0) return undefined
   const counts = (what: Phrase) => phrase(`words.count-${op}`, { n: bold(n, spotOf(place, atom, 'number', spaced(name))), what })
@@ -617,12 +624,98 @@ function ofCount(place: Place, atom: Atom): Counted | undefined {
     return { who, after: phrase('words.and-so', { what: phrase('words.who', { what: who }) }), alone: phrase('words.who', { what: who }) }
   }
 
-  // the records that belong to this one, or any others
+  // the records that belong to this one, those of somebody or of the same as this one, or any others
   const part = belongs(place, parts)
-  const rest = relative(inside, part?.others ?? parts, any === undefined)
-  const what = any === undefined ? counts([...many, ...(part === undefined ? [] : phrase('words.of-its-own')), ...rest]) : phrase(any ? 'words.some' : 'words.no', { what: [place.terms.oneOf(resource), ...(part === undefined ? [] : phrase('words.of-its-own')), ...rest] })
+  const owner = part === undefined ? ownedIn(inside, parts) : undefined
+  const does = owner === undefined ? undefined : DOES[owner.is.how]
+  const tail = part !== undefined ? phrase('words.of-its-own') : owner === undefined || does !== undefined || owner.is.how === 'same' ? [] : ownerWords(inside, owner.is)
+  const rest = relative(inside, (part ?? owner)?.others ?? parts, any === undefined, part === undefined && tail.length > 0)
+  const what = any === undefined ? counts([...many, ...tail, ...rest]) : phrase(any ? 'words.some' : 'words.no', { what: [place.terms.oneOf(resource), ...tail, ...rest] })
   const there = any === undefined ? 'are' : 'is'
+  if (owner !== undefined && does !== undefined) {
+    const has = phrase(does, { what })
+    if (owner.is.ref === ASKS) return { who: has, after: phrase('words.and-so', { what: phrase('words.who', { what: has }) }), alone: phrase('words.who', { what: has }) }
+    const whose: Phrase = [t('words.field-created_by'), ' ', ...has]
+    return { whose, after: phrase('words.and-so', { what: phrase('words.its', { field: whose }) }), alone: phrase('words.its', { field: whose }) }
+  }
+  if (owner?.is.how === 'same') {
+    const has = phrase('words.same-has', { field: label(place, resource, owner.is.field), what })
+    return { after: phrase('words.while', { what: has }), alone: has }
+  }
   return part === undefined ? { after: phrase(`words.while-there-${there}`, { what }), alone: phrase(`words.there-${there}`, { what }) } : { after: phrase('words.with', { what }), alone: phrase('words.it-has', { what }) }
+}
+
+// ---- Whose the records are that are counted
+
+/** An edge of a resource: what it names, and what it is called. */
+interface Edge {
+  readonly field: string
+  readonly to: string
+  readonly called: string
+}
+export const edgesOf = (place: Place, resource: string): readonly Edge[] =>
+  place.terms.fieldsOf(resource).flatMap((doc) => {
+    const href = refOptions(doc)?.href
+    const to = href === undefined ? undefined : place.terms.at(href.slice(href.lastIndexOf('/')))
+    return to === undefined ? [] : [{ field: doc.name, to, called: label(place, resource, doc.name) }]
+  })
+
+export const [ASKS, MADE] = ['$actor.id', '$record.created_by']
+/**
+ * How the records that are counted belong to somebody, or to the record of the rule: somebody has them, by the one edge of theirs to people, which has the name of what it
+ * points at; wrote them, or changed them last; they are of this record, or of the same as it; or an edge of theirs, which has to be named, names them.
+ */
+export interface Owner {
+  readonly how: 'has' | 'wrote' | 'changed' | 'of' | 'same' | 'named'
+  readonly field: string
+  readonly ref: string
+}
+/** What a comparison of a counted record says of whose it is; undefined for one that says something else. `place`: of the count. */
+export function ownerOf(place: Place, node: unknown): Owner | undefined {
+  const atom = shape(node)
+  if (atom === undefined || !('slot' in atom) || atom.slot !== '' || atom.op !== 'eq') return undefined
+  const [field, ref] = [atom.name, refOf(atom.right) ?? '']
+  const isSomebody = ref === ASKS || ref === MADE
+  if (field === 'created_by' || field === 'updated_by') return isSomebody ? { how: field === 'created_by' ? 'wrote' : 'changed', field, ref } : undefined
+  const edges = edgesOf(place, place.resource)
+  const edge = edges.find((one) => one.field === field)
+  if (edge === undefined || place.ruled === '') return undefined
+  const isPlain = edge.called === place.terms.oneOf(edge.to) && edges.filter(({ to }) => to === edge.to).length === 1
+  if (isSomebody) return place.terms.acts(edge.to) ? { how: isPlain ? 'has' : 'named', field, ref } : undefined
+  if (ref === '$record.id') return edge.to === place.ruled ? { how: isPlain ? 'of' : 'named', field, ref } : undefined
+  const other = edgesOf(place, place.ruled).find((one) => `$record.${one.field}` === ref && one.to === edge.to)
+  return other === undefined ? undefined : { how: other.called === edge.called ? 'same' : 'named', field, ref }
+}
+/** That of the conditions of a count, and the others; that its field is not empty is said by it already. */
+function ownedIn(inside: Place, parts: readonly unknown[]): { readonly is: Owner; readonly others: readonly unknown[] } | undefined {
+  for (const [i, part] of parts.entries()) {
+    const is = ownerOf(inside, part)
+    if (is !== undefined) return { is, others: parts.filter((one, k) => k !== i && !isFilled(one, is.field)) }
+  }
+  return undefined
+}
+const isFilled = (node: unknown, field: string): boolean => { const atom = shape(node); return atom !== undefined && 'slot' in atom && atom.slot === '' && atom.name === field && atom.op === 'ne' && atom.right === null }
+const DOES: Readonly<Partial<Record<Owner['how'], string>>> = { has: 'words.does-have', wrote: 'words.does-wrote', changed: 'words.does-changed' }
+/** Whose they are, behind what they are called: " of the one who asks", and behind "how many" too: " the one who asks has". */
+export function ownerWords(place: Place, { how, field, ref }: Owner, isHowMany = false): Phrase {
+  const one = oneOf(place)
+  const other = ref.replace('$record.', '')
+  const who = ref === ASKS ? phrase('words.actor-id') : ref === MADE ? phrase('words.the-maker', { one }) : ref === '$record.id' ? phrase('words.this-record', { one }) : phrase('words.of-this', { field: label(place, place.ruled, other), one })
+  return phrase(`words.owner-${how}${isHowMany && DOES[how] !== undefined ? '-many' : ''}`, { who, one, field: label(place, place.resource, field) })
+}
+/** The conditions without the one that the field which is worked with is not empty, and whether that was there. */
+function withoutEmpty(where: unknown, field: unknown): { readonly parts: readonly unknown[]; readonly note: Phrase } {
+  const all = partsOf(where)
+  const parts = all.filter((part) => typeof field !== 'string' || !isFilled(part, field))
+  return { parts, note: parts.length === all.length ? [] : phrase('words.of-those-with') }
+}
+
+/** The same of a sum: "the invoices that the one who asks made add up to more than 500 in amount". */
+function ofSum(place: Place, atom: Atom, { resource, field, where, ...more }: Json, n: string): Counted | undefined {
+  if (!['eq', 'ne', 'gt', 'gte', 'lt', 'lte'].includes(atom.op) || typeof resource !== 'string' || typeof field !== 'string' || ![resource, field].every(isName) || Object.keys(more).length > 0) return undefined
+  const { parts, note } = withoutEmpty(where, field)
+  const what: Phrase = [...phrase(`words.sum-${atom.op}`, { what: kept(place, resource, parts, true), n: bold(n, spotOf(place, atom, 'number', spaced(atom.name))), field: label(place, resource, field) }), ...note]
+  return { after: phrase('words.and-so', { what }), alone: what }
 }
 
 /** The counted records that belong to the record of the rule: an edge that has its name points at it. */
@@ -749,7 +842,7 @@ function yesWords(place: Place, how: 'until' | 'lacks', { n, isOne, name }: NonN
   const where = isObject(read) && isObject(read['count']) ? read['count']['where'] : undefined
   const has = (field: string) => without(partsOf(where), (atom) => atom.slot === '' && atom.name === field) !== undefined
   const whose = !has('by_author') ? 'any' : has('created_kind') || how === 'lacks' ? 'other' : 'other-both'
-  return phrase(`words.${how}-${whose}_${isOne ? 'one' : 'other'}`, { n, yes: [{ kind: 'input', text: t('words.yes'), name, note: votesWords(place, where, 'yes') }] })
+  return phrase(`words.${how}-${whose}_${isOne ? 'one' : 'other'}`, { n, yes: [{ kind: 'input', text: t('words.yes'), name, note: votesWords(place, partsOf(where), 'yes') }] })
 }
 
 /** A condition as a sentence that stands alone; what is inside another group stands in brackets. */
@@ -770,8 +863,8 @@ export const placeIn = (table: unknown, resource: string | undefined, terms: Ter
 /** One condition of a table, or one term of it, as a sentence that stands alone. */
 export const conditionWords = (table: unknown, node: unknown, resource: string | undefined, terms: Terms): Phrase => sentence(placeIn(table, resource, terms), node)
 
-/** Which of the records of a resource: " whose status is Draft, where …". `plural`: of several, or of one. */
-function relative(inside: Place, parts: readonly unknown[], plural: boolean): Phrase {
+/** Which of the records of a resource: " whose status is Draft, where …". `plural`: of several, or of one. `isAfter`: it is said already whose they are. */
+export function relative(inside: Place, parts: readonly unknown[], plural: boolean, isAfter = false): Phrase {
   const [that, whose, others]: [Phrase[], Phrase[], Phrase[]] = [[], [], []]
   for (const part of parts) {
     const atom = shape(part)
@@ -780,31 +873,32 @@ function relative(inside: Place, parts: readonly unknown[], plural: boolean): Ph
     else if (said.whose === undefined) others.push(said.alone)
     else whose.push(said.whose)
   }
-  return [...withWhose(that, whose), ...others.flatMap((said): Phrase => phrase('words.where', { what: said }))]
+  return [...withWhose(that, whose, isAfter), ...others.flatMap((said): Phrase => phrase('words.where', { what: said }))]
 }
 
 /** " that they made, whose status is Draft and whose amount is above 10". */
-function withWhose(that: readonly Phrase[], whose: readonly Phrase[]): Phrase {
+function withWhose(that: readonly Phrase[], whose: readonly Phrase[], isAfter = false): Phrase {
   const [first, ...more] = whose
   const what = first === undefined ? [] : joined([first, ...more.map((one) => phrase('words.and-whose', { what: one }))], 'and')
-  return [...(that.length > 0 ? [' ', ...joined(that, 'and')] : []), ...(first === undefined ? [] : phrase(that.length > 0 ? 'words.that-whose' : 'words.whose', { what }))]
+  return [...(that.length > 0 ? [' ', ...joined(that, 'and')] : []), ...(first === undefined ? [] : phrase(that.length > 0 || isAfter ? 'words.that-whose' : 'words.whose', { what }))]
 }
 
 /** The records a read keeps: "quotes whose status is Draft", or "its lines" when they belong to the record. */
-function kept(place: Place, resource: string, where: unknown, the = false): Phrase {
-  const parts = partsOf(where)
-  if (resource === APPROVAL) return votesWords(place, where)
+function kept(place: Place, resource: string, parts: readonly unknown[], the = false): Phrase {
+  if (resource === APPROVAL) return votesWords(place, parts)
+  const inside: Place = { ...place, resource, counted: true }
   const part = belongs(place, parts)
+  const owner = part === undefined ? ownedIn(inside, parts) : undefined
   const many = place.terms.many(resource)
-  return [part !== undefined ? t('words.its', { field: many }) : the ? t('words.the', { one: many }) : many, ...relative({ ...place, resource, counted: true }, part?.others ?? parts, true)]
+  return [part !== undefined ? t('words.its', { field: many }) : the ? t('words.the', { one: many }) : many, ...(owner === undefined ? [] : ownerWords(inside, owner.is)), ...relative(inside, (part ?? owner)?.others ?? parts, true, owner !== undefined)]
 }
 
 /** What an input of a rule is. */
-function inputWords(place: Place, value: unknown, called = ''): Phrase {
+export function inputWords(place: Place, value: unknown, called = ''): Phrase {
   if (!isObject(value)) return operand(place, place.resource, value, { of: spaced(called) }, place.places?.inputs.get(called))
   if (typeof value['name'] === 'string' && typeof value['type'] === 'string' && isName(value['type']) && Object.keys(value).length === 2) return phrase('words.input-given', { type: value['type'] })
   const [name, of] = memberOf(value) ?? ['']
-  if (!isObject(of) || typeof of['resource'] !== 'string') return operand(place, place.resource, value)
+  if (!isObject(of) || typeof of['resource'] !== 'string') return operand(place, place.resource, value, {}, place.places?.inputs.get(called))
   const { resource, where, field, edge, key, down, from, ...rest } = of
   const what = typeof resource === 'string' ? resource : ''
   if (Object.keys(rest).length > 0 || ![what, field ?? what, edge ?? what, key ?? what].every(isName)) return raw(value)
@@ -812,9 +906,10 @@ function inputWords(place: Place, value: unknown, called = ''): Phrase {
   // of one record, by its id, every value that is read is the one it has
   const one = without(partsOf(where), (atom) => atom.name === 'id' && names((ref) => ref.startsWith('$record.'))(atom))
   if (one?.others.length === 0 && ['min', 'max', 'mean', 'median', 'values'].includes(name)) return phrase('words.of-one', { field: read, of: operand(place, what, one.found.right) })
-  if (name === 'count' && what === APPROVAL) return kept(place, what, where)
-  if (AGGREGATES.has(name)) return phrase(`words.input-${name}`, { field: read, what: kept(place, what, where, name !== 'count') })
-  if (name === 'values') return phrase('words.input-values', { field: read, what: kept(place, what, where, true) })
+  if (name === 'count' && what === APPROVAL) return kept(place, what, partsOf(where))
+  const { parts, note } = withoutEmpty(where, field)
+  if (AGGREGATES.has(name)) return [...phrase(`words.input-${name}`, { field: read, what: kept(place, what, parts, name !== 'count') }), ...note]
+  if (name === 'values') return [...phrase('words.input-values', { field: read, what: kept(place, what, parts, true) }), ...note]
   if (name === 'path' && typeof edge === 'string') {
     return phrase(key !== undefined ? 'words.input-path-by' : down === true ? 'words.input-path-down' : 'words.input-path', {
       from: operand(place, place.resource, from),
@@ -846,7 +941,7 @@ export function inputsOf(inputs: ReadonlyMap<string, unknown>, when: unknown): r
 }
 
 /** Whether an input counts the yes that others give to the request that a write cites: one more of them makes it larger. (A count of votes of any kind is none of them: a no makes it larger too.) */
-const countsYes = (value: unknown): boolean => {
+export const countsYes = (value: unknown): boolean => {
   const count = isObject(value) && isObject(value['count']) ? value['count'] : {}
   const parts = partsOf(count['where'])
   const isYes = ({ slot, name, op, right }: Atom) => slot === '' && name === 'verdict' && op === 'eq' && right === 'approve'
@@ -972,6 +1067,7 @@ function request(place: Place, when: unknown, waits: boolean): Phrase {
     else if (wrote(atom) !== undefined) that.push(phrase(`words.that-${wrote(atom) ?? ''}`))
     else if (caller !== undefined) are.push(caller)
     else if (count?.who !== undefined) counted.push(count.who)
+    else if (count?.whose !== undefined) whose.push(count.whose)
     else if (count !== undefined) others.push(waits && atom.op === 'lt' && count.wants !== undefined ? yesWords(place, 'until', count.wants) : count.after)
     else {
       const said = clause(place, atom)
@@ -1088,7 +1184,7 @@ export function outputsOf(table: unknown): Phrase {
     'and',
   )
 }
-const NOWHERE: Place = { terms: { one: undefined, oneOf: spaced, fieldsOf: () => [], many: spaced, listOf: () => undefined, acts: () => false }, resource: '', ruled: '', counted: false, inputs: new Map() }
+const NOWHERE: Place = { terms: { one: undefined, oneOf: spaced, fieldsOf: () => [], many: spaced, listOf: () => undefined, at: () => undefined, acts: () => false }, resource: '', ruled: '', counted: false, inputs: new Map() }
 
 /** The values of the output that ranks the rows, first first. */
 function ranked(table: Json): readonly string[] {

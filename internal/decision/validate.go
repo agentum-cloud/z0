@@ -225,7 +225,7 @@ type Warning struct {
 // [model.Resource.Narrowed], the function the store narrows the read by: a correlated one (it names the record judged, so it runs once for each
 // record) is a fault, another (it runs once a request) a warning, both [condition.FaultUnindexedRead]. It also
 // returns the inputs a List binds: a values or a path that names no record judged.
-func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lists map[string]bool) {
+func checkReads(f *faults, cat App, judged model.Resource, raw []byte, tp string) (warns []Warning, lists map[string]bool) {
 	if raw == nil {
 		return nil, nil
 	}
@@ -250,11 +250,11 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lis
 				return
 			}
 			res := cat.Resources[v.Resource]
-			ws, field := whereOf(v.Where, inputs[:i])
+			ws, field := whereOf(v.Where, judged, inputs[:i])
 			if res.Narrowed(ws) {
 				return
 			}
-			p, judged := strings.TrimSuffix(at, "/value"), reads(v, correlated) // (the read, not the input around it)
+			p, ofEach := strings.TrimSuffix(at, "/value"), reads(v, correlated) // (the read, not the input around it)
 			detail := fmt.Sprintf("the read of %s by %s finds its records by no index: declare one, z0.Fields(%q) in Indexes() of %s", v.Resource, field, field, v.Resource)
 			if i := slices.IndexFunc(ws, func(w model.Where) bool { return res.Indexed(w.Field) }); i >= 0 { // it is there, and another one would not help
 				// (short: an answer cuts a long detail)
@@ -263,11 +263,11 @@ func checkReads(f *faults, cat App, raw []byte, tp string) (warns []Warning, lis
 				if j := slices.IndexFunc(ws, func(w model.Where) bool { _, ok := model.Narrow(w); return ok }); j >= 0 { // (Narrowed was false, so its field leads none)
 					detail += fmt.Sprintf("; with z0.Fields(%q) in Indexes() of %s, %s does", ws[j].Field, v.Resource, ws[j].Field)
 				}
-				if judged {
+				if ofEach {
 					detail += "; or list by who asks first, then count by a field of the record with `eq` (docs/policy-reference.md, \"A list by who asks, then the count\")"
 				}
 			}
-			if judged {
+			if ofEach {
 				f.add(p, condition.FaultUnindexedRead, "%s; it names the record judged, so it would run once for each record", detail)
 				return
 			}
@@ -715,8 +715,8 @@ func reads(v condition.Value, correlated map[string]bool) (found bool) {
 
 // whereOf is the top-level conjuncts of a where in the shape the binder gives them, as far as model.Narrow reads it: `field eq v` with v
 // a constant (a literal, a reference to the request, the actor or a literal input, a now), a column of the record judged ($record.f), or
-// a computed value; field is the first column compared, for the fault.
-func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, field string) {
+// a computed value; field is the first column compared, for the fault. judged is the resource of $record, $old and $new.
+func whereOf(n *condition.Node, judged model.Resource, before []condition.Input) (ws []model.Where, field string) {
 	if n == nil {
 		return nil, "a field"
 	}
@@ -748,7 +748,14 @@ func whereOf(n *condition.Node, before []condition.Input) (ws []model.Where, fie
 		case x.Kind == condition.Arith || x.Kind == condition.Call:
 			val = &model.Expr{Op: model.ExprAdd}
 		}
-		ws = append(ws, model.Where{Field: a.Field, Cmp: a.Op, Value: val})
+		w := model.Where{Field: a.Field, Cmp: a.Op, Value: val}
+		if x := a.Vals[0]; (a.Field == "created_by" || a.Field == "updated_by") && x.Kind == condition.Ref && slices.Contains([]string{condition.RecordSlot, "old", "new"}, x.Slot) {
+			g, edge := judged.Field(x.Field)
+			if w.ByID = x.Field == "id" || edge && g.Type == model.Ref; w.ByID { // who wrote it beside an id: the column is read in lower case
+				w.Type = model.String
+			}
+		}
+		ws = append(ws, w)
 	}
 	return ws, field
 }
@@ -758,6 +765,8 @@ func comparison(w model.Where) string {
 	switch {
 	case w.Cmp != model.Eq:
 		return fmt.Sprintf("`%s`", w.Cmp)
+	case w.ByID:
+		return "`eq` to an id, for who wrote it is read in lower case beside one,"
 	case w.Value == nil:
 		return "`eq` to null"
 	}

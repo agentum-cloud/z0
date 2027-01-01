@@ -18,9 +18,10 @@ func Conjuncts(ws []Where) []Where {
 
 // Narrow says the conjunct f narrows a read of its resource: `column eq v`, v a constant that is not NULL, or a column of the record
 // judged (outer, the ExprOuter that names it; nil for a constant). A Store narrows the read, and the guard that looks for a record
-// neither TRUE nor FALSE, by it; Narrowed asks the same function, so the rule and the SQL cannot drift. `in` does not narrow.
+// neither TRUE nor FALSE, by it; Narrowed asks the same function, so the rule and the SQL cannot drift. `in` does not narrow. Nor does who wrote a record
+// beside an id, which is read in lower case; the other way round the column of the ids stays as it is, and does.
 func Narrow(f Where) (outer *Expr, ok bool) {
-	if f.Cmp != Eq || f.Left != nil {
+	if f.Cmp != Eq || f.Left != nil || f.ByID && f.Type == String {
 		return nil, false
 	}
 	if e, isExpr := f.Value.(*Expr); isExpr {

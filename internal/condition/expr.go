@@ -313,10 +313,14 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 		fld = Field{} // the values are still checked, so one document reports every fault
 	}
 	var vals, items []*model.Expr
-	// byID: who wrote a record beside ids, in one list input and either way round. Nothing else of two kinds is compared, and what was compared before answers
-	// as it did (old_answers_stay): who wrote it beside other texts is read as it is.
-	// Law: Intersects.only_this_is_new
-	byID := false
+	// byID: who wrote a record beside ids, in one list input or beside one of them, and either way round. Nothing else of two kinds is compared, and what was
+	// compared before answers as it did (old_answers_stay): who wrote it beside other texts is read as it is.
+	// Law: Intersects.only_one_is_new
+	byID := w.oneID(n, ctx)
+	want := fld
+	if byID { // each side is read as what it is
+		want = Field{}
+	}
 	w.f.push(string(n.Op))
 	for i, v := range n.Vals {
 		if isList(n.Op) && !listed {
@@ -328,11 +332,11 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 			o, read = w.listRef(v)
 			items, byID = o.items, wrote(n.Field) && o.kind == refKind || o.wrote && fld.Kind == refKind
 		} else {
-			o, read = w.expr(v, fld)
+			o, read = w.expr(v, want)
 		}
 		if read && !byID && !fits(fld.Kind, o.kind) {
 			w.f.add(FaultKindMismatch, "a %s is not compared with %q, a %s%s", o.kind, cut(fld.Name, maxTokenLen), fld.Kind,
-				w.byList(wrote(n.Field) && o.kind == refKind || v.Kind == Ref && wrote(v.RefText()) && fld.Kind == refKind))
+				w.byID(wrote(n.Field) && o.kind == refKind)) // (of a reference to who wrote one, beside an id, ref says it)
 			read = false
 		}
 		if isList(n.Op) && !listed {
@@ -369,7 +373,7 @@ func (w *walker) exprAtom(n Node, ctx string) model.Cond {
 	case isNil:
 		return compare(column, left, model.NotNull, nil, false)
 	case !set:
-		return compare(column, left, n.Op, vals, false)
+		return compare(column, left, n.Op, vals, byID)
 	case members == nil:
 		return model.CondTri(model.TriUnknown)
 	}

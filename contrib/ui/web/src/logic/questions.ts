@@ -62,8 +62,8 @@ export interface Answers {
   readonly every?: boolean
 }
 export const BEGIN: Answers = { people: [], does: 'allow', anything: false, actions: [], out: [], which: 'all', states: [], own: false, number: '', most: '', votes: '1', writer: false, ai: false, ofList: false, same: false, title: '' }
-/** What is answered already where the questions are opened beside a line: what they are to do, and who where somebody was chosen, or the line names them by their ids. Nothing else of that line is an answer. */
-export const beginBeside = (beside: string, actions: readonly string[], people: readonly string[]): Answers => ({ ...BEGIN, beside, actions, people, which: '', ...(people.length === 0 ? {} : { who: 'some' }) })
+/** What is answered already where the questions are opened beside a line: what they are to do, and who where somebody was chosen, or the line names them by their ids. Of a line of whoever comes in person alone (`alone`) that is chosen too. Nothing else of that line is an answer. */
+export const beginBeside = (beside: string, actions: readonly string[], people: readonly string[], alone = false): Answers => ({ ...BEGIN, beside, actions, people, which: '', ...(people.length === 0 ? {} : { who: 'some' }), ...(alone ? { alone } : {}) })
 
 /** What the service says of the resource that the answers are of. */
 export interface Asked {
@@ -282,13 +282,16 @@ function linesIn(answers: Answers, asked: Asked, before: unknown, scale: number 
 
   const isSplit = steps.length > 0 && (isApart || states !== undefined || (offer.isGiven && number !== undefined) || (isOwn && !isAllow && offer.writers))
   const rest = chosen?.filter((name) => !steps.includes(name))
+  // (before a step gives the number there is none, and a record that only a limit opens could not be opened for the step)
+  const isSightApart = offer.isGiven && number !== undefined && isAllow
+  const apart = (isSightApart ? [rest?.filter((name) => !SIGHT.includes(name)) ?? [], rest?.filter((name) => SIGHT.includes(name)) ?? []] : [rest ?? []]).filter((some) => some.length > 0)
   const named = (names: readonly string[]) => ({ field: ACTION, ...(names.length === 1 ? { eq: names[0] } : { in: names }) })
   const parts: readonly { readonly ofStep: boolean; readonly action: readonly unknown[]; readonly names?: readonly string[] | undefined }[] = !isSplit
     ? [{ ofStep: false, action: chosen === undefined ? [] : [named(chosen)], names: chosen }]
     : chosen === undefined && isAllow
       ? // (a step that the app gets later is of the first: not on what they wrote, either)
         [{ ofStep: true, action: [] }, { ofStep: false, action: [named([...SIGHT, 'create'].filter((name) => asked.actions.includes(name)))] }]
-      : [{ ofStep: true, action: [named(steps)], names: steps }, ...(rest === undefined ? [{ ofStep: false, action: [{ field: ACTION, not_in: steps }] }] : rest.length === 0 ? [] : [{ ofStep: false, action: [named(rest)], names: rest }])]
+      : [{ ofStep: true, action: [named(steps)], names: steps }, ...(rest === undefined ? [{ ofStep: false, action: [{ field: ACTION, not_in: steps }] }] : apart.map((some) => ({ ofStep: false, action: [named(some)], names: some })))]
   const title = answers.title.trim() === '' ? undefined : answers.title.trim()
   const fields = isAllow && answers.every !== true ? asked.fields : undefined
   const keys: string[] = []

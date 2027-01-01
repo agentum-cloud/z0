@@ -118,13 +118,46 @@ func wrote(field string) bool {
 	return field == "created_by" || field == "updated_by"
 }
 
-// byList ends the refusal of a comparison of who wrote a record with the id of one, which says says it is; a flow has no list input to be sent to, nor
-// has a CHECK (an atom in inInput and in no where).
-func (w *walker) byList(says bool) string {
-	if !says || !w.isInput(InputSlot) || w.inInput && !w.inAgg {
+// besideIDs says who wrote a record may be compared with ids here: in a row, and in the where of an aggregate or a list. Not in a flow, nor in a CHECK (an atom
+// in inInput and in no where).
+func (w *walker) besideIDs() bool { return w.isInput(InputSlot) && (!w.inInput || w.inAgg) }
+
+// byID ends the refusal of a comparison of who wrote a record with the id of one, which says says it is, with the ways there are of it here.
+func (w *walker) byID(says bool) string {
+	if !says || !w.besideIDs() {
 		return ""
 	}
-	return `: who wrote a record is compared with ids by in or not_in of a list input alone, as {"in": {"ref": "$input.people"}}`
+	return `: who wrote a record is compared with an id by eq and ne, as {"eq": {"ref": "$record.created_by"}}, and with ids by in and not_in of a list input, as {"in": {"ref": "$input.people"}}`
+}
+
+// ofRecord says slot holds a record that a row or a where reads: the one judged, as it was or as it will be.
+func ofRecord(slot string) bool { return slot == RecordSlot || slot == "old" || slot == "new" }
+
+// oneID says the atom n compares who wrote a record with one id, an edge or the id of a record, either way round. Its value is that of an in, or a not_in, of a
+// list of that one.
+// Law: Intersects.eq_is_in_one
+func (w *walker) oneID(n Node, ctx string) bool {
+	if n.Op != model.Eq && n.Op != model.Ne || len(n.Vals) != 1 || n.Vals[0].Kind != Ref || !ofRecord(n.Vals[0].Slot) || !w.besideIDs() {
+		return false
+	}
+	slot, name := ctx, n.Field
+	if rest, bound := strings.CutPrefix(n.Field, "$"); bound {
+		if slot, name, _ = strings.Cut(rest, "."); !ofRecord(slot) {
+			return false
+		}
+	}
+	isID := func(slot, name string) bool {
+		if slot == RecordSlot && !w.hasRecord() {
+			slot = Subject
+		}
+		f, _ := find(w.slots[slot].Fields, name)
+		return f.Kind == refKind
+	}
+	v := n.Vals[0]
+	if wrote(n.Field) {
+		return isID(v.Slot, v.Field)
+	}
+	return wrote(v.RefText()) && isID(slot, name)
 }
 
 func find(fs []Field, name string) (Field, bool) {
@@ -225,7 +258,7 @@ func (w *walker) node(n Node, ctx string) model.Cond {
 	if op, ok := w.setEquality(n); ok {
 		n.Op = op
 	}
-	if w.open(n) {
+	if w.open(n) || w.oneID(n, ctx) {
 		return w.exprAtom(n, ctx)
 	}
 	return w.atom(n, ctx)
@@ -651,7 +684,7 @@ func (w *walker) ref(v Value, fld Field, t model.Type, typed bool) (any, bool, b
 		return nil, false, false
 	case rf.Kind != fld.Kind && (!actorID || rf.Kind != "string") && (!fld.text || rf.Kind != emailKind):
 		w.f.add(FaultKindMismatch, "%q is a %s and %q a %s%s", cut(v.Field, maxTokenLen), rf.Kind, cut(fld.Name, maxTokenLen), fld.Kind,
-			w.byList(wrote(v.RefText()) && fld.Kind == refKind || wrote(fld.Name) && rf.Kind == refKind))
+			w.byID(wrote(v.RefText()) && fld.Kind == refKind || wrote(fld.Name) && rf.Kind == refKind))
 		return nil, false, false
 	case w.check:
 		return nil, false, true

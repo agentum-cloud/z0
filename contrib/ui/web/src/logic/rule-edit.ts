@@ -247,10 +247,17 @@ function flat(node: unknown): unknown {
   const [one, more] = group.of
   return group.how !== 'none' && one !== undefined && more === undefined ? flat(one) : grouped(group.how, group.of.map(flat))
 }
+/** The table without what was counted since `before` and nothing reads. */
+function withoutUnread(table: unknown, before: unknown): unknown {
+  const inputs = [...inputsIn(table)]
+  const reads = new Set(inputsOf(inputsIn(table), rowsIn(table)))
+  const at = inputs.findIndex(([name]) => !reads.has(name) && !inputsIn(before).has(name))
+  return at < 0 ? table : withoutUnread(inputs.length === 1 ? putAt(table, '/inputs', undefined) : takeAt(table, `/inputs/${String(at)}`), before)
+}
 /** The table as its box leaves it, `before` being the one it began with: what stood there is there again where nothing came to it but what nobody has written, and a condition that stands alone has no group around it that was not there. */
 export function settled(table: unknown, before: unknown, i: number): unknown {
   const at = `${rowAt(i)}/when`
-  const left = withoutBlanks(table, i)
+  const left = withoutUnread(withoutBlanks(table, i), before)
   const [now, was] = [literalAt(left, at), literalAt(before, at)]
   if (sameTable(flat(now), flat(was))) return putAt(left, at, was)
   const root = groupIn(now)

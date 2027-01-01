@@ -294,6 +294,25 @@ func TestWhoWroteInAListOfIDsIsWarnedAtSave(t *testing.T) {
 	}
 }
 
+// A count by one id is saved where the column of the ids is that of the records that are counted, whose index serves it for each record of a list. The other way round who
+// wrote it is read in lower case, which its index does not serve: refused, and told of no index to declare. Who wrote both is compared as it is.
+func TestACountByWhoWroteIsSavedWhereAnIndexServes(t *testing.T) {
+	t.Parallel()
+	a := newDecisions(t, Folder{}, Team{}, Share{}, Signed{})
+	d := a.decision("signed-access", "signed")
+	count := func(resource, where string) string {
+		return versionOf(d, permTable(`[{"name":"n","value":{"count":{"resource":"`+resource+`","where":`+where+`}}}]`, row("k", "allow", `{"field":"$input.n","gte":1}`)))
+	}
+	a.want(201, "POST", "/decision_versions", count("share", `{"field":"folder_id","eq":{"ref":"$record.created_by"}}`))
+	a.want(201, "POST", "/decision_versions", count("signed", `{"field":"created_by","eq":{"ref":"$record.created_by"}}`))
+	got := a.want(422, "POST", "/decision_versions", count("signed", `{"field":"created_by","eq":{"ref":"$record.id"}}`), "unindexed_read", "who wrote it is read in lower case beside one, does not narrow")
+	if detail, _ := got["detail"].(string); strings.Contains(detail, "z0.Fields") {
+		t.Errorf("it is told of an index that would not help: %s", detail)
+	}
+	a.want(422, "POST", "/decision_versions", count("signed", `{"field":"created_by","ne":{"ref":"$record.id"}}`), "unindexed_read")
+	a.want(422, "POST", "/decision_versions", count("signed", `{"field":"created_by","gt":{"ref":"$record.id"}}`), "kind_mismatch")
+}
+
 // Signed has an index of who wrote it.
 type Signed struct{ z0.Schema }
 

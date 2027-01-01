@@ -1002,7 +1002,7 @@ The save says whether the condition can ever be judged. It knows the fields, and
 | Code | What is checked |
 |---|---|
 | `unknown_path` | every field and reference is declared |
-| `kind_mismatch` | a reference has the kind of the field it is compared with (but `$actor.id`, a string, may be compared with a reference field, and who wrote a record with a list of ids, below), and the operator suits that kind |
+| `kind_mismatch` | a reference has the kind of the field it is compared with (but `$actor.id`, a string, may be compared with a reference field, and who wrote a record with an id or a list of them, below), and the operator suits that kind |
 | `scale_exceeded` | a decimal literal has no more fraction digits than the field's scale |
 | `bad_value` | in the tables and the flows z0 saves: a text compared with an Enum field is a value of it |
 | `secret_field` | a Secret field is neither tested nor referenced |
@@ -1011,15 +1011,21 @@ The save says whether the condition can ever be judged. It knows the fields, and
 
 - `in` and `not_in` on a record's field: only an id, a reference, an enum, an `Email`, `created_by`, `updated_by`, `created_kind` or `created_via`.
   The list of an `Email` is of literals, each read as its stored lower-case form at save and refused `kind_mismatch` if it is not an address, so `email in ["Ann@X.com"]` matches `ann@x.com`.
-- **Who wrote a record beside the id of a person**: `created_by` or `updated_by`, `$old.` and `$new.` of them too, is a text and an edge is an id, and `in` and `not_in` of [a list input](#lists) compare the two, either way round:
-  `{"field": "created_by", "in": {"ref": "$input.people"}}`, `people` the `values` of an edge or of `id`, or a `path`; and `{"field": "user_id", "in": {"ref": "$input.voters"}}`, `voters` the `values` of a `created_by`.
-  Anything else of the two is refused `kind_mismatch`: `eq`, a list written out, `created_kind`, `created_via`, `$actor.id`, another text field, a `path` that starts from who wrote. What it answers is [below](#who-wrote-a-record-beside-a-list-of-people).
+- **Who wrote a record beside the id of a person**: `created_by` or `updated_by`, `$record.`, `$old.` and `$new.` of them too, is a text and an edge is an id. Two ways compare them, in a row and in the `where` of an aggregate or a list, either way round:
+  - `eq` and `ne` of one: `{"field": "user_id", "eq": {"ref": "$record.created_by"}}` in the `where` of a count is "the warnings of whoever made this invoice".
+  - `in` and `not_in` of [a list input](#lists): `{"field": "created_by", "in": {"ref": "$input.people"}}`, `people` the `values` of an edge or of `id`, or a `path`;
+    and `{"field": "user_id", "in": {"ref": "$input.voters"}}`, `voters` the `values` of a `created_by`.
+
+  Anything else of the two is refused `kind_mismatch`: a list written out, an input that is one id, `created_kind`, `created_via`, another text field, a `path` that starts from who wrote. So is all of it in a flow and in a `Check`.
+  What it answers is [below](#who-wrote-a-record-beside-a-list-of-people).
 - `has` and `lacks`: only a set. A set takes no other comparison but `eq null` and `ne null` and the set operators of ["Sets"](#sets) (`intersects`, `subset`, `superset`, `eq`, `ne`, and `in` and `not_in` over a set value).
 - `gt`, `gte`, `lt`, `lte`: only an integer, an instant, a date or a decimal.
 
 A flow passes no inputs, so it has no aggregate: it judges the record in hand and never reads the store (its `input` is its own slot).
 
 #### Who wrote a record, beside a list of people
+
+`eq` and `ne` of one id answer as `in` and `not_in` of a list of that one.
 
 A `created_by` names a person of the list when it is their id, in capitals or not. The id of a flow, of an AI with an account of its own, or a name such as `auth0|x` that an outside issuer gave, names nobody of it: `in` is FALSE and `not_in` TRUE.
 
@@ -1030,6 +1036,8 @@ A `created_by` names a person of the list when it is their id, in capitals or no
   `contrib/identity` gives nobody a token that is another person's. With another issuer that is the issuer's to hold.
 - **An empty `created_by`**, a write of a handler, is NULL against a list with people in it, so a deny row fires on `in` and on `not_in`.
   In the `where` of a count one such record makes the whole count [uncomputable](#what-makes-a-where-uncomputable). In a list of who wrote records it is left out. But for that the two ways round say the same.
+- **A count by `$record.created_by` holds for a create**, whose record is the one that the write leaves: who will have written it is who asks. A `values` of the record by its `id` finds none then, for it is not stored yet, and a count over that list is 0.
+- **Beside one id the index of the edge serves**: `user_id eq $record.created_by` leaves the column as it is, so a list may count it for each record. `created_by eq $record.user_id` reads the text in lower case, and is refused there as [a read that no index narrows](#what-a-save-refuses-and-what-it-warns).
 - **An index of `created_by` does not serve it**, for the text is read in lower case. A count that a field with an index narrows by `eq` as well, as the votes of one request are, reads no more than before.
   - A list narrowed by this alone reads the table, 52 ms on 200,000 rows, and the save warns `unindexed_read`.
   - An index made by hand serves it: `CREATE INDEX CONCURRENTLY ON papers (lower(created_by)) WHERE deleted_at IS NULL`.

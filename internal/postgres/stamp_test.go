@@ -35,9 +35,9 @@ func stampResources() []model.Resource {
 	mark := model.Field{Name: "mark", Type: model.String}
 	person := model.Resource{Name: "person", Plural: "persons", Fields: []model.Field{ref("boss", "person")}}
 	run := model.Resource{Name: "run", Plural: "runs", Fields: []model.Field{ref("owner", "person"), mark}}
-	seat := model.Resource{Name: "seat", Plural: "seats", Fields: []model.Field{ref("user", "person"), {Name: "team", Type: model.String}, mark}}
-	of := ref("run", "run")
-	of.Filter = true // as an edge of a declaration is: it leads an index
+	user, of := ref("user", "person"), ref("run", "run")
+	user.Filter, of.Filter = true, true // as an edge of a declaration is: it leads an index
+	seat := model.Resource{Name: "seat", Plural: "seats", Fields: []model.Field{user, {Name: "team", Type: model.String}, mark}}
 	vote := model.Resource{Name: "vote", Plural: "votes", Fields: []model.Field{of, {Name: "say", Type: model.String}, mark}}
 	return []model.Resource{person, run, seat, vote}
 }
@@ -107,6 +107,31 @@ func (w *stampWorld) add(resource, who string, rec model.Record) string {
 	}
 	w.rows[resource] = append(w.rows[resource], rec)
 	return rec["id"].(string)
+}
+
+// explain is the statement of a list of resource that f keeps, and what PostgreSQL did for it.
+func (w *stampWorld) explain(resource string, f model.Where) (sql, plan string) {
+	w.t.Helper()
+	q := newest()
+	q.Filters = []model.Where{f}
+	err := w.s.ViewForTest(ctx, func(tx pgx.Tx) error {
+		var args []any
+		var err error
+		if sql, args, err = w.s.ListSQLForTest(ctx, tx, resource, q); err != nil {
+			return err
+		}
+		rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) "+sql, args...)
+		if err != nil {
+			return err
+		}
+		lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		plan = strings.Join(lines, "\n")
+		return err
+	})
+	if err != nil {
+		w.t.Fatal(err)
+	}
+	return sql, plan
 }
 
 // correlated is the input list with a test of the record judged beside its where: a List leaves it a subquery.
@@ -213,6 +238,138 @@ func TestAPersonInAListOfWhoWrote(t *testing.T) {
 	}
 }
 
+// oneID are the writers and the edges of the tests of one id: an id, in capitals, a name, other forms of a uuid, none; beside a full edge and an empty one.
+var (
+	oneWriters = []string{idAna, strings.ToUpper(idAna), idBob, "auth0|ana", "", nilID, "{" + idAna + "}", strings.ReplaceAll(idAna, "-", ""), idAna + "\n"}
+	oneOwners  = []any{idAna, nil}
+)
+
+// isOne is the value of the comparison of who wrote a record with one id, as the law writes it out.
+func isOne(by string, id any) model.Tri {
+	switch {
+	case by == "" || id == nil:
+		return model.TriUnknown
+	case strings.ToLower(by) == id:
+		return model.TriTrue
+	}
+	return model.TriFalse
+}
+
+// Who wrote a record is one id, or is not, either way round and wherever either side can stand: on the record, in the where of a count as the column of the records that
+// are counted, and as a value of the request. The record alone (Go), the list (SQL) and plain Go say one value, that of an in of the list of that one.
+// Law: Intersects.eqId_spec
+// Law: Intersects.eq_is_in_one
+// Law: Intersects.ne_is_not_in_one
+// Law: Intersects.eq_in_judge
+// Law: Intersects.count_over_eq
+// Law: Intersects.count_over_ne
+// Law: Intersects.turn_is_orNil
+// Law: Intersects.other_form_lies
+func TestWhoWroteARecordIsOneID(t *testing.T) {
+	t.Parallel()
+	w := newStampWorld(t)
+	want := map[string]model.Tri{}
+	for _, by := range oneWriters {
+		for _, owner := range oneOwners {
+			want[w.add("run", by, model.Record{"owner": owner})] = isOne(by, owner)
+		}
+	}
+	counted := func(atom string) string {
+		return `{"name":"n","value":{"count":{"resource":"run","where":{"all":[{"field":"id","eq":{"ref":"$record.id"}},` + atom + `]}}}}`
+	}
+	is := func(field, op, ref string) string {
+		return `{"field":"` + field + `","` + op + `":{"ref":"` + ref + `"}}`
+	}
+	for _, op := range []string{"eq", "ne"} {
+		for _, side := range [][2]string{{"created_by", "$record.owner"}, {"owner", "$record.created_by"}, {"$record.created_by", "$record.owner"}, {"$record.owner", "$record.created_by"}} {
+			name := side[0] + " " + op + " " + side[1]
+			got := threeValuesOf(t, w.s, w.rows, "run", stampFilter(t, counted(is(side[0], op, side[1])), `{"field":"$input.n","gte":1}`, nil), name)
+			for i, rec := range w.rows["run"] {
+				id := rec["id"].(string)
+				value := want[id]
+				if op == "ne" {
+					value = model.TriTrue - value
+				}
+				if got[id] != value {
+					t.Errorf("%s: the run %d, by %q of %v, is %v, want %v", name, i, rec["created_by"], rec["owner"], got[id], value)
+				}
+			}
+		}
+		// a value of the request beside the column
+		for _, by := range oneWriters {
+			for _, owner := range oneOwners {
+				old := map[string]any{"created_by": nil, "owner": owner}
+				if by != "" {
+					old["created_by"] = by
+				}
+				edge := threeValuesOf(t, w.s, w.rows, "run", stampFilter(t, "", is("owner", op, "$old.created_by"), old), "an edge beside $old.created_by")
+				stamp := threeValuesOf(t, w.s, w.rows, "run", stampFilter(t, "", is("created_by", op, "$old.owner"), old), "who wrote it beside $old.owner")
+				both := threeValuesOf(t, w.s, w.rows, "run", stampFilter(t, "", is("$old.owner", op, "$old.created_by"), old), "both of the request")
+				for _, rec := range w.rows["run"] {
+					id, wrote := rec["id"].(string), ""
+					if s, ok := rec["created_by"].(string); ok {
+						wrote = s
+					}
+					for what, c := range map[string][2]model.Tri{"the edge": {edge[id], isOne(by, rec["owner"])}, "who wrote it": {stamp[id], isOne(wrote, owner)}, "both": {both[id], isOne(by, owner)}} {
+						if op == "ne" {
+							c[1] = model.TriTrue - c[1]
+						}
+						if c[0] != c[1] {
+							t.Errorf("%s, %s: %q and %v beside %q of %v: %v, want %v", what, op, by, owner, wrote, rec["owner"], c[0], c[1])
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+// How many seats the one who made a run has: the edge stays the column that is compared, so its index serves the count of each run of a list, and the record that
+// has no number is looked for by it too. An edge of nobody, and a run of nobody, leave no count.
+// Law: Intersects.no_stamp_no_count
+func TestACountByWhoWroteGoesByTheIndexOfTheEdge(t *testing.T) {
+	t.Parallel()
+	w := newStampWorld(t)
+	for _, by := range []string{idAna, strings.ToUpper(idAna), idBob, "auth0|ana", ""} {
+		w.add("run", by, model.Record{})
+	}
+	for range 3 {
+		w.add("seat", idBob, model.Record{"user": idAna, "team": "t"})
+	}
+	count := `{"name":"n","value":{"count":{"resource":"seat","where":{"field":"user","eq":{"ref":"$record.created_by"}}}}}`
+	more := stampFilter(t, count, `{"field":"$input.n","gt":2}`, nil)
+	T, F, U := model.TriTrue, model.TriFalse, model.TriUnknown
+	holds := func(what string, want ...model.Tri) {
+		t.Helper()
+		got := threeValuesOf(t, w.s, w.rows, "run", more, what)
+		for i, rec := range w.rows["run"] {
+			if got[rec["id"].(string)] != want[i] {
+				t.Errorf("%s: more than 2 seats of whoever made the run %d, %q: %v, want %v", what, i, rec["created_by"], got[rec["id"].(string)], want[i])
+			}
+		}
+	}
+	holds("each seat has somebody", T, T, F, F, U)
+	if err := w.s.RunForTest(ctx, func(tx pgx.Tx) error { // (ten seats of each of many others, or the planner reads the few there are)
+		_, err := tx.Exec(ctx, `WITH p AS (INSERT INTO persons (id, version, created_at, updated_at) SELECT gen_random_uuid(), 1, now(), now() FROM generate_series(1, 500) RETURNING id)
+			INSERT INTO seats (id, version, created_at, updated_at, created_by, "user", team, mark) SELECT gen_random_uuid(), 1, now(), now(), $1, p.id, 't', 'm' FROM p, generate_series(1, 10)`, idBob)
+		if err == nil {
+			_, err = tx.Exec(ctx, "ANALYZE seats")
+		}
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	sql, plan := w.explain("run", more)
+	whole := slices.ContainsFunc(strings.Split(plan, "\n"), func(l string) bool { // (the guard reads the table for a run that nobody made, and the list asks that of one)
+		return strings.Contains(l, "Seq Scan on seats") && !strings.Contains(l, "never executed") && !strings.Contains(l, "loops=1)")
+	})
+	if whole || !strings.Contains(plan, "seats_user_") {
+		t.Errorf("the seats of whoever made a run are not found by the index of the edge:\n%s\n%s", sql, plan)
+	}
+	w.add("seat", idBob, model.Record{"team": "x"})
+	holds("a seat of nobody", U, U, U, U, U)
+}
+
 // A value of the request on the left is a parameter of the statement of a list, and is read as the column is.
 // Law: Intersects.stamp_in_judge
 // Law: Intersects.ref_in_judge
@@ -314,30 +471,7 @@ func TestTheStatementOfWhoWroteBesideAList(t *testing.T) {
 	if err := w.s.RunForTest(ctx, func(tx pgx.Tx) error { _, err := tx.Exec(ctx, "ANALYZE votes"); return err }); err != nil {
 		t.Fatal(err)
 	}
-	explain := func(resource string, f model.Where) (sql, plan string) {
-		t.Helper()
-		q := newest()
-		q.Filters = []model.Where{f}
-		err := w.s.ViewForTest(ctx, func(tx pgx.Tx) error {
-			var args []any
-			var err error
-			if sql, args, err = w.s.ListSQLForTest(ctx, tx, resource, q); err != nil {
-				return err
-			}
-			rows, err := tx.Query(ctx, "EXPLAIN (ANALYZE, COSTS OFF, TIMING OFF) "+sql, args...)
-			if err != nil {
-				return err
-			}
-			lines, err := pgx.CollectRows(rows, pgx.RowTo[string])
-			plan = strings.Join(lines, "\n")
-			return err
-		})
-		if err != nil {
-			t.Fatal(err)
-		}
-		return sql, plan
-	}
-	statement := func(f model.Where) (sql, plan string) { return explain("run", f) }
+	statement := func(f model.Where) (sql, plan string) { return w.explain("run", f) }
 	people := seats(`{"field":"team","eq":"t"}`)
 	if sql, _ := statement(stampFilter(t, people, `{"field":"created_by","in":{"ref":"$input.people"}}`, nil)); !strings.Contains(sql, `lower("created_by") IN ($1::text)`) {
 		t.Errorf("who wrote it in a bound list:\n%s", sql)
@@ -355,7 +489,7 @@ func TestTheStatementOfWhoWroteBesideAList(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if _, plan := explain("vote", stampFilter(t, people, `{"field":"created_by","in":{"ref":"$input.people"}}`, nil)); !strings.Contains(plan, "who_wrote") {
+	if _, plan := w.explain("vote", stampFilter(t, people, `{"field":"created_by","in":{"ref":"$input.people"}}`, nil)); !strings.Contains(plan, "who_wrote") {
 		t.Errorf("an index of lower(created_by) does not serve a list of who wrote it:\n%s", plan)
 	}
 	sql, plan := statement(stampFilter(t, people+count, `{"field":"$input.n","lt":1}`, nil))

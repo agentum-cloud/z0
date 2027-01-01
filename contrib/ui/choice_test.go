@@ -64,6 +64,14 @@ func (Product) Fields() []z0.Field { return []z0.Field{z0.String("name").MaxLen(
 func (Shift) Fields() []z0.Field { return []z0.Field{z0.Date("day")} }
 func (Shift) Edges() []z0.Edge   { return []z0.Edge{z0.To("account", Account{}).Optional()} }
 
+// Warning is given to somebody by somebody else, and has points or none: what a rule about the invoices of the one who has them counts and adds up.
+type Warning struct{ z0.Schema }
+
+func (Warning) Fields() []z0.Field {
+	return []z0.Field{z0.String("reason").MaxLen(200).Title(), z0.Int("points").Optional()}
+}
+func (Warning) Edges() []z0.Edge { return []z0.Edge{z0.To("account", Account{})} }
+
 var shopSchemas = []z0.Interface{Account{}, Invoice{}, Member{}, Product{}, Shift{}}
 
 // Paper has a state that is no Strict one: whoever may write a paper may say its state, but for the edge of the step.
@@ -257,7 +265,7 @@ var shops = map[string][]z0.Interface{
 	"papers":  append(slices.Clone(shopSchemas), Paper{}),
 	"deeds":   append(slices.Clone(shopSchemas), Deed{}, DeedLine{}, DeedMark{}),
 	"gadgets": append(slices.Clone(shopSchemas), gadgetBefore()),
-	"offered": {Account{}, invoiceOfTheStart(), Estate{}, Member{}, Product{}, Shift{}, Deed{}, DeedLine{}, DeedMark{}},
+	"offered": {Account{}, invoiceOfTheStart(), Estate{}, Member{}, Product{}, Shift{}, Deed{}, DeedLine{}, DeedMark{}, Warning{}},
 }
 
 const shopOwner = "lan"
@@ -1033,8 +1041,31 @@ func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
 	}
 }
 
-// TestALineIsChangedInABrowser: the owner changes the lines of a rule and their conditions by the keyboard, makes one from questions and has a step wait for somebody's yes, and
-// those whom she lets in may then what the page said (web/e2e/lines.spec.ts and questions.spec.ts, Playwright, each in a shop of its own). It is run as [TestARuleIsChosenInABrowser]
+// TestWhatIsCountedIsWhatItsSentenceSays: each choice of whose records a rule counts is saved with every list of the shop, and counts the records that its sentence names
+// (web/e2e/counted.test.ts, vitest). It is run as [TestWhatIsOfferedForALineIsSaved] is.
+//
+//testhygiene:serial newShop sets Z0_OWNER
+func TestWhatIsCountedIsWhatItsSentenceSays(t *testing.T) {
+	if os.Getenv("Z0_WEB_E2E") == "" {
+		t.Skip("it needs the packages of web: it runs under bin/check --web-e2e")
+	}
+	s := newShop(t, "offered")
+	for _, resource := range []string{"invoice", "estate", "member", "product", "shift", "deed", "deed_line", "deed_mark", "warning"} {
+		s.force(resource, counting("", `{"key":"all","then":{"effect":"allow"}}`))
+	}
+	srv := httptest.NewServer(s.app)
+	defer srv.Close()
+	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "e2e/counted.test.ts")
+	cmd.Dir = "web"
+	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL, "Z0_E2E_TOKEN="+shopOwner, "Z0_E2E_COUNTED=1")
+	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+	if err := cmd.Run(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestALineIsChangedInABrowser: the owner changes the lines of a rule and their conditions by the keyboard, makes one from questions and has a step wait for somebody's yes, and counts, and
+// those whom she lets in may then what the page said (web/e2e/lines.spec.ts, questions.spec.ts and counts.spec.ts, Playwright, each in a shop of its own). It is run as [TestARuleIsChosenInABrowser]
 // is; Z0_WEB_E2E may be a part of the title of its tests, and with Z0_UI_PICTURES=<folder> it leaves a picture of what is open there on the way.
 //
 //testhygiene:serial newShop sets Z0_OWNER
@@ -1043,7 +1074,7 @@ func TestALineIsChangedInABrowser(t *testing.T) {
 	if only == "" {
 		t.Skip("the browser tests run under bin/check --web-e2e")
 	}
-	for _, project := range []string{"lines", "questions"} {
+	for _, project := range []string{"lines", "questions", "counts"} {
 		t.Run(project, func(t *testing.T) {
 			if os.Getenv("Z0_WEB_BROWSER") == "webkit" {
 				project += "-webkit"

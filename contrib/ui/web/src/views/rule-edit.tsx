@@ -13,7 +13,7 @@ import { type FormNotice, NoticeOfForm, keepsWhatWasTyped } from '../components/
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
-import { Bars, Called, DifferenceOf, ICONS, Sentence, TONES, hashNow, onHash, rowId, useDifference, useTerms } from '../components/rule'
+import { Bars, Called, DifferenceOf, ICONS, Sentence, TONES, hashNow, onHash, rowId, useDifference, useTermsOf } from '../components/rule'
 import { type Changing, ChangingContext, type Typing } from '../components/rule-value'
 import { TryIt, mayTry, trialOfRule } from '../components/try-it'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
@@ -28,28 +28,32 @@ import { who } from '../logic/actors'
 import { type ResourcePage, useReadables, useResource } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
 import { type Name, namesIn } from '../logic/condition'
+import { type Counting, NO_COUNT, countingIn, readersOf, textOfCounting } from '../logic/count'
 import { PersonContext, type RuleDraft, keepRuleDraft, ruleDraftOf } from '../logic/drafts'
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { isTold, member, textOf } from '../logic/fields'
-import { displayProblem, unreachable, useLoad } from '../logic/load'
+import { useLoad } from '../logic/load'
 import { type Owned, renamed } from '../logic/line-names'
 import { type Answers, BEGIN } from '../logic/questions'
 import { idsOfTable, warningsOf } from '../logic/rule'
 import { readyCount, readyIn } from '../logic/rule-also'
 import { type Found, addCondition, changedLines, foundIn, linesAt, literalAt, openIn, partsOfLine, putAt, rowAt, sameTable, settled, stillToSay, unfinishedIn } from '../logic/rule-edit'
 import { type EditRead, RULES, type RuleRead, inForceNow, mayEdit, readEdit, unreadOf } from '../logic/rule-read'
+import { wouldSave } from '../logic/rule-save'
 import { STAYS, type Sent, isAgain, runnerOf } from '../logic/run'
 import { HEADS, type RowWords, type TableWords, headOf, isObject, placesOf, plain, rowsIn, tableWords } from '../logic/words'
 import { PrefixContext, navigate, toHref, useLocation } from '../router'
 import { type Control, type Doc, type Problem, type WriteMethod, canonicalJson, isWrite, parseJson } from '../sdk'
 import { type Boxed, ConditionBox } from './condition-box'
+import { CountBox } from './count-box'
 import { useLeave } from './expression'
 import { New } from './record-form'
 import { Loading, Page, Warnings, titleOfVersion } from './rule'
 import { AddLine } from './rule-ask'
 import { StillWaiting } from './rule-yes'
 import { ChangingLine, Chosen } from './rule-line'
-import { AddALine, type Changes, Opens, useNaming } from './rule-parts'
+import { WhatItCounts } from './rule-counts'
+import { AddALine, type AsksAndGives, type Changes, Opens, useNaming } from './rule-parts'
 
 /** A new version of a rule: the rule that the address names, whose values are changed; with none, the form of a version. */
 export function RuleEdit(of: { plural: string; title: string; one: string }) {
@@ -125,10 +129,10 @@ function restored(draft: RuleDraft | undefined, docs: ReadonlyMap<string, Doc>, 
 
 /** The box of the conditions of a line as it was left; undefined where that line is not there. */
 function boxedIn(draft: RuleDraft | undefined, table: unknown): Boxed | undefined {
-  const { line = '', at = '', table: text = '' } = draft?.box ?? {}
+  const { line = '', at = '', table: text = '', count } = draft?.box ?? {}
   try {
     const held = parseJson(text)
-    return isObject(held) && [table, held].every((one) => rowsIn(one).some((row) => row['key'] === line)) ? { line, at: at === '' ? undefined : at, table: held } : undefined
+    return isObject(held) && [table, held].every((one) => rowsIn(one).some((row) => row['key'] === line)) ? { line, at: at === '' ? undefined : at, table: held, count: countingIn(count) } : undefined
   } catch {
     return undefined
   }
@@ -139,6 +143,17 @@ function askedIn(draft: RuleDraft | undefined): Answers | undefined {
   if (draft?.asked === undefined) return undefined
   const held = parseJson(draft.asked)
   return isObject(held) ? { ...BEGIN, ...held } : undefined
+}
+
+/** The line that is chosen is the one the address names. */
+const toHash = (row: string) => { window.location.hash = encodeURIComponent(row) }
+
+type Yeses = Readonly<Record<string, AsksAndGives>>
+const NOBODY: AsksAndGives = { asker: '', giver: '' }
+/** Whom somebody had chosen for a yes, by the line. */
+function yesesIn(draft: RuleDraft | undefined): Yeses {
+  const held = draft?.yeses === undefined ? undefined : parseJson(draft.yeses)
+  return !isObject(held) ? {} : Object.fromEntries(Object.entries(held).map(([line, one]) => [line, isObject(one) ? { asker: textOf(one, 'asker'), giver: textOf(one, 'giver') } : NOBODY]))
 }
 
 type Checked = { readonly state: 'busy' } | { readonly state: 'good'; readonly version: object } | { readonly state: 'bad'; readonly found: readonly Found[]; readonly rest: readonly string[] } | { readonly state: 'unknown'; readonly problem: Problem }
@@ -168,6 +183,10 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const [past, setPast] = useState<readonly At[]>([])
   const [typing, setTyping] = useState<Typing | undefined>(kept === undefined ? undefined : draft?.typing)
   const [box, setBox] = useState<Boxed | undefined>(() => (kept === undefined ? undefined : boxedIn(draft, kept.table)))
+  /** What is counted, in the box that is open on the page itself, and what it was when it was opened. */
+  const [counting, setCounting] = useState<Counting | undefined>(() => (kept === undefined ? undefined : countingIn(draft?.count)))
+  const [counted, setCounted] = useState(counting)
+  const [yeses, setYeses] = useState<Yeses>(() => yesesIn(draft))
   const [answers, setAnswers] = useState<Answers | undefined>(() => (kept === undefined ? undefined : askedIn(draft)))
   /** What was answered already when the questions were opened. */
   const [begun, setBegun] = useState(BEGIN)
@@ -194,9 +213,10 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   /** Something was typed in the box: one that was only opened is no change. */
   const isTyped = typing !== undefined && typing.held !== typing.first
   const boxedAt = box === undefined ? -1 : rowsIn(now.table).findIndex((row) => row['key'] === box.line)
-  const isBoxed = box !== undefined && !sameTable(settled(box.table, now.table, boxedAt), settled(now.table, now.table, boxedAt))
+  const isBoxed = box !== undefined && ((box.count !== undefined && !sameTable(box.count, NO_COUNT)) || !sameTable(settled(box.table, now.table, boxedAt), settled(now.table, now.table, boxedAt)))
+  const isCounted = counting !== undefined && !sameTable(counting, counted)
   const isAnswered = answers !== undefined && !sameTable(answers, begun)
-  const holds = dirty || isTyped || isBoxed || isAnswered
+  const holds = dirty || isTyped || isBoxed || isCounted || isAnswered
   /** Whether the storage of the tab has taken it, which it may refuse. */
   const keptRef = useRef(true)
   const { question, over: overRef } = useLeave(holds, () => keptRef.current)
@@ -207,7 +227,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const made = readyCount(readyIn(draft), now.table)
 
   /** What there is to keep, for a page that goes without a word. */
-  const written = useMemo((): RuleDraft => ({ name, from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }), ...(isBoxed ? { box: { line: box.line, at: box.at ?? '', table: canonicalJson(box.table) } } : {}), ...(isAnswered ? { asked: canonicalJson(answers) } : {}), ...(ready === undefined ? {} : { ready }) }), [now, other, told, reason, typing, isTyped, box, isBoxed, answers, isAnswered, ready, name])
+  const written = useMemo((): RuleDraft => ({ name, from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }), ...(isBoxed ? { box: { line: box.line, at: box.at ?? '', table: canonicalJson(box.table), ...(box.count === undefined ? {} : { count: textOfCounting(box.count) }) } } : {}), ...(isCounted ? { count: textOfCounting(counting) } : {}), ...(Object.keys(yeses).length === 0 ? {} : { yeses: JSON.stringify(yeses) }), ...(isAnswered ? { asked: canonicalJson(answers) } : {}), ...(ready === undefined ? {} : { ready }) }), [now, other, told, reason, typing, isTyped, box, isBoxed, counting, isCounted, yeses, answers, isAnswered, ready, name])
   const saved = useRef(false)
   const keep = (draftNow: RuleDraft) => {
     if (saved.current) return
@@ -235,7 +255,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     }
   }, [])
 
-  const terms = useTerms(resource, useMemo(() => [base], [base]))
+  const terms = useTermsOf(resource, now.table)
   const unfinished = useMemo(() => unfinishedIn(now.table), [now.table])
   const words = useMemo(() => {
     if (terms === undefined) return undefined
@@ -264,6 +284,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     setNow(next)
     setTyping(undefined)
     setBox(undefined)
+    setCounting(undefined)
     setChecked(undefined)
     setNotice(undefined)
     setSeen(true)
@@ -295,20 +316,22 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
           page,
           names: readables === 'failed' ? undefined : names,
           actions,
+          nameOf,
           onTable: (table, line) => {
             if (sameTable(table, now.table)) return
             go({ ...now, table })
-            if (line !== undefined) window.location.hash = encodeURIComponent(line)
+            if (line !== undefined) toHash(line)
           },
           earlier: [...past.map(({ table }) => table).toReversed(), base],
           onTake: (table, key, line) => {
             // (the line that stood behind it is the next, and never the first of all under the same hand)
             const drawn = HEADS.flatMap((head) => (words?.rows ?? []).filter((row) => headOf(row) === head).map((row) => row.key))
             const at = drawn.indexOf(key)
-            const next = drawn[at + 1] ?? drawn[at - 1]
+            const isThere = (one: string | undefined) => one !== undefined && one !== key && rowsIn(table).some((row) => row['key'] === one)
+            const next = drawn.slice(at + 1).find(isThere) ?? drawn.slice(0, Math.max(at, 0)).findLast(isThere)
             go({ ...now, table })
             setGone({ key, name: line })
-            if (next !== undefined) window.location.hash = encodeURIComponent(rowId(next))
+            if (next !== undefined) toHash(rowId(next))
           },
           onAsk: (first = BEGIN) => {
             if (saving) return
@@ -319,6 +342,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             setAnswers(first)
           },
           onAway: leaveFor,
+          yeses: { of: (line) => yeses[line] ?? NOBODY, onPick: (line, they) => { setYeses((all) => ({ ...all, [line]: they })) } },
           onBox: (line, at) => {
             if (saving) return
             const i = rowsIn(now.table).findIndex((row) => row['key'] === line)
@@ -345,18 +369,8 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     const settle = (next: Checked) => {
       if (asking.current === table) setChecked((before) => (before?.state === 'busy' ? next : before))
     }
-    try {
-      const entry = await hm.get('/')
-      const control = entry.ok ? entry.data._controls?.['batch'] : undefined
-      if (!entry.ok || control === undefined || !isWrite(control)) {
-        settle({ state: 'unknown', problem: entry.ok ? unreachable() : displayProblem(entry) })
-        return
-      }
-      const answer = await hm.batch(control, [{ resource: 'decision_versions', op: 'create', body: bodyNow() }], { dry_run: true })
-      settle(answer.ok ? { state: 'good', version: { ...answer.data[0]?.record, table } } : (faultsIn(answer.problem) ?? { state: 'unknown', problem: displayProblem(answer) }))
-    } catch {
-      settle({ state: 'unknown', problem: unreachable() })
-    }
+    const said = await wouldSave(hm, bodyNow())
+    settle(said.ok ? { state: 'good', version: { ...said.record, table } } : ((said.faults ? faultsIn(said.problem) : undefined) ?? { state: 'unknown', problem: said.problem }))
   }
 
   const needs = read.reason?.required === true || (read.reason?.minLength ?? 0) > 0
@@ -414,7 +428,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const undo = () => {
     const [before] = past.slice(-1)
     if (before === undefined || saving) return
-    if (gone !== undefined) window.location.hash = encodeURIComponent(rowId(gone.key)) // (it is there again)
+    if (gone !== undefined) toHash(rowId(gone.key)) // (it is there again)
     setGone(undefined)
     setPast(past.slice(0, -1))
     setNow(before)
@@ -440,6 +454,13 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     }
   }
   const why = useId()
+  const counts = counting?.input
+  /** The lines that read the number whose box is open: what they do, and whether one of them refuses. */
+  const readers = useMemo(() => {
+    const { lines } = readersOf(now.table, counts ?? '')
+    const some = rowsIn(now.table).flatMap((row, i) => (lines.includes(String(row['key'])) ? [i] : []))
+    return { lines, actions: [...new Set(some.flatMap((i) => partsOfLine(now.table, i).acts?.names ?? actions))], refuse: some.some((i) => literalAt(now.table, `${rowAt(i)}/then/effect`) === 'deny') }
+  }, [now.table, counts, actions])
   /** The line that is open, which the page of a trial leads back to. */
   const here = useSyncExternalStore(onHash, () => window.location.hash)
   const maySave = dirty && other === undefined && !saving && unfinished.length === 0
@@ -520,7 +541,49 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             <div inert={saving} className="min-w-0">
               <Lines words={words} table={now.table} base={base} changed={changed} checked={checked} typedAt={box === undefined ? typing?.at : rowAt(boxedAt)} onTitle={put} changes={changes} gone={gone?.name} onUndo={undo} />
             </div>
+            {resource !== undefined && (
+              <div inert={saving} className="min-w-0">
+                <WhatItCounts
+                  resource={resource}
+                  table={now.table}
+                  nameOf={nameOf}
+                  onTable={(table) => {
+                    go({ ...now, table })
+                    // (the button went with what it took away)
+                    setTimeout(() => { if (document.activeElement === document.body) document.querySelector<HTMLElement>('[data-counts], [data-chosen]')?.focus() })
+                  }}
+                  onOpen={(of) => {
+                    if (saving) return
+                    pressed.current = document.activeElement
+                    setTyping(undefined)
+                    setCounted(of)
+                    setCounting(of)
+                  }}
+                />
+              </div>
+            )}
           </ChangingContext>
+        )}
+        {counting !== undefined && counted !== undefined && box === undefined && resource !== undefined && (
+          <CountBox
+            counting={counting}
+            begun={counted}
+            table={now.table}
+            rule={rule}
+            resource={resource}
+            control={controlOf(read.rule)}
+            actions={readers.actions}
+            isRefusal={readers.refuse}
+            lines={readers.lines.map(nameOf)}
+            onChange={setCounting}
+            onPut={({ table }) => { if (sameTable(table, now.table)) setCounting(undefined); else go({ ...now, table }) }}
+            onLeave={() => { setCounting(undefined) }}
+            onClosed={() => {
+              const at = pressed.current
+              const to = at instanceof HTMLElement && at.isConnected ? at : document.querySelector<HTMLElement>('[data-counts]')
+              to?.focus()
+            }}
+          />
         )}
         {box !== undefined && boxedAt >= 0 && resource !== undefined && names !== undefined && (
           <ConditionBox
@@ -559,7 +622,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
               setAnswers(undefined)
               go({ ...now, table })
               const [first = ''] = keys
-              window.location.hash = encodeURIComponent(rowId(first))
+              toHash(rowId(first))
               // (what was left for the box is said there at once)
               const i = rowsIn(table).findIndex((row) => row['key'] === first)
               const at = partsOfLine(table, i).conditions.find((one) => openIn(literalAt(table, one)) === 'which')

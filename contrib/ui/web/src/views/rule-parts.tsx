@@ -29,6 +29,12 @@ export function Opens({ label, children }: { label: string; children: ReactNode 
   )
 }
 
+/** Who may ask for a yes too, and who may say it; the empty text for nobody yet. */
+export interface AsksAndGives {
+  readonly asker: string
+  readonly giver: string
+}
+
 /** What changes a line of a permission, and what there is to choose for it. */
 export interface Changes {
   readonly resource: string
@@ -38,6 +44,8 @@ export interface Changes {
   readonly names: readonly Name[] | undefined
   /** The tables there were, the last first: a line that is turned back has again what the turn took. */
   readonly earlier: readonly unknown[]
+  /** What a line is called, by its key. */
+  readonly nameOf: (key: string) => string
   /** The actions that a line may name. */
   readonly actions: readonly string[]
   /** Another table; `line` is the one that is chosen then. */
@@ -48,6 +56,8 @@ export interface Changes {
   readonly onAsk: (begun?: Answers) => void
   /** The page is left for the draft of another rule, where a line was made ready. */
   readonly onAway: (to: string) => void
+  /** Whom somebody chose for the yes that a line waits for: it stays chosen while other lines, and other rules, are open. */
+  readonly yeses: { readonly of: (line: string) => AsksAndGives; readonly onPick: (line: string, who: AsksAndGives) => void }
   /** The box of the conditions of a line, by its key, at one of them; with none, a new one is begun. */
   readonly onBox: (line: string, at: string | undefined) => void
 }

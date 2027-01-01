@@ -21,7 +21,7 @@ import { FactsContext, oneOf, titleOf } from '../logic/facts'
 import { isTold, member, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { SIGHT, beginBeside } from '../logic/questions'
-import { REQUEST, type Role, VOTE, blindIn, draftsInto, mayMake, namedIn, undoneIn, whatIs } from '../logic/rule-also'
+import { REQUEST, type Role, VOTE, blindIn, draftsInto, isInPerson, mayMake, namedIn, undoneIn, whatIs } from '../logic/rule-also'
 import { partsOfLine, waitsIn } from '../logic/rule-edit'
 import { RULES, editOfRule, readInForce } from '../logic/rule-read'
 import { anyOf, plain, rowsIn } from '../logic/words'
@@ -56,7 +56,7 @@ export function TheYes(props: PartProps) {
           says={t(`yes.undone-${undone.finds}`, { action: doing(undone.names) })}
           makes={t('yes.do-too')}
           icon={Check}
-          onPress={names === undefined ? undefined : () => { onAsk(beginBeside(String(rowsIn(table)[i]?.['key']), undone.names, namedIn(table, i))) }}
+          onPress={names === undefined ? undefined : () => { onAsk(beginBeside(String(rowsIn(table)[i]?.['key']), undone.names, namedIn(table, i), isInPerson(table, i))) }}
         />
       )}
       <WhoElse {...props} does={does} operations={operationsOf(page, does)} />
@@ -75,8 +75,9 @@ type ElseProps = PartProps & { does: readonly string[]; operations: readonly str
 /** Somebody else who may ask, and somebody else who may say yes: each a line in another rule, which is made ready there. */
 function WhoElse(props: ElseProps) {
   const may = useWhoMay(props.operations)
-  const [asker, setAsker] = useState('')
-  const [giver, setGiver] = useState('')
+  const { changes: { yeses }, table, i } = props
+  const line = String(rowsIn(table)[i]?.['key'])
+  const { asker, giver } = yeses.of(line)
   const ids = useMemo(() => [asker, giver].filter((id) => id !== '').map(who), [asker, giver])
   if (props.operations.length === 0) return null
   return (
@@ -84,8 +85,8 @@ function WhoElse(props: ElseProps) {
       <h4 className="font-medium">{t('yes.who-else')}</h4>
       {may !== undefined && <p>{may.asks === 'owners' && may.gives === 'owners' ? t('yes.owners') : `${t(`yes.ask-${may.asks}`)} ${t(`yes.give-${may.gives}`)} ${t('yes.else')}`}</p>}
       <div className="grid min-w-0 gap-3 @lg:grid-cols-2">
-        <Somebody label={t('yes.asker')} value={asker} onPick={setAsker} />
-        <Somebody label={t('yes.giver')} value={giver} onPick={setGiver} />
+        <Somebody label={t('yes.asker')} value={asker} onPick={(id) => { yeses.onPick(line, { asker: id, giver }) }} />
+        <Somebody label={t('yes.giver')} value={giver} onPick={(id) => { yeses.onPick(line, { asker, giver: id }) }} />
       </div>
       <Actors ids={ids}>
         <Ready {...props} asker={asker} giver={giver} />

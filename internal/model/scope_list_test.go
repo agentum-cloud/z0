@@ -49,7 +49,7 @@ func TestScopeOfAList(t *testing.T) {
 	}
 }
 
-// CondByID compares who wrote a record with ids, by in and not_in, and nothing else: another pair of kinds, or another comparison, is a mistake of the rule.
+// CondByID compares who wrote a record with ids, by in, not_in, eq and ne, and nothing else: another pair of kinds, or another comparison, is a mistake of the rule.
 func TestScopeOfWhoWroteBesideIDs(t *testing.T) {
 	t.Parallel()
 	folder := model.Resource{Name: "folder", Fields: []model.Field{{Name: "parent", Type: model.Ref, Target: "folder"}, {Name: "size", Type: model.Int}}}
@@ -71,12 +71,33 @@ func TestScopeOfWhoWroteBesideIDs(t *testing.T) {
 		"who wrote it in who wrote":            {cond: model.CondByID("created_by", nil, model.In, true, list("updated_by"))},
 		"an edge in ids":                       {cond: model.CondByID("parent", nil, model.In, true, id)},
 		"a number in ids":                      {cond: model.CondByID("", &model.Expr{Op: model.ExprLit, Type: model.Decimal, Value: "1"}, model.In, true, list("id"))},
-		"who wrote it is an id":                {cond: model.CondByID("created_by", nil, model.Eq, true, id)},
+		"who wrote it is an id":                {model.CondByID("created_by", nil, model.Eq, true, id), model.String, true},
+		"an edge is not who wrote":             {model.CondByID("parent", nil, model.Ne, true, name), model.Ref, true},
+		"an edge is an edge":                   {cond: model.CondByID("parent", nil, model.Eq, true, id)},
+		"who wrote it is below an id":          {cond: model.CondByID("created_by", nil, model.Lt, true, id)},
 		"who wrote it in ids, and not so read": {cond: model.CondByID("created_by", nil, model.In, false, list("parent"))},
 	} {
 		ws, err := folder.Scope([]model.Cond{c.cond})
 		if (err == nil) != c.ok || c.ok && (!ws[0].ByID || ws[0].Type != c.left) {
 			t.Errorf("%s: %+v %v", what, ws, err)
+		}
+	}
+}
+
+// A count is narrowed by the column of the ids beside who wrote another record, and not by who wrote it beside an id, which is read in lower case.
+func TestNarrowOfWhoWroteBesideAnID(t *testing.T) {
+	t.Parallel()
+	of := &model.Expr{Op: model.ExprOuter}
+	for what, c := range map[string]struct {
+		where model.Where
+		ok    bool
+	}{
+		"the edge is who wrote it":             {model.Where{Field: "account_id", Cmp: model.Eq, Value: of, Type: model.Ref, ByID: true}, true},
+		"who wrote it is the edge":             {model.Where{Field: "created_by", Cmp: model.Eq, Value: of, Type: model.String, ByID: true}, false},
+		"who wrote it is who wrote the record": {model.Where{Field: "created_by", Cmp: model.Eq, Value: of, Type: model.String}, true},
+	} {
+		if outer, ok := model.Narrow(c.where); ok != c.ok || ok && outer != of {
+			t.Errorf("%s: %v %v, want %v", what, outer, ok, c.ok)
 		}
 	}
 }

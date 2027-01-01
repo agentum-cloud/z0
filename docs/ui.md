@@ -224,6 +224,7 @@ A row is its key in words and what its conditions say: "Somebody asks to approve
 
 - **A count** of the records of who asks says what they are: "a person who is one of the staff members", with the field that names them in a line below. One of the records of the record says what it has: "with no quote line of its own".
   What else an input is stands once on the page, under the first line that calls it by its name: "votes: approvals by people who neither asked for it nor wrote the quote". Under the lines it says what becomes of one that cannot be answered.
+- **A count of whoever made the record** is theirs: "an invoice whose maker has more than 3 warnings", and a sum of who asks too: "the warnings of the one who asks add up to more than 4 in points". The box and "What it counts" name them in the same words.
 - **The words are made from the table by one grammar**, for every application alike: a field is called by its `Label`, a row and such an input by the name you gave them. So give them names that a person can read.
 - A condition the page has no words for is shown as it is written, and is never left out. A character that nobody sees (a mark of no width, a space of another kind) is written out by its number: "a⟨U+200B⟩b".
 - What the save warned of is behind "Notes for whoever writes the next version". The rule works as it is written: nothing has to be done.
@@ -305,9 +306,10 @@ Choose a line. Under its name and its sentence stands what makes it up:
 - **What they do**: the actions, each a button that is on or off. "Anything" takes in every action there is, and each that the app gets later.
 - **Which fields**, of a line that allows: every field, or only those that are chosen. By that line nobody sees or changes a field that is left out.
 - **When**: its conditions, one under the other. A line that says nobody is for everybody who signs in, and says so.
-- **"Copy this line"** makes a second one behind it, with a key of its own. **"Take this line away"** asks nothing: "Undo" brings it back.
+- **"Copy this line"** makes a second one behind it, with a key of its own. **"Take this line away"** is taken back by "Undo".
+  Where another line was made with it, the page says so at the press and offers to take both: of a line that waits for a yes what it held back, which then goes with nobody's yes, and of a step the line that opens the record for it.
 - Whoever takes a step on a record has to see it. Where the page finds no line that lets them, or cannot tell, it says so and has **"Let them see it too"**, which opens the questions below.
-  It answers what they do, and who where the line names people. Which records, and up to how much, you say there: nothing else of the line is taken over.
+  It answers what they do, who where the line names people, and that they come in person where the line says so. Which records, and up to how much, you say there: nothing else of the line is taken over.
 
 **"Add a line" asks five questions.** What the line says so far stands at the top, in the words that it will have in the rule. An answer may wait: the line then says what is open, and nothing is saved before it is said.
 
@@ -346,6 +348,7 @@ An action that the rule names in another place, as under a `not` or in a group, 
 
 **The box of a condition** opens with "Change" and "Add a condition".
 
+- Under that list stands **"Count or add up…"**, for a number that the rule has to work out first ([below](#a-number-that-a-rule-counts)).
 - On the left stands what a condition may read, with a search: the record, as it is, before the change and after it; who asks, and how; and what the rule counts. What the actions of the line cannot read says so and takes no press.
 - In the middle stand the conditions. Each is a name, a comparison, and a value, several values or another name. A group says "All of these", "Any of these" or "None of these".
   A rule nests [two levels deep](policy-reference.md#what-is-refused-when-the-document-is-read), and one where the line lists fields, so what would go deeper is not offered. Beside an action or another condition "None of these" is too deep: say the opposite of each there.
@@ -356,12 +359,34 @@ An action that the rule names in another place, as under a `not` or in a group, 
 - Where a value may be empty, the box says what a comparison with it comes to.
 - "Undo" takes back what was changed in the box, one by one. "Put it in the line" leads back. Nothing is saved by it, and the box asks before what you changed in it goes.
 
+#### A number that a rule counts
+
+"Nobody but an owner approves an invoice whose maker has more than 3 warnings": the rule counts the warnings first, and a line compares the number. "Count or add up…" makes one, in a box of three columns.
+
+- **On the left the lists of the app.** In the middle how many there are of one, or the sum of a number that it has. The sentence over it says what it comes to: "how many warnings the one who made this invoice has".
+- **Whose they are has to be said**, and nothing is chosen for you. What is offered is what the list has, in words that can be read aloud: "Warnings of the one who asks", "Warnings of the one who made this invoice", "Warnings that the one who asks wrote";
+  an edge that the invoice has too, "Invoices for the same customer as this invoice"; the edge that points at the invoice, "Invoice lines of this invoice"; and "All warnings, whoever they are about".
+  A list may be counted for each invoice only where [an index serves](policy-reference.md#what-a-save-refuses-and-what-it-warns), which is for whoever writes the schema. So a choice that the service would refuse for that is not there, and the page does not say so.
+- **"Only those"** takes conditions on the fields of that list, in the same boxes. A value may be a field of the invoice too.
+- **On the right the number that comes out**, for somebody and one record, as the service says it. Of a list that you may not see whole it says none. The rule may count it all the same.
+- **The box says what holds and is not seen in a number:** deleted records are not counted, and where nobody is known to have made the invoice there is no number, so a line that refuses will refuse it.
+  One of them whose number is empty makes a sum that nobody can tell: "Only those that have one" leaves it out. And one that names nobody is nobody's.
+- **A rule is asked before the write is stored.** So an invoice that is being made is not in a number of invoices yet, and one that is being changed is counted as it was: "nobody makes more than 500 of invoices" takes one of 900 from whoever has none, and then no more.
+  The box says which of the two holds for what the line is about. What only a create reads is not offered "of this invoice", for a new one has nothing of its own yet.
+- Whoever has no account in the app, as a program or somebody who signs in elsewhere, has none of what names an account: the number is 0 for them.
+- "Use this number" leads back to the conditions, where it stands as a name and waits for what it is compared with. The page calls it after what is counted, and you may give it another name. Equal numbers are one: where the rule has it already, the box says under which name.
+
+**"What it counts"** stands under the lines: each number as a sentence, with the lines that read it. One that is read is not taken away. "Change" says first which lines change with it. What the box cannot say, as a formula, an average or a path, is read there, and its numbers are changed by a press.
+The yeses that a line waits for are none of these: they belong to their line.
+
+#### A value, the check and the trial
+
 **A value is changed where it is read.** Press it in its condition: a number, a text, one of a closed list, a person, a record, a day, a time or a length of time. Enter takes what you give, and Esc leaves it.
 
 - **A person or a record is chosen from its list**, and no id is typed. A value in something that several lines count with says so first: "This changes 3 lines", with their names.
 - **The box over the sentence is the name of the line.** Whoever a deny line refuses reads it. It takes any language and 120 characters, and the key stays as it was. It is not changed with a value: where it still says the old number, the page says that.
 - **Nothing else of the rule is changed,** but that a number may lose the zeros at its end: 1.50 is 1.5, and says the same.
-- **What has no words is shown as it is written** and stays so. A formula is read here. That of a table of values is changed on the page of the table, and "New version" there is the form in which its lines are written: they have no box of conditions.
+- **What has no words is shown as it is written** and stays so. A formula is read here, and each number of it is changed by a press. That of a table of values is changed on the page of the table, and "New version" there is the form in which its lines are written: they have no box of conditions.
 - **Check** asks the service what a save would answer, and keeps nothing. A fault leads to its value, its condition or its line. A line that opens nothing says so where it stands, with the lines that are why. "It can be saved" says no more than that: read what it changes on the page of the version.
 - **"Try it as…"** asks what the change does before it is saved, as below.
 - **Save as a new version** leads to that page. The new version is not in force.

@@ -161,7 +161,7 @@ func TestARecordFieldOfAWhereAtomMakesTheReadCorrelated(t *testing.T) {
 	t.Parallel()
 	cat := AppOf(model.Link([]model.Resource{genUser(false)}))
 	var f faults
-	warns, lists := checkReads(&f, cat, []byte(`[{"name":"n","value":{"count":{"resource":"user","where":{"field":"$record.name","eq":"x"}}}},`+
+	warns, lists := checkReads(&f, cat, cat.Resources["user"], []byte(`[{"name":"n","value":{"count":{"resource":"user","where":{"field":"$record.name","eq":"x"}}}},`+
 		`{"name":"v","value":{"values":{"resource":"user","field":"email","where":{"field":"$record.name","eq":"x"}}}},`+
 		`{"name":"w","value":{"values":{"resource":"user","field":"email","where":{"field":"name","eq":"x"}}}},`+
 		`{"name":"m","value":{"values":{"resource":"user","field":"email","where":{"field":"email","in":{"ref":"$input.v"}}}}}]`), "")
@@ -190,10 +190,19 @@ func TestTheRefusalOfAnUnindexedReadNamesWhatWouldHelp(t *testing.T) {
 		`{"all":[{"field":"name","ne":{"ref":"$record.name"}},{"field":"name","eq":"x"}]}`: {`declare one, z0.Fields("name")`, turned},
 	} {
 		var f faults
-		checkReads(&f, cat, []byte(`[{"name":"v","value":{"values":{"resource":"user","field":"id","where":{"field":"id","eq":{"ref":"$record.id"}}}}},`+
+		checkReads(&f, cat, cat.Resources["user"], []byte(`[{"name":"v","value":{"values":{"resource":"user","field":"id","where":{"field":"id","eq":{"ref":"$record.id"}}}}},`+
 			`{"name":"n","value":{"count":{"resource":"user","where":`+where+`}}}]`), "")
 		if len(f) != 1 || f[0].Code != condition.FaultUnindexedRead || f[0].Field != "/inputs/1" || !strings.Contains(f[0].Detail, want.says) || strings.Contains(f[0].Detail, want.not) {
 			t.Errorf("%s: %+v\nwant one that says %q and not %q", where, f, want.says, want.not)
 		}
+		if len(f) == 1 && strings.Contains(f[0].Detail, turned) != strings.Contains(f[0].Detail, " leads one") { // the other way there is, for a count of each record alone
+			t.Errorf("%s: %s", where, f[0].Detail)
+		}
+	}
+	// one that runs once a request is warned of in the same words, but for the way that is there for a count of each record
+	var f faults
+	warns, _ := checkReads(&f, cat, cat.Resources["user"], []byte(`[{"name":"n","value":{"count":{"resource":"user","where":{"field":"id","in":["a","b"]}}}}]`), "")
+	if len(f) != 0 || len(warns) != 1 || !strings.Contains(warns[0].Detail, "id leads one, but `in` does not narrow") || strings.Contains(warns[0].Detail, turned) {
+		t.Errorf("a read that names no record judged: %v, warned %v", f, warns)
 	}
 }

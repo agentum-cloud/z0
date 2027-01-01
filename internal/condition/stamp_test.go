@@ -9,10 +9,11 @@ import (
 	"testing"
 )
 
-// Who wrote a record beside the id of a record: what a save takes of it, in or not_in of one list input either way round, and that it still refuses
-// the rest. The answers are judged on PostgreSQL (internal/postgres, stamp_test.go).
+// Who wrote a record beside the id of a record: what a save takes of it, in or not_in of one list input and eq or ne of one id, either way round, and that it
+// still refuses the rest. The answers are judged on PostgreSQL (internal/postgres, stamp_test.go).
 // Law: Intersects.save_cases
-func TestWhoWroteIsComparedWithAListOfIDsAndNothingElse(t *testing.T) {
+// Law: Intersects.only_one_is_new
+func TestWhoWroteIsComparedWithIDsAndNothingElse(t *testing.T) {
 	t.Parallel()
 	const (
 		people  = `{"name":"people","value":{"values":{"resource":"folder","field":"owner_id"}}}`
@@ -61,17 +62,36 @@ func TestWhoWroteIsComparedWithAListOfIDsAndNothingElse(t *testing.T) {
 			t.Errorf("%s in a where is refused: %v", atom, err)
 		}
 	}
-	const says = "in or not_in of a list input"
+	is := func(field, ref string) string { return `{"field":"` + field + `","eq":{"ref":"` + ref + `"}}` }
+	for doc, inWhere := range map[string]bool{
+		is("created_by", "$new.folder_id"): false, is("folder_id", "$old.created_by"): false, is("id", "$old.updated_by"): false, is("$new.updated_by", "$old.folder_id"): false, is("$old.folder_id", "$new.created_by"): false,
+		is("created_by", "$record.folder_id"): true, is("updated_by", "$record.id"): true, is("owner_id", "$record.created_by"): true, is("id", "$record.updated_by"): true, is("$record.created_by", "$record.folder_id"): true,
+		// as before
+		is("created_by", "$actor.id"): false, is("created_by", "$old.updated_by"): false, is("folder_id", "$actor.id"): false, `{"field":"created_by","eq":"` + idA + `"}`: false,
+	} {
+		for _, doc := range []string{doc, strings.Replace(doc, `"eq"`, `"ne"`, 1)} {
+			inputs, when := lists, doc
+			if inWhere {
+				inputs, when = where(doc), noInput
+			}
+			if err := check(inputs, when); err != nil {
+				t.Errorf("%s is refused: %v", doc, err)
+			}
+		}
+	}
+	const says = "by eq and ne"
 	for _, c := range []struct{ inputs, doc, says string }{
-		{lists, `{"field":"created_by","eq":{"ref":"$new.folder_id"}}`, says},
-		{lists, `{"field":"folder_id","eq":{"ref":"$old.created_by"}}`, says},
-		{lists, `{"field":"$new.updated_by","ne":{"ref":"$old.folder_id"}}`, says},
 		{lists, `{"field":"created_by","in":[{"ref":"$new.folder_id"}]}`, says},
 		{lists, `{"field":"folder_id","not_in":["` + idA + `",{"ref":"$old.created_by"}]}`, says},
 		{lists, `{"field":"created_by","eq":{"ref":"$input.at"}}`, says},
-		{where(`{"field":"created_by","eq":{"ref":"$record.folder_id"}}`), noInput, says},
-		{where(`{"field":"owner_id","eq":{"ref":"$record.created_by"}}`), noInput, says},
 		{where(`{"field":"created_by","in":[{"ref":"$record.folder_id"}]}`), noInput, says},
+		{lists, `{"field":"folder_id","eq":{"+":[1,2]}}`, ""},                                  // neither side is who wrote it
+		{lists, is("size", "$old.created_by"), ""}, {lists, is("created_by", "$old.size"), ""}, // nor is the other an id
+		{lists, is("name", "$old.folder_id"), ""},
+		{lists, is("folder_id", "$old.name"), ""},
+		{lists, is("created_kind", "$old.folder_id"), ""},
+		{lists, is("folder_id", "$old.created_via"), ""},
+		{where(is("name", "$record.folder_id")), noInput, ""},
 		{lists, in("name", "$input.people"), ""},
 		{lists, in("created_kind", "$input.people"), ""},
 		{lists, in("created_via", "$input.people"), ""},
@@ -90,13 +110,13 @@ func TestWhoWroteIsComparedWithAListOfIDsAndNothingElse(t *testing.T) {
 			continue
 		}
 		if told := strings.Contains(e.Faults[0].Detail, says); told != (c.says != "") {
-			t.Errorf("%s of ...%s: the refusal is %q, and it speaks of a list input: %v", c.doc, c.inputs[len(c.inputs)-120:], e.Faults[0].Detail, told)
+			t.Errorf("%s of ...%s: the refusal is %q, and it says what there is: %v", c.doc, c.inputs[len(c.inputs)-120:], e.Faults[0].Detail, told)
 		}
 	}
 }
 
-// A flow has no list input (its input is a slot of its own), and a CHECK has none, so their refusals do not send anybody to one.
-func TestAFlowAndACheckAreToldOfNoListInput(t *testing.T) {
+// A flow (its input is a slot of its own) and a CHECK compare who wrote a record with no id, and their refusals do not say how a rule does.
+func TestAFlowAndACheckCompareWhoWroteWithNoID(t *testing.T) {
 	t.Parallel()
 	d := decl(listEnv(nil))
 	d["old"], d[InputSlot] = d[Subject], d[Subject]
@@ -106,16 +126,16 @@ func TestAFlowAndACheckAreToldOfNoListInput(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		if err := n.Check(d); err == nil || !strings.Contains(err.Error(), FaultKindMismatch) || strings.Contains(err.Error(), "list input") {
-			t.Errorf("%s: %v, want a %s that speaks of no list input", doc, err, FaultKindMismatch)
+		if err := n.Check(d); err == nil || !strings.Contains(err.Error(), FaultKindMismatch) || strings.Contains(err.Error(), "by eq and ne") {
+			t.Errorf("%s: %v, want a %s that says no way of a rule", doc, err, FaultKindMismatch)
 		}
 	}
 	n, err := ParseNode([]byte(`{"field":"created_by","eq":{"ref":"$record.folder_id"}}`))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := RecordNode(n, d[Subject]); err == nil || !strings.Contains(err.Error(), FaultKindMismatch) || strings.Contains(err.Error(), "list input") {
-		t.Errorf("a CHECK: %v, want a %s that speaks of no list input", err, FaultKindMismatch)
+	if _, err := RecordNode(n, d[Subject]); err == nil || !strings.Contains(err.Error(), FaultKindMismatch) || strings.Contains(err.Error(), "by eq and ne") {
+		t.Errorf("a CHECK: %v, want a %s that says no way of a rule", err, FaultKindMismatch)
 	}
 }
 

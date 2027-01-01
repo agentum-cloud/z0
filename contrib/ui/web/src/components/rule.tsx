@@ -4,7 +4,7 @@
 // A rule as a person reads it (logic/words.ts): one sentence for each row, with what the inputs it counts are under it; and the difference between two
 // versions of it, which is what is asked before one takes the place of the other.
 import { Ban, Check, Footprints, ListChecks, UserCheck } from 'lucide-react'
-import { Fragment, type ReactNode, createElement, use, useMemo, useSyncExternalStore } from 'react'
+import { Fragment, type ReactNode, createElement, use, useMemo, useState, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import type { RuleChange } from '../logic/actions'
@@ -109,9 +109,18 @@ export function useTerms(resource: string | undefined, tables: readonly unknown[
       fieldsOf: (name) => fields.get(name) ?? NONE,
       many: (name) => manyIn(facts, name, manyOf(catalogue, name)),
       listOf: (name) => of(name)?.path,
+      at: (path) => (catalogue === 'failed' ? undefined : [...catalogue.resources].find(([, one]) => one.path === path)?.[0]),
       acts: (name) => of(name)?.actor === true,
     }
   }, [catalogue, facts, fields, resource, wanted])
+}
+
+/** The same for a table that is changed: what was said before stays while that of a resource which it reads since is on its way, and so does what is drawn by it. */
+export function useTermsOf(resource: string | undefined, table: unknown): Terms | undefined {
+  const now = useTerms(resource, useMemo(() => [table], [table]))
+  const [last, setLast] = useState(now)
+  if (now !== undefined && now !== last) setLast(now)
+  return now ?? last
 }
 
 export const Bars = () => (

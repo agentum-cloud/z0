@@ -80,13 +80,13 @@ export function SomeValues({ name, spot, values, place, people = false, onTake }
     setTurn((n) => n + 1)
   }
   const picked = spot.is === 'who' || spot.is === 'record'
-  const beside = spot.is === 'who' ? { who: true } : besideOf(place, place.ruled, bareOf(name.field))
+  const beside = spot.is === 'who' ? { who: true } : besideOf(place, place.resource, bareOf(name.field))
   return (
     <div className="flex min-w-0 flex-col gap-2">
       {values.length > 0 && (
         <ul aria-label={t('box.values')} className="flex flex-wrap gap-2">
           {values.map((value) => {
-            const said = operand(place, place.ruled, value, beside)
+            const said = operand(place, place.resource, value, beside)
             return (
               <li key={JSON.stringify(value)} className="flex max-w-full items-center gap-1 rounded-md border py-0.5 pl-2 text-sm wrap-anywhere">
                 <ChangingContext value={undefined}>
@@ -130,7 +130,7 @@ function OtherSide({ of: { name, way, other, right }, names, place, onChange }: 
   const take = (value: unknown) => { onChange(atomWith(name.field, way.op, value), other !== 'values' && other !== 'name' && spot !== undefined && !['who', 'record', 'choice'].includes(spot.is)) }
   if (other === undefined) return null
   if (other === 'name') {
-    const some = otherNames(name, way.op, names)
+    const some = otherNames(name, way.op, names, place)
     return (
       <NativeSelect aria-label={t('box.other-name')} value={isObject(right) ? String(right['ref']) : ''} onChange={(event) => { take({ ref: event.target.value }) }}>
         {some.map((one) => <NativeSelectOption key={one.field} value={one.field}>{saidName(place, one)}</NativeSelectOption>)}
@@ -191,7 +191,7 @@ export function OpenCondition({ node, names, place, mayRead, isOfChange, onChang
             {ways.map((way, i) => <NativeSelectOption key={`${way.op} ${JSON.stringify(way.whole)}`} value={String(i)}>{wayWords(place, opened.name, way)}</NativeSelectOption>)}
           </NativeSelect>
           {others.length > 1 && (
-            <NativeSelect aria-label={t('box.with')} value={opened.other} onChange={(event) => { const other = others.find((one) => one === event.target.value); if (other !== undefined) onChange(atomWith(opened.name.field, opened.way.op, beginWith(opened.name, opened.way.op, other, beside))) }}>
+            <NativeSelect aria-label={t('box.with')} value={opened.other} onChange={(event) => { const other = others.find((one) => one === event.target.value); if (other !== undefined) onChange(atomWith(opened.name.field, opened.way.op, beginWith(opened.name, opened.way.op, other, beside, place))) }}>
               {others.map((other) => <NativeSelectOption key={other} value={other}>{said(other)}</NativeSelectOption>)}
             </NativeSelect>
           )}
@@ -199,7 +199,7 @@ export function OpenCondition({ node, names, place, mayRead, isOfChange, onChang
         </>
       )}
     </div>
-    {left.length > 0 && opened !== undefined && <p className="text-xs text-muted-foreground">{t('box.one-value', { values: left.map((value) => plain(operand(place, place.ruled, value, besideOf(place, place.ruled, bareOf(opened.name.field))), (id) => named(id).text)).join(', ') })}</p>}
+    {left.length > 0 && opened !== undefined && <p className="text-xs text-muted-foreground">{t('box.one-value', { values: left.map((value) => plain(operand(place, place.resource, value, besideOf(place, place.resource, bareOf(opened.name.field))), (id) => named(id).text)).join(', ') })}</p>}
     </>
   )
 }

@@ -124,16 +124,16 @@ for (const [where, size] of [['a desk', { width: 1280, height: 800 }], ['200 % z
     expect([await approve(ai, another), await approve(dave, another), await approve(bob, another)]).toEqual(['no', 'no', 200])
     await ai.context().close()
 
-    // and then up to 200: the line that lets him see them says so, and is changed too
+    // and then up to 200: the line that lets him see them is changed with it, by one press
     await edit(page, rule)
     await choose(page, 'Bob approves')
     await change(page, 'Bob approves', '100', '200')
-    await expect(line(page, 'Bob approves')).toContainText('Whoever does this has to see the invoice. Look whether a line lets them.')
+    await expect(line(page, 'Bob approves')).toContainText('“Bob sees up to 100” lets them see the records of this line, and still says what this line said before.')
     await looksRight(page)
     await look(page, 'asked-unseen')
-    await choose(page, 'Bob sees up to 100')
-    await change(page, 'Bob sees up to 100', '100', '200', 'Bob sees up to 200') // (a name that the page made goes with its line)
-    await choose(page, 'Bob approves')
+    await line(page, 'Bob approves').getByRole('button', { name: 'Change that one too' }).press('Enter')
+    await expect(lines(page)).toContainText('Bob sees up to 200') // (a name that the page made goes with its line)
+    await expect(line(page, 'Bob approves')).not.toContainText('still says')
     await expect(line(page, 'Bob approves')).not.toContainText('has to see')
     await saveAndPutInForce(page)
     expect([await approve(bob, middle), await approve(bob, large), await approve(bob, bobs)]).toEqual([200, 'no', 'no'])
@@ -246,7 +246,9 @@ test('Bob asks for a yes, Cara gives it, and he approves once: the lines for bot
   await dialog(page).getByRole('button', { name: 'Put it in the rule' }).press('Enter')
   await expect(line(page, 'Cara sees')).toBeFocused()
   await expect(line(page, 'Cara sees')).toContainText('Cara asks to read an invoice')
-  await who()
+  // (whom she chose stays chosen while another line is open)
+  await choose(page, waits)
+  for (const [group, name] of [['Who may ask for it too', 'Bob'], ['Who may say yes too', 'Cara']] as const) await expect(yes.getByRole('group', { name: group }).getByRole('combobox', { name: group })).toContainText(name)
   await expect(yes).not.toContainText('has to see the invoice')
   const before = (await call(page, 'GET', '/decision_versions?limit=200')).body['items'] as Json[]
   // one press makes the lines of both rules ready, and each page says what still waits and leads to it

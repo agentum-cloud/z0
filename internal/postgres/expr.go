@@ -189,6 +189,13 @@ func (s *Store) exprCond(t *table, alias string, root *table, f model.Where, arg
 			return "", err
 		}
 		rhs[i] = compared(e, root, rhs[i], ok)
+		if f.ByID && e.Op != model.ExprLit { // (a literal is turned in idList)
+			if f.Left == nil && f.Type == model.Ref {
+				rhs[i] = writerID(rhs[i])
+			} else {
+				rhs[i] = idText(rhs[i], e.Type)
+			}
+		}
 	}
 	sql := op.SQL
 	if neg {
@@ -208,6 +215,14 @@ func idText(v string, t model.Type) string {
 		return "lower(" + v + ")"
 	}
 	return v + "::text"
+}
+
+// writerID is the id that v, who wrote a record, names, for a column of ids that stays as it is beside it, so that its index serves: NULL for no writer, and the
+// nil UUID, the id of no record, for a name that is none. The form is asked before the cast, which fails the statement on any other text. It is the one form that
+// Go reads as an id (model.CanonicalID): pg_input_is_valid takes others.
+// Law: Intersects.turn_is_orNil
+func writerID(v string) string {
+	return "(CASE WHEN " + v + " IS NULL THEN NULL WHEN lower(" + v + ") ~ '^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$' THEN lower(" + v + ")::uuid ELSE '" + model.UUIDText([16]byte{}) + "'::uuid END)"
 }
 
 // idList is the values and the left of f, a comparison by id, as SQL compares them: a column of ids stays as it is, which its index serves, beside the ids

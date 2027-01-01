@@ -27,6 +27,7 @@ export function useFlowTerms(definitions: readonly unknown[]): FlowTerms | undef
       fieldsOf: (name) => fields.get(name) ?? NONE,
       many: (name) => manyOf(catalogue, name),
       listOf: (name) => of(name)?.path,
+      at: (path) => (catalogue === 'failed' ? undefined : [...catalogue.resources].find(([, one]) => one.path === path)?.[0]),
       acts: (name) => of(name)?.actor === true,
       operationOf,
     }

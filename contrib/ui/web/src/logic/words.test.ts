@@ -41,6 +41,7 @@ const terms = (resource: string | undefined): Terms => ({
   fieldsOf: (name) => (name === 'quote' ? FIELDS.quote : name === 'invoice' ? FIELDS.invoice : []),
   many: (name) => `${spaced(name)}s`,
   listOf: (name) => `/${name}s`,
+  at: (path) => path.slice(1, -1),
   acts: (name) => name === 'user',
 })
 
