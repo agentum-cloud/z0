@@ -125,7 +125,8 @@ export function inspectFlowDraft(text: string) {
 export interface TimedCall {
   readonly resource: string
   readonly field: string
-  readonly until: string
+  /** The states that end the wait, one or more. */
+  readonly until: readonly string[]
   readonly timeout: string
   readonly operation: string
   readonly refusal: string
@@ -138,7 +139,7 @@ export function timedCallDefinition({ resource, field, until, timeout, operation
   return {
     trigger: { type: resource + '.create' },
     steps: [
-      { stepId: waitId, wait: { record: { resource, id: '$input.id' }, until: { field, eq: until }, timeout }, expect: ['wait_timeout'] },
+      { stepId: waitId, wait: { record: { resource, id: '$input.id' }, until: { field, ...(until.length === 1 ? { eq: until[0] } : { in: until }) }, timeout }, expect: ['wait_timeout'] },
       { stepId: callId, when: { field: '$steps.' + waitId + '.code', ne: null }, operationId: operation, parameters: { id: '$input.id' }, ...(refusal === '' ? {} : { expect: [{ row: refusal }] }) },
     ],
   }
@@ -154,12 +155,14 @@ export function inspectTimedCall(text: string): TimedCall | undefined {
     if (!isRecord(first) || !isRecord(last) || !isRecord(first.wait)) return
     const { record, until, timeout } = first.wait
     if (!isRecord(record) || !isRecord(until) || typeof record.resource !== 'string' ||
-      typeof until.field !== 'string' || typeof until.eq !== 'string' || typeof timeout !== 'string' ||
+      typeof until.field !== 'string' || typeof timeout !== 'string' ||
       typeof first.stepId !== 'string' || typeof last.stepId !== 'string' || typeof last.operationId !== 'string' ||
       !stepName(first.stepId) || !stepName(last.stepId) || first.stepId === last.stepId) return
+    const states = (Array.isArray(until.in) ? until.in : [until.eq]) as readonly unknown[]
+    if (!states.every((state) => typeof state === 'string')) return
     const expected: unknown = Array.isArray(last.expect) ? last.expect[0] : undefined
     const call = {
-      resource: record.resource, field: until.field, until: until.eq, timeout,
+      resource: record.resource, field: until.field, until: states, timeout,
       operation: last.operationId, waitId: first.stepId, callId: last.stepId,
       refusal: isRecord(expected) && typeof expected.row === 'string' ? expected.row : '',
     }

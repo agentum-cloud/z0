@@ -98,7 +98,7 @@ const NAMES: readonly Name[] = [named('amount', 'decimal', ['eq', 'lte', 'gt']),
 const step = (name: string): Operation => ({ id: `${name}_invoice`, name, sets: 'status', from: ['new'], takes: [] }) as unknown as Operation
 
 describe('a line that is made from the questions beside another', () => {
-  const asked: Asked = { resource: 'invoice', names: NAMES, actions: ACTIONS, steps: ['approve', 'cancel'], operations: new Map([step('approve'), step('cancel')].map((one) => [one.name, one])), unknown: false, lists: false }
+  const asked: Asked = { resource: 'invoice', names: NAMES, actions: ACTIONS, steps: ['approve', 'cancel'], operations: new Map([step('approve'), step('cancel')].map((one) => [one.name, one])), unknown: false, lists: false, flows: false }
   const added = (answers: Answers, before: unknown) => { const { table: now, keys } = linesOf(answers, asked, before, 2); return rowsIn(now).filter(({ key }) => keys.includes(String(key))) }
   const bare = (rows: readonly Json[]) => rows.map((row) => canonicalJson({ ...row, key: '' }))
   it('is of the answers alone, whatever that one says, and is not finished before it is said of which records and up to how much', () => {
@@ -122,7 +122,7 @@ describe('a line that is made from the questions beside another', () => {
 })
 
 describe('what the questions ask of the lines that are there', () => {
-  const asked: Asked = { resource: 'invoice', names: NAMES, actions: ACTIONS, steps: ['approve', 'cancel'], operations: new Map([['approve', step('approve')], ['cancel', step('cancel')]]), unknown: false, lists: false }
+  const asked: Asked = { resource: 'invoice', names: NAMES, actions: ACTIONS, steps: ['approve', 'cancel'], operations: new Map([['approve', step('approve')], ['cancel', step('cancel')]]), unknown: false, lists: false, flows: false }
   const ABOVE = { field: 'amount', gt: 500 }
   const waits = (...all: readonly unknown[]) => table(['deny', [asks('approve'), is(BOB), ...all, WAITS]])
   const answers: Answers = { ...beginBeside('row-0', ['approve'], [BOB]), which: 'all', unlimited: true }
@@ -232,7 +232,7 @@ describe('the lines that were made with another', () => {
     expect([beginBeside('a', ['get'], [BOB], true).alone, beginBeside('a', ['get'], [BOB]).alone]).toEqual([true, undefined])
     const credit: Name = { ...named('credit', 'decimal', ['eq', 'lte', 'gt']), empty: true }
     const grant = { ...step('grant'), sets: undefined, from: undefined, takes: ['credit'] } as unknown as Operation
-    const asked: Asked = { resource: 'deed', names: [credit, ...NAMES.slice(2)], actions: ['grant', 'delete', 'get', 'list'], steps: ['grant'], operations: new Map([['grant', grant]]), unknown: false, lists: false }
+    const asked: Asked = { resource: 'deed', names: [credit, ...NAMES.slice(2)], actions: ['grant', 'delete', 'get', 'list'], steps: ['grant'], operations: new Map([['grant', grant]]), unknown: false, lists: false, flows: false }
     const { table: made } = linesOf({ ...beginBeside('', ['grant', 'delete'], [BOB]), which: 'all', does: 'yes', same: true, most: '100', unlimited: undefined }, asked, table(), 2)
     const lines = rowsIn(made).map((row, i) => [partsOfLine(made, i).acts?.names, JSON.stringify(row['when']).includes('credit')])
     expect(lines).toEqual([[['grant'], true], [['delete'], true], [['grant'], true], [['delete'], true], [['get', 'list'], false]])

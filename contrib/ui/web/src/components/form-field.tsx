@@ -3,18 +3,18 @@
 
 // One field of a form, drawn by its type: its label, its input, what it takes, and what is wrong with it, each joined to the input for a screen reader.
 import { Eye, EyeOff } from 'lucide-react'
-import { type ComponentProps, type ReactNode, type Ref, useId, useMemo, useRef, useState } from 'react'
+import { type ComponentProps, type ReactNode, useId, useMemo, useRef, useState } from 'react'
 import { type Control as FormControl, useController } from 'react-hook-form'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { actionsOf, keptToSay } from '../logic/actions'
-import { partsOf, typedOf, unitsOf } from '../logic/duration'
 import { fieldLabel, formatValue, isEnum, words } from '../logic/fields'
 import { HALF, type Held, type Slot, faultOf, hintOf, isSame, keysOfNumber, read } from '../logic/form'
 import { labelOf, refOf, textOfLabel, useRefLabels } from '../logic/refs'
 import { type Doc, type FieldDoc, parseJson } from '../sdk'
-import { DraftCheck } from './draft-check'
+import { DraftBuild, DraftCheck } from './draft-check'
 import { Choices } from './choices'
+import { DurationInput } from './duration-input'
 import { Fault } from './fault'
 import { FieldValue } from './field-value'
 import { FilePicker } from './file-picker'
@@ -251,6 +251,7 @@ function Written({ slot, control, doc, collection, first, clash, onSending, onFa
     onBlur: left,
     className: cn(look, 'sm:max-w-60'),
   }
+  const isDraft = kind === 'json' && doc === undefined && !secret
   const drawn = () => {
     switch (kind) {
       case 'choice':
@@ -299,6 +300,7 @@ function Written({ slot, control, doc, collection, first, clash, onSending, onFa
       <FieldLabel htmlFor={id}>
         <Label slot={slot} />
       </FieldLabel>
+      {isDraft && <DraftBuild collection={collection} slot={slot} text={text} change={change} />}
       <div className="flex min-w-0 items-start gap-1 *:first:min-w-0 *:first:flex-1">
         {drawn()}
         {secret && (
@@ -316,44 +318,8 @@ function Written({ slot, control, doc, collection, first, clash, onSending, onFa
         )}
       </div>
       {below}
-      {kind === 'json' && doc === undefined && !secret && <DraftCheck collection={collection} slot={slot} text={text} change={change} />}
+      {isDraft && <DraftCheck collection={collection} slot={slot} text={text} change={change} />}
     </Field>
-  )
-}
-
-/** A length of time, typed in the units a person thinks in: 14 days, 2 hours. */
-export function DurationInput({ field, held, onChange, onBlur, inputRef, invalid, needed }: { field: FieldDoc; held: string; onChange: (held: Held) => void; onBlur: () => void; inputRef: Ref<HTMLInputElement>; invalid: boolean; needed: boolean }) {
-  const id = useId()
-  const [units] = useState(() => unitsOf({ minimum: field.minimum, maximum: field.maximum, now: Number(held) || 0 }))
-  const [parts, setParts] = useState(() => partsOf(Number(held) || 0, units))
-  return (
-    <div className="flex flex-wrap gap-3">
-      {units.map((unit, i) => (
-        <div key={unit} className="flex w-20 flex-col gap-1">
-          <Input
-            id={`${id}${unit}`}
-            ref={i === 0 ? inputRef : undefined}
-            type="text"
-            inputMode="numeric"
-            autoComplete="off"
-            required={needed && i === 0}
-            aria-invalid={invalid}
-            value={parts[unit] ?? ''}
-            placeholder="0"
-            onBlur={onBlur}
-            onChange={(event) => {
-              const next = { ...parts, [unit]: event.currentTarget.value }
-              setParts(next)
-              onChange(typedOf(next))
-            }}
-            className={cn(TYPED, 'tabular-nums')}
-          />
-          <FieldLabel htmlFor={`${id}${unit}`} className="text-xs font-normal text-muted-foreground">
-            {t(`form.unit-${unit}`)}
-          </FieldLabel>
-        </div>
-      ))}
-    </div>
   )
 }
 

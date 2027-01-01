@@ -112,5 +112,5 @@ export const doing = (names: readonly string[]): string => plain(joined(actionWo
 /** What a line is named with on this page. */
 export function useNaming({ terms, page }: Pick<Changes, 'terms' | 'page'>): Naming {
   const names = useNamed()
-  return { terms, states: statesOf(page), called: (id) => { const { state, text } = names(who(id)); return state === 'known' ? text : undefined } }
+  return { terms, states: statesOf(page), called: (id) => { const { state, text, start, isFlow } = names(who(id)); return state !== 'known' ? undefined : isFlow === true ? start : text } }
 }

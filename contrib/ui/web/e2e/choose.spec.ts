@@ -506,8 +506,7 @@ test.describe('Invoices due', () => {
     await expect(page).toHaveURL(/\/flows\/[0-9a-f-]{36}$/)
     const flow = here(page)
     await main(page).getByRole('link', { name: 'New version' }).press('Enter')
-    await main(page).getByRole('combobox').click()
-    await page.getByRole('option', { name: /daily/i }).click()
+    await expect(main(page).getByRole('combobox')).toHaveText('Daily invoices')
     await field(page, 'Definition').fill(JSON.stringify({
       trigger: { schedule: { cron: '0 9 * * *', tz: 'Asia/Ho_Chi_Minh' } },
       steps: [{

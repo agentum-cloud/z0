@@ -1878,6 +1878,7 @@ A workflow designer, an admin screen or an agent draws every operation as a node
 | `InputSchema` | the JSON Schema of the body, absent when it has none; for a patch a field may be `null`, which removes it |
 | `OutputSchema` | the JSON Schema of the success answer: the record, a page of records, or the batch answer; absent for none |
 | `Outputs` | always `["ok", "error"]`: a node has two ports |
+| `Flow` | what a [flow](flow.md) may do with it: `start` from it, call it in a `step`, both, or absent for neither. It is the answer of the check that a save makes, so a definition is never refused for an operation that is listed so |
 
 - **`Fields`** are what a person fills in: the fields of the operation's input schema, but the system members z0 writes (`id`, `version`, `created_at` and the like), `required` as that schema says it.
   The `batch` and `evaluate` have an input schema and no `Fields`.
@@ -1907,7 +1908,8 @@ The two parameters combine, each once. An unknown name, a repeated parameter or 
 
 **The compact view** (the entry's `catalogue` link, relation `catalogue`) answers `{"operations": [...], "resources": [...]}`, with no schema and no `problems`.
 
-- **A row** is `id`, `resource`, `name`, `method`, `path`, `effect`, `input` and `query` (the names of the fields of the form and of the search control), `from` and `to`. A member is left out when it is empty.
+- **A row** is `id`, `resource`, `name`, `method`, `path`, `effect`, `input` and `query` (the names of the fields of the form and of the search control), `from`, `to` and `flow`. A member is left out when it is empty.
+- **`flow`** is what a [flow](flow.md) may do with the operation: `start` where one starts from it, `step` where a step may call it.
 - **A resource** is its `name`, `actor: true` when its records act (`Actor()`: their ids are those of `created_by`; the full page says it too), the `href` of its full page (`/catalogue.json?resource=<name>`), and `rule`, the address of what its rule may read.
   That is an address a document gives, so an agent that never builds one reaches the full rows.
 
@@ -1938,7 +1940,7 @@ Both are read from the code that checks them, never from a second list. A test b
 
 **Not in the catalogue**: the settings of a flow node (its place on a canvas, notes, retry, `on_error`), an icon, and the settings registry, which is `x-z0-settings` of `/openapi.json` ([settings.md](settings.md)).
 
-The names of the members, in Go and in the JSON, are promised, but for those [stability.md](stability.md) says something else of: `Group` and `Outputs`, `Route`, the `actor` of a resource and the `search` of a choice. More may be added.
+The names of the members, in Go and in the JSON, are promised, but for those [stability.md](stability.md) says something else of: `Group` and `Outputs`, `Flow`, `Route`, the `actor` of a resource and the `search` of a choice. More may be added.
 
 ## 7. What is not public
 

@@ -1114,6 +1114,13 @@ function notesOf(place: Place, said: Phrase): readonly Note[] {
 export const NEUTRAL = 'bcdfghjkmnpqrstvwxz'
 /** A key that the page made says nothing to anybody. */
 export const isNeutral = (key: string): boolean => new RegExp(`^line-[${NEUTRAL}]{6}$`).test(key)
+/** The key of a line in words. */
+const nameOfKey = (key: string): string => (isNeutral(key) ? t('rule.no-name') : words(key.replaceAll('-', '_')))
+/** What a line of a table is called by its key: by its title, where it has one. */
+export const calledIn = (table: unknown) => (key: string): string => {
+  const title = rowsIn(table).find((row) => row['key'] === key)?.['title']
+  return typeof title === 'string' && title !== '' ? reveal(title) : nameOfKey(key)
+}
 
 /** One row of a rule in words, with what the inputs are that it calls by their names. */
 function rowWords(row: Json, place: Place, resource: string | undefined, closed: Closed): RowWords {
@@ -1133,7 +1140,7 @@ function rowWords(row: Json, place: Place, resource: string | undefined, closed:
     ...(Object.keys(more).length > 0 ? raw(more) : []),
     ...(Object.keys(rest).length > 0 ? raw(rest) : []),
   ]
-  return { key: text, name: isNeutral(text) ? t('rule.no-name') : words(text.replaceAll('-', '_')), ...(title === undefined || title === '' ? {} : { title: reveal(title) }), effect, ...(waits ? { waits } : {}), words: sentences, notes: notesOf(place, sentences) }
+  return { key: text, name: nameOfKey(text), ...(title === undefined || title === '' ? {} : { title: reveal(title) }), effect, ...(waits ? { waits } : {}), words: sentences, notes: notesOf(place, sentences) }
 }
 
 /** The values that each output of a table can have, of those that have a closed list. */

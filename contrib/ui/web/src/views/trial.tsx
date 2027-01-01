@@ -8,7 +8,7 @@ import { type ReactNode, type RefObject, use, useEffect, useEffectEvent, useId, 
 import { Actors, Id, useNamed } from '../components/actor'
 import { Choices } from '../components/choices'
 import { Fault } from '../components/fault'
-import { DurationInput } from '../components/form-field'
+import { DurationInput } from '../components/duration-input'
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
 import { ProblemPanel, ProblemScreen } from '../components/problem'

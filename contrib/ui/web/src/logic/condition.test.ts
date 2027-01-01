@@ -143,7 +143,7 @@ describe('what the box offers', () => {
 })
 
 describe('a comparison that is never so', () => {
-  const steps = new Map([['approve', { id: 'a', name: 'approve', resource: 'invoice', path: '/x', fields: [], takes: [], sets: 'verdict', to: 'approve' }], ['choose', { id: 'c', name: 'choose', resource: 'invoice', path: '/x', fields: [], takes: [], sets: 'verdict' }], ['scan', { id: 's', name: 'scan', resource: 'invoice', path: '/x', fields: [], takes: [], op: 'get' }]])
+  const steps = new Map([['approve', { id: 'a', name: 'approve', resource: 'invoice', path: '/x', fields: [], takes: [], flow: [], sets: 'verdict', to: 'approve' }], ['choose', { id: 'c', name: 'choose', resource: 'invoice', path: '/x', fields: [], takes: [], flow: [], sets: 'verdict' }], ['scan', { id: 's', name: 'scan', resource: 'invoice', path: '/x', fields: [], takes: [], flow: [], op: 'get' }]])
   const never = (node: Json, actions: readonly string[], effect = 'allow') => {
     const of = parseJson(JSON.stringify({ rows: [{ key: 'a', when: { all: [{ field: '$request.action', in: actions }, node] }, then: { effect } }] }))
     return neverIn(literalAt(of, '/rows/0/when/all/1'), of, 0, ['get', 'approve', 'choose'], steps)

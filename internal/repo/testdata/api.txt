@@ -457,6 +457,7 @@ type Operation struct {
 	Sets       string   `json:"sets,omitempty"`
 	Idempotent bool     `json:"idempotent"`
 	IfMatch    bool     `json:"if_match"`
+	Flow       []string `json:"flow,omitempty"`
 	Errors     []string `json:"errors"`
 
 	Label        string          `json:"label"`

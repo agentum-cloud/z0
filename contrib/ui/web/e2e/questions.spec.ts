@@ -5,25 +5,12 @@
 // the yes of a second person. After each, those people ask the app, and may what the page said and nothing else (TestALineIsChangedInABrowser).
 import type { Browser, Page } from '@playwright/test'
 import { chooseFor, go, looksRight, main, putInForce, readIt, tick } from './choose'
-import { type Json, OWNERS, activeOf, as, asks, begin, box, choose, is, line, lines, look, people, row, take, turn } from './lines'
+import { type Json, OWNERS, activeOf, addALine, answer, as, asks, begin, box, choose, dialog, edit, is, line, lines, look, people, press, putIn, row, save, soFar, take, turn } from './lines'
 import { call, expect, test } from './page'
 
 test.describe.configure({ mode: 'serial' })
 test.use({ actionTimeout: 10_000 })
 
-const dialog = (page: Page) => page.getByRole('dialog', { name: 'Add a line' })
-const soFar = (page: Page) => dialog(page).getByRole('region', { name: 'What it says so far' })
-async function answer(page: Page, question: string, name: string) {
-  const radio = dialog(page).getByRole('radiogroup', { name: question }).getByRole('radio', { name, exact: true })
-  await radio.focus()
-  await page.keyboard.press('Space')
-  await expect(radio).toBeChecked()
-}
-async function press(page: Page, name: string, on = true) {
-  const button = dialog(page).getByRole('button', { name, exact: true })
-  await button.press('Enter')
-  await expect(button).toHaveAttribute('aria-pressed', String(on))
-}
 async function somebody(page: Page, ...names: readonly string[]) {
   await answer(page, 'Who is it for?', 'Somebody, by name')
   for (const name of names) {
@@ -32,18 +19,6 @@ async function somebody(page: Page, ...names: readonly string[]) {
     await expect(soFar(page)).toContainText(name)
   }
 }
-async function addALine(page: Page) {
-  await main(page).getByRole('button', { name: 'Add a line' }).press('Enter')
-  await expect(dialog(page).getByRole('radio', { name: 'Somebody, by name' })).toBeInViewport()
-}
-/** Gives the line its name and puts it in the rule. */
-async function putIn(page: Page, name: string) {
-  await dialog(page).getByRole('textbox', { name: 'What this line is called' }).fill(name)
-  await dialog(page).getByRole('button', { name: /^Put (it|the \d lines) in the rule$/ }).press('Enter')
-  await expect(dialog(page)).toHaveCount(0)
-  await expect(line(page, name)).toBeFocused()
-  return line(page, name)
-}
 /** A button beside a line opens the questions: which records and up to how much is open there, and nothing goes in the rule before it is said. */
 async function beside(page: Page, button: string, ...says: readonly string[]) {
   await main(page).getByRole('button', { name: button }).press('Enter')
@@ -51,18 +26,6 @@ async function beside(page: Page, button: string, ...says: readonly string[]) {
   await expect(soFar(page)).toContainText('It is still to be said which records it is about.')
   await dialog(page).getByRole('button', { name: /^Put (it|the \d lines) in the rule$/ }).press('Enter')
   await expect(dialog(page)).toContainText('Something is still open. Say which records it is about, and up to how much.')
-}
-const edit = async (page: Page, rule: string) => {
-  await go(page, 'lan', `/decision_versions/new?decision_id=${rule}`)
-  await expect(lines(page)).toBeVisible()
-}
-async function save(page: Page) {
-  await main(page).getByRole('button', { name: 'Check', exact: true }).press('Enter')
-  await expect(main(page)).toContainText('It can be saved.')
-  await expect(main(page)).not.toContainText('opens nothing')
-  await main(page).getByRole('button', { name: 'Save as a new version' }).press('Enter')
-  await expect(page).toHaveURL(/\/app\/decision_versions\/[0-9a-f-]{36}$/)
-  await expect(main(page)).toContainText('What changes')
 }
 const saveAndPutInForce = async (page: Page, isOwn = true) => {
   await save(page)

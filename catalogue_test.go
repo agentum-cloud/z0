@@ -472,6 +472,24 @@ func TestTheCompactCatalogueListsEveryOperationWithNoSchema(t *testing.T) {
 	}
 }
 
+// TestTheCatalogueSaysWhatAFlowMayUse: what starts a flow and what a step calls, of a resource of the app and of one of the engine; a file and the batch are neither.
+func TestTheCatalogueSaysWhatAFlowMayUse(t *testing.T) {
+	t.Parallel()
+	ops, err := Operations([]Interface{Docket{}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]string{}
+	for _, o := range ops {
+		got[o.ID] = strings.Join(o.Flow, " ")
+	}
+	for id, want := range map[string]string{"create_docket": "start step", "close_docket": "start step", "get_docket": "step", "list_dockets": "step", "create_flow_run": "", "pause_flow_run": "", "get_flow": "", "batch": "", "create_decision": "start"} {
+		if is, there := got[id]; !there || is != want {
+			t.Errorf("%s: %q (there %v), want %q", id, is, there, want)
+		}
+	}
+}
+
 // TestTheCompactCatalogueFiltersAndRefuses: the two parameters combine; an unknown view, a repeated view and a third parameter are 400
 // invalid_query; the access rule is the OpenAPI document's.
 func TestTheCompactCatalogueFiltersAndRefuses(t *testing.T) {

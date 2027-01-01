@@ -313,7 +313,8 @@ Choose a line. Under its name and its sentence stands what makes it up:
 
 **"Add a line" asks five questions.** What the line says so far stands at the top, in the words that it will have in the rule. An answer may wait: the line then says what is open, and nothing is saved before it is said.
 
-1. **Who is it for?** Somebody by name, everybody who signs in, whoever made the record, the owners, or the people in a list, as [above](#choosing-who-may-use-a-resource). Of a line that lets them: in person alone, or also through an AI. In person alone is chosen with a step.
+1. **Who is it for?** Somebody by name, a [flow](flow.md) by name, everybody who signs in, whoever made the record, the owners, or the people in a list, as [above](#choosing-who-may-use-a-resource).
+   Of a line that lets people in: in person alone, or also through an AI. In person alone is chosen with a step.
 2. **May they?** They may, they may not, or only with somebody's yes.
 3. **What?** The actions. Seeing is chosen with a step, for they have to see the record to take it.
 4. **Which records?** All, those that they made, those in a state, or others, which you say in the box of the conditions. A state that a step itself changes is the one before the step.

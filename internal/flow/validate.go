@@ -235,15 +235,10 @@ func (v *checker) trigger(at string, x any) {
 		return
 	}
 	typ, _ := o["type"].(string)
-	ev, found := v.c.events[typ]
-	switch {
-	case !found && strings.Split(typ, ".")[0] != "" && OwnResource(strings.Split(typ, ".")[0]):
-		v.fail(at+"/type", "module_resource", "a flow is never started by the engine's own resources")
-	case !found:
-		v.fail(at+"/type", "unknown_event", "allowed: <resource>.<create|update|patch|delete|restore|action> of the app")
-	case OwnResource(ev.resource.Name):
-		v.fail(at+"/type", "module_resource", "a flow is never started by the engine's own resources")
-	default:
+	ev, code, detail := v.c.start(typ)
+	if code != "" {
+		v.fail(at+"/type", code, detail)
+	} else {
 		v.event, v.on, v.hasOn = typ, ev.resource, true
 		v.slots["input"] = v.c.fieldsOf(ev.resource.Name)
 	}
@@ -272,6 +267,41 @@ func (v *checker) trigger(at string, x any) {
 			}
 		}
 	}
+}
+
+// start is the write that an event names, or why no flow starts from it, as a code and a detail; the code is "" when one may.
+func (c *catalogue) start(event string) (ev operation, code, detail string) {
+	ev, found := c.events[event]
+	name, _, _ := strings.Cut(event, ".")
+	switch {
+	case OwnResource(name):
+		return ev, "module_resource", "a flow is never started by the engine's own resources"
+	case !found:
+		return ev, "unknown_event", "allowed: <resource>.<create|update|patch|delete|restore|action> of the app"
+	}
+	return ev, "", ""
+}
+
+// The words of [Uses].
+const (
+	UseStart = "start"
+	UseStep  = "step"
+)
+
+// Uses is what a flow may do with each operation of rs, by its operationId: start from it, call it in a step, both or neither. Each is the answer of the check
+// that a save makes, so whoever offers what it lists offers nothing that the save refuses for what the operation is.
+func Uses(rs []model.Resource) map[string][]string {
+	v := &checker{c: newCatalogue(rs, nil)}
+	out := map[string][]string{}
+	for id, op := range v.c.ops {
+		if _, code, _ := v.c.start(op.Key(op.resource)); code == "" {
+			out[id] = append(out[id], UseStart)
+		}
+		if code, _ := v.refusal(op, callStep); code == "" {
+			out[id] = append(out[id], UseStep)
+		}
+	}
+	return out
 }
 
 // at checks the trigger `at`: a resource of the app (never the engine's), a field of it of kind time or date that is no Secret and is declared Filter (the

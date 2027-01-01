@@ -109,6 +109,9 @@ export async function readRule(hm: Hypermedia, address: string, signal: AbortSig
 /** The page on which the values of a rule are changed, from the version in force, or from another one of it. */
 export const editOfRule = (rule: string, from?: string): string => `${RULE_VERSIONS}/new?${new URLSearchParams({ decision_id: rule, ...(from === undefined ? {} : { from }) }).toString()}`
 
+/** The form of a new version, with what it is of chosen in it. */
+export const newVersionOf = ({ versions, key }: Holder, id: string): string => `${versions}/new?${new URLSearchParams({ [key]: id }).toString()}`
+
 /** Whether this person may change the values of a rule: they read the whole of what is in force, and may write a version. */
 export const mayEdit = (read: RuleRead): boolean => read.holder.resource === 'decision' && read.mayWrite === true && read.active !== undefined && unreadOf(read) === undefined
 

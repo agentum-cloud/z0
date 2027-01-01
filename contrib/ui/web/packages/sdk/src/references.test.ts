@@ -82,7 +82,7 @@ it('keeps an incomplete or oversized rewrite out of the draft', () => {
 })
 
 it('round trips a wait and a conditional call, or leaves the whole definition to its author', () => {
-  const plan = { resource: 'booking', field: 'state', until: 'confirmed', timeout: '72h', operation: 'release_booking', waitId: 'hold', callId: 'release', refusal: 'locked' }
+  const plan = { resource: 'booking', field: 'state', until: ['confirmed'], timeout: '72h', operation: 'release_booking', waitId: 'hold', callId: 'release', refusal: 'locked' }
   const doc = timedCallDefinition(plan)
   const text = JSON.stringify(doc)
   expect(inspectTimedCall(text)).toEqual(plan)
@@ -92,6 +92,11 @@ it('round trips a wait and a conditional call, or leaves the whole definition to
   expect(inspectTimedCall(text.replace('"ne":null', '"eq":null'))).toBeUndefined()
   expect(inspectTimedCall(JSON.stringify({ ...doc, trigger: { ...doc.trigger, criteria: { field: '$input.size', gt: 3 } } }))).toBeUndefined()
   expect(inspectTimedCall('[{')).toBeUndefined()
+  const several = { ...plan, until: ['confirmed', 'released'] }
+  expect(timedCallDefinition(several).steps[0]).toMatchObject({ wait: { until: { field: 'state', in: ['confirmed', 'released'] } } })
+  expect(inspectTimedCall(JSON.stringify(timedCallDefinition(several)))).toEqual(several)
+  expect(inspectTimedCall(text.replace('"eq":"confirmed"', '"in":["confirmed"]'))).toBeUndefined()
+  expect(inspectTimedCall(text.replace('"eq":"confirmed"', '"in":["confirmed",2]'))).toBeUndefined()
   const plain = { ...plan, refusal: '' }
   expect(inspectTimedCall(JSON.stringify(timedCallDefinition(plain)))).toEqual(plain)
 })

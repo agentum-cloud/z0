@@ -16,7 +16,7 @@ import { holderOf } from '../logic/rule-read'
 import type { IdPart, Spot } from '../logic/words'
 import { useNamed } from './actor'
 import { Fault } from './fault'
-import { DurationInput } from './form-field'
+import { DurationInput } from './duration-input'
 import { RefList } from './ref-list'
 import { RefPicker } from './ref-picker'
 import { Button } from './ui/button'
@@ -72,7 +72,7 @@ export function useActorLists(): readonly { readonly path: string; readonly titl
   return catalogue === 'failed' ? [] : [...catalogue.resources].filter(([, { actor, path }]) => actor && lists.has(path)).map(([resource, { path }]) => ({ path, title: titleOf(facts, resource) }))
 }
 
-const FLOWS = holderOf('flow')?.list
+export const FLOWS = holderOf('flow')?.list ?? ''
 /** Whoever may act in this app is in several lists. The one that has who is there now is shown first. */
 function useListOf(id: string, people = false) {
   const lists = useActorLists()
@@ -161,7 +161,7 @@ export function Typed({ spot: { is, among = [] }, held, label, onHold, wrong }: 
   if (is === 'span' || is === 'seconds') {
     return (
       <fieldset {...named}>
-        <DurationInput field={{ name: 'value', type: 'duration' }} held={held} onChange={(next) => { onHold(typeof next === 'string' ? next : '') }} onBlur={() => undefined} inputRef={null} invalid={wrong !== undefined} needed />
+        <DurationInput field={{ name: 'value', type: 'duration' }} held={held} onChange={onHold} onBlur={() => undefined} inputRef={null} invalid={wrong !== undefined} needed />
       </fieldset>
     )
   }

@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	fl "github.com/agentum-cloud/z0/internal/flow"
 	"github.com/agentum-cloud/z0/internal/model"
 	"github.com/agentum-cloud/z0/internal/rest"
 )
@@ -93,6 +94,7 @@ type Operation struct {
 	Sets       string   `json:"sets,omitempty"`     // of an action: the Enum field it changes
 	Idempotent bool     `json:"idempotent"`         // takes an Idempotency-Key
 	IfMatch    bool     `json:"if_match"`           // takes an If-Match
+	Flow       []string `json:"flow,omitempty"`     // what a flow may do with it: "start" from it, call it in a "step"; empty for neither
 	Errors     []string `json:"errors"`             // the codes of the problem documents it can answer, sorted; one may be added
 
 	Label        string          `json:"label"`                   // the row's summary in words ("Approve order")
@@ -168,13 +170,16 @@ func operationsOf(rs []model.Resource, opts ...rest.Option) ([]Operation, error)
 	if err != nil {
 		return nil, err
 	}
+	uses := fl.Uses(rs)
 	var out []Operation
 	for _, r := range rs {
 		if !r.Routed() { // no route: its vocabulary is in the catalogue's resources only
 			continue
 		}
 		for _, o := range model.Catalogue(r) {
-			out = append(out, publicOperation(&r, "/"+r.Plural+o.Path, o, nodes[o.ID]))
+			op := publicOperation(&r, "/"+r.Plural+o.Path, o, nodes[o.ID])
+			op.Flow = uses[o.ID]
+			out = append(out, op)
 		}
 	}
 	b := model.BatchOperation(rs)
@@ -224,6 +229,7 @@ func compactOperation(o Operation) map[string]any {
 	set("input", names(o.Fields))
 	set("query", names(o.Query))
 	set("from", o.From)
+	set("flow", o.Flow)
 	if o.Resource != "" {
 		row["resource"] = o.Resource
 		row["scope"] = o.Scope

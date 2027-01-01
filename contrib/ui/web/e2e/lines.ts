@@ -69,3 +69,42 @@ export const look = async (page: Page, name: string) => {
   // (Playwright takes a picture in WebKit with a <style> of its own, which the policy of the page blocks)
   if (folder !== undefined && page.context().browser()?.browserType().name() === 'chromium') await page.screenshot({ path: `${folder}/${name}-${String(page.viewportSize()?.width)}.png` })
 }
+
+/** The questions of which a line is made, and what it says so far. */
+export const dialog = (page: Page) => page.getByRole('dialog', { name: 'Add a line' })
+export const soFar = (page: Page) => dialog(page).getByRole('region', { name: 'What it says so far' })
+export async function answer(page: Page, question: string, name: string) {
+  const radio = dialog(page).getByRole('radiogroup', { name: question }).getByRole('radio', { name, exact: true })
+  await radio.focus()
+  await page.keyboard.press('Space')
+  await expect(radio).toBeChecked()
+}
+export async function press(page: Page, name: string, on = true) {
+  const button = dialog(page).getByRole('button', { name, exact: true })
+  await button.press('Enter')
+  await expect(button).toHaveAttribute('aria-pressed', String(on))
+}
+export async function addALine(page: Page) {
+  await main(page).getByRole('button', { name: 'Add a line' }).press('Enter')
+  await expect(dialog(page).getByRole('radio', { name: 'Somebody, by name' })).toBeInViewport()
+}
+/** Gives the line its name and puts it in the rule. */
+export async function putIn(page: Page, name: string) {
+  await dialog(page).getByRole('textbox', { name: 'What this line is called' }).fill(name)
+  await dialog(page).getByRole('button', { name: /^Put (it|the \d lines) in the rule$/ }).press('Enter')
+  await expect(dialog(page)).toHaveCount(0)
+  await expect(line(page, name)).toBeFocused()
+  return line(page, name)
+}
+export const edit = async (page: Page, rule: string) => {
+  await go(page, 'lan', `/decision_versions/new?decision_id=${rule}`)
+  await expect(lines(page)).toBeVisible()
+}
+export async function save(page: Page) {
+  await main(page).getByRole('button', { name: 'Check', exact: true }).press('Enter')
+  await expect(main(page)).toContainText('It can be saved.')
+  await expect(main(page)).not.toContainText('opens nothing')
+  await main(page).getByRole('button', { name: 'Save as a new version' }).press('Enter')
+  await expect(page).toHaveURL(/\/app\/decision_versions\/[0-9a-f-]{36}$/)
+  await expect(main(page)).toContainText('What changes')
+}

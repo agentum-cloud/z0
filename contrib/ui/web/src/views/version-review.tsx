@@ -11,7 +11,7 @@ import { useFieldsOf } from '../logic/catalogue'
 import { useHypermedia } from '../logic/client'
 import { MeContext, useNames, who } from '../logic/actors'
 import { FactsContext, titleOfRule } from '../logic/facts'
-import { readVersion } from '../logic/rule-read'
+import { editOfRule, mayEdit, readVersion } from '../logic/rule-read'
 import { member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { actionWords, fieldWord, isObject, joined, plain } from '../logic/words'
@@ -58,7 +58,12 @@ function EffectiveRule({ id }: { id: string }) {
   const of = loaded.state === 'ready' ? loaded.data.of : undefined
   const number = of?.versions?.find((version) => version.id === id)?.number
   const title = of === undefined ? t('review.rule') : titleOfRule(of.rule, facts)
-  return <Link className={linkStyle} to={path}>{number === undefined ? title : t('rule.version', { name: title, number })}</Link>
+  return (
+    <p className="flex flex-wrap gap-x-4">
+      <Link className={linkStyle} to={path}>{number === undefined ? title : t('rule.version', { name: title, number })}</Link>
+      {of !== undefined && mayEdit(of) && <Link className={linkStyle} to={editOfRule(textOf(of.rule, 'id'))}>{t('review.edit', { title })}</Link>}
+    </p>
+  )
 }
 
 const useReport = (href: string) => useLoad(href, read)

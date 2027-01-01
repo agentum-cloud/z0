@@ -15,7 +15,7 @@ import type { People } from './templates'
 import { spaced } from './fields'
 import { t } from '../i18n'
 
-export type Who = 'some' | 'all' | 'maker' | 'owners' | 'list'
+export type Who = 'some' | 'flow' | 'all' | 'maker' | 'owners' | 'list'
 export type Does = 'allow' | 'deny' | 'yes'
 /** The people in a list, and the fields of it that may be empty: a record that names nobody is left out. */
 export interface Listed extends People {
@@ -26,6 +26,8 @@ export interface Answers {
   /** Undefined while it is still to be said. */
   readonly who?: Who | undefined
   readonly people: readonly string[]
+  /** The flow it is for, which is nobody who comes: how it comes is not asked. */
+  readonly flow?: string | undefined
   readonly list?: Listed | undefined
   /** In person alone, or through an AI too; undefined is what is usual: in person alone where a step is among the actions. */
   readonly alone?: boolean
@@ -77,6 +79,8 @@ export interface Asked {
   readonly unknown: boolean
   /** What is asked beside: a list of people of the app. */
   readonly lists: boolean
+  /** The flows of the app are there to choose from. */
+  readonly flows: boolean
   /** The fields that the other lines of the rule show, where they do not show all: a line that allows gives the same, unless it is said that it gives every one. */
   readonly fields?: readonly string[] | undefined
 }
@@ -130,7 +134,7 @@ export interface Offer {
   readonly unknown: boolean
 }
 
-export function offerOf(answers: Answers, { names, actions, steps: all, operations, unknown, lists }: Asked): Offer {
+export function offerOf(answers: Answers, { names, actions, steps: all, operations, unknown, lists, flows }: Asked): Offer {
   const { does, who, which } = answers
   const has = (field: string) => nameOf(names, field) !== undefined
   const made = has('created_by')
@@ -140,14 +144,16 @@ export function offerOf(answers: Answers, { names, actions, steps: all, operatio
   const seen = does !== 'allow' || which === 'box' || picked?.some(needsSight) !== true ? [] : SIGHT.filter((name) => actions.includes(name) && !picked.includes(name) && !answers.out.includes(name))
   const chosen = picked === undefined ? undefined : [...picked, ...seen]
   const steps = all.filter((name) => chosen === undefined || chosen.includes(name))
-  const own = made && who !== 'maker'
+  // (a flow acts through whoever began it, who wrote the record as often as not: what "they wrote" says of a person would say of it what nobody means)
+  const isFlow = who === 'flow'
+  const own = made && who !== 'maker' && !isFlow
   const gives = (field: string) => [...operations.values()].some((one) => steps.includes(one.name) && one.takes.includes(field))
   const numeric = names.filter(({ field, from, kind, cmps }) => from === 'record' && field !== 'version' && NUMBERS.has(kind) && cmps.includes('lte'))
   const numbers = numeric.filter(({ field }) => chosen !== undefined || !gives(field))
   const number = numbers.find(({ field }) => field === answers.number) ?? numbers[0]
   return {
-    whos: ['some', 'all', ...(made ? (['maker'] as const) : []), 'owners', ...(lists ? (['list'] as const) : [])],
-    kinds: does === 'allow' && !unknown,
+    whos: ['some', ...(flows ? (['flow'] as const) : []), 'all', ...(made ? (['maker'] as const) : []), 'owners', ...(lists ? (['list'] as const) : [])],
+    kinds: does === 'allow' && !unknown && !isFlow,
     alone: answers.alone ?? steps.length > 0,
     may,
     chosen,
@@ -155,7 +161,7 @@ export function offerOf(answers: Answers, { names, actions, steps: all, operatio
     steps,
     own,
     states: statesOf(names, [...operations.values()], chosen, steps, seen),
-    notOwn: does === 'allow' && who !== 'maker' && !(own && which === 'own') && steps.length > 0 && (made || has(WRITERS)),
+    notOwn: does === 'allow' && who !== 'maker' && !isFlow && !(own && which === 'own') && steps.length > 0 && (made || has(WRITERS)),
     numbers,
     number,
     isGiven: number !== undefined && chosen !== undefined && gives(number.field),
@@ -247,6 +253,8 @@ function linesIn(answers: Answers, asked: Asked, before: unknown, scale: number 
     switch (who) {
       case 'some':
         return [...kind, { field: '$actor.id', ...(more.length > 0 ? { in: answers.people } : { eq: one ?? UNSAID }) }]
+      case 'flow':
+        return [{ field: '$actor.id', eq: answers.flow ?? UNSAID }]
       case 'owners':
         return [...kind, { field: '$actor.owner', eq: true }]
       case 'list':

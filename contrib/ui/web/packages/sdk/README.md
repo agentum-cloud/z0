@@ -217,7 +217,7 @@ Use the ordinary version controls and let the server validate the complete docum
 ### A wait followed by one action
 
 `timedCallDefinition(plan)` takes a `TimedCall` and returns the definition for a version.
-Choose the resource, state field and destination from the app. Give the wait and the call distinct step IDs.
+Choose the resource, its state field and the states that end the wait (`until`, one or more) from the app. Give the wait and the call distinct step IDs.
 Use a Go duration for `timeout` and an operation ID for an action on the same record that takes no other input.
 Set `refusal` to the empty string or to the key of a deny row that may end the run normally.
 

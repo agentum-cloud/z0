@@ -33,15 +33,14 @@ import { ACTIVATE } from '../logic/approvals'
 import { changesOf, latest } from '../logic/changes'
 import { useHypermedia } from '../logic/client'
 import { FactsContext, allOf, choiceOfRule, oneOf, ruleName, titleOfRule } from '../logic/facts'
-import { clip, isTold, member, textOf, words } from '../logic/fields'
+import { clip, isTold, member, textOf } from '../logic/fields'
 import { useLoad } from '../logic/load'
-import { reveal } from '../logic/looks'
 import { nameOfTable } from '../logic/people'
 import { type Version, type Warning, waitingOf, warningsOf } from '../logic/rule'
-import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, editOfRule, holderOf, mayEdit, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
+import { type Holder, RULE_VERSIONS, type RuleRead, TRAIL, changeOfVersion, editOfRule, holderOf, mayEdit, newVersionOf, readRule, readVersion, unreadOf, waitingRules } from '../logic/rule-read'
 import { runnerOf } from '../logic/run'
 import { useTitle } from '../logic/title'
-import { type Phrase, isNeutral, joined, phrase, rowsIn } from '../logic/words'
+import { type Phrase, calledIn, joined, phrase } from '../logic/words'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
 import { Results, TableReview } from './expression'
 import { OwnersAlone, StillWaiting } from './rule-yes'
@@ -246,11 +245,6 @@ const Written = ({ version }: { version: Doc }) => (
 )
 
 const rowNames = (keys: readonly string[], called: (key: string) => string): Phrase => joined(keys.map((key): Phrase => [{ kind: 'input', text: called(key), name: key }]), 'or')
-/** What a line is called by its key, for a note of the save: by its title, where it has one. */
-const calledIn = (table: unknown) => (key: string): string => {
-  const title = textOf(rowsIn(table).find((row) => row['key'] === key) ?? {}, 'title')
-  return title !== '' ? reveal(title) : isNeutral(key) ? t('rule.no-name') : words(key.replaceAll('-', '_'))
-}
 
 /** Why a line opens nothing: "“Small” opens nothing: “A person decides” refuses it." */
 function whyIdle({ row = '', idle: { denied, allowed } = { denied: [], allowed: [] } }: Warning, called: (key: string) => string): Phrase {
@@ -394,7 +388,7 @@ function WholeRule({ read, holder, title, children }: WholeProps) {
             {/* (the lines of a table of values are written there; its values are changed beside them) */}
             {read.mayWrite === true && (isFlow || resource === undefined) && (
               <Button asChild variant="outline">
-                <Link to={`${holder.versions}/new`}>{t('review.new-version')}</Link>
+                <Link to={isFlow ? newVersionOf(holder, textOf(known, 'id')) : `${holder.versions}/new`}>{t('review.new-version')}</Link>
               </Button>
             )}
             {versions !== undefined && versions.length > 0 && (

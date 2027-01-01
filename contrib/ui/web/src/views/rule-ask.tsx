@@ -4,18 +4,20 @@
 // "Add a line": five questions of which a line of a rule is made (logic/questions.ts), with what it says so far at the top, in the words of the line itself. Each answer may
 // wait: what is left out stands open in the line, and nothing is saved before it is said. Nothing is in the rule until the line is put there.
 import { type ReactNode, use, useId, useMemo, useState } from 'react'
-import { Actors } from '../components/actor'
+import { Actors, useNamed } from '../components/actor'
 import { Choices, Several } from '../components/choices'
 import { SomeValues } from '../components/condition'
 import { Fault } from '../components/fault'
 import { Question } from '../components/question'
 import { ICONS, Line, Notes, TONES, useTerms } from '../components/rule'
+import { FLOWS, RecordPicker } from '../components/rule-value'
 import { Button } from '../components/ui/button'
 import { Dialog, DialogContent, DialogDescription, DialogTitle } from '../components/ui/dialog'
 import { Input } from '../components/ui/input'
 import { NativeSelect, NativeSelectOption } from '../components/ui/native-select'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
+import { MeContext, who as whoIs } from '../logic/actors'
 import { calledName, nameOf, valueWords } from '../logic/condition'
 import { FactsContext } from '../logic/facts'
 import { type Answers, type Asked as Known, type Does, type Listed, type Made, type Offer, byState, linesOf, numberIn, offerOf, votesIn } from '../logic/questions'
@@ -91,13 +93,19 @@ const WHO = { is: 'who' } as const
 /** The questions, once it is known what there is to answer. */
 export const AddLine = ({ changes, ...props }: Omit<AskProps, 'changes'> & { changes: Changes | undefined }) => (changes === undefined ? null : <Questions changes={changes} {...props} />)
 
-function Questions({ changes, table, answers: given, begun, onAnswer, onAdd, onLeave, onClosed }: AskProps) {
+function Questions({ changes, table, answers: said, begun, onAnswer, onAdd, onLeave, onClosed }: AskProps) {
   const { resource, names = [], actions, page, terms } = changes
   const { unknown } = use(FactsContext)
+  const { lists } = use(MeContext)
+  const nameOfId = useNamed()
+  // (the line beside which they were opened may name a flow, which is no person)
+  const [only, ...others_] = said.who === 'some' ? said.people : []
+  const isOfFlow = only !== undefined && others_.length === 0 && nameOfId(whoIs(only)).isFlow === true
+  const given = useMemo((): Answers => (isOfFlow ? { ...said, who: 'flow', flow: only, people: [] } : said), [isOfFlow, only, said])
   const templates = useTemplates(resource)
   const view = templates.state === 'ready' ? templates.data : undefined
   const others = useMemo(() => fieldsIn(table, page.ruled.fields), [table, page])
-  const asked = useMemo((): Known => ({ fields: others?.fields, resource, names, actions, steps: page.ruled.steps.map(({ name }) => name).filter((name) => actions.includes(name)), operations: page.operations, unknown, lists: (view?.people?.lists.length ?? 0) > 0 }), [resource, names, actions, page, unknown, view, others])
+  const asked = useMemo((): Known => ({ fields: others?.fields, resource, names, actions, steps: page.ruled.steps.map(({ name }) => name).filter((name) => actions.includes(name)), operations: page.operations, unknown, lists: (view?.people?.lists.length ?? 0) > 0, flows: lists.has(FLOWS) }), [resource, names, actions, page, unknown, view, others, lists])
   // the line that waits, which these may be to let somebody in by: where it wants a yes is an answer, and it is said what goes without one
   const waiting = rowsIn(table).findIndex((row, i) => row['key'] === given.beside && waitsIn(table, i))
   const held = (waiting < 0 || given.does !== 'allow' ? [] : (partsOfLine(table, waiting).acts?.names ?? [])).filter((name) => offerOf(given, asked).chosen?.includes(name) !== false)
@@ -118,7 +126,7 @@ function Questions({ changes, table, answers: given, begun, onAnswer, onAdd, onL
     onAnswer({ ...answers, ...some })
   }
   const leave = () => {
-    if (sameTable(given, begun)) onLeave()
+    if (sameTable(said, begun)) onLeave()
     else setAsking(true)
   }
   const number = numberIn(answers, offer, scale)
@@ -230,6 +238,7 @@ function WhoAsks({ answers, offer, place, names, view, one, table, say }: Questi
         {offer.whos.map((value) => <Option key={value} value={value} title={t(value === 'all' && does !== 'allow' ? 'ask.who-all-deny' : `ask.who-${value}`, { one })} />)}
       </Asked>
       {who === 'some' && actor !== undefined && <SomeValues people name={actor} spot={WHO} values={answers.people} place={place} onTake={(people) => { say({ people: people.map(String) }) }} />}
+      {who === 'flow' && <RecordPicker list={FLOWS} value={answers.flow ?? ''} label={t('ask.flow')} onChange={(flow) => { say({ flow }) }} />}
       {who === 'list' && view !== undefined && <ListOfPeople resource={view} onPick={(people, empty) => { say({ list: listed(people, empty) }) }} />}
       {offer.kinds && who !== undefined && (
         <>

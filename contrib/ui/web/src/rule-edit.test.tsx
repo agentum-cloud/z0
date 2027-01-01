@@ -1346,22 +1346,22 @@ describe('what a rule counts', () => {
   const over = (n: number) => ({ all: [asks('approve'), { field: '$input.warnings', gt: n }] })
   const withWarnings: UIConfig = { ...config, shut: { ...config.shut, warning: link('/warnings', 'Warnings', 'warning') } }
   /** A service whose app has warnings; the number that they come to, or the code of a refusal. `faults`: what a save refuses of the inputs, by what stands in them. */
-  const counting = ({ table, number = 3, faults }: { table: unknown; number?: number | string | (() => number); faults?: string }) =>
+  const counting = ({ table, number = 3, faults }: { table: unknown; number?: number | string | ((record: unknown) => number | string); faults?: string }) =>
     world({
       table,
       rules: [rule(RULE, FIRST, { _controls: EVALUATE }), rule(OTHER, OF_OTHER, { resource: 'user', name: 'user' })],
       answers: (a) => {
         if (a.path === '/catalogue.json' && a.query.get('view') === 'compact') return { body: { resources: [...CATALOGUE.resources, ...OF_WARNING.resources], operations: [...CATALOGUE.operations, ...OF_WARNING.operations] } }
         if (a.path === '/catalogue.json' && a.query.get('resource') === 'warning') return { body: a.query.get('view') === 'rule' ? { resource: 'warning', names: OF } : OF_WARNING }
-        if (a.path === '/invoices') return collectionOf('/invoices', FIELDS, [{ id: uuid(31), number: '31', created_by: BOB }])
+        if (a.path === '/invoices') return collectionOf('/invoices', FIELDS, [{ id: uuid(31), number: '31', created_by: BOB }, { id: uuid(32), number: '32', created_by: KIM }])
         if (a.path === '/batch' && faults !== undefined) {
           const [{ body: { table: sent } } = { body: { table: {} as Json } }] = bodyOf(a)['operations'] as { body: { table: Json } }[]
           const errors = (sent['inputs'] as Json[]).flatMap((one, i) => (JSON.stringify(one).includes(faults) ? [{ field: `/table/inputs/${String(i)}`, code: 'unindexed_read', detail: 'no index' }] : []))
           if (errors.length > 0) return { status: 422, body: { status: 422, title: 'Unprocessable', detail: 'no index', code: 'hook_refused', errors } }
         }
         if (a.path !== `/decisions/${RULE}/evaluate`) return undefined
-        if (typeof number === 'string') return { status: 422, body: { status: 422, title: 'Unprocessable', detail: 'x', code: number, field: '/rows/0/when/all/1' } }
-        const actual = typeof number === 'function' ? (bodyOf(a)['record_id'] === undefined ? 0 : number()) : number
+        const actual = typeof number === 'function' ? (bodyOf(a)['record_id'] === undefined ? 0 : number(bodyOf(a)['record_id'])) : number
+        if (typeof actual === 'string') return { status: 422, body: { status: 422, title: 'Unprocessable', detail: 'x', code: actual, field: '/rows/0/when/all/1' } }
         const line = ((bodyOf(a)['table'] as Json)['rows'] as { key: string; when: { all: readonly Json[] } }[]).find(({ when: { all: [, when = {}] } }) => (typeof when['gte'] === 'number' ? actual >= when['gte'] : typeof when['lt'] === 'number' ? actual < when['lt'] : actual === when['eq']))
         return { body: { effect: line === undefined ? 'deny' : 'allow', row: line?.key ?? 'default', fields: [] } }
       },
@@ -1447,8 +1447,27 @@ describe('what a rule counts', () => {
     expect(box.querySelector('[data-number]')).toBeNull()
     expect(reads).toBe(3)
     fireEvent.click(retry)
+    // (the button goes with what it said, and the focus stays where the answer will be)
+    expect(document.activeElement?.getAttribute('aria-live')).toBe('polite')
     await waitFor(() => { expect(box.querySelector('[data-number]')?.textContent).toBe(String(after)) }, { timeout: 5000 })
   }, 12_000)
+
+  it('asks anew for a record that is chosen again, and shows nothing of what it said before', async () => {
+    let first = 3
+    show(counting({ table: TWO, number: (record) => (record === uuid(31) ? first : 'not_shown') }), EDIT, withWarnings)
+    fireEvent.click(within(await list()).getByRole('button', { name: 'Change: warnings' }))
+    const box = await open()
+    const number = () => box.querySelector('[data-number]')?.textContent
+    const pick = async (n: number) => { fireEvent.change(await within(box).findByRole('combobox', { name: 'The record' }), { target: { value: uuid(n) } }) }
+    await pick(31)
+    await waitFor(() => { expect(number()).toBe('3') }, { timeout: 5000 })
+    await pick(32)
+    await waitFor(() => { expect(box.textContent).toContain('You may not see what it reads') }, { timeout: 5000 })
+    first = 5
+    await pick(31)
+    expect(number()).toBeUndefined()
+    await waitFor(() => { expect(number()).toBe('5') }, { timeout: 5000 })
+  }, 15_000)
 
   it.each([['list_not_shown', 'You may not see this list whole. The rule may count it all the same, and nobody can show you its number.'], ['not_shown', 'You may not see what it reads, so its number is not shown.'], ['undetermined', 'It cannot be told here']])('shows no number where the service tells none: %s', async (code, says) => {
     show(counting({ table: TWO, number: code }), EDIT, withWarnings)

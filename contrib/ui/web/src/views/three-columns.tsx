@@ -104,9 +104,9 @@ export function ThreeColumns({ content, title, about, left, middle, right, says,
 }
 
 /** What is said for one person and one record: it stays in sight while its questions are answered, over them in a column of its own, and at the top of what scrolls where all is one column. */
-export function Verdict({ title, children }: { title: string; children: ReactNode }) {
+export function Verdict({ title, children, ref }: { title: string; children: ReactNode; /** It takes the focus of a button in it that goes with what was said. */ ref?: RefObject<HTMLDivElement | null> }) {
   return (
-    <div aria-live="polite" className="sticky top-0 z-10 flex min-w-0 shrink-0 flex-col gap-1 rounded-lg border bg-card p-3 shadow-sm wrap-anywhere @4xl:static @4xl:mx-4">
+    <div ref={ref} tabIndex={-1} aria-live="polite" className="outline-none focus-visible:ring-2 focus-visible:ring-ring sticky top-0 z-10 flex min-w-0 shrink-0 flex-col gap-1 rounded-lg border bg-card p-3 shadow-sm wrap-anywhere @4xl:static @4xl:mx-4">
       <p className="text-xs text-muted-foreground">{title}</p>
       {children}
     </div>

@@ -32,6 +32,8 @@ export interface Operation {
   readonly takes: readonly string[]
   /** What it does to a record, as the service names it: `get`, `patch`. */
   readonly op?: string
+  /** What a flow may do with it, by the check that the save of one makes: `start` from it, call it in a `step`. */
+  readonly flow: readonly string[]
   /** Of an action: the field it changes, and what to. */
   readonly sets?: string
   readonly to?: string
@@ -66,6 +68,7 @@ type Read<T> = T | 'failed' | undefined
 const isObject = (value: unknown): value is Readonly<Record<string, unknown>> => typeof value === 'object' && value !== null && !Array.isArray(value)
 const listOf = (value: unknown, name: string): readonly Readonly<Record<string, unknown>>[] => (isObject(value) && Array.isArray(value[name]) ? value[name].filter(isObject) : [])
 const text = (value: unknown): string => (typeof value === 'string' ? value : '')
+const textsIn = (value: unknown): readonly string[] => (Array.isArray(value) ? value.filter((one) => typeof one === 'string') : [])
 /** An entry of the forms of the catalogue, which is one of `_fields` (docs/hypermedia.md section 5); one with no name and no type is none. */
 const fieldsIn = (row: unknown): readonly FieldDoc[] => (isObject(row) && Array.isArray(row['fields']) ? (row['fields'] as unknown[]) : []).filter((value): value is FieldDoc => isObject(value) && typeof value['name'] === 'string' && typeof value['type'] === 'string')
 
@@ -79,7 +82,8 @@ function operationOf(row: Readonly<Record<string, unknown>>): Operation {
     path: text(row['path']),
     ...(text(row['op']) === '' ? {} : { op: text(row['op']) }),
     fields: fieldsIn(row),
-    takes: Array.isArray(row['input']) ? row['input'].filter((name) => typeof name === 'string') : [],
+    takes: textsIn(row['input']),
+    flow: textsIn(row['flow']),
     ...(comment === '' ? {} : { comment }),
     ...(sets === '' ? {} : { sets }),
     ...(to === '' ? {} : { to }),
@@ -124,19 +128,25 @@ const askedOnce = <T>(queryOf: (name: string) => string, read: (page: unknown) =
     const put = (name: string, page: Read<T>) => {
       store.set(new Map(store.get()).set(name, page))
     }
+    const load = (name: string) => {
+      put(name, undefined)
+      void hm
+        .json(`/catalogue.json?${queryOf(name)}`)
+        .then((page) => {
+          put(name, page.ok ? read(page.data) : 'failed')
+        })
+        .catch(() => {
+          put(name, 'failed')
+        })
+    }
     return {
       ...store,
       ask(name: string) {
-        if (store.get().has(name)) return
-        put(name, undefined)
-        void hm
-          .json(`/catalogue.json?${queryOf(name)}`)
-          .then((page) => {
-            put(name, page.ok ? read(page.data) : 'failed')
-          })
-          .catch(() => {
-            put(name, 'failed')
-          })
+        if (!store.get().has(name)) load(name)
+      },
+      /** What could not be read is asked for once more, by a press and never by itself. */
+      again() {
+        for (const [name, page] of store.get()) if (page === 'failed') load(name)
       },
     }
   })
@@ -157,7 +167,6 @@ export interface Readable {
   readonly also: Readonly<Record<string, readonly string[]>>
   readonly refused: Readonly<Record<string, readonly string[]>>
 }
-const textsIn = (value: unknown): readonly string[] => (Array.isArray(value) ? value.filter((one) => typeof one === 'string') : [])
 const byPlace = (value: unknown): Readonly<Record<string, readonly string[]>> => (isObject(value) ? Object.fromEntries(Object.entries(value).map(([place, texts]) => [place, textsIn(texts)])) : {})
 export const readablesOf = (page: unknown): readonly Readable[] =>
   listOf(page, 'names').map((row) => ({ name: text(row['name']), kind: text(row['kind']), places: textsIn(row['places']), ...(Array.isArray(row['enum']) ? { among: textsIn(row['enum']) } : {}), empty: row['empty'] === true, cmps: textsIn(row['cmps']), also: byPlace(row['also']), refused: byPlace(row['refused']) }))
@@ -174,6 +183,12 @@ function usePage<T>(pagesFor: ReturnType<typeof askedOnce<T>>, name: string | un
 
 /** Every resource and operation of the service, with no form; undefined until it is there. With `wanted` false it is not asked for. */
 export const useCatalogue = (wanted = true): Read<Catalogue> => usePage(pagesOf, wanted ? '' : undefined)
+
+/** Asks once more for the pages of the resources and the operations that could not be read. */
+export function useAskAgain(): () => void {
+  const pages = pagesOf(useHypermedia())
+  return () => { pages.again() }
+}
 
 /** What the lines of the rule of a resource may read; undefined until it is there, and for a table that rules none. */
 export const useReadables = (resource: string | undefined): Read<readonly Readable[]> => usePage(readablesFor, resource)

@@ -127,8 +127,21 @@ export function KeyHelp() {
   )
 }
 
-/** A new record. `title` is what the menu calls its list, and `one` a record of it. */
-export function New({ plural, title, one, within }: { plural: string; title: string; one: string; within?: Within }) {
+export interface NewProps {
+  /** What the menu calls its list. */
+  readonly title: string
+  readonly plural: string
+  /** What a record of it is called. */
+  readonly one: string
+  readonly within?: Within
+  /** What stands in a field at first, beside what the application proposes. */
+  readonly begins?: Readonly<Record<string, string>>
+  /** The fields that this page does not ask for: a new record can have nothing there. */
+  readonly without?: readonly string[]
+}
+
+/** A new record. */
+export function New({ plural, title, one, within, begins, without = [] }: NewProps) {
   const draft = draftName(within, `/${plural}/new`)
   const [round, setRound] = useState(0)
   const loaded = useLoad<Listing>(`/${plural}?limit=1`, readList) // the document of the list says what a new record takes; its rows are not asked for
@@ -136,7 +149,8 @@ export function New({ plural, title, one, within }: { plural: string; title: str
   const runner = runnerOf(hm)
   const prefix = use(PrefixContext)
   if (loaded.state !== 'ready') return <Waiting loaded={loaded} draft={draft} level={levelOf(within)} list={{ path: `/${plural}`, title }} />
-  const { fields, controls } = loaded.data
+  const { controls } = loaded.data
+  const fields = loaded.data.fields.filter(({ name }) => !without.includes(name))
   /** What the application calls the making of one. */
   const words = saidOf(hm).get(`/${plural}`)?.create
   const create = controls['create']
@@ -157,7 +171,7 @@ export function New({ plural, title, one, within }: { plural: string; title: str
         operation="create"
         fields={fields}
         groups={saidOf(hm).get(`/${plural}`)?.groups}
-        begins={saidOf(hm).get(`/${plural}`)?.begins}
+        begins={begins ?? saidOf(hm).get(`/${plural}`)?.begins}
         control={create}
         word={words?.button ?? t('form.create')}
         {...(within === undefined ? { another: t('form.another') } : {})}

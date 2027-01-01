@@ -424,6 +424,7 @@ function Comes(props: { table: unknown; value: unknown; scale: number; isSum: bo
   const { value, scale, resource } = props
   const { tried, sides, asks, looked, outcome, now, retry } = useNumber(props)
   const which = useRef<HTMLDivElement>(null)
+  const verdict = useRef<HTMLDivElement>(null)
   const tables = useMemo(() => sides.map(({ table }) => table), [sides])
   const terms = useTerms(resource, tables)
   if (tried === undefined) return <output className="text-muted-foreground @4xl:px-4">{t('list.loading')}</output>
@@ -437,11 +438,11 @@ function Comes(props: { table: unknown; value: unknown; scale: number; isSum: bo
     <Actors ids={[who(tried.said.who), who(tried.me)]}>
       <Under
         verdict={
-          <Verdict title={t('count.for')}>
+          <Verdict title={t('count.for')} ref={verdict}>
             {value === undefined ? <p>{t('box.nothing-to-ask')}</p> : number !== undefined ? <p data-number className="text-lg leading-snug font-semibold tabular-nums">{numberText(inDigits(number, scale))}</p> : now.is === 'changed' ? (
               <div>
                 <output>{t('count.changed')}</output>
-                <Button type="button" variant="outline" size="sm" onClick={retry}>{t('problem.again')}</Button>
+                <Button type="button" variant="outline" size="sm" onClick={() => { verdict.current?.focus(); retry() }}>{t('problem.again')}</Button>
               </div>
             ) : isUntold ? <p className="font-semibold">{t('count.unknown')}</p> : isHidden ? <p>{t(code === 'not_shown' ? 'count.hidden' : 'count.hidden-list')}</p> : outcome?.state === 'refused' && side !== undefined ? (
               <NoAnswer side={side} said={tried.said} resource={resource} fields={tried.fields} terms={terms} problem={outcome.problem} onMake={() => { makeUp(tried.say, which) }} />
