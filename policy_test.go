@@ -6172,7 +6172,8 @@ func (Sachet) Actions() []Action {
 }
 
 // A trial of any operation that a resource has says what the request says when it is made: of a file, whose routes are asked about as a get, a create or an update; of a
-// step without a state; and of an operation that only reads.
+// step without a state; and of an operation that only reads. The file may be one that the rule hides, on every record or on some, or there may be none; and the record may be
+// deleted, or hidden from Bob, who tries the rule in force by himself too and is then told no more than that it is not there, or that nothing can be said.
 // Law: Trial.trial_is_the_write
 func TestATrialOfEachOperationSaysWhatTheRequestSays(t *testing.T) {
 	t.Parallel()
@@ -6194,39 +6195,71 @@ func TestATrialOfEachOperationSaysWhatTheRequestSays(t *testing.T) {
 	same := func(name, resource, path, id string, o model.Operation, new, body string, hdr ...string) (effect any) {
 		t.Helper()
 		ask := fmt.Sprintf(`{"action":%q,"facts":{"$actor.id":%q,"$actor.owner":false}`, o.Name, bob)
-		if o.Name != "create" {
+		switch {
+		case o.Body == model.BodyFile: // (any record will do)
+			ask += `,"record":{"size":1}`
+		case o.Name != "create":
 			ask += fmt.Sprintf(`,"record_id":%q`, id)
 		}
 		if new != "" {
 			ask += `,"new":` + new
 		}
-		code, b := f.do(boo, "POST", "/decisions/"+rules[resource]+"/evaluate", ask+"}")
-		var said map[string]any
-		if err := json.Unmarshal([]byte(b), &said); err != nil || code != 200 {
-			t.Errorf("%s, a trial of %s: %d %s", name, o.Name, code, b)
+		try := func(who, ask string) (code int, said map[string]any) {
+			code, b := f.do(who, "POST", "/decisions/"+rules[resource]+"/evaluate", ask+"}")
+			if err := json.Unmarshal([]byte(b), &said); err != nil {
+				t.Errorf("%s, a trial of %s: %d %s", name, o.Name, code, b)
+			}
+			return code, said
+		}
+		status, said := try(boo, ask)
+		if status == 404 { // (the record is deleted)
+			said["effect"] = "deny"
+		} else if status != 200 {
+			t.Errorf("%s, a trial of %s: %d %v", name, o.Name, status, said)
 			return nil
 		}
-		code, b = f.do(bob+".person", o.Method, path+strings.Replace(o.Path, "{id}", id, 1), body, hdr...)
+		status, own := 422, map[string]any(nil)
+		if resource == "sachet" && o.Body != model.BodyFile {
+			facts, _, _ := strings.Cut(ask, `,"facts":`)
+			_, rest, _ := strings.Cut(ask, `"$actor.owner":false}`)
+			status, own = try(bob+".person", facts+rest)
+		}
+		code, b := f.do(bob+".person", o.Method, path+strings.Replace(o.Path, "{id}", id, 1), body, hdr...)
 		want := map[bool]string{true: "allow", false: "deny"}[code/100 == 2]
-		if code/100 != 2 && code != 403 && code != 404 || said["effect"] != want || (want == "allow") != (said["row"] == "bob") {
+		if code/100 != 2 && code != 403 && code != 404 || said["effect"] != want || (want == "allow") != strings.HasPrefix(fmt.Sprint(said["row"]), "bob") {
 			t.Errorf("%s, %s: the trial says %v, and the request %d %s", name, o.Name, said, code, b)
+		}
+		if strings.HasPrefix(name, "the paper of the small ones, {size:50 empty:true") && o.Result == model.ResultFile { // he is not shown the paper of every record: that this one has none is not told
+			want = "allow"
+		}
+		if status == 200 && own["effect"] != want || status != 200 && status != 404 && status != 422 {
+			t.Errorf("%s, %s: the trial of his own says %d %v, and the request %d %s", name, o.Name, status, own, code, b)
 		}
 		return said["effect"]
 	}
 	all := model.Catalogue(a.peers["sachet"])
 	he := `{"field":"$actor.id","eq":"` + bob + `"}`
-	whens := map[string]string{"nothing": "", "everything": he, "the small ones": `{"all":[` + he + `,{"field":"size","lte":100}]}`}
-	for _, o := range all {
-		whens["only "+o.Name] = `{"all":[` + he + `,{"field":"$request.action","eq":"` + o.Name + `"}]}`
+	const owners = `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`
+	small := `{"all":[` + he + `,{"field":"size","lte":100}]}`
+	lets := func(key, when, more string) string {
+		return `,{"key":"` + key + `","when":` + when + `,"then":{"effect":"allow"` + more + `}}`
 	}
+	noPaper := lets("bob", he, `,"fields":["size","note","state"]`)
+	tables := map[string]string{"nothing": "", "everything": lets("bob", he, ""), "the small ones": lets("bob", small, ""), "all but the paper": noPaper, "the paper of the small ones": noPaper + lets("bob-small", small, "")}
+	for _, o := range all {
+		tables["only "+o.Name] = lets("bob", `{"all":[`+he+`,{"field":"$request.action","eq":"`+o.Name+`"}]}`, "")
+	}
+	activate(t, a, boo, decision{}, "["+owners+lets("bob", `{"all":[`+he+`,{"field":"$request.action","eq":"evaluate"}]}`, "")+"]")
 	passed := map[string]int{}
-	for name, when := range whens {
-		rows := `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`
-		if when != "" {
-			rows += `,{"key":"bob","when":` + when + `,"then":{"effect":"allow"}}`
-		}
-		activate(t, a, boo, Sachet{}, "["+rows+"]")
-		for _, size := range []int{50, 500} {
+	for name, rows := range tables {
+		table := tableOf("[" + owners + rows + "]")
+		table["outputs"] = append(table["outputs"].([]any), map[string]any{"name": "fields", "type": "list"})
+		activateTable(t, a, boo, Sachet{}, table)
+		for _, one := range []struct {
+			size           int
+			empty, deleted bool
+		}{{size: 50}, {size: 500}, {size: 50, empty: true}, {size: 50, deleted: true}} {
+			size := one.size
 			for _, o := range all {
 				if o.Name == "list" {
 					continue
@@ -6236,8 +6269,8 @@ func TestATrialOfEachOperationSaysWhatTheRequestSays(t *testing.T) {
 				if err := json.Unmarshal([]byte(b), &file); err != nil || code != 201 {
 					t.Fatalf("upload: %d %s", code, b)
 				}
-				id, version, whole := f.make(boo, "/sachets", fmt.Sprintf(`{"size":%d,"paper":%q}`, size, file.ID)), 1, fmt.Sprintf(`{"size":%d,"note":"n"}`, size)
-				if o.Needs == model.StateDeleted {
+				id, version, whole := f.make(boo, "/sachets", strings.Replace(fmt.Sprintf(`{"size":%d,"paper":%q}`, size, file.ID), map[bool]string{true: `,"paper":"` + file.ID + `"`}[one.empty], "", 1)), 1, fmt.Sprintf(`{"size":%d,"note":"n"}`, size)
+				if o.Needs == model.StateDeleted || one.deleted {
 					if code, b := f.do(boo, "DELETE", "/sachets/"+id, "", "If-Match", `"1"`); code != 204 {
 						t.Fatalf("delete: %d %s", code, b)
 					}
@@ -6260,7 +6293,7 @@ func TestATrialOfEachOperationSaysWhatTheRequestSays(t *testing.T) {
 				case model.BodyFile:
 					body, hdr = png, []string{"Content-Type", "image/png"}
 				}
-				if same(fmt.Sprintf("%s, a sachet of %d", name, size), "sachet", "/sachets", id, o, new, body, hdr...) == "allow" {
+				if same(fmt.Sprintf("%s, %+v", name, one), "sachet", "/sachets", id, o, new, body, hdr...) == "allow" {
 					passed[o.Name]++
 				}
 			}

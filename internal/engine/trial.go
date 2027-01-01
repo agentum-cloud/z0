@@ -22,11 +22,11 @@ func try(ctx context.Context, tx model.Tx, r model.Resource, t model.Trial) (out
 	ctx, _ = FromOutside(model.WithScopeNotes(withoutChain(ctx), nil))
 	ctx = model.WithActor(ctx, t.By)
 	r.Judge, r.Waits, r.Only, r.Confirms = t.Judge, t.Waits, nil, nil
-	upload := false
+	upload, file := false, ""                // file: the field of the file that a download or an open gives
 	for _, row := range model.Catalogue(r) { // the routes of a file have a name of their own, and the rule is asked of what they do with the record
 		if row.Field != "" && row.Name == t.Action {
 			if upload = row.Body == model.BodyFile; !upload {
-				t.Op, t.Action = row.Op, ""
+				t.Op, t.Action, file = row.Op, "", row.Field
 			}
 		}
 	}
@@ -60,8 +60,10 @@ func try(ctx context.Context, tx model.Tx, r model.Resource, t model.Trial) (out
 	rd := &reader{tx: tx, peers: r.Peers, memo: newMemo()} // nothing is written while it is asked
 	req, by := request(ctx, r, t.Op), model.StampOf(ctx)
 	req.Old, req.Action = old, t.Action
-	as := ctx   // the write; ctx stays that of a get, which is no part of it
-	if upload { // it is asked of no record: old is what the caller looks at, and says no more than what a get of it shows
+	as := ctx // the write; ctx stays that of a get, which is no part of it
+
+	// an upload is asked of no record: old is what the caller looks at, and says no more than what a get of it shows
+	if upload {
 		if req, err = mayOne(ctx, rd, r, model.OpCreate, model.OpUpdate); err != nil {
 			ref, refused := errors.AsType[*model.Refusal](err)
 			if !refused {
@@ -128,6 +130,10 @@ func try(ctx context.Context, tx model.Tx, r model.Resource, t model.Trial) (out
 		seen = rec
 	}
 	out.Hidden, out.Shown, err = getHides(ctx, tx, r, seen)
+	// a file that the get leaves out is not found, nor is one that a record is known to be without (a field that the caller is not shown is not in old: nothing is said of it)
+	if stored, told := old[file]; out.Refusal == nil && file != "" && (out.Hidden[file] || told && stored == nil) {
+		out.Refusal = &model.Refusal{Resource: r.Name}
+	}
 	return out, err
 }
 

@@ -838,6 +838,12 @@ func (e *evaluation) record() (model.Record, error) {
 		return nil, model.ErrNotFound
 	}
 	e.found = model.Record{}
+	rec = maps.Clone(rec)
+	for _, f := range e.p.res.FileFields() { // a file that it has not got is absent: where the caller is shown the field, that is said
+		if _, has := rec[f.Name]; !has {
+			rec[f.Name] = nil
+		}
+	}
 	for name, v := range rec {
 		no := name == model.WritersField
 		if !no && name != "id" {

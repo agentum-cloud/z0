@@ -254,7 +254,9 @@ Bob, who is no owner, approves an invoice of 150, by a rule that is not saved ye
 | The record, as it is before the request | `record_id` for a stored one, or `record` for one that you make up; a `create` has neither |
 | The request | `action` (every operation but `list`, and the actions of the resource), `new` (its body), `facts` (who makes it); of a value table `inputs` and `facts` |
 
-**The answer** is what the rows say of the real request, judged by the code that judges it. So `download_<field>` and `open_<field>` are judged as a `get`, and `upload_<field>` as a `create` or an `update` of a record that is not known yet:
+**The answer** is what the rows say of the real request, judged by the code that judges it. So `download_<field>` and `open_<field>` are judged as a `get`, and are a `deny` too where that get leaves the file out of `fields` or you are shown that the record has none.
+Where you are not shown the file, nothing tells you that there is none: the answer may be `allow` and the real one 404.
+An `upload_<field>` is judged as a `create` or an `update` of a record that is not known yet, so any record will do, or one that you make up:
 
 | Member | |
 |---|---|
