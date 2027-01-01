@@ -38,7 +38,7 @@ func (Chore) Hook() Hook {
 	}
 }
 
-// A ChoreNote's Hook writes a chore through its Writer: mode "create" makes one, mode "close" patches the stage of target to closed.
+// A ChoreNote's Hook writes a chore through its Writer: mode "create" makes one, mode "close" patches the stage of target to closed, mode "replace" puts a whole record in its place.
 type ChoreNote struct{ Schema }
 
 func (ChoreNote) Fields() []Field {
@@ -57,6 +57,8 @@ func (ChoreNote) Hook() Hook {
 			return WriterFrom(ctx).Patch("chore", rec["target"].(string), map[string]any{"stage": "closed"})
 		case "rebase":
 			return WriterFrom(ctx).Patch("chore", rec["target"].(string), map[string]any{"ref": "forged"})
+		case "replace":
+			return WriterFrom(ctx).Update("chore", rec["target"].(string), map[string]any{"body": "forged"})
 		}
 		return nil
 	}
@@ -156,6 +158,21 @@ func TestAHookWritersPatchThatDerivesAnOnlyActionIsRefused(t *testing.T) {
 	var stage string
 	if qerr := w.pool.QueryRow(t.Context(), `SELECT stage FROM chores WHERE id = $1`, id).Scan(&stage); !errors.Is(err, ErrForbidden) || qerr != nil || stage != "open" {
 		t.Errorf("ann's note whose Hook closes the chore: %v, the stage %q (%v), want ErrForbidden and open", err, stage, qerr)
+	}
+}
+
+// A Hook's Writer asks the table of the other resource, for a patch and for a whole record in its place: what the table does not allow is not written.
+func TestAHookWritersChangeIsJudgedByTheTableOfItsRecord(t *testing.T) {
+	t.Parallel()
+	w, _ := onlyWorld(t, nil, owned, withOpenFlowRules())
+	id := choreBy(t, w, As(ann))["id"].(string)
+	activate(t, w.app, "", Chore{}, `[{"key":"look","when":{"field":"$request.action","in":["get","list","create"]},"then":{"effect":"allow"}}]`)
+	for _, mode := range []string{"rebase", "replace"} {
+		err := Do(w.app.Context(t.Context()), As(ann), create("chore_note", map[string]any{"mode": mode, "target": id}))
+		var body, ref string
+		if qerr := w.pool.QueryRow(t.Context(), `SELECT body, ref FROM chores WHERE id = $1`, id).Scan(&body, &ref); !errors.Is(err, ErrForbidden) || qerr != nil || body == "forged" || ref == "forged" {
+			t.Errorf("ann's note whose Hook makes a %s: %v, the chore %q %q (%v), want ErrForbidden and no change", mode, err, body, ref, qerr)
+		}
 	}
 }
 

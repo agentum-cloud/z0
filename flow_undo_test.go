@@ -582,8 +582,12 @@ func TestCompensateWithMoreThanAPageOfRows(t *testing.T) {
 		if n := w.stepCount(run); n != 201 {
 			t.Errorf("the run has %d rows, want 201", n)
 		}
-		if got := calls(); len(got) != 101 {
-			t.Errorf("%d undo calls, want 101 (99, and the first refused twice)", len(got))
+		keys := map[string]bool{} // a slow delivery is sent again under its key, and is no second undo
+		for _, c := range calls() {
+			keys[c.key] = true
+		}
+		if len(keys) != 101 {
+			t.Errorf("%d undos asked for, want 101 (99, and the first refused twice)", len(keys))
 		}
 		if left := w.refunds(); len(left) != 1 {
 			t.Errorf("%d refunds are left, want the paid one only", len(left))
