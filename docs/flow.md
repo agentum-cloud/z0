@@ -12,6 +12,19 @@ person; a run can be paused, resumed, retried, terminated and compensated, and a
 
 **The flow engine needs PostgreSQL**, as every app of z0 does: it relies on SERIALIZABLE for the writes that decide by reading across rows (every write of a run and of a step, which go through the API), a row lock inside them, READ COMMITTED for the outbox rows, and the outbox.
 
+## Set up a wait on the page
+
+In **Flows**, make a flow and start a new version. Choose **Build a flow with a wait**.
+For the [invoice with a cancel action](by-hand.md#4-let-a-workflow-do-the-waiting), choose Invoice, wait for Approved for 72 hours, then choose Cancel.
+**Try with a record** reads a sample you can see. It sends no action. The flow will read with its own permissions.
+
+Give the flow account permission to read the status and request cancellation. To keep invoices above 1,000 open,
+use a deny line on that account's cancel request when `$old.amount` exceeds 1,000. That checks the amount at the write,
+even if it changed during the wait. You can pick that line as a normal outcome. The action still has to accept the record's current state.
+
+**Use these steps** fills the definition. Create the version and follow its permission report to the wait or action.
+**Put in force** is a separate choice. A version with other steps keeps its original definition.
+
 ## The seven resources
 
 | Resource | What it is |

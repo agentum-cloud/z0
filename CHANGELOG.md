@@ -6,6 +6,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Added
 
+- On a new flow version, [build a wait and an action on timeout](docs/flow.md#set-up-a-wait-on-the-page), try a record and follow the permission report to either step. The SDK reads and writes this pair with `inspectTimedCall` and `timedCallDefinition`.
 - A rule counts and adds up on its page. "Count or add up…" in the box of the conditions, and "What it counts" under the lines, say of which list, how many or the sum of a number, whose, and only which of them, and show the number for somebody and a record. Whose is never chosen for you.
   A number that a line reads is not taken away, and one that is changed says which lines change with it. What the box cannot say is read, and its numbers are changed by a press, those of a formula too.
 - A rule compares who wrote a record with one id: `eq` and `ne` of `created_by` or `updated_by` and an edge or `id`, either way round, in a row and in the `where` of an aggregate or a list ([docs/policy-reference.md](docs/policy-reference.md#who-wrote-a-record-beside-a-list-of-people)). It was refused `kind_mismatch`.
@@ -19,6 +20,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Fixed
 
+- The preview of a count or sum confirms a number inferred from separate reads. If the records changed and the number no longer matches, the page offers to try again.
 - z0 UI: a step that is given a number, in one line with a delete, opens the record before it has that number. Nobody could see it, so nobody could ask for the yes.
 
 ## v0.15.0 - 2027-01-01
