@@ -350,29 +350,60 @@ describe('a line', () => {
     expect(isKept()).toBe(false)
   })
 
-  it('that is new and asks for nobody by name says that they do nothing yet, and not that it is for nobody', async () => {
-    show(world(), EDIT)
+  const ask = () => screen.findByRole('dialog', { name: 'Add a line' })
+  const soFar = (box: HTMLElement) => within(box).getByRole('region', { name: 'What it says so far' }).textContent
+  const tick = (box: HTMLElement, name: string | RegExp) => { fireEvent.click(within(box).getByRole('radio', { name })) }
+  const on = (box: HTMLElement, name: string) => { fireEvent.click(within(box).getByRole('button', { name })) }
+  async function pick(box: HTMLElement, label: string, name: string) {
+    fireEvent.keyDown(within(box).getByRole('combobox', { name: label }), { key: 'ArrowDown' })
+    fireEvent.click(await screen.findByRole('option', { name }))
+  }
+
+  it('is made from questions, with a sentence of its own words that grows: somebody, a step, up to an amount, and the record they have to see', async () => {
+    const service = world()
+    show(service, EDIT)
     await choose('Bob approves')
-    await press('A new line')
-    const open = await screen.findByRole('dialog', { name: 'When “New line” counts' })
-    fireEvent.click(within(open).getByRole('button', { name: /^Take away/ }))
-    fireEvent.click(within(open).getByRole('button', { name: 'Put it in the line' }))
-    const line = await screen.findByRole('region', { name: 'New line' })
-    await waitFor(() => { expect(line.textContent).toContain('Nothing yet: this line is not finished') })
-    expect(line.textContent).not.toContain('Nobody yet')
+    await press('Add a line')
+    const box = await ask()
+    expect(soFar(box)).toBe('Allowed whenIt is still to be said who it is for. It is still to be said what they do.')
+    tick(box, 'Somebody, by name')
+    await pick(box, 'The value', 'Kim')
+    await waitFor(() => { expect(soFar(box)).toContain('The one who asks is Kim'.slice(4)) })
+    on(box, 'Approve')
+    // the step is not of what they wrote themselves, in person, and the record is opened with it: a line beside it, for nobody can be told who wrote one that is only opened
+    await waitFor(() => { expect(soFar(box)).toContain('Kim, in person and not through an AI, asks to approve an invoice that they did not make') })
+    expect(soFar(box)).toContain('Kim, in person and not through an AI, asks to read an invoice')
+    expect(within(box).getByRole('button', { name: 'Not what they made themselves' }).getAttribute('aria-pressed')).toBe('true')
+    fireEvent.change(within(box).getByRole('textbox', { name: 'Amount up to' }), { target: { value: 'much' } })
+    on(box, 'Put the 2 lines in the rule')
+    expect(await within(box).findByText('A number above cannot be read. Change it, or empty it.')).toBeTruthy()
+    fireEvent.change(within(box).getByRole('textbox', { name: 'Amount up to' }), { target: { value: '100' } })
+    fireEvent.change(within(box).getByRole('textbox', { name: 'What this line is called' }), { target: { value: 'Kim approves' } })
+    await waitFor(() => { expect(soFar(box)).toContain('that they did not make, whose amount is 100 or less') })
+    // it is there again after the page was loaded anew
+    show(service, EDIT)
+    const again = await ask()
+    await waitFor(() => { expect(soFar(again)).toContain('Kim, in person') })
+    on(again, 'Put the 2 lines in the rule')
+    const line = await screen.findByRole('region', { name: 'Kim approves' })
+    expect(line.textContent).not.toContain('finds no line')
+    const [step, sees] = rowsNow().slice(-2)
+    const kim = [{ field: '$request.kind', eq: 'person' }, { field: '$actor.id', eq: KIM }]
+    expect(step).toMatchObject({ title: 'Kim approves', when: { all: [{ field: '$request.action', eq: 'approve' }, ...kim, { field: 'created_by', ne: { ref: '$actor.id' } }, amount('lte', 100)] }, then: { effect: 'allow' } })
+    expect(sees).toMatchObject({ title: 'To see it', when: { all: [asks('get', 'list'), ...kim, amount('lte', 100)] }, then: { effect: 'allow' } })
+    await press('Undo')
+    await waitFor(() => { expect(main()).toContain('Nothing changed yet') })
   })
 
-  it('that is new is for nobody: its box asks who it is for, and nothing is saved or checked before it is finished', async () => {
+  it('whose answers may wait is not finished, says what is open, and is neither saved, checked nor tried', async () => {
     const evaluate = { evaluate: { method: 'POST', href: `/decisions/${RULE}/evaluate`, type: 'application/json' } }
     const service = world({ rules: [rule(RULE, FIRST, { _controls: evaluate }), rule(OTHER, OF_OTHER, { resource: 'user', name: 'user' })] })
     show(service, EDIT)
     await choose('Bob approves')
-    await press('A new line')
-    const open = await screen.findByRole('dialog', { name: 'When “New line” counts' })
-    expect(within(open).getByRole<HTMLSelectElement>('combobox', { name: 'What is compared' }).value).toBe('$actor.id')
-    fireEvent.click(within(open).getByRole('button', { name: 'Leave it' }))
+    await press('Add a line')
+    on(await ask(), 'Put it in the rule')
     let line = await screen.findByRole('region', { name: 'New line' })
-    expect(line.textContent).toContain('Nobody yet: this line is not finished')
+    expect(line.textContent).toContain('Nothing yet: this line is not finished')
     expect(line.textContent).toContain('Choose what they do.')
     expect(line.textContent).not.toContain('everybody')
     expect(line.textContent).not.toMatch(/line.[a-z]{6}(?=What)/i)
@@ -381,11 +412,12 @@ describe('a line', () => {
     expect(document.getElementById(save.getAttribute('aria-describedby') ?? '')?.textContent).toContain('“New line” is not finished, so nothing can be saved')
     fireEvent.click(save)
     await press('Check')
-    expect(await screen.findByText('It is still to be said who it is for and what they do.')).toBeTruthy()
+    const open = 'It is still to be said who it is for. It is still to be said what they do.'
+    expect(await screen.findByText(open)).toBeTruthy()
     expect([...service.posts(), ...service.asked.filter(({ path }) => path === '/batch')]).toEqual([])
     // and it is not tried: the page of the trial says why, and asks nothing
     fireEvent.click(await screen.findByRole('link', { name: 'Try it as…' }))
-    expect(await screen.findByText('It is still to be said who it is for and what they do.')).toBeTruthy()
+    expect(await screen.findByText(open)).toBeTruthy()
     expect(document.body.textContent).toContain('“New line”: It is still')
     expect(service.asked.filter(({ path }) => path.endsWith('/evaluate'))).toEqual([])
     fireEvent.click(await screen.findByRole('link', { name: 'Back' }))
@@ -403,7 +435,61 @@ describe('a line', () => {
     await press('Save as a new version')
     await waitFor(() => { expect(service.posts()).toHaveLength(1) })
     const [sent] = service.posts() as { table: { rows: Json[] } }[]
-    expect(sent?.table.rows.at(-1)).toMatchObject({ title: 'New line', when: { all: [{ field: '$request.action', in: ['get'] }, { field: '$actor.id', eq: KIM }] }, then: { effect: 'allow' } })
+    expect(sent?.table.rows.at(-1)).toMatchObject({ title: 'New line', when: { all: [asks('get'), { field: '$actor.id', eq: KIM }] }, then: { effect: 'allow' } })
+  })
+
+  it('whose records are said in the box opens it, and is not of all of them when the box is left', async () => {
+    show(world(), EDIT)
+    await choose('Bob approves')
+    await press('Add a line')
+    const box = await ask()
+    tick(box, 'The owners of the app')
+    on(box, 'Create')
+    tick(box, 'Others: I say it in the box')
+    await waitFor(() => { expect(soFar(box)).toContain('It is still to be said which records it is about.') })
+    on(box, 'Put it in the rule')
+    const open = await screen.findByRole('dialog', { name: 'When “New line” counts' })
+    expect(within(open).getByText('Choose what is compared.')).toBeTruthy()
+    fireEvent.click(within(open).getByRole('button', { name: 'Leave it' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() }) // (nothing was said in it, so nothing is asked)
+    const line = await screen.findByRole('region', { name: 'New line' })
+    expect(line.textContent).toContain('This line is not finished')
+    expect(within(line).getByRole('button', { name: 'Change: Which records: still to be said' })).toBeTruthy()
+    expect((await button('Save as a new version')).getAttribute('aria-disabled')).toBe('true')
+  })
+
+  it('asks before its answers go, and a refusal is never narrowed for the sake of its sentence', async () => {
+    show(world(), EDIT)
+    await choose('Bob approves')
+    await press('Add a line')
+    const box = await ask()
+    tick(box, 'Everybody who signs in')
+    on(box, 'Approve')
+    await waitFor(() => { expect(soFar(box)).toContain('that they did not make') })
+    tick(box, 'They may not')
+    // no record is left out of it, and nobody is kept from seeing one
+    await waitFor(() => { expect(soFar(box)).toBe('Refused whenSomebody asks to approve an invoice'.replace('S', 's')) })
+    expect(within(box).queryByRole('button', { name: 'In person alone' })).toBeNull()
+    expect(within(box).getByRole('radio', { name: 'Everybody, an owner too' })).toBeTruthy()
+    fireEvent.keyDown(box, { key: 'Escape' })
+    const question = await screen.findByRole('alertdialog')
+    await waitFor(() => { expect(within(question).getByRole('button', { name: 'Leave it' }).getAttribute('aria-disabled')).toBe('false') })
+    fireEvent.click(within(question).getByRole('button', { name: 'Leave it' }))
+    await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() })
+    expect(isKept()).toBe(false)
+  })
+
+  it('that lets somebody take a step on what no line lets them see says so, and lets them see it too', async () => {
+    const step = { field: '$old.status', eq: 'draft' }
+    show(world({ table: permission([row('bobs', 'allow', { all: [asks('approve'), { field: '$actor.id', eq: BOB }, step, amount('lte', 100)] }), row('few', 'allow', { all: [asks('get', 'list'), { field: '$actor.id', eq: BOB }, amount('lte', 50)] }), row('kims', 'allow', { all: [asks('approve'), { field: '$actor.id', eq: KIM }, amount('lte', 40)] }), row('kim-sees', 'allow', { all: [asks('get'), { field: '$actor.id', in: [BOB, KIM] }, { field: '$request.kind', in: ['person', 'agent'] }, amount('lte', 40)] })]) }), EDIT)
+    expect((await choose('Kims')).textContent).not.toContain('finds no line')
+    const line = await choose('Bobs')
+    expect(line.textContent).toContain('This page finds no line that lets them see every invoice that they may approve by this one.')
+    await press('Let them see it too')
+    const sees = await screen.findByRole('region', { name: 'To see it' })
+    expect(sees.textContent).toContain('Bob asks to read an invoice whose status is Draft and whose amount is 100 or less')
+    expect(rowsNow()[1]?.['when']).toEqual({ all: [asks('get', 'list'), { field: '$actor.id', eq: BOB }, { field: 'status', eq: 'draft' }, amount('lte', 100)] })
+    expect((await choose('Bobs')).textContent).not.toContain('finds no line')
   })
 
   it('that says nobody any more is for everybody who signs in, and says so', async () => {

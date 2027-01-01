@@ -3,7 +3,7 @@
 
 // A rule as a person reads it (logic/words.ts): one sentence for each row, with what the inputs it counts are under it; and the difference between two
 // versions of it, which is what is asked before one takes the place of the other.
-import { Ban, Check, Footprints, ListChecks } from 'lucide-react'
+import { Ban, Check, Footprints, ListChecks, UserCheck } from 'lucide-react'
 import { Fragment, type ReactNode, createElement, use, useMemo, useSyncExternalStore } from 'react'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
@@ -16,7 +16,7 @@ import { useFlowTerms } from '../logic/flow-read'
 import { look } from '../logic/looks'
 import { type TableChange, changeOf, idsOfChange, idsOfTable, isRenamed, notesOfChange, once, pairOf, pairOfRest } from '../logic/rule'
 import { type Pair, type Shown, isVague, shownOf } from '../logic/shown'
-import { type IdPart, type Note, type Part, type Phrase, type RowWords, type TableWords, type Terms, isNeutral, plain, tableWords } from '../logic/words'
+import { type IdPart, type Note, type Part, type Phrase, type RowWords, type TableWords, type Terms, HEADS, headOf, isNeutral, plain, tableWords } from '../logic/words'
 import { Actors, Id, Named } from './actor'
 import { useComing } from './coming'
 import { Exactly } from './exact'
@@ -134,7 +134,9 @@ export const Notes = ({ of }: { of: readonly Note[] }) =>
     </p>
   ))
 
-export const ICONS = { deny: Ban, allow: Check, gives: ListChecks, step: Footprints }
+export const ICONS = { deny: Ban, yes: UserCheck, allow: Check, gives: ListChecks, step: Footprints }
+/** The colour of each: what refuses, what waits for others, and the rest. */
+export const TONES = { deny: 'text-destructive', yes: 'text-warning', allow: 'text-success', gives: 'text-success', step: 'text-success' }
 
 /** The place of a row on the page of its rule, for the address of a refusal. */
 export const rowId = (key: string): string => `row-${key}`
@@ -166,17 +168,17 @@ export const Called = ({ row, children }: { row: RowWords; children?: ReactNode 
   </>
 )
 
-function Rows({ rows, effect, notes }: { rows: readonly RowWords[]; effect: RowWords['effect']; notes: ReadonlyMap<string, readonly Note[]> }) {
-  const some = rows.filter((row) => row.effect === effect)
-  const Icon = ICONS[effect]
+function Rows({ rows, head, notes }: { rows: readonly RowWords[]; head: (typeof HEADS)[number]; notes: ReadonlyMap<string, readonly Note[]> }) {
+  const some = rows.filter((row) => headOf(row) === head)
+  const Icon = ICONS[head]
   const here = useSyncExternalStore(onHash, hashNow)
   if (some.length === 0) return null
   return (
     <Card>
       <CardHeader>
         <CardTitle className="flex items-center gap-2">
-          <Icon aria-hidden="true" className={effect === 'deny' ? 'size-4 text-destructive' : 'size-4 text-success'} />
-          <h2>{t(`rule.${effect}`)}</h2>
+          <Icon aria-hidden="true" className={cn('size-4', TONES[head])} />
+          <h2>{t(`rule.${head}`)}</h2>
         </CardTitle>
       </CardHeader>
       <CardContent>
@@ -210,12 +212,11 @@ const Otherwise = () => (
   </p>
 )
 
-const EFFECTS = ['deny', 'allow', 'gives'] as const
 const SIDES = ['before', 'after'] as const
 
 function Whole({ words }: { words: TableWords }) {
   // each input is said once, under the first line of the page that calls it by its name
-  const drawn = EFFECTS.flatMap((effect) => words.rows.filter((row) => row.effect === effect))
+  const drawn = HEADS.flatMap((head) => words.rows.filter((row) => headOf(row) === head))
   const said = once(drawn.map(({ notes }) => notes))
   const notes = new Map(drawn.map((row, i) => [row.key, said[i] ?? NONE]))
   return (
@@ -225,8 +226,8 @@ function Whole({ words }: { words: TableWords }) {
           <Sentence of={words.pick} />
         </p>
       )}
-      {EFFECTS.map((effect) => (
-        <Rows key={effect} rows={words.rows} effect={effect} notes={notes} />
+      {HEADS.map((head) => (
+        <Rows key={head} rows={words.rows} head={head} notes={notes} />
       ))}
       {words.rest.map((one) => (
         <p key={plain(one)} className="text-sm">
@@ -296,15 +297,16 @@ export const headingOf = (of: Difference | undefined): string => {
 
 /** One side of a row that is another: as it is now, or as it would be. It says whether the row refuses or allows, which its words do not. */
 function Side({ of, row, when, notes, place, renamed }: { of: Difference['of']; row: RowWords | undefined; when: 'now' | 'after'; notes: readonly Note[]; place?: string | undefined; /** The line has another title, which is said on each side. */ renamed: boolean }) {
-  const Icon = row === undefined ? undefined : ICONS[row.effect]
+  const head = row === undefined ? undefined : headOf(row)
+  const Icon = head === undefined ? undefined : ICONS[head]
   return (
     <div data-side={when} className={cn('flex min-w-0 flex-col gap-1 border-l-3 pl-3', when === 'now' ? 'border-warning' : 'border-success')}>
       <p className="flex flex-wrap items-center gap-x-1.5 text-xs text-muted-foreground">
         <span>{t(when === 'now' ? 'rule.now' : 'rule.after')}</span>
-        {of === 'rule' && row !== undefined && Icon !== undefined && (
+        {of === 'rule' && head !== undefined && Icon !== undefined && (
           <span className="flex items-center gap-1 font-medium text-foreground">
-            <Icon aria-hidden="true" className={row.effect === 'deny' ? 'size-3 text-destructive' : 'size-3 text-success'} />
-            {t(`rule.${row.effect}`)}
+            <Icon aria-hidden="true" className={cn('size-3', TONES[head])} />
+            {t(`rule.${head}`)}
           </span>
         )}
       </p>

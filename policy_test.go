@@ -6247,6 +6247,9 @@ func TestATrialOfEachOperationSaysWhatTheRequestSays(t *testing.T) {
 	noPaper := lets("bob", he, `,"fields":["size","note","state"]`)
 	tables := map[string]string{"nothing": "", "everything": lets("bob", he, ""), "the small ones": lets("bob", small, ""), "all but the paper": noPaper, "the paper of the small ones": noPaper + lets("bob-small", small, "")}
 	for _, o := range all {
+		if o.Field != "" { // (no row names an operation of a file: the get, the create and the update let it through)
+			continue
+		}
 		tables["only "+o.Name] = lets("bob", `{"all":[`+he+`,{"field":"$request.action","eq":"`+o.Name+`"}]}`, "")
 	}
 	activate(t, a, boo, decision{}, "["+owners+lets("bob", `{"all":[`+he+`,{"field":"$request.action","eq":"evaluate"}]}`, "")+"]")

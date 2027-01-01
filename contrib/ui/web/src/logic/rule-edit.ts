@@ -8,7 +8,7 @@ import { t } from '../i18n'
 import { type FieldProblem, canonicalJson, parseJson } from '../sdk'
 import { numberText } from './fields'
 import { type Held, decimalOf, faultOf, read, slotOf, valuesOf } from './form'
-import { NEUTRAL, OPPOSITE, type Phrase, type RowWords, type Spot, type TableWords, inputsIn, inputsOf, isObject, rowsIn, shape } from './words'
+import { NEUTRAL, OPPOSITE, type Phrase, type RowWords, type Spot, type TableWords, cites, inputsIn, inputsOf, isObject, rowsIn, shape } from './words'
 
 const stepsOf = (at: string): readonly string[] => at.split('/').slice(1).map((step) => step.replaceAll('~1', '/').replaceAll('~0', '~'))
 
@@ -201,7 +201,7 @@ export interface LineParts {
   readonly elsewhere: boolean
   readonly conditions: readonly string[]
 }
-const ACTION = '$request.action'
+export const ACTION = '$request.action'
 export function partsOfLine(table: unknown, i: number): LineParts {
   const when = literalAt(table, `${rowAt(i)}/when`)
   const root = groupIn(when)
@@ -257,18 +257,20 @@ export function settled(table: unknown, before: unknown, i: number): unknown {
   return root?.how === 'all' && root.of.length === 1 && groupIn(was)?.how !== 'all' ? putAt(left, at, root.of[0]) : left
 }
 
-/** Whether a line says who it is for, by itself or by what it counts. One that does not is for everybody who signs in. */
+/** Whether a condition says something of whoever asks, by itself or by what it counts. */
+export const isOfCaller = (table: unknown, node: unknown): boolean => /"\$actor\.|"\$request\.(?!(?:action|at)")/.test(JSON.stringify([node, inputsOf(inputsIn(table), node).map((name) => inputsIn(table).get(name))]))
+/** Whether a line says who it is for, by itself or by what it counts. One that does not is for everybody who signs in. (Whose yes it waits for says nothing of that.) */
 export function saysWho(table: unknown, i: number): boolean {
-  const inputs = inputsIn(table)
   // (where any of several is enough, each of them has to)
   const says = (node: unknown): boolean => {
     const [word, of] = onlyIn(node) ?? []
     if (Array.isArray(of) && (word === 'all' || word === 'any')) return word === 'all' ? of.some(says) : of.every(says)
-    return word === 'not' && onlyIn(of) !== undefined ? says(oppositeOf(of)) : isOfCaller(node)
+    return word === 'not' && onlyIn(of) !== undefined ? says(oppositeOf(of)) : isOfCaller(table, node)
   }
-  const isOfCaller = (node: unknown) => /"\$actor\.|"\$request\.(?!(?:action|at)")/.test(JSON.stringify([node, inputsOf(inputs, node).map((name) => inputs.get(name))]))
-  return partsOfLine(table, i).conditions.some((at) => says(literalAt(table, at)))
+  return ofLine(table, i).some(says)
 }
+/** The conditions of a line but the one that waits for the yes of others. */
+export const ofLine = (table: unknown, i: number): readonly unknown[] => partsOfLine(table, i).conditions.map((at) => literalAt(table, at)).filter((node) => !cites(inputsIn(table), node))
 
 // ---- The line itself
 
@@ -315,22 +317,36 @@ export function copyLine(table: unknown, i: number, title: string): { readonly t
   return { key, table: insertAt(table, '/rows', i + 1, { ...(again(literalAt(table, rowAt(i))) as object), key, title }) }
 }
 
-/** The table with one more line, the last. It allows nothing: who it is for and what they do is still to be said, and it is not saved before. */
-export function newLine(table: unknown, title: string): { readonly table: unknown; readonly key: string } {
+/** The table with one more line, behind the `i`th or the last, and its key. */
+export function addLine(table: unknown, line: { readonly title: string; readonly when: unknown; readonly then: object }, i = rowsIn(table).length - 1): { readonly table: unknown; readonly key: string } {
   const key = newKey(table)
-  return { key, table: insertAt(table, '/rows', rowsIn(table).length, { key, title, when: { all: [{ field: ACTION, in: [] }, { field: '$actor.id', eq: UNSAID }] }, then: { effect: 'allow' } }) }
+  return { key, table: insertAt(table, '/rows', i + 1, { key, ...(again(line) as object) }) }
 }
-/** A line of which something is still to be said: who it is for, what they do, or both. */
+/** The name of an input with this value, and the table that has it: the one that is there, or one more, by the first of the names that is free. */
+export function withInput(table: unknown, value: unknown, [first = 'value', ...more]: readonly string[]): readonly [table: unknown, name: string] {
+  const inputs = inputsIn(table)
+  const there = [...inputs].find(([, one]) => sameTable(one, value))
+  if (there !== undefined) return [table, there[0]]
+  const free = (name: string, n = 2): string => (inputs.has(`${name}_${String(n)}`) ? free(name, n + 1) : `${name}_${String(n)}`)
+  const name = [first, ...more].find((one) => !inputs.has(one)) ?? free(first)
+  return [insertAt(table, '/inputs', listAt(table, '/inputs').length, { name, value }), name]
+}
+
+/** What of a condition is still to be said: who asks, which records, or something else of it; undefined for one that is whole. */
+export const openIn = (node: unknown): 'who' | 'which' | 'rest' | undefined => (!isUnsaid(node) ? undefined : isBlank(node) ? 'which' : isObject(node) && node['field'] === '$actor.id' ? 'who' : 'rest')
+/** A line of which something is still to be said: who it is for, what they do, with which records. */
 export interface Unfinished {
   readonly key: string
-  readonly needs: 'who' | 'does' | 'both'
+  readonly needs: readonly ('who' | 'does' | 'which' | 'rest')[]
 }
 export const unfinishedIn = (table: unknown): readonly Unfinished[] =>
   rowsIn(table).flatMap((row, i) => {
     const { acts, conditions } = partsOfLine(table, i)
-    const [who, does] = [conditions.some((at) => isUnsaid(literalAt(table, at))), acts?.names.length === 0]
-    return who || does ? [{ key: String(row['key']), needs: who && does ? 'both' : who ? 'who' : 'does' }] : []
+    const open = new Set(conditions.map((at) => openIn(literalAt(table, at))))
+    const needs = (['who', 'does', 'which', 'rest'] as const).filter((one) => (one === 'does' ? acts?.names.length === 0 : open.has(one)))
+    return needs.length === 0 ? [] : [{ key: String(row['key']), needs }]
   })
+export const stillToSay = ({ needs }: Unfinished): string => needs.map((one) => t(`line.needs-${one}`)).join(' ')
 
 /** How deep a condition nests: 0 for a comparison. */
 const levels = (node: unknown): number => {

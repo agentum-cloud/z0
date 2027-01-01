@@ -529,6 +529,30 @@ func TestRuleCatalogueMatchesSaves(t *testing.T) {
 	}
 }
 
+// A request about a file is judged as the get, the create or the update that it is, so a row that named it would never count: none is offered, and a save says which name is meant.
+func TestTheOperationsOfAFileAreNoActionsOfARow(t *testing.T) {
+	t.Parallel()
+	cat := AppOf([]model.Resource{{Name: "deed", Plural: "deeds", Fields: []model.Field{{Name: "scan", Type: model.File, Optional: true}}, Actions: []model.Action{{Name: "open_up"}}}})
+	deed := cat.Resources["deed"]
+	offered := ruleNames(cat, deed)
+	action := offered[slices.IndexFunc(offered, func(n ruleName) bool { return n.Name == "$request.action" })]
+	for name, as := range map[string]string{"upload_scan": "create or update", "download_scan": "get", "open_scan": "get"} {
+		if deed.FileOps()[name] == nil || slices.Contains(action.Enum, name) {
+			t.Errorf("%s is offered: %v", name, action.Enum)
+		}
+		_, err := saved(CheckDecisionTable(cat, "deed", oneRow(allow, `{"field":"$request.action","in":["get","`+name+`"]}`)))
+		if err == nil || !strings.Contains(err.Error(), "the rules are asked about it as "+as+", name that") {
+			t.Errorf("%s: %v", name, err)
+		}
+		if name != "upload_scan" && !slices.Contains(deed.EvaluateVocab(), name) {
+			t.Errorf("%s is tried no more", name)
+		}
+	}
+	if !slices.Contains(action.Enum, "open_up") {
+		t.Errorf("an action of the application is not offered: %v", action.Enum)
+	}
+}
+
 // The rows of a Private resource read who asks and no record, so nothing of a record is listed; and each name that is, a save of its table takes.
 func TestThePageOfAPrivateResourceListsNoRecord(t *testing.T) {
 	t.Parallel()

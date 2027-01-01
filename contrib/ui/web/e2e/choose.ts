@@ -7,7 +7,7 @@ import { AxeBuilder } from '@axe-core/playwright'
 import type { Page } from '@playwright/test'
 import { call, expect, geometry } from './page'
 
-type Who = 'lan' | 'lan-ai' | 'lan-other' | 'bob' | 'cara' | 'dave'
+export type Who = 'lan' | 'lan-ai' | 'lan-other' | 'bob' | 'bob-ai' | 'cara' | 'cara-ai' | 'dave'
 export async function go(page: Page, who: Who, path: string): Promise<void> {
   await page.goto(`/login?as=${who}&return=${encodeURIComponent(`/app${path}`)}`)
 }
@@ -59,7 +59,7 @@ export async function readIt(page: Page): Promise<string> {
  * Puts the version on the page in force; the first one of a resource opens it, with a page that is loaded anew. With the keyboard: the button stands where "Next: read the
  * rule" stood, and a click there within 300 ms is the second one of a double click, which the page passes over.
  */
-export async function putInForce(page: Page): Promise<void> {
+export async function putInForce(page: Page, /** Of a resource of the application's own, whose list the page then leads to. */ isOwn = true): Promise<void> {
   const asks = main(page).getByRole('button', { name: 'Put in force…' })
   await expect(asks).toBeEnabled() // (a key does not wait, as a click does, for what is said before the button)
   await asks.press('Enter')
@@ -68,7 +68,7 @@ export async function putInForce(page: Page): Promise<void> {
   await expect(page.getByRole('alertdialog')).not.toContainText('What the page has no words for') // of a rule that the page wrote itself
   await yes.click()
   await expect(main(page).getByText('This version is in force.')).toBeVisible()
-  await expect(main(page).getByRole('link', { name: /^Go to / })).toBeVisible() // (which the page has once it is the one that was loaded anew)
+  if (isOwn) await expect(main(page).getByRole('link', { name: /^Go to / })).toBeVisible() // (which the page has once it is the one that was loaded anew)
   await page.waitForLoadState('load')
 }
 

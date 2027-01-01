@@ -46,11 +46,11 @@ function TypedValue({ spot, value, label, onTake }: { spot: Value; value: unknow
   )
 }
 
-function OneValue({ name, spot, value, place, onTake }: { name: Name; spot: Value; value: unknown; place: Place; onTake: (value: unknown) => void }) {
+function OneValue({ name, spot, value, place, people = false, onTake }: { name: Name; spot: Value; value: unknown; place: Place; people?: boolean; onTake: (value: unknown) => void }) {
   const { lists } = use(MeContext)
   const label = t('box.value')
   const text = typeof value === 'string' ? value : ''
-  if (spot.is === 'who') return <WhoPicker value={text} label={label} onChange={onTake} />
+  if (spot.is === 'who') return <WhoPicker value={text} label={label} people={people} onChange={onTake} />
   if (spot.is === 'record') {
     const list = inApp(spot.list ?? '')
     return lists.has(list) ? <RecordPicker list={list} value={text} label={label} onChange={onTake} /> : <p className="text-sm">{t('edit.no-list')}</p>
@@ -65,7 +65,7 @@ function OneValue({ name, spot, value, place, onTake }: { name: Name; spot: Valu
 }
 
 /** Several values: of a closed list all are in sight, and of any other kind they are added one by one. */
-function SomeValues({ name, spot, values, place, onTake }: { name: Name; spot: Value; values: readonly unknown[]; place: Place; onTake: (values: readonly unknown[]) => void }) {
+export function SomeValues({ name, spot, values, place, people = false, onTake }: { name: Name; spot: Value; values: readonly unknown[]; place: Place; /** Of those who act, people alone. */ people?: boolean; onTake: (values: readonly unknown[]) => void }) {
   const [next, setNext] = useState<unknown>(UNSAID)
   const [turn, setTurn] = useState(0)
   const names = useNamed()
@@ -101,7 +101,7 @@ function SomeValues({ name, spot, values, place, onTake }: { name: Name; spot: V
         </ul>
       )}
       <form key={turn} noValidate className="flex min-w-0 items-start gap-2" onSubmit={(event) => { event.preventDefault(); event.stopPropagation(); add(next) }}>
-        <OneValue name={name} spot={spot} value={UNSAID} place={place} onTake={picked ? add : setNext} />
+        <OneValue name={name} spot={spot} value={UNSAID} place={place} people={people} onTake={picked ? add : setNext} />
         {!picked && (
           <Button type="submit" variant="outline">
             <Plus aria-hidden="true" />

@@ -7,7 +7,7 @@ import { INPUTS, type Json, generator } from '../__fixtures__/grammar'
 import { documents } from '../__fixtures__/shipped'
 import { canonicalJson, parseJson } from '../sdk'
 import { numberText, spaced, words } from './fields'
-import { BLANK, addCondition, changedLines, copyCondition, copyLine, foundIn, groupIn, heldOf, insertAt, isTooDeep, isUnsaid, linesAt, literalAt, mayNest, newLine, partsOfLine, piecesIn, putAt, regroupAt, sameTable, saysWho, settled, spotsIn, spotsOf, stillSaid, takeAt, taken, unfinishedIn, withActions, withEffect, withFields, withoutBlanks, wrapAt } from './rule-edit'
+import { BLANK, UNSAID, addCondition, addLine, changedLines, copyCondition, copyLine, foundIn, groupIn, heldOf, insertAt, isTooDeep, isUnsaid, linesAt, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, sameTable, saysWho, settled, spotsIn, spotsOf, stillSaid, takeAt, taken, unfinishedIn, withActions, withEffect, withFields, withInput, withoutBlanks, wrapAt } from './rule-edit'
 import { type Phrase, type Spot, type Terms, placesOf, seconds, duration, tableWords } from './words'
 
 const FIELDS = [{ name: 'status', type: 'string', options: ['draft', 'approved'] }, { name: 'amount', type: 'decimal' }, { name: 'customer_id', type: 'ref', options: { href: '/customers', value: 'id' } }, { name: 'due_at', type: 'time' }, { name: 'day', type: 'date' }, { name: 'text', type: 'string' }, { name: 'open', type: 'bool' }]
@@ -322,15 +322,32 @@ describe('a line', () => {
     expect(literalAt(withEffect(takeAt(denies, '/rows/1'), 0, 'allow', [putAt(some, '/rows/0/key', 'z')]), '/rows/0/then')).toEqual({ effect: 'allow' })
   })
 
-  it('that is new is for nobody, does nothing, and is not finished before both are said', () => {
-    const { table: next, key } = newLine(of, 'New line')
-    expect(unfinishedIn(next)).toEqual([{ key, needs: 'both' }])
+  it('of which something is open is not finished, and says what: who, what they do, which records, and the rest', () => {
+    const line = (...all: readonly unknown[]) => addLine(of, { title: 'New line', when: { all }, then: { effect: 'allow' } })
+    const { table: next, key } = line({ field: '$request.action', in: [] }, { field: '$actor.id', eq: UNSAID })
+    expect(unfinishedIn(next)).toEqual([{ key, needs: ['who', 'does'] }])
     expect(partsOfLine(next, 2)).toMatchObject({ acts: { names: [] }, conditions: ['/rows/2/when/all/1'] })
     const does = withActions(next, 2, ['get'])
-    expect(unfinishedIn(does)).toEqual([{ key, needs: 'who' }])
+    expect(unfinishedIn(does)).toEqual([{ key, needs: ['who'] }])
     expect(unfinishedIn(putAt(does, '/rows/2/when/all/1/eq', ID))).toEqual([])
-    expect(unfinishedIn(putAt(next, '/rows/2/when/all/1/eq', ID))).toEqual([{ key, needs: 'does' }])
+    expect(unfinishedIn(line({ field: '$actor.id', eq: ID }, BLANK, { field: 'amount', lte: UNSAID }).table)[0]?.needs).toEqual(['which', 'rest'])
     expect(saysWho(next, 2)).toBe(true)
+  })
+
+  it('that waits for the yes of others is for everybody where it names nobody, whoever gives that yes', () => {
+    const votes = { name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { not: { field: 'created_by', intersects: { ref: '$request.writers' } } }] } } } }
+    const waits = { any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: 1 }] }
+    const says = (...all: readonly unknown[]) => saysWho(table([{ key: 'a', when: { all: [...all, waits] }, then: { effect: 'deny' } }], [votes]), 0)
+    expect([says({ field: 'amount', gt: 5 }), says({ field: '$actor.id', eq: ID })]).toEqual([false, true])
+  })
+
+  it('reads an input that is there where it has the same value, and else one more under a name that is free', () => {
+    const count = (resource: string) => ({ count: { resource } })
+    const [first, name] = withInput(of, count('a'), ['votes', 'other_votes'])
+    expect(withInput(first, count('a'), ['votes'])).toEqual([first, name])
+    const [second, other] = withInput(first, count('b'), ['votes', 'other_votes'])
+    const [third, more] = withInput(second, count('c'), ['votes', 'other_votes'])
+    expect([name, other, more, withInput(third, count('d'), ['votes', 'other_votes'])[1]]).toEqual(['votes', 'other_votes', 'votes_2', 'votes_3'])
   })
 
   it('says who it is for by whoever asks, by who wrote it and by what it counts, and else it is for everybody', () => {

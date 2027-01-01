@@ -44,6 +44,7 @@ import { useTitle } from '../logic/title'
 import { type Phrase, isNeutral, joined, phrase, rowsIn } from '../logic/words'
 import { type Control, type Doc, type Hypermedia, type WriteMethod, isWrite } from '../sdk'
 import { Results, TableReview } from './expression'
+import { OwnersAlone } from './rule-yes'
 import { Gone } from './Record'
 
 export interface ViewProps {
@@ -634,6 +635,7 @@ function VersionPage({ version: first, of, holder, title, again }: VersionProps)
         )}
         {isOut && said && resource !== undefined && <PeopleLetIn table={member(version, 'table')} resource={resource} />}
         {isOut && resource !== undefined && <PartsApart resource={resource} />}
+        {said && resource !== undefined && <OwnersAlone table={member(version, 'table')} resource={resource} />}
 
         {typeof change === 'string' && <p className="text-sm">{t(`rule.${change}`)}</p>}
         {typeof change === 'object' && active !== undefined && active.id !== id && <Changes {...change} />}

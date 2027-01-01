@@ -3,61 +3,27 @@
 
 // The line of a rule that is chosen where the rule is changed: what it is called, its sentence, and what makes it up, each a choice of its own: whether it allows or
 // refuses, what they do, which fields, and when. What is chosen is put in the table at its place (logic/rule-edit.ts); nothing is kept here.
-import { ChevronRight, Copy, Pencil, Plus, Trash2 } from 'lucide-react'
-import { type ReactNode, useId, useMemo } from 'react'
+import { Copy, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
+import { useId, useMemo } from 'react'
 import { Choices, Several } from '../components/choices'
 import { useNamed } from '../components/actor'
 import { Called, Line, Notes, rowId } from '../components/rule'
 import { ChangingContext } from '../components/rule-value'
 import { Button } from '../components/ui/button'
 import { CardContent, CardHeader, CardTitle } from '../components/ui/card'
-import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../components/ui/collapsible'
 import { Input } from '../components/ui/input'
 import { t } from '../i18n'
 import { cn } from '../lib/cn'
-import type { ResourcePage } from '../logic/catalogue'
-import { type Name, type Never, calledName, isChange, namesRead, neverIn } from '../logic/condition'
+import { type Never, calledName, isChange, namesRead, neverIn } from '../logic/condition'
 import { textOfValue } from '../logic/exact'
+import { alsoSee, unseenIn } from '../logic/rule-also'
 import { textOf, words as wordsOf } from '../logic/fields'
 import type { Warning } from '../logic/rule'
-import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, newLine, partsOfLine, putAt, rowAt, saysWho, spotsOf, stillSaid, takeAt, withActions, withEffect, withFields } from '../logic/rule-edit'
-import { type Place, type RowWords, type Terms, actionWords, besideOf, fieldWord, inputsIn, inputsOf, operand, placeIn, placesOf, plain, rowsIn, sentence } from '../logic/words'
+import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, ofLine, openIn, partsOfLine, putAt, rowAt, saysWho, spotsOf, stillSaid, takeAt, withActions, withEffect, withFields } from '../logic/rule-edit'
+import { type Place, type RowWords, actionWords, besideOf, fieldWord, inputsIn, inputsOf, operand, placeIn, placesOf, plain, rowsIn, sentence } from '../logic/words'
 import { Idle } from './rule'
-
-export function Opens({ label, children }: { label: string; children: ReactNode }) {
-  return (
-    <Collapsible className="flex w-full min-w-0 flex-col items-start gap-2">
-      <CollapsibleTrigger asChild>
-        <Button variant="link" size="sm" className="group/opens px-0 has-[>svg]:px-0">
-          {label}
-          <ChevronRight aria-hidden="true" className="transition-transform group-data-[state=open]/opens:rotate-90" />
-        </Button>
-      </CollapsibleTrigger>
-      <CollapsibleContent className="w-full min-w-0">{children}</CollapsibleContent>
-    </Collapsible>
-  )
-}
-
-/** What changes a line of a permission, and what there is to choose for it. */
-export interface Changes {
-  readonly resource: string
-  readonly terms: Terms
-  readonly page: ResourcePage
-  /** What a line may read; undefined where that could not be read, and then no condition is written. */
-  readonly names: readonly Name[] | undefined
-  /** The tables there were, the last first: a line that is turned back has again what the turn took. */
-  readonly earlier: readonly unknown[]
-  /** The actions that a line may name. */
-  readonly actions: readonly string[]
-  /** Another table; `line` is the one that is chosen then. */
-  readonly onTable: (table: unknown, line?: string) => void
-  /** The line is taken away: its key and its name. */
-  readonly onTake: (table: unknown, key: string, name: string) => void
-  /** One more line, whose box is opened. */
-  readonly onNew: (table: unknown, key: string) => void
-  /** The box of the conditions of a line, by its key, at one of them; with none, a new one is begun. */
-  readonly onBox: (line: string, at: string | undefined) => void
-}
+import { type Changes, Missing, Opens, Part, type PartProps, Small, doing } from './rule-parts'
+import { TheYes } from './rule-yes'
 
 interface ChosenProps {
   row: RowWords
@@ -146,44 +112,25 @@ export function Chosen({ row, table, base, onTitle, idle, changes }: ChosenProps
   )
 }
 
-interface PartProps {
-  changes: Changes
-  table: unknown
-  i: number
-}
-
 const capital = (text: string): string => text.charAt(0).toLocaleUpperCase() + text.slice(1)
 /** An action as a rule says it: "Open", "Approve". */
-const calledAction = (name: string): string => capital(plain(actionWords([name])[0] ?? [wordsOf(name)]))
-
-function Part({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <div className="flex min-w-0 flex-col gap-2 border-t pt-4">
-      <h3 className="font-medium">{title}</h3>
-      {children}
-    </div>
-  )
-}
-const Small = ({ id, children }: { id?: string; children: ReactNode }) => (
-  <p id={id} className="text-xs text-muted-foreground">
-    {children}
-  </p>
-)
+export const calledAction = (name: string): string => capital(plain(actionWords([name])[0] ?? [wordsOf(name)]))
 
 function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
   const { changes: { onTable, onTake }, table, i } = props
   const { conditions } = partsOfLine(table, i)
   const name = row.title ?? row.name
   const isDeep = isTooDeep(table, i)
-  const isNew = isUnsaid(literalAt(table, `${rowAt(i)}/when`))
+  const isOpen = isUnsaid(literalAt(table, `${rowAt(i)}/when`))
   return (
     <>
-      <Does {...props} />
+      {row.waits === true ? <TheYes {...props} /> : <Does {...props} />}
+      {!isOpen && <Unseen {...props} />}
       <Actions {...props} />
       <Fields {...props} />
       <When {...props} line={row.key} conditions={conditions} />
       <div className="flex min-w-0 flex-wrap items-center gap-2 border-t pt-4">
-        {!isDeep && !isNew && (
+        {!isDeep && !isOpen && (
           <Button
             type="button"
             variant="outline"
@@ -199,7 +146,6 @@ function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
             {t('line.copy')}
           </Button>
         )}
-        <NewLine changes={props.changes} table={table} />
         <Button type="button" variant="outline" size="sm" onClick={(event) => { if (event.detail < 2) onTake(takeAt(table, rowAt(i)), row.key, name) }}>
           <Trash2 aria-hidden="true" />
           {t('line.take')}
@@ -209,21 +155,12 @@ function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
   )
 }
 
-/** One more line, which allows nothing until it is said who it is for and what they do. */
-export const NewLine = ({ changes: { onNew }, table }: Pick<PartProps, 'changes' | 'table'>) => (
-  <Button
-    type="button"
-    variant="outline"
-    size="sm"
-    onClick={() => {
-      const line = newLine(table, t('line.new-title'))
-      onNew(line.table, line.key)
-    }}
-  >
-    <Plus aria-hidden="true" />
-    {t('line.new')}
-  </Button>
-)
+/** That no line is found which lets whoever may take a step see the record of it. */
+function Unseen({ changes: { actions, terms, resource, onTable }, table, i }: PartProps) {
+  const does = unseenIn(table, i, actions.includes('get'))
+  if (does.length === 0) return null
+  return <Missing says={t('line.unseen', { one: terms.oneOf(resource), action: doing(does) })} makes={t('line.see-too')} icon={Eye} onPress={() => { const more = alsoSee(table, i, actions); onTable(more.table, rowId(more.key)) }} />
+}
 
 /** Whether one of the actions of a line changes a record: what is read of it is then meant as it is and as it will be. */
 export const isOfChange = (table: unknown, i: number, actions: readonly string[]): boolean => (partsOfLine(table, i).acts?.names ?? actions).some(isChange)
@@ -232,7 +169,7 @@ export const isOfChange = (table: unknown, i: number, actions: readonly string[]
 export function Everybody({ table, i }: { table: unknown; i: number }) {
   if (saysWho(table, i)) return null
   const deny = literalAt(table, `${rowAt(i)}/then/effect`) === 'deny'
-  const isAlways = partsOfLine(table, i).conditions.length === 0
+  const isAlways = ofLine(table, i).length === 0
   const everybody = t(deny ? 'line.everybody-deny' : literalAt(table, `${rowAt(i)}/anonymous`) === true ? 'line.everybody-too' : 'line.everybody')
   return <p className="font-medium">{isAlways ? t('line.always', { who: everybody }) : `${capital(everybody)}.`}</p>
 }
@@ -313,7 +250,7 @@ function Actions({ changes: { actions, names, page, onTable, terms, resource }, 
 /** The operations that every resource has, in the order in which a person thinks of them. */
 const OPERATIONS = ['get', 'list', 'create', 'patch', 'update', 'delete', 'restore', 'erase']
 const placeOf = (name: string): number => (OPERATIONS.indexOf(name) + OPERATIONS.length + 1) % (OPERATIONS.length + 1)
-const inOrder = (names: readonly string[]): readonly string[] => names.toSorted((a, b) => placeOf(a) - placeOf(b))
+export const inOrder = (names: readonly string[]): readonly string[] => names.toSorted((a, b) => placeOf(a) - placeOf(b))
 /** (no action has this name: theirs have no space) */
 const ANY = 'any thing'
 
@@ -368,8 +305,9 @@ function When({ changes: { resource, terms, names, page, actions, onTable, onBox
         <ul aria-label={t('line.when')} className="flex flex-col gap-2">
           {conditions.map((at) => {
             const node = literalAt(table, at)
-            const isOpen = isUnsaid(node)
-            const of = isOpen ? [t('line.nobody')] : sentence(place, node)
+            const open = openIn(node)
+            const isOpen = open !== undefined
+            const of = isOpen ? [t(`line.open-${open}`)] : sentence(place, node)
             const said = plain(of, (id) => called(id).text)
             return (
               <li key={at} className="flex min-w-0 flex-col gap-2 rounded-md border px-3 py-2">

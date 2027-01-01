@@ -244,9 +244,10 @@ describe('a rule', () => {
     const votes = { name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }] } } } }
     const lacks = (key: string, pct: number, n: number) => deny(key, { all: [asks('approve'), { field: 'discount_pct', gt: pct }, { field: '$input.votes', lt: n }] })
     open(`/decisions/${RULE}`, { rule: rule(), versions: [version(SECOND, NOW, { ...tableOf(lacks('over-20', 20, 2), lacks('over-10', 10, 1), reads), inputs: [votes] }, { warnings: [{ field: '/rows/0/when', detail: 'null_unguarded: look' }] })] })
-    const refused = await part('Refused when')
-    expect(refused.textContent).toContain('is above 20, with fewer than 2 votes')
-    expect(refused.textContent).toContain('is above 10, with fewer than 1 vote')
+    const waits = await part('Needs somebody’s yes when')
+    expect(waits.textContent).toContain('is above 20, until it has 2 votes')
+    expect(waits.textContent).toContain('is above 10, until it has 1 vote')
+    expect(screen.queryByText('Refused when')).toBeNull()
     expect(main().split('votes: approvals by people who did not ask for it')).toHaveLength(2)
     expect(main()).toContain('It works as it is written, and nothing has to be done. For the next version there is a note.')
     expect(main()).not.toContain('null_unguarded')

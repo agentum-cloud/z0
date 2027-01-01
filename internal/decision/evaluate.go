@@ -291,7 +291,8 @@ func (e *evaluation) shape() error {
 	if !known {
 		return e.undetermined(defaultRow, "")
 	}
-	may := slices.DeleteFunc(actions(res), func(a string) bool { return a == string(model.OpList) }) // (what a list shows is the get's to say)
+	may := slices.Sorted(slices.Values(slices.AppendSeq(actions(res), maps.Keys(res.FileOps()))))
+	may = slices.DeleteFunc(may, func(a string) bool { return a == string(model.OpList) }) // (what a list shows is the get's to say)
 	switch {
 	case b.Inputs != nil:
 		return bad("the inputs of a permission table are computed: %s", bodyHow)

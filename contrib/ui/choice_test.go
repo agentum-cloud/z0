@@ -1020,20 +1020,22 @@ func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
 	}
 	s := newShop(t, "offered")
 	s.choose("invoice", `{"name":"owners"}`) // (or nobody could be told what a count of the invoices says)
+	s.choose("member", `{"name":"owners"}`)
+	s.want(201, shopOwner, "POST", "/members", `{"account_id":"`+s.ids["bob"]+`","position":"helper"}`, 0) // (the one person of the list)
 	srv := httptest.NewServer(s.app)
 	defer srv.Close()
 	cmd := exec.CommandContext(t.Context(), "pnpm", "exec", "vitest", "run", "e2e/offered.test.ts")
 	cmd.Dir = "web"
-	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL, "Z0_E2E_TOKEN="+shopOwner, "Z0_E2E_TRIED=invoice")
+	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL, "Z0_E2E_TOKEN="+shopOwner, "Z0_E2E_TRIED=invoice", "Z0_E2E_BOB="+s.ids["bob"])
 	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
 	if err := cmd.Run(); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// TestALineIsChangedInABrowser: the owner changes the lines of a rule and their conditions by the keyboard, and those whom she lets in may then what the page said
-// (web/e2e/lines.spec.ts, Playwright). It is run as [TestARuleIsChosenInABrowser] is; Z0_WEB_E2E may be a part of the title of its tests, and with
-// Z0_UI_PICTURES=<folder> it leaves a picture of a line and of its box there on the way.
+// TestALineIsChangedInABrowser: the owner changes the lines of a rule and their conditions by the keyboard, makes one from questions and has a step wait for somebody's yes, and
+// those whom she lets in may then what the page said (web/e2e/lines.spec.ts and questions.spec.ts, Playwright, each in a shop of its own). It is run as [TestARuleIsChosenInABrowser]
+// is; Z0_WEB_E2E may be a part of the title of its tests, and with Z0_UI_PICTURES=<folder> it leaves a picture of what is open there on the way.
 //
 //testhygiene:serial newShop sets Z0_OWNER
 func TestALineIsChangedInABrowser(t *testing.T) {
@@ -1041,22 +1043,25 @@ func TestALineIsChangedInABrowser(t *testing.T) {
 	if only == "" {
 		t.Skip("the browser tests run under bin/check --web-e2e")
 	}
-	project := "lines"
-	if os.Getenv("Z0_WEB_BROWSER") == "webkit" {
-		project = "lines-webkit"
-	}
-	args := []string{"exec", "playwright", "test", "--project=" + project}
-	if only != "1" {
-		args = append(args, "--grep", only)
-	}
-	srv := httptest.NewTLSServer(newShop(t, "offered").app)
-	defer srv.Close()
-	cmd := exec.CommandContext(t.Context(), "pnpm", args...)
-	cmd.Dir = "web"
-	cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL)
-	cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("the browser tests: %v", err)
+	for _, project := range []string{"lines", "questions"} {
+		t.Run(project, func(t *testing.T) {
+			if os.Getenv("Z0_WEB_BROWSER") == "webkit" {
+				project += "-webkit"
+			}
+			args := []string{"exec", "playwright", "test", "--project=" + project}
+			if only != "1" {
+				args = append(args, "--pass-with-no-tests", "--grep", only)
+			}
+			srv := httptest.NewTLSServer(newShop(t, "offered").app)
+			defer srv.Close()
+			cmd := exec.CommandContext(t.Context(), "pnpm", args...)
+			cmd.Dir = "web"
+			cmd.Env = append(os.Environ(), "Z0_E2E_URL="+srv.URL)
+			cmd.Stdout, cmd.Stderr = os.Stdout, os.Stderr
+			if err := cmd.Run(); err != nil {
+				t.Fatalf("the browser tests: %v", err)
+			}
+		})
 	}
 }
 

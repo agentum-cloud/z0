@@ -13,7 +13,7 @@ import { type FormNotice, NoticeOfForm, keepsWhatWasTyped } from '../components/
 import { Link } from '../components/link'
 import { Notice } from '../components/notice'
 import { ProblemPanel, ProblemScreen } from '../components/problem'
-import { Bars, Called, DifferenceOf, ICONS, Sentence, hashNow, onHash, rowId, useDifference, useTerms } from '../components/rule'
+import { Bars, Called, DifferenceOf, ICONS, Sentence, TONES, hashNow, onHash, rowId, useDifference, useTerms } from '../components/rule'
 import { type Changing, ChangingContext, type Typing } from '../components/rule-value'
 import { TryIt, mayTry, trialOfRule } from '../components/try-it'
 import { Alert, AlertDescription, AlertTitle } from '../components/ui/alert'
@@ -32,18 +32,21 @@ import { PersonContext, type RuleDraft, keepRuleDraft, ruleDraftOf } from '../lo
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { isTold, member, textOf } from '../logic/fields'
 import { displayProblem, unreachable, useLoad } from '../logic/load'
+import { type Answers, BEGIN } from '../logic/questions'
 import { idsOfTable, warningsOf } from '../logic/rule'
-import { type Found, addCondition, changedLines, foundIn, linesAt, literalAt, partsOfLine, putAt, rowAt, sameTable, settled, unfinishedIn } from '../logic/rule-edit'
+import { type Found, addCondition, changedLines, foundIn, linesAt, literalAt, openIn, partsOfLine, putAt, rowAt, sameTable, settled, stillToSay, unfinishedIn } from '../logic/rule-edit'
 import { type EditRead, RULES, type RuleRead, inForceNow, mayEdit, readEdit, unreadOf } from '../logic/rule-read'
 import { STAYS, type Sent, isAgain, runnerOf } from '../logic/run'
-import { type RowWords, type TableWords, isObject, placesOf, plain, rowsIn, tableWords } from '../logic/words'
+import { HEADS, type RowWords, type TableWords, headOf, isObject, placesOf, plain, rowsIn, tableWords } from '../logic/words'
 import { PrefixContext, navigate, toHref, useLocation } from '../router'
 import { type Control, type Doc, type Problem, type WriteMethod, canonicalJson, isWrite, parseJson } from '../sdk'
 import { type Boxed, ConditionBox } from './condition-box'
 import { useLeave } from './expression'
 import { New } from './record-form'
 import { Loading, Page, Warnings, titleOfVersion } from './rule'
-import { type Changes, ChangingLine, Chosen, NewLine, Opens } from './rule-line'
+import { AddLine } from './rule-ask'
+import { ChangingLine, Chosen } from './rule-line'
+import { AddALine, type Changes, Opens } from './rule-parts'
 
 /** A new version of a rule: the rule that the address names, whose values are changed; with none, the form of a version. */
 export function RuleEdit(of: { plural: string; title: string; one: string }) {
@@ -128,6 +131,13 @@ function boxedIn(draft: RuleDraft | undefined, table: unknown): Boxed | undefine
   }
 }
 
+/** The answers of which a line was being made; undefined where there were none. */
+function askedIn(draft: RuleDraft | undefined): Answers | undefined {
+  if (draft?.asked === undefined) return undefined
+  const held = parseJson(draft.asked)
+  return isObject(held) ? { ...BEGIN, ...held } : undefined
+}
+
 type Checked = { readonly state: 'busy' } | { readonly state: 'good'; readonly version: object } | { readonly state: 'bad'; readonly found: readonly Found[]; readonly rest: readonly string[] } | { readonly state: 'unknown'; readonly problem: Problem }
 
 interface EditorProps {
@@ -155,6 +165,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const [past, setPast] = useState<readonly At[]>([])
   const [typing, setTyping] = useState<Typing | undefined>(kept === undefined ? undefined : draft?.typing)
   const [box, setBox] = useState<Boxed | undefined>(() => (kept === undefined ? undefined : boxedIn(draft, kept.table)))
+  const [answers, setAnswers] = useState<Answers | undefined>(() => (kept === undefined ? undefined : askedIn(draft)))
   const [reason, setReason] = useState(kept === undefined ? '' : (draft?.reason ?? ''))
   /** What is in force as far as this person has been told, and what it is by now when that is another. */
   const [told, setTold] = useState<Doc | undefined>(read.active?.doc)
@@ -170,23 +181,26 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const [gone, setGone] = useState<{ readonly key: string; readonly name: string }>()
   /** What has the focus again when the box of the conditions is closed. */
   const pressed = useRef<Element | null>(null)
+  /** What has the focus when the questions are closed: their button, the line that was made of them, or the box that is opened at it. */
+  const after = useRef<'ask' | 'chosen' | 'box'>('ask')
 
   const base = useMemo(() => startOf(now.from).table, [now.from])
   const dirty = !sameTable(base, now.table)
   /** Something was typed in the box: one that was only opened is no change. */
   const isTyped = typing !== undefined && typing.held !== typing.first
   const boxedAt = box === undefined ? -1 : rowsIn(now.table).findIndex((row) => row['key'] === box.line)
-  const isBoxed = box !== undefined && !sameTable(settled(box.table, now.table, boxedAt), now.table)
-  const holds = dirty || isTyped || isBoxed
+  const isBoxed = box !== undefined && !sameTable(settled(box.table, now.table, boxedAt), settled(now.table, now.table, boxedAt))
+  const isAnswered = answers !== undefined && !sameTable(answers, BEGIN)
+  const holds = dirty || isTyped || isBoxed || isAnswered
   /** Whether the storage of the tab has taken it, which it may refuse. */
   const keptRef = useRef(true)
   const { question, over: overRef } = useLeave(holds, () => keptRef.current)
   const bodyNow = () => ({ decision_id: rule, table: now.table, ...(reason.trim() === '' ? {} : { reason: reason.trim() }) })
-  const [opened] = useState<FormNotice | undefined>(() => (kept === undefined ? undefined : { kind: 'draft', left: [], lost: draft?.sent?.doubt !== true ? undefined : isAgain(draft.sent, create, bodyNow) ? 'safe' : 'look' }))
+  const [opened] = useState<FormNotice | undefined>(() => (kept === undefined || draft?.made === '1' ? undefined : { kind: 'draft', left: [], lost: draft?.sent?.doubt !== true ? undefined : isAgain(draft.sent, create, bodyNow) ? 'safe' : 'look' }))
   const [seen, setSeen] = useState(false)
 
   /** What there is to keep, for a page that goes without a word. */
-  const written = useMemo((): RuleDraft => ({ from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }), ...(isBoxed ? { box: { line: box.line, at: box.at ?? '', table: canonicalJson(box.table) } } : {}) }), [now, other, told, reason, typing, isTyped, box, isBoxed])
+  const written = useMemo((): RuleDraft => ({ from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }), ...(isBoxed ? { box: { line: box.line, at: box.at ?? '', table: canonicalJson(box.table) } } : {}), ...(isAnswered ? { asked: canonicalJson(answers) } : {}) }), [now, other, told, reason, typing, isTyped, box, isBoxed, answers, isAnswered])
   const saved = useRef(false)
   const keep = (draftNow: RuleDraft) => {
     if (saved.current) return
@@ -220,7 +234,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     if (terms === undefined) return undefined
     const all = tableWords(now.table, resource, terms, placesOf(now.table))
     // (a line that is not finished says nothing yet)
-    return unfinished.length === 0 ? all : { ...all, rows: all.rows.map((row) => { const one = unfinished.find(({ key }) => key === row.key); return one === undefined ? row : { ...row, words: [t(one.needs === 'does' ? 'line.nothing-yet' : 'line.nobody-yet')], notes: [] } }) }
+    return unfinished.length === 0 ? all : { ...all, rows: all.rows.map((row) => { const one = unfinished.find(({ key }) => key === row.key); return one === undefined ? row : { ...row, words: [t(one.needs.includes('does') ? 'line.nothing-yet' : one.needs.includes('who') ? 'line.nobody-yet' : 'line.not-yet')], notes: [] } }) }
   }, [now.table, resource, terms, unfinished])
   const changed = useMemo(() => changedLines(base, now.table), [base, now.table])
   const others = useMemo(() => (other === undefined ? [] : [who(textOf(other.rule, 'updated_by'))]), [other])
@@ -259,6 +273,12 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   }
   const changing: Changing = { typing, onType: setTyping, onClaim: (at, by) => { setTyping((one) => (one?.at === at && one.by === undefined ? { ...one, by } : one)) }, literal: (at) => literalAt(now.table, at), onTake: put, lines: (at) => linesAt(now.table, at).map(nameOf) }
 
+  /** To another page of this app; what was changed here is kept in the tab, or asked about. */
+  function leaveFor(to: string) {
+    overRef.current = keptRef.current
+    navigate(toHref(prefix, to) ?? prefix)
+  }
+
   const changes: Changes | undefined =
     resource === undefined || terms === undefined || page === undefined || page === 'failed' || readables === undefined
       ? undefined
@@ -276,19 +296,20 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
           earlier: [...past.map(({ table }) => table).toReversed(), base],
           onTake: (table, key, line) => {
             // (the line that stood behind it is the next, and never the first of all under the same hand)
-            const drawn = EFFECTS.flatMap((effect) => (words?.rows ?? []).filter((row) => row.effect === effect).map((row) => row.key))
+            const drawn = HEADS.flatMap((head) => (words?.rows ?? []).filter((row) => headOf(row) === head).map((row) => row.key))
             const at = drawn.indexOf(key)
             const next = drawn[at + 1] ?? drawn[at - 1]
             go({ ...now, table })
             setGone({ key, name: line })
             if (next !== undefined) window.location.hash = encodeURIComponent(rowId(next))
           },
-          onNew: (table, key) => {
-            go({ ...now, table })
-            window.location.hash = encodeURIComponent(rowId(key))
-            pressed.current = null
-            setBox({ line: key, table, at: partsOfLine(table, rowsIn(table).length - 1).conditions[0] })
+          onAsk: () => {
+            if (saving) return
+            after.current = 'ask'
+            setTyping(undefined)
+            setAnswers(BEGIN)
           },
+          onAway: leaveFor,
           onBox: (line, at) => {
             if (saving) return
             const i = rowsIn(now.table).findIndex((row) => row['key'] === line)
@@ -306,7 +327,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const asking = useRef<unknown>(undefined)
   async function check() {
     if (unfinished.length > 0) {
-      setChecked({ state: 'bad', rest: [], found: unfinished.map(({ key, needs: missing }) => ({ detail: t(`line.needs-${missing}`), line: key })) })
+      setChecked({ state: 'bad', rest: [], found: unfinished.map((one) => ({ detail: stillToSay(one), line: one.key })) })
       return
     }
     setChecked({ state: 'busy' })
@@ -451,6 +472,12 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             <NoticeOfForm notice={saying} name={name} word={t('edit.save')} step={undefined} isNew doc={undefined} shown={[]} labelOf={(one) => one} onStartOver={() => { beginWith(now.from) }} onField={() => undefined} />
           </div>
         )}
+        {draft?.made === '1' && !seen && (
+          <Alert role="note">
+            <CircleAlert aria-hidden="true" />
+            <AlertDescription className="text-foreground">{t('yes.made')}</AlertDescription>
+          </Alert>
+        )}
         {kept !== undefined && !seen && idOf(asked) !== idOf(now.from) && idOf(asked) !== idOf(told) && (
           <Alert role="note">
             <CircleAlert aria-hidden="true" />
@@ -508,6 +535,27 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
               const to = button instanceof HTMLElement && button.isConnected ? button : document.querySelector<HTMLElement>('[data-chosen]')
               to?.focus()
             }}
+          />
+        )}
+        {answers !== undefined && box === undefined && (
+          <AddLine
+            changes={changes}
+            table={now.table}
+            answers={answers}
+            onAnswer={setAnswers}
+            onAdd={({ table, keys }) => {
+              setAnswers(undefined)
+              go({ ...now, table })
+              const [first = ''] = keys
+              window.location.hash = encodeURIComponent(rowId(first))
+              // (what was left for the box is said there at once)
+              const i = rowsIn(table).findIndex((row) => row['key'] === first)
+              const at = partsOfLine(table, i).conditions.find((one) => openIn(literalAt(table, one)) === 'which')
+              after.current = answers.which === 'box' && at !== undefined ? 'box' : 'chosen'
+              if (after.current === 'box') setBox({ line: first, table, at })
+            }}
+            onLeave={() => { setAnswers(undefined) }}
+            onClosed={() => { if (after.current !== 'box') document.querySelector<HTMLElement>(`[data-${after.current}]`)?.focus() }}
           />
         )}
       </Page>
@@ -580,7 +628,6 @@ function WhatIsDifferent(change: { before: unknown; after: unknown; resource: st
 
 // ---- The lines, and the one that is chosen
 
-const EFFECTS = ['deny', 'allow', 'gives'] as const
 /** What a table of values gives where no line fits is chosen as a line is; no line has this address. */
 const OTHERWISE = 'otherwise'
 
@@ -613,7 +660,7 @@ function Lines({ words, table, base, changed, checked, typedAt, onTitle, changes
   const [begun] = useState(() => (typedAt === undefined ? '' : addressOf(table, typedAt)))
   const named = useSyncExternalStore(onHash, hashNow)
   const here = named === '' ? begun : named
-  const drawn = EFFECTS.flatMap((effect) => words.rows.filter((row) => row.effect === effect))
+  const drawn = HEADS.flatMap((head) => words.rows.filter((row) => headOf(row) === head))
   const isLast = here === OTHERWISE && words.otherwise !== undefined
   const chosen = isLast ? undefined : (drawn.find((row) => rowId(row.key) === here) ?? drawn[0])
   const idle = checked?.state === 'good' ? warningsOf(checked.version).find((one) => one.idle !== undefined && one.row === chosen?.key) : undefined
@@ -655,8 +702,9 @@ function Lines({ words, table, base, changed, checked, typedAt, onTitle, changes
               <Sentence of={words.pick} />
             </p>
           )}
-          {EFFECTS.map((effect) => (
-            <Group key={effect} effect={effect} rows={words.rows.filter((row) => row.effect === effect)} chosen={chosen?.key} changed={changed} onAgain={point} />
+          {changes !== undefined && <AddALine changes={changes} />}
+          {HEADS.map((head) => (
+            <Group key={head} head={head} rows={words.rows.filter((row) => headOf(row) === head)} chosen={chosen?.key} changed={changed} onAgain={point} />
           ))}
           {words.otherwise === undefined ? (
             <p className="text-muted-foreground">{t('rule.otherwise')}</p>
@@ -679,7 +727,7 @@ function Lines({ words, table, base, changed, checked, typedAt, onTitle, changes
           <Card className="min-w-0 has-[>section:focus-visible]:ring-2 has-[>section:focus-visible]:ring-ring">
             <section ref={panel} data-chosen tabIndex={-1} aria-label={chosen === undefined ? t(words.otherwise === undefined ? 'edit.lines' : 'rule.rest-default') : (chosen.title ?? chosen.name)} className="outline-none">
               {chosen === undefined ? (
-                <CardContent className="text-sm">{words.otherwise !== undefined ? <ChangingLine of={words.otherwise} /> : <><p className="pb-3">{t('line.none-left')}</p>{changes !== undefined && <NewLine changes={changes} table={table} />}</>}</CardContent>
+                <CardContent className="text-sm">{words.otherwise !== undefined ? <ChangingLine of={words.otherwise} /> : <p>{t('line.none-left')}</p>}</CardContent>
               ) : (
                 <Chosen key={chosen.key} row={chosen} table={table} base={base} onTitle={onTitle} idle={idle} changes={changes} />
               )}
@@ -699,14 +747,14 @@ function isCondition(table: unknown, at: string): boolean {
 
 const LINE = 'flex min-w-0 flex-col gap-1 rounded-md border px-3 py-2 wrap-anywhere hover:bg-accent focus-visible:outline-2 focus-visible:outline-ring aria-[current=true]:border-primary aria-[current=true]:bg-accent'
 
-function Group({ effect, rows, chosen, changed, onAgain }: { effect: (typeof EFFECTS)[number]; rows: readonly RowWords[]; chosen: string | undefined; changed: ReadonlySet<string>; /** The line that is open already is pressed: the address does not change then. */ onAgain: () => void }) {
-  const Icon = ICONS[effect]
+function Group({ head, rows, chosen, changed, onAgain }: { head: (typeof HEADS)[number]; rows: readonly RowWords[]; chosen: string | undefined; changed: ReadonlySet<string>; /** The line that is open already is pressed: the address does not change then. */ onAgain: () => void }) {
+  const Icon = ICONS[head]
   if (rows.length === 0) return null
   return (
     <div className="flex min-w-0 flex-col gap-2">
       <h2 className="flex items-center gap-2 font-semibold">
-        <Icon aria-hidden="true" className={cn('size-4', effect === 'deny' ? 'text-destructive' : 'text-success')} />
-        {t(`rule.${effect}`)}
+        <Icon aria-hidden="true" className={cn('size-4', TONES[head])} />
+        {t(`rule.${head}`)}
       </h2>
       <ul className="flex flex-col gap-2">
         {rows.map((row) => (

@@ -12,6 +12,7 @@ import { type Name, type Other, type Way, atomWith, beginWith, comparedIn, nameT
 import { WHOLE, questionOf, soOf } from '../src/logic/is-it-so'
 import { addCondition, copyCondition, copyLine, isUnsaid, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, takeAt, taken, withActions, withEffect, withFields, withoutBlanks, wrapAt } from '../src/logic/rule-edit'
 import { spaced } from '../src/logic/fields'
+import { type Answers, type Asked, BEGIN, type Does, type Offer, type Who, byState, linesOf, offerOf } from '../src/logic/questions'
 import { type Place, type Terms, placeIn } from '../src/logic/words'
 import { type PermissionAnswer, parseJson } from '../src/sdk'
 
@@ -35,6 +36,8 @@ interface Ruled {
   readonly names: readonly Name[]
   readonly actions: readonly string[]
   readonly place: Place
+  /** The first list that may stand for people. */
+  readonly list: { readonly resource: string; readonly edge: string } | undefined
 }
 /** A text field of each resource, whose values are no ids. */
 const TEXTS = new Map<string, string>()
@@ -60,7 +63,10 @@ async function rulesOf(): Promise<readonly Ruled[]> {
       if (text !== undefined) TEXTS.set(resource, text.name)
       const table = tableOf(resource, [], readsNone(readables) || resource === 'outbox_message')
       const decision = decisions.get(resource) ?? String((await call('POST', '/decisions', { name: `rule-of-${resource}`, resource })).body['id'])
-      return { resource, decision, catalogue, names: namesIn(readables, table, terms), actions: readables.find(({ name }) => name === '$request.action')?.among ?? [], place: placeIn(table, resource, terms) }
+      const lists = ((await got(`/catalogue.json?resource=${resource}&view=templates`))['people'] as { lists: { resource: string; edge: string }[] } | undefined)?.lists ?? []
+      // (the members are a list with somebody in it, where there are any: choice_test.go)
+      const list = lists.find((one) => one.resource === 'member') ?? lists[0]
+      return { resource, decision, catalogue, list, names: namesIn(readables, table, terms), actions: readables.find(({ name }) => name === '$request.action')?.among ?? [], place: placeIn(table, resource, terms) }
     }),
   )
 }
@@ -235,5 +241,145 @@ describe.skipIf(url === '' || tried === undefined)('what “Is it so?” says', 
       }
     }
     expect(Math.min(seen.yes, seen.no, seen.before, seen.after, seen.unknown), JSON.stringify(seen)).toBeGreaterThan(5)
+  })
+})
+
+// ---- A line that is made from questions
+
+const [BOB, CARA, DAVE] = [process.env['Z0_E2E_BOB'] ?? ID, '2a2b3c4d-0000-4000-8000-000000000000', '3a2b3c4d-0000-4000-8000-000000000000']
+const askedOf = ({ resource, names, actions, catalogue, list }: Ruled): Asked => ({ resource, names, actions, steps: catalogue.ruled.steps.map(({ name }) => name).filter((name) => actions.includes(name)), operations: catalogue.operations, unknown: false, lists: list !== undefined })
+const empty = (rows: readonly unknown[] = []): unknown => parseJson(JSON.stringify({ hit: 'PRIORITY', outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows }))
+
+/** Every answer of the five questions beside every other, as far as they are offered together. `few`: of whom and of how they come only some. */
+function everyAnswer(of: Ruled, few: boolean): readonly Answers[] {
+  const asked = askedOf(of)
+  const [step, other] = asked.steps
+  const some = (...names: readonly (string | undefined)[]) => { const all = names.filter((name) => name !== undefined && of.actions.includes(name)) as string[]; return all.length === 0 ? [] : [{ actions: all }] }
+  const does: readonly Partial<Answers>[] = [...some(step), ...some(step).map((one) => ({ ...one, out: ['get', 'list'] })), ...(other === undefined ? [] : some(step, other)), ...some(step, 'patch'), ...some('get', 'list'), ...some('create'), ...some('patch', 'delete'), { anything: true }]
+  const list = of.list === undefined ? undefined : { resource: of.list.resource, edge: of.list.edge, empty: [] }
+  const out: Answers[] = []
+  for (const effect of ['allow', 'deny', 'yes'] as const satisfies readonly Does[]) for (const what of does) for (const who of ['some', 'all', 'maker', 'owners', 'list'] as const satisfies readonly Who[]) {
+    const first: Answers = { ...BEGIN, does: effect, who, people: who === 'some' ? [BOB, ...(what.actions?.length === 2 ? [DAVE] : [])] : [], list, ...what }
+    const offer = offerOf(first, asked)
+    if (!offer.whos.includes(who) || offer.chosen?.length === 0 || (few && who === 'owners')) continue
+    for (const which of ['all', ...(offer.own ? ['own'] : []), ...offer.states.flatMap(({ field, values }) => [[field, values.slice(0, 1)], [field, values]] as const).map(([field, values]) => [byState(field), values] as const)]) for (const alone of offer.kinds && !few ? [true, false] : [undefined]) {
+      const [by, states] = typeof which === 'string' ? [which, []] : which
+      const next: Answers = { ...first, which: by, states, ...(alone === undefined ? {} : { alone }) }
+      for (const own of offerOf(next, asked).notOwn ? [false, true] : [false]) for (const most of offer.number === undefined || offer.number.refused.some((name) => offer.chosen?.includes(name) !== false) ? [''] : ['', '7']) {
+        for (const yes of effect === 'yes' ? [{}, { votes: '2', writer: true }, { ai: true, ...(list === undefined ? {} : { ofList: true, voters: list }) }] : [{}]) out.push({ ...next, own, most, ...yes })
+      }
+    }
+  }
+  return out
+}
+const inTurn = async <T, R>(all: readonly T[], at: number, run: (one: T) => Promise<R>): Promise<readonly R[]> => {
+  const out: R[] = []
+  let next = 0
+  await Promise.all(Array.from({ length: at }, async () => { for (let i = next++; i < all.length; i = next++) out.push(await run(all[i] as T)) }))
+  return out
+}
+
+describe.skipIf(url === '')('a line that is made from the answers of five questions', async () => {
+  const rules = url === '' ? [] : (await rulesOf()).filter(({ names }) => names.some(({ from }) => from === 'record'))
+  it.each(rules.map((one) => [one.resource, one] as const))('is saved for %s whatever is answered, and never as one that opens nothing', { timeout: 120_000 }, async (_, of) => {
+    const all = everyAnswer(of, of.resource !== tried)
+    expect(all.length).toBeGreaterThan(20)
+    const groups = Array.from({ length: Math.ceil(all.length / 25) }, (__, i) => all.slice(i * 25, i * 25 + 25))
+    const faults = await inTurn(groups, 6, async (some) => {
+      const tables = some.map((answers) => linesOf(answers, askedOf(of), empty(), 2).table)
+      const { status, body } = await call('POST', '/batch', { dry_run: true, operations: tables.map((table) => ({ resource: 'decision_versions', op: 'create', body: { decision_id: of.decision, table } })) })
+      if (status !== 200) return [JSON.stringify(body)]
+      return (body['results'] as { record: { warnings?: { code: string }[] } }[]).flatMap(({ record }, i) => (record.warnings?.some(({ code }) => code === 'row_idle') === true ? [`${JSON.stringify(some[i])} opens nothing: ${JSON.stringify(tables[i])}`] : []))
+    })
+    expect(faults.flat().slice(0, 3)).toEqual([])
+  })
+
+  // (the rules of the application, and those of z0 itself: each with its own way of asking for the yes of others)
+  it('leaves every line of a rule that is in force as it is, and the rule with it is saved', { timeout: 120_000 }, async () => {
+    for (const of of rules) {
+      const { active_version_id: id } = await got(`/decisions/${of.decision}`)
+      if (typeof id !== 'string') continue
+      const before = parseJson(JSON.stringify((await got(`/decision_versions/${id}`))['table'])) as Json
+      const { table } = linesOf({ ...BEGIN, who: 'some', people: [BOB], actions: of.actions.slice(0, 1), votes: '2', does: 'yes' }, askedOf(of), linesOf({ ...BEGIN, who: 'some', people: [BOB], actions: of.actions.slice(0, 1) }, askedOf(of), before).table) as { table: Json }
+      const first = (name: string) => (Array.isArray(before[name]) ? (table[name] as unknown[]).slice(0, (before[name] as unknown[]).length) : [])
+      expect([first('rows'), first('inputs')]).toEqual([before['rows'], before['inputs'] ?? []])
+      if (isUnsaid((table['rows'] as Json[]).at(-1)?.['when'])) continue // (nothing of it waits for a yes)
+      const { status, body } = await dryRun(of.decision, table)
+      expect(status, `${of.resource}: ${JSON.stringify(body)}`).toBe(200)
+    }
+  })
+})
+
+/** What a person who reads the answers expects of a request: whether the line that they make speaks of it. */
+interface Asks {
+  readonly who: { readonly id: string; readonly owner: boolean; readonly kind: 'person' | 'agent' | 'service'; readonly via: readonly string[] }
+  readonly action: string
+  readonly record: { readonly created_by: string; readonly status: string; readonly amount: number }
+  readonly writers: readonly string[]
+}
+function speaksOf(answers: Answers, offer: Offer, steps: readonly string[], members: readonly string[], { who, action, record, writers }: Asks): boolean {
+  const isAllow = answers.does === 'allow'
+  const isMaker = action === 'create' || record.created_by === who.id
+  const wrote = writers.includes(who.id) || who.via.some((id) => writers.includes(id))
+  const isStep = steps.includes(action)
+  const mine = isStep && !isAllow ? wrote : isMaker
+  const isThem = { some: answers.people.includes(who.id), all: true, maker: mine, owners: who.owner, list: members.includes(who.id) }[answers.who ?? 'all']
+  const comes = !isAllow || (offer.alone ? who.kind === 'person' : answers.who === 'some' || answers.who === 'owners' || who.kind !== 'service')
+  const isOne = answers.which === 'own' ? mine : !answers.which.startsWith('state:') || answers.states.includes(action === 'create' ? 'new' : record.status)
+  const isApart = !isAllow || !isStep || answers.who === 'maker' || answers.which === 'own' || answers.own || !wrote
+  const fits = answers.most === '' || (isAllow ? record.amount <= Number(answers.most) : record.amount > Number(answers.most))
+  return isThem && comes && (offer.chosen === undefined || offer.chosen.includes(action)) && isOne && isApart && fits
+}
+
+describe.skipIf(url === '' || tried === undefined)('the judge', () => {
+  it('lets in exactly whom the answers name, holds back exactly whom they name, and says that a yes would help', { timeout: 120_000 }, async () => {
+    const of = (await rulesOf()).find(({ resource }) => resource === tried) ?? expect.fail('no such resource')
+    const asked = askedOf(of)
+    const PEOPLE = [BOB, CARA].flatMap((id): Asks['who'][] => [{ id, owner: false, kind: 'person', via: [] }, { id, owner: false, kind: 'agent', via: ['an-ai'] }])
+    const whos: readonly Asks['who'][] = [...PEOPLE, { id: 'lan', owner: true, kind: 'person', via: [] }, { id: 'lan', owner: true, kind: 'agent', via: ['an-ai'] }, { id: 'robot', owner: false, kind: 'service', via: [] }]
+    const seen = { spoken: 0, not: 0 }
+    const ask = async (table: unknown, { who, action, record, writers }: Asks): Promise<PermissionAnswer> => {
+      const facts: Json = { '$actor.id': who.id, '$actor.owner': who.owner, '$actor.via': who.via, '$actor.present': true, '$request.kind': who.kind, '$request.approval_request': null, '$request.writers': writers }
+      const text = JSON.stringify(table)
+      const said = new Set(['$actor.id', ...Object.keys(facts).filter((name) => text.includes(`"${name}"`) && name !== '$actor.present')])
+      const isNew = action === 'create'
+      const sends = isNew ? { new: { customer: 'x', amount: String(record.amount), issued: '2026-12-01' } } : action === 'patch' ? { new: { customer: 'other' } } : {}
+      const kept: Json = { ...record, amount: String(record.amount), customer: 'x', issued: '2026-12-01' }
+      for (let round = 0; round < 4; round++) {
+        const { status, body } = await call('POST', `/decisions/${of.decision}/evaluate`, { table, action, ...sends, ...(isNew ? {} : { record: kept }), facts: Object.fromEntries([...said].map((name) => [name, facts[name]])) })
+        if (status === 200) return body as unknown as PermissionAnswer
+        const errors = (body['errors'] as { code: string; field: string }[] | undefined) ?? expect.fail(JSON.stringify([body, table]))
+        for (const { code, field } of errors) {
+          const name = field.replace('/facts/', '')
+          if (code === 'required') said.add(name)
+          else said.delete(name)
+        }
+      }
+      return expect.fail(`the service asks for what it was told: ${[...said].join(', ')} ${action} ${JSON.stringify(table)}`)
+    }
+    const all = { key: 'all', then: { effect: 'allow' } }
+    const { next, pick } = generator(20261)
+    const cases = everyAnswer(of, false).flatMap((answers) => {
+      const isAllow = answers.does === 'allow'
+      const { table } = linesOf(answers, asked, empty(isAllow ? [] : [all]), 2)
+      const offer = offerOf(answers, asked)
+      return Array.from({ length: isAllow ? 5 : 3 }, () => {
+        const action = pick([...(offer.chosen ?? []), ...(offer.chosen ?? []), ...asked.steps, 'get', 'patch', 'create'].filter((name) => name !== 'list'))
+        const created_by = pick([BOB, CARA])
+        const is: Asks = { who: pick([...whos, ...whos.slice(0, 3), ...whos.slice(0, 1)]), action, record: { created_by, status: pick(['new', 'approved']), amount: pick([7, 7.01, 1]) }, writers: pick([[created_by], [created_by, 'an-ai'], [CARA], [BOB, CARA]]) }
+        return { answers, offer, table, is }
+      })
+    })
+    expect(next(2)).toBeLessThan(2)
+    await inTurn(cases, 8, async ({ answers, offer, table, is }) => {
+      const answer = await ask(table, is)
+      const isSpokenOf = speaksOf(answers, offer, asked.steps, [BOB], is)
+      const why = `${JSON.stringify(answers)}\n${JSON.stringify(is)}\n${JSON.stringify(table)}`
+      expect(answer.effect, why).toBe((answers.does === 'allow') === isSpokenOf ? 'allow' : 'deny')
+      // (a list of whose yes counts is told to nobody, so neither is that a yes would do)
+      if (answers.does === 'yes' && isSpokenOf) expect(answer.approvable === true, why).toBe(!answers.ofList)
+      seen[isSpokenOf ? 'spoken' : 'not']++
+    })
+    expect(Math.min(seen.spoken, seen.not), JSON.stringify(seen)).toBeGreaterThan(300)
   })
 })

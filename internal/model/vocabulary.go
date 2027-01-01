@@ -3,28 +3,49 @@
 
 package model
 
-import "slices"
+import (
+	"maps"
+	"slices"
+)
 
 // The vocabulary of the rules of a resource: the actions a policy row names and the fields a Where accepts, read from the code that
 // checks them, never from a second list.
 
-// ActionVocab are the names a policy row may use for an operation of r: the name of every catalogue row. A Private resource has no operation: its rows name the delete its parents' cascade judges and the erase of retention, and
-// nothing else (no read: none of its records is ever shown).
+// ActionVocab are the names a policy row may use for an operation of r: the name of every catalogue row that the rules are asked about by its name, which those of a file are
+// not ([Resource.FileOps]). A Private resource has no operation: its rows name the delete its parents' cascade judges and the erase of retention, and nothing else (no read: none of
+// its records is ever shown).
 func (r Resource) ActionVocab() []string {
 	if r.Private {
 		return []string{string(OpDelete), string(OpErase)}
 	}
 	var out []string
 	for _, o := range Catalogue(r) {
-		out = append(out, o.Name)
+		if o.Field == "" {
+			out = append(out, o.Name)
+		}
 	}
 	return out
 }
 
-// EvaluateVocab are those of ActionVocab that the permission table in force of r can be asked about, on a stored record: a list, a create, a restore and an
-// erase have none.
+// FileOps are the operations of the File fields of r, each with the names by which the rules are asked about it: an upload writes a file that no record has yet, and a
+// download and an open are the get of its record.
+func (r Resource) FileOps() map[string][]string {
+	out := map[string][]string{}
+	for _, o := range Catalogue(r) {
+		switch {
+		case o.Field == "":
+		case o.Body == BodyFile:
+			out[o.Name] = []string{string(OpCreate), string(OpUpdate)}
+		default:
+			out[o.Name] = []string{string(o.Op)}
+		}
+	}
+	return out
+}
+
+// EvaluateVocab are the operations that the permission table in force of r can be asked about, on a stored record: a list, a create, a restore and an erase have none.
 func (r Resource) EvaluateVocab() []string {
-	return slices.DeleteFunc(r.ActionVocab(), func(name string) bool {
+	return slices.DeleteFunc(append(r.ActionVocab(), slices.Sorted(maps.Keys(r.FileOps()))...), func(name string) bool {
 		return slices.Contains([]string{string(OpList), string(OpCreate), string(OpRestore), string(OpErase)}, name)
 	})
 }

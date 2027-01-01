@@ -12,6 +12,7 @@ import { FactsContext, titleOf } from '../logic/facts'
 import { words } from '../logic/fields'
 import { namesOf } from '../logic/names'
 import { heldOf, taken } from '../logic/rule-edit'
+import { holderOf } from '../logic/rule-read'
 import type { IdPart, Spot } from '../logic/words'
 import { useNamed } from './actor'
 import { Fault } from './fault'
@@ -71,9 +72,12 @@ export function useActorLists(): readonly { readonly path: string; readonly titl
   return catalogue === 'failed' ? [] : [...catalogue.resources].filter(([, { actor, path }]) => actor && lists.has(path)).map(([resource, { path }]) => ({ path, title: titleOf(facts, resource) }))
 }
 
+const FLOWS = holderOf('flow')?.list
 /** Whoever may act in this app is in several lists. The one that has who is there now is shown first. */
-function useListOf(id: string) {
-  const all = useActorLists()
+function useListOf(id: string, people = false) {
+  const lists = useActorLists()
+  // (a flow acts too, and is nobody who comes in person)
+  const all = people ? lists?.filter(({ path }) => path !== FLOWS) : lists
   const known = namesOf(useHypermedia()).get()
   const [picked, setPicked] = useState<string>()
   return { all, setPicked, list: picked ?? (all?.find(({ path }) => known.get(path)?.get(id) !== undefined) ?? all?.[0])?.path }
@@ -91,8 +95,8 @@ export function RecordPicker({ list, value, label, onChange }: { list: string; v
 }
 
 /** Somebody, chosen beside other controls: the list, where there are several, and one of it by a part of their name. */
-export function WhoPicker({ value, label, onChange }: { value: string; label: string; onChange: (id: string) => void }) {
-  const { all, list, setPicked } = useListOf(value)
+export function WhoPicker({ value, label, people = false, onChange }: { value: string; label: string; /** The flows are not among them. */ people?: boolean; onChange: (id: string) => void }) {
+  const { all, list, setPicked } = useListOf(value, people)
   if (all === undefined) return <output className="text-sm text-muted-foreground">{t('list.loading')}</output>
   if (list === undefined) return <p className="text-sm">{t('edit.no-list')}</p>
   return (
@@ -241,7 +245,7 @@ export function ValueOf({ spot, text, id, children }: { spot: Spot; /** What it 
           type="button"
           data-at={at}
           aria-label={of === undefined || of === '' ? t('edit.change', { value: said }) : t('edit.change-of', { value: said, of })}
-          className="inline-block min-h-6 max-w-full cursor-pointer rounded-sm border-b-2 border-dashed border-info/60 bg-info/10 px-1 py-0.5 text-left wrap-anywhere hover:bg-info/20 focus-visible:outline-2 focus-visible:outline-ring"
+          className="inline-block min-h-6 min-w-6 max-w-full cursor-pointer rounded-sm border-b-2 border-dashed border-info/60 bg-info/10 px-1 py-0.5 text-left wrap-anywhere hover:bg-info/20 focus-visible:outline-2 focus-visible:outline-ring"
         >
           {children}
         </button>

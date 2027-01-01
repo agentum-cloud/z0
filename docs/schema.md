@@ -1926,7 +1926,7 @@ A test makes the server answer every code and checks each against its row. `inva
 
 **`resources`** has, for each resource:
 
-- `actions`, the names a policy row uses: the name of every row, as `get` and `list`;
+- `actions`, the names a policy row uses: the name of every row, as `get` and `list`, but those of a file, which the rules are asked about [as a `get`, a `create` or an `update`](policy-reference.md#changing-a-table);
 - `rule`, the address of what such a row may read;
 - `fields`, what a condition may name: every declared field but a Secret, and the system columns `id`, `version`, `created_at`, `updated_at`, `created_by`, `updated_by`, `created_kind` and `created_via`. Each has:
   - its `name`, its `kind`, and the values of an Enum in `enum`;

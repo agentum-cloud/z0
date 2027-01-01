@@ -225,6 +225,7 @@ Of a [private table](schema.md#private-resources) of a module they have the seco
 - `refused`, by place: the actions whose rows cannot read it, as a generated field on a write.
 
 The closed values of `$request.action` are the actions a row may name. To read one record use `get`, to read a list use `list`.
+The operations of a file are none of them, and a save refuses them: `download_<field>` and `open_<field>` are asked about as a `get`, and `upload_<field>` as a `create` or an `update`.
 
 ### A ready-made rule
 

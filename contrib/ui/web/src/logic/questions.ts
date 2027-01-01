@@ -1,0 +1,263 @@
+// Copyright 2026 Agentum Cloud, LLC
+// SPDX-License-Identifier: Apache-2.0
+
+// A line of a rule that is made from five answers: who, whether they may, what, with which records, and up to how much. What there is to answer is the catalogue's (the page
+// `view=rule`), and what is made is lines as any others, whose words say them (words.ts). An answer that is missing stands open in the line, which is then not saved: nothing
+// is ever wider for it.
+//
+// Two conditions are not told of every action. Who wrote a record is known of a change alone, so a step "not of what they wrote themselves" stands in a line beside the one that
+// opens the record. And a state that a step itself changes is compared as it was before the step, which opening a record has not.
+import type { FieldDoc } from '../sdk'
+import type { Operation } from './catalogue'
+import { type Name, nameOf } from './condition'
+import { ACTION, BLANK, UNSAID, addLine, taken, withInput } from './rule-edit'
+import type { People } from './templates'
+import { spaced } from './fields'
+import { t } from '../i18n'
+
+export type Who = 'some' | 'all' | 'maker' | 'owners' | 'list'
+export type Does = 'allow' | 'deny' | 'yes'
+/** The people in a list, and the fields of it that may be empty: a record that names nobody is left out. */
+export interface Listed extends People {
+  readonly empty: readonly string[]
+}
+
+export interface Answers {
+  /** Undefined while it is still to be said. */
+  readonly who?: Who | undefined
+  readonly people: readonly string[]
+  readonly list?: Listed | undefined
+  /** In person alone, or through an AI too; undefined is what is usual: in person alone where a step is among the actions. */
+  readonly alone?: boolean
+  readonly does: Does
+  readonly anything: boolean
+  readonly actions: readonly string[]
+  /** Of what is chosen with a step, what was taken out. */
+  readonly out: readonly string[]
+  /** `all`, `own`, `box` for what is said in the box of the conditions, or `state:` with the field whose states are chosen. */
+  readonly which: string
+  readonly states: readonly string[]
+  /** A step on what they wrote themselves too. */
+  readonly own: boolean
+  /** The field of a number, "" for the first there is, and what was typed. */
+  readonly number: string
+  readonly most: string
+  /** Of a yes: how many, whether that of whoever wrote the record counts, whether that of an AI does, and whether it is only of the people in a list. */
+  readonly votes: string
+  readonly writer: boolean
+  readonly ai: boolean
+  readonly ofList: boolean
+  readonly voters?: Listed | undefined
+  readonly title: string
+}
+export const BEGIN: Answers = { people: [], does: 'allow', anything: false, actions: [], out: [], which: 'all', states: [], own: false, number: '', most: '', votes: '1', writer: false, ai: false, ofList: false, title: '' }
+
+/** What the service says of the resource that the answers are of. */
+export interface Asked {
+  readonly resource: string
+  readonly names: readonly Name[]
+  /** All that a line may name, and which of them are steps. */
+  readonly actions: readonly string[]
+  readonly steps: readonly string[]
+  readonly operations: ReadonlyMap<string, Operation>
+  /** The sign-in does not say whether somebody is a person. */
+  readonly unknown: boolean
+  /** What is asked beside: a list of people of the app. */
+  readonly lists: boolean
+}
+
+const WRITERS = '$request.writers'
+const SIGHT = ['get', 'list']
+/** What makes or opens a record finds none that is to be seen first. */
+const needsSight = (action: string): boolean => ![...SIGHT, 'create'].includes(action)
+const NUMBERS: ReadonlySet<string> = new Set(['int', 'decimal'])
+const STATE = 'state:'
+const KINDS = ['person', 'agent']
+const ME = { ref: '$actor.id' }
+/** Who asks, with the agents and the apps they act through. */
+const SELF = { set: [ME, { ref: '$actor.via' }] }
+const WROTE = { field: WRITERS, intersects: SELF }
+const IN_PERSON = { field: '$request.kind', eq: 'person' }
+
+interface StateField {
+  readonly field: string
+  readonly values: readonly string[]
+}
+
+/** What the answers so far leave to be asked, and what they come to. */
+export interface Offer {
+  readonly whos: readonly Who[]
+  /** Whether it is asked how they come, and what holds of it. */
+  readonly kinds: boolean
+  readonly alone: boolean
+  /** The actions that may be chosen, and those that are; undefined for anything. */
+  readonly may: readonly string[]
+  readonly chosen: readonly string[] | undefined
+  /** Those that are chosen with the others, for a record has to be seen. */
+  readonly seen: readonly string[]
+  readonly steps: readonly string[]
+  readonly own: boolean
+  readonly states: readonly StateField[]
+  /** Whether it is asked if a step may be taken on what they wrote themselves. */
+  readonly notOwn: boolean
+  readonly numbers: readonly Name[]
+  readonly number: Name | undefined
+  /** Whether it is asked if the yes of whoever wrote the record counts. */
+  readonly writers: boolean
+  /** Nobody can say whose yes is that of a person. */
+  readonly unknown: boolean
+}
+
+export function offerOf(answers: Answers, { names, actions, steps: all, operations, unknown, lists }: Asked): Offer {
+  const { does, who, which } = answers
+  const has = (field: string) => nameOf(names, field) !== undefined
+  const made = has('created_by')
+  // (the pages ask for a yes to a step and to a delete, and to nothing else)
+  const may = does === 'yes' ? [...all, ...actions.filter((name) => name === 'delete')] : actions
+  const picked = answers.anything && does !== 'yes' ? undefined : may.filter((name) => answers.actions.includes(name))
+  const seen = does !== 'allow' || which === 'box' || picked?.some(needsSight) !== true ? [] : SIGHT.filter((name) => actions.includes(name) && !picked.includes(name) && !answers.out.includes(name))
+  const chosen = picked === undefined ? undefined : [...picked, ...seen]
+  const steps = all.filter((name) => chosen === undefined || chosen.includes(name))
+  const own = made && who !== 'maker'
+  const numbers = names.filter(({ field, from, kind, cmps }) => from === 'record' && field !== 'version' && NUMBERS.has(kind) && cmps.includes('lte'))
+  return {
+    whos: ['some', 'all', ...(made ? (['maker'] as const) : []), 'owners', ...(lists ? (['list'] as const) : [])],
+    kinds: does === 'allow' && !unknown,
+    alone: answers.alone ?? steps.length > 0,
+    may,
+    chosen,
+    seen,
+    steps,
+    own,
+    states: statesOf(names, [...operations.values()], chosen, steps, seen),
+    notOwn: does === 'allow' && who !== 'maker' && !(own && which === 'own') && steps.length > 0 && (made || has(WRITERS)),
+    numbers,
+    number: numbers.find(({ field }) => field === answers.number) ?? numbers[0],
+    writers: has(WRITERS),
+    unknown,
+  }
+}
+
+/** The fields whose value a step changes, each with the values that there is something to do with: those that the chosen steps begin from, where nothing else is chosen. */
+function statesOf(names: readonly Name[], operations: readonly Operation[], chosen: readonly string[] | undefined, steps: readonly string[], seen: readonly string[]): readonly StateField[] {
+  return [...new Set(operations.flatMap(({ sets }) => (sets === undefined ? [] : [sets])))].flatMap((field) => {
+    const among = nameOf(names, field)?.among
+    if (among === undefined) return []
+    const setters = operations.filter((one) => one.sets === field && steps.includes(one.name))
+    const isStepsAlone = chosen !== undefined && setters.length > 0 && chosen.every((name) => seen.includes(name) || setters.some((one) => one.name === name)) && setters.every(({ from }) => from !== undefined)
+    return [{ field, values: isStepsAlone ? among.filter((value) => setters.some(({ from = [] }) => from.includes(value))) : among }]
+  })
+}
+
+/** The states that are chosen, of those that are offered; undefined where the records are not chosen by one. */
+function statesIn({ which, states }: Answers, offer: Offer): StateField | undefined {
+  if (!which.startsWith(STATE)) return undefined
+  const field = which.slice(STATE.length)
+  const offered = offer.states.find((one) => one.field === field)?.values ?? []
+  return { field, values: offered.filter((value) => states.includes(value)) }
+}
+export const byState = (field: string): string => STATE + field
+
+/** What was typed as the number: its value, what is wrong with it, or nothing where nothing was typed. */
+export function numberIn({ most }: Answers, { number, chosen }: Offer, scale: number | undefined): { readonly value: unknown } | { readonly fault: string } | undefined {
+  if (most.trim() === '' || number === undefined) return undefined
+  // (the database gives some fields their value after the rule was asked)
+  if (number.refused.some((action) => chosen === undefined || chosen.includes(action))) return { fault: t('ask.number-refused') }
+  return taken({ at: '', is: 'number', type: number.kind, scale }, most.trim(), undefined)
+}
+
+/** How many have to say yes, as it was typed; undefined for what is no such number. */
+export const votesIn = ({ votes: typed }: Answers): number | undefined => (/^[1-9]\d?$/.test(typed.trim()) ? Number(typed) : undefined)
+
+/** The fields of a list that may be empty, as far as its form says it: a default may be taken away, but where only a step changes the field. */
+export const mayBeEmpty = (field: FieldDoc): boolean => field.required !== true && (field.strict !== true || field.default === undefined)
+
+const filled = (empty: readonly string[], field: string, is: unknown): readonly unknown[] => (empty.includes(field) ? [{ field, ne: null }, is] : [is])
+const together = (all: readonly unknown[]): unknown => (all.length === 1 ? all[0] : { all })
+
+/** The count of the records of a list that name whoever asks: above none, they are in it. */
+const countOf = ({ resource, edge, only, empty }: Listed): unknown => ({ count: { resource, where: together([...filled(empty, edge, { field: edge, eq: ME }), ...(only === undefined ? [] : filled(empty, only.field, { field: only.field, eq: only.value }))]) } })
+/** The ids that a list names. */
+function idsIn({ resource, edge, only, empty }: Listed): unknown {
+  const where = [...(empty.includes(edge) ? [{ field: edge, ne: null }] : []), ...(only === undefined ? [] : filled(empty, only.field, { field: only.field, eq: only.value }))]
+  return { values: { resource, field: edge, ...(where.length === 0 ? {} : { where: together(where) }) } }
+}
+
+/** What the lines are, and their keys: the first is the one that was asked for, and the other what the grammar has to say apart. */
+export interface Made {
+  readonly table: unknown
+  readonly keys: readonly string[]
+}
+
+/** The table with the lines that the answers make, behind those that are there. */
+export function linesOf(answers: Answers, asked: Asked, before: unknown, scale?: number): Made {
+  const offer = offerOf(answers, asked)
+  const { does, who, which } = answers
+  const { chosen, steps, seen } = offer
+  const isAllow = does === 'allow'
+  let table = before
+  const input = (value: unknown, names: readonly string[]): string => {
+    const [next, name] = withInput(table, value, names)
+    table = next
+    return name
+  }
+
+  const isOwn = who === 'maker' || (which === 'own' && offer.own)
+  const people = (): readonly unknown[] => {
+    const [one, ...more] = answers.people
+    const kind = !offer.kinds ? [] : offer.alone ? [IN_PERSON] : who === 'some' || who === 'owners' ? [] : [{ field: '$request.kind', in: KINDS }]
+    switch (who) {
+      case 'some':
+        return [...kind, { field: '$actor.id', ...(more.length > 0 ? { in: answers.people } : { eq: one ?? UNSAID }) }]
+      case 'owners':
+        return [...kind, { field: '$actor.owner', eq: true }]
+      case 'list':
+        return answers.list === undefined ? [{ field: '$actor.id', eq: UNSAID }] : [...kind, { field: `$input.${input(countOf(answers.list), ['people'])}`, gte: 1 }]
+      case 'all':
+        return isAllow && kind.length === 0 ? [{ field: '$actor.present', eq: true }] : kind
+      case 'maker':
+        return kind
+      case undefined:
+        return [{ field: '$actor.id', eq: UNSAID }]
+    }
+  }
+  const whom = people()
+  const states = statesIn(answers, offer)
+  const isApart = offer.notOwn && !answers.own
+  /** The records that are meant; `ofStep`: in a line of steps alone. */
+  const records = (ofStep: boolean): readonly unknown[] => {
+    // (a refusal is of all who wrote it, themselves or through an agent, where that is known)
+    const own = ofStep && !isAllow && offer.writers ? WROTE : { field: 'created_by', eq: ME }
+    const some = states === undefined ? [] : states.values.length === 0 ? [BLANK] : [{ field: ofStep ? `$old.${states.field}` : states.field, ...(states.values.length === 1 ? { eq: states.values[0] } : { in: states.values }) }]
+    return [...(isOwn ? [own] : []), ...some, ...(which === 'box' ? [BLANK] : []), ...(ofStep && isApart ? [offer.writers ? { not: WROTE } : { field: 'created_by', ne: ME }] : [])]
+  }
+  const number = numberIn(answers, offer, scale)
+  const amount = number === undefined || offer.number === undefined ? [] : ['fault' in number ? { field: offer.number.field, [isAllow ? 'lte' : 'gt']: UNSAID } : { field: offer.number.field, [isAllow ? 'lte' : 'gt']: number.value }]
+  const yes = does !== 'yes' ? [] : [{ any: [{ field: '$request.approval_request', eq: null }, { field: `$input.${votes(answers, offer, input)}`, lt: answers.ofList && answers.voters === undefined ? UNSAID : (votesIn(answers) ?? UNSAID) }] }]
+
+  const isSplit = steps.length > 0 && (isApart || states !== undefined || (isOwn && !isAllow && offer.writers))
+  const rest = chosen?.filter((name) => !steps.includes(name))
+  const named = (names: readonly string[]) => ({ field: ACTION, ...(names.length === 1 ? { eq: names[0] } : { in: names }) })
+  const parts: readonly { readonly ofStep: boolean; readonly action: readonly unknown[]; readonly names?: readonly string[] | undefined }[] = !isSplit
+    ? [{ ofStep: false, action: chosen === undefined ? [] : [named(chosen)], names: chosen }]
+    : [{ ofStep: true, action: [named(steps)], names: steps }, ...(rest === undefined ? [{ ofStep: false, action: [{ field: ACTION, not_in: steps }] }] : rest.length === 0 ? [] : [{ ofStep: false, action: [named(rest)], names: rest }])]
+  const keys: string[] = []
+  for (const { ofStep, action, names } of parts) {
+    const isSight = keys.length > 0 && names?.every((name) => seen.includes(name)) === true
+    const title = answers.title.trim() !== '' && keys.length === 0 ? answers.title.trim() : t(isSight ? 'line.see-title' : `ask.title-${does}`)
+    const all = [...action, ...whom, ...records(ofStep), ...amount, ...yes]
+    const made = addLine(table, { title, when: all.length === 0 ? undefined : { all }, then: { effect: isAllow ? 'allow' : 'deny' } })
+    table = made.table
+    keys.push(made.key)
+  }
+  return { table, keys }
+}
+
+/** The names that a count of votes is given, the first that is free: they say what it is and nothing else. */
+const VOTES = ['votes', 'other_votes', 'further_votes']
+/** The input that counts the yes of those who may give it. That of whoever asked never counts, nor that of their agent: both are authors of the request. */
+function votes({ writer, ai, ofList, voters }: Answers, { writers, unknown }: Offer, input: (value: unknown, names: readonly string[]) => string): string {
+  const among = ofList && voters !== undefined ? [{ field: 'created_by', in: { ref: `$input.${input(idsIn(voters), [`${spaced(voters.resource).replaceAll(' ', '_')}_list`])}` } }] : []
+  const where = [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }, ...(writers && !writer ? [{ not: { field: 'created_by', intersects: { ref: WRITERS } } }] : []), ...(ai || unknown ? [] : [{ field: 'created_kind', eq: 'person' }]), ...among]
+  return input({ count: { resource: 'approval', where: { all: where } } }, VOTES)
+}

@@ -787,7 +787,11 @@ func checkAtom(f *faults, cat App, res model.Resource, a *condition.Node, ptr st
 	var member func(v condition.Value, at string) // the members of a set value are of the field's domain too
 	member = func(v condition.Value, at string) {
 		if v.Kind == condition.Literal && v.Str && !slices.Contains(domain, v.Text) {
-			f.add(at, code, "%q is no value of %s (%s)", v.Text, field, strings.Join(domain, ", "))
+			if as := res.FileOps()[v.Text]; field == "$request.action" && as != nil {
+				f.add(at, code, "no request is judged as %q, so the row would never count: the rules are asked about it as %s, name that", v.Text, strings.Join(as, " or "))
+			} else {
+				f.add(at, code, "%q is no value of %s (%s)", v.Text, field, strings.Join(domain, ", "))
+			}
 		}
 		if v.Kind == condition.SetVal && v.Fn != "size" {
 			for i, m := range v.Args {
@@ -874,7 +878,7 @@ func boundsFault(p *Plan, t Table) (ptr, msg string) {
 // secret_field and not as an unknown field.
 func FieldsOf(r model.Resource) []condition.Field { return condition.FieldsOf(r) }
 
-// actions are the names a row may test for an action of r: every operation (its reads, evaluate, among them).
+// actions are the names a row may test for an action of r: every operation that the rules are asked about by its name (its reads, evaluate, among them).
 func actions(r model.Resource) []string {
 	out := r.ActionVocab()
 	slices.Sort(out)

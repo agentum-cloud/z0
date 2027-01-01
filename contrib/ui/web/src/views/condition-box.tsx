@@ -347,7 +347,7 @@ function Box({ boxed, i, base, name, resource, names, actions, operations, so, r
   const [asking, setAsking] = useState(false)
   const [isStopped, setIsStopped] = useState(false)
   const content = useRef<HTMLDivElement>(null)
-  const isChanged = !sameTable(settled(table, base, i), base)
+  const isChanged = !sameTable(settled(table, base, i), settled(base, base, i))
   /** What there was before each change, and where the last was typed. */
   const [past, setPast] = useState<readonly Boxed[]>([])
   const [typedAt, setTypedAt] = useState<string>()

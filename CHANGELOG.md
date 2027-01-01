@@ -8,6 +8,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 - Version review replaces `lost_rows`, `changed_masks` and `lost_inputs` with `touched`. Check for `null` when a comparison is unavailable.
 - The action list in the catalogue drops `read`. Use `get` or `list`. A flow that asks a permission table about a literal action that the resource has not, or that has no stored record (`list`, `create`, `restore`, `erase`), is refused at save.
+- A row of a permission table that names an operation of a file (`upload_<field>`, `download_<field>`, `open_<field>`) is refused at save, with the name to use. It never counted: the rules are asked about a `get`, a `create` or an `update`. `view=rule` and the `actions` of a resource in the catalogue do not list them.
 - A flow comparing a skipped output or an absent starting record with null now gets an undetermined answer for both equality and inequality.
 - A table whose input reads other records for each record judged, with no index for it, is refused where the read stands inside an operation too, as `100 - sum(...)`. It was saved before. The refusal names the index to declare.
 
@@ -26,7 +27,10 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - `GET /catalogue.json?view=rule&resource=` lists the names a permission row of the resource can read and the comparisons each takes. The page of the resource and the compact view link it.
 - z0 UI says before a rule is put in force whom the change touches, and shows an allow line that opens nothing with the lines that are why.
 - z0 UI changes a value of a rule in its sentence. "Edit the rule" opens its lines, Check asks what a save would answer, and Save makes a new version that is not in force. What was changed stays in the tab, and a version that somebody else puts in force meanwhile is told.
-- z0 UI changes the lines of a rule: whether a line allows or refuses, its actions, its fields and its conditions, with a new line, a copy of one and a way to take one away. The box of the conditions has what they may read from the catalogue, and says for one person and one record which of them are so, before a change and after it. It says beforehand that a line which asks for the status that its own step ends never holds.
+- z0 UI changes the lines of a rule: whether a line allows or refuses, its actions, its fields and its conditions, with a copy of a line and a way to take one away. The box of the conditions has what they may read from the catalogue, and says for one person and one record which of them are so, before a change and after it. It says beforehand that a line which asks for the status that its own step ends never holds.
+- z0 UI: "Add a line" makes a line of a rule from five questions: who, whether they may, what, with which records, and up to how much. A step comes with seeing the record, and leaves out what they wrote themselves, unless you say otherwise.
+- z0 UI: a line may ask for somebody's yes. Such lines stand in a group of their own, "Needs somebody's yes when", with who may ask and who may say yes. The lines for somebody else are made ready in the drafts of those two rules, and you put them in force.
+- z0 UI says of a line that lets somebody take a step where it finds no line that lets them see the record, and adds one.
 - A row of a table may have a `title`, a text for a person in any language. It goes beside the key as `row_title` in a 403, `near`, `_refused`, the answer of `evaluate` and what a flow step keeps of a refusal. The engine does not read it.
 - `@agentum-cloud/z0-sdk`: `batch` sends several writes as one, or asks for a dry run of them. `Problem` and `RefusedStep` have `row_title`.
 

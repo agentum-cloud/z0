@@ -35,6 +35,8 @@ export interface Operation {
   /** Of an action: the field it changes, and what to. */
   readonly sets?: string
   readonly to?: string
+  /** The values of it that the action begins from; none where that is any. */
+  readonly from?: readonly string[]
 }
 
 interface ResourceInfo {
@@ -81,6 +83,7 @@ function operationOf(row: Readonly<Record<string, unknown>>): Operation {
     ...(comment === '' ? {} : { comment }),
     ...(sets === '' ? {} : { sets }),
     ...(to === '' ? {} : { to }),
+    ...(Array.isArray(row['from']) && row['from'].length > 0 ? { from: row['from'].filter((one) => typeof one === 'string') } : {}),
   }
 }
 

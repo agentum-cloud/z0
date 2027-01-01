@@ -33,7 +33,7 @@ import type { Slot } from '../logic/form'
 import { useLoad } from '../logic/load'
 import { displayValue, nameOfRecord } from '../logic/names'
 import type { When } from '../logic/is-it-so'
-import { literalAt, sameTable, unfinishedIn } from '../logic/rule-edit'
+import { literalAt, sameTable, stillToSay, unfinishedIn } from '../logic/rule-edit'
 import { type EditRead, RULES, RULE_VERSIONS, editOfRule, readEdit } from '../logic/rule-read'
 import { CAME, HOWS, MAKERS, NO_ASKS, QUESTIONS, type Asks, type Said, type Table, type Tried, actionsIn, beginningOf, findsNone, givenIn, goesWithout, isNamedIn, isWhole, onRecord, questionsIn, saidIn, sendsOf, slotFor, tryOut, turned, wrongIn } from '../logic/trial'
 import { type Terms, actionWords, conditionWords, isObject, plain, rowsIn } from '../logic/words'
@@ -133,10 +133,10 @@ function Trying({ read: all, from, isDraft, record, ...moving }: { read: EditRea
     const titles = new Map(rowsIn(draft).map((row) => [String(row['key']), textOf(row, 'title')]))
     return (
       <Notice icon={PencilLine} title={t('try.unfinished', { name })} action={button}>
-        {unfinished.map(({ key, needs }) => (
-          <span key={key} className="block">
-            <bdi>{`“${titles.get(key) || t('rule.no-name')}”: `}</bdi>
-            {t(`line.needs-${needs}`)}
+        {unfinished.map((one) => (
+          <span key={one.key} className="block">
+            <bdi>{`“${titles.get(one.key) || t('rule.no-name')}”: `}</bdi>
+            {stillToSay(one)}
           </span>
         ))}
       </Notice>

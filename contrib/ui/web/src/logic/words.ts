@@ -74,10 +74,16 @@ export interface RowWords {
   /** What its writer calls it, with what nobody would see of it. It may say anything, so it stands beside the sentence of the row and never in its place. */
   readonly title?: string
   readonly effect: 'allow' | 'deny' | 'gives' | 'step'
+  /** It refuses until others have said yes: it reads the request for an approval that a write cites. */
+  readonly waits?: true
   readonly words: Phrase
   /** What each input is that the words call by its name, themselves or in such a note. An input that is said in full has none. */
   readonly notes: readonly Note[]
 }
+
+/** The heading that a row stands under, in the order in which a page has them: what refuses, what needs the yes of others, what allows, what a table of values gives. */
+export const HEADS = ['deny', 'yes', 'allow', 'gives'] as const
+export const headOf = ({ effect, waits }: RowWords): (typeof HEADS)[number] | 'step' => (waits === true ? 'yes' : effect)
 
 /** A rule in words: what refuses, what allows; or, of a table of values, what gives. */
 export interface TableWords {
@@ -159,6 +165,8 @@ interface Beside {
   /** What it is a value of, for whoever changes it, and the closed list it is of, where no field says it. */
   readonly of?: string
   readonly among?: readonly string[] | undefined
+  /** It is the name of an operation, whose words an underscore keeps apart. */
+  readonly operation?: boolean
 }
 
 /** Where everything of a table is, as JSON Pointers: each object and list of it, and the value of each input by its name. */
@@ -338,6 +346,7 @@ export function operand(place: Place, resource: string, value: unknown, beside: 
     const options = field !== undefined && Array.isArray(field.options) ? (field.options as readonly unknown[]) : []
     const choice = options.includes(value) ? spot('choice', options.map(String)) : text
     if (options.includes(value) && !options.some((one) => one !== value && words(String(one)) === words(value))) return bold(words(value), choice)
+    if (beside.operation === true) return quoted(spaced(value), choice)
     return (field?.type === 'time' || field?.type === 'date') && !Number.isNaN(Date.parse(value)) ? bold(exactValue(field, value), spot(field.type)) : quoted(value, choice)
   }
   if (typeof value === 'boolean') return bold(t(value ? 'value.yes' : 'value.no').toLocaleLowerCase(), spot('yes'))
@@ -527,6 +536,8 @@ function votesWords(place: Place, where: unknown): Phrase {
   const other = author(false)
   const own = !other && author(true)
   const noWriter = take(({ name, op, right }) => name === 'created_by' && op === 'apart' && refOf(right) === '$request.writers')
+  const among = without(parts, ({ slot, name, op, right }) => slot === '' && name === 'created_by' && op === 'in' && (refOf(right) ?? '').startsWith('$input.'))
+  if (among !== undefined) parts = among.others
   const person = take(({ name, op, right }) => name === 'created_kind' && op === 'eq' && right === 'person')
   const of = HOLDS_VERSIONS.has(place.ruled) ? '-version' : ''
   const who = other ? (noWriter ? 'neither' : `not-asked${of}`) : own ? `asked${of}` : noWriter ? 'not-wrote' : undefined
@@ -534,6 +545,7 @@ function votesWords(place: Place, where: unknown): Phrase {
     t(approves ? 'words.votes-approve' : rejects ? 'words.votes-reject' : 'words.votes'),
     ...(cited ? [] : phrase('words.votes-any')),
     ...(who === undefined ? (person ? phrase('words.votes-person') : []) : phrase(person ? 'words.votes-person-who' : 'words.votes-who', { what: phrase(`words.votes-${who}`, { one: oneOf(place) }) })),
+    ...(among === undefined ? [] : phrase('words.votes-among', { list: reference(place, refOf(among.found.right) ?? '') })),
     ...(own && noWriter ? phrase('words.votes-who', { what: phrase('words.votes-not-wrote', { one: oneOf(place) }) }) : []),
     ...(parts.length > 0 ? [',', ...relative({ ...place, resource: APPROVAL, counted: true }, parts, true)] : []),
   ]
@@ -555,6 +567,8 @@ interface Counted {
   /** Behind the record it is about. */
   readonly after: Phrase
   readonly alone: Phrase
+  /** Of the votes on a request, what is wanted of them, for what waits until it is there: "until it has 1 vote". */
+  readonly wants?: { readonly n: Phrase; readonly what: Phrase }
 }
 
 /**
@@ -571,8 +585,9 @@ function ofCount(place: Place, atom: Atom): Counted | undefined {
   if (resource === APPROVAL) {
     const said = spaced(name)
     const votes = t('words.votes')
-    const what = counts(input(name, n === '1' && said.endsWith(votes) ? said.slice(0, -votes.length) + t('words.vote') : said))
-    return { after: phrase('words.with', { what }), alone: phrase('words.there-are', { what }) }
+    const called = input(name, n === '1' && said.endsWith(votes) ? said.slice(0, -votes.length) + t('words.vote') : said)
+    const what = counts(called)
+    return { after: phrase('words.with', { what }), alone: phrase('words.there-are', { what }), wants: { n: bold(n, spotOf(place, atom, 'number', said)), what: called } }
   }
   const parts = partsOf(where)
   const any = some(op, n)
@@ -683,7 +698,7 @@ function clause(place: Place, atom: Atom): Clause {
 /** What a value that is compared with a field of a resource is read as. */
 export function besideOf(place: Place, resource: string, name: string): Beside {
   const field = ['created_at', 'updated_at'].includes(name) ? { name, type: 'time' } : place.terms.fieldsOf(resource).find((one) => one.name === name)
-  return name === 'created_kind' ? { list: 'kind' } : { field, who: HOLDS_AN_ID.has(name), record: recordIn(place, resource, name, field), ...(place.places === undefined ? {} : { of: label(place, resource, name, true) }) }
+  return name === 'created_kind' ? { list: 'kind' } : { ...(resource === 'approval_request' && name === 'operation' ? { operation: true } : {}), field, who: HOLDS_AN_ID.has(name), record: recordIn(place, resource, name, field), ...(place.places === undefined ? {} : { of: label(place, resource, name, true) }) }
 }
 
 /** Whether a field holds the id of a record, and the list that has it: that of its resource for the id itself, that of the edge for an edge. */
@@ -717,14 +732,15 @@ export function shape(node: unknown): Atom | Group | undefined {
 }
 
 /** "It has fewer than n votes, or nobody was asked": a count of the votes on the request is none when nobody was asked, so the count alone says both. */
-function votesOrNone(place: Place, { op, of }: Group): Counted | undefined {
+function votesOrNone(place: Place, { op, of }: Group): Required<Pick<Counted, 'after' | 'alone' | 'wants'>> | undefined {
   if (op !== 'any' || of.length !== 2) return undefined
   const atoms = of.map(shape)
   const asked = atoms.find((one) => one !== undefined && 'slot' in one && `${one.slot}.${one.name}` === '$request.approval_request' && one.op === 'eq' && one.right === null)
   const count = atoms.find((one): one is Atom => one !== undefined && one !== asked && 'slot' in one && one.slot === '$input' && one.op === 'lt' && Number(numberOf(one.right)) >= 1)
   const read = count === undefined ? undefined : place.inputs.get(count.name)
   const votes = isObject(read) && isObject(read['count']) && read['count']['resource'] === APPROVAL ? without(partsOf(read['count']['where']), onRequest) : undefined
-  return asked === undefined || count === undefined || votes === undefined ? undefined : ofCount(place, count)
+  const said = asked === undefined || count === undefined || votes === undefined ? undefined : ofCount(place, count)
+  return said?.wants === undefined ? undefined : { after: said.after, alone: phrase('words.lacks-votes', said.wants), wants: said.wants }
 }
 
 /** A condition as a sentence that stands alone; what is inside another group stands in brackets. */
@@ -820,6 +836,9 @@ export function inputsOf(inputs: ReadonlyMap<string, unknown>, when: unknown): r
   return seen
 }
 
+/** Whether a condition reads the request for an approval that a write cites, itself or through an input: so the service finds the rows that wait for the yes of others. */
+export const cites = (inputs: ReadonlyMap<string, unknown>, when: unknown): boolean => /"(?:field|ref)":"\$request\.approval_request"/.test(JSON.stringify([when ?? null, ...inputsOf(inputs, when).map((name) => inputs.get(name) ?? null)]))
+
 export function inputsIn(table: unknown): ReadonlyMap<string, unknown> {
   const all = isObject(table) ? listOf(table['inputs']) : []
   return new Map(all.flatMap((one) => (isObject(one) && typeof one['name'] === 'string' ? [[one['name'], 'type' in one ? one : one['value']] as const] : [])))
@@ -878,14 +897,18 @@ const isDirect = (atom: Atom): boolean => `${atom.slot}.${atom.name}` === '$acto
 const isPerson = ({ slot, name, op, right }: Atom): boolean => `${slot}.${name}` === '$request.kind' && op === 'eq' && right === 'person'
 const isNoFlow = ({ slot, name, op, right }: Atom): boolean => `${slot}.${name}` === '$request.token' && op === 'ne' && right === 'run'
 
-/** The condition of a row of a permission: who asks to do what with which record, and when. */
-function request(place: Place, when: unknown): Phrase {
+/** The condition of a row of a permission: who asks to do what with which record, and when. `waits`: the row refuses until others have said yes. */
+function request(place: Place, when: unknown, waits: boolean): Phrase {
   const one = oneOf(place)
   const record = anyOf(one)
   let parts = partsOf(when)
   const alone = without(without(parts, isDirect)?.others ?? [], isOwnLogin)
   const themselves = alone !== undefined && without(parts, isPerson) !== undefined
   if (themselves) parts = alone.others
+  // (a kind beside a name is no noun: "Bob, in person and not through an AI")
+  const kind = without(parts, isPerson)
+  const asPerson = kind !== undefined && without(kind.others, ({ slot, name, op, right }) => `${slot}.${name}` === '$actor.id' && (op === 'eq' || op === 'in') && right !== null) !== undefined
+  if (asPerson && !themselves) parts = kind.others
   const noFlow = without(parts, isNoFlow)
   if (noFlow !== undefined) parts = noFlow.others
   // the sentence begins with whoever a comparison names: a kind of caller before an id, and an id before a module, which may act for a person
@@ -904,7 +927,7 @@ function request(place: Place, when: unknown): Phrase {
     const atom = shape(part)
     if (atom === undefined || !('slot' in atom)) {
       const votes = atom === undefined ? undefined : votesOrNone(place, atom)
-      others.push(votes === undefined ? phrase('words.and-so', { what: sentence(place, part) }) : votes.after)
+      others.push(votes === undefined ? phrase('words.and-so', { what: sentence(place, part) }) : waits ? phrase('words.until', votes.wants) : votes.after)
       continue
     }
     const name = `${atom.slot}.${atom.name}`
@@ -915,7 +938,7 @@ function request(place: Place, when: unknown): Phrase {
     else if (wrote(atom) !== undefined) that.push(phrase(`words.that-${wrote(atom) ?? ''}`))
     else if (caller !== undefined) are.push(caller)
     else if (count?.who !== undefined) counted.push(count.who)
-    else if (count !== undefined) others.push(count.after)
+    else if (count !== undefined) others.push(waits && atom.op === 'lt' && count.wants !== undefined ? phrase('words.until', count.wants) : count.after)
     else {
       const said = clause(place, atom)
       if (said.that !== undefined) that.push(said.that)
@@ -926,6 +949,7 @@ function request(place: Place, when: unknown): Phrase {
   const callers = [...are, ...counted] // (what is counted may be long, and what is said behind it would be read as a part of it)
   return [
     ...(who ?? phrase('words.somebody')),
+    ...(asPerson && !themselves ? phrase('words.not-by-ai') : []),
     ...(callers.length > 0 ? phrase(several || callers.length > 1 ? 'words.who-does-all' : 'words.who-does', { what: joined(callers, 'and') }) : []),
     ...(themselves ? phrase(callers.length > 1 ? 'words.in-person-after' : 'words.in-person') : []),
     ...(does ?? phrase('words.does-any', { record })),
@@ -967,7 +991,8 @@ function rowWords(row: Json, place: Place, resource: string | undefined, closed:
   const rest = title === undefined && called !== undefined ? { ...others, title: called } : others
   const text = typeof key === 'string' ? key : JSON.stringify(key ?? null)
   const effect = isObject(then) && resource !== undefined && (then['effect'] === 'allow' || then['effect'] === 'deny') ? then['effect'] : 'gives'
-  const said = effect === 'gives' ? [...outputs(place, then, closed), ...(when === undefined ? phrase('words.always') : phrase('words.when', { what: sentence(place, when) }))] : request(place, when)
+  const waits = effect === 'deny' && cites(place.inputs, when)
+  const said = effect === 'gives' ? [...outputs(place, then, closed), ...(when === undefined ? phrase('words.always') : phrase('words.when', { what: sentence(place, when) }))] : request(place, when, waits)
   const only = effect === 'gives' || !isObject(then) ? undefined : then['fields']
   const more = effect === 'gives' || !isObject(then) ? {} : Object.fromEntries(Object.entries(then).filter(([name]) => name !== 'effect' && name !== 'fields'))
   const sentences: Phrase = [
@@ -977,7 +1002,7 @@ function rowWords(row: Json, place: Place, resource: string | undefined, closed:
     ...(Object.keys(more).length > 0 ? raw(more) : []),
     ...(Object.keys(rest).length > 0 ? raw(rest) : []),
   ]
-  return { key: text, name: isNeutral(text) ? t('rule.no-name') : words(text.replaceAll('-', '_')), ...(title === undefined || title === '' ? {} : { title: reveal(title) }), effect, words: sentences, notes: notesOf(place, sentences) }
+  return { key: text, name: isNeutral(text) ? t('rule.no-name') : words(text.replaceAll('-', '_')), ...(title === undefined || title === '' ? {} : { title: reveal(title) }), effect, ...(waits ? { waits } : {}), words: sentences, notes: notesOf(place, sentences) }
 }
 
 /** The values that each output of a table can have, of those that have a closed list. */

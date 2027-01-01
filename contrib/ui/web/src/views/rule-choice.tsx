@@ -26,6 +26,7 @@ import { FactsContext, type Own, allOf, manyIn, oneOf } from '../logic/facts'
 import { fieldLabel, isEnum, member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { handlersOf, writersOf } from '../logic/people'
+import { mayBeEmpty } from '../logic/questions'
 import { waitingOf } from '../logic/rule'
 import { type ChoiceRead, RULE_VERSIONS, TRAIL, readChoice, readInForce } from '../logic/rule-read'
 import { type Sent, type Trouble, runnerOf } from '../logic/run'
@@ -59,7 +60,7 @@ function Choosing({ resource }: { resource: string }) {
 }
 
 /** One of several, as large as what it says, so that a finger meets it anywhere. */
-function Option({ value, title, children }: { value: string; title: string; children?: ReactNode }) {
+export function Option({ value, title, children }: { value: string; title: string; children?: ReactNode }) {
   const id = useId()
   return (
     <FieldLabel htmlFor={id} className="has-focus-visible:ring-[3px] has-focus-visible:ring-ring/50">
@@ -81,12 +82,12 @@ function Option({ value, title, children }: { value: string; title: string; chil
   )
 }
 
-/** A question with a few answers, of which one is there from the first. */
-function Asked({ question, value, onPick, children }: { question: string; value: string; onPick: (value: string) => void; children: ReactNode }) {
+/** A question with a few answers, of which one is there from the first, or none. */
+export function Asked({ question, value, titled = false, onPick, children }: { question: string; value: string; /** The question stands over it already. */ titled?: boolean; onPick: (value: string) => void; children: ReactNode }) {
   const id = useId()
   return (
     <FieldSet>
-      <FieldLegend id={id} variant="label">
+      <FieldLegend id={id} variant="label" className={titled ? 'sr-only' : undefined}>
         {question}
       </FieldLegend>
       <RadioGroup aria-labelledby={id} value={value} onValueChange={onPick}>
@@ -145,7 +146,8 @@ function useLists(resource: View) {
   }, [others, pages, resource, rules])
 }
 
-function ListOfPeople({ resource, onPick }: { resource: View; onPick: (people: People | undefined) => void }) {
+/** One of the lists of the app that may stand for people. What is picked comes with the fields of it that may be empty. */
+export function ListOfPeople({ resource, onPick }: { resource: View; onPick: (people: People | undefined, empty: readonly string[]) => void }) {
   const lists = useLists(resource)
   const [list, only] = [useId(), useId()]
   const [at, setAt] = useState('')
@@ -160,7 +162,7 @@ function ListOfPeople({ resource, onPick }: { resource: View; onPick: (people: P
     setKind(word)
     const one = offered.find((other) => other.key === key)
     const narrowed = kinds.find((other) => other.key === word)
-    onPick(one === undefined ? undefined : { resource: one.resource, edge: one.edge.name, ...(narrowed === undefined ? {} : { only: { field: narrowed.field.name, value: narrowed.value } }) })
+    onPick(one === undefined ? undefined : { resource: one.resource, edge: one.edge.name, ...(narrowed === undefined ? {} : { only: { field: narrowed.field.name, value: narrowed.value } }) }, [one?.edge, narrowed?.field].flatMap((field) => (field !== undefined && mayBeEmpty(field) ? [field.name] : [])))
   }
   return (
     <div className="flex flex-col gap-4 border-l-3 pl-4">
