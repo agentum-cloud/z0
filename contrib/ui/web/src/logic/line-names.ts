@@ -1,67 +1,115 @@
 // Copyright 2026 Agentum Cloud, LLC
 // SPDX-License-Identifier: Apache-2.0
 
-// What a line that the page makes is called where whoever makes it does not say: "Bob: approve up to 100", "Bob sees up to 100", "Above 500 somebody else says yes". It is made of
-// the line, once: a name does not follow what is changed in the line afterwards, and the page says where it still says another number (stillSaid, rule-edit.ts).
+// What the page calls a line that was made from the answers to its questions, where nobody typed a name: "Bob: approve up to 100", "Bob sees up to 100", "Above 500 somebody else
+// says yes". Every condition of it has to be one that the answers write, and is then said or known to be left out: of any other line the page makes no name, for it could be false.
+// So a name that the page made follows its line while the line is one of the questions, and goes when it is not (Naming, views/rule-edit.tsx).
 import { t } from '../i18n'
+import type { ResourcePage } from './catalogue'
 import { numberText } from './fields'
-import { valuesOf } from './rule-also'
-import { ACTION, isUnsaid, literalAt, ofLine, partsOfLine, putAt, rowAt, waitsIn } from './rule-edit'
-import { type Terms, actionWords, inputsIn, isObject, joined, plain, rowsIn } from './words'
+import { roleIn, valuesOf } from './rule-also'
+import { ACTION, groupIn, isUnsaid, literalAt, partsOfLine, putAt, rowAt, sameTable, waitsIn } from './rule-edit'
+import { type Terms, actionWords, inputsIn, isObject, isNeutral, isWaiting, joined, plain, rowsIn } from './words'
 
 const MOST = 120
-/** What somebody is called; undefined while that is not known. */
-export type Called = (id: string) => string | undefined
+/** What a name is made with: the words of the page, what somebody is called, undefined while that is not known, and the fields that are a state of a record. */
+export interface Naming {
+  readonly terms: Terms
+  readonly called: (id: string) => string | undefined
+  readonly states: ReadonlySet<string>
+}
+export const statesOf = ({ operations }: ResourcePage): ReadonlySet<string> => new Set([...operations.values()].flatMap(({ sets }) => (sets === undefined ? [] : [sets])))
 const all = (names: readonly string[], how: 'and' | 'or'): string => plain(joined(names.map((name) => [name]), how))
 
-/** Who a line is for, and whether that is several. */
-function whoOf(table: unknown, nodes: readonly unknown[], terms: Terms, called: Called): readonly [who: string, isMany: boolean] | undefined {
-  const values = nodes.map(valuesOf)
-  const ids = values.find((one) => one?.field === '$actor.id' && one.op === 'in')?.values
-  if (ids !== undefined) {
-    const names = ids.map((id) => called(String(id)))
-    return names.includes(undefined) ? undefined : [all(names as string[], 'and'), names.length > 1]
+const ME = { ref: '$actor.id' }
+const WROTE = { field: '$request.writers', intersects: { set: [ME, { ref: '$actor.via' }] } }
+/** Conditions that the answers write and a name leaves out: how they come, and that it is not of their own. */
+const LEFT_OUT = [{ field: '$request.kind', eq: 'person' }, { field: '$request.kind', in: ['person', 'agent'] }, { field: '$actor.present', eq: true }, { not: WROTE }, { field: 'created_by', ne: ME }]
+const OWN = [{ field: 'created_by', eq: ME }, WROTE]
+const isOneOf = (some: readonly unknown[], node: unknown): boolean => some.some((one) => sameTable(one, node))
+
+/** What a condition says of a line in its name; undefined for one that the questions do not write. */
+type Part = { readonly who: string; readonly isMany: boolean; readonly isName?: true } | { readonly much: string } | { readonly not: readonly string[] } | 'own' | 'yes' | 'left'
+function partOf(table: unknown, node: unknown, { terms, called, states }: Naming): Part | undefined {
+  if (isOneOf(LEFT_OUT, node)) return 'left'
+  if (isOneOf(OWN, node)) return 'own'
+  const group = groupIn(node)
+  if (group?.how === 'any' && group.of.every((one) => groupIn(one) === undefined && isWaiting(inputsIn(table), one))) return 'yes'
+  // (one that has no number is among them: the name says the number)
+  const [none, more] = group?.how === 'any' && group.of.length === 2 ? group.of : []
+  const [nothing, is] = [valuesOf(none), valuesOf(more ?? node)]
+  if (is === undefined || (group !== undefined && !(nothing?.field === is.field && nothing.op === 'in' && nothing.values[0] === null))) return undefined
+  const { field, op, values } = is
+  if (!field.startsWith('$')) {
+    if ((op === 'lte' || op === 'gt') && typeof values[0] !== 'string') return { much: t(op === 'lte' ? 'name.up-to' : 'name.above', { n: numberText(JSON.stringify(values[0])) }) }
+    return group === undefined && ((op === 'not_in' && values.length === 1 && values[0] === null) || (op === 'in' && states.has(field) && !JSON.stringify(node).includes('"$new.'))) ? 'left' : undefined
   }
-  if (values.some((one) => one?.field === '$actor.owner' && one.values[0] === true)) return [t('name.owners'), true]
-  for (const one of values) {
-    const read = one?.field.startsWith('$input.') === true ? inputsIn(table).get(one.field.slice('$input.'.length)) : undefined
-    const count = isObject(read) && isObject(read['count']) ? read['count'] : undefined
-    if (typeof count?.['resource'] === 'string' && JSON.stringify(count).includes('"$actor.id"')) return [t('name.list', { list: terms.many(count['resource']) }), true]
+  if (group !== undefined) return undefined
+  if (field === ACTION && op === 'not_in') return { not: values.map(String) }
+  if (field === '$actor.owner' && op === 'in' && values[0] === true) return { who: t('name.owners'), isMany: true }
+  if (field === '$actor.id' && op === 'in') {
+    const names = values.map((id) => called(String(id)))
+    return names.includes(undefined) ? undefined : { who: all(names as string[], 'and'), isMany: names.length > 1, isName: true }
   }
-  return nodes.some((node) => /"created_by","eq":\{"ref":"\$actor\.id"|^\{"field":"\$request\.writers","intersects"/.test(JSON.stringify(node))) ? [t('name.maker'), false] : undefined
+  const read = field.startsWith('$input.') && op === 'gte' && values[0] === 1 ? inputsIn(table).get(field.slice('$input.'.length)) : undefined
+  const count = isObject(read) && isObject(read['count']) ? read['count'] : {}
+  const where = groupIn(count['where'])?.of ?? [count['where']]
+  const isList = where.filter((one) => isObject(one) && sameTable(one['eq'], ME)).length === 1 && where.every((one) => valuesOf(one) !== undefined || (isObject(one) && sameTable(one['eq'], ME)))
+  return typeof count['resource'] === 'string' && isList ? { who: t('name.list', { list: terms.many(count['resource']) }), isMany: true } : undefined
 }
 
-/** " up to 100", " above 500"; nothing for a line that compares no number. */
-function muchOf(nodes: readonly unknown[]): string {
-  const flat = nodes.flatMap((node) => (isObject(node) && Array.isArray(node['any']) ? (node['any'] as unknown[]) : [node]))
-  const one = flat.map(valuesOf).find((is) => is !== undefined && !is.field.startsWith('$') && ['lt', 'lte', 'gt', 'gte'].includes(is.op) && typeof is.values[0] !== 'string')
-  return one === undefined ? '' : t(one.op === 'lt' || one.op === 'lte' ? 'name.up-to' : 'name.above', { n: numberText(JSON.stringify(one.values[0])) })
-}
-
-/** What the `i`th line may be called; undefined for one that is not finished, or that names somebody whose name is not known. */
-function nameOfLine(table: unknown, i: number, terms: Terms, called: Called): string | undefined {
+/** What the `i`th line is called by what it says; undefined for one that the answers could not have made, that is not finished, or that names somebody whose name is not known. */
+export function nameOfLine(table: unknown, i: number, naming: Naming): string | undefined {
   if (isUnsaid(literalAt(table, `${rowAt(i)}/when`))) return undefined
-  const nodes = ofLine(table, i)
-  const who = whoOf(table, nodes, terms, called)
-  if (who === undefined && nodes.some((node) => valuesOf(node)?.field === '$actor.id')) return undefined
-  const [name, isMany] = who ?? [t('name.everybody'), false]
-  const much = muchOf(nodes)
-  const { acts } = partsOfLine(table, i)
-  const not = nodes.map(valuesOf).find((one) => one?.field === ACTION && one.op === 'not_in')?.values
-  const does = acts !== undefined ? plain(joined(actionWords(acts.names), 'or')) : not === undefined ? t('name.anything') : t('name.anything-but', { actions: plain(joined(actionWords(not.map(String)), 'or')) })
-  const places = { who: name, action: does, much }
+  const role = roleIn(table, i)
+  const cut = (text: string): string => (Array.from(text).length > MOST ? `${Array.from(text).slice(0, MOST - 1).join('')}…` : text)
+  if (role !== undefined) {
+    const who = naming.called(role.id)
+    return who === undefined ? undefined : cut(t(`yes.title-${role.role}`, { who, what: role.what }))
+  }
+  const { acts, conditions } = partsOfLine(table, i)
+  const parts = conditions.map((at) => partOf(table, literalAt(table, at), naming))
+  const [whos, muches, nots] = [parts.flatMap((one) => (typeof one === 'object' && 'who' in one ? [one] : [])), parts.flatMap((one) => (typeof one === 'object' && 'much' in one ? [one.much] : [])), parts.flatMap((one) => (typeof one === 'object' && 'not' in one ? [one.not] : []))]
+  const waits = waitsIn(table, i)
+  if (parts.includes(undefined) || [whos, muches, nots].some((some) => some.length > 1) || (nots.length > 0 && acts !== undefined) || parts.includes('yes') !== waits || acts?.names.length === 0) return undefined
+  const { who, isMany, isName } = whos[0] ?? { who: t(parts.includes('own') ? 'name.maker' : 'name.everybody'), isMany: false, isName: undefined }
+  const isOfSomebody = whos.length > 0 || parts.includes('own')
+  const [much = ''] = muches
+  const does = acts !== undefined ? plain(joined(actionWords(acts.names), 'or')) : nots[0] === undefined ? t('name.anything') : t('name.anything-but', { actions: plain(joined(actionWords(nots[0]), 'or')) })
+  const places = { who, action: does, much }
   const isDeny = literalAt(table, `${rowAt(i)}/then/effect`) === 'deny'
-  const wanted = /"lt":(\d+)/.exec(JSON.stringify(partsOfLine(table, i).conditions.map((at) => literalAt(table, at)).filter((node) => !nodes.includes(node))))?.[1] ?? '1'
-  const said = waitsIn(table, i)
-    ? t(`name.yes${who === undefined ? '' : '-who'}${much === '' ? '-to' : ''}`, { ...places, yes: wanted === '1' ? t('name.one-yes') : t('name.several-yes', { n: wanted }) }).trim()
+  const wanted = waits ? (/"lt":(\d+)/.exec(JSON.stringify(conditions.map((at) => literalAt(table, at)).filter((node) => isWaiting(inputsIn(table), node))))?.[1] ?? '1') : ''
+  const said = waits
+    ? t(`name.yes${isOfSomebody ? '-who' : ''}${much === '' ? '-to' : ''}`, { ...places, yes: wanted === '1' ? t('name.one-yes') : t('name.several-yes', { n: wanted }) }).trim()
     : t(isDeny ? 'name.deny' : acts?.names.every((one) => one === 'get' || one === 'list') === true ? (isMany ? 'name.see' : 'name.sees') : 'name.allow', places)
-  const text = said.charAt(0).toLocaleUpperCase() + said.slice(1)
-  return Array.from(text).length > MOST ? `${Array.from(text).slice(0, MOST - 1).join('')}…` : text
+  return cut(isName === true ? said : said.charAt(0).toLocaleUpperCase() + said.slice(1)) // (a name or an address keeps its letters)
 }
 
-/** The table whose lines with these keys are called after what they say; `but`: the one that was given a name. One that has none of its own keeps what it is called. */
-export const namedLines = (table: unknown, keys: readonly string[], terms: Terms, called: Called, but?: string): unknown =>
-  rowsIn(table).reduce<unknown>((next, row, i) => {
-    const name = keys.includes(String(row['key'])) && row['key'] !== but ? nameOfLine(table, i, terms, called) : undefined
-    return name === undefined ? next : putAt(next, `${rowAt(i)}/title`, name)
+/** The table whose lines with these keys are called after what they say; one that is given a name keeps it. */
+export const namedLines = (table: unknown, keys: readonly string[], naming: Naming): unknown =>
+  rowsIn(table).reduce<unknown>((next, row, i) => (keys.includes(String(row['key'])) && row['title'] === undefined ? putAt(next, `${rowAt(i)}/title`, nameOfLine(table, i, naming)) : next), table)
+
+/** Each line with the name that the page gave it, which may be none; false for one that somebody else named. */
+export type Owned = ReadonlyMap<string, string | undefined | false>
+/**
+ * The table whose lines have their names after a change, and whose they are. A line that says what it said in the table it began with is left as it is, and so is a name that
+ * somebody typed. `before`: whose they were.
+ */
+export function renamed(table: unknown, base: unknown, before: Owned, naming: Naming): { readonly table: unknown; readonly owned: Owned } {
+  const was = new Map(rowsIn(base).map((row) => [String(row['key']), row]))
+  const owned = new Map<string, string | undefined | false>()
+  const next = rowsIn(table).reduce<unknown>((now, row, i) => {
+    const key = String(row['key'])
+    const title = typeof row['title'] === 'string' ? row['title'] : undefined
+    const name = nameOfLine(table, i, naming)
+    const isOwn = before.has(key) ? before.get(key) === title : title === undefined && !was.has(key) && isNeutral(key)
+    if (!isOwn && (name === undefined || title !== name)) {
+      owned.set(key, false)
+      return now
+    }
+    const isLeft = sameTable(was.get(key), row)
+    owned.set(key, isLeft ? title : name)
+    return isLeft || name === title ? now : putAt(now, `${rowAt(i)}/title`, name)
   }, table)
+  return { table: next, owned }
+}

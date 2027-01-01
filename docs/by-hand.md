@@ -1,7 +1,7 @@
 # Write a rule and a workflow by hand
 
-For a person at a terminal, once the app runs: a rule that no page offers, and a workflow, with `curl` and `jq`. Most apps need neither, for the ready-made rules are
-[on the screen](ui.md#choosing-who-may-use-a-resource). An AI may write both for you, in the running app and [as a task of its own](mcp.md#an-ai-that-operates-an-application).
+For a person at a terminal, once the app runs: a rule and a workflow, with `curl` and `jq`. Most apps need neither, for the ready-made rules are
+[on the screen](ui.md#choosing-who-may-use-a-resource), and so is a line of your own ("Edit the rule", then "Add a line"). An AI may write both for you, in the running app and [as a task of its own](mcp.md#an-ai-that-operates-an-application).
 
 A wish about who may do what inside a request to build is handed over to the owner. It is no request for a draft.
 You can switch tasks in the same conversation. Name the app, ask for an inactive draft and review it yourself before activation.
@@ -101,7 +101,7 @@ as $BOB -X POST localhost:8080/invoices/$ID/approve -H 'If-Match: "1"' -d '{}' |
 
 ## 3. Change a rule while the app runs
 
-A large invoice should say why. No page offers that, so write it. Put this row first in the `rows` of `rule.json`, with a comma after it:
+A large invoice should say why. The page takes such a line too: "Add a line", with its conditions in the box. By hand, put this row first in the `rows` of `rule.json`, with a comma after it:
 
 ```json
 {"key": "say-why-over-1000", "then": {"effect": "deny"}, "when": {"all": [

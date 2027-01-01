@@ -32,8 +32,10 @@ import { PersonContext, type RuleDraft, keepRuleDraft, ruleDraftOf } from '../lo
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { isTold, member, textOf } from '../logic/fields'
 import { displayProblem, unreachable, useLoad } from '../logic/load'
+import { type Owned, renamed } from '../logic/line-names'
 import { type Answers, BEGIN } from '../logic/questions'
 import { idsOfTable, warningsOf } from '../logic/rule'
+import { readyCount, readyIn } from '../logic/rule-also'
 import { type Found, addCondition, changedLines, foundIn, linesAt, literalAt, openIn, partsOfLine, putAt, rowAt, sameTable, settled, stillToSay, unfinishedIn } from '../logic/rule-edit'
 import { type EditRead, RULES, type RuleRead, inForceNow, mayEdit, readEdit, unreadOf } from '../logic/rule-read'
 import { STAYS, type Sent, isAgain, runnerOf } from '../logic/run'
@@ -47,7 +49,7 @@ import { Loading, Page, Warnings, titleOfVersion } from './rule'
 import { AddLine } from './rule-ask'
 import { StillWaiting } from './rule-yes'
 import { ChangingLine, Chosen } from './rule-line'
-import { AddALine, type Changes, Opens } from './rule-parts'
+import { AddALine, type Changes, Opens, useNaming } from './rule-parts'
 
 /** A new version of a rule: the rule that the address names, whose values are changed; with none, the form of a version. */
 export function RuleEdit(of: { plural: string; title: string; one: string }) {
@@ -167,6 +169,8 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const [typing, setTyping] = useState<Typing | undefined>(kept === undefined ? undefined : draft?.typing)
   const [box, setBox] = useState<Boxed | undefined>(() => (kept === undefined ? undefined : boxedIn(draft, kept.table)))
   const [answers, setAnswers] = useState<Answers | undefined>(() => (kept === undefined ? undefined : askedIn(draft)))
+  /** What was answered already when the questions were opened. */
+  const [begun, setBegun] = useState(BEGIN)
   const [reason, setReason] = useState(kept === undefined ? '' : (draft?.reason ?? ''))
   /** What is in force as far as this person has been told, and what it is by now when that is another. */
   const [told, setTold] = useState<Doc | undefined>(read.active?.doc)
@@ -191,7 +195,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const isTyped = typing !== undefined && typing.held !== typing.first
   const boxedAt = box === undefined ? -1 : rowsIn(now.table).findIndex((row) => row['key'] === box.line)
   const isBoxed = box !== undefined && !sameTable(settled(box.table, now.table, boxedAt), settled(now.table, now.table, boxedAt))
-  const isAnswered = answers !== undefined && !sameTable(answers, BEGIN)
+  const isAnswered = answers !== undefined && !sameTable(answers, begun)
   const holds = dirty || isTyped || isBoxed || isAnswered
   /** Whether the storage of the tab has taken it, which it may refuse. */
   const keptRef = useRef(true)
@@ -199,9 +203,11 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const bodyNow = () => ({ decision_id: rule, table: now.table, ...(reason.trim() === '' ? {} : { reason: reason.trim() }) })
   const [opened] = useState<FormNotice | undefined>(() => (kept === undefined || draft?.made !== undefined ? undefined : { kind: 'draft', left: [], lost: draft?.sent?.doubt !== true ? undefined : isAgain(draft.sent, create, bodyNow) ? 'safe' : 'look' }))
   const [seen, setSeen] = useState(false)
+  const ready = kept === undefined ? undefined : draft?.ready
+  const made = readyCount(readyIn(draft), now.table)
 
   /** What there is to keep, for a page that goes without a word. */
-  const written = useMemo((): RuleDraft => ({ name, from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }), ...(isBoxed ? { box: { line: box.line, at: box.at ?? '', table: canonicalJson(box.table) } } : {}), ...(isAnswered ? { asked: canonicalJson(answers) } : {}) }), [now, other, told, reason, typing, isTyped, box, isBoxed, answers, isAnswered, name])
+  const written = useMemo((): RuleDraft => ({ name, from: idOf(now.from), inForce: idOf(other === undefined ? told : other.was), table: canonicalJson(now.table), reason, ...(typing === undefined || !isTyped ? {} : { typing: { at: typing.at, held: typing.held } }), ...(isBoxed ? { box: { line: box.line, at: box.at ?? '', table: canonicalJson(box.table) } } : {}), ...(isAnswered ? { asked: canonicalJson(answers) } : {}), ...(ready === undefined ? {} : { ready }) }), [now, other, told, reason, typing, isTyped, box, isBoxed, answers, isAnswered, ready, name])
   const saved = useRef(false)
   const keep = (draftNow: RuleDraft) => {
     if (saved.current) return
@@ -304,11 +310,13 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             setGone({ key, name: line })
             if (next !== undefined) window.location.hash = encodeURIComponent(rowId(next))
           },
-          onAsk: () => {
+          onAsk: (first = BEGIN) => {
             if (saving) return
             after.current = 'ask'
+            pressed.current = document.activeElement
             setTyping(undefined)
-            setAnswers(BEGIN)
+            setBegun(first)
+            setAnswers(first)
           },
           onAway: leaveFor,
           onBox: (line, at) => {
@@ -473,10 +481,10 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             <NoticeOfForm notice={saying} name={name} word={t('edit.save')} step={undefined} isNew doc={undefined} shown={[]} labelOf={(one) => one} onStartOver={() => { beginWith(now.from) }} onField={() => undefined} />
           </div>
         )}
-        {draft?.made !== undefined && !seen && (
+        {draft?.made !== undefined && !seen && made > 0 && (
           <Alert role="note">
             <CircleAlert aria-hidden="true" />
-            <AlertDescription className="text-foreground">{t(draft.made === 'new' ? 'yes.made' : 'yes.made-beside')}</AlertDescription>
+            <AlertDescription className="text-foreground">{t(draft.made === 'new' ? 'yes.made' : 'yes.made-beside', { count: made })}</AlertDescription>
           </Alert>
         )}
         {kept !== undefined && !seen && idOf(asked) !== idOf(now.from) && idOf(asked) !== idOf(told) && (
@@ -491,6 +499,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
           </Alert>
         )}
         <StillWaiting rule={rule} />
+        {resource !== undefined && terms !== undefined && page !== undefined && page !== 'failed' && <Names terms={terms} page={page} table={now.table} base={base} onNamed={(table) => { if (!saving) setNow({ ...now, table }) }} />}
         {other !== undefined && (
           <PutInForce
             {...other}
@@ -544,6 +553,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
             changes={changes}
             table={now.table}
             answers={answers}
+            begun={begun}
             onAnswer={setAnswers}
             onAdd={({ table, keys }) => {
               setAnswers(undefined)
@@ -557,13 +567,29 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
               if (after.current === 'box') setBox({ line: first, table, at })
             }}
             onLeave={() => { setAnswers(undefined) }}
-            onClosed={() => { if (after.current !== 'box') document.querySelector<HTMLElement>(`[data-${after.current}]`)?.focus() }}
+            onClosed={() => {
+              const button = pressed.current
+              if (after.current === 'ask' && button instanceof HTMLButtonElement && button.isConnected) button.focus()
+              else if (after.current !== 'box') document.querySelector<HTMLElement>(`[data-${after.current}]`)?.focus()
+            }}
           />
         )}
       </Page>
       {question}
     </Actors>
   )
+}
+
+/** Keeps the names that the page gave with their lines, each time one is changed or somebody's name is known. */
+function Names({ terms, page, table, base, onNamed }: Pick<Changes, 'terms' | 'page'> & { table: unknown; base: unknown; onNamed: (table: unknown) => void }) {
+  const naming = useNaming({ terms, page })
+  const owned = useRef<Owned>(new Map())
+  useEffect(() => {
+    const now = renamed(table, base, owned.current, naming)
+    owned.current = now.owned
+    if (now.table !== table) onNamed(now.table)
+  })
+  return null
 }
 
 const NONE: readonly string[] = []

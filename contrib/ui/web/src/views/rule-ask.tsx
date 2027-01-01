@@ -18,22 +18,24 @@ import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { calledName, nameOf, valueWords } from '../logic/condition'
 import { FactsContext } from '../logic/facts'
-import { textOf } from '../logic/fields'
-import { type Answers, type Asked as Known, BEGIN, type Does, type Listed, type Made, type Offer, byState, linesOf, numberIn, offerOf, votesIn } from '../logic/questions'
+
+import { type Answers, type Asked as Known, type Does, type Listed, type Made, type Offer, byState, linesOf, numberIn, offerOf, votesIn } from '../logic/questions'
 import { idsOfTable } from '../logic/rule'
-import { namedLines } from '../logic/line-names'
+import { nameOfLine, namedLines } from '../logic/line-names'
 import { refusesAI } from '../logic/rule-also'
 import { isUnsaid, literalAt, partsOfLine, putAt, rowAt, sameTable, stillToSay, takeAt, unfinishedIn } from '../logic/rule-edit'
 import { useTemplates } from '../logic/templates'
 import { type Place, headOf, placeIn, rowsIn, sentence, tableWords } from '../logic/words'
 import { Asked, ListOfPeople, Option } from './rule-choice'
 import { calledAction, inOrder } from './rule-line'
-import { type Changes, Small, doing, useCalled } from './rule-parts'
+import { type Changes, Small, doing, useNaming } from './rule-parts'
 
 interface AskProps {
   changes: Changes
   table: unknown
   answers: Answers
+  /** What was answered when they were opened. */
+  begun: Answers
   onAnswer: (answers: Answers) => void
   onAdd: (made: Made) => void
   onLeave: () => void
@@ -89,7 +91,7 @@ const WHO = { is: 'who' } as const
 /** The questions, once it is known what there is to answer. */
 export const AddLine = ({ changes, ...props }: Omit<AskProps, 'changes'> & { changes: Changes | undefined }) => (changes === undefined ? null : <Questions changes={changes} {...props} />)
 
-function Questions({ changes, table, answers, onAnswer, onAdd, onLeave, onClosed }: AskProps) {
+function Questions({ changes, table, answers, begun, onAnswer, onAdd, onLeave, onClosed }: AskProps) {
   const { resource, names = [], actions, page, terms } = changes
   const { unknown } = use(FactsContext)
   const templates = useTemplates(resource)
@@ -108,24 +110,33 @@ function Questions({ changes, table, answers, onAnswer, onAdd, onLeave, onClosed
     onAnswer({ ...answers, ...some })
   }
   const leave = () => {
-    if (sameTable(answers, BEGIN)) onLeave()
+    if (sameTable(answers, begun)) onLeave()
     else setAsking(true)
   }
   const number = numberIn(answers, offer, scale)
   const wrong = (number !== undefined && 'fault' in number) || (answers.does === 'yes' && votesIn(answers) === undefined)
+  const open = answers.beside === undefined ? [] : unfinishedIn(made.table).filter(({ key }) => made.keys.includes(key)).flatMap(({ needs }) => needs.filter((need) => need === 'rest' || (need === 'which' && answers.which !== 'box')))
+  const beside = answers.beside === undefined ? undefined : tableWords(table, resource, allTerms ?? terms).rows.find(({ key }) => key === answers.beside)
   const parts = { answers, offer, place, asked, one: terms.oneOf(resource), say }
   return (
     <Actors ids={ids}>
       <Dialog open onOpenChange={leave}>
         <DialogContent
           showCloseButton={false}
-          className="flex max-h-[calc(100dvh-2rem)] w-full flex-col gap-0 overflow-y-auto p-0 text-sm sm:max-w-2xl [@media(min-height:35rem)]:scroll-pt-72 [@media(min-height:35rem)]:scroll-pb-20"
+          className={cn('flex max-h-[calc(100dvh-2rem)] w-full flex-col gap-0 overflow-y-auto p-0 text-sm sm:max-w-2xl [@media(min-height:35rem)]:scroll-pb-20', beside === undefined ? '[@media(min-height:35rem)]:scroll-pt-72' : '[@media(min-height:35rem)]:scroll-pt-96')}
           onCloseAutoFocus={(event) => { event.preventDefault(); onClosed() }}
           onInteractOutside={(event) => { event.preventDefault() }}
         >
           <div className="z-10 flex flex-col gap-2 border-b bg-background px-5 py-3 [@media(min-height:35rem)]:sticky [@media(min-height:35rem)]:top-0">
             <DialogTitle>{t('ask.title')}</DialogTitle>
-            <DialogDescription>{t('ask.about')}</DialogDescription>
+            <DialogDescription>{t(beside === undefined ? 'ask.about' : 'ask.about-beside')}</DialogDescription>
+            {beside !== undefined && allTerms !== undefined && (
+              // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- it scrolls, and somebody without a mouse has to reach it
+              <section aria-label={t('ask.beside')} tabIndex={0} className="flex flex-col rounded-lg border px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(min-height:35rem)]:max-h-20 [@media(min-height:35rem)]:overflow-y-auto">
+                <span className="text-xs text-muted-foreground">{t('ask.beside')}</span>
+                <div className="wrap-anywhere"><Line of={beside.words} /></div>
+              </section>
+            )}
             {/* (its height is its own, so that no answer moves the questions under the hand) */}
             {/* eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- it scrolls, and somebody without a mouse has to reach it */}
             <section aria-label={t('ask.so-far')} aria-live="polite" tabIndex={0} className="flex flex-col gap-2 rounded-lg bg-muted/60 p-3 outline-none focus-visible:ring-2 focus-visible:ring-ring [@media(min-height:35rem)]:h-40 [@media(min-height:35rem)]:overflow-y-auto">
@@ -138,15 +149,15 @@ function Questions({ changes, table, answers, onAnswer, onAdd, onLeave, onClosed
             <What {...parts} />
             <Which {...parts} many={terms.many(resource)} />
             {(offer.numbers.length > 0 || offer.given.length > 0 || answers.does === 'yes') && <HowMuch {...parts} scale={scale} view={view} />}
-            <NameOf {...parts} made={made} />
+            <NameOf {...parts} changes={changes} made={made} />
             {/* (in a low window the sentence has gone by, and is read again before the press) */}
             {allTerms !== undefined && <div className="flex flex-col gap-2 rounded-lg bg-muted/60 p-3 [@media(min-height:35rem)]:hidden"><SoFar made={made} place={place} /></div>}
           </div>
           <div className="z-10 flex flex-wrap items-center justify-between gap-2 border-t bg-background px-5 py-3 [@media(min-height:35rem)]:sticky [@media(min-height:35rem)]:bottom-0">
-            {stopped ? <p role="alert">{t('ask.wrong')}</p> : <p className="text-muted-foreground">{t('ask.not-yet')}</p>}
+            {stopped ? <p role="alert">{t(wrong ? 'ask.wrong' : 'ask.here')}</p> : <p className="text-muted-foreground">{t('ask.not-yet')}</p>}
             <div className="ml-auto flex gap-2">
               <Button type="button" variant="outline" onClick={leave}>{t('edit.leave-it')}</Button>
-              <Put made={made} title={answers.title} place={place} onPut={(named) => { if (wrong) setStopped(true); else onAdd(named) }} />
+              <Put made={made} changes={changes} onPut={(named) => { if (wrong || open.length > 0) setStopped(true); else onAdd(named) }} />
             </div>
           </div>
         </DialogContent>
@@ -157,10 +168,10 @@ function Questions({ changes, table, answers, onAnswer, onAdd, onLeave, onClosed
 }
 
 /** The press that ends it. A line that was given no name is called after what it says. */
-function Put({ made, title, place, onPut }: { made: Made; title: string; place: Place; onPut: (made: Made) => void }) {
-  const called = useCalled()
+function Put({ made, changes, onPut }: { made: Made; changes: Changes; onPut: (made: Made) => void }) {
+  const naming = useNaming(changes)
   return (
-    <Button type="button" onClick={(event) => { if (event.detail < 2) onPut({ ...made, table: namedLines(made.table, made.keys, place.terms, called, title.trim() === '' ? undefined : made.keys[0]) }) }}>
+    <Button type="button" onClick={(event) => { if (event.detail < 2) onPut({ ...made, table: namedLines(made.table, made.keys, naming) }) }}>
       {t('ask.add', { count: made.keys.length })}
     </Button>
   )
@@ -180,8 +191,9 @@ type Lists = ReturnType<typeof useTemplates> extends infer T ? (T extends { stat
 const listed = (people: Parameters<Parameters<typeof ListOfPeople>[0]['onPick']>[0], empty: readonly string[]): Listed | undefined => (people === undefined ? undefined : { ...people, empty })
 
 function WhoAsks({ answers, offer, place, names, view, one, table, say }: QuestionProps & { names: NonNullable<Changes['names']>; view: Lists | undefined; table: unknown }) {
-  const refuses = offer.alone ? undefined : refusesAI(table, offer.steps)
-  const refusing = refuses === undefined ? undefined : tableWords(table, place.ruled, place.terms).rows.find(({ key }) => key === refuses)
+  const refusing = offer.alone ? [] : refusesAI(table, offer.steps)
+  const rest = offer.steps.filter((name) => !refusing.some(({ names: refused }) => refused.includes(name)))
+  const called = (key: string) => { const row = tableWords(table, place.ruled, place.terms).rows.find((some) => some.key === key); return row?.title ?? row?.name }
   const { who, does } = answers
   const actor = nameOf(names, '$actor.id')
   return (
@@ -194,7 +206,7 @@ function WhoAsks({ answers, offer, place, names, view, one, table, say }: Questi
       {offer.kinds && who !== undefined && (
         <>
           <Choices label={t('ask.how')} value={offer.alone ? 'alone' : 'also'} onPick={(next) => { if (next !== undefined) say({ alone: next === 'alone' }) }} choices={['alone', 'also'].map((value) => ({ value, label: t(`ask.${value}`) }))} />
-          <Small>{refusing === undefined ? t(offer.alone ? 'ask.alone-what' : 'ask.also-what') : t('ask.also-refused', { name: refusing.title ?? refusing.name, action: doing(offer.steps) })}</Small>
+          <Small>{refusing.length === 0 ? t(offer.alone ? 'ask.alone-what' : 'ask.also-what') : [...refusing.map(({ key, names: refused }) => t('ask.also-refused', { name: called(key) ?? '', action: doing(refused) })), ...(rest.length === 0 ? [] : [t('ask.also-rest', { action: doing(rest) })])].join(' ')}</Small>
         </>
       )}
     </Ask>
@@ -242,7 +254,7 @@ function Which({ answers, offer, place, asked, one, many, say }: QuestionProps &
   const isOffered = which === 'all' || which === 'box' || (which === 'own' && offer.own) || offer.states.some(({ field }) => byState(field) === which)
   return (
     <Ask n={4} title={t('ask.which', { many })}>
-      <Asked titled question={t('ask.which', { many })} value={isOffered ? which : 'all'} onPick={(next) => { say({ which: next, states: [] }) }}>
+      <Asked titled question={t('ask.which', { many })} value={isOffered || which === '' ? which : 'all'} onPick={(next) => { say({ which: next, states: [] }) }}>
         <Option value="all" title={t('ask.which-all')} />
         {offer.own && <Option value="own" title={t('ask.which-own')} />}
         {offer.states.map(({ field }) => <Option key={field} value={byState(field)} title={t('ask.which-state', { field: called(field) })} />)}
@@ -282,7 +294,7 @@ function HowMuch({ answers, offer, place, scale, view, one, say }: QuestionProps
               </NativeSelect>
             ) : <span>{calledName(place, number)}</span>}
             <span>{t(isAllow ? 'ask.up-to' : 'ask.above')}</span>
-            <Input className="w-40 tabular-nums" aria-label={`${calledName(place, number)} ${t(isAllow ? 'ask.up-to' : 'ask.above')}`} inputMode="decimal" autoComplete="off" value={answers.most} aria-invalid={fault !== undefined} aria-describedby={`${id}-${fault === undefined ? 'empty' : 'fault'}`} onChange={(event) => { say({ most: event.currentTarget.value }) }} />
+            <Input className="w-40 tabular-nums" aria-label={`${calledName(place, number)} ${t(isAllow ? 'ask.up-to' : 'ask.above')}`} inputMode="decimal" autoComplete="off" value={answers.most} aria-invalid={fault !== undefined} aria-describedby={fault !== undefined ? `${id}-fault` : answers.beside === undefined ? `${id}-empty` : undefined} onChange={(event) => { say({ most: event.currentTarget.value }) }} />
           </div>
           {offer.asksNone && fault === undefined && (
             <>
@@ -290,7 +302,7 @@ function HowMuch({ answers, offer, place, scale, view, one, say }: QuestionProps
               <Small>{t((answers.none ?? !isAllow) ? `ask.none-${does}-yes` : `ask.none-${does}-no`)}</Small>
             </>
           )}
-          {fault !== undefined ? <Fault id={`${id}-fault`}>{fault}</Fault> : answers.most.trim() === '' && <Small id={`${id}-empty`}>{t(isAllow ? 'ask.no-limit' : 'ask.no-least')}</Small>}
+          {fault !== undefined ? <Fault id={`${id}-fault`}>{fault}</Fault> : answers.most.trim() !== '' ? null : answers.beside !== undefined ? <Several label={t('ask.unlimited')} chosen={answers.unlimited === true ? ['none'] : []} choices={[{ value: 'none', label: t(isAllow ? 'ask.unlimited-allow' : 'ask.unlimited-above') }]} onPick={(_, on) => { say({ unlimited: on }) }} /> : <Small id={`${id}-empty`}>{t(isAllow ? 'ask.no-limit' : 'ask.no-least')}</Small>}
         </div>
       )}
       {does === 'yes' && (
@@ -316,6 +328,10 @@ function HowMuch({ answers, offer, place, scale, view, one, say }: QuestionProps
               {answers.ofList && <ListOfPeople resource={view} onPick={(people, empty) => { say({ voters: listed(people, empty) }) }} />}
             </>
           )}
+          <Asked question={t('ask.then')} value={answers.same ? 'same' : 'nobody'} onPick={(next) => { say({ same: next === 'same' }) }}>
+            <Option value="nobody" title={t('ask.then-nobody')} />
+            <Option value="same" title={t('ask.then-same')}>{t('ask.then-same-what')}</Option>
+          </Asked>
         </div>
       )}
     </Ask>
@@ -323,10 +339,9 @@ function HowMuch({ answers, offer, place, scale, view, one, say }: QuestionProps
 }
 
 /** What the line is called: whoever is refused reads it. Where nothing is said it stands there already, made of the answers. */
-function NameOf({ answers, made, place, say }: QuestionProps & { made: Made }) {
+function NameOf({ answers, made, changes, say }: QuestionProps & { made: Made; changes: Changes }) {
   const id = useId()
-  const called = useCalled()
-  const named = textOf(rowsIn(namedLines(made.table, made.keys.slice(0, 1), place.terms, called)).find((row) => row['key'] === made.keys[0]) ?? {}, 'title')
+  const named = nameOfLine(made.table, rowsIn(made.table).findIndex((row) => row['key'] === made.keys[0]), useNaming(changes))
   return (
     <div className="flex flex-col gap-1 border-t pt-4">
       <label htmlFor={id} className="font-medium">{t('edit.line-title')}</label>

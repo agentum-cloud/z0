@@ -34,7 +34,7 @@ export interface Answers {
   readonly actions: readonly string[]
   /** Of what is chosen with a step, what was taken out. */
   readonly out: readonly string[]
-  /** `all`, `own`, `box` for what is said in the box of the conditions, or `state:` with the field whose states are chosen. */
+  /** `all`, `own`, `box` for what is said in the box of the conditions, or `state:` with the field whose states are chosen; "" while it is still to be said. */
   readonly which: string
   readonly states: readonly string[]
   /** A step on what they wrote themselves too. */
@@ -50,9 +50,16 @@ export interface Answers {
   readonly ai: boolean
   readonly ofList: boolean
   readonly voters?: Listed | undefined
+  /** Whether those whom it holds back may do it once somebody has said yes: else another line lets them, or nobody. */
+  readonly same: boolean
   readonly title: string
+  /** The line beside which the questions were opened, by its key: which records and up to how much is then to be said, and `unlimited` that there is no limit. */
+  readonly beside?: string
+  readonly unlimited?: boolean
 }
-export const BEGIN: Answers = { people: [], does: 'allow', anything: false, actions: [], out: [], which: 'all', states: [], own: false, number: '', most: '', votes: '1', writer: false, ai: false, ofList: false, title: '' }
+export const BEGIN: Answers = { people: [], does: 'allow', anything: false, actions: [], out: [], which: 'all', states: [], own: false, number: '', most: '', votes: '1', writer: false, ai: false, ofList: false, same: false, title: '' }
+/** What is answered already where the questions are opened beside a line: what they are to do, and who where somebody was chosen, or the line names them by their ids. Nothing else of that line is an answer. */
+export const beginBeside = (beside: string, actions: readonly string[], people: readonly string[]): Answers => ({ ...BEGIN, beside, actions, people, which: '', ...(people.length === 0 ? {} : { who: 'some' }) })
 
 /** What the service says of the resource that the answers are of. */
 export interface Asked {
@@ -69,7 +76,8 @@ export interface Asked {
 }
 
 const WRITERS = '$request.writers'
-const SIGHT = ['get', 'list']
+/** What opens a record, by itself and among others. */
+export const SIGHT = ['get', 'list']
 /** What makes or opens a record finds none that is to be seen first. */
 const needsSight = (action: string): boolean => ![...SIGHT, 'create'].includes(action)
 const NUMBERS: ReadonlySet<string> = new Set(['int', 'decimal'])
@@ -180,6 +188,8 @@ export function numberIn({ most }: Answers, { number, chosen }: Offer, scale: nu
   return taken({ at: '', is: 'number', type: number.kind, scale }, most.trim(), undefined)
 }
 
+/** Whether it is still to be said up to how much, where the questions were opened beside a line: that nothing was typed says nothing there. */
+const isOpenAmount = ({ beside, unlimited, most }: Answers, { number }: Offer): boolean => beside !== undefined && unlimited !== true && number !== undefined && most.trim() === ''
 /** How many have to say yes, as it was typed; undefined for what is no such number. */
 export const votesIn = ({ votes: typed }: Answers): number | undefined => (/^[1-9]\d?$/.test(typed.trim()) ? Number(typed) : undefined)
 
@@ -205,6 +215,14 @@ export interface Made {
 
 /** The table with the lines that the answers make, behind those that are there. */
 export function linesOf(answers: Answers, asked: Asked, before: unknown, scale?: number): Made {
+  const made = linesIn(answers, asked, before, scale)
+  if (answers.does !== 'yes' || !answers.same) return made
+  // (the same people, records and amount; in person, and not what they wrote, as is usual for a step)
+  const more = linesIn({ ...answers, does: 'allow', alone: true, anything: false, actions: offerOf(answers, asked).chosen ?? [], out: [], own: false, title: '' }, asked, made.table, scale, true)
+  return { table: more.table, keys: [...made.keys, ...more.keys] }
+}
+/** `isAbove`: the amount that was typed is where it begins, and not the most. */
+function linesIn(answers: Answers, asked: Asked, before: unknown, scale: number | undefined, isAbove = answers.does !== 'allow'): Made {
   const offer = offerOf(answers, asked)
   const { does, who, which } = answers
   const { chosen, steps } = offer
@@ -243,16 +261,16 @@ export function linesOf(answers: Answers, asked: Asked, before: unknown, scale?:
     // (a refusal is of all who wrote it, themselves or through an agent, where that is known)
     const own = ofStep && !isAllow && offer.writers ? WROTE : { field: 'created_by', eq: ME }
     const some = states === undefined ? [] : states.values.length === 0 ? [BLANK] : [{ field: ofStep ? `$old.${states.field}` : states.field, ...(states.values.length === 1 ? { eq: states.values[0] } : { in: states.values }) }]
-    return [...(isOwn ? [own] : []), ...some, ...(which === 'box' ? [BLANK] : []), ...(ofStep && isApart ? [offer.writers ? { not: WROTE } : { field: 'created_by', ne: ME }] : [])]
+    return [...(isOwn ? [own] : []), ...some, ...(which === 'box' || which === '' ? [BLANK] : []), ...(ofStep && isApart ? [offer.writers ? { not: WROTE } : { field: 'created_by', ne: ME }] : [])]
   }
-  const number = numberIn(answers, offer, scale)
+  const number = isOpenAmount(answers, offer) ? { fault: '' } : numberIn(answers, offer, scale)
   /** The limit, and what becomes of one that has no such number, which a comparison alone could not tell. */
   const amount = (ofStep: boolean, isSight: boolean): readonly unknown[] => {
     if (number === undefined || offer.number === undefined || (offer.isGiven && isSight)) return []
     const field = offer.isGiven && ofStep ? `$new.${offer.number.field}` : offer.number.field
-    const is = { field, [isAllow ? 'lte' : 'gt']: 'fault' in number ? UNSAID : number.value }
-    if (!offer.asksNone || (isAllow && answers.none !== true)) return [is]
-    return isAllow || answers.none !== false ? [{ any: [{ field, eq: null }, is] }] : [{ field, ne: null }, is]
+    const is = { field, [isAbove ? 'gt' : 'lte']: 'fault' in number ? UNSAID : number.value }
+    if (!offer.asksNone || (!isAbove && answers.none !== true)) return [is]
+    return !isAbove || answers.none !== false ? [{ any: [{ field, eq: null }, is] }] : [{ field, ne: null }, is]
   }
   const yes = does !== 'yes' ? [] : [{ any: [{ field: '$request.approval_request', eq: null }, { field: `$input.${votes(answers, offer, input)}`, lt: answers.ofList && answers.voters === undefined ? UNSAID : (votesIn(answers) ?? UNSAID) }] }]
 
@@ -267,7 +285,7 @@ export function linesOf(answers: Answers, asked: Asked, before: unknown, scale?:
       : [{ ofStep: true, action: [named(steps)], names: steps }, ...(rest === undefined ? [{ ofStep: false, action: [{ field: ACTION, not_in: steps }] }] : rest.length === 0 ? [] : [{ ofStep: false, action: [named(rest)], names: rest }])]
   const keys: string[] = []
   for (const { ofStep, action, names } of parts) {
-    const title = answers.title.trim() !== '' && keys.length === 0 ? answers.title.trim() : t(`ask.title-${does}`)
+    const title = answers.title.trim() !== '' && keys.length === 0 ? answers.title.trim() : undefined
     const all = [...action, ...whom, ...records(ofStep), ...amount(ofStep, names?.every((name) => SIGHT.includes(name)) === true), ...yes]
     const made = addLine(table, { title, when: all.length === 0 ? undefined : { all }, then: { effect: isAllow ? 'allow' : 'deny' } })
     table = made.table

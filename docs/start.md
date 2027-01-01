@@ -117,7 +117,8 @@ An owner can [invite more people](identity.md#inviting-more-people) on the scree
 **Try it.** Open the invoice that Ann wrote. Her page of it has no **Approve** now, and says why. Bob's page of the same invoice has it: press it there. The API answers the same, to a
 program and to an AI too: it refuses Ann, and names the line of the rule that did.
 
-A rule that no page offers, and a workflow that waits for days, you write [by hand](by-hand.md), or [an AI drafts them for you](mcp.md#an-ai-that-operates-an-application) in the running app.
+For one line more, as "Bob approves up to 100", press "Edit the rule" on the page of the rule, then "Add a line".
+A workflow that waits for days, or a whole rule, you write [by hand](by-hand.md), or [an AI drafts them for you](mcp.md#an-ai-that-operates-an-application) in the running app.
 
 ## 4. Let an AI agent in
 
@@ -158,7 +159,7 @@ Where to go next:
 
 | You want to | Read |
 |---|---|
-| write a rule that no page offers, or a workflow | [By hand](by-hand.md) |
+| write a whole rule, or a workflow | [By hand](by-hand.md) |
 | connect records: customers, lines, owners | [Relations](relations.md) |
 | put it on a server, and change it there | [Deploy](deploy.md) |
 | count points, stock or money | [Keep a balance right](balances.md) |

@@ -4,7 +4,7 @@
 // The line of a rule that is chosen where the rule is changed: what it is called, its sentence, and what makes it up, each a choice of its own: whether it allows or
 // refuses, what they do, which fields, and when. What is chosen is put in the table at its place (logic/rule-edit.ts); nothing is kept here.
 import { Copy, Eye, Pencil, Plus, Trash2 } from 'lucide-react'
-import { use, useId, useMemo } from 'react'
+import { useId, useMemo } from 'react'
 import { Choices, Several } from '../components/choices'
 import { useNamed } from '../components/actor'
 import { Called, Line, Notes, rowId } from '../components/rule'
@@ -16,15 +16,14 @@ import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { type Never, calledName, isChange, namesRead, neverIn } from '../logic/condition'
 import { textOfValue } from '../logic/exact'
-import { FactsContext } from '../logic/facts'
-import { namedLines } from '../logic/line-names'
-import { alsoSee, unseenIn } from '../logic/rule-also'
+import { SIGHT, beginBeside } from '../logic/questions'
+import { namedIn, unseenIn } from '../logic/rule-also'
 import { textOf, words as wordsOf } from '../logic/fields'
 import type { Warning } from '../logic/rule'
 import { copyLine, isTooDeep, isUnsaid, literalAt, mayNest, ofLine, openIn, partsOfLine, putAt, rowAt, saysWho, spotsOf, stillSaid, takeAt, waitsIn, withActions, withEffect, withFields } from '../logic/rule-edit'
-import { type Place, type RowWords, actionWords, besideOf, fieldWord, inputsIn, inputsOf, operand, placeIn, placesOf, plain, rowsIn, sentence } from '../logic/words'
+import { type Place, type RowWords, actionWords, besideOf, fieldWord, inputsIn, inputsOf, isNeutral, operand, placeIn, placesOf, plain, rowsIn, sentence } from '../logic/words'
 import { Idle } from './rule'
-import { type Changes, Missing, Opens, Part, type PartProps, Small, doing, ruledOf, useCalled } from './rule-parts'
+import { type Changes, Missing, Opens, Part, type PartProps, Small } from './rule-parts'
 import { TheYes } from './rule-yes'
 
 interface ChosenProps {
@@ -58,7 +57,7 @@ export function Chosen({ row, table, base, onTitle, idle, changes }: ChosenProps
   const old = stillSaid(title === '' ? row.name : title, spots, base, table)
   const inputs = inputsIn(table)
   const reads = inputsOf(inputs, is)
-  const about = [row.effect === 'deny' ? t('edit.title-refused') : '', old === undefined ? '' : t('edit.title-old', { value: old })].filter((one) => one !== '')
+  const about = [row.effect === 'deny' ? t('edit.title-refused') : '', old === undefined ? '' : t('edit.title-old', { value: old }), title === '' && isNeutral(row.key) ? t('edit.title-none') : ''].filter((one) => one !== '')
   const isTooLong = Array.from(title).length > MOST_OF_A_TITLE
   const say = (next: string) => {
     onTitle(`${rowAt(i)}/title`, next === '' ? undefined : next)
@@ -157,16 +156,11 @@ function MadeOf({ row, ...props }: PartProps & { row: RowWords }) {
   )
 }
 
-/** That no line is found which lets whoever may take a step see the record of it. */
-function Unseen({ changes, table, i }: PartProps) {
-  const { terms, resource, onTable } = changes
-  const called = useCalled()
-  const ruled = ruledOf(changes, use(FactsContext).unknown)
-  const does = unseenIn(table, i, ruled)
-  if (does.length === 0) return null
-  const more = alsoSee(table, i, ruled, t('line.see-title'))
-  const says = t('line.unseen', { one: terms.oneOf(resource), action: doing(does) })
-  return <Missing says={more === 'unsaid' ? `${says} ${t('line.unsaid')}` : says} makes={t('line.see-too')} icon={Eye} onPress={more === 'unsaid' ? undefined : () => { onTable(namedLines(more.table, [more.key], terms, called), rowId(more.key)) }} />
+/** That whoever may take a step has to see the record of it, where no line is found that lets them; and the questions for one. */
+function Unseen({ changes: { terms, resource, actions, names, onAsk }, table, i }: PartProps) {
+  const finds = unseenIn(table, i, actions)
+  const key = String(rowsIn(table)[i]?.['key'])
+  return finds === undefined ? null : <Missing says={t(`line.unseen-${finds}`, { one: terms.oneOf(resource) })} makes={t('line.see-too')} icon={Eye} onPress={names === undefined ? undefined : () => { onAsk(beginBeside(key, SIGHT.filter((name) => actions.includes(name)), namedIn(table, i))) }} />
 }
 
 /** Whether one of the actions of a line changes a record: what is read of it is then meant as it is and as it will be. */

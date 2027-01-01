@@ -335,7 +335,7 @@ describe('a line', () => {
   })
 
   it('that waits for the yes of others is for everybody where it names nobody, whoever gives that yes', () => {
-    const votes = { name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { not: { field: 'created_by', intersects: { ref: '$request.writers' } } }] } } } }
+    const votes = { name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { not: { field: 'created_by', intersects: { ref: '$request.writers' } } }] } } } }
     const waits = { any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: 1 }] }
     const says = (...all: readonly unknown[]) => saysWho(table([{ key: 'a', when: { all: [...all, waits] }, then: { effect: 'deny' } }], [votes]), 0)
     expect([says({ field: 'amount', gt: 5 }), says({ field: '$actor.id', eq: ID })]).toEqual([false, true])

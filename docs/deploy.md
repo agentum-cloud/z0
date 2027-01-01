@@ -201,6 +201,7 @@ New resources start closed. Only z0 modules bring [first tables](plugins.md#the-
 ## The way back
 
 For a rollback between protected versions ask the earlier one whether it fits before switching.
+A rule saved with a `title` is not read by v0.14.1 or an earlier one: after a rollback that table refuses everybody, an owner too. Before a rollback put a version without titles in force.
 
 ```sh
 docker run --rm --env-file .env.server shop:2 check

@@ -6,6 +6,7 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 
 ### Breaking
 
+- **A version saved with a `title` is not read by v0.14.1.** z0 UI gives one to each line that it makes. After a rollback that table refuses everybody, an owner too. Before a rollback put a version without titles in force.
 - Version review replaces `lost_rows`, `changed_masks` and `lost_inputs` with `touched`. Check for `null` when a comparison is unavailable.
 - The action list in the catalogue drops `read`. Use `get` or `list`. A flow that asks a permission table about a literal action that the resource has not, or that has no stored record (`list`, `create`, `restore`, `erase`), is refused at save.
 - A row of a permission table that names an operation of a file (`upload_<field>`, `download_<field>`, `open_<field>`) is refused at save, with the name to use. It never counted: the rules are asked about a `get`, a `create` or an `update`. `view=rule` and the `actions` of a resource in the catalogue do not list them.
@@ -30,13 +31,14 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - z0 UI changes the lines of a rule: whether a line allows or refuses, its actions, its fields and its conditions, with a copy of a line and a way to take one away. The box of the conditions has what they may read from the catalogue, and says for one person and one record which of them are so, before a change and after it. It says beforehand that a line which asks for the status that its own step ends never holds.
 - z0 UI: "Add a line" makes a line of a rule from five questions: who, whether they may, what, with which records, and up to how much. A step comes with seeing the record, and leaves out what they wrote themselves, unless you say otherwise.
 - z0 UI: a line may ask for somebody's yes. Such lines stand in a group of their own, "Needs somebody's yes when", with who may ask and who may say yes. The lines for somebody else are made ready in the drafts of those two rules, and you put them in force. The two rules are called "Asking for a yes" and "Saying yes" where the menu has no name for them.
-- z0 UI says of a line that lets somebody take a step where it finds no line that lets them see the record, and adds one.
+- z0 UI says of a line that lets somebody take a step where it finds no line that lets them see the record, and opens the questions for one.
 - A row of a table may have a `title`, a text for a person in any language. It goes beside the key as `row_title` in a 403, `near`, `_refused`, the answer of `evaluate` and what a flow step keeps of a refusal. The engine does not read it.
 - `@agentum-cloud/z0-sdk`: `batch` sends several writes as one, or asks for a dry run of them. `Problem` and `RefusedStep` have `row_title`.
 
 ### Changed
 
 - Ready-made rules leave steps closed by default. A new allow row can give someone a step without removing an owner restriction. The other deny rows still apply.
+- A rule that was chosen before keeps its line `only-an-owner`, or `only-an-owner-or-…`. A new line that allows such a step opens nothing beside it until that line is taken away; z0 UI says so and names it. Press "Edit the rule", choose the line, "Take this line away", save, and put the version in force.
 - The record page and a refused press explain a step that no row allows, even when another step is open.
 - A fault in the condition of a permission table keeps its own code, as `unknown_path` where it was `unknown_name` and `kind_mismatch` where it was `bad_value`, and points to the operand, as `/table/rows/0/when/all/1/eq` where it was `/table/rows/0/when`.
 - `Action.ScopeDescription` and `ScopeDescriptions()` are Promised.

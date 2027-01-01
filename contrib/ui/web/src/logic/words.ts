@@ -567,7 +567,7 @@ interface Counted {
   /** Behind the record it is about. */
   readonly after: Phrase
   readonly alone: Phrase
-  /** Of the yeses that others give to a request, how many are wanted, by the name of the input that counts them. */
+  /** Of a count of yeses, how many are wanted, by the name of the input that counts them. */
   readonly wants?: { readonly n: Phrase; readonly isOne: boolean; readonly name: string }
 }
 
@@ -587,7 +587,7 @@ function ofCount(place: Place, atom: Atom): Counted | undefined {
     const votes = t('words.votes')
     const isOne = n === '1'
     const what = counts(!isOne ? input(name, said) : said.endsWith(votes) ? input(name, said.slice(0, -votes.length) + t('words.vote')) : phrase('words.of-the', { what: input(name, said) }))
-    return { after: phrase('words.with', { what }), alone: phrase('words.there-are', { what }), wants: { n: bold(n, spotOf(place, atom, 'number', t('words.yes'))), isOne, name } }
+    return { after: phrase('words.with', { what }), alone: phrase('words.there-are', { what }), ...(!countsYes(value) ? {} : { wants: { n: bold(n, spotOf(place, atom, 'number', t('words.yes'))), isOne, name } }) }
   }
   const parts = partsOf(where)
   const any = some(op, n)
@@ -732,7 +732,7 @@ export function shape(node: unknown): Atom | Group | undefined {
 }
 
 /** "It has fewer than n votes, or nobody was asked": a count of the votes on the request is none when nobody was asked, so the count alone says both. */
-function votesOrNone(place: Place, { op, of }: Group): Required<Pick<Counted, 'after' | 'alone' | 'wants'>> | undefined {
+function votesOrNone(place: Place, { op, of }: Group): Pick<Counted, 'after' | 'alone' | 'wants'> | undefined {
   if (op !== 'any' || of.length !== 2) return undefined
   const atoms = of.map(shape)
   const asked = atoms.find((one) => one !== undefined && 'slot' in one && `${one.slot}.${one.name}` === '$request.approval_request' && one.op === 'eq' && one.right === null)
@@ -740,7 +740,7 @@ function votesOrNone(place: Place, { op, of }: Group): Required<Pick<Counted, 'a
   const read = count === undefined ? undefined : place.inputs.get(count.name)
   const votes = isObject(read) && isObject(read['count']) && read['count']['resource'] === APPROVAL ? without(partsOf(read['count']['where']), onRequest) : undefined
   const said = asked === undefined || count === undefined || votes === undefined ? undefined : ofCount(place, count)
-  return said?.wants === undefined ? undefined : { after: said.after, alone: yesWords(place, 'lacks', said.wants), wants: said.wants }
+  return said?.wants === undefined ? said : { ...said, alone: yesWords(place, 'lacks', said.wants) }
 }
 
 /** "until 1 other person has said yes", or that they have not yet: whose yes it is stands in a note of that word. */
@@ -845,12 +845,13 @@ export function inputsOf(inputs: ReadonlyMap<string, unknown>, when: unknown): r
   return seen
 }
 
-/** Whether an input counts the yes that others give to the request that a write cites: one more of them makes it larger. */
+/** Whether an input counts the yes that others give to the request that a write cites: one more of them makes it larger. (A count of votes of any kind is none of them: a no makes it larger too.) */
 const countsYes = (value: unknown): boolean => {
   const count = isObject(value) && isObject(value['count']) ? value['count'] : {}
   const parts = partsOf(count['where'])
-  const says = (name: string, but: (atom: Atom) => boolean) => parts.every((part) => { const atom = shape(part); return atom === undefined || !('slot' in atom) || atom.slot !== '' || atom.name !== name || but(atom) })
-  return count['resource'] === APPROVAL && without(parts, onRequest) !== undefined && says('verdict', ({ op, right }) => op === 'eq' && right === 'approve') && says('by_author', ({ op, right }) => (op === 'eq' && right === false) || (op === 'ne' && right === true))
+  const isYes = ({ slot, name, op, right }: Atom) => slot === '' && name === 'verdict' && op === 'eq' && right === 'approve'
+  const isOfAuthor = ({ slot, name, op, right }: Atom) => slot === '' && name === 'by_author' && !((op === 'eq' && right === false) || (op === 'ne' && right === true))
+  return count['resource'] === APPROVAL && without(parts, onRequest) !== undefined && without(parts, isYes) !== undefined && without(parts, isOfAuthor) === undefined
 }
 /**
  * Whether a condition that refuses holds no more once others have said yes: as the service finds what waits for them, with a request that is cited and as many yeses as are
@@ -960,7 +961,7 @@ function request(place: Place, when: unknown, waits: boolean): Phrase {
     const atom = shape(part)
     if (atom === undefined || !('slot' in atom)) {
       const votes = atom === undefined ? undefined : votesOrNone(place, atom)
-      others.push(votes === undefined ? phrase('words.and-so', { what: sentence(place, part) }) : waits ? yesWords(place, 'until', votes.wants) : votes.after)
+      others.push(votes === undefined ? phrase('words.and-so', { what: sentence(place, part) }) : waits && votes.wants !== undefined ? yesWords(place, 'until', votes.wants) : votes.after)
       continue
     }
     const name = `${atom.slot}.${atom.name}`

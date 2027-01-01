@@ -10,7 +10,7 @@ API. It is new and not finished ([stability](stability.md): Experimental).
 | [a page of your own](#a-page-of-your-own), written in React with z0's own list, form and actions | a part of your own in the middle of one of z0's screens, or one of them replaced |
 | the list of a resource with its search, filters, order and columns ([below](#the-list)), and each record; a field the person may not see is not there | a filter kept under a name, a choice of columns that outlives the visit, choosing several rows |
 | the actions of a record, its delete, restore and erase, from the record and from its row ([below](#a-record-and-its-actions)) | starting a flow by hand |
-| five rules to choose from for a new resource, the rules in sentences, what a new version of one changes, asking for the approval of a second person and giving it ([below](#rules-and-approvals)) | writing a line of a rule in the page; asking for the approval of a new record or of an edit |
+| five rules to choose from for a new resource, the rules in sentences, their lines made and changed in the page, what a new version changes, asking for the approval of a second person and giving it ([below](#rules-and-approvals)) | asking for the approval of a new record or of an edit |
 | a form for a new record, for an edit and for what an action takes ([below](#the-forms)) | several records in one form (the lines of an order), a new customer from within the form of an order, opening a file |
 | light and dark, a theme stored as data, Inter hosted by the application | another font of your choice, a screen to edit the theme |
 | a desk and a phone, the keyboard, words for each thing that can go wrong | |
@@ -306,8 +306,8 @@ Choose a line. Under its name and its sentence stands what makes it up:
 - **Which fields**, of a line that allows: every field, or only those that are chosen. By that line nobody sees or changes a field that is left out.
 - **When**: its conditions, one under the other. A line that says nobody is for everybody who signs in, and says so.
 - **"Copy this line"** makes a second one behind it, with a key of its own. **"Take this line away"** asks nothing: "Undo" brings it back.
-- A line that lets somebody take a step on a record, where the page finds no line that lets them see it, says so and has **"Let them see it too"**. The line that this makes is of the same people and the same records: of a step on what they wrote, those that they made.
-  Where a part of the step's line cannot be said of a record that is only opened, the page makes none and says that.
+- Whoever takes a step on a record has to see it. Where the page finds no line that lets them, or cannot tell, it says so and has **"Let them see it too"**, which opens the questions below.
+  It answers what they do, and who where the line names people. Which records, and up to how much, you say there: nothing else of the line is taken over.
 
 **"Add a line" asks five questions.** What the line says so far stands at the top, in the words that it will have in the rule. An answer may wait: the line then says what is open, and nothing is saved before it is said.
 
@@ -322,10 +322,11 @@ Choose a line. Under its name and its sentence stands what makes it up:
 What is made is one line, or two where the grammar takes two: who wrote a record is known of a step and not of whoever opens it, so a step "not of their own" stands beside the line that lets them see it.
 "Anything" is then anything with what they did not write, and beside it to see and to make.
 
-A line that you give no name is called after what it says: "Bob: approve up to 100", "Above 500 somebody else says yes". The name does not follow a later change, and the page says where it still says the old number.
+A line that you give no name is called after what it says: "Bob: approve up to 100", "Above 500 somebody else says yes". That name follows a later change. Where the line becomes one that the questions do not make, the name goes and the page asks for one.
+A name that you typed stays, and the page says where it still says the old number.
 
-**"Only with somebody's yes"** makes a line that refuses until enough others have said yes. It lets nobody in by itself: another line has to allow the step, and the page says where it finds none.
-Of people that the line names, by name, by a list or as owners, it offers to make that line.
+**"Only with somebody's yes"** makes a line that refuses until enough others have said yes. It lets nobody in by itself: another line has to allow the step.
+"Who may do it, once somebody has said yes?" makes that line too, for the same people. Without it the page says where it finds none, and "Let them do it, with a yes" opens the questions.
 
 - You say how many have to say yes. Of whoever asked none ever counts, nor of their AI. Of whoever wrote the record and of an AI none counts unless you say so. A no does not hold it back: what counts is the number of yeses.
 - The yes may be of the people in a list alone. The page of the record then does not offer to ask for it, for [the app does not tell](policy-reference.md#what-waits-for-the-approval-of-others-is-said) who is in the list. An AI or a program can ask.
@@ -334,6 +335,7 @@ Of people that the line names, by name, by a list or as owners, it offers to mak
   - Who says yes sees what is asked for, and takes back what they said.
   - Nothing is changed there by itself. You read the lines, save them and put them in force on the page of each rule.
   - Each of the pages says what is changed in this tab and not saved yet, and leads to it. What you had changed there before stays, and the page says that it is there too.
+  - Whoever you name anew takes the place of whoever you named before, unless you changed that line.
 - The page of a version says it again while owners alone may ask or say yes.
 
 An action that the rule names in another place, as under a `not` or in a group, stands among the conditions and has no button.

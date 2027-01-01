@@ -12,7 +12,7 @@ import { standInForABrowser } from './__fixtures__/browser'
 import { type Answer, type Asked, collectionOf, problemOf, serve } from './__fixtures__/service'
 import { App } from './app'
 import type { UIConfig } from './config'
-import { dropDraftForGood, dropDraftOfOthers, ruleDraftOf } from './logic/drafts'
+import { dropDraftForGood, dropDraftOfOthers, keepRuleDrafts, ruleDraftOf } from './logic/drafts'
 import { canonicalJson, parseJson } from './sdk'
 
 type Json = Readonly<Record<string, unknown>>
@@ -402,14 +402,14 @@ describe('a line', () => {
     await choose('Bob approves')
     await press('Add a line')
     on(await ask(), 'Put it in the rule')
-    let line = await screen.findByRole('region', { name: 'New line' })
+    let line = await screen.findByRole('region', { name: 'A line without a name' })
     expect(line.textContent).toContain('Nothing yet: this line is not finished')
     expect(line.textContent).toContain('Choose what they do.')
     expect(line.textContent).not.toContain('everybody')
     expect(line.textContent).not.toMatch(/line.[a-z]{6}(?=What)/i)
     const save = await button('Save as a new version')
     expect(save.getAttribute('aria-disabled')).toBe('true')
-    expect(document.getElementById(save.getAttribute('aria-describedby') ?? '')?.textContent).toContain('“New line” is not finished, so nothing can be saved')
+    expect(document.getElementById(save.getAttribute('aria-describedby') ?? '')?.textContent).toContain('“A line without a name” is not finished, so nothing can be saved')
     fireEvent.click(save)
     await press('Check')
     const open = 'It is still to be said who it is for. It is still to be said what they do.'
@@ -418,16 +418,16 @@ describe('a line', () => {
     // and it is not tried: the page of the trial says why, and asks nothing
     fireEvent.click(await screen.findByRole('link', { name: 'Try it as…' }))
     expect(await screen.findByText(open)).toBeTruthy()
-    expect(document.body.textContent).toContain('“New line”: It is still')
+    expect(document.body.textContent).toContain('“A line without a name”: It is still')
     expect(service.asked.filter(({ path }) => path.endsWith('/evaluate'))).toEqual([])
     fireEvent.click(await screen.findByRole('link', { name: 'Back' }))
-    line = await screen.findByRole('region', { name: 'New line' })
+    line = await screen.findByRole('region', { name: 'A line without a name' })
     // what they do alone is not enough: it would be for everybody
     fireEvent.click(toggle('What they do', 'Open'))
     await waitFor(() => { expect(pressed('What they do')).toEqual(['Open']) })
     expect((await button('Save as a new version')).getAttribute('aria-disabled')).toBe('true')
     fireEvent.click(within(line).getByRole('button', { name: 'Change: Nobody yet' }))
-    const again = await screen.findByRole('dialog', { name: 'When “New line” counts' })
+    const again = await screen.findByRole('dialog', { name: 'When “A line without a name” counts' })
     fireEvent.keyDown(within(again).getByRole('combobox', { name: 'The value' }), { key: 'ArrowDown' })
     fireEvent.click(await screen.findByRole('option', { name: 'Kim' }))
     fireEvent.click(within(again).getByRole('button', { name: 'Put it in the line' }))
@@ -435,7 +435,7 @@ describe('a line', () => {
     await press('Save as a new version')
     await waitFor(() => { expect(service.posts()).toHaveLength(1) })
     const [sent] = service.posts() as { table: { rows: Json[] } }[]
-    expect(sent?.table.rows.at(-1)).toMatchObject({ title: 'New line', when: { all: [asks('get'), { field: '$actor.id', eq: KIM }] }, then: { effect: 'allow' } })
+    expect(sent?.table.rows.at(-1)).toMatchObject({ title: 'Kim sees', when: { all: [asks('get'), { field: '$actor.id', eq: KIM }] }, then: { effect: 'allow' } })
   })
 
   it('whose records are said in the box opens it, and is not of all of them when the box is left', async () => {
@@ -448,11 +448,11 @@ describe('a line', () => {
     tick(box, 'Others: I say it in the box')
     await waitFor(() => { expect(soFar(box)).toContain('It is still to be said which records it is about.') })
     on(box, 'Put it in the rule')
-    const open = await screen.findByRole('dialog', { name: 'When “New line” counts' })
+    const open = await screen.findByRole('dialog', { name: 'When “A line without a name” counts' })
     expect(within(open).getByText('Choose what is compared.')).toBeTruthy()
     fireEvent.click(within(open).getByRole('button', { name: 'Leave it' }))
     await waitFor(() => { expect(screen.queryByRole('dialog')).toBeNull() }) // (nothing was said in it, so nothing is asked)
-    const line = await screen.findByRole('region', { name: 'New line' })
+    const line = await screen.findByRole('region', { name: 'A line without a name' })
     expect(line.textContent).toContain('This line is not finished')
     expect(within(line).getByRole('button', { name: 'Change: Which records: still to be said' })).toBeTruthy()
     expect((await button('Save as a new version')).getAttribute('aria-disabled')).toBe('true')
@@ -482,14 +482,45 @@ describe('a line', () => {
   it('that lets somebody take a step on what no line lets them see says so, and lets them see it too', async () => {
     const step = { field: '$old.status', eq: 'draft' }
     show(world({ table: permission([row('bobs', 'allow', { all: [asks('approve'), { field: '$actor.id', eq: BOB }, step, amount('lte', 100)] }), row('few', 'allow', { all: [asks('get', 'list'), { field: '$actor.id', eq: BOB }, amount('lte', 50)] }), row('kims', 'allow', { all: [asks('approve'), { field: '$actor.id', eq: KIM }, amount('lte', 40)] }), row('kim-sees', 'allow', { all: [asks('get'), { field: '$actor.id', in: [BOB, KIM] }, { field: '$request.kind', in: ['person', 'agent'] }, amount('lte', 40)] })]) }), EDIT)
-    expect((await choose('Kims')).textContent).not.toContain('finds no line')
-    const line = await choose('Bobs')
-    expect(line.textContent).toContain('This page finds no line that lets them see every invoice that they may approve by this one.')
+    expect((await choose('Kims')).textContent).not.toContain('has to see')
+    expect((await choose('Bobs')).textContent).toContain('Whoever does this has to see the invoice. This page finds no line that lets them.')
     await press('Let them see it too')
-    const sees = await screen.findByRole('region', { name: 'Bob sees up to 100' })
-    expect(sees.textContent).toContain('Bob asks to read an invoice whose status is Draft and whose amount is 100 or less')
-    expect(rowsNow()[1]?.['when']).toEqual({ all: [asks('get', 'list'), { field: '$actor.id', eq: BOB }, { field: 'status', eq: 'draft' }, amount('lte', 100)] })
-    expect((await choose('Bobs')).textContent).not.toContain('finds no line')
+    // the line stands above the questions, whose answers are who and seeing it, and nothing else of it
+    const box = await ask()
+    expect(within(box).getByRole('region', { name: 'The line it is for' }).textContent).toContain('whose status was Draft and whose amount is 100 or less')
+    expect(soFar(box)).toBe('Allowed whenBob asks to read an invoiceIt is still to be said which records it is about. Something of its conditions is still to be said.')
+    expect(within(box).getAllByRole('radio', { checked: true }).map((one) => one.closest('label')?.textContent ?? one.getAttribute('aria-label') ?? one.textContent)).toHaveLength(2)
+    on(box, 'Put it in the rule')
+    expect(await within(box).findByText('Something is still open. Say which records it is about, and up to how much.')).toBeTruthy()
+    tick(box, 'All of them')
+    on(box, 'Put it in the rule')
+    expect(await within(box).findByText('Something is still open. Say which records it is about, and up to how much.')).toBeTruthy()
+    on(box, 'No limit')
+    on(box, 'Put it in the rule')
+    await screen.findByRole('region', { name: 'Bob sees' })
+    expect(rowsNow().at(-1)).toMatchObject({ title: 'Bob sees', when: { all: [asks('get', 'list'), { field: '$actor.id', eq: BOB }] } })
+    expect((await choose('Bobs')).textContent).not.toContain('has to see')
+  })
+
+  it('that is made ready in two rules is kept in both or in none', () => {
+    const draft = (table: string) => ({ from: FIRST, inForce: FIRST, table, reason: '' })
+    expect(keepRuleDrafts('lan', new Map([['one', draft('{"rows":[]}')]]))).toBe(true)
+    const full = vi.spyOn(Storage.prototype, 'setItem').mockImplementation(() => { throw new DOMException('full', 'QuotaExceededError') })
+    expect(keepRuleDrafts('lan', new Map([['one', draft('{"rows":[1]}')], ['two', draft('{}')]]))).toBe(false)
+    full.mockRestore()
+    expect([ruleDraftOf('lan', 'one')?.table, ruleDraftOf('lan', 'two')]).toEqual(['{"rows":[]}', undefined])
+  })
+
+  it('has a name of the page that goes with what is changed in it, and “Changed” where the page has none', async () => {
+    const sees = { ...row('bobs', 'allow', { all: [asks('get'), { field: '$actor.id', eq: BOB }, amount('lte', 100)] }), title: 'Bob sees up to 100' }
+    show(world({ table: permission([sees]) }), EDIT)
+    await choose('Bob sees up to 100')
+    await waitFor(() => { expect(document.body.textContent).toContain('Bob asks') })
+    fireEvent.click(toggle('What it does', 'Refuses'))
+    await waitFor(() => { expect(rowsNow()[0]?.['title']).toBe('Bob: may not open up to 100') })
+    await press('Undo')
+    await waitFor(() => { expect(screen.getByRole('region', { name: 'Bob sees up to 100' })).toBeTruthy() })
+    expect(isKept()).toBe(false)
   })
 
   it('that says nobody any more is for everybody who signs in, and says so', async () => {

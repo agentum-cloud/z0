@@ -460,6 +460,7 @@ On one login use `.env.server` and `DATABASE_URL` in the second command. A trigg
 - A mail that was sent, and a call that a flow made. After a restore those since the backup are made **again**.
 - The rules after a change of `Z0_OWNER`, and the first rules of a module of z0 that was added.
 - What was sealed with [a new key](#the-key-encryption-key).
+- A rule whose lines have a `title`, to v0.14.1 or an earlier release ([the way back](deploy.md#the-way-back)).
 
 ## What `check` does not see
 

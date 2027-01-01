@@ -135,7 +135,7 @@ export function changedLines(before: unknown, now: unknown): ReadonlySet<string>
 
 /** The digits of a text with no mark between its thousands, "over 1,000" as "over 1000". */
 const unmarked = (text: string): string => text.replace(/(\d)[.,' \u00a0\u202f](?=\d{3}(?!\d))/g, '$1')
-/** The number that a name still says after it was changed in its line: a name is never changed with it. */
+/** The number that a name still says after it was changed in its line: one that somebody typed is not changed with it. */
 export function stillSaid(name: string, spots: readonly Spot[], before: unknown, now: unknown): string | undefined {
   for (const { at, is } of spots) {
     const [was, will] = [literalAt(before, at), literalAt(now, at)]
@@ -273,10 +273,12 @@ export function saysWho(table: unknown, i: number): boolean {
 }
 /** Whether a line refuses until others have said yes. */
 export const waitsIn = (table: unknown, i: number): boolean => literalAt(table, `${rowAt(i)}/then/effect`) === 'deny' && isWaiting(inputsIn(table), literalAt(table, `${rowAt(i)}/when`))
-/** The conditions of a line, and of one that waits for the yes of others what else it says. */
+const partsIn = (node: unknown): readonly unknown[] => { const group = groupIn(node); return group?.how === 'all' ? group.of.flatMap(partsIn) : [node] }
+/** The conditions of a line, and of one that waits for the yes of others what else it says: a piece that says both stays. */
 export const ofLine = (table: unknown, i: number): readonly unknown[] => {
-  const all = partsOfLine(table, i).conditions.map((at) => literalAt(table, at))
-  return waitsIn(table, i) ? all.filter((node) => !isWaiting(inputsIn(table), node)) : all
+  const all = partsOfLine(table, i).conditions.flatMap((at) => partsIn(literalAt(table, at)))
+  const isYes = (node: unknown) => piecesIn(node, '').every((one) => groupIn(one.node) !== undefined || isWaiting(inputsIn(table), one.node))
+  return waitsIn(table, i) ? all.filter((node) => !isYes(node)) : all
 }
 
 // ---- The line itself
@@ -325,7 +327,7 @@ export function copyLine(table: unknown, i: number, title: string): { readonly t
 }
 
 /** The table with one more line, behind the `i`th or the last, and its key. */
-export function addLine(table: unknown, line: { readonly title: string; readonly when: unknown; readonly then: object }, i = rowsIn(table).length - 1): { readonly table: unknown; readonly key: string } {
+export function addLine(table: unknown, line: { readonly title?: string | undefined; readonly when: unknown; readonly then: object }, i = rowsIn(table).length - 1): { readonly table: unknown; readonly key: string } {
   const key = newKey(table)
   return { key, table: insertAt(table, '/rows', i + 1, { key, ...(again(line) as object) }) }
 }
