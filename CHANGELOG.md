@@ -2,7 +2,7 @@
 
 All notable changes of z0 are here, in the layout of [Keep a Changelog](https://keepachangelog.com/). Versions follow semantic versioning from v1.0.0; before it, a Promised item of [docs/stability.md](docs/stability.md) changes only in a minor release, listed under Breaking, and never in a patch. Every release lists Breaking, Added, Changed, Fixed and Database, and a section with nothing in it is left out.
 
-## Unreleased, for v0.15.0
+## v0.15.0 - 2027-01-01
 
 ### Breaking
 
@@ -12,7 +12,6 @@ All notable changes of z0 are here, in the layout of [Keep a Changelog](https://
 - A row of a permission table that names an operation of a file (`upload_<field>`, `download_<field>`, `open_<field>`) is refused at save, with the name to use. It never counted: the rules are asked about a `get`, a `create` or an `update`. `view=rule` and the `actions` of a resource in the catalogue do not list them.
 - A flow comparing a skipped output or an absent starting record with null now gets an undetermined answer for both equality and inequality.
 - A table whose input reads other records for each record judged, with no index for it, is refused where the read stands inside an operation too, as `100 - sum(...)`. It was saved before. The refusal names the index to declare.
-
 - `POST /decisions/{id}/evaluate` asks one question in one way: what the rows say of a request, judged as the request is. `old` is gone. `record` and `record_id` are the record **before** the request, and `new` is its body, which a create, an `update`, a `patch` and an action with an input have to say. The inputs of a permission table are computed and no longer given.
   A fact that nothing reads for the action is a 400, as one that is missing is. A permission table that reads what the caller may not see, on every record and by the rules in force, answers 422 `not_shown`, and `list_not_shown` for a list that they may not see whole; it answered before. A table that reads `$request.writers` asks for it.
 - A saved version of a value table, and one that is asked for somebody else, computes its inputs from the records, and only where the caller could list them. Give the inputs that have a type alone.
