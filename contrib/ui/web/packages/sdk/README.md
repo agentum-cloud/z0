@@ -214,6 +214,19 @@ Use the ordinary version controls and let the server validate the complete docum
   A trial supplies hypothetical values and cannot verify a resource schema. A rule is tried by the service, with `evaluate`.
   It covers comparisons, null tests, all, any, not and the four basic arithmetic operators. Unsupported shapes return undefined.
 
+### A wait followed by one action
+
+`timedCallDefinition(plan)` takes a `TimedCall` and returns the definition for a version.
+Choose the resource, state field and destination from the app. Give the wait and the call distinct step IDs.
+Use a Go duration for `timeout` and an operation ID for an action on the same record that takes no other input.
+Set `refusal` to the empty string or to the key of a deny row that may end the run normally.
+
+The trigger is creation. The wait reads the new record by ID. Only a timeout makes the call.
+The helper builds data locally. Saving checks the definition and the rules in force at each request govern the run.
+
+`inspectTimedCall(text)` returns the plan only when the builder can reproduce the whole definition.
+Keep the original text if it returns `undefined`. Check the choices against the current catalogue before editing.
+
 ### A rule, tried as somebody else
 
 `evaluate` asks what a rule says of a request that nobody makes. Nothing is written. Pass the control `evaluate` of the rule's decision, and the
