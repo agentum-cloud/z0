@@ -10,7 +10,7 @@
 import type { FieldDoc } from '../sdk'
 import type { Operation } from './catalogue'
 import { type Name, nameOf } from './condition'
-import { ACTION, BLANK, UNSAID, addLine, taken, withInput } from './rule-edit'
+import { ACTION, BLANK, UNSAID, addLine, groupIn, taken, withInput } from './rule-edit'
 import type { People } from './templates'
 import { spaced } from './fields'
 import { t } from '../i18n'
@@ -43,7 +43,7 @@ export interface Answers {
   readonly number: string
   readonly most: string
   /** Whether one that has no such number is among them; undefined is the closed answer: not where they may, and where they may not or need a yes it is. */
-  readonly none?: boolean
+  readonly none?: boolean | undefined
   /** Of a yes: how many, whether that of whoever wrote the record counts, whether that of an AI does, and whether it is only of the people in a list. */
   readonly votes: string
   readonly writer: boolean
@@ -55,7 +55,11 @@ export interface Answers {
   readonly title: string
   /** The line beside which the questions were opened, by its key: which records and up to how much is then to be said, and `unlimited` that there is no limit. */
   readonly beside?: string
-  readonly unlimited?: boolean
+  readonly unlimited?: boolean | undefined
+  /** What was typed is where it begins, and not the most: only where the line that waits wants a yes. */
+  readonly above?: boolean | undefined
+  /** Every field, though other lines of the rule show some alone. */
+  readonly every?: boolean
 }
 export const BEGIN: Answers = { people: [], does: 'allow', anything: false, actions: [], out: [], which: 'all', states: [], own: false, number: '', most: '', votes: '1', writer: false, ai: false, ofList: false, same: false, title: '' }
 /** What is answered already where the questions are opened beside a line: what they are to do, and who where somebody was chosen, or the line names them by their ids. Nothing else of that line is an answer. */
@@ -73,6 +77,8 @@ export interface Asked {
   readonly unknown: boolean
   /** What is asked beside: a list of people of the app. */
   readonly lists: boolean
+  /** The fields that the other lines of the rule show, where they do not show all: a line that allows gives the same, unless it is said that it gives every one. */
+  readonly fields?: readonly string[] | undefined
 }
 
 const WRITERS = '$request.writers'
@@ -222,7 +228,7 @@ export function linesOf(answers: Answers, asked: Asked, before: unknown, scale?:
   return { table: more.table, keys: [...made.keys, ...more.keys] }
 }
 /** `isAbove`: the amount that was typed is where it begins, and not the most. */
-function linesIn(answers: Answers, asked: Asked, before: unknown, scale: number | undefined, isAbove = answers.does !== 'allow'): Made {
+function linesIn(answers: Answers, asked: Asked, before: unknown, scale: number | undefined, isAbove = answers.does !== 'allow' || answers.above === true): Made {
   const offer = offerOf(answers, asked)
   const { does, who, which } = answers
   const { chosen, steps } = offer
@@ -283,13 +289,19 @@ function linesIn(answers: Answers, asked: Asked, before: unknown, scale: number 
       ? // (a step that the app gets later is of the first: not on what they wrote, either)
         [{ ofStep: true, action: [] }, { ofStep: false, action: [named([...SIGHT, 'create'].filter((name) => asked.actions.includes(name)))] }]
       : [{ ofStep: true, action: [named(steps)], names: steps }, ...(rest === undefined ? [{ ofStep: false, action: [{ field: ACTION, not_in: steps }] }] : rest.length === 0 ? [] : [{ ofStep: false, action: [named(rest)], names: rest }])]
+  const title = answers.title.trim() === '' ? undefined : answers.title.trim()
+  const fields = isAllow && answers.every !== true ? asked.fields : undefined
   const keys: string[] = []
   for (const { ofStep, action, names } of parts) {
-    const title = answers.title.trim() !== '' && keys.length === 0 ? answers.title.trim() : undefined
-    const all = [...action, ...whom, ...records(ofStep), ...amount(ofStep, names?.every((name) => SIGHT.includes(name)) === true), ...yes]
-    const made = addLine(table, { title, when: all.length === 0 ? undefined : { all }, then: { effect: isAllow ? 'allow' : 'deny' } })
-    table = made.table
-    keys.push(made.key)
+    const much = amount(ofStep, names?.every((name) => SIGHT.includes(name)) === true)
+    const either = groupIn(much[0])
+    // (a line that lists its fields takes no group: two of them say the same)
+    for (const limit of fields !== undefined && either !== undefined ? either.of.map((one) => [one]) : [much]) {
+      const all = [...action, ...whom, ...records(ofStep), ...limit, ...yes]
+      const made = addLine(table, { title: keys.length === 0 ? title : undefined, when: all.length === 0 ? undefined : { all }, then: { effect: isAllow ? 'allow' : 'deny', ...(fields === undefined ? {} : { fields }) } })
+      table = made.table
+      keys.push(made.key)
+    }
   }
   return { table, keys }
 }

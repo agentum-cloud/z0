@@ -11,7 +11,7 @@ import { type Catalogue, type Readable, catalogueOf, fieldsOf, manyOf, readables
 import { type Name, type Other, type Way, atomWith, beginWith, comparedIn, nameTurned, namesIn, namesRead, othersOf, valueOf, wayTurned, openedOf, waysOf } from '../src/logic/condition'
 import { WHOLE, questionOf, soOf } from '../src/logic/is-it-so'
 import { addCondition, copyCondition, copyLine, isUnsaid, literalAt, mayNest, partsOfLine, piecesIn, putAt, regroupAt, takeAt, taken, waitsIn, withActions, withEffect, withFields, withoutBlanks, wrapAt } from '../src/logic/rule-edit'
-import { namedIn } from '../src/logic/rule-also'
+import { freeIn, limitOf, namedIn } from '../src/logic/rule-also'
 import { spaced } from '../src/logic/fields'
 import { type Answers, type Asked, BEGIN, type Does, type Offer, SIGHT, type Who, beginBeside, byState, linesOf, offerOf } from '../src/logic/questions'
 import { type Place, type Terms, placeIn } from '../src/logic/words'
@@ -289,12 +289,15 @@ describe.skipIf(url === '')('a line that is made from the answers of five questi
   it.each(rules.map((one) => [one.resource, one] as const))('is saved for %s whatever is answered, and never as one that opens nothing', { timeout: 120_000 }, async (_, of) => {
     const all = everyAnswer(of, of.resource !== tried)
     expect(all.length).toBeGreaterThan(20)
-    const groups = Array.from({ length: Math.ceil(all.length / 25) }, (__, i) => all.slice(i * 25, i * 25 + 25))
-    const faults = await inTurn(groups, 6, async (some) => {
-      const tables = some.map((answers) => linesOf(answers, askedOf(of), empty(), 2).table)
+    // (beside a line that shows some of the fields alone, too: the new ones then list the same)
+    const fields = of.catalogue.ruled.fields.slice(0, 2)
+    const lists = { ...(empty([{ key: 'some', when: { field: '$request.action', in: of.actions.filter((name) => SIGHT.includes(name)) }, then: { effect: 'allow', fields } }]) as Json), outputs: [{ name: 'effect', values: ['deny', 'allow'] }, { name: 'fields', type: 'list' }] }
+    const both = all.flatMap((answers) => [linesOf(answers, askedOf(of), empty(), 2).table, ...(answers.does === 'allow' ? [linesOf(answers, { ...askedOf(of), fields }, lists, 2).table] : [])])
+    const groups = Array.from({ length: Math.ceil(both.length / 25) }, (__, i) => both.slice(i * 25, i * 25 + 25))
+    const faults = await inTurn(groups, 6, async (tables) => {
       const { status, body } = await call('POST', '/batch', { dry_run: true, operations: tables.map((table) => ({ resource: 'decision_versions', op: 'create', body: { decision_id: of.decision, table } })) })
       if (status !== 200) return [JSON.stringify(body)]
-      return (body['results'] as { record: { warnings?: { code: string }[] } }[]).flatMap(({ record }, i) => (record.warnings?.some(({ code }) => code === 'row_idle') === true ? [`${JSON.stringify(some[i])} opens nothing: ${JSON.stringify(tables[i])}`] : []))
+      return (body['results'] as { record: { warnings?: { code: string }[] } }[]).flatMap(({ record }, i) => (record.warnings?.some(({ code }) => code === 'row_idle') === true ? [`it opens nothing: ${JSON.stringify(tables[i])}`] : []))
     })
     expect(faults.flat().slice(0, 3)).toEqual([])
   })
@@ -464,7 +467,9 @@ describe.skipIf(url === '')('the judge', async () => {
         const first: Answers = { ...begun, ...(begun.who === undefined ? { who: 'some', people: [BOB] } : {}) }
         const offer = offerOf(first, askedOf(of))
         const whiches: readonly Partial<Answers>[] = [{ which: 'all' }, ...(offer.own ? [{ which: 'own' }] : []), ...offer.states.map(({ field, values }) => ({ which: byState(field), states: values.slice(0, 1) }))]
-        const limits: readonly Partial<Answers>[] = [{ unlimited: true }, ...(offer.number === undefined || offer.number.refused.some((name) => offer.chosen?.includes(name) !== false) ? [] : [{ most: '7' }])]
+        const limits: Partial<Answers>[] = [{ unlimited: true }, ...(offer.number === undefined || offer.number.refused.some((name) => offer.chosen?.includes(name) !== false) ? [] : [{ most: '7' }])]
+        const only = waitsIn(table, i) ? limitOf(table, i, first, askedOf(of))?.answer : undefined
+        if (only !== undefined) limits.push(only)
         return { begun, answers: whiches.flatMap((which) => limits.map((limit) => ({ ...first, ...which, ...limit }))) }
       })
     })
@@ -472,7 +477,7 @@ describe.skipIf(url === '')('the judge', async () => {
   /** The table with a number in the place of all that it counts. */
   const counted = (table: unknown, n: number): unknown => ({ ...(table as Json), inputs: (((table as Json)['inputs'] as Json[] | undefined) ?? []).map((one) => (/^\{"(?:count|sum)"/.test(JSON.stringify(one['value'])) ? { ...one, value: n } : one)) })
   it('asks of every line which records, and nobody may more by the line that is made beside it than its own answers say', { timeout: 300_000 }, async () => {
-    const seen = { lines: 0, more: 0, same: 0 }
+    const seen = { lines: 0, more: 0, same: 0, free: 0 }
     const tried_ = new Set<string>()
     for (const of of rules) for (const before of await tablesOf(of)) {
       const asked = askedOf(of)
@@ -482,7 +487,7 @@ describe.skipIf(url === '')('the judge', async () => {
         const { status } = await dryRun(of.decision, linesOf({ ...unsaid.begun, who: 'owners', unlimited: true }, asked, before, 2).table)
         expect(status, `${of.resource}: which records is not said`).toBe(422)
       }
-      const cases = begun.flatMap(({ answers }) => answers.map((one) => ({ answers: one, offer: offerOf(one, asked), after: linesOf(one, asked, before, 2).table, is: request(of, one, offerOf(one, asked)) })))
+      const cases = begun.flatMap(({ answers }) => answers.flatMap((one) => Array.from({ length: waitsIn(before, ((before as Json)['rows'] as Json[]).findIndex(({ key }) => key === one.beside)) ? 12 : 1 }, () => ({ answers: one, offer: offerOf(one, asked), after: linesOf(one, asked, before, 2).table, is: request(of, one, offerOf(one, asked)) }))))
       await inTurn(cases, 8, async ({ answers, offer, after, is }) => {
         seen.lines++
         tried_.add(`${of.resource} ${String(answers.beside)}`)
@@ -492,12 +497,21 @@ describe.skipIf(url === '')('the judge', async () => {
         const n = pick([0, 1])
         const [was, will] = [await ask(of, counted(before, n), now, offer.number?.field), await ask(of, counted(after, n), now, offer.number?.field)]
         if (was.effect !== 'allow' && will.effect === 'allow') {
-          expect(speaksOf(answers, offer, asked.steps, [], now), why).toBe(true)
+          expect(answers.above === true || speaksOf(answers, offer, asked.steps, [], now), why).toBe(true)
+          // what goes with nobody's yes beside a line that waits is said, and up to where (speaksOf knows no "above")
+          const rows = (after as Json)['rows'] as Json[]
+          const at = rows.findIndex(({ key }) => key === answers.beside)
+          if (waitsIn(after, at) && partsOfLine(after, at).acts?.names.includes(now.action) === true) {
+            const free = freeIn(after, at, rows.findIndex((_, k) => k >= ((before as Json)['rows'] as Json[]).length && partsOfLine(after, k).acts?.names.includes(now.action) === true), [now.action])
+            expect(free === 'rest' || (free !== undefined && (now.record.number ?? 0) <= Number(JSON.stringify(free.n))), `${why} is done with nobody's yes`).toBe(true)
+            seen.free++
+          }
           seen.more++
         } else seen.same++
       })
     }
     expect(Math.min(seen.more, seen.same), JSON.stringify(seen)).toBeGreaterThan(10)
+    if (tried !== undefined) expect(seen.free, JSON.stringify(seen)).toBeGreaterThan(0)
     // (the lines of which a button once read more than they say)
     for (const key of [...(tried === undefined ? [] : [`${tried} grouped`]), ...(rules.some(({ resource }) => resource === 'sales_order_line') ? ['sales_order_line shopper-writes'] : [])]) expect([...tried_]).toContain(key)
   })

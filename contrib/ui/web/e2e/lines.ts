@@ -18,12 +18,12 @@ export async function people(page: Page): Promise<Record<'Bob' | 'Cara' | 'Dave'
 }
 
 /** Puts a rule with these lines in force, and gives its id. */
-export async function begin(page: Page, resource: string, rows: readonly unknown[]): Promise<string> {
+export async function begin(page: Page, resource: string, rows: readonly unknown[], more: object = {}): Promise<string> {
   await go(page, 'lan', '/decisions')
   await expect(main(page)).toBeVisible()
   const [found] = (await call(page, 'GET', `/decisions?resource=${resource}`)).body['items'] as { id: string }[]
   const rule = found?.id ?? String((await call(page, 'POST', '/decisions', { name: `rule-of-${resource}`, resource })).body['id'])
-  const table = { hit: 'PRIORITY', outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows }
+  const table = { hit: 'PRIORITY', outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows, ...more }
   const saved = await call(page, 'POST', '/decision_versions', { decision_id: rule, table })
   expect(saved.status, JSON.stringify(saved.body)).toBe(201)
   const { version } = (await call(page, 'GET', `/decisions/${rule}`)).body

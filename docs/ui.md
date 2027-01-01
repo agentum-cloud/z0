@@ -318,15 +318,19 @@ Choose a line. Under its name and its sentence stands what makes it up:
    "Not what they wrote themselves" is chosen with a step, where the resource keeps its [writers](policy-reference.md#separation-of-duties-the-writers-of-a-record). Whoever may change an amount and then approve it has no limit.
 5. **Up to how much?** Empty is no limit. Of a refusal and of a yes it asks above how much. Where a record may have no such number the page asks about that too: it is not among those that they may, and it is among those that are refused or need a yes, unless you say otherwise.
    A number that the step itself is given, as the credit of a grant, is compared as it will be.
+6. **Which fields?** This is asked only where another line shows some fields alone.
+   The same as the others see is chosen beforehand, as the line gives them that lets the most people see. "Every field" names what is then shown that nobody of those is shown.
 
 What is made is one line, or two where the grammar takes two: who wrote a record is known of a step and not of whoever opens it, so a step "not of their own" stands beside the line that lets them see it.
 "Anything" is then anything with what they did not write, and beside it to see and to make.
 
-A line that you give no name is called after what it says: "Bob: approve up to 100", "Above 500 somebody else says yes". That name follows a later change. Where the line becomes one that the questions do not make, the name goes and the page asks for one.
+A line that you give no name is called after what it says: "Bob: approve up to 100", "Above 500 somebody else says yes". The name says all that the line asks, but that of a line that allows leaves out "in person" and "not what they wrote themselves".
+It follows a later change. Where the line becomes one that the questions do not make, the name goes and the page asks for one.
 A name that you typed stays, and the page says where it still says the old number.
 
 **"Only with somebody's yes"** makes a line that refuses until enough others have said yes. It lets nobody in by itself: another line has to allow the step.
 "Who may do it, once somebody has said yes?" makes that line too, for the same people. Without it the page says where it finds none, and "Let them do it, with a yes" opens the questions.
+"Only where a yes is needed" is then the first answer to how much. The questions say what somebody may do with nobody's yes: "This lets Bob approve up to 500 with nobody's yes."
 
 - You say how many have to say yes. Of whoever asked none ever counts, nor of their AI. Of whoever wrote the record and of an AI none counts unless you say so. A no does not hold it back: what counts is the number of yeses.
 - The yes may be of the people in a list alone. The page of the record then does not offer to ask for it, for [the app does not tell](policy-reference.md#what-waits-for-the-approval-of-others-is-said) who is in the list. An AI or a program can ask.

@@ -18,14 +18,14 @@ import { t } from '../i18n'
 import { cn } from '../lib/cn'
 import { calledName, nameOf, valueWords } from '../logic/condition'
 import { FactsContext } from '../logic/facts'
-
 import { type Answers, type Asked as Known, type Does, type Listed, type Made, type Offer, byState, linesOf, numberIn, offerOf, votesIn } from '../logic/questions'
+import { numberText } from '../logic/fields'
 import { idsOfTable } from '../logic/rule'
 import { nameOfLine, namedLines } from '../logic/line-names'
-import { refusesAI } from '../logic/rule-also'
-import { isUnsaid, literalAt, partsOfLine, putAt, rowAt, sameTable, stillToSay, takeAt, unfinishedIn } from '../logic/rule-edit'
+import { fieldsIn, freeIn, limitOf, refusesAI } from '../logic/rule-also'
+import { isUnsaid, literalAt, partsOfLine, putAt, rowAt, sameTable, stillToSay, takeAt, unfinishedIn, waitsIn } from '../logic/rule-edit'
 import { useTemplates } from '../logic/templates'
-import { type Place, headOf, placeIn, rowsIn, sentence, tableWords } from '../logic/words'
+import { type Place, fieldWord, headOf, joined, placeIn, plain, rowsIn, sentence, tableWords } from '../logic/words'
 import { Asked, ListOfPeople, Option } from './rule-choice'
 import { calledAction, inOrder } from './rule-line'
 import { type Changes, Small, doing, useNaming } from './rule-parts'
@@ -91,18 +91,27 @@ const WHO = { is: 'who' } as const
 /** The questions, once it is known what there is to answer. */
 export const AddLine = ({ changes, ...props }: Omit<AskProps, 'changes'> & { changes: Changes | undefined }) => (changes === undefined ? null : <Questions changes={changes} {...props} />)
 
-function Questions({ changes, table, answers, begun, onAnswer, onAdd, onLeave, onClosed }: AskProps) {
+function Questions({ changes, table, answers: given, begun, onAnswer, onAdd, onLeave, onClosed }: AskProps) {
   const { resource, names = [], actions, page, terms } = changes
   const { unknown } = use(FactsContext)
   const templates = useTemplates(resource)
   const view = templates.state === 'ready' ? templates.data : undefined
-  const asked = useMemo((): Known => ({ resource, names, actions, steps: page.ruled.steps.map(({ name }) => name).filter((name) => actions.includes(name)), operations: page.operations, unknown, lists: (view?.people?.lists.length ?? 0) > 0 }), [resource, names, actions, page, unknown, view])
+  const others = useMemo(() => fieldsIn(table, page.ruled.fields), [table, page])
+  const asked = useMemo((): Known => ({ fields: others?.fields, resource, names, actions, steps: page.ruled.steps.map(({ name }) => name).filter((name) => actions.includes(name)), operations: page.operations, unknown, lists: (view?.people?.lists.length ?? 0) > 0 }), [resource, names, actions, page, unknown, view, others])
+  // the line that waits, which these may be to let somebody in by: where it wants a yes is an answer, and it is said what goes without one
+  const waiting = rowsIn(table).findIndex((row, i) => row['key'] === given.beside && waitsIn(table, i))
+  const held = (waiting < 0 || given.does !== 'allow' ? [] : (partsOfLine(table, waiting).acts?.names ?? [])).filter((name) => offerOf(given, asked).chosen?.includes(name) !== false)
+  const limit = held.length === 0 ? undefined : limitOf(table, waiting, given, asked)
+  const isLost = given.above === true && limit === undefined
+  const answers = useMemo(() => (isLost ? { ...given, above: undefined, most: '' } : given), [isLost, given])
   const offer = offerOf(answers, asked)
   const scale = terms.fieldsOf(resource).find(({ name }) => name === offer.number?.field)?.scale
   const made = useMemo(() => linesOf(answers, asked, table, scale), [answers, asked, table, scale])
   const allTerms = useTerms(resource, useMemo(() => [made.table], [made]))
   const place = useMemo(() => placeIn(made.table, resource, allTerms ?? terms), [made, resource, allTerms, terms])
   const ids = useMemo(() => idsOfTable(tableWords(made.table, resource, allTerms ?? terms)), [made, resource, allTerms, terms])
+  const step = rowsIn(made.table).findIndex((row, i) => made.keys.includes(String(row['key'])) && partsOfLine(made.table, i).acts?.names.some((name) => held.includes(name)) !== false)
+  const free = held.length === 0 || step < 0 ? undefined : freeIn(made.table, waiting, step, held)
   const [asking, setAsking] = useState(false)
   const [stopped, setStopped] = useState(false)
   const say = (some: Partial<Answers>) => {
@@ -110,13 +119,15 @@ function Questions({ changes, table, answers, begun, onAnswer, onAdd, onLeave, o
     onAnswer({ ...answers, ...some })
   }
   const leave = () => {
-    if (sameTable(answers, begun)) onLeave()
+    if (sameTable(given, begun)) onLeave()
     else setAsking(true)
   }
   const number = numberIn(answers, offer, scale)
   const wrong = (number !== undefined && 'fault' in number) || (answers.does === 'yes' && votesIn(answers) === undefined)
   const open = answers.beside === undefined ? [] : unfinishedIn(made.table).filter(({ key }) => made.keys.includes(key)).flatMap(({ needs }) => needs.filter((need) => need === 'rest' || (need === 'which' && answers.which !== 'box')))
   const beside = answers.beside === undefined ? undefined : tableWords(table, resource, allTerms ?? terms).rows.find(({ key }) => key === answers.beside)
+  const isOfMuch = offer.numbers.length > 0 || offer.given.length > 0 || answers.does === 'yes'
+  const called = (fields: readonly string[]): string => plain(joined(fields.map((name) => [fieldWord(page.fields, name)]), 'and'))
   const parts = { answers, offer, place, asked, one: terms.oneOf(resource), say }
   return (
     <Actors ids={ids}>
@@ -148,7 +159,16 @@ function Questions({ changes, table, answers, begun, onAnswer, onAdd, onLeave, o
             <May {...parts} />
             <What {...parts} />
             <Which {...parts} many={terms.many(resource)} />
-            {(offer.numbers.length > 0 || offer.given.length > 0 || answers.does === 'yes') && <HowMuch {...parts} scale={scale} view={view} />}
+            {isOfMuch && <HowMuch {...parts} scale={scale} view={view} limit={limit} />}
+            {free !== undefined && <Free free={free} answers={answers} held={held} changes={changes} />}
+            {others !== undefined && (answers.does === 'allow' || (answers.does === 'yes' && answers.same)) && (
+              <Ask n={isOfMuch ? 6 : 5} title={t('ask.fields')}>
+                <Asked titled question={t('ask.fields')} value={answers.every === true ? 'every' : 'same'} onPick={(next) => { say({ every: next === 'every' }) }}>
+                  <Option value="same" title={t('ask.fields-same')}>{t('ask.fields-same-what', { name: lineCalled(place, table, others.key), fields: called(others.fields) })}</Option>
+                  <Option value="every" title={t('ask.fields-every')}>{t('ask.fields-every-what', { fields: called(others.more) })}</Option>
+                </Asked>
+              </Ask>
+            )}
             <NameOf {...parts} changes={changes} made={made} />
             {/* (in a low window the sentence has gone by, and is read again before the press) */}
             {allTerms !== undefined && <div className="flex flex-col gap-2 rounded-lg bg-muted/60 p-3 [@media(min-height:35rem)]:hidden"><SoFar made={made} place={place} /></div>}
@@ -165,6 +185,16 @@ function Questions({ changes, table, answers, begun, onAnswer, onAdd, onLeave, o
       {asking && <Question saying={{ title: t('box.leave'), body: t('ask.leave-what'), away: t('expr.stay'), next: { label: t('box.leave-yes'), removes: true, run: onLeave } }} onAway={() => { setAsking(false) }} />}
     </Actors>
   )
+}
+
+/** What a line by its key is called on the page. */
+const lineCalled = (place: Place, table: unknown, key: string): string => { const row = tableWords(table, place.ruled, place.terms).rows.find((one) => one.key === key); return row?.title ?? row?.name ?? '' }
+/** That this lets somebody do without a yes what the line beside it holds back for more alone. */
+function Free({ free, answers, held, changes }: { free: NonNullable<ReturnType<typeof freeIn>>; answers: Answers; held: readonly string[]; changes: Changes }) {
+  const { called } = useNaming(changes)
+  const names = answers.who === 'some' ? answers.people.flatMap((id) => called(id) ?? []) : []
+  const who = names.length === 0 || names.length < answers.people.length ? t('ask.them') : plain(joined(names.map((name) => [name]), 'and'))
+  return <output className="rounded-md border border-warning/50 bg-warning/10 px-3 py-2 wrap-anywhere">{free === 'rest' ? t('ask.free-rest', { who, action: doing(held) }) : t('ask.free-up-to', { who, action: doing(held), n: numberText(JSON.stringify(free.n)) })}</output>
 }
 
 /** The press that ends it. A line that was given no name is called after what it says. */
@@ -193,7 +223,6 @@ const listed = (people: Parameters<Parameters<typeof ListOfPeople>[0]['onPick']>
 function WhoAsks({ answers, offer, place, names, view, one, table, say }: QuestionProps & { names: NonNullable<Changes['names']>; view: Lists | undefined; table: unknown }) {
   const refusing = offer.alone ? [] : refusesAI(table, offer.steps)
   const rest = offer.steps.filter((name) => !refusing.some(({ names: refused }) => refused.includes(name)))
-  const called = (key: string) => { const row = tableWords(table, place.ruled, place.terms).rows.find((some) => some.key === key); return row?.title ?? row?.name }
   const { who, does } = answers
   const actor = nameOf(names, '$actor.id')
   return (
@@ -206,7 +235,7 @@ function WhoAsks({ answers, offer, place, names, view, one, table, say }: Questi
       {offer.kinds && who !== undefined && (
         <>
           <Choices label={t('ask.how')} value={offer.alone ? 'alone' : 'also'} onPick={(next) => { if (next !== undefined) say({ alone: next === 'alone' }) }} choices={['alone', 'also'].map((value) => ({ value, label: t(`ask.${value}`) }))} />
-          <Small>{refusing.length === 0 ? t(offer.alone ? 'ask.alone-what' : 'ask.also-what') : [...refusing.map(({ key, names: refused }) => t('ask.also-refused', { name: called(key) ?? '', action: doing(refused) })), ...(rest.length === 0 ? [] : [t('ask.also-rest', { action: doing(rest) })])].join(' ')}</Small>
+          <Small>{refusing.length === 0 ? t(offer.alone ? 'ask.alone-what' : 'ask.also-what') : [...refusing.map(({ key, names: refused }) => t('ask.also-refused', { name: lineCalled(place, table, key), action: doing(refused) })), ...(rest.length === 0 ? [] : [t('ask.also-rest', { action: doing(rest) })])].join(' ')}</Small>
         </>
       )}
     </Ask>
@@ -274,7 +303,7 @@ function Which({ answers, offer, place, asked, one, many, say }: QuestionProps &
   )
 }
 
-function HowMuch({ answers, offer, place, scale, view, one, say }: QuestionProps & { scale: number | undefined; view: Lists | undefined }) {
+function HowMuch({ answers, offer, place, scale, view, limit, one, say }: QuestionProps & { scale: number | undefined; view: Lists | undefined; limit: ReturnType<typeof limitOf> }) {
   const { numbers, number } = offer
   const { does } = answers
   const id = useId()
@@ -289,20 +318,27 @@ function HowMuch({ answers, offer, place, scale, view, one, say }: QuestionProps
         <div className="flex flex-col gap-1">
           <div className="flex flex-wrap items-center gap-2">
             {numbers.length > 1 ? (
-              <NativeSelect aria-label={t('ask.number')} value={number.field} onChange={(event) => { say({ number: event.target.value }) }}>
+              <NativeSelect aria-label={t('ask.number')} value={number.field} onChange={(event) => { say({ number: event.target.value, ...(answers.above === true ? { most: '', above: undefined } : {}) }) }}>
                 {numbers.map((some) => <NativeSelectOption key={some.field} value={some.field}>{calledName(place, some)}</NativeSelectOption>)}
               </NativeSelect>
             ) : <span>{calledName(place, number)}</span>}
             <span>{t(isAllow ? 'ask.up-to' : 'ask.above')}</span>
-            <Input className="w-40 tabular-nums" aria-label={`${calledName(place, number)} ${t(isAllow ? 'ask.up-to' : 'ask.above')}`} inputMode="decimal" autoComplete="off" value={answers.most} aria-invalid={fault !== undefined} aria-describedby={fault !== undefined ? `${id}-fault` : answers.beside === undefined ? `${id}-empty` : undefined} onChange={(event) => { say({ most: event.currentTarget.value }) }} />
+            <Input className="w-40 tabular-nums" aria-label={`${calledName(place, number)} ${t(isAllow ? 'ask.up-to' : 'ask.above')}`} inputMode="decimal" autoComplete="off" value={answers.above === true ? '' : answers.most} aria-invalid={fault !== undefined} aria-describedby={fault !== undefined ? `${id}-fault` : answers.beside === undefined ? `${id}-empty` : undefined} onChange={(event) => { say({ most: event.currentTarget.value, above: undefined }) }} />
           </div>
-          {offer.asksNone && fault === undefined && (
+          {offer.asksNone && answers.above !== true && fault === undefined && (
             <>
               <Several label={t('ask.none')} chosen={(answers.none ?? !isAllow) ? ['none'] : []} choices={[{ value: 'none', label: t(`ask.none-${does}`, { field: calledName(place, number).toLocaleLowerCase() }) }]} onPick={(_, on) => { say({ none: on }) }} />
               <Small>{t((answers.none ?? !isAllow) ? `ask.none-${does}-yes` : `ask.none-${does}-no`)}</Small>
             </>
           )}
-          {fault !== undefined ? <Fault id={`${id}-fault`}>{fault}</Fault> : answers.most.trim() !== '' ? null : answers.beside !== undefined ? <Several label={t('ask.unlimited')} chosen={answers.unlimited === true ? ['none'] : []} choices={[{ value: 'none', label: t(isAllow ? 'ask.unlimited-allow' : 'ask.unlimited-above') }]} onPick={(_, on) => { say({ unlimited: on }) }} /> : <Small id={`${id}-empty`}>{t(isAllow ? 'ask.no-limit' : 'ask.no-least')}</Small>}
+          {fault !== undefined ? <Fault id={`${id}-fault`}>{fault}</Fault> : answers.most.trim() !== '' && answers.above !== true ? null : answers.beside !== undefined ? (
+            <Several
+              label={t('ask.unlimited')}
+              chosen={answers.above === true ? ['yes'] : answers.unlimited === true ? ['none'] : []}
+              choices={[...(limit === undefined ? [] : [{ value: 'yes', label: t('ask.only-yes', { n: numberText(JSON.stringify(limit.n)) }) }]), { value: 'none', label: t(isAllow ? 'ask.unlimited-allow' : 'ask.unlimited-above') }]}
+              onPick={(value, on) => { say(value === 'yes' && on ? (limit?.answer ?? {}) : { most: '', above: undefined, none: undefined, unlimited: value === 'none' && on }) }}
+            />
+          ) : <Small id={`${id}-empty`}>{t(isAllow ? 'ask.no-limit' : 'ask.no-least')}</Small>}
         </div>
       )}
       {does === 'yes' && (

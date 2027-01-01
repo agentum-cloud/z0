@@ -357,10 +357,10 @@ export const unfinishedIn = (table: unknown): readonly Unfinished[] =>
   })
 export const stillToSay = ({ needs }: Unfinished): string => needs.map((one) => t(`line.needs-${one}`)).join(' ')
 
-/** How deep a condition nests: 0 for a comparison. */
+/** How deep a condition nests: 0 for a comparison, and for a `not` over one. */
 const levels = (node: unknown): number => {
   const [word, of] = onlyIn(node) ?? []
-  const inner = word === 'not' ? [of] : (word === 'all' || word === 'any') && Array.isArray(of) ? of : []
+  const inner = word === 'not' ? (groupIn(of) === undefined && onlyIn(of)?.[0] !== 'not' ? [] : [of]) : (word === 'all' || word === 'any') && Array.isArray(of) ? of : []
   return inner.length === 0 ? 0 : 1 + Math.max(...inner.map(levels))
 }
 /** Whether the condition of a line nests deeper than a save takes it beside other lines: 2 levels, and 1 where the line lists fields (docs/policy-reference.md, "What is refused when the document is read"). */

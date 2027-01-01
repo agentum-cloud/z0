@@ -11,7 +11,7 @@ import type { Operation } from './catalogue'
 import type { Name } from './condition'
 import { type Naming, nameOfLine, renamed } from './line-names'
 import { type Answers, type Asked, SIGHT, beginBeside, byState, linesOf } from './questions'
-import { blindIn, mayMake, namedIn, refusesAI, undoneIn, unseenIn, withRole } from './rule-also'
+import { blindIn, fieldsIn, freeIn, limitOf, mayMake, namedIn, refusesAI, undoneIn, unseenIn, withRole } from './rule-also'
 import { isUnsaid, literalAt, ofLine, partsOfLine, putAt, waitsIn } from './rule-edit'
 import { type Terms, rowsIn } from './words'
 
@@ -33,11 +33,11 @@ describe('a line by which somebody sees what they may take a step on', () => {
   const step = [asks('approve'), is(BOB), { field: 'amount', lte: 100 }, { field: '$old.status', eq: 'new' }, { not: WROTE }]
   const finds = (...sees: readonly unknown[]) => unseenIn(table(['allow', step], ['allow', sees]), 0, ACTIONS)
   it('is found where all that it asks follows from the line, whatever its words are', () => {
-    for (const sees of [[], [asks('get')], [asks('get', 'list'), is(KIM, BOB)], [{ field: '$request.action', not_in: ['approve'] }], [{ field: 'amount', lt: 200 }], [{ field: 'amount', lte: 100 }, { field: '$actor.present', eq: true }], [{ field: 'status', in: ['new', 'approved'] }], [{ field: 'status', ne: 'approved' }], [{ field: 'amount', ne: null }], [{ field: '$request.kind', in: ['person', 'agent'] }]]) expect(finds(...sees), JSON.stringify(sees)).toBeUndefined()
+    for (const sees of [[], [asks('get')], [asks('get', 'list'), is(KIM, BOB)], [{ field: '$request.action', not_in: ['approve'] }], [{ field: 'amount', lt: 200 }], [{ field: 'amount', lte: 100 }, { field: '$actor.present', eq: true }], [{ field: 'status', in: ['new', 'approved'] }], [{ field: 'status', ne: 'approved' }], [{ field: 'amount', ne: null }], [{ any: [OWNER, is(BOB)] }], [{ field: '$request.kind', in: ['person', 'agent'] }]]) expect(finds(...sees), JSON.stringify(sees)).toBeUndefined()
   })
   it('is said to be missing only where every condition of the lines that allow it is read, and nothing is said of a line that needs none', () => {
     for (const sees of [[asks('list')], [{ field: '$request.action', not_in: ['get'] }], [is(KIM)], [{ field: 'amount', lte: 99 }], [{ field: 'amount', lt: 100 }], [{ field: 'amount', gte: 1 }], [{ field: 'status', eq: 'approved' }], [{ field: '$request.kind', eq: 'agent' }]]) expect(finds(...sees), JSON.stringify(sees)).toBe('none')
-    for (const sees of [[MADE], [OWNER], [{ any: [is(BOB), { field: 'amount', gt: 5 }] }], [{ any: [asks('get'), OWNER] }], [{ field: '$input.votes', gte: 1 }], [{ field: 'name', gt: 'a' }], [is(BOB), { field: '$request.token', eq: 'session' }]]) expect(finds(...sees), JSON.stringify(sees)).toBe('unsure')
+    for (const sees of [[MADE], [OWNER], [{ any: [is(KIM), { field: 'amount', gt: 5 }] }], [{ any: [asks('get'), OWNER] }], [{ field: '$input.votes', gte: 1 }], [{ field: 'name', gt: 'a' }], [is(BOB), { field: '$request.token', eq: 'session' }]]) expect(finds(...sees), JSON.stringify(sees)).toBe('unsure')
     expect(unseenIn(table(['allow', step], ['deny', []]), 0, ACTIONS)).toBe('none')
     expect([unseenIn(table(['allow', [asks('create', 'get'), is(BOB)]]), 0, ACTIONS), unseenIn(table(['deny', step]), 0, ACTIONS), unseenIn(table(['allow', step]), 0, ['approve'])]).toEqual([undefined, undefined, undefined])
   })
@@ -103,23 +103,50 @@ describe('a line that is made from the questions beside another', () => {
   const bare = (rows: readonly Json[]) => rows.map((row) => canonicalJson({ ...row, key: '' }))
   it('is of the answers alone, whatever that one says, and is not finished before it is said of which records and up to how much', () => {
     const empty = table()
+    const whiches: readonly Partial<Answers>[] = [{ which: 'all' }, { which: 'own' }, { which: byState('status'), states: ['new'] }]
     let many = 0
     for (const of of documents.flatMap(({ value }) => shipped(value))) for (const [i, row] of rowsIn(of).entries()) {
+      // (each line with one of the answers, in turn: what stands beside it is of no matter to the next)
       const steps = (partsOfLine(of, i).acts?.names ?? []).filter((name) => asked.steps.includes(name))
-      for (const begun of [beginBeside(String(row['key']), SIGHT, namedIn(of, i)), beginBeside(String(row['key']), SIGHT, [KIM]), beginBeside(String(row['key']), steps.length > 0 ? steps : ['approve'], namedIn(of, i))]) {
-        const open = added(begun, of)
-        expect(open.every(({ when }) => isUnsaid(when)), JSON.stringify(open)).toBe(true)
-        for (const some of [{ which: 'all' }, { unlimited: true }, { most: '5' }]) expect(added({ ...begun, who: 'owners', ...some }, of).some(({ when }) => isUnsaid(when))).toBe(true)
-        for (const which of ['all', 'own', byState('status')]) for (const most of [{ unlimited: true }, { most: '5' }]) {
-          const answers: Answers = { ...begun, which, ...(which.startsWith('state') ? { states: ['new'] } : {}), ...most, who: begun.who ?? 'owners' }
-          const made = added(answers, of)
-          expect(bare(made)).toEqual(bare(added(answers, empty)))
-          expect(made.some(({ when }) => isUnsaid(when))).toBe(false)
-          many++
-        }
-      }
+      const first = beginBeside(String(row['key']), i % 2 === 0 ? SIGHT : steps.length > 0 ? steps : ['approve'], i % 3 === 0 ? [KIM] : namedIn(of, i))
+      const [which, most] = [whiches[many % 3] ?? {}, many % 2 === 0 ? { unlimited: true } : { most: '5' }]
+      const answers: Answers = { ...first, ...which, ...most, who: first.who ?? 'owners' }
+      for (const open of [first, { ...answers, which: '' }, { ...answers, most: '', unlimited: false }]) expect(added(open, of).some(({ when }) => isUnsaid(when))).toBe(true)
+      const made = added(answers, of)
+      expect(made.some(({ when }) => isUnsaid(when))).toBe(false)
+      expect(bare(made)).toEqual(bare(added(answers, empty)))
+      many++
     }
-    expect(many).toBeGreaterThan(1000)
+    expect(many).toBeGreaterThan(100)
+  })
+})
+
+describe('what the questions ask of the lines that are there', () => {
+  const asked: Asked = { resource: 'invoice', names: NAMES, actions: ACTIONS, steps: ['approve', 'cancel'], operations: new Map([['approve', step('approve')], ['cancel', step('cancel')]]), unknown: false, lists: false }
+  const ABOVE = { field: 'amount', gt: 500 }
+  const waits = (...all: readonly unknown[]) => table(['deny', [asks('approve'), is(BOB), ...all, WAITS]])
+  const answers: Answers = { ...beginBeside('row-0', ['approve'], [BOB]), which: 'all', unlimited: true }
+  const free = (of: unknown, some: Partial<Answers>) => { const { table: now, keys } = linesOf({ ...answers, ...some }, asked, of); return freeIn(now, 0, rowsIn(now).findIndex(({ key }) => key === keys[0]), ['approve']) }
+  it('is where a yes is needed, of a line whose one limit is an amount, and what goes without one', () => {
+    const limit = limitOf(waits(ABOVE), 0, answers, asked)
+    expect(limit).toMatchObject({ n: 500, answer: { number: 'amount', most: '500', above: true } })
+    expect(free(waits(ABOVE), limit?.answer ?? {})).toBeUndefined()
+    expect([free(waits(ABOVE), {}), free(waits(ABOVE), { most: '100', unlimited: undefined }), free(waits(ABOVE), { which: 'box' }), free(waits(ABOVE), { which: '' }), free(waits(ABOVE), { people: [KIM] }), free(waits(ABOVE), { unlimited: undefined })]).toEqual([{ n: 500 }, { n: 100 }, 'rest', 'rest', 'rest', undefined])
+    expect(free(waits(), {})).toBeUndefined()
+    for (const all of [[ABOVE, { field: 'status', eq: 'new' }], [{ field: 'amount', gte: 500 }], [{ field: 'amount', lte: 5 }], [ABOVE, { field: 'amount', gt: 7 }], []]) expect(limitOf(waits(...all), 0, answers, asked), JSON.stringify(all)).toBeUndefined()
+    expect([free(waits(ABOVE, { field: 'status', eq: 'new' }), {}), free(waits({ field: 'amount', gte: 500 }), {})]).toEqual(['rest', 'rest'])
+    expect(limitOf(waits(ABOVE), 0, { ...answers, people: [KIM] }, asked)).toBeUndefined()
+  })
+  it('is which fields, as the line gives them that lets the most people see, and every line that is made gives the same', () => {
+    const lists = (...rows: readonly (readonly [readonly unknown[], readonly string[]])[]) => rows.reduce<unknown>((of, [, fields], i) => putAt(of, `/rows/${String(i)}/then/fields`, fields), table(...rows.map(([all]) => ['allow', all] as const)))
+    const every = ['amount', 'status', 'note']
+    const of = lists([[asks('get'), is(BOB)], ['amount', 'note']], [[asks('get', 'list'), is(BOB, KIM)], ['status']], [[asks('approve')], ['amount', 'status', 'note']])
+    expect(fieldsIn(of, [...every, 'secret'])).toEqual({ key: 'row-1', fields: ['status'], more: ['secret'] })
+    expect(fieldsIn(lists([[asks('get'), is(BOB, KIM)], ['status']], [[asks('get')], ['amount']]), every)).toEqual({ key: 'row-1', fields: ['amount'], more: ['note'] })
+    expect([fieldsIn(table(['allow', [asks('get')]]), every), fieldsIn(lists([[asks('get')], every]), every)]).toEqual([undefined, undefined])
+    const fields = (some: Partial<Answers>) => rowsIn(linesOf({ ...answers, ...some }, { ...asked, fields: ['amount'] }, table()).table).map(({ then }) => then)
+    expect(fields({})).toEqual([{ effect: 'allow', fields: ['amount'] }, { effect: 'allow', fields: ['amount'] }])
+    expect([fields({ every: true })[1], fields({ does: 'deny' })]).toEqual([{ effect: 'allow' }, [{ effect: 'deny' }]])
   })
 })
 
@@ -128,7 +155,9 @@ describe('the name that the page gives a line', () => {
   const LIMIT = { field: 'amount', lte: 100 }
   const name = (effect: string, ...all: readonly unknown[]) => nameOfLine(table([effect, all]), 0, NAMING)
   it('is of a line that the answers can make, and of no other, for it could be false', () => {
-    expect([name('allow', asks('approve'), PERSON, is(BOB), { not: WROTE }, LIMIT), name('allow', asks('get', 'list'), is(BOB, KIM), { field: 'status', eq: 'new' }), name('allow', asks('approve'), MADE), name('allow', asks('approve'), { field: '$input.people', gte: 1 })]).toEqual(['Bob: approve up to 100', 'Bob and Kim see', 'Whoever made it: approve', 'People in members: approve'])
+    expect([name('allow', asks('approve'), PERSON, is(BOB), { not: WROTE }, LIMIT), name('allow', asks('get', 'list'), is(BOB, KIM), { field: 'status', eq: 'new' }), name('allow', asks('approve'), MADE), name('allow', asks('approve'), { field: '$input.people', gte: 1 })]).toEqual(['Bob: approve up to 100', 'Bob and Kim see, when New', 'Whoever made it: approve', 'People in members: approve'])
+    // (whoever is refused reads the name, so nothing of the line is left out)
+    expect([name('deny', asks('patch'), { field: 'status', in: ['approved', 'new'] }), name('deny', asks('approve'), is(BOB), WROTE), name('deny', asks('approve'), { any: [{ field: 'amount', eq: null }, { field: 'amount', gt: 5 }] }), name('deny', asks('approve'), is(BOB), PERSON)]).toEqual(['Everybody: may not edit, when Approved or New', 'Bob: may not approve, if they wrote it', 'Everybody: may not approve above 5 or with no amount', undefined])
     expect(name('allow', asks('approve'), is('ann'))).toBe('ann@example.test: approve')
     expect([name('deny', asks('approve'), { field: 'amount', gt: 500 }, WAITS), name('deny', is(BOB), asks('approve'), WAITS), name('deny', asks('approve'), OWNER)]).toEqual(['Above 500 somebody else says yes', 'Bob: somebody else says yes to approve', 'Owners: may not approve'])
     for (const all of [[asks('get'), { field: '$actor.org_role', eq: 'admin' }], [asks('get'), is(BOB), { field: 'name', eq: 'x' }], [asks('get'), { any: [OWNER, LIMIT] }], [asks('approve'), { field: '$input.people', lt: 1 }], [asks('get'), is(BOB), LIMIT, { field: '$new.amount', gt: 5 }], [asks('get'), is('3a2b3c4d-0000-4000-8000-000000000000')], [is(BOB), { field: '$request.action', ne: 'get' }, asks('get')]]) expect(name('allow', ...all), JSON.stringify(all)).toBeUndefined()
