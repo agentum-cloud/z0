@@ -154,9 +154,9 @@ func (a api) opens(in inbox, ann, bob person, customer, password string) {
 	signup(404, "late."+customer)
 }
 
-// ownerOf is an address that no other test gives, for they share an inbox.
+// ownerOf is an address that no other test gives, for they share an inbox. (The x: eight random digits by themselves are read as the code of a mail.)
 func ownerOf(t *testing.T) string {
-	return strings.ToLower(regexp.MustCompile(`\W`).ReplaceAllString(t.Name(), "-")) + "-" + randomHex(4) + "@example.test"
+	return strings.ToLower(regexp.MustCompile(`\W`).ReplaceAllString(t.Name(), "-")) + "-x" + randomHex(4) + "@example.test"
 }
 
 // The activity report stays closed when the owner opens invoices.

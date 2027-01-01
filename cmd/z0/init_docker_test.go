@@ -221,10 +221,11 @@ func (m machine) make(name string) *trial {
 	a := &trial{machine: m, dir: filepath.Join(work, "shop"), owner: name + "-" + ownerOf(t)}
 	env := strings.Replace(text(t, a.dir, ".env"), "owner@example.test", a.owner, 1)
 	for _, port := range []string{"8080", "8025", "5433"} {
-		if strings.Count(env, port) != 1 {
-			t.Errorf(".env says the port %s %d times, and whoever changes it changes one", port, strings.Count(env, port))
+		word := regexp.MustCompile(`\b` + port + `\b`) // (the secrets beside it are random, and may hold the same digits)
+		if n := len(word.FindAllString(env, -1)); n != 1 {
+			t.Errorf(".env says the port %s %d times, and whoever changes it changes one", port, n)
 		}
-		env = strings.Replace(env, port, freePort(t), 1)
+		env = word.ReplaceAllString(env, freePort(t))
 	}
 	put(t, filepath.Join(a.dir, ".env"), env)
 	is := variables(t, a.dir)
