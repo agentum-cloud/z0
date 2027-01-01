@@ -10,10 +10,10 @@
 If your AI agent is an employee, z0 is the workplace: the records, the workflows, and the rules.
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/still-dark.webp">
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/still-light.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/film-dark.webp">
-  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.14.1/film-light.webp" width="830" alt="A silent film of 109 seconds. Bob&#39;s AI tries to approve an invoice, and is refused with 403 and the name of the rule, only-an-owner.
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.15.0/still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.15.0/still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.15.0/film-dark.webp">
+  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.15.0/film-light.webp" width="830" alt="A silent film of 109 seconds. Bob&#39;s AI tries to approve an invoice, and is refused with 403 and the name of the line that says so, a-person-decides.
 Then from the start: Lan has Claude Code build an invoice app, signs in, invites Bob, and chooses who may use the invoices. Bob writes one, and neither he nor his AI may approve it.
 Lan&#39;s AI writes a new rule. It counts once she has read it and put it in force, and Bob approves. She asks for a workflow that cancels what nobody approves; her rules would stop it too, so the AI asks, and she lets it. It waits three days and survives a restart. An invoice tells who did what.">
 </picture>
@@ -121,7 +121,7 @@ Under both stand the screens: lists, forms and approvals, on a desk and a phone.
 
 | You get | What it does for you |
 |---|---|
-| **[Rules](docs/policy.md)** | Who may do what is data. Everything is closed until a rule opens it. Change a rule while the app runs: you, or your AI with your yes |
+| **[Rules](docs/policy.md)** | Who may do what is data. Everything is closed until a rule opens it. Change a rule while the app runs: you, or your AI with your yes. Try it first |
 | **[A history](docs/audit.md)** | An owner sees who did what, person or AI, on the page of each record |
 | **[Automation](docs/flow.md)** | Workflows that wait for days, survive a restart, undo, and run on a schedule. [A refund, approved and paid](examples/refund/README.md) |
 | **[Sign-in](docs/identity.md)** | People by password or passkey, AI agents by OAuth with their person's consent, programs by an API key |
@@ -130,10 +130,10 @@ Under both stand the screens: lists, forms and approvals, on a desk and a phone.
 | **[A web API](docs/schema.md)** | OpenAPI 3.1, for any website, phone app or program |
 
 <picture>
-  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/rules-still-dark.webp">
-  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/rules-still-light.webp">
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/rules-dark.webp">
-  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/rules-light.webp" width="413" alt="Change a rule while the app runs. Lan tells her AI: let Bob approve invoices up to 100. She reads what changes and puts it in force, and Bob has the button Approve.">
+  <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.15.0/short/rules-still-dark.webp">
+  <source media="(prefers-reduced-motion: reduce)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.15.0/short/rules-still-light.webp">
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.15.0/short/rules-dark.webp">
+  <img src="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.15.0/short/rules-light.webp" width="413" alt="Change a rule where you read it. Lan makes 100 into 200, tries it as Bob on an invoice of 150, and puts it in force. Bob can approve it.">
 </picture>
 <picture>
   <source media="(prefers-reduced-motion: reduce) and (prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/agentum-cloud/z0-media/main/v0.9.0/short/trail-still-dark.webp">
