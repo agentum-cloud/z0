@@ -90,3 +90,55 @@ func TestAReadThatIsRefusedFindsNothing(t *testing.T) {
 		t.Errorf("found %v, %v: want a refusal", found, err)
 	}
 }
+
+// noteless is a oneTx that cannot read a note.
+type noteless struct{ oneTx }
+
+var errStore = errors.New("the store is gone")
+
+func (b noteless) Get(resource, id string) (model.Record, bool, error) {
+	if resource == "note" {
+		return nil, false, errStore
+	}
+	return b.oneTx.Get(resource, id)
+}
+
+// notelessStore is a store of that.
+type notelessStore struct{ model.Store }
+
+func (notelessStore) View(_ context.Context, fn func(model.Tx) error) error { return fn(noteless{}) }
+
+// A fault of the store while an upload is asked about is that fault, in the request and in a trial of it: no refusal, and nobody is let through, by the next question neither.
+func TestAFaultOfTheStoreIsNoAnswerAboutAnUpload(t *testing.T) {
+	t.Parallel()
+	judge := func(_ context.Context, rd model.Reader, req model.Request) (model.Verdict, error) {
+		if req.Op == model.OpCreate { // alone: what is asked after it reads nothing
+			if _, _, err := rd.Get("note", "n1"); err != nil {
+				return model.Deny(), err
+			}
+		}
+		return model.Allow(), nil
+	}
+	peers := map[string]model.Resource{}
+	for _, r := range model.Link([]model.Resource{
+		{Name: "note", Plural: "notes", Fields: []model.Field{{Name: "scan", Type: model.File}}, Judge: judge, Only: map[string]string{"update": "its module"}}, // (an update is refused before its rule is asked)
+		{Name: "rule", Plural: "rules", Judge: func(context.Context, model.Reader, model.Request) (model.Verdict, error) { return model.Allow(), nil }},
+	}) {
+		peers[r.Name] = r
+	}
+	ctx := model.WithActor(t.Context(), model.Actor{ID: "ana"})
+	if err := engine.MayUpload(ctx, notelessStore{}, peers["note"], []model.Op{model.OpCreate, model.OpUpdate}); !errors.Is(err, errStore) || errors.Is(err, model.ErrForbidden) {
+		t.Errorf("the request: %v, want the fault", err)
+	}
+	q := model.ReadOp{Name: "weigh", Run: func(_ context.Context, _ model.Reader, _ model.Request, ask model.Asks, _, _ model.Record) (model.Record, error) {
+		out, err := ask.Try("note", model.Trial{Op: model.OpPatch, Action: "upload_scan", By: model.Actor{ID: "bob"}, Judge: judge,
+			Reads: func(_, _ []string) error { return nil }, Record: func() (model.Record, error) { return model.Record{"id": "n1"}, nil }})
+		if !errors.Is(err, errStore) || out.Refusal != nil {
+			t.Errorf("the trial: %+v %v, want the fault", out, err)
+		}
+		return nil, err
+	}}
+	if _, _, err := engine.OpRead(ctx, noteless{oneTx{rec: model.Record{"id": "r1", "version": int64(1)}}}, peers["rule"], q, "r1", nil); !errors.Is(err, errStore) {
+		t.Errorf("the trial answers %v", err)
+	}
+}

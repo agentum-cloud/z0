@@ -6304,6 +6304,14 @@ func TestATrialOfEachOperationSaysWhatTheRequestSays(t *testing.T) {
 			t.Errorf("no rule of the test lets %s through", o.Name)
 		}
 	}
+	// the row that a trial names: of an upload, which has no record, the first that some record meets, and of a get the one that this record meets
+	big := strings.Replace(small, "lte", "gt", 1)
+	for action, row := range map[string]string{"upload_paper": "small", "get": "big", "download_paper": "big"} {
+		ask := `{"action":"` + action + `","record":{"size":500},"facts":{"$actor.id":"` + bob + `"},"table":` + permTable(strings.TrimPrefix(lets("small", small, "")+lets("big", big, ""), ",")) + `}`
+		if code, b := f.do(boo, "POST", "/decisions/"+rules["sachet"]+"/evaluate", ask); code != 200 || !strings.Contains(b, `"effect":"allow"`) || !strings.Contains(b, `"row":"`+row+`"`) {
+			t.Errorf("the row that lets %s through: %d %s, want %s", action, code, b, row)
+		}
+	}
 	for _, may := range []string{"", `,{"key":"bob","when":` + he + `,"then":{"effect":"allow"}}`, `,{"key":"bob","when":{"all":[` + he + `,{"field":"$request.action","eq":"evaluate"}]},"then":{"effect":"allow"}}`} {
 		activate(t, a, boo, decision{}, `[{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`+may+`]`)
 		for _, o := range model.Catalogue(a.peers["decision"]) {
@@ -6351,6 +6359,10 @@ func TestATrialNamesWhatTheApplicationFillsIn(t *testing.T) {
 		t.Errorf("without the size: %d %v", code, got)
 	}
 	f.inForce(CoatRack{}, rows)
+	// who may ask the rule and not read it is not told which fields it reads
+	if code, b := f.do("cat.person", "POST", "/decisions/"+rack.rule+"/evaluate", `{"action":"create","new":{"size":1}}`); code != 422 || !strings.Contains(b, `"undetermined"`) || strings.Contains(b, "hook_set") || strings.Contains(b, "holder") {
+		t.Errorf("a rule on the holder, for who does not read it: %d %s", code, b)
+	}
 	if code, b := f.do(f.bob+".person", "POST", "/coat_racks", `{"size":1,"pin":"1234"}`); code != 201 {
 		t.Errorf("in earnest the holder is Bob: %d %s", code, b)
 	}
