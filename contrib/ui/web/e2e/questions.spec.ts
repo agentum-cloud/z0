@@ -527,7 +527,7 @@ test('a line that is made in a rule which shows some of the fields alone shows t
     await press(page, 'Approve')
     await expect(dialog(page).getByRole('radio', { name: 'The same as the others see' })).toBeChecked()
     await expect(dialog(page)).toContainText('As “Everybody sees some” gives them: customer, amount and status.')
-    await expect(dialog(page)).toContainText(/Also .*note.*, which nobody of those is shown\./)
+    await expect(dialog(page)).toContainText(/Also .*note.*, which that line does not show\./)
     if (every) await answer(page, 'Which fields?', 'Every field')
     else await expect(soFar(page)).toContainText('and only its')
     await looksRight(page)

@@ -319,7 +319,7 @@ Choose a line. Under its name and its sentence stands what makes it up:
 5. **Up to how much?** Empty is no limit. Of a refusal and of a yes it asks above how much. Where a record may have no such number the page asks about that too: it is not among those that they may, and it is among those that are refused or need a yes, unless you say otherwise.
    A number that the step itself is given, as the credit of a grant, is compared as it will be.
 6. **Which fields?** This is asked only where another line shows some fields alone.
-   The same as the others see is chosen beforehand, as the line gives them that lets the most people see. "Every field" names what is then shown that nobody of those is shown.
+   The same as the others see is chosen beforehand, as the line gives them that lets the most people see. "Every field" names what is then shown that this line does not show.
 
 What is made is one line, or two where the grammar takes two: who wrote a record is known of a step and not of whoever opens it, so a step "not of their own" stands beside the line that lets them see it.
 "Anything" is then anything with what they did not write, and beside it to see and to make.

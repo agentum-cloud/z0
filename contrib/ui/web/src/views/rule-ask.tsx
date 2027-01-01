@@ -22,7 +22,7 @@ import { type Answers, type Asked as Known, type Does, type Listed, type Made, t
 import { numberText } from '../logic/fields'
 import { idsOfTable } from '../logic/rule'
 import { nameOfLine, namedLines } from '../logic/line-names'
-import { fieldsIn, freeIn, limitOf, refusesAI } from '../logic/rule-also'
+import { type Free, fieldsIn, freeIn, limitOf, refusesAI } from '../logic/rule-also'
 import { isUnsaid, literalAt, partsOfLine, putAt, rowAt, sameTable, stillToSay, takeAt, unfinishedIn, waitsIn } from '../logic/rule-edit'
 import { useTemplates } from '../logic/templates'
 import { type Place, fieldWord, headOf, joined, placeIn, plain, rowsIn, sentence, tableWords } from '../logic/words'
@@ -110,8 +110,7 @@ function Questions({ changes, table, answers: given, begun, onAnswer, onAdd, onL
   const allTerms = useTerms(resource, useMemo(() => [made.table], [made]))
   const place = useMemo(() => placeIn(made.table, resource, allTerms ?? terms), [made, resource, allTerms, terms])
   const ids = useMemo(() => idsOfTable(tableWords(made.table, resource, allTerms ?? terms)), [made, resource, allTerms, terms])
-  const step = rowsIn(made.table).findIndex((row, i) => made.keys.includes(String(row['key'])) && partsOfLine(made.table, i).acts?.names.some((name) => held.includes(name)) !== false)
-  const free = held.length === 0 || step < 0 ? undefined : freeIn(made.table, waiting, step, held)
+  const free = held.length === 0 ? undefined : freeIn(made.table, waiting, made.keys, held)
   const [asking, setAsking] = useState(false)
   const [stopped, setStopped] = useState(false)
   const say = (some: Partial<Answers>) => {
@@ -160,7 +159,7 @@ function Questions({ changes, table, answers: given, begun, onAnswer, onAdd, onL
             <What {...parts} />
             <Which {...parts} many={terms.many(resource)} />
             {isOfMuch && <HowMuch {...parts} scale={scale} view={view} limit={limit} />}
-            {free !== undefined && <Free free={free} answers={answers} held={held} changes={changes} />}
+            {free !== undefined && <Without free={free} answers={answers} held={held} changes={changes} />}
             {others !== undefined && (answers.does === 'allow' || (answers.does === 'yes' && answers.same)) && (
               <Ask n={isOfMuch ? 6 : 5} title={t('ask.fields')}>
                 <Asked titled question={t('ask.fields')} value={answers.every === true ? 'every' : 'same'} onPick={(next) => { say({ every: next === 'every' }) }}>
@@ -190,7 +189,7 @@ function Questions({ changes, table, answers: given, begun, onAnswer, onAdd, onL
 /** What a line by its key is called on the page. */
 const lineCalled = (place: Place, table: unknown, key: string): string => { const row = tableWords(table, place.ruled, place.terms).rows.find((one) => one.key === key); return row?.title ?? row?.name ?? '' }
 /** That this lets somebody do without a yes what the line beside it holds back for more alone. */
-function Free({ free, answers, held, changes }: { free: NonNullable<ReturnType<typeof freeIn>>; answers: Answers; held: readonly string[]; changes: Changes }) {
+function Without({ free, answers, held, changes }: { free: Free; answers: Answers; held: readonly string[]; changes: Changes }) {
   const { called } = useNaming(changes)
   const names = answers.who === 'some' ? answers.people.flatMap((id) => called(id) ?? []) : []
   const who = names.length === 0 || names.length < answers.people.length ? t('ask.them') : plain(joined(names.map((name) => [name]), 'and'))

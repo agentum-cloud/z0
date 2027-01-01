@@ -1002,7 +1002,7 @@
   "ask.fields-same": "The same as the others see",
   "ask.fields-same-what": "As “{name}” gives them: {fields}.",
   "ask.fields-every": "Every field",
-  "ask.fields-every-what": "Also {fields}, which nobody of those is shown.",
+  "ask.fields-every-what": "Also {fields}, which that line does not show.",
   "ask.no-least": "Empty says: however much it is.",
   "ask.votes": "How many have to say yes?",
   "ask.votes-never": "The yes of whoever asked never counts, nor that of their AI.",

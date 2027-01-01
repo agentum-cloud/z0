@@ -126,7 +126,7 @@ describe('what the questions ask of the lines that are there', () => {
   const ABOVE = { field: 'amount', gt: 500 }
   const waits = (...all: readonly unknown[]) => table(['deny', [asks('approve'), is(BOB), ...all, WAITS]])
   const answers: Answers = { ...beginBeside('row-0', ['approve'], [BOB]), which: 'all', unlimited: true }
-  const free = (of: unknown, some: Partial<Answers>) => { const { table: now, keys } = linesOf({ ...answers, ...some }, asked, of); return freeIn(now, 0, rowsIn(now).findIndex(({ key }) => key === keys[0]), ['approve']) }
+  const free = (of: unknown, some: Partial<Answers>) => { const { table: now, keys } = linesOf({ ...answers, ...some }, asked, of); return freeIn(now, 0, keys, ['approve']) }
   it('is where a yes is needed, of a line whose one limit is an amount, and what goes without one', () => {
     const limit = limitOf(waits(ABOVE), 0, answers, asked)
     expect(limit).toMatchObject({ n: 500, answer: { number: 'amount', most: '500', above: true } })
@@ -136,13 +136,22 @@ describe('what the questions ask of the lines that are there', () => {
     for (const all of [[ABOVE, { field: 'status', eq: 'new' }], [{ field: 'amount', gte: 500 }], [{ field: 'amount', lte: 5 }], [ABOVE, { field: 'amount', gt: 7 }], []]) expect(limitOf(waits(...all), 0, answers, asked), JSON.stringify(all)).toBeUndefined()
     expect([free(waits(ABOVE, { field: 'status', eq: 'new' }), {}), free(waits({ field: 'amount', gte: 500 }), {})]).toEqual(['rest', 'rest'])
     expect(limitOf(waits(ABOVE), 0, { ...answers, people: [KIM] }, asked)).toBeUndefined()
+    // an AI of theirs is held by no line that is of a person
+    expect([free(waits(PERSON, ABOVE), limit?.answer ?? {}), free(waits(PERSON, ABOVE), { ...limit?.answer, alone: false }), limitOf(waits(PERSON, ABOVE), 0, { ...answers, alone: false }, asked)]).toEqual([undefined, 'rest', undefined])
+  })
+  it('is the most that any of the lines lets go without one, where the answers make two', () => {
+    const mayBeNone: Asked = { ...asked, names: NAMES.map((one) => (one.field === 'amount' ? { ...one, empty: true } : one)), fields: ['amount'] }
+    const two = (most: string, ...all: readonly unknown[]) => { const { table: now, keys } = linesOf({ ...answers, unlimited: undefined, most, none: true }, mayBeNone, waits(...all)); return [keys.length, freeIn(now, 0, keys, ['approve'])] }
+    expect([two('100', ABOVE), two('900', ABOVE), two('100', { any: [{ field: 'amount', eq: null }, ABOVE] })]).toEqual([[4, { n: 100 }], [4, { n: 500 }], [4, { n: 100 }]])
   })
   it('is which fields, as the line gives them that lets the most people see, and every line that is made gives the same', () => {
     const lists = (...rows: readonly (readonly [readonly unknown[], readonly string[]])[]) => rows.reduce<unknown>((of, [, fields], i) => putAt(of, `/rows/${String(i)}/then/fields`, fields), table(...rows.map(([all]) => ['allow', all] as const)))
     const every = ['amount', 'status', 'note']
-    const of = lists([[asks('get'), is(BOB)], ['amount', 'note']], [[asks('get', 'list'), is(BOB, KIM)], ['status']], [[asks('approve')], ['amount', 'status', 'note']])
-    expect(fieldsIn(of, [...every, 'secret'])).toEqual({ key: 'row-1', fields: ['status'], more: ['secret'] })
-    expect(fieldsIn(lists([[asks('get'), is(BOB, KIM)], ['status']], [[asks('get')], ['amount']]), every)).toEqual({ key: 'row-1', fields: ['amount'], more: ['note'] })
+    const of = lists([[asks('get'), is(BOB)], ['amount', 'note']], [[asks('get', 'list'), is(BOB, KIM)], ['status']], [[asks('approve')], ['amount', 'status', 'note', 'secret']])
+    expect(fieldsIn(of, [...every, 'secret'])).toEqual({ key: 'row-1', fields: ['status'], more: ['amount', 'note', 'secret'] })
+    expect(fieldsIn(lists([[asks('get'), is(BOB, KIM)], ['status']], [[asks('get')], ['amount']]), every)).toEqual({ key: 'row-1', fields: ['amount'], more: ['status', 'note'] })
+    // (together they show every one, and no line does)
+    expect(fieldsIn(lists([[asks('get'), is(BOB)], ['amount', 'status']], [[asks('get'), is(KIM)], ['note']]), every)).toEqual({ key: 'row-0', fields: ['amount', 'status'], more: ['note'] })
     expect([fieldsIn(table(['allow', [asks('get')]]), every), fieldsIn(lists([[asks('get')], every]), every)]).toEqual([undefined, undefined])
     const fields = (some: Partial<Answers>) => rowsIn(linesOf({ ...answers, ...some }, { ...asked, fields: ['amount'] }, table()).table).map(({ then }) => then)
     expect(fields({})).toEqual([{ effect: 'allow', fields: ['amount'] }, { effect: 'allow', fields: ['amount'] }])

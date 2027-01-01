@@ -453,11 +453,11 @@ describe.skipIf(url === '')('the judge', async () => {
   })
 
   /** A line that waits in a group of its own, as somebody may write it: of what is above 500 alone. */
-  const GROUPED = (names: readonly string[]) => ({ hit: 'PRIORITY', inputs: [{ name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }] } } } }], outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows: [{ key: 'grouped', when: { all: [{ field: '$request.action', in: names }, { field: '$actor.id', eq: BOB }, { all: [{ field: 'amount', gt: 500 }, { any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: 1 }] }] }] }, then: { effect: 'deny' } }] })
+  const GROUPED = (names: readonly string[], ...more: readonly unknown[]) => ({ hit: 'PRIORITY', inputs: [{ name: 'votes', value: { count: { resource: 'approval', where: { all: [{ field: 'approval_request_id', eq: { ref: '$request.approval_request' } }, { field: 'verdict', eq: 'approve' }, { field: 'by_author', eq: false }] } } } }], outputs: [{ name: 'effect', values: ['deny', 'allow'] }], default: { effect: 'deny' }, rows: [{ key: 'grouped', when: { all: [{ field: '$request.action', in: names }, { field: '$actor.id', eq: BOB }, ...more, { all: [{ field: 'amount', gt: 500 }, { any: [{ field: '$request.approval_request', eq: null }, { field: '$input.votes', lt: 1 }] }] }] }, then: { effect: 'deny' } }] })
   /** The rules in force, with the questions opened by a button beside each of their lines, and each answer to what is open there. */
   const tablesOf = async (of: Ruled): Promise<readonly unknown[]> => {
     const { active_version_id: id } = await got(`/decisions/${of.decision}`)
-    return [...(typeof id === 'string' ? [(await got(`/decision_versions/${id}`))['table']] : []), ...(of.resource === tried ? [GROUPED(['approve'])] : [])].map((table) => parseJson(JSON.stringify(table)))
+    return [...(typeof id === 'string' ? [(await got(`/decision_versions/${id}`))['table']] : []), ...(of.resource === tried ? [GROUPED(['approve']), GROUPED(['approve'], { field: '$request.kind', eq: 'person' })] : [])].map((table) => parseJson(JSON.stringify(table)))
   }
   function besideEach(of: Ruled, table: unknown): readonly { readonly begun: Answers; readonly answers: readonly Answers[] }[] {
     const sees = SIGHT.filter((name) => of.actions.includes(name))
@@ -470,7 +470,8 @@ describe.skipIf(url === '')('the judge', async () => {
         const limits: Partial<Answers>[] = [{ unlimited: true }, ...(offer.number === undefined || offer.number.refused.some((name) => offer.chosen?.includes(name) !== false) ? [] : [{ most: '7' }])]
         const only = waitsIn(table, i) ? limitOf(table, i, first, askedOf(of))?.answer : undefined
         if (only !== undefined) limits.push(only)
-        return { begun, answers: whiches.flatMap((which) => limits.map((limit) => ({ ...first, ...which, ...limit }))) }
+        // (and beside a line that waits, through an AI too)
+        return { begun, answers: whiches.flatMap((which) => limits.flatMap((limit) => (waitsIn(table, i) ? [{}, { alone: false }] : [{}]).map((how) => ({ ...first, ...which, ...limit, ...how })))) }
       })
     })
   }
@@ -487,11 +488,12 @@ describe.skipIf(url === '')('the judge', async () => {
         const { status } = await dryRun(of.decision, linesOf({ ...unsaid.begun, who: 'owners', unlimited: true }, asked, before, 2).table)
         expect(status, `${of.resource}: which records is not said`).toBe(422)
       }
-      const cases = begun.flatMap(({ answers }) => answers.flatMap((one) => Array.from({ length: waitsIn(before, ((before as Json)['rows'] as Json[]).findIndex(({ key }) => key === one.beside)) ? 12 : 1 }, () => ({ answers: one, offer: offerOf(one, asked), after: linesOf(one, asked, before, 2).table, is: request(of, one, offerOf(one, asked)) }))))
+      const cases = begun.flatMap(({ answers }) => answers.flatMap((one) => Array.from({ length: waitsIn(before, ((before as Json)['rows'] as Json[]).findIndex(({ key }) => key === one.beside)) ? 24 : 1 }, () => ({ answers: one, offer: offerOf(one, asked), after: linesOf(one, asked, before, 2).table, is: request(of, one, offerOf(one, asked)) }))))
       await inTurn(cases, 8, async ({ answers, offer, after, is }) => {
         seen.lines++
         tried_.add(`${of.resource} ${String(answers.beside)}`)
-        const now = { ...is, action: pick(offer.chosen ?? ['get']) }
+        const isHeld = of.resource === tried && String(answers.beside) === 'grouped'
+        const now = { ...is, action: pick(offer.chosen ?? ['get']), ...(isHeld && pick([true, false]) ? { record: { ...is.record, number: 900 } } : {}) } // (above what waits)
         if (now.action === 'list') now.action = 'get'
         const why = `${of.resource} ${JSON.stringify(answers)}\n${JSON.stringify(now)}`
         const n = pick([0, 1])
@@ -502,7 +504,7 @@ describe.skipIf(url === '')('the judge', async () => {
           const rows = (after as Json)['rows'] as Json[]
           const at = rows.findIndex(({ key }) => key === answers.beside)
           if (waitsIn(after, at) && partsOfLine(after, at).acts?.names.includes(now.action) === true) {
-            const free = freeIn(after, at, rows.findIndex((_, k) => k >= ((before as Json)['rows'] as Json[]).length && partsOfLine(after, k).acts?.names.includes(now.action) === true), [now.action])
+            const free = freeIn(after, at, rows.slice(((before as Json)['rows'] as Json[]).length).map(({ key }) => String(key)), [now.action])
             expect(free === 'rest' || (free !== undefined && (now.record.number ?? 0) <= Number(JSON.stringify(free.n))), `${why} is done with nobody's yes`).toBe(true)
             seen.free++
           }

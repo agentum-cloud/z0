@@ -49,13 +49,13 @@ function holds({ op, values }: Said, value: unknown): boolean {
 }
 /** (who is no person, and who has not signed in, is none of whom a page speaks) */
 const ANYBODY: readonly Said[] = [{ field: '$request.kind', op: 'in', values: ['person'] }, { field: '$actor.present', op: 'in', values: [true] }]
-/** Whether a condition of another line holds wherever those of this one do, as far as they say it. */
-function follows(node: unknown, from: readonly unknown[]): boolean {
+/** Whether a condition of another line holds wherever those of this one do, as far as they say it. `taken`: what is taken for granted of whoever asks. */
+function follows(node: unknown, from: readonly unknown[], taken = ANYBODY): boolean {
   if (from.some((one) => sameTable(one, node))) return true
   const group = groupIn(node)
-  if (group?.how === 'any') return group.of.some((one) => follows(one, from))
+  if (group?.how === 'any') return group.of.some((one) => follows(one, from, taken))
   const is = valuesOf(node)
-  return is !== undefined && [...ANYBODY, ...from.map(valuesOf)].some((has) => {
+  return is !== undefined && [...taken, ...from.map(valuesOf)].some((has) => {
     if (has?.field !== is.field) return false
     if (has.op === 'in') return has.values.every((value) => holds(is, value))
     if (is.op === 'not_in') return is.values.every((value) => (value === null && has.op !== 'not_in') || (isKnown(has) && !holds(has, value)))
@@ -130,27 +130,35 @@ export function limitOf(table: unknown, i: number, answers: Answers, asked: Aske
   if (above === undefined || more.length > 0) return undefined
   const answer = { number: above.field, most: JSON.stringify(above.n), none: above.none, above: true, unlimited: undefined }
   const { table: made, keys } = linesOf({ ...answers, ...answer, which: 'all', states: [] }, asked, table)
-  return rowsIn(made).some((row, k) => keys.includes(String(row['key'])) && all.every((node) => follows(node, ofLine(made, k)))) ? { answer, n: above.n } : undefined
+  return rowsIn(made).some((row, k) => keys.includes(String(row['key'])) && all.every((node) => follows(node, ofLine(made, k), []))) ? { answer, n: above.n } : undefined
 }
 /**
- * What a line lets somebody do of these actions where the `i`th, which waits, holds nothing back: up to an amount, or `rest` for whatever it does not hold; undefined where it holds
- * all of it, and while it is still to be said of how much the line is.
+ * What the lines of these keys let somebody do of these actions where the `i`th, which waits, holds nothing back: up to an amount, the most of them, or `rest` for whatever it does
+ * not hold; undefined where it holds all of it, and while it is still to be said of how much a line is. An AI is somebody too: what a line does not say, it does not hold.
  */
-export function freeIn(table: unknown, i: number, k: number, actions: readonly string[]): { readonly n: unknown } | 'rest' | undefined {
+export function freeIn(table: unknown, i: number, keys: readonly string[], actions: readonly string[]): Free | undefined {
+  const all = rowsIn(table).flatMap((row, k) => (keys.includes(String(row['key'])) && partsOfLine(table, k).acts?.names.some((name) => actions.includes(name)) !== false ? [freeOf(table, i, k, actions)] : []))
+  return all.reduce((most, one) => (most === undefined || one === 'rest' ? one : one === undefined || most === 'rest' || numberOf(one.n) < numberOf(most.n) ? most : one), undefined)
+}
+export type Free = { readonly n: unknown } | 'rest'
+function freeOf(table: unknown, i: number, k: number, actions: readonly string[]): Free | undefined {
   const from = ofLine(table, k)
   if (from.some((node) => isUnsaid(node) && !isBlank(node))) return undefined
-  const open = ofLine(table, i).filter((node) => !follows(node, from))
+  const open = ofLine(table, i).filter((node) => !follows(node, from, []))
   if (open.length === 0) return from.some(isBlank) ? 'rest' : undefined
   const above = aboveIn(open[0])
   const others = rowsIn(table).some((_, n) => n !== i && waitsIn(table, n) && (partsOfLine(table, n).acts?.names.some((name) => actions.includes(name)) ?? true))
   if (above === undefined || open.length > 1 || others || from.some(isBlank)) return 'rest'
-  const most = from.map(valuesOf).find((one) => one?.field === above.field && one.op === 'lte')?.values[0]
+  const limits = from.map(valuesOf).filter((one) => one?.field === above.field)
+  // (of one that has no number the line that waits cannot be told, and then it refuses)
+  if (limits.some((one) => one?.op === 'in' && one.values[0] === null)) return undefined
+  const most = limits.find((one) => one?.op === 'lte')?.values[0]
   return { n: most !== undefined && numberOf(most) < numberOf(above.n) ? most : above.n }
 }
 
 /**
- * The fields that the other lines of a rule show, where none of those that list any shows all: of the line that lets the most people see, by its key, and what nobody of them is
- * shown. Undefined where no line lists its fields.
+ * The fields that the other lines of a rule show: of the line that lists its fields and lets the most people see, by its key, and what it does not show. Undefined where no line
+ * lists any, and where one that does shows every one.
  */
 export function fieldsIn(table: unknown, every: readonly string[]): { readonly key: string; readonly fields: readonly string[]; readonly more: readonly string[] } | undefined {
   const all = rowsIn(table).flatMap((row, i) => {
@@ -158,9 +166,9 @@ export function fieldsIn(table: unknown, every: readonly string[]): { readonly k
     const ids = namedIn(table, i).length
     return Array.isArray(fields) && asksOf(table, i, 'get') !== undefined ? [{ key: String(row['key']), fields: fields.map(String), sees: !saysWho(table, i) ? Infinity : ids === 0 ? Number.MAX_VALUE : ids }] : []
   })
-  const more = every.filter((name) => !all.some(({ fields }) => fields.includes(name)))
   const [first] = all.toSorted((a, b) => b.sees - a.sees)
-  return first === undefined || more.length === 0 ? undefined : { key: first.key, fields: first.fields, more }
+  const without = (fields: readonly string[]) => every.filter((name) => !fields.includes(name))
+  return first === undefined || all.some(({ fields }) => without(fields).length === 0) ? undefined : { key: first.key, fields: first.fields, more: without(first.fields) }
 }
 
 /** The lines that refuse some of these actions to whoever is no person, and ask nothing else, each with those it refuses: an AI then does none of them, whatever another line says. */
