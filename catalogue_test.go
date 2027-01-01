@@ -482,6 +482,9 @@ func TestTheCatalogueSaysWhatAFlowMayUse(t *testing.T) {
 	got := map[string]string{}
 	for _, o := range ops {
 		got[o.ID] = strings.Join(o.Flow, " ")
+		if short, _ := compactOperation(o)["flow"].([]string); !slices.Equal(short, o.Flow) {
+			t.Errorf("%s: the compact row says %q, the full one %q", o.ID, short, o.Flow)
+		}
 	}
 	for id, want := range map[string]string{"create_docket": "start step", "close_docket": "start step", "get_docket": "step", "list_dockets": "step", "create_flow_run": "", "pause_flow_run": "", "get_flow": "", "batch": "", "create_decision": "start"} {
 		if is, there := got[id]; !there || is != want {
