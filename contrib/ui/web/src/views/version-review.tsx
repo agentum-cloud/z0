@@ -12,10 +12,10 @@ import { useHypermedia } from '../logic/client'
 import { MeContext, useNames, who } from '../logic/actors'
 import { FactsContext, titleOfRule } from '../logic/facts'
 import { readVersion } from '../logic/rule-read'
-import { member, spaced, textOf } from '../logic/fields'
+import { member, spaced, textOf, words } from '../logic/fields'
 import { useLoad } from '../logic/load'
 import { actionWords, fieldWord, isObject, joined, plain } from '../logic/words'
-import type { Doc, Hypermedia } from '../sdk'
+import { type Doc, type Hypermedia, type TimedCall, inspectTimedCall } from '../sdk'
 
 const runList = '/flow_runs'
 const dependencies = ['flows', 'handlers']
@@ -62,7 +62,14 @@ function EffectiveRule({ id }: { id: string }) {
 }
 
 const useReport = (href: string) => useLoad(href, read)
-function Requirements({ report }: { report: ReturnType<typeof useReport> }) {
+// Only a recognized pair has exactly one wait and one action. Other phases can refer to several steps.
+function StepLink({ plan, phase }: { plan: TimedCall | undefined; phase: string }) {
+  const id = phase === 'wait' ? plan?.waitId : phase === 'step' ? plan?.callId : undefined
+  if (!id) return null
+  return <a className={linkStyle} href={`#flow-step-${id}`}>{t('timed.see', { number: phase === 'wait' ? 1 : 2, name: words(id) })}</a>
+}
+
+function Requirements({ report, plan }: { plan: TimedCall | undefined; report: ReturnType<typeof useReport> }) {
   if (report.state === 'loading') return <output>{t('record.loading')}</output>
   if (report.state === 'failed') return <p>{t('review.unknown')}</p>
   const next = textOf(report.data, 'next')
@@ -80,6 +87,7 @@ function Requirements({ report }: { report: ReturnType<typeof useReport> }) {
               <strong>{verdictOf(verdict)}</strong>
               <p>{[phaseOf(textOf(row, wire.phase)), spaced(textOf(row, wire.operation)), spaced(textOf(row, wire.resource)), spaced(names(row, wire.fields))].filter(Boolean).join(' · ')}</p>
               <p>{textOf(row, wire.reason)}</p>
+              <StepLink plan={plan} phase={textOf(row, wire.phase)} />
             </li>
           )
         })}
@@ -93,7 +101,7 @@ function Requirements({ report }: { report: ReturnType<typeof useReport> }) {
 type Activation = (current?: () => Promise<boolean>) => ReactNode
 interface ReviewProps { version: Doc; active: { id: string; title: string } | undefined; again: () => void; activate: Activation }
 
-function Checked({ href, activate, again }: { href: string; activate: Activation; again: () => void }) {
+function Checked({ href, activate, again, plan }: { plan: TimedCall | undefined; href: string; activate: Activation; again: () => void }) {
   const report = useReport(href)
   const hm = useHypermedia()
   const current = async () => {
@@ -108,7 +116,7 @@ function Checked({ href, activate, again }: { href: string; activate: Activation
         again()
         if (report.state !== 'loading') report.again()
       }}>{t('review.refresh')}</Button>
-      <Requirements report={report} />
+      <Requirements report={report} plan={plan} />
       {report.state !== 'loading' && activate(report.state === 'ready' ? current : undefined)}
     </>
   )
@@ -127,7 +135,7 @@ export function FlowReview({ version, active, again, activate }: ReviewProps) {
       {active !== undefined && <Link className={linkStyle} to={`/flow_versions/${active.id}`}>{t('review.flow', { title: active.title })}</Link>}
       <p>{t('review.recover')}</p>
       {lists.has(runList) && <Link className={linkStyle} to="/flow_runs">{t('review.runs')}</Link>}
-      {control?.method === 'POST' ? <Checked href={control.href} activate={activate} again={again} /> : <><Button type="button" variant="outline" className="self-start" onClick={again}>{t('review.refresh')}</Button><p>{t('review.unknown')}</p>{activate()}</>}
+      {control?.method === 'POST' ? <Checked plan={isObject(definition) ? inspectTimedCall(JSON.stringify(definition)) : undefined} href={control.href} activate={activate} again={again} /> : <><Button type="button" variant="outline" className="self-start" onClick={again}>{t('review.refresh')}</Button><p>{t('review.unknown')}</p>{activate()}</>}
     </section>
   )
 }

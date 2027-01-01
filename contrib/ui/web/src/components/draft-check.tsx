@@ -7,6 +7,7 @@ import { MeContext } from '../logic/actors'
 import { read, type Slot } from '../logic/form'
 import { isObject } from '../logic/words'
 import { inspectCondition, inspectFlowDraft, keepsNumbers, parseJson } from '../sdk'
+import { TimedCallBox } from './timed-call'
 import { Button } from './ui/button'
 import { Input } from './ui/input'
 import { NativeSelect, NativeSelectOption } from './ui/native-select'
@@ -105,5 +106,5 @@ function Checks({ text, slot, change }: { text: string; slot: Slot; change: (tex
 export function DraftCheck({ collection, slot, text, change }: { collection: string; slot: Slot; text: string; change: (text: string) => void }) {
   const me = use(MeContext)
   if (!collection.endsWith('/flow_versions') || slot.field.name !== 'definition') return null
-  return <Checks key={me.id} slot={slot} text={text} change={change} />
+  return <><TimedCallBox key={'wait:' + me.id} text={text} change={change} /><Checks key={me.id} slot={slot} text={text} change={change} /></>
 }
