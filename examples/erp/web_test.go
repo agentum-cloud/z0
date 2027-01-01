@@ -247,7 +247,7 @@ func TestWhatIsOfferedForALineIsSaved(t *testing.T) {
 }
 
 // TestWhatTheCatalogueListsIsSaved: for every resource of the ERP and of its sign-in, each name that `view=rule` lists, in each of its places, is read by a line that a
-// save takes, for an action that is not among those it says cannot.
+// save takes, for an action that is not among those it says cannot; and each action that it lists can be tried, on a record that is made up.
 func TestWhatTheCatalogueListsIsSaved(t *testing.T) {
 	t.Parallel()
 	w := erptest.New(t)
@@ -298,6 +298,22 @@ func TestWhatTheCatalogueListsIsSaved(t *testing.T) {
 		id := decisions[resource]
 		if id == nil {
 			id = w.Make(w.Owner(), "/decisions", fmt.Sprintf(`{"name":"rule-of-%s","resource":%q}`, resource, resource))
+		}
+		for _, action := range actions {
+			if action == "list" {
+				continue
+			}
+			ask := fmt.Sprintf(`{"action":%q,"record":{},"table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[{"key":"all","then":{"effect":"allow"}}]}`, action)
+			if action == "create" {
+				ask = strings.Replace(ask, `"record":{},`, "", 1)
+			}
+			code, out, _ := w.Do(w.Owner(), "POST", fmt.Sprintf("/decisions/%s/evaluate", id), ask+"}")
+			if code == http.StatusBadRequest { // it takes a body
+				code, out, _ = w.Do(w.Owner(), "POST", fmt.Sprintf("/decisions/%s/evaluate", id), ask+`,"new":{}}`)
+			}
+			if code != http.StatusOK && code != http.StatusBadRequest { // (a body without what a record has to have is still no fault of the service)
+				t.Errorf("a trial of %s of %s: %d %v", action, resource, code, out)
+			}
 		}
 		for some := range slices.Chunk(rows, 30) {
 			body := fmt.Sprintf(`{"dry_run":true,"operations":[{"resource":"decision_versions","op":"create","body":{"decision_id":%q,"table":{"hit":"PRIORITY","outputs":[{"name":"effect","values":["deny","allow"]}],"default":{"effect":"deny"},"rows":[%s]}}}]}`, id, strings.Join(some, ","))

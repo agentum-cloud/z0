@@ -3,7 +3,7 @@
 
 // A rule tried as somebody else, before it is in force: on the left who asks for what on which record, on the right what the rule in force says of it and what the changed
 // one would. The service computes both and writes nothing. What a rule reads is not known here: the service names it, and the page asks for it then.
-import { ArrowLeft, Ban, Check, CircleHelp, Lock, Users } from 'lucide-react'
+import { ArrowLeft, Ban, Check, CircleHelp, Lock, PencilLine, Users } from 'lucide-react'
 import { type ReactNode, type RefObject, use, useEffect, useEffectEvent, useId, useMemo, useRef, useState } from 'react'
 import { Actors, Id, useNamed } from '../components/actor'
 import { Choices } from '../components/choices'
@@ -33,7 +33,7 @@ import type { Slot } from '../logic/form'
 import { useLoad } from '../logic/load'
 import { displayValue, nameOfRecord } from '../logic/names'
 import type { When } from '../logic/is-it-so'
-import { literalAt, sameTable } from '../logic/rule-edit'
+import { literalAt, sameTable, unfinishedIn } from '../logic/rule-edit'
 import { type EditRead, RULES, RULE_VERSIONS, editOfRule, readEdit } from '../logic/rule-read'
 import { CAME, HOWS, MAKERS, NO_ASKS, QUESTIONS, type Asks, type Said, type Table, type Tried, actionsIn, beginningOf, findsNone, givenIn, goesWithout, isNamedIn, isWhole, onRecord, questionsIn, saidIn, sendsOf, slotFor, tryOut, turned, wrongIn } from '../logic/trial'
 import { type Terms, actionWords, conditionWords, isObject, plain, rowsIn } from '../logic/words'
@@ -128,6 +128,20 @@ function Trying({ read: all, from, isDraft, record, ...moving }: { read: EditRea
       </Link>
     </Button>
   )
+  const unfinished = isObject(draft) ? unfinishedIn(draft) : []
+  if (unfinished.length > 0) {
+    const titles = new Map(rowsIn(draft).map((row) => [String(row['key']), textOf(row, 'title')]))
+    return (
+      <Notice icon={PencilLine} title={t('try.unfinished', { name })} action={button}>
+        {unfinished.map(({ key, needs }) => (
+          <span key={key} className="block">
+            <bdi>{`“${titles.get(key) || t('rule.no-name')}”: `}</bdi>
+            {t(`line.needs-${needs}`)}
+          </span>
+        ))}
+      </Notice>
+    )
+  }
   if (control === undefined || !isWrite(control) || sides.length === 0) {
     return (
       <Notice icon={Lock} title={t('try.not', { name })} action={button}>

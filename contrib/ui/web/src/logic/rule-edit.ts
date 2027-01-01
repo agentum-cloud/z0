@@ -259,9 +259,15 @@ export function settled(table: unknown, before: unknown, i: number): unknown {
 
 /** Whether a line says who it is for, by itself or by what it counts. One that does not is for everybody who signs in. */
 export function saysWho(table: unknown, i: number): boolean {
-  const nodes = partsOfLine(table, i).conditions.map((at) => literalAt(table, at))
   const inputs = inputsIn(table)
-  return /"\$actor\.|"\$request\.(?!(?:action|at)")/.test(JSON.stringify([nodes, inputsOf(inputs, nodes).map((name) => inputs.get(name))]))
+  // (where any of several is enough, each of them has to)
+  const says = (node: unknown): boolean => {
+    const [word, of] = onlyIn(node) ?? []
+    if (Array.isArray(of) && (word === 'all' || word === 'any')) return word === 'all' ? of.some(says) : of.every(says)
+    return word === 'not' && onlyIn(of) !== undefined ? says(oppositeOf(of)) : isOfCaller(node)
+  }
+  const isOfCaller = (node: unknown) => /"\$actor\.|"\$request\.(?!(?:action|at)")/.test(JSON.stringify([node, inputsOf(inputs, node).map((name) => inputs.get(name))]))
+  return partsOfLine(table, i).conditions.some((at) => says(literalAt(table, at)))
 }
 
 // ---- The line itself
@@ -314,11 +320,20 @@ export function newLine(table: unknown, title: string): { readonly table: unknow
   const key = newKey(table)
   return { key, table: insertAt(table, '/rows', rowsIn(table).length, { key, title, when: { all: [{ field: ACTION, in: [] }, { field: '$actor.id', eq: UNSAID }] }, then: { effect: 'allow' } }) }
 }
-/** The keys of the lines of which something is still to be said. */
-export const unfinishedIn = (table: unknown): readonly string[] => rowsIn(table).filter((row) => isUnsaid(row['when'])).map((row) => String(row['key']))
+/** A line of which something is still to be said: who it is for, what they do, or both. */
+export interface Unfinished {
+  readonly key: string
+  readonly needs: 'who' | 'does' | 'both'
+}
+export const unfinishedIn = (table: unknown): readonly Unfinished[] =>
+  rowsIn(table).flatMap((row, i) => {
+    const { acts, conditions } = partsOfLine(table, i)
+    const [who, does] = [conditions.some((at) => isUnsaid(literalAt(table, at))), acts?.names.length === 0]
+    return who || does ? [{ key: String(row['key']), needs: who && does ? 'both' : who ? 'who' : 'does' }] : []
+  })
 
 /** How deep a condition nests: 0 for a comparison. */
-export const levels = (node: unknown): number => {
+const levels = (node: unknown): number => {
   const [word, of] = onlyIn(node) ?? []
   const inner = word === 'not' ? [of] : (word === 'all' || word === 'any') && Array.isArray(of) ? of : []
   return inner.length === 0 ? 0 : 1 + Math.max(...inner.map(levels))

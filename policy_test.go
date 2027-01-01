@@ -6160,6 +6160,127 @@ func TestAConditionThatIsTooDeepIsNoFaultOfTheService(t *testing.T) {
 	}
 }
 
+// Sachet has a paper, a step that sets no state and one that does.
+type Sachet struct{ Schema }
+
+func (Sachet) Fields() []Field {
+	return []Field{Int("size"), String("note").MaxLen(40).Optional(), Enum("state").Values("new", "sent").Default("new"), File("paper").Accept("image/png").MaxSize(1 << 10).Optional()}
+}
+
+func (Sachet) Actions() []Action {
+	return []Action{Act("weigh").Input("note"), Act("send").Sets("state", "sent").From("new")}
+}
+
+// A trial of any operation that a resource has says what the request says when it is made: of a file, whose routes are asked about as a get, a create or an update; of a
+// step without a state; and of an operation that only reads.
+// Law: Trial.trial_is_the_write
+func TestATrialOfEachOperationSaysWhatTheRequestSays(t *testing.T) {
+	t.Parallel()
+	const png = "\x89PNG\r\n\x1a\n"
+	schemas := []Interface{Sachet{}, Colleague{}}
+	opts := []Option{WithAuth(authRes, apVerify, "https://idp.example.com"), seedOf(firstTable("sachet", "owners", `{"field":"$actor.owner","eq":true}`), firstTable("colleague", "owners", `{"field":"$actor.owner","eq":true}`))}
+	a, err := newEnv(envOf("Z0_OWNER", "n-alice"), schemas, append([]Option{pgStore(t, schemas, opts...)}, opts...)...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	after(t, a.Close)
+	f := &apFix{t, a}
+	bob := f.make(boo, "/colleagues", `{"name":"Bob"}`)
+	rules := map[string]string{}
+	for _, d := range f.get(boo, "/decisions?limit=200")["items"].([]any) {
+		rules[fmt.Sprint(d.(map[string]any)["resource"])] = d.(map[string]any)["id"].(string)
+	}
+	// same asks for the operation o on the record at path, first in a trial of Bob's and then by himself.
+	same := func(name, resource, path, id string, o model.Operation, new, body string, hdr ...string) (effect any) {
+		t.Helper()
+		ask := fmt.Sprintf(`{"action":%q,"facts":{"$actor.id":%q,"$actor.owner":false}`, o.Name, bob)
+		if o.Name != "create" {
+			ask += fmt.Sprintf(`,"record_id":%q`, id)
+		}
+		if new != "" {
+			ask += `,"new":` + new
+		}
+		code, b := f.do(boo, "POST", "/decisions/"+rules[resource]+"/evaluate", ask+"}")
+		var said map[string]any
+		if err := json.Unmarshal([]byte(b), &said); err != nil || code != 200 {
+			t.Errorf("%s, a trial of %s: %d %s", name, o.Name, code, b)
+			return nil
+		}
+		code, b = f.do(bob+".person", o.Method, path+strings.Replace(o.Path, "{id}", id, 1), body, hdr...)
+		want := map[bool]string{true: "allow", false: "deny"}[code/100 == 2]
+		if code/100 != 2 && code != 403 && code != 404 || said["effect"] != want || (want == "allow") != (said["row"] == "bob") {
+			t.Errorf("%s, %s: the trial says %v, and the request %d %s", name, o.Name, said, code, b)
+		}
+		return said["effect"]
+	}
+	all := model.Catalogue(a.peers["sachet"])
+	he := `{"field":"$actor.id","eq":"` + bob + `"}`
+	whens := map[string]string{"nothing": "", "everything": he, "the small ones": `{"all":[` + he + `,{"field":"size","lte":100}]}`}
+	for _, o := range all {
+		whens["only "+o.Name] = `{"all":[` + he + `,{"field":"$request.action","eq":"` + o.Name + `"}]}`
+	}
+	passed := map[string]int{}
+	for name, when := range whens {
+		rows := `{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`
+		if when != "" {
+			rows += `,{"key":"bob","when":` + when + `,"then":{"effect":"allow"}}`
+		}
+		activate(t, a, boo, Sachet{}, "["+rows+"]")
+		for _, size := range []int{50, 500} {
+			for _, o := range all {
+				if o.Name == "list" {
+					continue
+				}
+				code, b := f.do(boo, "POST", "/sachets/paper/upload", png, "Content-Type", "image/png")
+				var file struct{ ID string }
+				if err := json.Unmarshal([]byte(b), &file); err != nil || code != 201 {
+					t.Fatalf("upload: %d %s", code, b)
+				}
+				id, version, whole := f.make(boo, "/sachets", fmt.Sprintf(`{"size":%d,"paper":%q}`, size, file.ID)), 1, fmt.Sprintf(`{"size":%d,"note":"n"}`, size)
+				if o.Needs == model.StateDeleted {
+					if code, b := f.do(boo, "DELETE", "/sachets/"+id, "", "If-Match", `"1"`); code != 204 {
+						t.Fatalf("delete: %d %s", code, b)
+					}
+					version++
+				}
+				new, body, hdr := "", "", []string(nil)
+				if o.Version {
+					hdr = []string{"If-Match", fmt.Sprintf(`"%d"`, version)}
+				}
+				switch o.Body {
+				case model.BodyCreate, model.BodyRecord:
+					new, body = whole, whole
+				case model.BodyPatch:
+					new, body = `{"note":"n"}`, `{"note":"n"}`
+				case model.BodyAction:
+					body = `{}`
+					if o.Name == "weigh" {
+						new, body = `{"note":"n"}`, `{"note":"n"}`
+					}
+				case model.BodyFile:
+					body, hdr = png, []string{"Content-Type", "image/png"}
+				}
+				if same(fmt.Sprintf("%s, a sachet of %d", name, size), "sachet", "/sachets", id, o, new, body, hdr...) == "allow" {
+					passed[o.Name]++
+				}
+			}
+		}
+	}
+	for _, o := range all {
+		if o.Name != "list" && passed[o.Name] == 0 {
+			t.Errorf("no rule of the test lets %s through", o.Name)
+		}
+	}
+	for _, may := range []string{"", `,{"key":"bob","when":` + he + `,"then":{"effect":"allow"}}`, `,{"key":"bob","when":{"all":[` + he + `,{"field":"$request.action","eq":"evaluate"}]},"then":{"effect":"allow"}}`} {
+		activate(t, a, boo, decision{}, `[{"key":"owners","when":{"field":"$actor.owner","eq":true},"then":{"effect":"allow"}}`+may+`]`)
+		for _, o := range model.Catalogue(a.peers["decision"]) {
+			if o.Read != nil {
+				same("the rules, with "+may, "decision", "/decisions", rules["sachet"], o, "", `{"action":"create","new":{"size":1}}`)
+			}
+		}
+	}
+}
+
 // CoatRack has a holder that its Hook writes, a code that no answer shows and a paper to go with it.
 type CoatRack struct{ Schema }
 

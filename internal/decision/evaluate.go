@@ -889,7 +889,7 @@ func (e *evaluation) permission() (model.Record, error) {
 			if err := e.untold(e.shown(rows, sets)); err != nil {
 				return err
 			}
-			if e.read && !slices.Contains([]model.Op{model.OpGet, model.OpDelete, model.OpRestore, model.OpErase}, model.Op(b.Action)) {
+			if e.read && !slices.Contains([]model.Op{model.OpGet, model.OpDelete, model.OpRestore, model.OpErase}, model.Op(actions[0])) {
 				_, fields := e.reads(rows)
 				for _, f := range res.Fields {
 					if f.HookSet && fields[f.Name] {
@@ -949,7 +949,11 @@ func (e *evaluation) permission() (model.Record, error) {
 
 // winner is the allow row that lets the request through, on the record that it leaves, else on the one that it finds.
 func (e *evaluation) winner(req model.Request) (model.RowName, error) {
-	return e.p.firstAllow(req, e.cr, on(e.rd, req.Resource, e.inHand(req)))
+	holds := on(e.rd, req.Resource, e.inHand(req))
+	if req.Op != model.OpGet && req.Old == nil && req.New == nil { // an upload, which is asked of no record: a row that some record meets lets it through
+		holds = func(model.Cond) (bool, error) { return true, nil }
+	}
+	return e.p.firstAllow(req, e.cr, holds)
 }
 
 // inHand is the record that req leaves, else the one that it finds.

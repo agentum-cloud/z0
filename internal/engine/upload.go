@@ -19,16 +19,21 @@ func MayUpload(ctx context.Context, store model.Store, r model.Resource, ops []m
 		return &model.Refusal{Resource: r.Name} // no operation to ask: nothing is allowed
 	}
 	return store.View(ctx, func(tx model.Tx) error {
-		rd := &reader{tx: tx, peers: r.Peers}
-		var err error
-		for _, op := range ops {
-			if _, err = ruleScope(ctx, rd, r, request(ctx, r, op)); err == nil {
-				return nil
-			}
-			if _, refused := errors.AsType[*model.Refusal](err); !refused {
-				return err
-			}
-		}
+		_, err := mayOne(ctx, &reader{tx: tx, peers: r.Peers}, r, ops...)
 		return err
 	})
+}
+
+// mayOne asks the rule of r for ops in turn, of no record, until it lets one through: req is the last that was asked, and err what was said of it.
+func mayOne(ctx context.Context, rd *reader, r model.Resource, ops ...model.Op) (req model.Request, err error) {
+	for _, op := range ops {
+		req = request(ctx, r, op)
+		if _, err = ruleScope(ctx, rd, r, req); err == nil {
+			return req, nil
+		}
+		if _, refused := errors.AsType[*model.Refusal](err); !refused {
+			return req, err
+		}
+	}
+	return req, err
 }

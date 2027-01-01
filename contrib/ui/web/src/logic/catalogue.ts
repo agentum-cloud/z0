@@ -30,6 +30,8 @@ export interface Operation {
   readonly comment?: string
   /** The names of the fields it takes, which the page of all resources has too. */
   readonly takes: readonly string[]
+  /** What it does to a record, as the service names it: `get`, `patch`. */
+  readonly op?: string
   /** Of an action: the field it changes, and what to. */
   readonly sets?: string
   readonly to?: string
@@ -73,6 +75,7 @@ function operationOf(row: Readonly<Record<string, unknown>>): Operation {
     name: text(row['name']),
     resource: text(row['resource']),
     path: text(row['path']),
+    ...(text(row['op']) === '' ? {} : { op: text(row['op']) }),
     fields: fieldsIn(row),
     takes: Array.isArray(row['input']) ? row['input'].filter((name) => typeof name === 'string') : [],
     ...(comment === '' ? {} : { comment }),

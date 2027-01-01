@@ -312,7 +312,7 @@ function IsItSo({ of, resource, terms, isUnfinished, effect }: { of: ReturnType<
         {is !== undefined && <p className="text-lg leading-snug font-semibold">{t(`box.whole-${is}`)}</p>}
         {(is === 'before' || is === 'after') && <p className="text-xs">{t(effect === 'deny' ? 'box.either-deny' : 'box.both-allow')}</p>}
         {is === undefined && outcome?.state === 'refused' && side !== undefined && <NoAnswer side={side} said={tried.said} resource={resource} fields={tried.fields} terms={terms} problem={outcome.problem} onMake={() => { makeUp(tried.say, which) }} />}
-        {is === undefined && outcome?.state !== 'refused' && <p>{t(isUnfinished ? 'box.not-finished' : side === undefined ? 'box.nothing-to-ask' : outcome?.state === 'asks' ? 'try.asks' : isWhole(tried.said, tried.slots) ? 'try.asking' : 'box.choose')}</p>}
+        {is === undefined && outcome?.state !== 'refused' && <p>{t(isUnfinished ? 'box.not-finished' : side === undefined ? 'box.nothing-to-ask' : outcome?.state === 'asks' ? 'try.asks' : outcome?.state === 'said' ? 'box.whole-unknown' : isWhole(tried.said, tried.slots) ? 'try.asking' : 'box.choose')}</p>}
       </div>
       <div className="relative flex min-w-0 flex-col gap-4 @4xl:min-h-0 @4xl:flex-1 @4xl:overflow-y-auto @4xl:p-4">
         <WhatIsTried of={tried} resource={resource} tables={of.tables} asks={of.asks} looked={of.looked} which={which} />

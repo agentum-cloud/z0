@@ -305,7 +305,9 @@ export function neverIn(node: unknown, table: unknown, i: number, actions: reado
   const mine = acts?.names ?? (elsewhere ? [] : actions)
   const steps = [...operations.values()].flatMap((step) => (mine.includes(step.name) && step.sets === name && step.to !== undefined && values.includes(step.to) === (op === 'ne' || op === 'not_in') ? [{ name: step.name, to: step.to }] : []))
   if (steps.length === 0) return undefined
-  return { field: name, steps, ...(mine.some((one) => HAS_NONE_BEFORE.has(one)) ? {} : { before: atomWith(`$old.${name}`, op, right) }) }
+  // (a step that only reads has no record before, either)
+  const reads = [...operations.values()].filter(({ op: does }) => does === 'get').map((one) => one.name)
+  return { field: name, steps, ...(mine.some((one) => HAS_NONE_BEFORE.has(one) || reads.includes(one)) ? {} : { before: atomWith(`$old.${name}`, op, right) }) }
 }
 
 /** The names under their headings, those that have what is looked for in what they are called or in the grammar. */

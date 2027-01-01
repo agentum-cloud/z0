@@ -220,7 +220,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     if (terms === undefined) return undefined
     const all = tableWords(now.table, resource, terms, placesOf(now.table))
     // (a line that is not finished says nothing yet)
-    return unfinished.length === 0 ? all : { ...all, rows: all.rows.map((row) => (unfinished.includes(row.key) ? { ...row, words: [t('line.nobody-yet')], notes: [] } : row)) }
+    return unfinished.length === 0 ? all : { ...all, rows: all.rows.map((row) => { const one = unfinished.find(({ key }) => key === row.key); return one === undefined ? row : { ...row, words: [t(one.needs === 'does' ? 'line.nothing-yet' : 'line.nobody-yet')], notes: [] } }) }
   }, [now.table, resource, terms, unfinished])
   const changed = useMemo(() => changedLines(base, now.table), [base, now.table])
   const others = useMemo(() => (other === undefined ? [] : [who(textOf(other.rule, 'updated_by'))]), [other])
@@ -306,7 +306,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
   const asking = useRef<unknown>(undefined)
   async function check() {
     if (unfinished.length > 0) {
-      setChecked({ state: 'bad', rest: [], found: unfinished.map((line) => ({ detail: t('line.unfinished-what'), line })) })
+      setChecked({ state: 'bad', rest: [], found: unfinished.map(({ key, needs: missing }) => ({ detail: t(`line.needs-${missing}`), line: key })) })
       return
     }
     setChecked({ state: 'busy' })
@@ -419,7 +419,7 @@ function Editor({ read, docs, asked, draft, create, name }: EditorProps) {
     <Actors ids={ids}>
       <Page
         name={t('edit.title', { name })}
-        about={<p id={why}>{`${t('edit.from', { version: versionName(now.from) })} · ${t(!dirty ? 'edit.unchanged' : changed.size === 0 ? 'edit.changed-else' : 'edit.changed', { count: changed.size })}${unfinished.length === 0 ? '' : ` · ${t('line.unfinished', { names: unfinished.map((key) => `“${nameOf(key)}”`).join(', ') })}`}`}</p>}
+        about={<p id={why}>{`${t('edit.from', { version: versionName(now.from) })} · ${t(!dirty ? 'edit.unchanged' : changed.size === 0 ? 'edit.changed-else' : 'edit.changed', { count: changed.size })}${unfinished.length === 0 ? '' : ` · ${t('line.unfinished', { names: unfinished.map(({ key }) => `“${nameOf(key)}”`).join(', ') })}`}`}</p>}
         buttons={
           <>
             {/* (one that does nothing now keeps its place, and is reached by the keyboard: beside it stands why) */}

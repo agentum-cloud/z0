@@ -291,6 +291,15 @@ test('a new line is for nobody until somebody is chosen, and lets in nobody else
     await look(page, 'new-line')
     await turn(page, 'What they do', 'Open', true)
     await expect(main(page).getByRole('button', { name: 'Save as a new version' })).toHaveAttribute('aria-disabled', 'true')
+    // nor is it tried: the page says which line is not finished and what it needs, and does not ask the service
+    const tried: string[] = []
+    page.on('request', (request) => { if (request.url().endsWith('/evaluate')) tried.push(request.url()) })
+    await main(page).getByRole('link', { name: 'Try it as…' }).press('Enter')
+    await expect(page.getByText('“New line”: It is still to be said who it is for.')).toBeVisible()
+    await looksRight(page)
+    await look(page, 'try-unfinished')
+    expect(tried).toEqual([])
+    await page.getByRole('link', { name: 'Back' }).press('Enter')
     await fresh.getByRole('button', { name: 'Change: Nobody yet' }).press('Enter')
     await box(page).getByRole('combobox', { name: 'The value', exact: true }).press('ArrowDown')
     await take(page, 'Bob')

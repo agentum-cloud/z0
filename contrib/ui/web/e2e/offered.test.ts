@@ -206,16 +206,19 @@ describe.skipIf(url === '' || tried === undefined)('what “Is it so?” says', 
     const truth = async (nodes: readonly unknown[], action: string, empty: boolean): Promise<Is> => {
       const allows = await ask(tableOf(resource, [{ key: 'one', when: { all: [{ field: '$request.action', eq: action }, ...nodes] }, then: { effect: 'allow' } }]), action, empty)
       if (allows?.effect === 'allow') return 'yes'
-      const refuses = await ask(tableOf(resource, [{ key: 'one', when: nodes.length === 1 ? nodes[0] : { all: nodes }, then: { effect: 'deny' } }, { key: 'all', then: { effect: 'allow' } }]), action, empty)
+      if (nodes.length > 1) return (await Promise.all(nodes.map((node) => truth([node], action, empty)))).includes('no') ? 'no' : 'unknown' // (one that refuses may not nest so deep)
+      const refuses = await ask(tableOf(resource, [{ key: 'one', when: nodes[0], then: { effect: 'deny' } }, { key: 'all', then: { effect: 'allow' } }]), action, empty)
       return refuses?.effect === 'allow' ? 'no' : 'unknown'
     }
     const atoms = comparedIn(names, of.place).filter(({ refused }) => refused.length === 0).flatMap((name) => made(name, of))
     const seen = { yes: 0, no: 0, before: 0, after: 0, unknown: 0, hidden: 0 }
     for (let seed = 1; seed <= 60; seed++) {
-      const { next, pick } = generator(seed)
+      const { next, pick } = generator(seed * 7919)
       const one = (): unknown => pick([() => pick(atoms), () => pick(EDGES)])()
       const some = () => Array.from({ length: 1 + next(2) }, one)
-      const when = { all: [{ field: '$request.action', in: ['get', 'approve', 'patch'] }, one(), pick([() => ({ any: some() }), one, () => ({ any: [...some(), one()] })])()] }
+      // (the shape is by the number of the round: the generator takes turns between even and odd, and would leave some out)
+      const shapes = [() => ({ any: some() }), one, () => ({ any: [{ all: [one(), one()] }, one()] }), () => ({ not: { any: [one(), one()] } }), () => ({ any: [{ not: { any: [one(), one()] } }] })]
+      const when = { all: [{ field: '$request.action', in: ['get', 'approve', 'patch'] }, ...(seed % 2 === 0 ? [one()] : []), shapes[seed % shapes.length]?.()] }
       const table = tableOf(resource, [{ key: 'one', when, then: { effect: 'allow' } }])
       const [action, empty] = [pick(['get', 'approve', 'patch', 'approve', 'patch']), next(2) === 0]
       const question = questionOf(table, 0, action, new Set()) ?? expect.fail('nothing to ask')

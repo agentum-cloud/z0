@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: Apache-2.0
 
 // Whether each condition of a line is so, for one request on one record. The service says it: it is asked of a table with a single line that allows when all of a list hold,
-// each condition and each group by itself, and `near.failed` names those that do not. Nothing is worked out here.
+// each condition and each group by itself, and `near.failed` names those that do not. Nothing is worked out here: a group is only written flat (`clausesOf`).
 //
 // Two things make the list longer than the conditions. A condition on whoever asks that is not so would leave no line near at all, so each stands in an `any` beside a
 // guard that fails. And one that cannot be told fails as one that is not so does, so its opposite is asked too: it is not so where that holds.
@@ -13,7 +13,7 @@
 // cannot.
 import type { PermissionAnswer } from '../sdk'
 import { isChange } from './condition'
-import { isUnsaid, levels, literalAt, oppositeOf, partsOfLine, piecesIn } from './rule-edit'
+import { isUnsaid, literalAt, oppositeOf, partsOfLine, piecesIn } from './rule-edit'
 import { inputsIn, inputsOf, isObject } from './words'
 
 /** `before`, `after`: so on the record as it is and not on the one that the change leaves, or the other way round. `hidden`: it reads something that whoever tries it may not see. */
@@ -23,15 +23,28 @@ export const WHOLE = ''
 
 const GUARDS = { before: { field: '$request.at', gt: { now: '1h' } }, after: { field: 'version', eq: { ref: '$old.version' } } } as const
 export type When = keyof typeof GUARDS
-const membersOf = (node: unknown, word: 'all' | 'any'): readonly unknown[] | undefined => (isObject(node) && Object.keys(node).length === 1 && Array.isArray(node[word]) ? (node[word] as unknown[]) : undefined)
-const orGuard = (node: unknown, when: When): unknown => ({ any: [...(membersOf(node, 'any') ?? [node]), GUARDS[when]] })
-/** How deep the condition of a line may nest at all, where it is the only one (docs/policy-reference.md). */
-const DEEPEST = 4
+/** The most that is asked of one condition: one that comes to more is not asked about. */
+const MOST = 64
+/**
+ * A condition as lists of comparisons: it is so where of each list one is. In the three values of the engine that is the same condition, and it nests no deeper than a list,
+ * which is as deep as a change may be asked about. Undefined for one that comes to too many.
+ */
+function clausesOf(node: unknown): readonly (readonly unknown[])[] | undefined {
+  const [word, of] = isObject(node) && Object.keys(node).length === 1 ? (Object.entries(node)[0] ?? []) : []
+  if (word === 'not') return isObject(of) && 'field' in of ? [[oppositeOf(of)]] : clausesOf(oppositeOf(of))
+  if ((word !== 'all' && word !== 'any') || !Array.isArray(of)) return [[node]]
+  let all: readonly (readonly unknown[])[] = word === 'all' ? [] : [[]]
+  for (const one of (of as unknown[]).map(clausesOf)) {
+    if (one === undefined || (word === 'all' ? all.length + one.length : all.length * one.length) > MOST) return undefined
+    all = word === 'all' ? [...all, ...one] : all.flatMap((before) => one.map((clause) => [...before, ...clause]))
+  }
+  return all
+}
 
 interface Asked {
   readonly at: string
   /** The places in the list of what is asked of it, and of its opposite. */
-  readonly is: number
+  readonly is: readonly number[]
   readonly isNot: readonly number[]
 }
 export interface Question {
@@ -56,18 +69,16 @@ export function questionOf(table: unknown, i: number, action: string, unseen: Re
   // (what is inside a group before the group: a refusal names the first that reads what may not be seen)
   const pieces = conditions.flatMap((at) => piecesIn(literalAt(table, at), at).toReversed())
   const isUnseen = (node: unknown) => piecesIn(node, '').some((one) => unseen.has(markOf(one.node)))
-  const list: unknown[] = []
-  const ask = (node: unknown): number => list.push(node) + 1 // (behind the action and the guard)
-  const fits = (node: unknown) => 1 + levels(orGuard(node, 'before')) <= DEEPEST
+  const list: (readonly unknown[])[] = []
+  const ask = (clause: readonly unknown[]): number => list.push(clause) + 1 // (behind the action and the guard)
   const asked: Asked[] = []
   for (const { at, node } of pieces) {
-    if (isUnsaid(node) || isUnseen(node) || !fits(node)) continue
-    const opposite = oppositeOf(node)
-    const isNot = membersOf(opposite, 'all') ?? [opposite]
-    asked.push({ at, is: ask(node), isNot: isNot.every(fits) ? isNot.map(ask) : [] })
+    if (isUnsaid(node) || isUnseen(node)) continue
+    const [is, isNot] = [clausesOf(node), clausesOf(oppositeOf(node))]
+    if (is !== undefined && isNot !== undefined) asked.push({ at, is: is.map(ask), isNot: isNot.map(ask) })
   }
   const hidden = pieces.filter(({ node }) => isUnseen(node)).map(({ at }) => at)
-  if (asked.length === 0) return undefined
+  if (asked.length === 0) return hidden.length === 0 ? undefined : { asked, hidden, conditions, tables: {} }
   const inputs = inputsIn(table)
   const read = new Set(inputsOf(inputs, list))
   const tableOf = (when: When) => ({
@@ -75,7 +86,7 @@ export function questionOf(table: unknown, i: number, action: string, unseen: Re
     inputs: [...inputs].filter(([name]) => read.has(name)).map(([name, value]) => ({ name, value })),
     outputs: [{ name: 'effect', values: ['deny', 'allow'] }],
     default: { effect: 'deny' },
-    rows: [{ key: 'line', when: { all: [{ field: '$request.action', eq: action }, GUARDS[when], ...list.map((node) => orGuard(node, when))] }, then: { effect: 'allow' } }],
+    rows: [{ key: 'line', when: { all: [{ field: '$request.action', eq: action }, GUARDS[when], ...list.map((clause) => ({ any: [...clause, GUARDS[when]] }))] }, then: { effect: 'allow' } }],
   })
   return { asked, hidden, conditions, tables: { before: tableOf('before'), ...(isChange(action) ? { after: tableOf('after') } : {}) } }
 }
@@ -85,9 +96,10 @@ const placeOf = (pointer: string): number => Number(/^\/rows\/0\/when\/all\/(\d+
 /** What one answer says of each condition, by its place. */
 function onOne({ asked, hidden, conditions }: Question, answer: PermissionAnswer | undefined): ReadonlyMap<string, So> {
   const said = new Map<string, So>(hidden.map((at) => [at, 'hidden']))
-  if (answer?.near === undefined) return said
-  const failed = new Set(answer.near.failed.map(placeOf))
-  for (const { at, is, isNot } of asked) said.set(at, !failed.has(is) ? 'yes' : isNot.length > 0 && !isNot.some((one) => failed.has(one)) ? 'no' : 'unknown')
+  const failed = answer?.near === undefined ? undefined : new Set(answer.near.failed.map(placeOf))
+  const holds = (places: readonly number[]) => failed !== undefined && !places.some((one) => failed.has(one))
+  // (an answer that names no line has not judged it)
+  if (answer !== undefined) for (const { at, is, isNot } of asked) said.set(at, holds(is) ? 'yes' : holds(isNot) ? 'no' : 'unknown')
   const all = conditions.map((at) => said.get(at))
   const whole = all.includes('no') ? 'no' : all.includes('hidden') ? 'hidden' : all.includes(undefined) ? undefined : all.includes('unknown') ? 'unknown' : 'yes'
   if (whole !== undefined) said.set(WHOLE, whole)
@@ -111,6 +123,6 @@ export function soOf(question: Question, answers: Readonly<Partial<Record<When, 
 
 /** The mark of the condition that a refusal names (`not_shown`, `list_not_shown`), the smallest one that was asked there. */
 export function unseenIn({ asked }: Question, table: unknown, pointer: string): string | undefined {
-  const at = asked.find(({ is, isNot }) => is === placeOf(pointer) || isNot.includes(placeOf(pointer)))?.at
+  const at = asked.find(({ is, isNot }) => [...is, ...isNot].includes(placeOf(pointer)))?.at
   return at === undefined ? undefined : markOf(literalAt(table, at))
 }

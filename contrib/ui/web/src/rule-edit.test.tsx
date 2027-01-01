@@ -350,15 +350,28 @@ describe('a line', () => {
     expect(isKept()).toBe(false)
   })
 
+  it('that is new and asks for nobody by name says that they do nothing yet, and not that it is for nobody', async () => {
+    show(world(), EDIT)
+    await choose('Bob approves')
+    await press('A new line')
+    const open = await screen.findByRole('dialog', { name: 'When “New line” counts' })
+    fireEvent.click(within(open).getByRole('button', { name: /^Take away/ }))
+    fireEvent.click(within(open).getByRole('button', { name: 'Put it in the line' }))
+    const line = await screen.findByRole('region', { name: 'New line' })
+    await waitFor(() => { expect(line.textContent).toContain('Nothing yet: this line is not finished') })
+    expect(line.textContent).not.toContain('Nobody yet')
+  })
+
   it('that is new is for nobody: its box asks who it is for, and nothing is saved or checked before it is finished', async () => {
-    const service = world()
+    const evaluate = { evaluate: { method: 'POST', href: `/decisions/${RULE}/evaluate`, type: 'application/json' } }
+    const service = world({ rules: [rule(RULE, FIRST, { _controls: evaluate }), rule(OTHER, OF_OTHER, { resource: 'user', name: 'user' })] })
     show(service, EDIT)
     await choose('Bob approves')
     await press('A new line')
     const open = await screen.findByRole('dialog', { name: 'When “New line” counts' })
     expect(within(open).getByRole<HTMLSelectElement>('combobox', { name: 'What is compared' }).value).toBe('$actor.id')
     fireEvent.click(within(open).getByRole('button', { name: 'Leave it' }))
-    const line = await screen.findByRole('region', { name: 'New line' })
+    let line = await screen.findByRole('region', { name: 'New line' })
     expect(line.textContent).toContain('Nobody yet: this line is not finished')
     expect(line.textContent).toContain('Choose what they do.')
     expect(line.textContent).not.toContain('everybody')
@@ -368,8 +381,15 @@ describe('a line', () => {
     expect(document.getElementById(save.getAttribute('aria-describedby') ?? '')?.textContent).toContain('“New line” is not finished, so nothing can be saved')
     fireEvent.click(save)
     await press('Check')
-    expect(await screen.findByText('It is still to be said who it is for, or what they do.')).toBeTruthy()
+    expect(await screen.findByText('It is still to be said who it is for and what they do.')).toBeTruthy()
     expect([...service.posts(), ...service.asked.filter(({ path }) => path === '/batch')]).toEqual([])
+    // and it is not tried: the page of the trial says why, and asks nothing
+    fireEvent.click(await screen.findByRole('link', { name: 'Try it as…' }))
+    expect(await screen.findByText('It is still to be said who it is for and what they do.')).toBeTruthy()
+    expect(document.body.textContent).toContain('“New line”: It is still')
+    expect(service.asked.filter(({ path }) => path.endsWith('/evaluate'))).toEqual([])
+    fireEvent.click(await screen.findByRole('link', { name: 'Back' }))
+    line = await screen.findByRole('region', { name: 'New line' })
     // what they do alone is not enough: it would be for everybody
     fireEvent.click(toggle('What they do', 'Open'))
     await waitFor(() => { expect(pressed('What they do')).toEqual(['Open']) })
